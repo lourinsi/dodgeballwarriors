@@ -94,6 +94,8 @@ export interface FighterState {
   tentacleWhipDuration: number;
   tentacleWhipResolved: boolean;
   tentacleWhipHit: boolean;
+  /** Whip time (s) at which an enemy Winion stopped the tentacle (-1 = not blocked); it then retracts from there */
+  tentacleWhipBlockedAt: number;
   /** Hentopius E Tentacle Deflect: parry stance remaining */
   tentacleDeflectTimer: number;
   /** Hentopius Flick snap animation left, and which way (world x sign) the ball went */
@@ -101,6 +103,11 @@ export interface FighterState {
   tentacleFlickDir: number;
   /** Fastboy: Speed of Sound remaining */
   speedOfSoundTimer: number;
+  /** Fastboy E channel: holding (rooted, cannot cast) and seconds charged so far */
+  sosChanneling: boolean;
+  sosCharge: number;
+  /** Chance (0..1) that an attack is evaded while Speed of Sound runs: set by how long E was held */
+  evadeChance: number;
   /** Demzo: souls eaten (size + hitbox growth), digestion lock, and the arm-grab target */
   siphonStacks: number;
   demzoDigestTimer: number;
@@ -122,6 +129,10 @@ export interface FighterState {
   gkHandEdge: -1 | 0 | 1;
   gkHandResolved: boolean;
   gkHandHit: boolean;
+  /** Witch E Witch Doctoring: channeling (rooted, heals), time to the next +1 HP, and the 2s cancel wind-down */
+  witchChanneling: boolean;
+  witchHealTimer: number;
+  witchCancelTimer: number;
   /** Being thrown across the court by God's Hand (ends in a wall slam) */
   knockbackTimer: number;
   knockbackFromX: number;
@@ -178,6 +189,15 @@ export interface FighterHud {
   sunrayX: number;
   inkStacks: number;
   speedOfSoundActive: boolean;
+  /** Fastboy: E is being held (rooted), charge 0..1 of the 3s channel */
+  sosChanneling: boolean;
+  sosCharge: number;
+  /** Evade chance 0..1 while Speed of Sound runs */
+  evadeChance: number;
+  /** Ultimate is hold-to-charge (Fastboy) */
+  ultChannel: boolean;
+  /** Ultimate is a press-on / press-off stance (Witch Doctoring) */
+  ultStance: boolean;
   siphonStacks: number;
   digesting: boolean;
   gkShieldUp: boolean;
@@ -186,6 +206,13 @@ export interface FighterHud {
   gkSwordOut: boolean;
   hellfireCasting: boolean;
   tentacleDeflecting: boolean;
+  /** Witch: Witch Doctoring channel (rooted, healing) and its 2s cancel wind-down (0..1 left) */
+  witchChanneling: boolean;
+  witchCanceling: boolean;
+  witchCancelProgress: number;
+  /** Witch: at least one of her Winions is standing guard, and how many */
+  winionActive: boolean;
+  winionCount: number;
   /** Hentopius: the slap tentacle is still out, so Q is locked until it is home */
   tentacleOut: boolean;
   stunned: boolean;
@@ -245,6 +272,35 @@ export interface Projectile {
   groundTimer?: number;
   /** Set once this projectile has passed through an invulnerable (airborne) target */
   dodgedBy?: boolean;
+  /** Fastboy Speed of Sound: this ball already took its one evade roll */
+  evadeRolled?: boolean;
+  /** Winion stealth eyeball: seconds in flight, hidden mid-flight, and revealed near its target (stays visible) */
+  isStealthEyeball?: boolean;
+  flightElapsed?: number;
+  isInvisible?: boolean;
+  stealthRevealed?: boolean;
+  /** flightElapsed at the moment a hidden eyeball popped back into view (cosmetic flash) */
+  revealedAt?: number;
+  /** Winion eyeball: id of the Winion that spat it (each Winion keeps one in the air) */
+  winionId?: number;
+}
+
+/** Witch's Winion: a 1 HP immobile turret that tanks one enemy projectile and spits stealth eyeballs */
+export interface Winion {
+  /** Unique per summon (0 while the slot is empty) */
+  id: number;
+  active: boolean;
+  ownerTeam: Team;
+  x: number;
+  z: number;
+  hp: number;
+  radius: number;
+  /** Unused (always 0): a Winion spits on summon and again whenever its eyeball's flight ends */
+  attackTimer: number;
+  /** Seconds since it was summoned (cosmetic: pop-in) */
+  age: number;
+  /** Counts down after each spit (cosmetic: recoil) */
+  spitTimer: number;
 }
 
 export type ProjectileState = Projectile;
@@ -302,8 +358,10 @@ export interface WarriorDefinition {
     /**
      * 'leap' (default): invulnerable jump. 'skill': any other active.
      * 'toggle' (Iron Hide): each press flips it; the cooldown only runs after it breaks.
+     * 'channel' (Fastboy): hold to charge; the sim runs the hold (onUseUltimate is unused).
+     * 'stance' (Witch): onUseUltimate runs once per press, even mid-stance, and owns its cooldown.
      */
-    kind?: 'leap' | 'skill' | 'toggle';
+    kind?: 'leap' | 'skill' | 'toggle' | 'channel' | 'stance';
   };
   /** Runs every `attackInterval` while playing (spawns the first shot, queues bursts) */
   onAutoAttackCycle: (fighter: FighterState, sim: GameSimulation) => void;
@@ -376,7 +434,7 @@ export type SimEvent =
   | { type: 'sword_stuck'; team: Team; x: number; z: number }
   /** A self-buff skill went up (e.g. 'sun_star') - cosmetic only */
   | { type: 'skill'; team: Team; warriorId: string; skillId: string; x: number; z: number }
-  | { type: 'speed_of_sound'; team: Team; x: number; z: number }
+  | { type: 'speed_of_sound'; team: Team; x: number; z: number; evade: number }
   /** Iron Hide raised (on) or dropped (off) */
   | { type: 'hide'; team: Team; warriorId: string; x: number; z: number; on: boolean }
   | { type: 'block'; team: Team; warriorId: string; x: number; z: number }
@@ -399,7 +457,13 @@ export type SimEvent =
       z: number;
     }
   /** Pre-match countdown beat: 3, 2, 1, then 0 = "FIGHT!" */
-  | { type: 'countdown'; count: number };
+  | { type: 'countdown'; count: number }
+  /** Witch W: a Winion popped up at (x, z) */
+  | { type: 'winion_summon'; team: Team; x: number; z: number }
+  /** A Winion (owned by `team`) tanked a projectile and died at (x, z) */
+  | { type: 'winion_death'; team: Team; x: number; z: number }
+  /** Witch Doctoring heal tick */
+  | { type: 'witch_heal'; team: Team; x: number; z: number; amount: number };
 
 export type SimEventType = SimEvent['type'];
 
@@ -423,6 +487,11 @@ export interface GameStateSnapshot {
   fightersHud: [FighterHud, FighterHud];
   projectiles: Projectile[];
   impacts: ImpactEffectState[];
+  /**
+   * Pre-allocated Winion pool: WINION_MAX_PER_TEAM slots per team, team t owns
+   * indices [t * WINION_MAX_PER_TEAM, (t + 1) * WINION_MAX_PER_TEAM)
+   */
+  winions: Winion[];
 }
 
 export type GameState = GameStateSnapshot;

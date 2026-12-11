@@ -211,7 +211,9 @@ export const SUNRAY_PUSH_LOCK_SEC = 0.45;
 export const TENTACLE_BLOCKED_STUN_SEC = 1.0;
 
 /** Fastboy kit */
-export const SOS_DURATION_SEC = 2.2;
+/** Hold E up to this long: the evade chance climbs linearly 0% -> 100% */
+export const SOS_CHANNEL_MAX_SEC = 2.0;
+export const SOS_DURATION_SEC = 2.5;
 export const SOS_HP_COST = 5;
 export const SOS_MOVE_MULT = 1.85;
 export const SOS_Q_INTERVAL_SEC = 0.22;
@@ -289,3 +291,36 @@ export const GODS_HAND_PUNCH_HALF_WIDTH = 1.0;
 export const GODS_HAND_THROW_X = 3.6;
 export const GODS_HAND_THROW_SEC = 0.4;
 export const GODS_HAND_WALL_DAMAGE = 5;
+
+/** Witch kit */
+export const WITCH_HEX_COOLDOWN_SEC = 1.0;
+export const WITCH_HEX_DAMAGE = 15;
+export const WITCH_HEX_SPEED = 14;
+export const WITCH_HEX_RADIUS = 0.45;
+export const WITCH_WINION_COOLDOWN_SEC = 5.0;
+export const WITCH_DOCTORING_COOLDOWN_SEC = 2.0;
+/** Witch Doctoring: +1 HP every 0.5s while channeling */
+export const WITCH_HEAL_TICK_SEC = 0.1;
+export const WITCH_HEAL_AMOUNT = 1;
+/** Pressing E again winds the jutsu down: rooted, no casting, no healing for 2s */
+export const WITCH_CANCEL_SEC = 1.0;
+/** Winion: a 1 HP immobile turret summoned this far in front of Witch */
+export const WINION_HP = 1;
+export const WINION_RADIUS = 0.46;
+export const WINION_FORWARD_OFFSET = 1.15;
+/**
+ * Winions are never replaced: Witch builds an army. Pre-allocated slots per team
+ * (more than a 60s match can summon); at the cap a summon is simply declined.
+ */
+export const WINION_MAX_PER_TEAM = 16;
+export const WINION_EYEBALL_DAMAGE = 5;
+/** Slow on purpose: you watch it come out, lose it, then it pops back in right before it lands */
+export const WINION_EYEBALL_SPEED = 3.0;
+export const WINION_EYEBALL_RADIUS = 0.15;
+/**
+ * Stealth eyeball timeline (straight down the lane, ~10.3 units from the Winion to the
+ * enemy baseline at 4 u/s): visible for its first 1.0s, invisible for ~1s, then it pops
+ * back into view once it is within REVEAL_DIST of the target's line (~0.35s before impact).
+ */
+export const WINION_EYEBALL_STEALTH_SEC = 1.0;
+export const WINION_EYEBALL_REVEAL_DIST = 3.0;

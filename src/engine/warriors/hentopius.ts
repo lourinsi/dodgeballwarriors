@@ -27,6 +27,7 @@ function tentacleSlap(fighter: FighterState, sim: GameSimulation): void {
   fighter.tentacleWhipDuration = TENTACLE_WHIP_SEC;
   fighter.tentacleWhipResolved = false;
   fighter.tentacleWhipHit = false;
+  fighter.tentacleWhipBlockedAt = -1;
   fighter.throwAnimTimer = TENTACLE_WHIP_SEC;
   sim.emitEvent({ type: 'tentacle_whip', team: fighter.team, x: fighter.x, z: fighter.z });
 }

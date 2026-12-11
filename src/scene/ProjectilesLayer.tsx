@@ -14,15 +14,21 @@ import {
   P2_BASELINE_Z,
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
+  WINION_EYEBALL_STEALTH_SEC,
   getTeamPalette,
 } from '../engine/constants';
 import type { GameSimulation } from '../engine/simulation';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import { gameSettings } from '../game/settings';
-import { NON_SPINNING_VISUALS, ProjectileAura, ProjectileCore } from './projectileVisuals';
+import { EYEBALL_MODEL_RADIUS, NON_SPINNING_VISUALS, ProjectileAura, ProjectileCore } from './projectileVisuals';
 
 const FLARE_HOMING = new Color('#ff9a3c');
 const FLARE_FLICK = new Color('#22d3ee');
+const FLARE_VANISH = new Color('#c4b5fd');
+const FLARE_REVEAL = new Color('#a21caf');
+/** Stealth eyeball: shimmer length when it vanishes, flash length when it pops back */
+const VANISH_SHIMMER_SEC = 0.2;
+const REVEAL_FLASH_SEC = 0.26;
 const MAX_RENDERED_PROJECTILES = 16;
 const MAX_RENDERED_IMPACTS = 12;
 const TRAIL_GHOST_COUNT = 4;
@@ -162,9 +168,17 @@ export function ProjectilesLayer({
         }
       }
 
+      // Winion stealth eyeball: mesh, trail and shadow vanish mid-flight
+      const hidden = proj.isInvisible === true;
+      const flight = proj.flightElapsed ?? 0;
+      const vanishAge = hidden ? flight - WINION_EYEBALL_STEALTH_SEC : -1;
+      const revealAge = proj.revealedAt !== undefined ? flight - proj.revealedAt : -1;
+      const revealPop = revealAge >= 0 && revealAge < REVEAL_FLASH_SEC ? 1 - revealAge / REVEAL_FLASH_SEC : 0;
+
       const shadow = shadowRefs.current[i];
       const shadowMat = shadowMatRefs.current[i];
-      if (shadow && shadowMat) {
+      if (shadow) shadow.visible = !hidden;
+      if (shadow && shadowMat && !hidden) {
         const s = Math.max(0.62, 1 - arc * 0.42) * (noSpin ? sizeRatio * 1.15 : sizeRatio);
         // Box-hitbox walls (Hellfire) stretch their shadow to the full width
         const wide = proj.halfWidth !== undefined ? proj.halfWidth / proj.radius : 1;
@@ -181,17 +195,41 @@ export function ProjectilesLayer({
       const homing = proj.homingPhase === 'homing';
       const spent = proj.homingPhase === 'post_homing';
       if (elevated) {
-        elevated.position.y = stuck ? 0.5 : noSpin ? 0.22 : visualY;
+        // The slow stealth eyeball floats with an eerie bob instead of a thrown arc
+        elevated.position.y = stuck
+          ? 0.5
+          : noSpin
+            ? 0.22
+            : proj.isStealthEyeball
+              ? proj.y + 0.12 + Math.sin(proj.age * 5 + i) * 0.08
+              : visualY;
+        // The eyeball model is drawn at its hitbox size (WINION_EYEBALL_RADIUS)
+        const coreScale = proj.isStealthEyeball ? proj.radius / EYEBALL_MODEL_RADIUS : 1;
         elevated.scale.setScalar(
-          (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) * (1 + flickPop * 0.55),
+          coreScale *
+          (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) *
+            (1 + flickPop * 0.55) *
+            (1 + revealPop * 0.45),
         );
       }
       const flare = flareRefs.current[i];
       const flareMat = flareMatRefs.current[i];
       if (flare && flareMat) {
         const flickGlow = flickAge >= 0 && flickAge < 0.55;
-        flare.visible = homing || flickGlow;
-        if (homing) {
+        const shimmer = vanishAge >= 0 && vanishAge < VANISH_SHIMMER_SEC;
+        flare.visible = homing || flickGlow || shimmer || revealPop > 0;
+        if (revealPop > 0) {
+          // Sharp purple flash as the eyeball pops back into view right before impact
+          flare.scale.setScalar(1.1 + revealPop * 1.4);
+          flareMat.color.copy(FLARE_REVEAL);
+          flareMat.opacity = 0.85 * revealPop;
+        } else if (shimmer) {
+          // Faint shimmer where the eyeball just vanished
+          const k = vanishAge / VANISH_SHIMMER_SEC;
+          flare.scale.setScalar(1 + k * 1.3);
+          flareMat.color.copy(FLARE_VANISH);
+          flareMat.opacity = 0.28 * (1 - k);
+        } else if (homing) {
           const k = 1.55 + Math.sin(proj.age * 42) * 0.25;
           flare.scale.setScalar(k);
           flareMat.color.copy(FLARE_HOMING);
@@ -209,7 +247,7 @@ export function ProjectilesLayer({
         const active = v === chosen;
         const variant = variantRefs.current[i][v];
         if (variant) {
-          variant.visible = active;
+          variant.visible = active && !hidden;
           // Variants are authored for their own team's travel direction; flip deflected balls
           if (active) {
             const natural = variants[v].team === 0 ? -1 : 1;
@@ -226,6 +264,14 @@ export function ProjectilesLayer({
             // End over end around the lateral axis
             spin.rotation.set(spin.rotation.x + dir * delta * (flickedBall ? 34 : 22), 0, 0);
           }
+        } else if (proj.visualType === 'winion_eyeball') {
+          // The eyeball stares where it flies (authored pupil-forward on +Z), with a nervous wobble
+          if (variant) variant.rotation.y = 0;
+          spin.rotation.set(
+            Math.sin(proj.age * 13 + i) * 0.14,
+            Math.atan2(proj.vx, proj.vz),
+            Math.sin(proj.age * 9 + i) * 0.2,
+          );
         } else if (proj.visualType === 'demzo_hellfire') {
           // Flames lick and roll instead of spinning
           spin.scale.set(1, 1, 1);
@@ -249,7 +295,7 @@ export function ProjectilesLayer({
         if (!gMesh || !gMat) continue;
 
         const lagSec = (g + 1) * 0.021;
-        if (lessAnim || noSpin || proj.age < lagSec * 0.65) {
+        if (lessAnim || noSpin || hidden || proj.age < lagSec * 0.65) {
           gMesh.visible = false;
           continue;
         }

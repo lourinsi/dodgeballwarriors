@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { MATCH_DURATION_SEC, getTeamPalette } from '../engine/constants';
+import { MATCH_DURATION_SEC, WITCH_CANCEL_SEC, WITCH_HEAL_AMOUNT, WITCH_HEAL_TICK_SEC, getTeamPalette } from '../engine/constants';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import {
   type FighterHud,
@@ -107,8 +107,23 @@ function HpBarCard({
             {fighter.sunThornsActive && (
               <span className="rounded bg-amber-400/30 px-1 py-px text-[8px] font-black text-amber-200" title="Sun Star thorns">{compact ? '🌟' : '🌟 THORNS'}</span>
             )}
+            {fighter.witchChanneling && !fighter.witchCanceling && (
+              <span className="rounded bg-emerald-500/35 px-1 py-px text-[8px] font-black text-emerald-50 ring-1 ring-fuchsia-300/60" title={`Witch Doctoring: rooted, +${WITCH_HEAL_AMOUNT} HP every ${WITCH_HEAL_TICK_SEC}s. Press E again to cancel (${WITCH_CANCEL_SEC}s wind-down)`}>{compact ? '🌿' : '🌿 CHANNELING'}</span>
+            )}
+            {fighter.witchCanceling && (
+              <span className="rounded bg-fuchsia-600/45 px-1 py-px text-[8px] font-black tabular-nums text-fuchsia-50 ring-1 ring-fuchsia-300/60" title="Winding down: still rooted and vulnerable, no casting">{compact ? '⏳' : '⏳ CANCELING'} {witchCancelSec(fighter)}s</span>
+            )}
+            {fighter.winionActive && (
+              <span className="rounded bg-violet-500/35 px-1 py-px text-[8px] font-black text-violet-50" title="Winions on guard: each tanks one enemy shot">{compact ? '👁' : '👁 WINION'}{fighter.winionCount > 1 ? ` ×${fighter.winionCount}` : ''}</span>
+            )}
+            {fighter.sosChanneling && (
+              <span className="rounded bg-cyan-400/40 px-1 py-px text-[8px] font-black text-cyan-50 ring-1 ring-cyan-200/60" title="Charging Speed of Sound: rooted, evade chance rising">⚡ {Math.round(fighter.sosCharge * 100)}%</span>
+            )}
             {fighter.speedOfSoundActive && (
-              <span className="rounded bg-cyan-400/30 px-1 py-px text-[8px] font-black text-cyan-200" title="Speed of Sound">{compact ? '⚡' : '⚡ SONIC'}</span>
+              <span className="rounded bg-cyan-400/30 px-1 py-px text-[8px] font-black text-cyan-200" title="Speed of Sound">
+                {compact ? '⚡' : '⚡ SONIC'}
+                {fighter.evadeChance > 0 && ` ${Math.round(fighter.evadeChance * 100)}%`}
+              </span>
             )}
             {fighter.sunrayActive && (
               <span className="rounded bg-yellow-300/30 px-1 py-px text-[8px] font-black text-yellow-100" title="Sunray">{compact ? '☀' : '☀ RAY'}</span>
@@ -133,6 +148,20 @@ function HpBarCard({
             }}
           />
         </div>
+        {(fighter.sosChanneling || fighter.evadeChance > 0) && (
+          <div className="mt-1 flex items-center gap-1.5" title="Evade chance against every attack">
+            <span className="text-[9px] font-black uppercase tracking-wider text-cyan-200">Evade</span>
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-900/95 ring-1 ring-cyan-300/30">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-yellow-300"
+                style={{ width: `${Math.round((fighter.sosChanneling ? fighter.sosCharge : fighter.evadeChance) * 100)}%` }}
+              />
+            </div>
+            <span className="w-9 text-right text-[11px] font-black tabular-nums text-cyan-100">
+              {Math.round((fighter.sosChanneling ? fighter.sosCharge : fighter.evadeChance) * 100)}%
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -221,13 +250,25 @@ function PcUltCard({
     : active
       ? fighter.ultLeap
         ? 'Airborne!'
+        : fighter.witchCanceling
+          ? `Canceling · ${witchCancelSec(fighter)}s`
+          : fighter.witchChanneling
+            ? `Channeling · +${WITCH_HEAL_AMOUNT} HP / ${WITCH_HEAL_TICK_SEC}s · press to cancel`
+        : fighter.sosChanneling
+          ? `Charging · ${Math.round(fighter.sosCharge * 100)}% evade · release!`
+          : fighter.speedOfSoundActive && fighter.evadeChance > 0
+            ? `Sonic · ${Math.round(fighter.evadeChance * 100)}% evade`
         : fighter.tentacleDeflecting
           ? 'Flick ready!'
           : fighter.hellfireCasting
             ? 'Spewing fire!'
             : 'Active!'
       : ready
-        ? 'Ready'
+        ? fighter.ultChannel
+          ? 'Hold to charge evade'
+          : fighter.ultStance
+            ? 'Press to channel'
+            : 'Ready'
         : 'Recharging';
 
   return (
@@ -353,6 +394,11 @@ function ClassicKey({
   );
 }
 
+/** Seconds left in Witch's cancel wind-down, one decimal ("1.4") */
+function witchCancelSec(fighter: FighterHud): string {
+  return (fighter.witchCancelProgress * WITCH_CANCEL_SEC).toFixed(1);
+}
+
 /** Fit a skill name on a small key: long names fall back to a short label */
 function keyName(name: string, short?: string): string {
   if (name.length <= 9) return name;
@@ -370,7 +416,7 @@ function ClassicPad({ fighter, session, mobile }: { fighter: FighterHud; session
       <ClassicKey keyLabel="W" name={keyName(fighter.wName, fighter.wShortLabel)} tone={fighter.gkShieldUp ? 'shield' : 'throw'} active={fighter.gkShieldUp} big={mobile} cooldown={fighter.wCooldown} maxCooldown={fighter.wMaxCooldown}
         onDown={() => input.setTouchAttack('w', true)} onUp={() => input.setTouchAttack('w', false)} />
       <ClassicKey keyLabel="E"
-        name={fighter.ultToggle ? `Hide ${fighter.hideState === 'up' ? 'ON' : fighter.hideState === 'broken' ? '✕' : 'OFF'}` : keyName(fighter.ultName, fighter.ultShortLabel)}
+        name={fighter.ultToggle ? `Hide ${fighter.hideState === 'up' ? 'ON' : fighter.hideState === 'broken' ? '✕' : 'OFF'}` : fighter.sosChanneling ? `${Math.round(fighter.sosCharge * 100)}%` : fighter.witchCanceling ? `${witchCancelSec(fighter)}s` : fighter.witchChanneling ? 'Cancel' : keyName(fighter.ultName, fighter.ultShortLabel)}
         tone={fighter.ultToggle ? 'shield' : 'ult'} big={mobile} active={fighter.ultActive}
         cooldown={fighter.ultActive ? 0 : fighter.ultCooldown} maxCooldown={fighter.ultMaxCooldown}
         onDown={() => input.setTouchUlt(true)} onUp={() => input.setTouchUlt(false)} />
@@ -647,7 +693,15 @@ function MobileUltButton({
         {fighter.ultShortLabel}
       </span>
       <span className="relative z-10 text-[8px] font-black uppercase tracking-widest opacity-75">
-        ULT
+        {fighter.sosChanneling
+          ? `${Math.round(fighter.sosCharge * 100)}%`
+          : fighter.witchCanceling
+            ? `${witchCancelSec(fighter)}s`
+            : fighter.witchChanneling
+              ? 'CHANNEL'
+              : fighter.ultChannel && ready
+                ? 'HOLD'
+                : 'ULT'}
       </span>
       <UltCooldownSweep fighter={fighter} round />
     </button>

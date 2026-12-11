@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { AdditiveBlending, type Group, type Mesh } from 'three';
 import { TENTACLE_WHIP_APEX_SEC } from '../engine/constants';
-import { tentacleWhipReach } from '../engine/warriors/tentacle';
+import { tentacleWhipEndZ, tentacleWhipReach, tentacleWhipStartZ } from '../engine/warriors/tentacle';
 import type { GameSimulation } from '../engine/simulation';
 import { gameSettings } from '../game/settings';
 
@@ -55,17 +55,20 @@ export function TentacleSlapLayer({ simulation }: { simulation: GameSimulation }
       const target = state.fighters[team === 0 ? 1 : 0];
       const dur = hen.tentacleWhipDuration;
       const e = dur - hen.tentacleWhipTimer;
-      const beforeApex = e < TENTACLE_WHIP_APEX_SEC;
+      const blockedAt = hen.tentacleWhipBlockedAt;
+      const blocked = blockedAt >= 0 && e >= blockedAt;
+      const beforeApex = e < TENTACLE_WHIP_APEX_SEC && !blocked;
       // Reach out to full length by the apex, then slither back just as slowly
-      const reach = tentacleWhipReach(e, dur);
+      // (or stop on an enemy Winion and slither back from there)
+      const reach = tentacleWhipReach(e, dur, blockedAt);
       // Arched high while extending, slammed flat at the apex
       const raise = beforeApex ? 1 - e / TENTACLE_WHIP_APEX_SEC : 0;
       const arch = 0.18 + raise * 1.1;
       const wave = calm ? 0 : Math.sin(e * 34) * (0.18 + raise * 0.25);
 
       const dir = hen.facingZ;
-      const startZ = hen.z + dir * 0.38;
-      const endZ = target.z + dir * 0.35;
+      const startZ = tentacleWhipStartZ(hen.z, dir);
+      const endZ = tentacleWhipEndZ(target.z, dir);
       const length = Math.abs(endZ - startZ) * Math.max(0.02, reach);
       const spacing = length / (SEGMENTS - 1);
 
@@ -104,7 +107,7 @@ export function TentacleSlapLayer({ simulation }: { simulation: GameSimulation }
         if (tip) w.tipGlow.position.copy(tip.position);
         const slam = beforeApex
           ? e / TENTACLE_WHIP_APEX_SEC
-          : Math.max(0, 1 - (e - TENTACLE_WHIP_APEX_SEC) / 0.12);
+          : Math.max(0, 1 - (e - (blocked ? blockedAt : TENTACLE_WHIP_APEX_SEC)) / 0.12);
         w.tipGlow.scale.setScalar(0.2 + slam * 0.45);
         w.tipGlow.visible = slam > 0.05;
       }

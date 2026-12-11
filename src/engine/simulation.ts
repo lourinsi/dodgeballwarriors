@@ -30,7 +30,11 @@ import {
   INK_GLOB_SPEED,
   INK_HIT_FLASH_SEC,
   INK_MAX_STACKS,
+  SOS_CHANNEL_MAX_SEC,
+  SOS_DURATION_SEC,
+  SOS_HP_COST,
   SOS_MOVE_MULT,
+  SOS_Q_INTERVAL_SEC,
   SUN_THORNS_DAMAGE,
   SUNRAY_PUSH_LOCK_SEC,
   SUNRAY_STEER_SPEED,
@@ -79,6 +83,19 @@ import {
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
   THROW_ANIM_DURATION_SEC,
+  WINION_EYEBALL_DAMAGE,
+  WINION_EYEBALL_RADIUS,
+  WINION_EYEBALL_REVEAL_DIST,
+  WINION_EYEBALL_SPEED,
+  WINION_EYEBALL_STEALTH_SEC,
+  WINION_FORWARD_OFFSET,
+  WINION_MAX_PER_TEAM,
+  WINION_HP,
+  WINION_RADIUS,
+  WITCH_CANCEL_SEC,
+  WITCH_DOCTORING_COOLDOWN_SEC,
+  WITCH_HEAL_AMOUNT,
+  WITCH_HEAL_TICK_SEC,
 } from './constants';
 import {
   type DamageType,
@@ -95,6 +112,7 @@ import {
   type Projectile,
   type SimEvent,
   type Team,
+  type Winion,
 } from './types';
 import {
   DEFAULT_WARRIOR_ID,
@@ -103,6 +121,13 @@ import {
   isWarriorId,
 } from './warriors/registry';
 import { sunrayBeam, sunrayHitsBody } from './warriors/sunray';
+import { isWitchLocked } from './warriors/witch';
+import {
+  tentacleExtendTime,
+  tentacleWhipEndZ,
+  tentacleWhipReach,
+  tentacleWhipStartZ,
+} from './warriors/tentacle';
 
 /**
  * Resolves the Vs AI opponent pick: a specific playable warrior id stays as-is,
@@ -172,10 +197,14 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     tentacleWhipDuration: 0,
     tentacleWhipResolved: true,
     tentacleWhipHit: false,
+    tentacleWhipBlockedAt: -1,
     tentacleDeflectTimer: 0,
     tentacleFlickTimer: 0,
     tentacleFlickDir: 1,
     speedOfSoundTimer: 0,
+    sosChanneling: false,
+    sosCharge: 0,
+    evadeChance: 0,
     siphonStacks: 0,
     demzoDigestTimer: 0,
     demzoGrabTimer: 0,
@@ -192,6 +221,9 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     gkHandEdge: 0,
     gkHandResolved: false,
     gkHandHit: false,
+    witchChanneling: false,
+    witchHealTimer: 0,
+    witchCancelTimer: 0,
     knockbackTimer: 0,
     knockbackFromX: 0,
     knockbackTargetX: 0,
@@ -215,6 +247,24 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
   };
 }
 
+/** Column order for lining up extra Winions: her lane first, then alternating sides */
+const WINION_SPOT_COLUMNS = [0, -1, 1, -2, 2, -3, 3];
+
+function createWinion(team: Team): Winion {
+  return {
+    id: 0,
+    active: false,
+    ownerTeam: team,
+    x: 0,
+    z: 0,
+    hp: 0,
+    radius: WINION_RADIUS,
+    attackTimer: 0,
+    age: 0,
+    spitTimer: 0,
+  };
+}
+
 function cloneFighter(fighter: FighterState): FighterState {
   return {
     ...fighter,
@@ -228,8 +278,14 @@ function hasSwordOut(team: Team, projectiles: readonly Projectile[]): boolean {
   return false;
 }
 
-function buildFighterHud(fighter: FighterState, projectiles: readonly Projectile[]): FighterHud {
+function buildFighterHud(
+  fighter: FighterState,
+  projectiles: readonly Projectile[],
+  winions: readonly Winion[],
+): FighterHud {
   const warrior = getWarriorDefinition(fighter.warriorId);
+  let winionCount = 0;
+  for (const w of winions) if (w.active && w.ownerTeam === fighter.team) winionCount++;
   return {
     team: fighter.team,
     warriorId: warrior.id,
@@ -254,6 +310,8 @@ function buildFighterHud(fighter: FighterState, projectiles: readonly Projectile
           ? fighter.hideState === 'up'
           : fighter.sunrayTimer > 0 ||
             fighter.speedOfSoundTimer > 0 ||
+            fighter.sosChanneling ||
+            fighter.witchChanneling ||
             fighter.gkCastTimer > 0 ||
             fighter.demzoHellfireCastTimer > 0 ||
             fighter.tentacleDeflectTimer > 0,
@@ -269,6 +327,11 @@ function buildFighterHud(fighter: FighterState, projectiles: readonly Projectile
     sunrayX: fighter.sunrayX,
     inkStacks: fighter.inkStacks,
     speedOfSoundActive: fighter.speedOfSoundTimer > 0,
+    sosChanneling: fighter.sosChanneling,
+    sosCharge: clamp(fighter.sosCharge / SOS_CHANNEL_MAX_SEC, 0, 1),
+    evadeChance: fighter.speedOfSoundTimer > 0 ? fighter.evadeChance : 0,
+    ultChannel: warrior.ultimate.kind === 'channel',
+    ultStance: warrior.ultimate.kind === 'stance',
     siphonStacks: fighter.siphonStacks,
     digesting: fighter.demzoDigestTimer > 0,
     gkShieldUp: fighter.gkShieldUp,
@@ -276,6 +339,11 @@ function buildFighterHud(fighter: FighterState, projectiles: readonly Projectile
     gkSwordOut: warrior.id === 'gods_knight' && hasSwordOut(fighter.team, projectiles),
     hellfireCasting: fighter.demzoHellfireCastTimer > 0,
     tentacleDeflecting: fighter.tentacleDeflectTimer > 0,
+    witchChanneling: fighter.witchChanneling,
+    witchCanceling: fighter.witchCancelTimer > 0,
+    witchCancelProgress: clamp(fighter.witchCancelTimer / WITCH_CANCEL_SEC, 0, 1),
+    winionActive: winionCount > 0,
+    winionCount,
     tentacleOut: fighter.tentacleWhipTimer > 0,
     stunned: fighter.statuses.stunned > 0,
     qName: warrior.primary?.shortLabel ?? 'Toss',
@@ -308,9 +376,13 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
     nextEntityId: source.nextEntityId,
     hitstopTimer: source.hitstopTimer,
     fighters: [f0, f1],
-    fightersHud: [buildFighterHud(f0, source.projectiles), buildFighterHud(f1, source.projectiles)],
+    fightersHud: [
+      buildFighterHud(f0, source.projectiles, source.winions),
+      buildFighterHud(f1, source.projectiles, source.winions),
+    ],
     projectiles: source.projectiles.map((p) => ({ ...p })),
     impacts: source.impacts.map((imp) => ({ ...imp })),
+    winions: source.winions.map((w) => ({ ...w })),
   };
 }
 
@@ -323,6 +395,8 @@ export class GameSimulation {
   private gameplayMode: GameplayMode = 'standard';
   private state: GameStateSnapshot;
   private events: SimEvent[] = [];
+  /** Deterministic xorshift32 for evade rolls (keeps matches reproducible) */
+  private rngState = 0x2545f491;
 
   constructor(
     warriorIds: [string, string] = [DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID],
@@ -345,9 +419,12 @@ export class GameSimulation {
       nextEntityId: 1,
       hitstopTimer: 0,
       fighters: [f0, f1],
-      fightersHud: [buildFighterHud(f0, []), buildFighterHud(f1, [])],
+      fightersHud: [buildFighterHud(f0, [], []), buildFighterHud(f1, [], [])],
       projectiles: [],
       impacts: [],
+      winions: Array.from({ length: WINION_MAX_PER_TEAM * 2 }, (_, i) =>
+        createWinion(i < WINION_MAX_PER_TEAM ? 0 : 1),
+      ),
     };
   }
 
@@ -368,6 +445,7 @@ export class GameSimulation {
     }
     this.state = this.createInitialState();
     this.events = [];
+    this.rngState = 0x2545f491;
     this.setPhase(phase);
   }
 
@@ -593,6 +671,10 @@ export class GameSimulation {
   public stun(target: FighterState, durationSec: number, x: number, z: number): void {
     this.applyStatus(target, 'stunned', durationSec);
     target.vx = 0;
+    // A stunned Fastboy stops charging and settles for the evade chance reached so far
+    if (target.sosChanneling) this.endSosChannel(target);
+    // A stunned (or knocked-back) Witch drops Witch Doctoring at once
+    if (target.witchChanneling || target.witchCancelTimer > 0) this.endWitchDoctoring(target);
     // A stunned Sun loses concentration: the Sunray stops at once
     if (target.sunrayTimer > 0) {
       target.sunrayTimer = 0;
@@ -676,7 +758,14 @@ export class GameSimulation {
       const digesting = fighter.demzoDigestTimer > 0;
       const casting = fighter.gkCastTimer > 0;
       const stunned = fighter.statuses.stunned > 0;
-      const rooted = fighter.demzoHellfireCastTimer > 0 || fighter.knockbackTimer > 0;
+      // Witch Doctoring (channel + cancel wind-down) roots her and locks Q; she can still
+      // summon a Winion while healing, but not during the cancel wind-down
+      const witchLocked = isWitchLocked(fighter);
+      const rooted =
+        fighter.demzoHellfireCastTimer > 0 ||
+        fighter.knockbackTimer > 0 ||
+        fighter.sosChanneling ||
+        witchLocked;
       if (channeling) {
         // moveX steers the beam lane instead of Sun (not while it is slapped away)
         fighter.vx = 0;
@@ -698,9 +787,14 @@ export class GameSimulation {
       }
 
       if (!stunned && !channeling) {
+        // Charging Speed of Sound: no casting at all until the channel ends
         const qBlocked =
-          digesting || casting || (warrior.canPrimary !== undefined && !warrior.canPrimary(fighter, this));
-        const wBlocked = digesting || casting;
+          digesting ||
+          casting ||
+          fighter.sosChanneling ||
+          witchLocked ||
+          (warrior.canPrimary !== undefined && !warrior.canPrimary(fighter, this));
+        const wBlocked = digesting || casting || fighter.sosChanneling || fighter.witchCancelTimer > 0;
         if (this.gameplayMode === 'classic') {
           if (fighter.queuedThrow && fighter.throwLockout <= 0) {
             const queued = fighter.queuedThrow;
@@ -717,6 +811,20 @@ export class GameSimulation {
           if (input.ult && !fighter.ultWasDown && !digesting && !casting) {
             warrior.onUseUltimate(fighter, this);
           }
+        } else if (warrior.ultimate.kind === 'channel') {
+          this.updateSosChannel(fighter, input.ult, dt, digesting || casting);
+        } else if (warrior.ultimate.kind === 'stance') {
+          // One action per press (start / cancel); the kit owns its cooldown
+          if (input.ult && !fighter.ultWasDown && !digesting && !casting) {
+            const movedVx = fighter.vx;
+            const wasChanneling = fighter.witchChanneling;
+            warrior.onUseUltimate(fighter, this);
+            // Movement for this tick already ran: a channel that just began takes it back
+            if (!wasChanneling && fighter.witchChanneling && movedVx !== 0) {
+              fighter.x = clamp(fighter.x - movedVx * dt, PLAYER_MIN_X, PLAYER_MAX_X);
+              fighter.vx = 0;
+            }
+          }
         } else if (input.ult && !digesting && !casting) {
           this.tryUseUltimate(fighter);
         }
@@ -731,7 +839,8 @@ export class GameSimulation {
       if (this.state.status !== 'playing') break;
     }
 
-    // 2. Advance projectiles & resolve collisions
+    // 2. Winion turrets spit, then projectiles advance & resolve collisions
+    this.updateWinions(dt);
     this.updateProjectiles(dt);
 
     // 3. Resolve match timer expiration
@@ -858,6 +967,8 @@ export class GameSimulation {
   private updateWarriorEffects(fighter: FighterState, dt: number): void {
     fighter.sunThornsTimer = Math.max(0, fighter.sunThornsTimer - dt);
 
+    if (fighter.witchChanneling || fighter.witchCancelTimer > 0) this.updateWitchDoctoring(fighter, dt);
+
     if (fighter.gkHandActive) {
       fighter.gkHandAge += dt;
       if (!fighter.gkHandResolved && fighter.gkHandAge >= GODS_HAND_TELEGRAPH_SEC) {
@@ -872,6 +983,8 @@ export class GameSimulation {
     if (fighter.tentacleWhipTimer > 0) {
       fighter.tentacleWhipTimer = Math.max(0, fighter.tentacleWhipTimer - dt);
       const elapsed = fighter.tentacleWhipDuration - fighter.tentacleWhipTimer;
+      // An enemy Winion in the lane stops the tentacle before it can reach Witch
+      if (!fighter.tentacleWhipResolved) this.checkTentacleWinionBlock(fighter, elapsed);
       if (!fighter.tentacleWhipResolved && elapsed >= TENTACLE_WHIP_APEX_SEC - 1e-6) {
         fighter.tentacleWhipResolved = true;
         this.resolveTentacleSlap(fighter);
@@ -894,6 +1007,7 @@ export class GameSimulation {
       if (fighter.speedOfSoundTimer <= 0) {
         // Supersonic over: back to the normal Q rhythm, with Q ready right away
         fighter.speedOfSoundTimer = 0;
+        fighter.evadeChance = 0;
         fighter.attackInterval = getWarriorDefinition(fighter.warriorId).attackInterval;
         fighter.attackTimer = 0;
         fighter.qCooldown = 0;
@@ -933,7 +1047,7 @@ export class GameSimulation {
     let hit = false;
     let damage = 0;
     if (Math.abs(target.x - hen.x) <= TENTACLE_SLAP_HALF_WIDTH + target.radius) {
-      if (this.isInvulnerable(target)) {
+      if (this.isInvulnerable(target) || this.rollEvade(target)) {
         target.dodgesCount += 1;
         this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
       } else if (target.gkShieldUp || target.tentacleDeflectTimer > 0) {
@@ -952,6 +1066,44 @@ export class GameSimulation {
     target.inkStacks = 0;
     this.dealDamage(hen, target, damage, 'standard', target.x, target.z, true);
     this.applyThorns(hen, target, damage);
+  }
+
+  /**
+   * Tentacle Slap vs an enemy Winion: once the tip reaches a Winion standing in the lane,
+   * the slap is spent on it (the Winion dies, the target is untouched) and the tentacle
+   * slithers home from there as if the attack had finished. Q cools down once it is home.
+   */
+  private checkTentacleWinionBlock(hen: FighterState, elapsed: number): void {
+    const target = this.getOpponent(hen);
+    const dir = hen.facingZ;
+    const startZ = tentacleWhipStartZ(hen.z, dir);
+    const span = Math.abs(tentacleWhipEndZ(target.z, dir) - startZ);
+    if (span <= 1e-3) return;
+    // The first enemy Winion down the lane (fraction of full reach to its near side)
+    let guard: Winion | null = null;
+    let guardReach = Infinity;
+    for (const w of this.state.winions) {
+      if (!w.active || w.ownerTeam !== target.team) continue;
+      if (Math.abs(w.x - hen.x) > TENTACLE_SLAP_HALF_WIDTH + w.radius) continue;
+      const wr = clamp(((w.z - dir * w.radius) - startZ) * dir / span, 0, 1);
+      if (wr < guardReach) {
+        guardReach = wr;
+        guard = w;
+      }
+    }
+    if (!guard) return;
+    const reach = tentacleWhipReach(Math.min(elapsed, TENTACLE_WHIP_APEX_SEC), hen.tentacleWhipDuration);
+    if (reach < guardReach) return;
+    hen.tentacleWhipResolved = true;
+    hen.tentacleWhipHit = false;
+    hen.tentacleWhipBlockedAt = elapsed;
+    // Retract over the same time the way out to the Winion took
+    const back = tentacleExtendTime(guardReach);
+    hen.tentacleWhipTimer = back;
+    hen.tentacleWhipDuration = elapsed + back;
+    hen.throwAnimTimer = Math.min(hen.throwAnimTimer, back);
+    this.killWinion(guard);
+    this.emit({ type: 'tentacle_slap', team: hen.team, x: hen.x, z: guard.z, hit: false, damage: 0 });
   }
 
   /** An enemy Divine Aegis or Flick stops the slap; the shield / stance is spent and Hentopius is stunned */
@@ -988,6 +1140,7 @@ export class GameSimulation {
     proj.vz = -dirZ * speed * Math.cos(angle);
     proj.vx = side * speed * Math.sin(angle);
     proj.dodgedBy = undefined;
+    proj.evadeRolled = false;
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
     proj.flickBounces = FLICK_MAX_BOUNCES;
@@ -1010,6 +1163,24 @@ export class GameSimulation {
    */
   private checkSunrayDeflect(sun: FighterState): void {
     const foe = this.getOpponent(sun);
+    // An enemy Winion in the beam absorbs it: it dies and the beam is shoved to the far
+    // edge away from it, exactly like a Flick
+    // (the first one along the beam, nearest Sun)
+    let guard: Winion | null = null;
+    if (sun.sunrayPushTimer <= 0) {
+      const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX);
+      for (const w of this.state.winions) {
+        if (!w.active || w.ownerTeam !== foe.team) continue;
+        if (!sunrayHitsBody(beam, w.x, w.z, w.radius)) continue;
+        if (!guard || Math.abs(w.z - sun.z) < Math.abs(guard.z - sun.z)) guard = w;
+      }
+    }
+    if (guard) {
+      this.killWinion(guard);
+      sun.sunrayX = guard.x >= 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
+      sun.sunrayPushTimer = SUNRAY_PUSH_LOCK_SEC;
+      return;
+    }
     const flicking = foe.tentacleDeflectTimer > 0;
     if ((!flicking && !foe.gkShieldUp) || sun.sunrayPushTimer > 0) return;
     if (!sunrayHitsBody(sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX), foe.x, foe.z, foe.radius)) return;
@@ -1045,7 +1216,7 @@ export class GameSimulation {
   /** One Sunray damage tick down the beam lane (full court length) */
   private sunrayTick(sun: FighterState): void {
     const target = this.getOpponent(sun);
-    if (this.isInvulnerable(target)) return;
+    if (this.isInvulnerable(target) || this.rollEvade(target)) return;
     // The hitbox is the drawn beam itself (angled capsule, tip included)
     const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX);
     if (!sunrayHitsBody(beam, target.x, target.z, target.radius)) return;
@@ -1101,7 +1272,7 @@ export class GameSimulation {
         : Math.hypot(target.x - gk.gkHandX, target.z - gk.gkHandZ) <= GODS_HAND_RADIUS + target.radius;
     let hit = false;
     if (inReach) {
-      if (this.isInvulnerable(target)) {
+      if (this.isInvulnerable(target) || this.rollEvade(target)) {
         target.dodgesCount += 1;
         this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
       } else if (target.hideState === 'up') {
@@ -1293,6 +1464,295 @@ export class GameSimulation {
     this.startTaunt(fighter, lines[pick], TAUNT_DURATION_SEC);
   }
 
+  /**
+   * Fastboy E: hold to charge for up to SOS_CHANNEL_MAX_SEC (rooted, no casting). The
+   * longer the hold, the higher the evade chance of the Speed of Sound that follows
+   * (0% at 0s -> 100% at 3s). Releasing or reaching 3s starts it.
+   */
+  private updateSosChannel(fighter: FighterState, ultHeld: boolean, dt: number, locked: boolean): void {
+    if (fighter.sosChanneling) {
+      fighter.sosCharge = Math.min(SOS_CHANNEL_MAX_SEC, fighter.sosCharge + dt);
+      if (!ultHeld || fighter.sosCharge >= SOS_CHANNEL_MAX_SEC - 1e-6) this.endSosChannel(fighter);
+      return;
+    }
+    if (
+      ultHeld &&
+      !fighter.ultWasDown &&
+      !locked &&
+      fighter.ultCooldown <= 0 &&
+      fighter.speedOfSoundTimer <= 0 &&
+      fighter.jumpTimer <= 0 &&
+      fighter.hp > 0
+    ) {
+      fighter.sosChanneling = true;
+      fighter.sosCharge = 0;
+      // Movement for this tick already ran before the channel began: take it back
+      fighter.x = clamp(fighter.x - fighter.vx * dt, PLAYER_MIN_X, PLAYER_MAX_X);
+      fighter.vx = 0;
+    }
+  }
+
+  /** Channel over (released, full, or stunned): Speed of Sound starts with the evade chance reached */
+  private endSosChannel(fighter: FighterState): void {
+    const chance = clamp(fighter.sosCharge / SOS_CHANNEL_MAX_SEC, 0, 1);
+    fighter.sosChanneling = false;
+    fighter.sosCharge = 0;
+    fighter.evadeChance = chance;
+    fighter.hp = Math.max(1, fighter.hp - SOS_HP_COST);
+    fighter.speedOfSoundTimer = SOS_DURATION_SEC;
+    fighter.attackInterval = SOS_Q_INTERVAL_SEC;
+    fighter.attackTimer = 0;
+    fighter.qCooldown = 0;
+    fighter.ultCooldown = fighter.ultMaxCooldown;
+    this.emit({ type: 'speed_of_sound', team: fighter.team, x: fighter.x, z: fighter.z, evade: chance });
+  }
+
+  /**
+   * Witch W: a 1 HP Winion pops up in front of her. Older Winions stay (she builds an
+   * army); if the spot is taken it lines up further toward the net, then beside them.
+   * It never moves, and spits its first eyeball right away. Returns false at the cap.
+   */
+  public summonWinion(witch: FighterState): boolean {
+    const base = witch.team * WINION_MAX_PER_TEAM;
+    let winion: Winion | null = null;
+    for (let k = 0; k < WINION_MAX_PER_TEAM; k++) {
+      const w = this.state.winions[base + k];
+      if (!w.active) {
+        winion = w;
+        break;
+      }
+    }
+    if (!winion) return false;
+    // "In front" = toward the opponent (team 0 faces -Z, team 1 faces +Z)
+    const [x, z] = this.findWinionSpot(witch);
+    winion.id = this.state.nextEntityId++;
+    winion.active = true;
+    winion.hp = WINION_HP;
+    winion.radius = WINION_RADIUS;
+    winion.x = x;
+    winion.z = z;
+    winion.age = 0;
+    winion.spitTimer = 0;
+    winion.attackTimer = 0;
+    witch.throwAnimTimer = THROW_ANIM_DURATION_SEC;
+    this.emit({ type: 'winion_summon', team: witch.team, x: winion.x, z: winion.z });
+    this.spitEyeball(winion);
+    return true;
+  }
+
+  /**
+   * Where a new Winion stands: right in front of Witch, or - if one of hers already
+   * stands there - the next free spot in a column toward the net, then in the columns
+   * beside it (always on her own half). Overlaps the front spot if all are taken.
+   */
+  private findWinionSpot(witch: FighterState): [number, number] {
+    const fwd = witch.facingZ;
+    const x0 = clamp(witch.x, PLAYER_MIN_X, PLAYER_MAX_X);
+    const z0 = witch.z + fwd * WINION_FORWARD_OFFSET;
+    const step = WINION_RADIUS * 2 + 0.06;
+    for (const col of WINION_SPOT_COLUMNS) {
+      const x = x0 + col * step;
+      if (x < PLAYER_MIN_X - 1e-6 || x > PLAYER_MAX_X + 1e-6) continue;
+      for (let row = 0; row < 6; row++) {
+        const z = z0 + fwd * row * step;
+        // Stay on her own half, clear of the net
+        if (z * -fwd < 1.0) break;
+        let taken = false;
+        for (const w of this.state.winions) {
+          if (!w.active || w.ownerTeam !== witch.team) continue;
+          const dx = w.x - x;
+          const dz = w.z - z;
+          if (dx * dx + dz * dz < (step - 0.02) * (step - 0.02)) {
+            taken = true;
+            break;
+          }
+        }
+        if (!taken) return [x, z];
+      }
+    }
+    return [x0, z0];
+  }
+
+  /** The Winion sacrifices its 1 HP */
+  private killWinion(winion: Winion): void {
+    winion.hp = 0;
+    winion.active = false;
+    this.emit({ type: 'winion_death', team: winion.ownerTeam, x: winion.x, z: winion.z });
+  }
+
+  /** Projectile overlap with a circle at (x, z) (Hellfire walls use their box) */
+  private projectileTouches(proj: Projectile, x: number, z: number, radius: number): boolean {
+    const dx = proj.x - x;
+    const dz = proj.z - z;
+    if (proj.halfWidth !== undefined) {
+      return Math.abs(dx) <= proj.halfWidth + radius && Math.abs(dz) <= proj.radius + radius;
+    }
+    const r = proj.radius + radius;
+    return dx * dx + dz * dz <= r * r;
+  }
+
+  /**
+   * Winions stand guard. Each keeps exactly one eyeball in the air: it spits on summon,
+   * and again the moment that eyeball's flight ends (hit, blocked, dodged off the court
+   * or batted back), for as long as the Winion is alive.
+   */
+  private updateWinions(dt: number): void {
+    if (this.state.status !== 'playing') return;
+    for (const winion of this.state.winions) {
+      if (!winion.active) continue;
+      winion.age += dt;
+      winion.spitTimer = Math.max(0, winion.spitTimer - dt);
+      if (!this.hasLiveEyeball(winion)) this.spitEyeball(winion);
+    }
+  }
+
+  /** Its own eyeball still flying for its side (one batted back no longer counts) */
+  private hasLiveEyeball(winion: Winion): boolean {
+    for (const proj of this.state.projectiles) {
+      if (proj.winionId === winion.id && proj.ownerTeam === winion.ownerTeam) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Winion eyeball: aimed in a straight line at the opponent's spot right now
+   * (no homing), visible at first, then stealthed mid-flight.
+   */
+  private spitEyeball(winion: Winion): void {
+    const owner = this.state.fighters[winion.ownerTeam];
+    const opponent = this.getOpponent(owner);
+    const forward = owner.facingZ;
+    const spawnX = winion.x;
+    const spawnZ = winion.z + forward * (winion.radius + WINION_EYEBALL_RADIUS + 0.05);
+    let dx = opponent.x - spawnX;
+    let dz = opponent.z - spawnZ;
+    // Never fire backwards (the opponent is always across the net, but stay safe)
+    if (Math.sign(dz) !== forward) dz = forward * Math.max(1, Math.abs(dz));
+    const len = Math.hypot(dx, dz) || 1;
+    dx /= len;
+    dz /= len;
+    // One eyeball in the air at a time: the next spits once this one's flight ends
+    winion.attackTimer = 0;
+    winion.spitTimer = 0.35;
+    const projectile: Projectile = {
+      id: this.state.nextEntityId++,
+      ownerTeam: winion.ownerTeam,
+      visualType: 'winion_eyeball',
+      x: spawnX,
+      y: PROJECTILE_SPAWN_Y,
+      z: spawnZ,
+      vx: dx * WINION_EYEBALL_SPEED,
+      vz: dz * WINION_EYEBALL_SPEED,
+      radius: WINION_EYEBALL_RADIUS,
+      damage: WINION_EYEBALL_DAMAGE,
+      damageType: 'standard',
+      age: 0,
+      isStealthEyeball: true,
+      winionId: winion.id,
+      flightElapsed: 0,
+      isInvisible: false,
+    };
+    this.state.projectiles.push(projectile);
+    this.emit({
+      type: 'throw',
+      team: winion.ownerTeam,
+      warriorId: owner.warriorId,
+      x: spawnX,
+      z: spawnZ,
+      visualType: 'winion_eyeball',
+    });
+  }
+
+  /**
+   * Stealth eyeball: vanishes after 1s in flight and pops back into view a few units
+   * before it lands (within REVEAL_DIST of the target's line, so a dodged one still
+   * reappears as it reaches the baseline instead of sailing off unseen)
+   */
+  private updateEyeballStealth(proj: Projectile, target: FighterState, dt: number): void {
+    proj.flightElapsed = (proj.flightElapsed ?? 0) + dt;
+    if (proj.stealthRevealed) return;
+    if (Math.abs(target.z - proj.z) <= WINION_EYEBALL_REVEAL_DIST) {
+      if (proj.isInvisible) proj.revealedAt = proj.flightElapsed;
+      proj.isInvisible = false;
+      proj.stealthRevealed = true;
+    } else if (proj.flightElapsed >= WINION_EYEBALL_STEALTH_SEC) {
+      proj.isInvisible = true;
+    }
+  }
+
+  /**
+   * Witch E. Idle: start channeling (needs the cooldown). Channeling: start the 2s
+   * cancel wind-down. Already winding down: nothing.
+   */
+  public toggleWitchDoctoring(witch: FighterState): void {
+    if (witch.witchCancelTimer > 0) return;
+    if (witch.witchChanneling) {
+      witch.witchCancelTimer = WITCH_CANCEL_SEC;
+      this.emit({
+        type: 'skill',
+        team: witch.team,
+        warriorId: witch.warriorId,
+        skillId: 'witch_cancel',
+        x: witch.x,
+        z: witch.z,
+      });
+      return;
+    }
+    if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.statuses.stunned > 0 || witch.hp <= 0) return;
+    witch.witchChanneling = true;
+    witch.witchHealTimer = WITCH_HEAL_TICK_SEC;
+    witch.witchCancelTimer = 0;
+    witch.vx = 0;
+    this.emit({
+      type: 'skill',
+      team: witch.team,
+      warriorId: witch.warriorId,
+      skillId: 'witch_doctoring',
+      x: witch.x,
+      z: witch.z,
+    });
+  }
+
+  /** Witch Doctoring over (cancel finished, or broken by a stun): the 2s cooldown starts */
+  private endWitchDoctoring(witch: FighterState): void {
+    witch.witchChanneling = false;
+    witch.witchCancelTimer = 0;
+    witch.witchHealTimer = 0;
+    witch.ultCooldown = WITCH_DOCTORING_COOLDOWN_SEC;
+  }
+
+  /** Witch Doctoring tick: +1 HP every 0.5s while channeling; the cancel wind-down heals nothing */
+  private updateWitchDoctoring(witch: FighterState, dt: number): void {
+    if (witch.witchCancelTimer > 0) {
+      witch.witchCancelTimer -= dt;
+      if (witch.witchCancelTimer <= 1e-6) this.endWitchDoctoring(witch);
+      return;
+    }
+    if (!witch.witchChanneling) return;
+    witch.witchHealTimer -= dt;
+    if (witch.witchHealTimer > 1e-6) return;
+    witch.witchHealTimer += WITCH_HEAL_TICK_SEC;
+    if (witch.hp <= 0 || witch.hp >= witch.maxHp) return;
+    const amount = Math.min(WITCH_HEAL_AMOUNT, witch.maxHp - witch.hp);
+    witch.hp += amount;
+    this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount });
+  }
+
+  private nextRandom(): number {
+    let x = this.rngState | 0;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    this.rngState = x;
+    return (x >>> 0) / 4294967296;
+  }
+
+  /** Speed of Sound: an incoming attack is evaded with the chance the channel built up */
+  private rollEvade(target: FighterState): boolean {
+    if (target.speedOfSoundTimer <= 0 || target.evadeChance <= 0) return false;
+    return target.evadeChance >= 1 || this.nextRandom() < target.evadeChance;
+  }
+
   private tryUseUltimate(fighter: FighterState): void {
     if (fighter.statuses.stunned > 0) return;
     const warrior = getWarriorDefinition(fighter.warriorId);
@@ -1354,6 +1814,21 @@ export class GameSimulation {
 
       const targetTeam: Team = proj.ownerTeam === 0 ? 1 : 0;
       const target = this.state.fighters[targetTeam];
+
+      if (proj.isStealthEyeball) this.updateEyeballStealth(proj, target, dt);
+
+      // An enemy Winion bodyguards its Witch: it absorbs the first attack that touches it
+      // and dies. Everything is absorbed - balls, a Hellfire column (only that one), the
+      // Sacred Sword (which frees God's Knight to throw again).
+      let absorbed = false;
+      for (const guard of this.state.winions) {
+        if (!guard.active || guard.ownerTeam !== targetTeam) continue;
+        if (!this.projectileTouches(proj, guard.x, guard.z, guard.radius)) continue;
+        this.killWinion(guard);
+        absorbed = true;
+        break;
+      }
+      if (absorbed) continue;
       const dx = proj.x - target.x;
       const dz = proj.z - target.z;
       const hitRadius = proj.radius + target.radius;
@@ -1368,7 +1843,16 @@ export class GameSimulation {
       }
 
       // Invulnerable / airborne fighters (e.g., Cat Leap) let balls fly straight underneath!
-      if (this.isInvulnerable(target)) {
+      let evaded = this.isInvulnerable(target);
+      if (!evaded && target.speedOfSoundTimer > 0 && target.evadeChance > 0) {
+        // One evade roll per ball (it then flies straight through, or hits for real)
+        if (proj.dodgedBy) evaded = true;
+        else if (!proj.evadeRolled) {
+          proj.evadeRolled = true;
+          evaded = this.rollEvade(target);
+        }
+      }
+      if (evaded) {
         if (!proj.dodgedBy) {
           proj.dodgedBy = true;
           target.dodgesCount += 1;
@@ -1404,6 +1888,7 @@ export class GameSimulation {
         proj.ownerTeam = target.team;
         proj.vz = -proj.vz * GK_DEFLECT_SPEED_MULT;
         proj.dodgedBy = undefined;
+        proj.evadeRolled = false;
         if (proj.tickTimer !== undefined) proj.tickTimer = 0;
         // A blocked Hellfire column can burn its caster right away
         if (proj.burnShared) attacker.hellfireTickTimer = 0;
@@ -1493,8 +1978,8 @@ export class GameSimulation {
 
   private syncHudSummary(): void {
     this.state.fightersHud = [
-      buildFighterHud(this.state.fighters[0], this.state.projectiles),
-      buildFighterHud(this.state.fighters[1], this.state.projectiles),
+      buildFighterHud(this.state.fighters[0], this.state.projectiles, this.state.winions),
+      buildFighterHud(this.state.fighters[1], this.state.projectiles, this.state.winions),
     ];
   }
 }

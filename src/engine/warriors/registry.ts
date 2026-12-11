@@ -5,7 +5,7 @@ import { FASTBOY_WARRIOR } from './fastboy';
 import { HENTOPIUS_WARRIOR } from './hentopius';
 import { DEMZO_WARRIOR } from './demzo';
 import { GODS_KNIGHT_WARRIOR } from './godsKnight';
-import { WITCH_WARRIOR } from './roster';
+import { WITCH_WARRIOR } from './witch';
 import { SUN_WARRIOR } from './sun';
 
 export const DEFAULT_WARRIOR_ID = 'cat';
@@ -31,6 +31,7 @@ export const PLAYABLE_WARRIOR_IDS: readonly string[] = [
   'boar',
   'demzo',
   'gods_knight',
+  'witch',
 ];
 
 export const WARRIOR_REGISTRY: Readonly<Record<string, WarriorDefinition>> =

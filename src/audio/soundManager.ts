@@ -220,6 +220,28 @@ export class SoundManager {
         case 'skill': {
           if (ev.skillId === 'sun_star') this.playCue('sun_star');
           else if (ev.skillId === 'divine_aegis') this.playCue('gk_aegis_up');
+          else if (ev.skillId === 'witch_doctoring') {
+            this.playCue('witch_regen_start');
+            this.playCue('witch_regen_voice');
+          } else if (ev.skillId === 'witch_cancel') this.playCue('witch_regen_stop');
+          break;
+        }
+
+        case 'winion_summon': {
+          this.playCue('winion_summon');
+          this.playCue('winion_summon_voice');
+          break;
+        }
+
+        case 'winion_death': {
+          this.playCue('winion_death');
+          this.playCue('winion_death_voice');
+          this.vibrate(20);
+          break;
+        }
+
+        case 'witch_heal': {
+          this.playCue('witch_heal_tick');
           break;
         }
 

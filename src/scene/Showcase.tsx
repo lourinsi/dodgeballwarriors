@@ -5,8 +5,18 @@ import { GameSimulation } from '../engine/simulation';
 import type { Team } from '../engine/types';
 import { WARRIOR_ROSTER } from '../engine/warriors/registry';
 import { STANDARD_LEAP_DURATION_SEC, STANDARD_TAUNT_DURATION_SEC } from '../engine/warriors/standardKit';
-import { GODS_HAND_CAST_SEC, TENTACLE_WHIP_SEC, THROW_ANIM_DURATION_SEC } from '../engine/constants';
+import {
+  GODS_HAND_CAST_SEC,
+  SOS_CHANNEL_MAX_SEC,
+  TENTACLE_WHIP_SEC,
+  THROW_ANIM_DURATION_SEC,
+  WINION_FORWARD_OFFSET,
+  WINION_MAX_PER_TEAM,
+  WITCH_CANCEL_SEC,
+  WITCH_HEAL_TICK_SEC,
+} from '../engine/constants';
 import { WarriorRig } from './warriors/WarriorRig';
+import { WinionLayer } from './WinionLayer';
 
 const POSES = ['idle', 'run', 'throw', 'leap', 'taunt', 'hit', 'ko', 'hide', 'skill'] as const;
 /** 'skill' pose: first half of each cycle shows the W effect, second half the E effect */
@@ -44,6 +54,9 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.sunThornsTimer = 0;
       f.sunrayTimer = 0;
       f.speedOfSoundTimer = 0;
+      f.sosChanneling = false;
+      f.sosCharge = 0;
+      f.evadeChance = 0;
       f.wCooldown = 0;
       f.ultCooldown = 0;
       f.demzoDigestTimer = 0;
@@ -53,9 +66,14 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.gkHandActive = false;
       f.demzoHellfireCastTimer = 0;
       f.tentacleWhipTimer = 0;
+      f.tentacleWhipBlockedAt = -1;
       f.tentacleDeflectTimer = 0;
       f.tentacleFlickTimer = 0;
       f.statuses.stunned = 0;
+      f.witchChanneling = false;
+      f.witchCancelTimer = 0;
+      const winion = e.sim.getState().winions[team * WINION_MAX_PER_TEAM];
+      winion.active = false;
       if (e.id === 'boar') {
         f.hideState = pose === 'hide' ? HIDE_CYCLE[Math.floor(t / HIDE_STEP_SEC) % HIDE_CYCLE.length] : 'off';
       }
@@ -87,6 +105,12 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           f.sunThornsTimer = half - since;
           f.wCooldown = 5 - since;
           f.gkShieldUp = true;
+          // Witch: Winion pops up in front of her and spits on a loop (dies into smoke at the switch)
+          winion.active = true;
+          winion.x = e.x;
+          winion.z = f.facingZ * WINION_FORWARD_OFFSET;
+          winion.age = since;
+          winion.spitTimer = since % 0.8 < 0.35 ? 0.35 - (since % 0.8) : 0;
           // Demzo: grab (0.25s) toward a ball out front, then digest
           if (since < 0.25) {
             f.demzoGrabTimer = 0.25 - since;
@@ -111,7 +135,16 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           f.sunrayTimer = half - since;
           f.sunrayX = e.x + Math.sin(t * 2.2) * 3;
           f.ultCooldown = f.ultMaxCooldown - since;
-          f.speedOfSoundTimer = half - since;
+          // Witch Doctoring: channel (runes, float, hand-seal), then the cancel wind-down (ring fills)
+          f.witchChanneling = true;
+          f.witchHealTimer = WITCH_HEAL_TICK_SEC - (since % WITCH_HEAL_TICK_SEC);
+          f.witchCancelTimer = since < half * 0.55 ? 0 : WITCH_CANCEL_SEC * (1 - (since - half * 0.55) / (half * 0.45));
+          // Fastboy: hold to charge for the first half of the pose, then supersonic with that evade
+          const charging = since < half * 0.55;
+          f.sosChanneling = charging;
+          f.sosCharge = charging ? (since / (half * 0.55)) * SOS_CHANNEL_MAX_SEC : 0;
+          f.evadeChance = 0.7;
+          f.speedOfSoundTimer = charging ? 0 : half - since;
           if (since > half * 0.5) f.vx = f.moveSpeed * (team === 0 ? -1 : 1);
         }
       } else if (pose === 'hit') {
@@ -186,6 +219,11 @@ export function Showcase() {
         {entries.map((e) => (
           <WarriorRig key={`${e.id}-${team}`} warriorId={e.id} simulation={e.sim} team={team} />
         ))}
+        {entries
+          .filter((e) => e.id === 'witch')
+          .map((e) => (
+            <WinionLayer key={`winion-${team}`} simulation={e.sim} teams={[team]} />
+          ))}
         <OrbitControls target={[0, single ? 0.8 : 0.9, 0]} enableDamping makeDefault />
       </Canvas>
 

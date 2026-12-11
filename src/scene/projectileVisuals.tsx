@@ -265,6 +265,103 @@ function EyeCore({ team }: { team: Team }) {
   );
 }
 
+/**
+ * Witch Hex Bolt: a dark violet hex orb caged in a glowing green rune shell,
+ * with a team-tinted rim so Blue / Red stays readable.
+ */
+function HexBoltCore({ team }: { team: Team }) {
+  const c = teamTint(team);
+  return (
+    <group>
+      <mesh castShadow>
+        <sphereGeometry args={[BALL_R * 0.62, 20, 16]} />
+        <meshStandardMaterial color="#2a0f4a" emissive="#7c3aed" emissiveIntensity={1.1} roughness={0.35} />
+      </mesh>
+      {/* Rune cage: two crossed glowing octahedra */}
+      <mesh scale={BALL_R * 0.95}>
+        <octahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial color="#86efac" emissive="#22c55e" emissiveIntensity={1.6} wireframe transparent opacity={0.9} />
+      </mesh>
+      <mesh scale={BALL_R * 0.95} rotation={[0, Math.PI / 4, Math.PI / 4]}>
+        <octahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial color="#d8b4fe" emissive="#a855f7" emissiveIntensity={1.4} wireframe transparent opacity={0.8} />
+      </mesh>
+      {/* Team rim */}
+      <mesh rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[BALL_R * 0.78, BALL_R * 0.07, 6, 24]} />
+        <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.4} roughness={0.3} />
+      </mesh>
+    </group>
+  );
+}
+
+/** Ref-art eyeball: cyan iris with red veins and a grey pupil, team-tinted limbal ring */
+/** Modelled eyeball radius; ProjectilesLayer scales it so the drawn eye matches WINION_EYEBALL_RADIUS */
+export const EYEBALL_MODEL_RADIUS = BALL_R * 0.95;
+
+function EyeballCore({ team }: { team: Team }) {
+  const c = teamTint(team);
+  const r = EYEBALL_MODEL_RADIUS;
+  return (
+    <group>
+      <mesh castShadow>
+        <sphereGeometry args={[r, 26, 20]} />
+        <meshPhysicalMaterial color="#fbf6ee" roughness={0.18} clearcoat={1} clearcoatRoughness={0.08} />
+      </mesh>
+      {/* Team limbal ring around the iris */}
+      <mesh position={[0, 0, r * 0.8]} scale={[1, 1, 0.38]}>
+        <sphereGeometry args={[r * 0.56, 22, 14]} />
+        <meshStandardMaterial color={c.dark} emissive={c.glow} emissiveIntensity={0.7} roughness={0.3} />
+      </mesh>
+      {/* Glowing cyan iris */}
+      <mesh position={[0, 0, r * 0.84]} scale={[1, 1, 0.4]}>
+        <sphereGeometry args={[r * 0.47, 22, 14]} />
+        <meshStandardMaterial color="#5eead4" emissive="#22d3ee" emissiveIntensity={1.5} roughness={0.25} />
+      </mesh>
+      {/* Grey pupil + catchlight */}
+      <mesh position={[0, 0, r * 0.97]} scale={[1, 1, 0.4]}>
+        <sphereGeometry args={[r * 0.21, 16, 10]} />
+        <meshStandardMaterial color="#3f4652" roughness={0.12} />
+      </mesh>
+      <mesh position={[r * 0.14, r * 0.16, r * 1.02]}>
+        <sphereGeometry args={[r * 0.07, 8, 6]} />
+        <meshBasicMaterial color="#ffffff" />
+      </mesh>
+      {/* Bloodshot veins creeping toward the iris */}
+      {[0.2, 1.4, 2.6, 3.8, 5.0].map((a, i) => (
+        // Meridian arcs from just outside the iris back over the sclera
+        <group key={i} rotation={[0, 0, a]}>
+          <mesh rotation={[0, -Math.PI / 2, 0.6 + (i % 2) * 0.12]}>
+            <torusGeometry args={[r * 1.005, r * 0.024, 4, 14, 0.75 + (i % 3) * 0.12]} />
+            <meshStandardMaterial color="#e0294a" roughness={0.5} />
+          </mesh>
+        </group>
+      ))}
+      {/* Optic-nerve wisps trailing behind (local -Z = behind its travel) */}
+      {[
+        [0, 0, 0.0, 1.0],
+        [0.32, 0.18, 0.45, 0.78],
+        [-0.3, -0.16, -0.5, 0.7],
+      ].map(([x, y, bend, len], i) => (
+        <group key={i} position={[x * r, y * r, -r * 0.78]} rotation={[-Math.PI / 2 + y * 0.6, 0, x * 0.5]}>
+          <mesh position={[0, r * 0.55 * len, 0]} rotation={[0, 0, bend * 0.5]}>
+            <coneGeometry args={[r * (0.16 - i * 0.03), r * 1.25 * len, 7, 1, true]} />
+            <meshStandardMaterial
+              color={i === 0 ? '#f472b6' : '#c084fc'}
+              emissive={i === 0 ? '#db2777' : '#9333ea'}
+              emissiveIntensity={0.9}
+              transparent
+              opacity={0.85}
+              side={DoubleSide}
+              depthWrite={false}
+            />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
 // ============================================================================
 // AURAS (non-spinning; local +Z = travel direction, trail extends to -Z)
 // ============================================================================
@@ -567,6 +664,10 @@ export function ProjectileCore({ visualType, team }: { visualType: string; team:
       return <SparkCore team={team} />;
     case 'witch_eye':
       return <EyeCore team={team} />;
+    case 'witch_hex':
+      return <HexBoltCore team={team} />;
+    case 'winion_eyeball':
+      return <EyeballCore team={team} />;
     case 'cat_yarn':
     default:
       return <YarnCore team={team} />;
@@ -613,6 +714,15 @@ export function ProjectileAura({ visualType, team }: { visualType: string; team:
       return <SpeedLines color="#e0f2fe" />;
     case 'witch_eye':
       return <HexRing color={team === 0 ? '#22d3ee' : '#c084fc'} />;
+    case 'witch_hex':
+      return (
+        <>
+          <HexRing color={c.glow} />
+          <FlameAura hot="#bbf7d0" glow="#16a34a" count={3} />
+        </>
+      );
+    case 'winion_eyeball':
+      return <GlowShell color="#c084fc" opacity={0.18} scale={1.35} />;
     case 'cat_yarn':
     default:
       return <GlowShell color={c.glow} opacity={0.16} scale={1.22} />;

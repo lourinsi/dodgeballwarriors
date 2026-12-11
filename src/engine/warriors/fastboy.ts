@@ -2,9 +2,9 @@ import {
   HOMING_PRE_SPEED,
   HOMING_STUN_SEC,
   SKILL_COOLDOWN_SEC,
+  SOS_CHANNEL_MAX_SEC,
   SOS_DURATION_SEC,
   SOS_HP_COST,
-  SOS_Q_INTERVAL_SEC,
   SOS_Q_SPEED,
   STANDARD_ATTACK_SPEED,
 } from '../constants';
@@ -27,18 +27,6 @@ function fireHomingBall(fighter: FighterState, sim: GameSimulation): boolean {
     speed: HOMING_PRE_SPEED,
     stunOnHit: HOMING_STUN_SEC,
   });
-  return true;
-}
-
-/** E: Speed of Sound - pay 5 HP for 2.2s of 1.85x speed and no Q cooldown */
-function castSpeedOfSound(fighter: FighterState, sim: GameSimulation): boolean {
-  if (fighter.speedOfSoundTimer > 0) return false;
-  fighter.hp = Math.max(1, fighter.hp - SOS_HP_COST);
-  fighter.speedOfSoundTimer = SOS_DURATION_SEC;
-  fighter.attackInterval = SOS_Q_INTERVAL_SEC;
-  fighter.attackTimer = 0;
-  fighter.qCooldown = 0;
-  sim.emitEvent({ type: 'speed_of_sound', team: fighter.team, x: fighter.x, z: fighter.z });
   return true;
 }
 
@@ -73,10 +61,11 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     name: 'Speed of Sound',
     shortLabel: 'SONIC',
     icon: '⚡',
-    description: 'Costs 5 HP. 2.2s of 1.85x speed and no Q cooldown with 2x-speed balls.',
+    description: `HOLD to charge (up to ${SOS_CHANNEL_MAX_SEC}s): you cannot move or cast, and your evade chance climbs from 0% to 100%. Release (or stun) to go supersonic for ${SOS_DURATION_SEC}s: 1.85x speed, no Q cooldown, 2x-speed balls, and that evade chance against every attack. Costs ${SOS_HP_COST} HP.`,
     maxCooldown: SKILL_COOLDOWN_SEC,
-    kind: 'skill',
+    kind: 'channel',
   },
   onAutoAttackCycle: fireDashBall,
-  onUseUltimate: castSpeedOfSound,
+  // Held E is run by the sim (channel), so there is nothing to fire on a press
+  onUseUltimate: () => false,
 };

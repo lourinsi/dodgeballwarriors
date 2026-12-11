@@ -307,6 +307,11 @@ export function VfxLayer({ session }: { session: GameSession }) {
               if (!lessAnim) {
                 spawnSparks(ev.x, 0.9, ev.z, 10, 2.2, 3.6, 3.2, 0.12, 0.42, ['#ffe066', '#ffb400', '#fff7cc']);
               }
+            } else if (ev.skillId === 'witch_doctoring') {
+              // Ritual circle flares as Witch starts channeling
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.8, 0.4, '#4ade80');
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.015, ev.z, 0.3, 1.4, 0.34, '#a855f7');
+              if (!lessAnim) spawnSparks(ev.x, 0.7, ev.z, 8, 0.8, 1.8, 2.6, 0.1, 0.5, ['#86efac', '#c084fc', '#f0abfc']);
             } else if (ev.skillId === 'divine_aegis') {
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.6, 0.3, '#ffd54a');
               if (!lessAnim) spawnSparks(ev.x, 0.9, ev.z, 6, 1.4, 2.6, 2.4, 0.1, 0.36, ['#ffe066', '#ffffff']);
@@ -384,6 +389,31 @@ export function VfxLayer({ session }: { session: GameSession }) {
             // Gentle green sparkle as Boar knits himself back together
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.35, 1.2, 0.4, '#4ade80');
             if (!lessAnim) spawnSparks(ev.x, 0.9, ev.z, 5, 0.6, 1.4, 2.4, 0.09, 0.5, ['#86efac', '#bbf7d0', '#4ade80']);
+            break;
+          }
+
+          case 'witch_heal': {
+            // Green-violet motes rise off Witch with each +1 HP
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.3, 1.0, 0.34, ev.team === 0 ? '#4ade80' : '#c084fc');
+            if (!lessAnim) spawnSparks(ev.x, 0.8, ev.z, 4, 0.35, 0.9, 2.8, 0.08, 0.55, ['#86efac', '#c084fc', '#bbf7d0']);
+            break;
+          }
+
+          case 'winion_summon': {
+            // Pops out of a burst of witchy smoke
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.25, 1.3, 0.32, '#a855f7');
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.2, 1.0, 0.3, '#4ade80');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.6, ev.z, 8, 1.0, 2.4, 3.0, 0.1, 0.4, ['#c084fc', '#4ade80', '#f97316']);
+              spawnDustPuffs(ev.x, ev.z, 5, 1.6);
+            }
+            break;
+          }
+
+          case 'winion_death': {
+            // Took the hit for Witch: poof (the purple smoke column is drawn by WinionLayer)
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.25, 1.4, 0.24, '#a855f7');
+            if (!lessAnim) spawnSparks(ev.x, 0.7, ev.z, 10, 1.6, 3.4, 3.2, 0.12, 0.4, ['#4c1d95', '#a855f7', '#f97316', '#1c1917']);
             break;
           }
 

@@ -52,6 +52,17 @@ export type SoundCueId =
   | 'gods_hand_warning'
   | 'gods_hand_impact'
   | 'wall_slam'
+  | 'witch_hurt'
+  | 'witch_taunt'
+  | 'winion_summon'
+  | 'winion_summon_voice'
+  | 'winion_eyeball'
+  | 'winion_death'
+  | 'winion_death_voice'
+  | 'witch_regen_start'
+  | 'witch_regen_voice'
+  | 'witch_heal_tick'
+  | 'witch_regen_stop'
   | 'bgm_battle';
 
 export interface SoundCueConfig {
@@ -537,6 +548,94 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     pitchJitter: 0.12,
   },
 
+  witch_hurt: {
+    id: 'witch_hurt',
+    bus: 'voice',
+    clips: ['/sfx/WitchVoice Damaged.wav', '/sfx/WitchVoice Damaged1.wav', '/sfx/WitchVoice Damaged2.wav'],
+    volume: 0.85,
+    pitchJitter: 0.02,
+  },
+
+  witch_taunt: {
+    id: 'witch_taunt',
+    bus: 'voice',
+    clips: ['/sfx/WitchVoice Intro.wav', '/sfx/WitchVoice Deny.wav'],
+    volume: 0.9,
+  },
+
+  /** Winion pops out of its bottle */
+  winion_summon: {
+    id: 'winion_summon',
+    bus: 'sfx',
+    clips: ['/sfx/Witch_AtkSummon.wav', '/sfx/Witch_AtkSummon2.wav'],
+    volume: 0.8,
+    pitchJitter: 0.04,
+  },
+
+  winion_summon_voice: {
+    id: 'winion_summon_voice',
+    bus: 'voice',
+    clips: ['/sfx/WitchVoice Summon.wav', '/sfx/WitchVoice Summon2.wav', '/sfx/WitchVoice Atk_Summon.wav'],
+    volume: 0.85,
+  },
+
+  /** Winion spits a stealth eyeball */
+  winion_eyeball: {
+    id: 'winion_eyeball',
+    bus: 'sfx',
+    clips: ['/sfx/Witch_SummonEyeBall.wav'],
+    volume: 0.7,
+    pitchJitter: 0.06,
+  },
+
+  /** Winion tanks a shot for Witch and cracks apart */
+  winion_death: {
+    id: 'winion_death',
+    bus: 'sfx',
+    clips: ['/sfx/WitchSmn_Crack.wav', '/sfx/Witch_DefSummon.wav'],
+    volume: 0.85,
+    pitchJitter: 0.04,
+  },
+
+  winion_death_voice: {
+    id: 'winion_death_voice',
+    bus: 'voice',
+    clips: ['/sfx/WitchVoice Def_YouSavedMe.wav', '/sfx/WitchVoice Def_WhyMaster.wav', '/sfx/WitchVoice Def_Summon.wav'],
+    volume: 0.85,
+  },
+
+  /** Witch Doctoring starts */
+  witch_regen_start: {
+    id: 'witch_regen_start',
+    bus: 'sfx',
+    clips: ['/sfx/Witch_Regen.wav'],
+    volume: 0.75,
+  },
+
+  witch_regen_voice: {
+    id: 'witch_regen_voice',
+    bus: 'voice',
+    clips: ['/sfx/WitchVoice Regen.wav', '/sfx/WitchVoice Regen1.wav'],
+    volume: 0.85,
+  },
+
+  /** Soft shimmer per +1 HP tick */
+  witch_heal_tick: {
+    id: 'witch_heal_tick',
+    bus: 'sfx',
+    clips: ['/sfx/Witch_RegenContinue.wav'],
+    volume: 0.35,
+    pitchJitter: 0.06,
+  },
+
+  /** Pressing E again: the jutsu winds down */
+  witch_regen_stop: {
+    id: 'witch_regen_stop',
+    bus: 'sfx',
+    clips: ['/sfx/Witch_RegenStop.wav'],
+    volume: 0.75,
+  },
+
   bgm_battle: {
     id: 'bgm_battle',
     bus: 'bgm',
@@ -600,6 +699,17 @@ export const PRELOAD_COMBAT_CUE_IDS: readonly SoundCueId[] = [
   'gods_hand_warning',
   'gods_hand_impact',
   'wall_slam',
+  'witch_hurt',
+  'witch_taunt',
+  'winion_summon',
+  'winion_summon_voice',
+  'winion_eyeball',
+  'winion_death',
+  'winion_death_voice',
+  'witch_regen_start',
+  'witch_regen_voice',
+  'witch_heal_tick',
+  'witch_regen_stop',
 ];
 
 /** Per-warrior voice lines (hurt grunt + taunt) */
@@ -611,6 +721,7 @@ export const WARRIOR_VOICE: Readonly<Record<string, { hurt: SoundCueId; taunt: S
   fastboy: { hurt: 'fastboy_hurt', taunt: 'fastboy_taunt' },
   demzo: { hurt: 'demzo_hurt', taunt: 'demzo_taunt' },
   gods_knight: { hurt: 'gk_hurt', taunt: 'gk_taunt' },
+  witch: { hurt: 'witch_hurt', taunt: 'witch_taunt' },
 };
 
 /** Throw cue by projectile visual (skills sound different from the basic toss) */
@@ -619,6 +730,7 @@ export const THROW_CUE_BY_VISUAL: Readonly<Record<string, SoundCueId>> = {
   fastboy_homing: 'homing_launch',
   demzo_ember: 'demzo_ember',
   gk_sword: 'gk_sword_throw',
+  winion_eyeball: 'winion_eyeball',
 };
 
 /**
@@ -635,8 +747,5 @@ export const WARRIOR_CUE_CLIPS: Readonly<
   },
   hentopius: {
     hit: ['/sfx/Hentopius_Flicked.wav'],
-  },
-  witch: {
-    hit: ['/sfx/WitchSmn_Crack.wav'],
   },
 };

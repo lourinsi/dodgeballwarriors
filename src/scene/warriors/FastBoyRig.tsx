@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { AdditiveBlending, type Group, type Mesh, type MeshBasicMaterial } from 'three';
-import { getTeamPalette } from '../../engine/constants';
+import { SOS_CHANNEL_MAX_SEC, getTeamPalette } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
@@ -33,6 +33,9 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
   const animate = useCallback((ctx: RigAnimContext) => {
     const f = ctx.fighter;
     const sonic = f.speedOfSoundTimer > 0 && !ctx.isKo;
+    // Holding E: crouched, shaking and gathering lightning; stronger the longer it is held
+    const charge = f.sosChanneling && !ctx.isKo ? Math.min(1, f.sosCharge / SOS_CHANNEL_MAX_SEC) : 0;
+    const charging = charge > 0;
     const flutter = 0.15 + ctx.speedNorm * 0.45 + (ctx.airborne ? 0.3 : 0) + (sonic ? 0.5 : 0);
     scarfRef.current.forEach((seg, i) => {
       if (seg) seg.rotation.y = Math.sin(ctx.t * (sonic ? 24 : 12) - i * 0.9) * flutter * 0.6;
@@ -41,14 +44,20 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
 
     // Restless idle: can't stand still - bouncy toe-hops (bigger when supersonic)
     if (bounceRef.current) {
-      const idle = !ctx.isKo && !ctx.airborne && ctx.speedNorm < 0.15;
+      const idle = !ctx.isKo && !ctx.airborne && ctx.speedNorm < 0.15 && !charging;
       const hop = idle ? Math.abs(Math.sin(ctx.t * (sonic ? 16 : 8.5))) * (sonic ? 0.07 : 0.045) : 0;
-      bounceRef.current.position.y = hop;
-      bounceRef.current.rotation.z = idle ? Math.sin(ctx.t * 4.25) * 0.05 : 0;
+      bounceRef.current.position.y = hop - charge * 0.05;
+      bounceRef.current.scale.set(1 + charge * 0.08, 1 - charge * 0.12, 1 + charge * 0.08);
+      bounceRef.current.rotation.z = charging
+        ? Math.sin(ctx.t * 55) * 0.03 * (0.4 + charge)
+        : idle
+          ? Math.sin(ctx.t * 4.25) * 0.05
+          : 0;
     }
 
     // ---- Speed of Sound: electric streaks, afterimages, aura ----
-    sonicAmtRef.current += ((sonic ? 1 : 0) - sonicAmtRef.current) * Math.min(1, ctx.dt * 10);
+    const amtTarget = sonic ? 1 : charging ? 0.3 + charge * 0.7 : 0;
+    sonicAmtRef.current += (amtTarget - sonicAmtRef.current) * Math.min(1, ctx.dt * 10);
     const amt = sonicAmtRef.current;
     if (sonicRef.current) sonicRef.current.visible = amt > 0.02;
     if (amt <= 0.02) return;
@@ -83,14 +92,18 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
       if (!ghost) return;
       const lag = (i + 1) * (0.22 + moving * 0.25);
       ghost.position.set(-dir * lag * (0.35 + moving), Math.sin(ctx.t * 20 + i) * 0.02, -0.04 * (i + 1));
-      ghost.visible = moving > 0.15 || Math.sin(ctx.t * 30 + i * 2) > 0;
+      ghost.visible = sonic && (moving > 0.15 || Math.sin(ctx.t * 30 + i * 2) > 0);
     });
 
     if (auraRef.current && auraMatRef.current) {
-      auraRef.current.scale.set(1 + Math.sin(ctx.t * 26) * 0.05, 1.05 + Math.sin(ctx.t * 19) * 0.05, 1);
-      auraMatRef.current.opacity = (0.12 + Math.sin(ctx.t * 33) * 0.04) * amt;
+      const grow = 1 + charge * 0.7;
+      auraRef.current.scale.set(grow * (1 + Math.sin(ctx.t * 26) * 0.05), grow * (1.05 + Math.sin(ctx.t * 19) * 0.05), grow);
+      auraMatRef.current.opacity = (0.12 + charge * 0.2 + Math.sin(ctx.t * 33) * 0.04) * amt;
     }
-    if (ringRef.current) ringRef.current.rotation.z += ctx.dt * 14;
+    if (ringRef.current) {
+      ringRef.current.rotation.z += ctx.dt * (14 + charge * 30);
+      ringRef.current.scale.setScalar(1 + charge * 0.9);
+    }
   }, []);
 
   return (

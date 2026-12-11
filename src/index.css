@@ -116,6 +116,26 @@ body,
   text-shadow: 0 0 12px rgba(244, 63, 94, 0.7);
 }
 
+.combat-popup[data-variant="witchheal"] {
+  font-size: 19px;
+  color: #d9f99d;
+  -webkit-text-stroke: 4px #3b0764;
+  paint-order: stroke fill;
+  text-shadow: 0 0 10px rgba(74, 222, 128, 0.85), 0 0 18px rgba(168, 85, 247, 0.75);
+}
+
+.combat-popup[data-variant="winion"] {
+  font-size: 18px;
+  color: #f5e8ff;
+  background: linear-gradient(180deg, #7c3aed, #3b0764);
+  border: 2px solid #fdba74;
+  border-radius: 999px;
+  padding: 2px 10px;
+  -webkit-text-stroke: 0;
+  text-shadow: 0 2px 0 #2e1065;
+  box-shadow: 0 0 14px rgba(249, 115, 22, 0.55);
+}
+
 .combat-popup[data-variant="digest"] {
   font-size: 16px;
   color: #fecdd3;

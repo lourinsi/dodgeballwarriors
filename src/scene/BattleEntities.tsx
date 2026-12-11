@@ -7,7 +7,13 @@ import { ProjectilesLayer } from './ProjectilesLayer';
 import { GodsHandLayer } from './GodsHandLayer';
 import { SunrayLayer } from './SunrayLayer';
 import { TentacleSlapLayer } from './TentacleSlapLayer';
+import { WinionLayer } from './WinionLayer';
 import { WarriorRig } from './warriors/WarriorRig';
+
+/** Which teams need Winion figurines (only Witch teams) */
+const BOTH_TEAMS = [0, 1] as const;
+const TEAM_0 = [0] as const;
+const TEAM_1 = [1] as const;
 
 const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
   'hit',
@@ -23,6 +29,8 @@ const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
   'regen',
   'stun',
   'wall_slam',
+  'witch_heal',
+  'winion_death',
 ]);
 
 export type TauntBubbleProjectHandler = (
@@ -89,7 +97,8 @@ function SceneOverlayProjector({
           ev.type === 'ink_stack' ||
           ev.type === 'speed_of_sound' ||
           ev.type === 'soul_eat' ||
-          ev.type === 'stun'
+          ev.type === 'stun' ||
+          ev.type === 'witch_heal'
             ? 2.1
             : ev.type === 'ko' || ev.type === 'thorns_reflect'
               ? 1.8
@@ -163,6 +172,13 @@ export function BattleEntities({
       )}
       {(roster[0] === 'gods_knight' || roster[1] === 'gods_knight') && (
         <GodsHandLayer simulation={session.simulation} />
+      )}
+      {(roster[0] === 'witch' || roster[1] === 'witch') && (
+        <WinionLayer
+          key={`${roster[0]}-${roster[1]}`}
+          simulation={session.simulation}
+          teams={roster[0] === 'witch' ? (roster[1] === 'witch' ? BOTH_TEAMS : TEAM_0) : TEAM_1}
+        />
       )}
       <SceneOverlayProjector
         session={session}

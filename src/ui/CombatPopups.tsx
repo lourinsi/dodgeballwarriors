@@ -20,7 +20,9 @@ type PopupVariant =
   | 'digest'
   | 'deflect'
   | 'stun'
-  | 'wall';
+  | 'wall'
+  | 'witchheal'
+  | 'winion';
 
 export interface CombatPopupsHandle {
   spawn: (projected: readonly ProjectedCombatEvent[]) => void;
@@ -112,7 +114,7 @@ export function CombatPopups({
                 break;
               }
               case 'speed_of_sound': {
-                show('SONIC!', 'sonic', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show(event.evade > 0 ? `SONIC! ${Math.round(event.evade * 100)}% EVADE` : 'SONIC!', 'sonic', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'soul_eat': {
@@ -127,6 +129,16 @@ export function CombatPopups({
               }
               case 'regen': {
                 show(`+${event.amount}`, 'heal', `${px.toFixed(1)}px`, `${(py - 8).toFixed(1)}px`);
+                break;
+              }
+              case 'witch_heal': {
+                // Gentle drifting +1s: jitter sideways so back-to-back ticks don't stack
+                const jitterX = (Math.random() - 0.5) * 30;
+                show(`+${event.amount} HP`, 'witchheal', `${(px + jitterX).toFixed(1)}px`, `${(py - 6).toFixed(1)}px`);
+                break;
+              }
+              case 'winion_death': {
+                show('WINION BLOCK!', 'winion', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'shield_deflect': {

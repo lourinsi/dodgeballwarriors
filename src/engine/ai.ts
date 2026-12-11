@@ -127,10 +127,29 @@ export function computeAiInput(
     return { moveX: steer * (0.55 + tune.trackSkill * 0.45), ult: false, taunt: null, q: false, w: false };
   }
 
+  // Our own Winion (Witch): a stationary bodyguard that eats the first enemy shot through it
+  const myWinions = state.winions.filter((w) => w.active && w.ownerTeam === aiTeam);
+  const winionGuards = (proj: Projectile): boolean =>
+    myWinions.some((w) => {
+      // Still in front of the Winion, and its lane runs through it
+      const ahead = (w.z - proj.z) * Math.sign(proj.vz) > -0.1;
+      if (!ahead) return false;
+      const t = (w.z - proj.z) / proj.vz;
+      const xAt = proj.x + proj.vx * Math.max(0, t);
+      return Math.abs(xAt - w.x) < w.radius + (proj.halfWidth ?? proj.radius) - 0.08;
+    });
+  // The Winion nearest our lane (cover to heal behind)
+  let coverWinion: (typeof myWinions)[number] | null = null;
+  for (const w of myWinions) {
+    if (!coverWinion || Math.abs(w.x - ai.x) < Math.abs(coverWinion.x - ai.x)) coverWinion = w;
+  }
+
   // 1. Scan incoming opponent projectiles heading toward aiTeam's baseline
+  //    (a stealthed eyeball cannot be seen; one our Winion will eat is no threat)
   const threats: IncomingThreat[] = [];
   for (const proj of state.projectiles) {
-    if (proj.ownerTeam === aiTeam || proj.vz === 0) continue;
+    if (proj.ownerTeam === aiTeam || proj.vz === 0 || proj.isInvisible) continue;
+    if (winionGuards(proj)) continue;
     // Deep Hellfire columns arrive when their front edge does
     const tta =
       (ai.z - proj.z) / proj.vz - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
@@ -149,7 +168,11 @@ export function computeAiInput(
   // Enemy Hentopius: his Tentacle Slap hits his whole lane at the apex - step out of it
   const slapLane = TENTACLE_SLAP_HALF_WIDTH + ai.radius + 0.25 + tune.dodgeMargin * 0.3;
   // Seconds until the enemy slap lands, while we are standing in its lane (Infinity = no slap)
+  // Our own Winion standing in his lane soaks the slap for us
+  const winionSoaksSlap =
+    myWinions.some((w) => Math.abs(w.x - opponent.x) <= TENTACLE_SLAP_HALF_WIDTH + w.radius);
   const slapApexIn =
+    !winionSoaksSlap &&
     opponent.warriorId === 'hentopius' &&
     opponent.tentacleWhipTimer > 0 &&
     !opponent.tentacleWhipResolved &&
@@ -157,6 +180,7 @@ export function computeAiInput(
       ? TENTACLE_WHIP_APEX_SEC - (opponent.tentacleWhipDuration - opponent.tentacleWhipTimer)
       : Infinity;
   const slapIncoming =
+    !winionSoaksSlap &&
     !ai.gkShieldUp &&
     !deflecting &&
     opponent.warriorId === 'hentopius' &&
@@ -266,6 +290,9 @@ export function computeAiInput(
       // Line up the 3-glob Ink Spit / the lane-wide Tentacle Slap (hard when they're inked)
       const lead = opponent.vx * 0.16;
       desiredX = opponent.x + lead + Math.sin(state.tick * 0.05) * (opponent.inkStacks > 0 ? 0.1 : 0.25);
+    } else if (warriorId === 'witch' && coverWinion && ai.hp <= 70 && ai.ultCooldown <= 0) {
+      // Hurt: duck behind the nearest stationary Winion's lane (it tanks the next shot) to heal there
+      desiredX = coverWinion.x;
     } else if ((warriorId === 'sun' || warriorId === 'gods_knight') && ai.ultCooldown <= 0) {
       // Line up the Sunray / God's Hand (lining up near an edge turns it into the wall punch)
       desiredX = opponent.x;
@@ -314,9 +341,18 @@ export function computeAiInput(
         useUlt = parryBall || beamNear || parrySlap;
         break;
       }
-      case 'fastboy':
-        useUlt = ready && ai.hp > 35 && ai.speedOfSoundTimer <= 0 && skillRoll(17);
+      case 'fastboy': {
+        // Speed of Sound is hold-to-charge: hold E for a while (smarter AIs hold longer), then release
+        if (ai.sosChanneling) {
+          const holdFor = 1.2 + tune.leapAccuracy * 1.8;
+          useUlt = ai.sosCharge < holdFor;
+        } else {
+          // Rooted while charging: only start when no ball is about to arrive
+          const calm = primaryThreat === null || primaryThreat.timeToArrival > 1.1;
+          useUlt = ready && ai.hp > 35 && ai.speedOfSoundTimer <= 0 && calm && skillRoll(17);
+        }
         break;
+      }
       case 'demzo':
         // Hellfire: three slow walls - fire whenever free (not mid-digest), unless the target is airborne
         useUlt = ready && ai.demzoDigestTimer <= 0 && !opponentAirborne && !imminentHit && skillRoll(31);
@@ -331,6 +367,41 @@ export function computeAiInput(
           Math.abs(opponent.x - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6 &&
           Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6;
         useUlt = ready && (slamLined || edgePunch) && !imminentHit && !opponentAirborne && skillRoll(37);
+        break;
+      }
+      case 'witch': {
+        // Witch Doctoring (edge-triggered): press to start, press again to begin the 2s cancel.
+        // Sunray / Hellfire while she has no Winion cover (she is rooted): bail out early.
+        if (ai.witchCancelTimer > 0) break;
+        const sheltered = myWinions.some((w) => Math.abs(ai.x - w.x) < w.radius + 0.25);
+        const unblockable =
+          !sheltered &&
+          ((opponent.sunrayTimer > 0 && opponent.sunrayPushTimer <= 0) ||
+            opponent.demzoHellfireCastTimer > 0 ||
+            state.projectiles.some((p) => p.ownerTeam !== aiTeam && p.burnShared === true));
+        // Lane attacks that ignore the Winion: Tentacle Slap, God's Hand
+        const laneSkillReady =
+          (opponent.warriorId === 'hentopius' || opponent.warriorId === 'gods_knight') &&
+          (opponent.ultCooldown <= 1.5 || opponent.attackTimer < 1.5 || opponent.qCooldown < 1.5);
+        if (ai.witchChanneling) {
+          // Topped up, an unblockable threat, or the cover is gone and shots are coming in
+          const exposed = myWinions.length === 0 && (primaryThreat !== null || ai.hitFlashTimer > 0);
+          useUlt = ai.hp >= Math.min(90, ai.maxHp) || unblockable || exposed;
+          break;
+        }
+        const lethalInbound = threats.some(
+          (t) => t.timeToArrival < 0.9 && (t.proj.pierce === true || t.proj.damage >= ai.hp),
+        );
+        const quiet = primaryThreat === null || primaryThreat.timeToArrival > 0.9;
+        useUlt =
+          ready &&
+          ai.hp <= 70 &&
+          !unblockable &&
+          !lethalInbound &&
+          sheltered &&
+          quiet &&
+          !laneSkillReady &&
+          skillRoll(59);
         break;
       }
       case 'boar':
@@ -389,6 +460,9 @@ export function computeAiInput(
       (p) => p.ownerTeam !== aiTeam && !p.isStuckSword && (aiTeam === 0 ? p.z > 0 : p.z < 0),
     );
     secondaryW = wReady && ai.demzoDigestTimer <= 0 && onMyHalf;
+  } else if (warriorId === 'witch') {
+    // Summon Winion whenever it is up (the sim refuses while Witch Doctoring locks her)
+    secondaryW = wReady && ai.witchCancelTimer <= 0;
   } else if (warriorId === 'gods_knight') {
     // Divine Aegis: raise it just before a deflectable ball arrives
     secondaryW =

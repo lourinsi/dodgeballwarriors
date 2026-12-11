@@ -18,7 +18,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
   sun: { emoji: '☀️', color: '#facc15', tagline: 'Thorned solar beam caster' },
   fastboy: { emoji: '⚡', color: '#22d3ee', tagline: 'Supersonic homing speedster' },
   gods_knight: { emoji: '⚔️', color: '#eab308', tagline: 'Sword, shield & the hand of god' },
-  witch: { emoji: '🧙', color: '#8b5cf6', tagline: 'Hex-slinging witch' },
+  witch: { emoji: '🧙', color: '#8b5cf6', tagline: 'Hexes, healing & a loyal Winion' },
 };
 
 /** Warriors with finished kits; the rest preview in 3D but arrive in Phase 5 */
