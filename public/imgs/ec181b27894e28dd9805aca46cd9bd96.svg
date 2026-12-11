@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="161.19937133789062" height="22.66666603088379" viewBox="0.4326000213623047 -2.0039193630218506 161.19937133789062 22.66666603088379">
+  
+  <path id="ID0.16518906503915787" fill="#7F7F7F" stroke="#FF0000" stroke-width="1.4325581789016724" d="M 1.4326 3.2523 L 16.1163 3.2523 L 16.1163 17.2198 L 1.4326 17.2198 L 1.4326 3.2523 Z "/>
+  <text id="ID0.25230435840785503" fill="#FF0000" text-anchor="start" font-family="Sans Serif" font-size="22" transform="matrix(0.683718 0 0 0.683718 22.7674 -2.00115)" stroke-width="1" alignment-baseline="text-before-edge" xml:space="preserve"><tspan x="0" style="white-space: pre" dy="1.13em">I have NO Numpad</tspan></text>
+  <g id="ID0.5801466628909111">
+    <path id="ID0.13139370642602444" fill="none" stroke="#00FF55" stroke-width="2" d="M 8.75 5.1 C 10.226 5.1 11.564 5.669 12.532 6.587 C 13.501 7.506 14.1 8.775 14.1 10.175 C 14.1 11.575 13.501 12.844 12.532 13.763 C 11.564 14.681 10.226 15.25 8.75 15.25 C 7.274 15.25 5.936 14.681 4.968 13.763 C 3.999 12.844 3.4 11.575 3.4 10.175 C 3.4 8.775 3.999 7.506 4.968 6.587 C 5.936 5.669 7.274 5.1 8.75 5.1 Z "/>
+    <path id="ID0.1134323813021183" fill="none" stroke="#00FF55" stroke-width="1" stroke-linecap="round" d="M 6.45 8.5 L 6.75 8.8 "/>
+    <path id="ID0.9093011687509716" fill="none" stroke="#00FF55" stroke-width="1" stroke-linecap="round" d="M 6.1 11 C 6.1 11 6.511 11.596 6.8 11.8 C 7.093 12.007 7.453 12.109 7.8 12.2 C 8.158 12.294 8.532 12.315 8.9 12.35 C 9.232 12.382 9.575 12.473 9.9 12.4 C 10.263 12.318 10.667 12.191 10.9 11.9 C 11.112 11.635 11.026 11.232 11.1 10.9 C 11.126 10.782 11.2 10.55 11.2 10.55 "/>
+    <path id="ID0.5544407973065972" fill="none" stroke="#00FF55" stroke-width="1" stroke-linecap="round" d="M 10.3 8.5 L 10.6 8.8 "/>
+  </g>
+</svg>

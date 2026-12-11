@@ -1,0 +1,485 @@
+import { useEffect, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import { Color, type Mesh, type MeshStandardMaterial } from 'three';
+import { getTeamPalette } from '../engine/constants';
+import type { Team } from '../engine/types';
+import type { GameSession } from '../game/session';
+import { gameSettings } from '../game/settings';
+
+const RING_POOL_SIZE = 18;
+const SPARK_POOL_SIZE = 64;
+const PUFF_POOL_SIZE = 32;
+
+const FLOOR_RING_Y = 0.08;
+const HIT_FLASH_Y = 0.9;
+const FLAT_RING_ROTATION_X = -Math.PI / 2;
+
+/** 'hit' rings billboard toward the camera at chest height; others lie flat on the court */
+type RingKind = 'hit' | 'dust' | 'dodge' | 'ko';
+
+interface RingSlot {
+  active: boolean;
+  kind: RingKind;
+  x: number;
+  y: number;
+  z: number;
+  age: number;
+  maxAge: number;
+  startScale: number;
+  endScale: number;
+  color: Color;
+}
+
+interface SparkSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rotSpeedX: number;
+  rotSpeedY: number;
+  age: number;
+  maxAge: number;
+  baseScale: number;
+  color: Color;
+}
+
+interface PuffSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  maxAge: number;
+  baseScale: number;
+}
+
+/**
+ * Pre-allocated 3D combat VFX pools (hit sparks & impact flash rings,
+ * takeoff/landing dust rings & puffs, airborne dodge halos, and KO bursts).
+ * Animates smoothly through hitstop with zero runtime mesh allocations or
+ * React re-renders; all motion happens in useFrame against refs.
+ */
+export function VfxLayer({ session }: { session: GameSession }) {
+  const ringMeshRefs = useRef<(Mesh | null)[]>([]);
+  const ringMatRefs = useRef<(MeshStandardMaterial | null)[]>([]);
+
+  const sparkMeshRefs = useRef<(Mesh | null)[]>([]);
+  const sparkMatRefs = useRef<(MeshStandardMaterial | null)[]>([]);
+
+  const puffMeshRefs = useRef<(Mesh | null)[]>([]);
+  const puffMatRefs = useRef<(MeshStandardMaterial | null)[]>([]);
+
+  const ringCursorRef = useRef(0);
+  const sparkCursorRef = useRef(0);
+  const puffCursorRef = useRef(0);
+
+  const ringsRef = useRef<RingSlot[]>(
+    Array.from({ length: RING_POOL_SIZE }, () => ({
+      active: false,
+      kind: 'dust' as RingKind,
+      x: 0,
+      y: FLOOR_RING_Y,
+      z: 0,
+      age: 0,
+      maxAge: 0.3,
+      startScale: 0.4,
+      endScale: 1.8,
+      color: new Color('#ffffff'),
+    })),
+  );
+
+  const sparksRef = useRef<SparkSlot[]>(
+    Array.from({ length: SPARK_POOL_SIZE }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      rotSpeedX: 0,
+      rotSpeedY: 0,
+      age: 0,
+      maxAge: 0.4,
+      baseScale: 0.14,
+      color: new Color('#fde047'),
+    })),
+  );
+
+  const puffsRef = useRef<PuffSlot[]>(
+    Array.from({ length: PUFF_POOL_SIZE }, () => ({
+      active: false,
+      x: 0,
+      y: FLOOR_RING_Y,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      age: 0,
+      maxAge: 0.32,
+      baseScale: 0.16,
+    })),
+  );
+
+  useEffect(() => {
+    const spawnRing = (
+      kind: RingKind,
+      x: number,
+      y: number,
+      z: number,
+      startScale: number,
+      endScale: number,
+      maxAge: number,
+      colorHex: string,
+    ) => {
+      const idx = ringCursorRef.current % RING_POOL_SIZE;
+      ringCursorRef.current += 1;
+      const slot = ringsRef.current[idx];
+      slot.active = true;
+      slot.kind = kind;
+      slot.x = x;
+      slot.y = y;
+      slot.z = z;
+      slot.age = 0;
+      slot.maxAge = maxAge;
+      slot.startScale = startScale;
+      slot.endScale = endScale;
+      slot.color.set(colorHex);
+    };
+
+    const spawnSparks = (
+      x: number,
+      y: number,
+      z: number,
+      count: number,
+      speedMin: number,
+      speedMax: number,
+      upwardBoost: number,
+      baseScale: number,
+      maxAge: number,
+      paletteHexes: readonly string[],
+    ) => {
+      for (let i = 0; i < count; i++) {
+        const idx = sparkCursorRef.current % SPARK_POOL_SIZE;
+        sparkCursorRef.current += 1;
+        const slot = sparksRef.current[idx];
+
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
+        const speed = speedMin + Math.random() * (speedMax - speedMin);
+
+        slot.active = true;
+        slot.x = x;
+        slot.y = y;
+        slot.z = z;
+        slot.vx = Math.cos(angle) * speed;
+        slot.vy = upwardBoost * (0.75 + Math.random() * 0.55);
+        slot.vz = Math.sin(angle) * speed;
+        slot.rotSpeedX = (Math.random() - 0.5) * 18;
+        slot.rotSpeedY = (Math.random() - 0.5) * 18;
+        slot.age = 0;
+        slot.maxAge = maxAge * (0.85 + Math.random() * 0.3);
+        slot.baseScale = baseScale * (0.85 + Math.random() * 0.35);
+        slot.color.set(paletteHexes[i % paletteHexes.length]);
+      }
+    };
+
+    const spawnDustPuffs = (
+      x: number,
+      z: number,
+      count: number,
+      radiusSpeed: number,
+    ) => {
+      for (let i = 0; i < count; i++) {
+        const idx = puffCursorRef.current % PUFF_POOL_SIZE;
+        puffCursorRef.current += 1;
+        const slot = puffsRef.current[idx];
+
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
+        const speed = radiusSpeed * (0.8 + Math.random() * 0.4);
+
+        slot.active = true;
+        slot.x = x + Math.cos(angle) * 0.22;
+        slot.y = FLOOR_RING_Y;
+        slot.z = z + Math.sin(angle) * 0.22;
+        slot.vx = Math.cos(angle) * speed;
+        slot.vy = 0.65 + Math.random() * 0.45;
+        slot.vz = Math.sin(angle) * speed;
+        slot.age = 0;
+        slot.maxAge = 0.32;
+        slot.baseScale = 0.14 + Math.random() * 0.05;
+      }
+    };
+
+    const teamColorHex = (team: Team) => getTeamPalette(team).light;
+
+    return session.subscribeEvents((events) => {
+      const lessAnim = gameSettings.getSnapshot().lessAnimation;
+
+      for (const ev of events) {
+        switch (ev.type) {
+          case 'hit': {
+            const atkColor = teamColorHex(ev.attacker);
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.3, 1.45, 0.24, '#fff7cc');
+            if (!lessAnim) {
+              spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 1.05, 0.2, atkColor);
+              spawnSparks(
+                ev.x,
+                HIT_FLASH_Y,
+                ev.z,
+                9,
+                2.8,
+                5.4,
+                4.4,
+                0.14,
+                0.38,
+                [atkColor, '#fde047', '#ffffff'],
+              );
+            }
+            break;
+          }
+
+          case 'jump_start': {
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.45, 1.55, 0.28, '#fff6e5');
+            if (!lessAnim) {
+              spawnDustPuffs(ev.x, ev.z, 5, 2.3);
+            }
+            break;
+          }
+
+          case 'jump_land': {
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.5, 1.75, 0.3, '#fff1d6');
+            if (!lessAnim) {
+              spawnDustPuffs(ev.x, ev.z, 6, 2.7);
+            }
+            break;
+          }
+
+          case 'dodge': {
+            // Golden + cyan halo flash around the airborne fighter's floor shadow
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.005, ev.z, 0.65, 2.15, 0.34, '#fde047');
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 1.7, 0.26, '#38bdf8');
+            break;
+          }
+
+          case 'ko': {
+            const winHex =
+              ev.winner === 'draw' ? '#fde047' : teamColorHex(ev.winner);
+            spawnRing('ko', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.6, 3.4, 0.55, '#fde047');
+            spawnRing('ko', ev.x, FLOOR_RING_Y + 0.02, ev.z, 0.4, 2.6, 0.45, winHex);
+            if (!lessAnim) {
+              spawnSparks(
+                ev.x,
+                1.0,
+                ev.z,
+                22,
+                3.4,
+                7.6,
+                6.8,
+                0.19,
+                0.8,
+                ['#fde047', winHex, '#ffffff', '#fb923c', '#f472b6'],
+              );
+            }
+            break;
+          }
+
+          default:
+            break;
+        }
+      }
+    });
+  }, [session]);
+
+  useFrame(({ camera }, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const lessAnim = gameSettings.getSnapshot().lessAnimation;
+
+    // 1. Expanding impact flashes (billboarded) and floor rings
+    for (let i = 0; i < RING_POOL_SIZE; i++) {
+      const slot = ringsRef.current[i];
+      const mesh = ringMeshRefs.current[i];
+      const mat = ringMatRefs.current[i];
+      if (!mesh || !mat) continue;
+
+      if (!slot.active) {
+        mesh.visible = false;
+        continue;
+      }
+
+      slot.age += dt;
+      if (slot.age >= slot.maxAge) {
+        slot.active = false;
+        mesh.visible = false;
+        continue;
+      }
+
+      const p = slot.age / slot.maxAge;
+      const easeOut = 1 - (1 - p) * (1 - p);
+      const scale = slot.startScale + (slot.endScale - slot.startScale) * easeOut;
+
+      mesh.visible = true;
+      mesh.position.set(slot.x, slot.y, slot.z);
+      mesh.scale.set(scale, scale, 1);
+      if (slot.kind === 'hit') {
+        mesh.quaternion.copy(camera.quaternion);
+      } else {
+        mesh.rotation.set(FLAT_RING_ROTATION_X, 0, 0);
+      }
+
+      mat.color.copy(slot.color);
+      mat.emissive.copy(slot.color);
+      mat.emissiveIntensity = slot.kind === 'dust' ? 0.45 : 1.7;
+      mat.opacity = Math.max(0, (1 - p) * (slot.kind === 'dust' ? 0.65 : 0.9));
+    }
+
+    // 2. Stylized burst sparks / confetti
+    for (let i = 0; i < SPARK_POOL_SIZE; i++) {
+      const slot = sparksRef.current[i];
+      const mesh = sparkMeshRefs.current[i];
+      const mat = sparkMatRefs.current[i];
+      if (!mesh || !mat) continue;
+
+      if (!slot.active || lessAnim) {
+        slot.active = false;
+        mesh.visible = false;
+        continue;
+      }
+
+      slot.age += dt;
+      if (slot.age >= slot.maxAge) {
+        slot.active = false;
+        mesh.visible = false;
+        continue;
+      }
+
+      slot.vy -= 14.5 * dt;
+      slot.x += slot.vx * dt;
+      slot.y = Math.max(0.06, slot.y + slot.vy * dt);
+      slot.z += slot.vz * dt;
+
+      const p = slot.age / slot.maxAge;
+      const scale = slot.baseScale * (1 - p * 0.85);
+
+      mesh.visible = true;
+      mesh.position.set(slot.x, slot.y, slot.z);
+      mesh.scale.setScalar(Math.max(0.01, scale));
+      mesh.rotation.x += slot.rotSpeedX * dt;
+      mesh.rotation.y += slot.rotSpeedY * dt;
+
+      mat.color.copy(slot.color);
+      mat.emissive.copy(slot.color);
+    }
+
+    // 3. Floor dust puff spheres
+    for (let i = 0; i < PUFF_POOL_SIZE; i++) {
+      const slot = puffsRef.current[i];
+      const mesh = puffMeshRefs.current[i];
+      const mat = puffMatRefs.current[i];
+      if (!mesh || !mat) continue;
+
+      if (!slot.active || lessAnim) {
+        slot.active = false;
+        mesh.visible = false;
+        continue;
+      }
+
+      slot.age += dt;
+      if (slot.age >= slot.maxAge) {
+        slot.active = false;
+        mesh.visible = false;
+        continue;
+      }
+
+      slot.x += slot.vx * dt;
+      slot.y += slot.vy * dt;
+      slot.z += slot.vz * dt;
+      slot.vx *= 0.92;
+      slot.vz *= 0.92;
+
+      const p = slot.age / slot.maxAge;
+      const scale = slot.baseScale * (1 + p * 0.6) * (1 - p * 0.7);
+
+      mesh.visible = true;
+      mesh.position.set(slot.x, slot.y, slot.z);
+      mesh.scale.setScalar(Math.max(0.01, scale));
+      mat.opacity = Math.max(0, (1 - p) * 0.68);
+    }
+  });
+
+  return (
+    <group name="pooled-vfx-layer">
+      {Array.from({ length: RING_POOL_SIZE }).map((_, idx) => (
+        <mesh
+          key={`vfx-ring-${idx}`}
+          ref={(el) => {
+            ringMeshRefs.current[idx] = el;
+          }}
+          rotation={[FLAT_RING_ROTATION_X, 0, 0]}
+          visible={false}
+          renderOrder={2}
+        >
+          <ringGeometry args={[0.62, 0.88, 32]} />
+          <meshStandardMaterial
+            ref={(el) => {
+              ringMatRefs.current[idx] = el;
+            }}
+            transparent
+            depthWrite={false}
+            opacity={0.85}
+            roughness={0.25}
+          />
+        </mesh>
+      ))}
+
+      {Array.from({ length: SPARK_POOL_SIZE }).map((_, idx) => (
+        <mesh
+          key={`vfx-spark-${idx}`}
+          ref={(el) => {
+            sparkMeshRefs.current[idx] = el;
+          }}
+          visible={false}
+        >
+          <octahedronGeometry args={[1, 0]} />
+          <meshStandardMaterial
+            ref={(el) => {
+              sparkMatRefs.current[idx] = el;
+            }}
+            emissiveIntensity={1.45}
+            roughness={0.25}
+          />
+        </mesh>
+      ))}
+
+      {Array.from({ length: PUFF_POOL_SIZE }).map((_, idx) => (
+        <mesh
+          key={`vfx-puff-${idx}`}
+          ref={(el) => {
+            puffMeshRefs.current[idx] = el;
+          }}
+          visible={false}
+          renderOrder={1}
+        >
+          <sphereGeometry args={[1, 10, 10]} />
+          <meshStandardMaterial
+            ref={(el) => {
+              puffMatRefs.current[idx] = el;
+            }}
+            color="#fff8eb"
+            emissive="#f5e6cc"
+            emissiveIntensity={0.3}
+            transparent
+            depthWrite={false}
+            opacity={0.65}
+            roughness={0.85}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+}

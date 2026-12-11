@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="127.1524028908376" height="39.98110391012471" viewBox="0.1329982215581279 -0.32130182440897415 127.1524028908376 39.98110391012471">
+  <defs>
+    <linearGradient id="grad_1" x1="27.1699" y1="75.8438" x2="118.1699" y2="75.8438" gradientUnits="userSpaceOnUse">
+      <stop offset="0.012" stop-color="#A7A9AC"/>
+      <stop offset="1" stop-color="#414042"/>
+    </linearGradient>
+    <linearGradient id="grad_2" x1="30.583" y1="75.8447" x2="114.7559" y2="75.8447" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#D1D2D3"/>
+      <stop offset="1" stop-color="#A4A5A8"/>
+    </linearGradient>
+  <linearGradient id="grad_1-.385164737701416,0,0,0.7111517190933228,-36.95,-28.8" x1="0.6848" y1="25.1364" x2="126.7348" y2="25.1364" gradientUnits="userSpaceOnUse">
+      <stop offset="0.012" stop-color="#A7A9AC"/>
+      <stop offset="1" stop-color="#414042"/>
+    </linearGradient><linearGradient id="grad_2-.385164737701416,0,0,0.7111517190933228,-36.95,-28.8" x1="5.4125" y1="25.1371" x2="122.0058" y2="25.1371" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#D1D2D3"/>
+      <stop offset="1" stop-color="#A4A5A8"/>
+    </linearGradient></defs>
+  
+  <g id="ID0.28768765227869153">
+    <path id="ID0.4665207206271589" fill="url(#grad_1-.385164737701416,0,0,0.7111517190933228,-36.95,-28.8)" d="M 126.7349 32.9898 C 126.7349 36.3692 121.3965 39.1093 114.8156 39.1093 L 12.6015 39.1093 C 6.0192 39.1093 0.6835 36.3685 0.6835 32.9898 L 0.6835 6.348 C 0.6835 2.9686 6.0192 0.2292 12.6015 0.2292 L 114.8142 0.2292 C 121.3993 0.2292 126.7335 2.9686 126.7335 6.348 L 126.7335 32.9898 L 126.7349 32.9898 Z " stroke-width="1.1010036598805704"/>
+    <path id="ID0.7659714063629508" fill="url(#grad_2-.385164737701416,0,0,0.7111517190933228,-36.95,-28.8)" d="M 114.8142 2.6564 L 12.6015 2.6564 C 8.6385 2.6564 5.4125 4.3119 5.4125 6.3473 L 5.4125 32.9891 C 5.4125 35.0244 8.6385 36.68 12.6015 36.68 L 114.8142 36.68 C 118.7813 36.68 122.0046 35.0244 122.0046 32.9891 L 122.0046 6.348 C 122.0046 4.3126 118.7813 2.6564 114.8142 2.6564 Z " stroke-width="1.1010036598805704"/>
+  </g>
+  <text id="ID0.5163817056454718" fill="#000000" text-anchor="start" font-family="Sans Serif" font-size="22" transform="matrix(1 0 0 1 8.75 2.15)" stroke-width="1" alignment-baseline="text-before-edge" xml:space="preserve"><tspan x="0" style="white-space: pre" dy="1.13em">Click Here</tspan></text>
+</svg>
