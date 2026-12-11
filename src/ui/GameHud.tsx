@@ -713,11 +713,13 @@ function MatchEndModal({
   snapshot,
   localTeam,
   solo,
+  spectate,
 }: {
   session: GameSession;
   snapshot: GameStateSnapshot;
   localTeam: Team;
   solo: boolean;
+  spectate: boolean;
 }) {
   const opponentTeam: Team = localTeam === 0 ? 1 : 0;
   const me = snapshot.fighters[localTeam];
@@ -747,9 +749,9 @@ function MatchEndModal({
 
       <div className="w-full">
         <div className="mb-1 grid grid-cols-[1fr_auto_1fr] gap-3 px-3 text-[10px] font-black uppercase tracking-wider text-slate-400">
-          <span className="text-right">{solo ? 'You' : 'P1'}</span>
+          <span className="text-right">{solo ? 'You' : spectate ? getTeamPalette(localTeam).shortLabel : 'P1'}</span>
           <span className="opacity-0">vs</span>
-          <span className="text-left">{solo ? 'Rival' : 'P2'}</span>
+          <span className="text-left">{solo ? 'Rival' : spectate ? getTeamPalette(opponentTeam).shortLabel : 'P2'}</span>
         </div>
         <div className="flex flex-col gap-1">
           <StatRow label="Hits" mine={me.hitsLanded} theirs={them.hitsLanded} />
@@ -793,8 +795,9 @@ export function GameHud({
   const lowTime = snapshot.timeRemaining <= 15 && snapshot.phase === 'playing';
   const canPause = flow.phase === 'countdown' || flow.phase === 'playing';
 
+  const spectate = matchMode === 'aivai';
   const opponentBadge = matchMode === 'local2p' ? (opponentTeam === 0 ? 'P1' : 'P2') : 'AI';
-  const localBadge = matchMode === 'local2p' ? (localTeam === 0 ? 'P1' : 'P2') : 'YOU';
+  const localBadge = spectate ? 'AI' : matchMode === 'local2p' ? (localTeam === 0 ? 'P1' : 'P2') : 'YOU';
 
   return (
     <div
@@ -863,21 +866,28 @@ export function GameHud({
           >
             ⏸
           </button>
-          <TauntMenu session={session} fighter={localFighter} />
+          {!spectate && <TauntMenu session={session} fighter={localFighter} />}
           <SettingsButton />
         </div>
       </header>
 
       {flow.paused && <PauseModal session={session} />}
       {flow.phase === 'ended' && (
-        <MatchEndModal session={session} snapshot={snapshot} localTeam={localTeam} solo={matchMode === 'solo'} />
+        <MatchEndModal session={session} snapshot={snapshot} localTeam={localTeam} solo={matchMode === 'solo'} spectate={spectate} />
       )}
 
       {/* ===================================================================
           BOTTOM AREA: PC Ultimate card OR Mobile drag rail + Ultimate button
          =================================================================== */}
       <footer className="flex flex-col items-center gap-1.5">
-        {controlMode === 'pc' ? (
+        {spectate ? (
+          <div className="flex w-full flex-col items-center gap-1.5">
+            <HpBarCard fighter={localFighter} badgeText={localBadge} />
+            <p className="rounded-full bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-slate-200/85 backdrop-blur-sm">
+              🍿 Spectating · AI vs AI
+            </p>
+          </div>
+        ) : controlMode === 'pc' ? (
           <div className="flex w-full flex-col items-center gap-1.5">
             <HpBarCard fighter={localFighter} badgeText={localBadge} />
 

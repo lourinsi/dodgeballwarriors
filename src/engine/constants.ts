@@ -52,7 +52,7 @@ export const DODGEBALL_REST_Y = 0.45;
 /** Fixed simulation & match rules */
 export const SIMULATION_STEP_SEC = 1 / 60;
 export const MAX_FRAME_DELTA_SEC = 0.1;
-export const MATCH_DURATION_SEC = 120;
+export const MATCH_DURATION_SEC = 60;
 /** 3 -> 2 -> 1 -> FIGHT! (each beat = COUNTDOWN_SEC / 3) */
 export const COUNTDOWN_SEC = 2.4;
 
@@ -177,7 +177,7 @@ export const SUNRAY_LENGTH = 12.6;
 export const INK_BURST_COUNT = 3;
 export const INK_BURST_DELAY_SEC = 0.20;
 export const INK_GLOB_SPEED = 15.5;
-export const INK_GLOB_RADIUS = 0.44;
+export const INK_GLOB_RADIUS = 0.65;
 export const INK_MAX_STACKS = 5;
 export const INK_HIT_FLASH_SEC = 0.12;
 /** Q Tentacle Slap: full-court whip that tracks Hentopius's x, lands at the apex */

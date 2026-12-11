@@ -14,7 +14,7 @@ export function MainMenu({ session }: { session: GameSession }) {
   );
   const sidePalette = getTeamPalette(localTeam);
 
-  const pickMode = (mode: 'solo' | 'local2p') => {
+  const pickMode = (mode: 'solo' | 'local2p' | 'aivai') => {
     if (mode === 'local2p' && controlMode === 'mobile') {
       // Shared-keyboard 2P needs the PC control scheme
       session.input.setControlMode('pc');
@@ -52,6 +52,7 @@ export function MainMenu({ session }: { session: GameSession }) {
             [
               { id: 'solo', label: 'Vs AI', icon: '🤖' },
               { id: 'local2p', label: 'Local 2P', icon: '🎮' },
+              { id: 'aivai', label: 'AI vs AI', icon: '🍿' },
             ] as const
           ).map((m) => (
             <button
@@ -61,7 +62,7 @@ export function MainMenu({ session }: { session: GameSession }) {
               aria-checked={matchMode === m.id}
               tabIndex={-1}
               onClick={blurOnClick(() => pickMode(m.id))}
-              className={`flex flex-1 flex-col items-center rounded-xl px-2 py-2 text-xs font-black transition active:scale-95 ${
+              className={`flex min-w-0 flex-1 flex-col items-center rounded-xl px-1 py-2 text-xs font-black transition active:scale-95 ${
                 matchMode === m.id
                   ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
                   : 'text-slate-200/80 hover:bg-white/8'
@@ -78,7 +79,7 @@ export function MainMenu({ session }: { session: GameSession }) {
             aria-disabled="true"
             tabIndex={-1}
             title="Online PvP is coming soon"
-            className="relative flex flex-1 cursor-not-allowed flex-col items-center rounded-xl px-2 py-2 text-xs font-black text-slate-400/70"
+            className="relative flex min-w-0 flex-1 cursor-not-allowed flex-col items-center rounded-xl px-1 py-2 text-xs font-black text-slate-400/70"
           >
             <span aria-hidden="true" className="text-base leading-none grayscale">🌐</span>
             <span className="mt-0.5">Online PvP</span>
@@ -135,7 +136,9 @@ export function MainMenu({ session }: { session: GameSession }) {
           >
             ⇄ Side: <span style={{ color: sidePalette.light }}>{sidePalette.shortLabel}</span>
           </button>
-          <span>{gameplayMode === 'classic'
+          <span>{matchMode === 'aivai'
+            ? 'Spectate · pick both fighters'
+            : gameplayMode === 'classic'
               ? controlMode === 'pc' ? 'A/D move · Q W E R skills' : 'Slide to move · tap skills'
               : controlMode === 'pc' ? 'A/D move · Space ultimate · auto-attacks' : 'Slide to move · tap Ult · auto-attacks'}</span>
         </div>

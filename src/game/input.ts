@@ -10,7 +10,8 @@ import {
 } from '../engine/types';
 
 export type ControlMode = 'pc' | 'mobile';
-export type MatchMode = 'solo' | 'local2p';
+/** solo = you vs AI, local2p = two players on one keyboard, aivai = spectate two AIs */
+export type MatchMode = 'solo' | 'local2p' | 'aivai';
 
 export interface InputConfigSnapshot {
   readonly controlMode: ControlMode;
@@ -105,7 +106,7 @@ export class GameInputController {
     if (this.config.matchMode === mode) return;
     this.clearTransientInputs();
     // In local 2P, keep P1 (Blue, Team 0) anchored at the bottom viewport
-    const nextLocalTeam: Team = mode === 'local2p' ? 0 : this.config.localTeam;
+    const nextLocalTeam: Team = mode === 'local2p' || mode === 'aivai' ? 0 : this.config.localTeam;
     this.config = {
       ...this.config,
       matchMode: mode,
@@ -210,7 +211,13 @@ export class GameInputController {
     const keyTaunt = (...codes: string[]): number | null =>
       codes.some((c) => this.isCodeActive(c)) ? TAUNT_CYCLE : null;
 
-    if (controlMode === 'mobile') {
+    if (matchMode === 'aivai') {
+      // Spectator mode: nobody holds a controller, both fighters are AI
+      result = [
+        computeAiInput(state, 0, SIMULATION_STEP_SEC, this.config.aiDifficulty),
+        computeAiInput(state, 1, SIMULATION_STEP_SEC, this.config.aiDifficulty),
+      ];
+    } else if (controlMode === 'mobile') {
       const localInput: PlayerInput = {
         moveX: clampUnit(this.touchMoveX * mirrorFactor),
         ult: this.isTouchUltActive(),

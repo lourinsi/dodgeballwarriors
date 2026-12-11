@@ -79,7 +79,9 @@ export function WarriorSelect({ session }: { session: GameSession }) {
   );
   const opponentChoice = useSyncExternalStore(session.subscribeRoster, session.getOpponentChoice);
   const opponentTeam: Team = localTeam === 0 ? 1 : 0;
-  const vsAi = matchMode === 'solo' || controlMode === 'mobile';
+  const spectate = matchMode === 'aivai';
+  const vsAi = matchMode === 'solo' || matchMode === 'aivai' || controlMode === 'mobile';
+  const playerRandom = useSyncExternalStore(session.subscribeRoster, session.getPlayerRandom);
   const cards = kitCards(getWarriorDefinition(roster[localTeam]), gameplayMode === 'classic');
 
   const selectedId = roster[localTeam];
@@ -152,6 +154,7 @@ export function WarriorSelect({ session }: { session: GameSession }) {
           <div className="mt-1 flex flex-wrap gap-1">
             <span className="stat-badge">❤ {warrior.maxHp} HP</span>
             <span className="stat-badge">⚡ {speedLabel(warrior.baseMoveSpeed)}</span>
+            {playerRandom && <span className="stat-badge">🎲 Random · re-rolls every match</span>}
           </div>
         </div>
       </header>
@@ -218,7 +221,9 @@ export function WarriorSelect({ session }: { session: GameSession }) {
         {vsAi && (
           <div className="flex flex-col gap-1 rounded-2xl border border-white/10 bg-slate-950/72 px-2 py-1.5 backdrop-blur-md">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-black uppercase tracking-widest text-rose-200/90">AI Opponent</span>
+              <span className="text-[10px] font-black uppercase tracking-widest text-rose-200/90">
+                {spectate ? '🔴 Red AI fighter' : 'AI Opponent'}
+              </span>
               <span className="text-[10px] font-bold text-slate-300/80">
                 {opponentChoice === 'random'
                   ? 'Random pick every match'
@@ -276,11 +281,35 @@ export function WarriorSelect({ session }: { session: GameSession }) {
           </div>
         )}
 
+        {spectate && (
+          <span className="px-1 text-[10px] font-black uppercase tracking-widest text-sky-200/90">🔵 Blue AI fighter</span>
+        )}
         <div role="listbox" aria-label="Warrior roster" className="roster-strip -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
+          {/* Random: any playable warrior, re-rolled every match (tap again to re-roll the preview) */}
+          <button
+            type="button"
+            role="option"
+            aria-selected={playerRandom}
+            tabIndex={-1}
+            onClick={blurOnClick(session.rollRandomPlayer)}
+            className={`relative flex w-[74px] shrink-0 flex-col items-center gap-0.5 rounded-2xl border-2 px-1 pb-1.5 pt-2 transition active:scale-95 ${
+              playerRandom ? 'border-amber-300 bg-slate-900/95 shadow-[0_0_18px_rgba(251,191,36,0.45)]' : 'border-white/10 bg-slate-950/80'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-11 w-11 items-center justify-center rounded-full text-2xl"
+              style={{ background: 'radial-gradient(circle at 35% 30%, #a78bfa, #0f172a 85%)' }}
+            >
+              🎲
+            </span>
+            <span className="w-full truncate text-center text-[10px] font-black text-white">Random</span>
+            <span className="rounded-full bg-violet-500 px-1.5 text-[8px] font-black uppercase text-white">Any</span>
+          </button>
           {WARRIOR_ROSTER.map((w) => {
             const m = getWarriorMeta(w.id);
             const ready = isWarriorUnlocked(w.id);
-            const selected = w.id === selectedId;
+            const selected = !playerRandom && w.id === selectedId;
             return (
               <button
                 key={w.id}
@@ -288,7 +317,7 @@ export function WarriorSelect({ session }: { session: GameSession }) {
                 role="option"
                 aria-selected={selected}
                 tabIndex={-1}
-                onClick={blurOnClick(() => session.setWarrior(localTeam, w.id))}
+                onClick={blurOnClick(() => session.choosePlayerWarrior(w.id))}
                 className={`relative flex w-[74px] shrink-0 flex-col items-center gap-0.5 rounded-2xl border-2 px-1 pb-1.5 pt-2 transition active:scale-95 ${
                   selected ? 'border-amber-300 bg-slate-900/95 shadow-[0_0_18px_rgba(251,191,36,0.45)]' : 'border-white/10 bg-slate-950/80'
                 }`}
@@ -312,7 +341,7 @@ export function WarriorSelect({ session }: { session: GameSession }) {
         </div>
 
         <button type="button" disabled={!unlocked} onClick={startFight} className="play-btn fight-btn w-full">
-          {unlocked ? 'FIGHT!' : '🔒 LOCKED'}
+          {!unlocked ? '🔒 LOCKED' : spectate ? '🍿 WATCH!' : 'FIGHT!'}
         </button>
       </div>
     </div>

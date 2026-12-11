@@ -41,6 +41,15 @@ function loadRoster(): WarriorRoster {
 }
 
 const OPPONENT_STORAGE_KEY = 'dodgeball-warriors:ai-opponent:v1';
+const PLAYER_RANDOM_STORAGE_KEY = 'dodgeball-warriors:player-random:v1';
+
+function loadPlayerRandom(): boolean {
+  try {
+    return window.localStorage.getItem(PLAYER_RANDOM_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function loadOpponentChoice(): OpponentChoice {
   try {
@@ -96,6 +105,8 @@ export class GameSession {
   private readonly simEventListeners = new Set<SimEventListener>();
   private roster: WarriorRoster;
   private opponentChoice: OpponentChoice = 'random';
+  /** The local fighter is a random pick, re-rolled every match */
+  private playerRandom = false;
   private readonly rosterListeners = new Set<() => void>();
   private flow: FlowState = { phase: 'menu', paused: false };
   private readonly flowListeners = new Set<() => void>();
@@ -103,6 +114,7 @@ export class GameSession {
   constructor() {
     this.roster = loadRoster();
     this.opponentChoice = loadOpponentChoice();
+    this.playerRandom = loadPlayerRandom();
     this.simulation = new GameSimulation([this.roster[0], this.roster[1]]);
     this.input = new GameInputController(0);
     this.simulation.reset(undefined, 'menu', this.input.getConfig().gameplayMode);
@@ -159,7 +171,42 @@ export class GameSession {
   /** True when the non-local team is driven by the AI (same rule as input sampling) */
   public isVsAi = (): boolean => {
     const { matchMode, controlMode } = this.input.getConfig();
-    return matchMode === 'solo' || controlMode === 'mobile';
+    return matchMode === 'solo' || matchMode === 'aivai' || controlMode === 'mobile';
+  };
+
+  /** True while the local fighter is a Random pick (re-rolled every match) */
+  public getPlayerRandom = (): boolean => {
+    return this.playerRandom;
+  };
+
+  private savePlayerRandom(value: boolean): void {
+    this.playerRandom = value;
+    try {
+      window.localStorage.setItem(PLAYER_RANDOM_STORAGE_KEY, value ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  /** Pick a specific warrior for the local side (turns Random off) */
+  public choosePlayerWarrior = (warriorId: string): void => {
+    if (!isWarriorId(warriorId)) return;
+    this.savePlayerRandom(false);
+    this.setWarrior(this.input.getConfig().localTeam, warriorId);
+    this.notifyRoster();
+  };
+
+  /** Random for the local side: rolls a warrior now (tap again to re-roll) and again every match */
+  public rollRandomPlayer = (): void => {
+    this.savePlayerRandom(true);
+    const team = this.input.getConfig().localTeam;
+    const current = this.roster[team];
+    let pick = resolveOpponentChoice('random');
+    for (let tries = 0; pick === current && PLAYABLE_WARRIOR_IDS.length > 1 && tries < 8; tries++) {
+      pick = resolveOpponentChoice('random');
+    }
+    this.setWarrior(team, pick);
+    this.notifyRoster();
   };
 
   public subscribeHud = (listener: () => void): (() => void) => {
@@ -238,19 +285,24 @@ export class GameSession {
     }
   }
 
-  /** Vs AI: lock in the AI warrior for a new match / rematch (Random re-rolls) */
-  private resolveAiOpponent(): void {
-    if (!this.isVsAi()) return;
-    const aiTeam: Team = this.input.getConfig().localTeam === 0 ? 1 : 0;
-    const pick = resolveOpponentChoice(this.opponentChoice);
-    if (this.roster[aiTeam] === pick) return;
-    this.roster = aiTeam === 0 ? [pick, this.roster[1]] : [this.roster[0], pick];
+  /**
+   * New match / rematch: lock in the Random picks. A Random local fighter and a Random
+   * (or fixed) AI opponent each roll here, so every rematch can be a surprise.
+   */
+  private resolveRandomPicks(): void {
+    const { localTeam } = this.input.getConfig();
+    const aiTeam: Team = localTeam === 0 ? 1 : 0;
+    const next: [string, string] = [this.roster[0], this.roster[1]];
+    if (this.playerRandom) next[localTeam] = resolveOpponentChoice('random');
+    if (this.isVsAi()) next[aiTeam] = resolveOpponentChoice(this.opponentChoice);
+    if (next[0] === this.roster[0] && next[1] === this.roster[1]) return;
+    this.roster = next;
     saveRoster(this.roster);
     this.notifyRoster();
   }
 
   private restart(phase: MatchPhase): void {
-    if (phase === 'countdown') this.resolveAiOpponent();
+    if (phase === 'countdown') this.resolveRandomPicks();
     this.simulation.reset(
       [this.roster[0], this.roster[1]],
       phase,
