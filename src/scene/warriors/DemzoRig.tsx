@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef } from 'react';
-import { Shape, type Group } from 'three';
-import { getTeamPalette } from '../../engine/constants';
+import { AdditiveBlending, Shape, Vector3, type Group, type Mesh, type MeshStandardMaterial } from 'three';
+import { DEMZO_GRAB_SEC, HELLFIRE_CAST_SEC, getTeamPalette } from '../../engine/constants';
+import { siphonScale } from '../../engine/warriors/demzo';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
@@ -61,12 +62,58 @@ function Horn({ side }: { side: 1 | -1 }) {
   );
 }
 
+const GRAB_TARGET_Y = 0.8;
+/** Hellfire spew: cone length, ember count, and the backward lean while casting */
+const SPEW_LEN = 2.5;
+const SPEW_EMBERS = 14;
+const SPEW_LEAN = -0.3;
+/** [radius, length, color, emissive, opacity] - dark crimson shell to white-hot core */
+const SPEW_LAYERS: readonly (readonly [number, number, string, string, number])[] = [
+  [0.62, SPEW_LEN, '#7f1d1d', '#b91c1c', 0.42],
+  [0.42, SPEW_LEN * 0.88, '#ff5a00', '#ff3d00', 0.55],
+  [0.22, SPEW_LEN * 0.7, '#ffd27a', '#ffb347', 0.8],
+];
+const tmpTarget = new Vector3();
+const tmpShoulder = new Vector3();
+
+/** One stretchy grab arm: a unit-length limb along local +Z that scales out to the ball */
+function GrabArm({ armRef, limbRef, handRef }: {
+  armRef: (el: Group | null) => void;
+  limbRef: (el: Group | null) => void;
+  handRef: (el: Group | null) => void;
+}) {
+  return (
+    <group ref={armRef}>
+      <group ref={limbRef}>
+        <mesh position={[0, 0, 0.5]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+          <cylinderGeometry args={[0.055, 0.075, 1, 10]} />
+          <meshStandardMaterial color={SKIN} roughness={0.55} />
+        </mesh>
+      </group>
+      <group ref={handRef}>
+        <mesh scale={[1.15, 1, 1.2]} castShadow>
+          <sphereGeometry args={[0.11, 14, 10]} />
+          <meshStandardMaterial color={SKIN} roughness={0.5} />
+        </mesh>
+        {[-1, 0, 1].map((c) => (
+          <mesh key={c} position={[c * 0.06, 0.02, 0.1]} rotation={[Math.PI / 2 - 0.4, 0, 0]}>
+            <coneGeometry args={[0.025, 0.09, 6]} />
+            <meshStandardMaterial color={CLAW} roughness={0.35} />
+          </mesh>
+        ))}
+      </group>
+    </group>
+  );
+}
+
 /**
- * Feisty crimson imp brawler: glowing curved horns, slit-pupil glowing eyes,
- * fanged cheeky grin with purple tongue, bat wings, spade tail, charcoal
- * harness with a spiked pauldron, team sash and wraps, magma dodgeball.
+ * Demzo - soul-eating crimson imp: glowing curved horns, slit-pupil glowing
+ * eyes, fanged cheeky grin with purple tongue, bat wings, spade tail, charcoal
+ * harness with a spiked pauldron, team sash and wraps, ember dodgeball.
+ * Soul Siphon: stretchy arms shoot out to snatch an enemy ball, then he
+ * chews with puffed cheeks, and grows 8% bigger per soul (up to 1.40x).
  */
-export function DemonRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function DemzoRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
   const refs = useRigRefs();
   const palette = getTeamPalette(team);
   const cloth = palette.primary;
@@ -76,6 +123,18 @@ export function DemonRig({ simulation, team }: { simulation: GameSimulation; tea
   const wingRRef = useRef<Group>(null);
   const tailChainRef = useRef<(Group | null)[]>([]);
   const sashRef = useRef<Group>(null);
+  const growRef = useRef<Group>(null);
+  const growScaleRef = useRef(1);
+  const grabArmRefs = useRef<(Group | null)[]>([null, null]);
+  const grabLimbRefs = useRef<(Group | null)[]>([null, null]);
+  const grabHandRefs = useRef<(Group | null)[]>([null, null]);
+  const cheeksRef = useRef<Group>(null);
+  const bellyGlowRef = useRef<Mesh>(null);
+  const bellyGlowMatRef = useRef<MeshStandardMaterial>(null);
+  const spewRef = useRef<Group>(null);
+  const spewLayerRefs = useRef<(Group | null)[]>([]);
+  const emberRefs = useRef<(Mesh | null)[]>([]);
+  const jawRef = useRef<Group>(null);
 
   const wingShape = useMemo(() => {
     const s = new Shape();
@@ -94,7 +153,102 @@ export function DemonRig({ simulation, team }: { simulation: GameSimulation; tea
   );
 
   const animate = useCallback((ctx: RigAnimContext) => {
-    const { t, airborne, taunting, speedNorm, isKo } = ctx;
+    const { t, dt, airborne, taunting, speedNorm, isKo, fighter } = ctx;
+
+    // ---- Soul growth: ease toward 1 + 8% per soul ----
+    const targetScale = siphonScale(fighter.siphonStacks);
+    growScaleRef.current += (targetScale - growScaleRef.current) * Math.min(1, dt * 6);
+    // Gulp bounce right after a swallow
+    const gulp = fighter.demzoDigestTimer > 0.85 ? Math.sin(((1 - fighter.demzoDigestTimer) / 0.15) * Math.PI) * 0.08 : 0;
+    growRef.current?.scale.set(
+      growScaleRef.current * (1 + gulp),
+      growScaleRef.current * (1 - gulp * 0.6),
+      growScaleRef.current * (1 + gulp),
+    );
+
+    // ---- Stretchy grab arms: out to the ball and back in 0.25s ----
+    const grabbing = fighter.demzoGrabTimer > 0 && !isKo;
+    const reach = grabbing ? Math.sin((1 - fighter.demzoGrabTimer / DEMZO_GRAB_SEC) * Math.PI) : 0;
+    for (let i = 0; i < 2; i++) {
+      const arm = grabArmRefs.current[i];
+      const limb = grabLimbRefs.current[i];
+      const hand = grabHandRefs.current[i];
+      if (!arm || !limb || !hand) continue;
+      arm.visible = grabbing && reach > 0.02;
+      if (!arm.visible) continue;
+      tmpTarget.set(fighter.demzoGrabX + (i === 0 ? -0.12 : 0.12), GRAB_TARGET_Y, fighter.demzoGrabZ);
+      arm.lookAt(tmpTarget);
+      arm.getWorldPosition(tmpShoulder);
+      const len = (tmpShoulder.distanceTo(tmpTarget) / growScaleRef.current) * reach;
+      limb.scale.set(1, 1, Math.max(0.05, len));
+      hand.position.set(0, 0, len);
+    }
+    if (refs.armL.current) refs.armL.current.visible = !(grabbing && reach > 0.02);
+    if (refs.armR.current) refs.armR.current.visible = !(grabbing && reach > 0.02);
+
+    // ---- Digesting: puffed chewing cheeks, glowing belly, hands patting the tummy ----
+    const digesting = fighter.demzoDigestTimer > 0 && !isKo && !grabbing;
+    if (cheeksRef.current) {
+      cheeksRef.current.visible = digesting;
+      if (digesting) {
+        const chew = 1 + Math.abs(Math.sin(t * 16)) * 0.22;
+        cheeksRef.current.scale.set(chew, 1 / chew + 0.2, chew);
+      }
+    }
+    if (bellyGlowRef.current && bellyGlowMatRef.current) {
+      bellyGlowRef.current.visible = fighter.demzoDigestTimer > 0 && !isKo;
+      bellyGlowMatRef.current.emissiveIntensity = 1.2 + Math.sin(t * 12) * 0.6;
+    }
+    if (digesting) {
+      for (const [ref, side] of [[refs.armL, -1], [refs.armR, 1]] as const) {
+        const a = ref.current;
+        if (!a) continue;
+        a.rotation.set(-0.75 + Math.sin(t * 16 + side) * 0.12, 0, side * -0.35);
+      }
+      if (refs.head.current) refs.head.current.rotation.x = Math.sin(t * 16) * 0.06;
+    }
+
+    // ---- Hellfire Firestorm: leans back, jaw wide open, spewing a roaring cone of flame ----
+    const castLeft = isKo ? 0 : fighter.demzoHellfireCastTimer;
+    const spewing = castLeft > 0;
+    const spewK = spewing
+      ? Math.min(1, (HELLFIRE_CAST_SEC - castLeft) / 0.1) * Math.min(1, castLeft / 0.14)
+      : 0;
+    if (growRef.current) growRef.current.rotation.x = SPEW_LEAN * spewK;
+    if (jawRef.current) jawRef.current.visible = spewing;
+    if (spewRef.current) {
+      spewRef.current.visible = spewing;
+      if (spewing) {
+        spewRef.current.scale.set(spewK, spewK, 0.25 + spewK * 0.75);
+        for (let i = 0; i < SPEW_LAYERS.length; i++) {
+          const layer = spewLayerRefs.current[i];
+          if (!layer) continue;
+          const flick = 1 + Math.sin(t * (31 + i * 9) + i) * 0.1 + Math.sin(t * 53 + i * 2) * 0.05;
+          layer.scale.set(flick, 1 + Math.sin(t * 23 + i) * 0.05, flick);
+        }
+        // Embers stream down the cone, each on its own lane
+        for (let i = 0; i < SPEW_EMBERS; i++) {
+          const ember = emberRefs.current[i];
+          if (!ember) continue;
+          const u = (t * 2.6 + i / SPEW_EMBERS) % 1;
+          ember.position.set(
+            Math.sin(i * 7.3) * u * 0.55,
+            Math.cos(i * 3.1) * u * 0.4 + u * u * 0.25,
+            u * SPEW_LEN * 1.05,
+          );
+          ember.scale.setScalar(0.035 + (1 - u) * 0.05);
+        }
+      }
+    }
+    if (spewing) {
+      if (refs.head.current) refs.head.current.rotation.x = -0.32 * spewK + Math.sin(t * 40) * 0.02;
+      for (const [ref, side] of [[refs.armL, -1], [refs.armR, 1]] as const) {
+        const a = ref.current;
+        if (!a) continue;
+        a.rotation.set(-0.55 - spewK * 0.3, 0, side * (0.4 + spewK * 0.75));
+      }
+    }
+
     const flapSpeed = airborne ? 22 : taunting ? 16 : 5 + speedNorm * 6;
     const flapAmp = isKo ? 0 : airborne ? 0.55 : taunting ? 0.4 : 0.14 + speedNorm * 0.15;
     const flap = Math.sin(t * flapSpeed) * flapAmp;
@@ -111,10 +265,11 @@ export function DemonRig({ simulation, team }: { simulation: GameSimulation; tea
     if (sashRef.current) {
       sashRef.current.rotation.x = 0.15 + Math.sin(t * 8) * (0.08 + speedNorm * 0.15);
     }
-  }, []);
+  }, [refs]);
 
   return (
     <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate}>
+      <group ref={growRef}>
       {/* ===================== LEGS ===================== */}
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.14, 0.33, 0]}>
@@ -238,7 +393,7 @@ export function DemonRig({ simulation, team }: { simulation: GameSimulation; tea
           ))}
           {side === 1 && (
             <group ref={refs.heldBall} position={[0.04, -0.39, 0.15]} scale={0.43}>
-              <ProjectileCore visualType="demon_magma" team={team} />
+              <ProjectileCore visualType="demzo_ember" team={team} />
             </group>
           )}
         </group>
@@ -259,6 +414,25 @@ export function DemonRig({ simulation, team }: { simulation: GameSimulation; tea
             <Cone radius={0.04} height={0.15} radialSegments={10} position={[0, 0.09, 0.022]} scale={[1, 1, 0.3]} color={SKIN_DARK} />
           </group>
         ))}
+
+        {/* Puffed, chewing cheeks while digesting a soul */}
+        <group ref={cheeksRef} visible={false} position={[0, -0.1, 0.2]}>
+          {([-1, 1] as const).map((side) => (
+            <Blob key={side} radius={0.12} position={[side * 0.2, 0, 0]} scale={[1, 0.9, 0.85]} color={BELLY} />
+          ))}
+        </group>
+
+        {/* Hellfire: jaw dropped wide open with a molten throat */}
+        <group ref={jawRef} visible={false} position={[0, -0.15, 0.3]}>
+          <Blob radius={0.13} scale={[1.1, 1.05, 0.5]} color="#2a050a" />
+          <Blob radius={0.085} position={[0, -0.01, 0.03]} scale={[1, 0.9, 0.4]} color="#ffb347" emissive="#ff4d00" emissiveIntensity={2.2} />
+          {([-1, 1] as const).map((side) => (
+            <Cone key={side} radius={0.024} height={0.07} position={[side * 0.08, 0.1, 0.05]} rotation={[Math.PI, 0, 0]} color="#fffaf0" roughness={0.3} />
+          ))}
+          {([-1, 1] as const).map((side) => (
+            <Cone key={`l${side}`} radius={0.02} height={0.06} position={[side * 0.07, -0.11, 0.05]} color="#fffaf0" roughness={0.3} />
+          ))}
+        </group>
 
         {/* Snub nose */}
         <Blob radius={0.045} position={[0, -0.04, 0.34]} scale={[1.2, 0.8, 0.8]} color={SKIN_DARK} />
@@ -302,6 +476,80 @@ export function DemonRig({ simulation, team }: { simulation: GameSimulation; tea
             <Capsule radius={0.035} length={0.06} scale={[1.2, 1, 0.5]} color={TONGUE} />
           </group>
         </group>
+      </group>
+
+      {/* ===================== SOUL SIPHON ===================== */}
+      {([-1, 1] as const).map((side, i) => (
+        <group key={side} position={[side * 0.3, 0.75, 0.05]}>
+          <GrabArm
+            armRef={(el) => {
+              grabArmRefs.current[i] = el;
+            }}
+            limbRef={(el) => {
+              grabLimbRefs.current[i] = el;
+            }}
+            handRef={(el) => {
+              grabHandRefs.current[i] = el;
+            }}
+          />
+        </group>
+      ))}
+      {/* ===================== HELLFIRE SPEW ===================== */}
+      {/* Mouth-anchored flame cone angled down onto the court (compensates the lean) */}
+      <group ref={spewRef} position={[0, 0.97, 0.38]} rotation={[0.36 - SPEW_LEAN, 0, 0]} visible={false}>
+        {SPEW_LAYERS.map(([r, len, color, emissive, opacity], i) => (
+          <group
+            key={i}
+            ref={(el) => {
+              spewLayerRefs.current[i] = el;
+            }}
+          >
+            <group rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, len / 2]}>
+              <mesh renderOrder={3}>
+                <coneGeometry args={[r, len, 14, 1, true]} />
+                <meshBasicMaterial
+                  color={i === 2 ? color : emissive}
+                  transparent
+                  opacity={opacity}
+                  blending={AdditiveBlending}
+                  depthWrite={false}
+                  side={2}
+                  toneMapped={false}
+                />
+              </mesh>
+            </group>
+          </group>
+        ))}
+        {Array.from({ length: SPEW_EMBERS }, (_, i) => (
+          <mesh
+            key={i}
+            ref={(el) => {
+              emberRefs.current[i] = el;
+            }}
+          >
+            <sphereGeometry args={[1, 6, 5]} />
+            <meshBasicMaterial color={i % 3 === 0 ? '#1c0a0a' : i % 2 ? '#ffb347' : '#ff4d00'} toneMapped={false} />
+          </mesh>
+        ))}
+        {/* Hot glow right at the lips */}
+        <mesh>
+          <sphereGeometry args={[0.16, 12, 10]} />
+          <meshBasicMaterial color="#ffe08a" transparent opacity={0.85} blending={AdditiveBlending} depthWrite={false} toneMapped={false} />
+        </mesh>
+      </group>
+
+      <mesh ref={bellyGlowRef} position={[0, 0.52, 0.2]} visible={false}>
+        <sphereGeometry args={[0.13, 14, 10]} />
+        <meshStandardMaterial
+          ref={bellyGlowMatRef}
+          color="#fda4af"
+          emissive="#e11d48"
+          emissiveIntensity={1.4}
+          transparent
+          opacity={0.75}
+          depthWrite={false}
+        />
+      </mesh>
       </group>
     </WarriorShell>
   );

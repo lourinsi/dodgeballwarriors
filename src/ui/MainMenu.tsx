@@ -8,7 +8,7 @@ import { ControlModeToggle, SettingsButton, blurOnClick } from './controls';
  * Title screen floating over the live, slowly orbiting 3D arena.
  */
 export function MainMenu({ session }: { session: GameSession }) {
-  const { matchMode, controlMode, localTeam } = useSyncExternalStore(
+  const { matchMode, controlMode, localTeam, gameplayMode } = useSyncExternalStore(
     session.input.subscribe,
     session.input.getConfig,
   );
@@ -88,6 +88,32 @@ export function MainMenu({ session }: { session: GameSession }) {
           </button>
         </div>
 
+        <div role="radiogroup" aria-label="Gameplay style" className="flex w-full gap-1 rounded-xl border border-white/15 bg-slate-950/75 p-1 backdrop-blur-md">
+          {(
+            [
+              { id: 'standard', label: 'Standard', hint: 'Auto-attack + Ult' },
+              { id: 'classic', label: 'Classic', hint: 'Manual Q W E R' },
+            ] as const
+          ).map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              role="radio"
+              aria-checked={gameplayMode === g.id}
+              tabIndex={-1}
+              onClick={blurOnClick(() => session.input.setGameplayMode(g.id))}
+              className={`flex flex-1 flex-col items-center rounded-lg px-2 py-1 transition active:scale-95 ${
+                gameplayMode === g.id
+                  ? 'bg-gradient-to-b from-sky-300 to-sky-500 text-slate-950'
+                  : 'text-slate-200/80 hover:bg-white/8'
+              }`}
+            >
+              <span className="text-xs font-black leading-tight">{g.label}</span>
+              <span className="text-[9px] font-bold leading-tight opacity-75">{g.hint}</span>
+            </button>
+          ))}
+        </div>
+
         <button
           type="button"
           onClick={() => {
@@ -109,7 +135,9 @@ export function MainMenu({ session }: { session: GameSession }) {
           >
             ⇄ Side: <span style={{ color: sidePalette.light }}>{sidePalette.shortLabel}</span>
           </button>
-          <span>{controlMode === 'pc' ? 'A/D move · Q W E R skills' : 'Slide to move · tap skills'}</span>
+          <span>{gameplayMode === 'classic'
+              ? controlMode === 'pc' ? 'A/D move · Q W E R skills' : 'Slide to move · tap skills'
+              : controlMode === 'pc' ? 'A/D move · Space ultimate · auto-attacks' : 'Slide to move · tap Ult · auto-attacks'}</span>
         </div>
       </div>
     </div>

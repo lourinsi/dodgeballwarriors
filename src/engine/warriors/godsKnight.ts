@@ -1,0 +1,110 @@
+import {
+  GK_AEGIS_COOLDOWN_SEC,
+  GK_SWORD_COOLDOWN_SEC,
+  GK_SWORD_RADIUS,
+  GK_SWORD_SPEED,
+  GK_SWORD_TICK_DAMAGE,
+  GODS_HAND_COOLDOWN_SEC,
+} from '../constants';
+import type { GameSimulation } from '../simulation';
+import type { FighterState, WarriorDefinition } from '../types';
+
+/**
+ * Q is locked while Divine Aegis is raised, God's Hand is being cast, or his
+ * one Sacred Sword is still flying / planted (single-sword rule)
+ */
+function canThrowSword(fighter: FighterState, sim: GameSimulation): boolean {
+  if (fighter.gkShieldUp || fighter.gkCastTimer > 0) return false;
+  return !sim.hasSwordOut(fighter);
+}
+
+/** Q: Sacred Sword - pierces (5 dmg / 1s contact), then plants at the far baseline for 2.5s */
+function throwSword(fighter: FighterState, sim: GameSimulation): void {
+  if (!canThrowSword(fighter, sim)) return;
+  sim.spawnProjectile(fighter, {
+    visualType: 'gk_sword',
+    speed: GK_SWORD_SPEED,
+    radius: GK_SWORD_RADIUS,
+    damage: GK_SWORD_TICK_DAMAGE,
+    pierce: true,
+    isSword: true,
+  });
+}
+
+/**
+ * W: Divine Aegis - raise the shield. It stays up (and W holds its cooldown) until
+ * it deflects a ball; the 5s cooldown starts on the deflect.
+ */
+function raiseAegis(fighter: FighterState, sim: GameSimulation): boolean {
+  if (fighter.gkShieldUp || fighter.gkCastTimer > 0) return false;
+  fighter.gkShieldUp = true;
+  sim.emitEvent({
+    type: 'skill',
+    team: fighter.team,
+    warriorId: fighter.warriorId,
+    skillId: 'divine_aegis',
+    x: fighter.x,
+    z: fighter.z,
+  });
+  // Cooldown starts when the shield deflects, not now
+  return false;
+}
+
+/** E: God's Hand - 0.85s rooted cast; a giant fist strikes the enemy baseline at his x */
+function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
+  if (fighter.gkCastTimer > 0 || fighter.jumpTimer > 0) return false;
+  sim.startGodsHand(fighter);
+  return true;
+}
+
+/**
+ * God's Knight - the holy paladin.
+ *  Q Sacred Sword (1.8s): piercing sword that plants at the far baseline (2.5s hazard).
+ *                          Only one sword at a time: Q stays locked until it despawns.
+ *  W Divine Aegis (5.0s): shield up until it deflects a ball back at 1.25x speed. No Q while up.
+ *  E God's Hand   (5.0s): fist strikes the enemy baseline at your x. Center = slam
+ *                          (10 + 1.5s stun); near an edge = a 2-unit punch at that edge
+ *                          that hurls a target into the far wall (+5), or whiffs.
+ */
+export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
+  id: 'gods_knight',
+  name: "God's Knight",
+  maxHp: 115,
+  baseMoveSpeed: 7.6,
+  attackInterval: GK_SWORD_COOLDOWN_SEC,
+  projectileVisual: 'gk_sword',
+  taunts: ['For glory!', 'Kneel!', 'By divine right!', 'Deus vult!'],
+  innate: {
+    name: 'Sacred Sword & Divine Aegis',
+    description:
+      'Auto-throws a piercing sword whenever his last one is gone and the shield is down. Divine Aegis rises every 5s and deflects the next ball.',
+  },
+  primary: {
+    name: 'Sacred Sword',
+    shortLabel: 'Sword',
+    description:
+      'Piercing sword (5 dmg, 5 dps while in contact) that plants at the far baseline as a 2.5s hazard. One sword at a time: locked while it flies or stays planted, and while the shield is up. 1.8s cooldown.',
+  },
+  onPrimary: throwSword,
+  canPrimary: canThrowSword,
+  secondary: {
+    name: 'Divine Aegis',
+    shortLabel: 'AEGIS',
+    icon: '🛡️',
+    description:
+      'Raise a golden shield that deflects the next ball back at 1.25x speed (not Hellfire). Q is locked while it is up; 5s cooldown after a deflect.',
+    maxCooldown: GK_AEGIS_COOLDOWN_SEC,
+    onUse: raiseAegis,
+  },
+  ultimate: {
+    name: "God's Hand",
+    shortLabel: 'HAND',
+    icon: '✊',
+    description:
+      'Pray for 0.85s: a giant fist strikes the enemy baseline at your x. Center = slam (10 dmg + 1.5s stun). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (10 + 5 wall slam + stun), a miss whiffs.',
+    maxCooldown: GODS_HAND_COOLDOWN_SEC,
+    kind: 'skill',
+  },
+  onAutoAttackCycle: throwSword,
+  onUseUltimate: castGodsHand,
+};

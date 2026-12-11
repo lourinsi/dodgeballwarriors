@@ -4,7 +4,26 @@ import { Vector3 } from 'three';
 import type { SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { ProjectilesLayer } from './ProjectilesLayer';
+import { GodsHandLayer } from './GodsHandLayer';
+import { SunrayLayer } from './SunrayLayer';
+import { TentacleSlapLayer } from './TentacleSlapLayer';
 import { WarriorRig } from './warriors/WarriorRig';
+
+const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
+  'hit',
+  'dodge',
+  'block',
+  'ko',
+  'ink_stack',
+  'thorns_reflect',
+  'speed_of_sound',
+  'soul_eat',
+  'shield_deflect',
+  'tentacle_deflect',
+  'regen',
+  'stun',
+  'wall_slam',
+]);
 
 export type TauntBubbleProjectHandler = (
   team: Team,
@@ -62,10 +81,19 @@ function SceneOverlayProjector({
       const out: ProjectedCombatEvent[] = [];
 
       for (const ev of events) {
-        if (ev.type !== 'hit' && ev.type !== 'dodge' && ev.type !== 'ko') {
+        if (!POPUP_EVENT_TYPES.has(ev.type) || !('x' in ev)) {
           continue;
         }
-        const worldY = ev.type === 'dodge' ? 2.1 : ev.type === 'ko' ? 1.8 : 1.45;
+        const worldY =
+          ev.type === 'dodge' ||
+          ev.type === 'ink_stack' ||
+          ev.type === 'speed_of_sound' ||
+          ev.type === 'soul_eat' ||
+          ev.type === 'stun'
+            ? 2.1
+            : ev.type === 'ko' || ev.type === 'thorns_reflect'
+              ? 1.8
+              : 1.45;
         vec.set(ev.x, worldY, ev.z).project(cam);
         const px = (vec.x * 0.5 + 0.5) * sz.width;
         const py = (-vec.y * 0.5 + 0.5) * sz.height;
@@ -129,6 +157,13 @@ export function BattleEntities({
         />
       ))}
       <ProjectilesLayer simulation={session.simulation} roster={roster} />
+      {(roster[0] === 'sun' || roster[1] === 'sun') && <SunrayLayer simulation={session.simulation} />}
+      {(roster[0] === 'hentopius' || roster[1] === 'hentopius') && (
+        <TentacleSlapLayer simulation={session.simulation} />
+      )}
+      {(roster[0] === 'gods_knight' || roster[1] === 'gods_knight') && (
+        <GodsHandLayer simulation={session.simulation} />
+      )}
       <SceneOverlayProjector
         session={session}
         onProjectTaunt={onProjectTaunt}

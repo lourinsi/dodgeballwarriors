@@ -1,0 +1,174 @@
+import {
+  DEMZO_DIGEST_SEC,
+  DEMZO_GRAB_SEC,
+  FIGHTER_RADIUS,
+  HELLFIRE_CAST_SEC,
+  HELLFIRE_COOLDOWN_SEC,
+  HELLFIRE_HALF_DEPTH,
+  HELLFIRE_HALF_WIDTH,
+  HELLFIRE_LANE_SPACING,
+  HELLFIRE_SPEED,
+  HELLFIRE_TICK_DAMAGE,
+  SIPHON_COOLDOWN_SEC,
+  SIPHON_GROWTH_PER_STACK,
+  SIPHON_HEAL,
+  SIPHON_MAX_STACKS,
+  STANDARD_ATTACK_DAMAGE,
+  STANDARD_ATTACK_RADIUS,
+  STANDARD_ATTACK_SPEED,
+  PLAYER_MAX_X,
+} from '../constants';
+import type { GameSimulation } from '../simulation';
+import type { FighterState, Projectile, WarriorDefinition } from '../types';
+
+/** Q: Ember Toss */
+function fireEmber(fighter: FighterState, sim: GameSimulation): void {
+  sim.spawnProjectile(fighter, {
+    visualType: 'demzo_ember',
+    damage: STANDARD_ATTACK_DAMAGE,
+    speed: STANDARD_ATTACK_SPEED,
+    radius: STANDARD_ATTACK_RADIUS,
+  });
+}
+
+/**
+ * Soul Siphon target: the nearest enemy projectile that has crossed onto
+ * Demzo's half (z > 0 for team 0, z < 0 for team 1). Planted swords don't count.
+ */
+export function findSiphonTarget(fighter: FighterState, sim: GameSimulation): Projectile | null {
+  let best: Projectile | null = null;
+  let bestDist = Infinity;
+  for (const proj of sim.getState().projectiles) {
+    if (proj.ownerTeam === fighter.team || proj.isStuckSword) continue;
+    const onMySide = fighter.team === 0 ? proj.z > 0 : proj.z < 0;
+    if (!onMySide) continue;
+    const d = Math.hypot(proj.x - fighter.x, proj.z - fighter.z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = proj;
+    }
+  }
+  return best;
+}
+
+/** Visual + hitbox scale for a number of eaten souls (1.0 .. 1.40) */
+export function siphonScale(stacks: number): number {
+  return 1 + SIPHON_GROWTH_PER_STACK * Math.min(SIPHON_MAX_STACKS, stacks);
+}
+
+/** W: Soul Siphon - stretch out, eat an enemy ball, +5 HP, grow, digest for 1s */
+function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
+  if (fighter.demzoDigestTimer > 0) return false;
+  const target = findSiphonTarget(fighter, sim);
+  if (!target) return false;
+
+  fighter.demzoGrabX = target.x;
+  fighter.demzoGrabZ = target.z;
+  fighter.demzoGrabTimer = DEMZO_GRAB_SEC;
+  sim.removeProjectile(target);
+
+  fighter.hp = Math.min(fighter.maxHp, fighter.hp + SIPHON_HEAL);
+  const before = fighter.siphonStacks;
+  fighter.siphonStacks = Math.min(SIPHON_MAX_STACKS, fighter.siphonStacks + 1);
+  fighter.radius = FIGHTER_RADIUS * siphonScale(fighter.siphonStacks);
+  fighter.demzoDigestTimer = DEMZO_DIGEST_SEC;
+  fighter.vx = 0;
+
+  sim.emitEvent({
+    type: 'soul_eat',
+    team: fighter.team,
+    x: fighter.x,
+    z: fighter.z,
+    grabX: target.x,
+    grabZ: target.z,
+    hpGained: SIPHON_HEAL,
+    stacks: fighter.siphonStacks,
+    grew: fighter.siphonStacks > before,
+  });
+  return true;
+}
+
+/**
+ * E: Hellfire Firestorm - Demzo roots for 1s and spews three tall, narrow flame
+ * columns in straight lanes 2.8 apart (gaps between them are safe). They creep
+ * very slowly down the court: 10 dmg / 0.5s of contact, unblockable by shields.
+ */
+function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
+  if (fighter.demzoDigestTimer > 0 || fighter.demzoHellfireCastTimer > 0) return false;
+  fighter.demzoHellfireCastTimer = HELLFIRE_CAST_SEC;
+  fighter.vx = 0;
+  // Center lane follows Demzo but is kept far enough in that all three lanes fit on court
+  const centerX = Math.max(
+    -(PLAYER_MAX_X - HELLFIRE_LANE_SPACING),
+    Math.min(PLAYER_MAX_X - HELLFIRE_LANE_SPACING, fighter.x),
+  );
+  for (const lane of [0, -1, 1]) {
+    sim.spawnProjectile(fighter, {
+      offsetX: centerX + lane * HELLFIRE_LANE_SPACING - fighter.x,
+      vx: 0,
+      speed: HELLFIRE_SPEED,
+      radius: HELLFIRE_HALF_DEPTH,
+      halfWidth: HELLFIRE_HALF_WIDTH,
+      damage: HELLFIRE_TICK_DAMAGE,
+      damageType: 'burn',
+      visualType: 'demzo_hellfire',
+      burnShared: true,
+      unblockableByShield: true,
+      swapHand: false,
+    });
+  }
+  sim.emitEvent({ type: 'hellfire_start', team: fighter.team, x: fighter.x, z: fighter.z });
+  return true;
+}
+
+/**
+ * Demzo - the soul-eating imp.
+ *  Q Ember Toss        (1.0s): 15 dmg ember.
+ *  W Soul Siphon       (5.0s): eats the nearest enemy ball on his half: +5 HP, +8% size
+ *                              (max 5 souls), then digests for 1s (rooted, no Q / E).
+ *  E Hellfire Firestorm(7.0s): rooted 1s, spews three tall, narrow flame columns
+ *                              in lanes 2.8 apart that creep very slowly down the
+ *                              court, 10 dmg per 0.5s of contact. Hide in the gaps.
+ *                              Shields can't stop them.
+ */
+export const DEMZO_WARRIOR: WarriorDefinition = {
+  id: 'demzo',
+  name: 'Demzo',
+  maxHp: 110,
+  baseMoveSpeed: 7.8,
+  attackInterval: 1.0,
+  projectileVisual: 'demzo_ember',
+  extraProjectileVisuals: ['demzo_hellfire'],
+  taunts: ['Feel the heat!', 'Hehehe~', 'Your soul looks tasty!', 'Burn, baby!'],
+  innate: {
+    name: 'Ember Toss & Soul Siphon',
+    description:
+      'Auto-throws an ember every 1s. Soul Siphon eats enemy balls that cross onto his half (+5 HP, grows bigger).',
+  },
+  primary: {
+    name: 'Ember Toss',
+    shortLabel: 'Ember',
+    description: 'Throws a burning ember (15 dmg). 1s cooldown.',
+  },
+  onPrimary: fireEmber,
+  secondary: {
+    name: 'Soul Siphon',
+    shortLabel: 'SOUL',
+    icon: '👻',
+    description:
+      'Stretchy arms eat the nearest enemy ball on your half: +5 HP and +8% size (up to 5 souls), then 1s digesting (rooted, no Q/E). Only fires if there is a ball to eat.',
+    maxCooldown: SIPHON_COOLDOWN_SEC,
+    onUse: soulSiphon,
+  },
+  ultimate: {
+    name: 'Hellfire Firestorm',
+    shortLabel: 'FIRE',
+    icon: '🔥',
+    description:
+      'Roots Demzo for 1s as he spews three towering columns of hellfire that creep very slowly down the court in separate lanes: 10 dmg per 0.5s of contact. Shields can\'t block them; hide in the gaps or leap over.',
+    maxCooldown: HELLFIRE_COOLDOWN_SEC,
+    kind: 'skill',
+  },
+  onAutoAttackCycle: fireEmber,
+  onUseUltimate: hellfire,
+};

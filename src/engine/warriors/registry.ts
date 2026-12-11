@@ -1,27 +1,36 @@
 import type { WarriorDefinition } from '../types';
+import { BOAR_WARRIOR } from './boar';
 import { CAT_WARRIOR } from './cat';
-import {
-  BROAR_WARRIOR,
-  DEMON_WARRIOR,
-  FASTBOY_WARRIOR,
-  GODS_KNIGHT_WARRIOR,
-  HENTOPIUS_WARRIOR,
-  SUN_WARRIOR,
-  WITCH_WARRIOR,
-} from './roster';
+import { FASTBOY_WARRIOR } from './fastboy';
+import { HENTOPIUS_WARRIOR } from './hentopius';
+import { DEMZO_WARRIOR } from './demzo';
+import { GODS_KNIGHT_WARRIOR } from './godsKnight';
+import { WITCH_WARRIOR } from './roster';
+import { SUN_WARRIOR } from './sun';
 
 export const DEFAULT_WARRIOR_ID = 'cat';
 
 /** Display order for warrior pickers */
 export const WARRIOR_ROSTER: readonly WarriorDefinition[] = [
   CAT_WARRIOR,
-  DEMON_WARRIOR,
-  HENTOPIUS_WARRIOR,
-  BROAR_WARRIOR,
   SUN_WARRIOR,
+  HENTOPIUS_WARRIOR,
   FASTBOY_WARRIOR,
+  BOAR_WARRIOR,
+  DEMZO_WARRIOR,
   GODS_KNIGHT_WARRIOR,
   WITCH_WARRIOR,
+];
+
+/** Warriors with finished kits: selectable, and the pool for a Random AI opponent */
+export const PLAYABLE_WARRIOR_IDS: readonly string[] = [
+  'cat',
+  'sun',
+  'hentopius',
+  'fastboy',
+  'boar',
+  'demzo',
+  'gods_knight',
 ];
 
 export const WARRIOR_REGISTRY: Readonly<Record<string, WarriorDefinition>> =

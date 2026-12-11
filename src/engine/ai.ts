@@ -1,5 +1,16 @@
-import { PLAYER_MAX_X, PLAYER_MIN_X } from './constants';
 import {
+  CLASSIC_ATTACK_COOLDOWN,
+  GODS_HAND_EDGE_X,
+  GODS_HAND_PUNCH_HALF_WIDTH,
+  GODS_HAND_PUNCH_X,
+  GODS_HAND_RADIUS,
+  PLAYER_MAX_X,
+  PLAYER_MIN_X,
+  TENTACLE_SLAP_HALF_WIDTH,
+  TENTACLE_WHIP_APEX_SEC,
+} from './constants';
+import {
+  TAUNT_CYCLE,
   createEmptyPlayerInput,
   type AiDifficulty,
   type GameState,
@@ -7,6 +18,7 @@ import {
   type Projectile,
   type Team,
 } from './types';
+import { sunrayBeam, sunrayHitsBody } from './warriors/sunray';
 
 interface IncomingThreat {
   proj: Projectile;
@@ -22,14 +34,18 @@ interface AiTuning {
   leapWindow: number;
   /** Fraction of leap opportunities actually taken (deterministic by tick) */
   leapAccuracy: number;
-  /** Fraction of Q throws followed by a W double-throw combo */
-  comboRate: number;
-  /** Max lateral offset to consider itself lined up for a shot */
+  /** Classic mode: lateral tolerance to take a shot */
   aimTolerance: number;
-  /** Throw anyway every N ticks to keep pressure */
+  /** Classic mode: throw anyway every N ticks */
   pressureEvery: number;
+  /** Classic mode: fraction of Q throws followed by W */
+  comboRate: number;
   /** Strafe speed multiplier */
   moveScale: number;
+  /** Chance per ~0.5s decision window that a ready skill is actually used */
+  abilityRate: number;
+  /** How tightly a channeled Sunray tracks the target (0..1) */
+  trackSkill: number;
 }
 
 const AI_TUNING: Readonly<Record<AiDifficulty, AiTuning>> = {
@@ -38,30 +54,36 @@ const AI_TUNING: Readonly<Record<AiDifficulty, AiTuning>> = {
     dodgeMargin: 0.3,
     leapWindow: 0.14,
     leapAccuracy: 0.35,
-    comboRate: 0.2,
     aimTolerance: 0.85,
     pressureEvery: 110,
+    comboRate: 0.2,
     moveScale: 0.72,
+    abilityRate: 0.35,
+    trackSkill: 0.5,
   },
   normal: {
     reactionWindow: 0.92,
     dodgeMargin: 0.62,
     leapWindow: 0.24,
     leapAccuracy: 0.8,
-    comboRate: 0.66,
     aimTolerance: 1.25,
     pressureEvery: 64,
+    comboRate: 0.66,
     moveScale: 1,
+    abilityRate: 0.75,
+    trackSkill: 0.85,
   },
   sweaty: {
     reactionWindow: 1.15,
     dodgeMargin: 0.8,
     leapWindow: 0.3,
     leapAccuracy: 1,
-    comboRate: 1,
     aimTolerance: 1.6,
     pressureEvery: 40,
+    comboRate: 1,
     moveScale: 1,
+    abilityRate: 1,
+    trackSkill: 1,
   },
 };
 
@@ -91,12 +113,27 @@ export function computeAiInput(
   const ai = state.fighters[aiTeam];
   const opponentTeam: Team = aiTeam === 0 ? 1 : 0;
   const opponent = state.fighters[opponentTeam];
+  const warriorId = ai.warriorId;
+  const dxToOpponent = Math.abs(ai.x - opponent.x);
+  const opponentAirborne = opponent.jumpTimer > 0.2;
+  /** One deterministic roll per ~0.5s window, so lower difficulties hesitate with skills */
+  const skillRoll = (salt: number) => tickNoise(state.tick >> 5, salt) < tune.abilityRate;
+
+  // Sun channeling Sunray: rooted, so moveX steers the beam onto the target's predicted lane
+  if (ai.sunrayTimer > 0) {
+    const lead = opponent.x + opponent.vx * 0.15;
+    const wobble = (1 - tune.trackSkill) * Math.sin(state.tick * 0.13) * 1.6;
+    const steer = Math.max(-1, Math.min(1, (lead + wobble - ai.sunrayX) * 2.4));
+    return { moveX: steer * (0.55 + tune.trackSkill * 0.45), ult: false, taunt: null, q: false, w: false };
+  }
 
   // 1. Scan incoming opponent projectiles heading toward aiTeam's baseline
   const threats: IncomingThreat[] = [];
   for (const proj of state.projectiles) {
     if (proj.ownerTeam === aiTeam || proj.vz === 0) continue;
-    const tta = (ai.z - proj.z) / proj.vz;
+    // Deep Hellfire columns arrive when their front edge does
+    const tta =
+      (ai.z - proj.z) / proj.vz - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
     if (tta > -0.05 && tta < tune.reactionWindow) {
       threats.push({ proj, timeToArrival: tta });
     }
@@ -104,18 +141,82 @@ export function computeAiInput(
   threats.sort((a, b) => a.timeToArrival - b.timeToArrival);
 
   const dodgeCorridor = ai.radius + 0.45 + tune.dodgeMargin;
+  // Wide Hellfire walls count their half-width too
   const primaryThreat =
-    threats.find((t) => Math.abs(t.proj.x - ai.x) < dodgeCorridor) ?? null;
+    threats.find((t) => Math.abs(t.proj.x - ai.x) < dodgeCorridor + (t.proj.halfWidth ?? 0)) ?? null;
+  const deflecting = ai.tentacleDeflectTimer > 0;
+
+  // Enemy Hentopius: his Tentacle Slap hits his whole lane at the apex - step out of it
+  const slapLane = TENTACLE_SLAP_HALF_WIDTH + ai.radius + 0.25 + tune.dodgeMargin * 0.3;
+  // Seconds until the enemy slap lands, while we are standing in its lane (Infinity = no slap)
+  const slapApexIn =
+    opponent.warriorId === 'hentopius' &&
+    opponent.tentacleWhipTimer > 0 &&
+    !opponent.tentacleWhipResolved &&
+    Math.abs(ai.x - opponent.x) <= TENTACLE_SLAP_HALF_WIDTH + ai.radius
+      ? TENTACLE_WHIP_APEX_SEC - (opponent.tentacleWhipDuration - opponent.tentacleWhipTimer)
+      : Infinity;
+  const slapIncoming =
+    !ai.gkShieldUp &&
+    !deflecting &&
+    opponent.warriorId === 'hentopius' &&
+    ((state.gameplayMode !== 'classic' && opponent.attackTimer < 0.32 && opponent.statuses.stunned <= 0) ||
+      (opponent.tentacleWhipTimer > 0 && !opponent.tentacleWhipResolved)) &&
+    Math.abs(ai.x - opponent.x) < slapLane &&
+    tickNoise(state.tick >> 6, 41) < tune.leapAccuracy;
 
   let moveX = 0;
-  let useJumpE = false;
+  let useUlt = false;
 
-  if (primaryThreat) {
+  // A planted Sacred Sword on our baseline is a ground hazard: step off it
+  let swordHazardX: number | null = null;
+  for (const proj of state.projectiles) {
+    if (!proj.isStuckSword || proj.ownerTeam === aiTeam) continue;
+    if (Math.abs(proj.z - ai.z) < 1.4 && Math.abs(proj.x - ai.x) < proj.radius + ai.radius + 0.35) {
+      swordHazardX = proj.x;
+    }
+  }
+
+  // Enemy Sunray: the beam lane is a threat too - get out of it (or leap it)
+  const beamGap = opponent.sunrayTimer > 0 ? Math.abs(ai.x - opponent.sunrayX) : Infinity;
+  // Out of range (far edges) = safe, so the AI only dodges a beam that can actually reach it
+  const inBeam =
+    opponent.sunrayTimer > 0 &&
+    sunrayHitsBody(
+      sunrayBeam(opponent.x, opponent.z, opponent.facingZ, opponent.sunrayX),
+      ai.x,
+      ai.z,
+      ai.radius,
+      tune.dodgeMargin * 0.6,
+    );
+
+  if (swordHazardX !== null && !primaryThreat) {
+    const away = ai.x >= swordHazardX ? 1 : -1;
+    moveX = away === 1 ? (PLAYER_MAX_X - ai.x < 0.9 ? -1 : 1) : ai.x - PLAYER_MIN_X < 0.9 ? 1 : -1;
+  } else if (inBeam && !primaryThreat) {
+    const roomLeft = ai.x - PLAYER_MIN_X;
+    const roomRight = PLAYER_MAX_X - ai.x;
+    const away = ai.x >= opponent.sunrayX ? 1 : -1;
+    moveX = away === 1 ? (roomRight < 0.9 ? -1 : 1) : roomLeft < 0.9 ? 1 : -1;
+    if (state.fightersHud[aiTeam].ultLeap && ai.ultCooldown <= 0 && ai.jumpTimer <= 0 && tickNoise(state.tick >> 4, 29) < tune.leapAccuracy * 0.6) {
+      useUlt = true;
+    }
+  } else if (
+    primaryThreat &&
+    ((ai.gkShieldUp && !primaryThreat.proj.unblockableByShield) || deflecting)
+  ) {
+    // Divine Aegis / Tentacle Deflect is up: step into the ball to bat it back
+    const deltaX = primaryThreat.proj.x - ai.x;
+    moveX = Math.abs(deltaX) > 0.12 ? Math.max(-1, Math.min(1, deltaX * 3)) : 0;
+  } else if (slapIncoming && !primaryThreat) {
+    const away = ai.x >= opponent.x ? 1 : -1;
+    moveX = away === 1 ? (PLAYER_MAX_X - ai.x < 0.9 ? -1 : 1) : ai.x - PLAYER_MIN_X < 0.9 ? 1 : -1;
+  } else if (primaryThreat) {
     const { proj, timeToArrival } = primaryThreat;
     const lateralGap = Math.abs(proj.x - ai.x);
     const hitDangerWidth = ai.radius + proj.radius + 0.16;
 
-    // Reactive leap (E) over very close / unavoidable shots or multi-ball traps
+    // Reactive leap (Ult) over very close / unavoidable shots or multi-ball traps
     const multiBallPinch =
       threats.length >= 2 &&
       Math.abs(threats[0].proj.x - threats[1].proj.x) > 0.65 &&
@@ -127,8 +228,8 @@ export function computeAiInput(
     // Decide once per projectile so chill AI doesn't re-roll every tick
     const takesLeap = tickNoise(proj.id, 3) < tune.leapAccuracy;
 
-    if (ai.skills.e.cooldown <= 0 && ai.jumpTimer <= 0 && wantsLeap && takesLeap) {
-      useJumpE = true;
+    if (ai.ultCooldown <= 0 && ai.jumpTimer <= 0 && wantsLeap && takesLeap) {
+      useUlt = true;
     }
 
     // Steer toward the side with more court room when pinched, or away from the ball
@@ -149,10 +250,27 @@ export function computeAiInput(
     const organicOffset =
       Math.sin(state.tick * 0.041 + aiTeam * 1.9) * 1.08 +
       Math.cos(state.tick * 0.019) * 0.42;
-    const targetX = Math.max(
-      PLAYER_MIN_X + 0.35,
-      Math.min(PLAYER_MAX_X - 0.35, opponent.x * 0.82 + organicOffset),
-    );
+    let desiredX = opponent.x * 0.82 + organicOffset;
+    if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun') {
+      // Enemy Sunray can't reach the far edges: hide on the side away from Sun
+      desiredX = opponent.x >= 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
+    } else if (warriorId === 'fastboy' && ai.speedOfSoundTimer > 0) {
+      // Supersonic: sweep the whole baseline to flood every lane with Dash Balls
+      desiredX = Math.sin(state.tick * 0.085 + aiTeam) * 3.7;
+    } else if (
+      warriorId === 'hentopius' &&
+      (ai.wCooldown < 0.45 ||
+        opponent.inkStacks > 0 ||
+        (state.gameplayMode === 'classic' ? ai.qCooldown < 0.35 : ai.attackTimer < 0.45))
+    ) {
+      // Line up the 3-glob Ink Spit / the lane-wide Tentacle Slap (hard when they're inked)
+      const lead = opponent.vx * 0.16;
+      desiredX = opponent.x + lead + Math.sin(state.tick * 0.05) * (opponent.inkStacks > 0 ? 0.1 : 0.25);
+    } else if ((warriorId === 'sun' || warriorId === 'gods_knight') && ai.ultCooldown <= 0) {
+      // Line up the Sunray / God's Hand (lining up near an edge turns it into the wall punch)
+      desiredX = opponent.x;
+    }
+    const targetX = Math.max(PLAYER_MIN_X + 0.35, Math.min(PLAYER_MAX_X - 0.35, desiredX));
     const deltaX = targetX - ai.x;
     if (Math.abs(deltaX) > 0.16) {
       moveX = Math.max(-1, Math.min(1, deltaX * 1.75));
@@ -160,50 +278,138 @@ export function computeAiInput(
   }
   moveX *= tune.moveScale;
 
-  // 2. Offense (Q + occasional W ~0.2s combo follow-up)
-  const opponentAirborne = opponent.jumpTimer > 0.2;
-  const alignedForShot = Math.abs(ai.x - opponent.x) < tune.aimTolerance;
-  const pressureTick = state.tick % tune.pressureEvery === 0;
+  const aiHud = state.fightersHud[aiTeam];
+  // Non-leap ultimates: warrior-specific triggers instead of reactive leaps
+  if (!aiHud.ultLeap) {
+    const ready = ai.ultCooldown <= 0 && state.tick > 40;
+    const imminentHit = primaryThreat !== null && primaryThreat.timeToArrival < 0.32;
+    switch (warriorId) {
+      case 'sun': {
+        // Rooted beam: avoid casting into an incoming ball; aligned, or healthy enough to trade
+        const healthy = ai.hp / ai.maxHp >= 0.45;
+        useUlt =
+          ready &&
+          !imminentHit &&
+          !opponentAirborne &&
+          (dxToOpponent < tune.aimTolerance || (healthy && dxToOpponent < 2.6)) &&
+          skillRoll(11);
+        break;
+      }
+      case 'hentopius': {
+        // Tentacle Deflect: parry a projectile (Hellfire too) just before it lands,
+        // or an enemy Sunray sweeping onto us
+        if (!ready || deflecting) break;
+        const parryBall =
+          primaryThreat !== null &&
+          !primaryThreat.proj.isStuckSword &&
+          primaryThreat.timeToArrival < 0.3 &&
+          tickNoise(primaryThreat.proj.id, 43) < tune.leapAccuracy;
+        const beamNear =
+          opponent.sunrayTimer > 0 &&
+          opponent.sunrayPushTimer <= 0 &&
+          beamGap < 1.15 + ai.radius &&
+          tickNoise(state.tick >> 4, 47) < tune.leapAccuracy;
+        // A slap about to land in our lane: flick it back (stuns the slapper)
+        const parrySlap = slapApexIn > 0.04 && slapApexIn < 0.4;
+        useUlt = parryBall || beamNear || parrySlap;
+        break;
+      }
+      case 'fastboy':
+        useUlt = ready && ai.hp > 35 && ai.speedOfSoundTimer <= 0 && skillRoll(17);
+        break;
+      case 'demzo':
+        // Hellfire: three slow walls - fire whenever free (not mid-digest), unless the target is airborne
+        useUlt = ready && ai.demzoDigestTimer <= 0 && !opponentAirborne && !imminentHit && skillRoll(31);
+        break;
+      case 'gods_knight': {
+        // God's Hand: aligned for the slam, or at an edge while they hug that edge (2-unit punch)
+        const slamLined = Math.abs(ai.x) < GODS_HAND_EDGE_X && dxToOpponent < GODS_HAND_RADIUS + opponent.radius * 0.5;
+        const punchX = ai.x < 0 ? -GODS_HAND_PUNCH_X : GODS_HAND_PUNCH_X;
+        const predictedX = opponent.x + opponent.vx * 0.3;
+        const edgePunch =
+          Math.abs(ai.x) >= GODS_HAND_EDGE_X &&
+          Math.abs(opponent.x - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6 &&
+          Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6;
+        useUlt = ready && (slamLined || edgePunch) && !imminentHit && !opponentAirborne && skillRoll(37);
+        break;
+      }
+      case 'boar':
+        // Iron Hide toggle (edge-triggered): raise it whenever it is down and ready
+        useUlt = ai.hideState === 'off' && ai.ultCooldown <= 0 && state.tick > 30;
+        break;
+      default:
+        // Boar's Poop and other aimed skills: fire when roughly lined up
+        useUlt = ready && dxToOpponent < tune.aimTolerance + 0.6 && opponent.jumpTimer <= 0.2;
+        break;
+    }
+  }
 
-  const useThrowQ =
-    !opponentAirborne &&
-    ai.skills.q.cooldown <= 0 &&
-    ai.throwLockout <= 0 &&
-    state.tick > 24 &&
-    (alignedForShot || pressureTick);
-
-  const qTimeSinceCast = ai.skills.q.maxCooldown - ai.skills.q.cooldown;
-  const comboWindow = qTimeSinceCast >= 0.17 && qTimeSinceCast <= 0.29;
-  const wantsCombo = tickNoise(state.tick >> 4, 7) < tune.comboRate;
-  const useSkillW =
-    !useThrowQ &&
-    !opponentAirborne &&
-    ai.skills.w.cooldown <= 0 &&
-    ai.throwLockout <= 0 &&
-    comboWindow &&
-    wantsCombo &&
-    Math.abs(ai.x - opponent.x) < tune.aimTolerance + 0.5;
-
-  // 3. Personality (R taunt): cheeky emote after landing a hit or leaping a shot
+  // Personality: cheeky taunt after landing a hit or leaping a shot
   const justLandedHit = opponent.hitFlashTimer > 0.17 && state.tick % 5 === 0;
   const stylishMidAirDodge =
-    ai.jumpTimer > 0.18 &&
-    ai.jumpTimer < 0.32 &&
-    threats.length > 0 &&
-    state.tick % 4 === 0;
+    ai.jumpTimer > 0.18 && ai.jumpTimer < 0.32 && threats.length > 0 && state.tick % 4 === 0;
+  const taunt =
+    ai.tauntCooldown <= 0 && ai.tauntTimer <= 0 && (justLandedHit || stylishMidAirDodge)
+      ? TAUNT_CYCLE
+      : null;
 
-  const useTauntR =
-    ai.skills.r.cooldown <= 0 &&
-    ai.tauntTimer <= 0 &&
-    (justLandedHit || stylishMidAirDodge);
+  // Standard mode attacks automatically; the AI just weaves to vary shot angles.
+  if (state.gameplayMode !== 'classic') {
+    return { moveX, ult: useUlt, taunt, q: false, w: false };
+  }
 
-  return {
-    moveX,
-    q: useThrowQ,
-    w: useSkillW,
-    e: useJumpE,
-    r: useTauntR,
-  };
+  // Classic mode: manual Q (+ W per warrior)
+  const aligned = dxToOpponent < tune.aimTolerance;
+  const pressureTick = state.tick % tune.pressureEvery === 0;
+  const canThrow = !opponentAirborne && ai.throwLockout <= 0 && state.tick > 24;
+  const supersonic = ai.speedOfSoundTimer > 0;
+  const shieldUp = ai.gkShieldUp;
+  // Tentacle Slap only lands in Hentopius's lane, so wait until lined up (or pressure)
+  const slapAligned = dxToOpponent < TENTACLE_SLAP_HALF_WIDTH + opponent.radius - 0.1;
+  const useQ =
+    canThrow &&
+    ai.qCooldown <= 0 &&
+    !shieldUp &&
+    !aiHud.gkSwordOut &&
+    (warriorId === 'hentopius'
+      ? slapAligned || pressureTick
+      : aligned || pressureTick || supersonic || warriorId === 'gods_knight');
+  const sinceQ = CLASSIC_ATTACK_COOLDOWN - ai.qCooldown;
+  const wReady = ai.wCooldown <= 0 && state.tick > 24;
+  let secondaryW = canThrow && wReady && aligned;
+  if (warriorId === 'sun') {
+    // Sun Star: raise thorns when a ball is inbound (or occasionally to bait throws)
+    secondaryW = wReady && (threats.length > 0 || (aligned && skillRoll(19)));
+  } else if (warriorId === 'fastboy') {
+    // Homing Ball finds its own way once past midcourt
+    secondaryW = canThrow && wReady && skillRoll(23);
+  } else if (warriorId === 'demzo') {
+    // Soul Siphon: eat a ball that has crossed onto our half (W does nothing without one)
+    const onMyHalf = state.projectiles.some(
+      (p) => p.ownerTeam !== aiTeam && !p.isStuckSword && (aiTeam === 0 ? p.z > 0 : p.z < 0),
+    );
+    secondaryW = wReady && ai.demzoDigestTimer <= 0 && onMyHalf;
+  } else if (warriorId === 'gods_knight') {
+    // Divine Aegis: raise it just before a deflectable ball arrives
+    secondaryW =
+      wReady &&
+      !shieldUp &&
+      ((primaryThreat !== null &&
+        !primaryThreat.proj.unblockableByShield &&
+        primaryThreat.timeToArrival < 0.42 + (1 - tune.leapAccuracy) * 0.1) ||
+        // ...or an enemy Tentacle Slap about to land in our lane
+        (slapApexIn > 0.04 && slapApexIn < 0.5));
+  }
+  const useW = aiHud.hasSecondary
+    ? secondaryW
+    : canThrow &&
+    !useQ &&
+    ai.wCooldown <= 0 &&
+    sinceQ >= 0.17 &&
+    sinceQ <= 0.29 &&
+    tickNoise(state.tick >> 4, 7) < tune.comboRate &&
+    Math.abs(ai.x - opponent.x) < tune.aimTolerance + 0.5;
+  return { moveX, ult: useUlt, taunt, q: useQ, w: useW };
 }
 
 export function computeBotInput(

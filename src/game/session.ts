@@ -1,7 +1,18 @@
 import { MAX_FRAME_DELTA_SEC, SIMULATION_STEP_SEC } from '../engine/constants';
-import { GameSimulation } from '../engine/simulation';
-import type { GameStateSnapshot, MatchPhase, SimEvent, Team } from '../engine/types';
-import { DEFAULT_WARRIOR_ID, isWarriorId } from '../engine/warriors/registry';
+import { GameSimulation, resolveOpponentChoice } from '../engine/simulation';
+import {
+  createEmptyPlayerInput,
+  type GameStateSnapshot,
+  type MatchPhase,
+  type OpponentChoice,
+  type SimEvent,
+  type Team,
+} from '../engine/types';
+import {
+  DEFAULT_WARRIOR_ID,
+  PLAYABLE_WARRIOR_IDS,
+  isWarriorId,
+} from '../engine/warriors/registry';
 import { GameInputController } from './input';
 
 export type SimEventListener = (events: readonly SimEvent[]) => void;
@@ -29,6 +40,18 @@ function loadRoster(): WarriorRoster {
   return fallback;
 }
 
+const OPPONENT_STORAGE_KEY = 'dodgeball-warriors:ai-opponent:v1';
+
+function loadOpponentChoice(): OpponentChoice {
+  try {
+    const saved = window.localStorage.getItem(OPPONENT_STORAGE_KEY);
+    if (saved && PLAYABLE_WARRIOR_IDS.includes(saved)) return saved;
+  } catch {
+    // Ignore blocked storage
+  }
+  return 'random';
+}
+
 function saveRoster(roster: WarriorRoster): void {
   try {
     window.localStorage.setItem(ROSTER_STORAGE_KEY, JSON.stringify(roster));
@@ -42,11 +65,7 @@ function fighterEventSignature(
   team: 0 | 1,
 ): string {
   const f = snap.fighters[team];
-  return `${f.hp}|${f.jumpTimer > 0 ? 1 : 0}|${f.tauntText ?? ''}|${
-    f.skills.q.cooldown <= 0 ? 1 : 0
-  }${f.skills.w.cooldown <= 0 ? 1 : 0}${f.skills.e.cooldown <= 0 ? 1 : 0}${
-    f.skills.r.cooldown <= 0 ? 1 : 0
-  }`;
+  return `${f.hp}|${f.jumpTimer > 0 ? 1 : 0}|${f.tauntText ?? ''}|${f.ultCooldown <= 0 ? 1 : 0}`;
 }
 
 export interface FlowState {
@@ -76,15 +95,17 @@ export class GameSession {
   private readonly hudListeners = new Set<() => void>();
   private readonly simEventListeners = new Set<SimEventListener>();
   private roster: WarriorRoster;
+  private opponentChoice: OpponentChoice = 'random';
   private readonly rosterListeners = new Set<() => void>();
   private flow: FlowState = { phase: 'menu', paused: false };
   private readonly flowListeners = new Set<() => void>();
 
   constructor() {
     this.roster = loadRoster();
+    this.opponentChoice = loadOpponentChoice();
     this.simulation = new GameSimulation([this.roster[0], this.roster[1]]);
-    this.simulation.reset(undefined, 'menu');
     this.input = new GameInputController(0);
+    this.simulation.reset(undefined, 'menu', this.input.getConfig().gameplayMode);
     this.hudSnapshot = this.simulation.getSnapshot();
   }
 
@@ -111,6 +132,34 @@ export class GameSession {
 
   public getRoster = (): WarriorRoster => {
     return this.roster;
+  };
+
+  /** Vs AI opponent pick ('random' re-rolls every match); notifies roster listeners */
+  public getOpponentChoice = (): OpponentChoice => {
+    return this.opponentChoice;
+  };
+
+  public setOpponentChoice = (choice: OpponentChoice): void => {
+    if (choice !== 'random' && !PLAYABLE_WARRIOR_IDS.includes(choice)) return;
+    if (choice === this.opponentChoice) return;
+    this.opponentChoice = choice;
+    try {
+      window.localStorage.setItem(OPPONENT_STORAGE_KEY, choice);
+    } catch {
+      // Ignore storage errors
+    }
+    const { localTeam } = this.input.getConfig();
+    if (choice !== 'random' && this.roster[localTeam === 0 ? 1 : 0] !== choice) {
+      this.setWarrior(localTeam === 0 ? 1 : 0, choice);
+    } else {
+      this.notifyRoster();
+    }
+  };
+
+  /** True when the non-local team is driven by the AI (same rule as input sampling) */
+  public isVsAi = (): boolean => {
+    const { matchMode, controlMode } = this.input.getConfig();
+    return matchMode === 'solo' || controlMode === 'mobile';
   };
 
   public subscribeHud = (listener: () => void): (() => void) => {
@@ -180,13 +229,33 @@ export class GameSession {
     saveRoster(this.roster);
     const phase = this.flow.phase;
     this.restart(phase === 'menu' || phase === 'select' ? phase : 'countdown');
+    this.notifyRoster();
+  };
+
+  private notifyRoster(): void {
     for (const listener of this.rosterListeners) {
       listener();
     }
-  };
+  }
+
+  /** Vs AI: lock in the AI warrior for a new match / rematch (Random re-rolls) */
+  private resolveAiOpponent(): void {
+    if (!this.isVsAi()) return;
+    const aiTeam: Team = this.input.getConfig().localTeam === 0 ? 1 : 0;
+    const pick = resolveOpponentChoice(this.opponentChoice);
+    if (this.roster[aiTeam] === pick) return;
+    this.roster = aiTeam === 0 ? [pick, this.roster[1]] : [this.roster[0], pick];
+    saveRoster(this.roster);
+    this.notifyRoster();
+  }
 
   private restart(phase: MatchPhase): void {
-    this.simulation.reset([this.roster[0], this.roster[1]], phase);
+    if (phase === 'countdown') this.resolveAiOpponent();
+    this.simulation.reset(
+      [this.roster[0], this.roster[1]],
+      phase,
+      this.input.getConfig().gameplayMode,
+    );
     this.accumulatorSec = 0;
     this.hudEmitAccumulatorSec = 0;
     this.publishHudSnapshot();
@@ -226,8 +295,8 @@ export class GameSession {
       if (liveBefore.hitstopTimer > 0 || liveBefore.phase !== 'playing') {
         this.simulation.stepWithInputs(
           [
-            { moveX: 0, q: false, w: false, e: false, r: false },
-            { moveX: 0, q: false, w: false, e: false, r: false },
+            createEmptyPlayerInput(),
+            createEmptyPlayerInput(),
           ],
           SIMULATION_STEP_SEC,
         );

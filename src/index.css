@@ -65,6 +65,99 @@ body,
   -webkit-text-stroke: 5px #083344;
   text-shadow: 0 3px 0 #082f49, 0 0 14px rgba(253, 224, 71, 0.75);
 }
+.combat-popup[data-variant="block"] {
+  font-size: 24px;
+  color: #e5e7eb;
+  -webkit-text-stroke: 5px #1f2937;
+  text-shadow: 0 3px 0 #111827, 0 0 14px rgba(148, 163, 184, 0.8);
+}
+
+.combat-popup[data-variant="tick"] {
+  font-size: 20px;
+  color: #fef08a;
+  -webkit-text-stroke: 4px #713f12;
+  paint-order: stroke fill;
+}
+
+.combat-popup[data-variant="ink"] {
+  font-size: 19px;
+  color: #f5e8ff;
+  background: linear-gradient(180deg, #8b2fd9, #4c1d95);
+  border: 2px solid #d8b4fe;
+  border-radius: 999px;
+  padding: 2px 10px;
+  -webkit-text-stroke: 0;
+  text-shadow: 0 2px 0 #2e1065;
+  box-shadow: 0 0 14px rgba(168, 85, 247, 0.65);
+}
+
+.combat-popup[data-variant="thorns"] {
+  font-size: 22px;
+  color: #ffe066;
+  -webkit-text-stroke: 5px #7c3f00;
+  paint-order: stroke fill;
+  text-shadow: 0 0 12px rgba(255, 200, 40, 0.8);
+}
+
+.combat-popup[data-variant="sonic"] {
+  font-size: 26px;
+  font-style: italic;
+  color: #67f5ff;
+  -webkit-text-stroke: 5px #083344;
+  paint-order: stroke fill;
+  text-shadow: 0 0 14px rgba(34, 211, 238, 0.85);
+}
+
+.combat-popup[data-variant="heal"] {
+  font-size: 21px;
+  color: #bbf7d0;
+  -webkit-text-stroke: 5px #14532d;
+  paint-order: stroke fill;
+  text-shadow: 0 0 12px rgba(244, 63, 94, 0.7);
+}
+
+.combat-popup[data-variant="digest"] {
+  font-size: 16px;
+  color: #fecdd3;
+  background: linear-gradient(180deg, #be123c, #4c0519);
+  border: 2px solid #fda4af;
+  border-radius: 999px;
+  padding: 1px 9px;
+  -webkit-text-stroke: 0;
+}
+
+.combat-popup[data-variant="deflect"] {
+  font-size: 25px;
+  color: #fff3b0;
+  -webkit-text-stroke: 5px #713f12;
+  paint-order: stroke fill;
+  text-shadow: 0 0 16px rgba(255, 213, 74, 0.95);
+}
+
+.combat-popup[data-variant="stun"] {
+  font-size: 23px;
+  color: #ede9fe;
+  -webkit-text-stroke: 5px #3b0764;
+  paint-order: stroke fill;
+  text-shadow: 0 0 14px rgba(167, 139, 250, 0.9);
+}
+
+.combat-popup[data-variant="wall"] {
+  font-size: 30px;
+  font-style: italic;
+  color: #ffffff;
+  -webkit-text-stroke: 6px #7c2d12;
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 #431407, 0 0 20px rgba(255, 213, 74, 0.9);
+}
+
+.combat-popup[data-variant="burn"] {
+  font-size: 22px;
+  color: #fdba74;
+  -webkit-text-stroke: 5px #450a0a;
+  paint-order: stroke fill;
+  text-shadow: 0 0 12px rgba(220, 38, 38, 0.85);
+}
 
 .combat-popup[data-variant="ko"] {
   font-size: 68px;

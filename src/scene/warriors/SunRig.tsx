@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
-import type { Group } from 'three';
-import { getTeamPalette } from '../../engine/constants';
+import { AdditiveBlending, type Group } from 'three';
+import { P1_BASELINE_Z, P2_BASELINE_Z, getTeamPalette } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
@@ -13,6 +13,35 @@ const BRONZE = '#c4692b';
 const BRONZE_DARK = '#8a431a';
 const INK = '#5a2a06';
 const RAYS = 14;
+const THORN_COUNT = 8;
+const THORN_RADIUS = 0.62;
+
+/** One glowing spiked Sun Star thorn */
+function SunStar() {
+  return (
+    <group>
+      <Blob radius={0.07} color="#fff3b0" emissive="#ffb000" emissiveIntensity={1.4} />
+      {Array.from({ length: 6 }).map((_, i) => {
+        const a = (i / 6) * Math.PI * 2;
+        return (
+          <Cone
+            key={i}
+            radius={0.035}
+            height={0.13}
+            radialSegments={4}
+            position={[Math.cos(a) * 0.1, Math.sin(a) * 0.1, 0]}
+            rotation={[0, 0, a - Math.PI / 2]}
+            color={GOLD}
+            emissive="#ff9d00"
+            emissiveIntensity={1.2}
+            metalness={0.4}
+          />
+        );
+      })}
+      <Cone radius={0.03} height={0.12} radialSegments={4} position={[0, 0, 0.09]} rotation={[Math.PI / 2, 0, 0]} color={GOLD} emissive="#ff9d00" emissiveIntensity={1.2} />
+    </group>
+  );
+}
 
 /** Radiant sun-disk warrior: spinning ray crown, spiral eye, zigzag grin, bronze sun-mail, team cloak */
 export function SunRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
@@ -21,18 +50,101 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
   const raysRef = useRef<Group>(null);
   const spiralRef = useRef<Group>(null);
   const cloakRef = useRef<Group>(null);
+  const aimRef = useRef<Group>(null);
+  const thornsRef = useRef<Group>(null);
+  const thornScaleRef = useRef(0);
+  const miniOrbRef = useRef<Group>(null);
+  const handGlowRef = useRef<Group>(null);
 
   const animate = useCallback((ctx: RigAnimContext) => {
-    const spin = ctx.taunting ? 6 : 0.6 + ctx.speedNorm * 1.5;
+    const f = ctx.fighter;
+    const channeling = f.sunrayTimer > 0 && !ctx.isKo;
+    const spin = channeling ? 9 : ctx.taunting ? 6 : 0.6 + ctx.speedNorm * 1.5;
     if (raysRef.current) raysRef.current.rotation.z += ctx.dt * spin;
-    if (spiralRef.current) spiralRef.current.rotation.z -= ctx.dt * 3;
+    if (spiralRef.current) spiralRef.current.rotation.z -= ctx.dt * (channeling ? 9 : 3);
     if (cloakRef.current) {
-      cloakRef.current.rotation.x = 0.18 + ctx.speedNorm * 0.35 + (ctx.airborne ? 0.5 : 0) + Math.sin(ctx.t * 6) * 0.05;
+      cloakRef.current.rotation.x =
+        0.18 + ctx.speedNorm * 0.35 + (ctx.airborne ? 0.5 : 0) + (channeling ? 0.55 + Math.sin(ctx.t * 22) * 0.12 : Math.sin(ctx.t * 6) * 0.05);
     }
-  }, []);
+
+    // ---- Sunray: turn toward the beam lane and brace with both hands forward ----
+    if (aimRef.current) {
+      let yaw = 0;
+      if (channeling) {
+        const targetZ = f.team === 0 ? P2_BASELINE_Z : P1_BASELINE_Z;
+        const dx = (f.sunrayX - f.x) * (f.team === 0 ? -1 : 1);
+        yaw = Math.atan2(dx, Math.abs(targetZ - f.z));
+      }
+      aimRef.current.rotation.y += (yaw - aimRef.current.rotation.y) * Math.min(1, ctx.dt * 18);
+      aimRef.current.position.z = channeling ? -0.05 : 0;
+    }
+    if (channeling) {
+      for (const [arm, side] of [
+        [refs.armR.current, 1],
+        [refs.armL.current, -1],
+      ] as const) {
+        if (arm) arm.rotation.set(-1.5 + Math.sin(ctx.t * 40) * 0.03, 0, side * -0.2);
+      }
+      if (refs.head.current) refs.head.current.rotation.x = -0.12;
+      if (refs.heldBall.current) refs.heldBall.current.visible = false;
+    }
+    if (handGlowRef.current) {
+      handGlowRef.current.visible = channeling;
+      if (channeling) handGlowRef.current.scale.setScalar(0.85 + Math.sin(ctx.t * 34) * 0.15);
+    }
+
+    // ---- Sun Star thorns orbit the torso while active ----
+    const thornsOn = f.sunThornsTimer > 0 && !ctx.isKo;
+    thornScaleRef.current += ((thornsOn ? 1 : 0) - thornScaleRef.current) * Math.min(1, ctx.dt * 12);
+    const ts = thornScaleRef.current;
+    if (thornsRef.current) {
+      thornsRef.current.visible = ts > 0.02;
+      thornsRef.current.rotation.y += ctx.dt * 3.2;
+      thornsRef.current.scale.setScalar(ts * (1 + Math.sin(ctx.t * 9) * 0.05));
+      // Flicker as the thorns run out
+      if (thornsOn && f.sunThornsTimer < 0.45) thornsRef.current.visible = Math.sin(ctx.t * 50) > -0.3;
+    }
+
+    // ---- Floating mini sun orb bobbing over the shoulder ----
+    if (miniOrbRef.current) {
+      miniOrbRef.current.visible = !channeling && !ctx.isKo;
+      miniOrbRef.current.position.set(
+        Math.cos(ctx.t * 1.4) * 0.5,
+        1.25 + Math.sin(ctx.t * 2.2) * 0.07,
+        -0.1 + Math.sin(ctx.t * 1.4) * 0.25,
+      );
+      miniOrbRef.current.rotation.y += ctx.dt * 2;
+    }
+  }, [refs]);
 
   return (
     <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate}>
+      <group ref={thornsRef} position={[0, 0.62, 0]} visible={false}>
+        {Array.from({ length: THORN_COUNT }).map((_, i) => {
+          const a = (i / THORN_COUNT) * Math.PI * 2;
+          return (
+            <group key={i} position={[Math.cos(a) * THORN_RADIUS, Math.sin(i * 1.7) * 0.12, Math.sin(a) * THORN_RADIUS]} rotation={[0, -a, 0]}>
+              <SunStar />
+            </group>
+          );
+        })}
+        <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[THORN_RADIUS, 0.018, 6, 48]} />
+          <meshBasicMaterial color="#ffd23f" transparent opacity={0.55} blending={AdditiveBlending} depthWrite={false} />
+        </mesh>
+      </group>
+
+      <group ref={miniOrbRef} position={[0.5, 1.25, -0.1]} scale={0.26}>
+        <ProjectileCore visualType="sun_orb" team={team} />
+      </group>
+
+      <group ref={aimRef}>
+      <group ref={handGlowRef} position={[0, 0.72, 0.42]} visible={false}>
+        <mesh>
+          <sphereGeometry args={[0.16, 14, 12]} />
+          <meshBasicMaterial color="#fff6c4" transparent opacity={0.9} blending={AdditiveBlending} depthWrite={false} toneMapped={false} />
+        </mesh>
+      </group>
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.13, 0.32, 0]}>
           <Capsule radius={0.09} length={0.1} position={[0, -0.09, 0]} color={BRONZE} metalness={0.55} roughness={0.35} castShadow />
@@ -139,6 +251,7 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
         {([-1, 1] as const).map((side) => (
           <Blob key={side} radius={0.05} position={[side * 0.22, -0.07, 0.25]} scale={[1.2, 0.8, 0.4]} color="#ff9a8a" roughness={0.7} />
         ))}
+      </group>
       </group>
     </WarriorShell>
   );

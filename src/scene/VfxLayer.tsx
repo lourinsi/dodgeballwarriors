@@ -225,6 +225,22 @@ export function VfxLayer({ session }: { session: GameSession }) {
         switch (ev.type) {
           case 'hit': {
             const atkColor = teamColorHex(ev.attacker);
+            if (ev.damageType === 'burn') {
+              // Hellfire scorch
+              spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.25, 1.2, 0.2, '#dc2626');
+              if (!lessAnim) {
+                spawnSparks(ev.x, 0.5, ev.z, 7, 1.4, 3.0, 4.6, 0.12, 0.42, ['#ff6a00', '#7f1d1d', '#ffb347']);
+              }
+              break;
+            }
+            if (ev.damageType === 'lingering') {
+              // Sunray tick: small scorching flash
+              spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 0.9, 0.16, '#ffd23f');
+              if (!lessAnim) {
+                spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 4, 1.6, 3.2, 3.4, 0.1, 0.3, ['#fff1a8', '#ffb400']);
+              }
+              break;
+            }
             spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.3, 1.45, 0.24, '#fff7cc');
             if (!lessAnim) {
               spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 1.05, 0.2, atkColor);
@@ -264,6 +280,177 @@ export function VfxLayer({ session }: { session: GameSession }) {
             // Golden + cyan halo flash around the airborne fighter's floor shadow
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.005, ev.z, 0.65, 2.15, 0.34, '#fde047');
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 1.7, 0.26, '#38bdf8');
+            break;
+          }
+
+          case 'hide': {
+            // Mud splash as the armor forms (on) or slumps off (off)
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.4, ev.on ? 1.9 : 1.3, 0.32, ev.on ? '#cbd5e1' : '#a8906f');
+            if (!lessAnim) {
+              spawnDustPuffs(ev.x, ev.z, ev.on ? 7 : 5, ev.on ? 2.6 : 1.8);
+            }
+            break;
+          }
+
+          case 'block': {
+            // Iron Hide shatters: steel flash + mud/metal chips
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.3, 1.6, 0.26, '#e2e8f0');
+            if (!lessAnim) {
+              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 14, 3.0, 5.6, 4.6, 0.16, 0.5, ['#a8906f', '#7c8594', '#e2e8f0', '#6b4c33']);
+            }
+            break;
+          }
+
+          case 'skill': {
+            if (ev.skillId === 'sun_star') {
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 1.9, 0.36, '#ffd23f');
+              if (!lessAnim) {
+                spawnSparks(ev.x, 0.9, ev.z, 10, 2.2, 3.6, 3.2, 0.12, 0.42, ['#ffe066', '#ffb400', '#fff7cc']);
+              }
+            } else if (ev.skillId === 'divine_aegis') {
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.6, 0.3, '#ffd54a');
+              if (!lessAnim) spawnSparks(ev.x, 0.9, ev.z, 6, 1.4, 2.6, 2.4, 0.1, 0.36, ['#ffe066', '#ffffff']);
+            }
+            break;
+          }
+
+          case 'thorns_reflect': {
+            // Golden thorn shards burst off the attacker
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.25, 1.3, 0.22, '#ffd23f');
+            if (!lessAnim) {
+              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 10, 3.0, 5.2, 4.0, 0.13, 0.4, ['#ffe066', '#ff9d1c', '#ffffff']);
+            }
+            break;
+          }
+
+          case 'ink_stack': {
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.25, 1.2, 0.22, '#a855f7');
+            if (!lessAnim) {
+              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 8, 1.8, 3.6, 2.6, 0.13, 0.42, ['#2a0f3d', '#581c87', '#a855f7']);
+            }
+            break;
+          }
+
+          case 'sunray_start': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 2.2, 0.4, '#ffd23f');
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.4, 1.6, 0.32, '#fff1a8');
+            if (!lessAnim) spawnDustPuffs(ev.x, ev.z, 6, 2.4);
+            break;
+          }
+
+          case 'speed_of_sound': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 2.6, 0.34, '#22d3ee');
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.015, ev.z, 0.3, 1.9, 0.28, '#fde047');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.7, ev.z, 12, 3.4, 6.0, 2.4, 0.12, 0.36, ['#67e8f9', '#fde047', '#ffffff']);
+              spawnDustPuffs(ev.x, ev.z, 6, 3.0);
+            }
+            break;
+          }
+
+          case 'soul_eat': {
+            // Gulp at the grab point + a soul swirl at Demzo
+            spawnRing('hit', ev.grabX, HIT_FLASH_Y, ev.grabZ, 0.2, 1.1, 0.2, '#f43f5e');
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, ev.grew ? 2.2 : 1.6, 0.36, '#e11d48');
+            if (!lessAnim) {
+              spawnSparks(ev.grabX, HIT_FLASH_Y, ev.grabZ, 8, 1.4, 2.8, 2.2, 0.12, 0.36, ['#fb7185', '#a78bfa', '#ffffff']);
+              spawnSparks(ev.x, 1.3, ev.z, 6, 0.8, 1.8, 3.0, 0.1, 0.5, ['#c4b5fd', '#fda4af']);
+            }
+            break;
+          }
+
+          case 'hellfire_start': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 2.8, 0.42, '#dc2626');
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.4, 2.0, 0.36, '#7f1d1d');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.6, ev.z, 16, 2.4, 5.2, 4.2, 0.14, 0.5, ['#ff6a00', '#dc2626', '#1c0a0a', '#ffb347']);
+              spawnDustPuffs(ev.x, ev.z, 6, 2.6);
+            }
+            break;
+          }
+
+          case 'tentacle_slap': {
+            // Water-impact burst where the tentacle slams the far baseline
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.4, ev.hit ? 2.2 : 1.6, 0.34, '#67e8f9');
+            spawnRing('hit', ev.x, HIT_FLASH_Y * 0.7, ev.z, 0.3, ev.hit ? 1.7 : 1.1, 0.22, '#a5f3fc');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.35, ev.z, ev.hit ? 14 : 9, 1.8, 4.4, 5.2, 0.12, 0.45, ['#22d3ee', '#a5f3fc', '#ffffff', '#0e7490']);
+              spawnDustPuffs(ev.x, ev.z, 4, 2.0);
+            }
+            break;
+          }
+
+          case 'regen': {
+            // Gentle green sparkle as Boar knits himself back together
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.35, 1.2, 0.4, '#4ade80');
+            if (!lessAnim) spawnSparks(ev.x, 0.9, ev.z, 5, 0.6, 1.4, 2.4, 0.09, 0.5, ['#86efac', '#bbf7d0', '#4ade80']);
+            break;
+          }
+
+          case 'wall_bounce': {
+            // Ricochet off a side wall
+            spawnRing('hit', ev.x, HIT_FLASH_Y * 0.8, ev.z, 0.2, 1.1, 0.2, '#67e8f9');
+            if (!lessAnim) spawnSparks(ev.x, 0.7, ev.z, 6, 1.6, 3.4, 2.6, 0.1, 0.32, ['#a5f3fc', '#ffffff', '#22d3ee']);
+            break;
+          }
+
+          case 'tentacle_guard': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.7, 0.3, '#22d3ee');
+            if (!lessAnim) spawnSparks(ev.x, 0.8, ev.z, 6, 1.2, 2.4, 2.2, 0.1, 0.32, ['#a5f3fc', '#5ccf6a']);
+            break;
+          }
+
+          case 'tentacle_deflect': {
+            // Splashy parry flash: cyan for a batted projectile, gold-cyan for a shoved Sunray
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.35, 1.9, 0.26, '#22d3ee');
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 1.3, 0.2, ev.kind === 'sunray' ? '#ffd23f' : '#ffffff');
+            if (!lessAnim) {
+              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 14, 3.0, 6.0, 3.6, 0.13, 0.42, ['#22d3ee', '#5ccf6a', '#a5f3fc', '#ffffff']);
+            }
+            break;
+          }
+
+          case 'shield_deflect': {
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.35, 1.9, 0.26, '#ffd54a');
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 1.3, 0.2, '#ffffff');
+            if (!lessAnim) {
+              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 14, 3.2, 6.4, 3.6, 0.14, 0.42, ['#ffe066', '#ffd54a', '#ffffff', '#f59e0b']);
+            }
+            break;
+          }
+
+          case 'sword_stuck': {
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.3, 1.4, 0.3, '#ffe9a8');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.2, ev.z, 8, 1.6, 3.2, 3.6, 0.1, 0.36, ['#ffd54a', '#ffffff', '#a8906f']);
+              spawnDustPuffs(ev.x, ev.z, 4, 1.8);
+            }
+            break;
+          }
+
+          case 'gods_hand_impact': {
+            // Dust shockwaves where the fist lands (the fist itself lives in GodsHandLayer)
+            spawnRing('ko', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 3.0, 0.5, '#ffd54a');
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.6, 2.6, 0.42, '#fff1d6');
+            if (!lessAnim) {
+              spawnDustPuffs(ev.x, ev.z, 10, 3.6);
+              spawnSparks(ev.x, 0.5, ev.z, ev.hit ? 16 : 8, 2.6, 6.0, 5.0, 0.15, 0.5, ['#ffe066', '#ffffff', '#c9a227', '#a8906f']);
+            }
+            break;
+          }
+
+          case 'wall_slam': {
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.4, 2.2, 0.3, '#ffffff');
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.3, 1.6, 0.26, '#ffd54a');
+            if (!lessAnim) {
+              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 18, 2.6, 6.2, 4.2, 0.16, 0.5, ['#e2e8f0', '#94a3b8', '#ffd54a', '#ffffff']);
+              spawnDustPuffs(ev.x, ev.z, 8, 3.0);
+            }
+            break;
+          }
+
+          case 'stun': {
+            spawnRing('hit', ev.x, 1.6, ev.z, 0.2, 1.0, 0.22, '#c4b5fd');
             break;
           }
 

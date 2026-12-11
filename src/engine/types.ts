@@ -7,43 +7,39 @@ import type { GameSimulation } from './simulation';
 
 export type Team = 0 | 1;
 
-export const SKILL_SLOTS = ['q', 'w', 'e', 'r'] as const;
-export type SkillSlot = (typeof SKILL_SLOTS)[number];
+/** Standard = auto-attacks + 1 Ultimate. Classic = manual Q / W throws, E ultimate. */
+export type GameplayMode = 'standard' | 'classic';
+
+/** `PlayerInput.taunt` value meaning "play the next taunt in the cycle" */
+export const TAUNT_CYCLE = -1;
 
 export interface PlayerInput {
   /** Horizontal movement intent in world X (-1 = -X, +1 = +X) */
   moveX: number;
-  /** Q: Standard Attack */
+  /** The warrior's Ultimate (Space / E) */
+  ult: boolean;
+  /** Taunt to play: null = none, TAUNT_CYCLE = next in cycle, >= 0 = taunt index */
+  taunt: number | null;
+  /** Classic mode only: manual Q throw */
   q: boolean;
-  /** W: Warrior Skill */
+  /** Classic mode only: manual W quick throw */
   w: boolean;
-  /** E: Ultimate Skill */
-  e: boolean;
-  /** R: Cosmetic Taunt */
-  r: boolean;
-}
-
-export interface SkillSlotState {
-  cooldown: number;
-  maxCooldown: number;
-  activeTimer: number;
-  unlocked: boolean;
-}
-
-export type FighterSkills = Record<SkillSlot, SkillSlotState>;
-
-export interface SkillMeta {
-  slot: SkillSlot;
-  name: string;
-  shortLabel: string;
-  isUlt?: boolean;
-  isTaunt?: boolean;
-  maxCooldown: number;
 }
 
 export type FighterStatusType = 'invulnerable' | 'stunned';
 
-export type DamageType = 'standard';
+/** 'lingering' = damage-over-time ticks (Sunray beam) */
+/** 'lingering' = Sunray ticks, 'burn' = Hellfire ticks */
+export type DamageType = 'standard' | 'lingering' | 'burn';
+
+/** Vs AI opponent picker: 'random' (re-rolled every match) or a specific warrior id */
+export type OpponentChoice = 'random' | (string & {});
+
+/** On-hit side effects carried by a projectile */
+export type ProjectileEffect = 'poop';
+
+/** Boar's Iron Hide: off, shield up (blocks next hit), or broken (reforming) */
+export type HideState = 'off' | 'up' | 'broken';
 
 export type FighterStatuses = Record<FighterStatusType, number>;
 
@@ -66,15 +62,86 @@ export interface FighterState {
   tauntTimer: number;
   tauntText: string | null;
   tauntCount: number;
-  throwLockout: number;
-  queuedThrowSlot: 'q' | 'w' | null;
   throwHand: 1 | -1;
-  ultCharge: number;
-  maxUltCharge: number;
+  /** Classic mode manual-throw state */
+  qCooldown: number;
+  wCooldown: number;
+  throwLockout: number;
+  /** Classic mode: a throw pressed during the stagger window fires once it clears */
+  queuedThrow: 'q' | 'w' | null;
+  tauntCooldown: number;
+  /** Boar kit: Iron Hide state, whether it reforms, and permanent Poop slow stacks */
+  hideState: HideState;
+  hideEnabled: boolean;
+  poopStacks: number;
+  /** Boar: seconds accumulated toward the next Iron-Hide-off regen tick */
+  regenTimer: number;
+  /** Sun: Sun Star thorns remaining (reflects 50% of projectile damage) */
+  sunThornsTimer: number;
+  /** Sun: Sunray channel remaining, beam lane x, and time to the next damage tick */
+  sunrayTimer: number;
+  sunrayX: number;
+  sunrayTickTimer: number;
+  /** Sun: beam slapped away by Tentacle Deflect - pinned at the far edge (no steering) */
+  sunrayPushTimer: number;
+  /** Hentopius ink stacks applied to this fighter (consumed by Tentacle Slap) */
+  inkStacks: number;
+  /** Hentopius: Ink Spit follow-up globs still queued, and time to the next */
+  inkBurstRemaining: number;
+  inkBurstTimer: number;
+  /** Hentopius Q Tentacle Slap: whip time left / total, and whether the apex slap resolved */
+  tentacleWhipTimer: number;
+  tentacleWhipDuration: number;
+  tentacleWhipResolved: boolean;
+  tentacleWhipHit: boolean;
+  /** Hentopius E Tentacle Deflect: parry stance remaining */
+  tentacleDeflectTimer: number;
+  /** Hentopius Flick snap animation left, and which way (world x sign) the ball went */
+  tentacleFlickTimer: number;
+  tentacleFlickDir: number;
+  /** Fastboy: Speed of Sound remaining */
+  speedOfSoundTimer: number;
+  /** Demzo: souls eaten (size + hitbox growth), digestion lock, and the arm-grab target */
+  siphonStacks: number;
+  demzoDigestTimer: number;
+  demzoGrabTimer: number;
+  demzoGrabX: number;
+  demzoGrabZ: number;
+  /** Demzo E: rooted while spewing the Hellfire Firestorm */
+  demzoHellfireCastTimer: number;
+  /** Shared Hellfire burn tick on this fighter (one 10-dmg tick per 0.5s across a volley) */
+  hellfireTickTimer: number;
+  /** God's Knight: Divine Aegis raised, and the God's Hand cast lock */
+  gkShieldUp: boolean;
+  gkCastTimer: number;
+  /** God's Hand in flight: target spot, 0 = vertical slam / -1 or +1 = sideways punch from that edge */
+  gkHandActive: boolean;
+  gkHandAge: number;
+  gkHandX: number;
+  gkHandZ: number;
+  gkHandEdge: -1 | 0 | 1;
+  gkHandResolved: boolean;
+  gkHandHit: boolean;
+  /** Being thrown across the court by God's Hand (ends in a wall slam) */
+  knockbackTimer: number;
+  knockbackFromX: number;
+  knockbackTargetX: number;
+  /** Edge detection for toggle ultimates (Iron Hide: one flip per press) */
+  ultWasDown: boolean;
+  /** Edge detection for the toggle W (one flip per press) */
+  wWasDown: boolean;
+  /** Counts down to the next automatic attack cycle */
+  attackTimer: number;
+  /** Seconds between automatic attack cycles */
+  attackInterval: number;
+  /** Follow-up shots still queued in the current cycle (multi-shot innates) */
+  burstShotsRemaining: number;
+  burstDelayTimer: number;
+  ultCooldown: number;
+  ultMaxCooldown: number;
   hitFlashTimer: number;
   throwAnimTimer: number;
   statuses: FighterStatuses;
-  skills: FighterSkills;
   /** Per-match battle highlights for the post-match summary */
   hitsLanded: number;
   dodgesCount: number;
@@ -87,13 +154,53 @@ export interface FighterHud {
   warriorName: string;
   hp: number;
   maxHp: number;
-  ultCharge: number;
-  maxUltCharge: number;
+  ultCooldown: number;
+  ultMaxCooldown: number;
+  qCooldown: number;
+  wCooldown: number;
+  tauntCooldown: number;
+  ultName: string;
+  ultShortLabel: string;
+  ultIcon: string;
+  /** E is an on/off toggle (Iron Hide) rather than a cooldown skill */
+  ultToggle: boolean;
+  /** Ultimate is the invulnerable leap (AI dodges with it) */
+  ultLeap: boolean;
+  wIcon: string;
+  /** Ultimate currently in effect (airborne leap) */
+  ultActive: boolean;
+  hideState: HideState;
+  poopStacks: number;
+  /** Boar is healing 1 HP/s because Iron Hide is toggled off */
+  regenerating: boolean;
+  sunThornsActive: boolean;
+  sunrayActive: boolean;
+  sunrayX: number;
+  inkStacks: number;
+  speedOfSoundActive: boolean;
+  siphonStacks: number;
+  digesting: boolean;
+  gkShieldUp: boolean;
+  gkCasting: boolean;
+  /** God's Knight: his Sacred Sword is in flight or planted, Q is locked */
+  gkSwordOut: boolean;
+  hellfireCasting: boolean;
+  tentacleDeflecting: boolean;
+  /** Hentopius: the slap tentacle is still out, so Q is locked until it is home */
+  tentacleOut: boolean;
+  stunned: boolean;
+  /** Q skill display name ("Solar Orb", "Mud", "Toss"...) */
+  qName: string;
+  hasSecondary: boolean;
+  wName: string;
+  wShortLabel: string;
+  wMaxCooldown: number;
+  qMaxCooldown: number;
   isAirborne: boolean;
+  /** 0..1 progress through the current auto-attack cycle */
+  attackProgress: number;
   tauntText: string | null;
   tauntTimer: number;
-  skills: FighterSkills;
-  skillMeta: Record<SkillSlot, SkillMeta>;
 }
 
 export interface Projectile {
@@ -109,6 +216,33 @@ export interface Projectile {
   radius: number;
   damage: number;
   age: number;
+  effect?: ProjectileEffect;
+  /** Fastboy Homing Ball: straight until midline, homes for homingTimer, then slows */
+  homingPhase?: 'pre_midline' | 'homing' | 'post_homing';
+  homingTimer?: number;
+  /** Hentopius Ink Spit: no HP damage, adds an ink stack */
+  isZeroDamageInk?: boolean;
+  /** Flicked by Hentopius: side-wall bounces left, and the projectile age it was flicked at */
+  flickBounces?: number;
+  flickedAt?: number;
+  /** Box hitbox half-width on x (Hellfire wall); `radius` is then the half-depth on z */
+  halfWidth?: number;
+  /** Stun applied on hit (Fastboy Homing Ball) */
+  stunOnHit?: number;
+  /** Passes through the target, dealing `damage` once per tick interval of contact */
+  pierce?: boolean;
+  /** Pierce tick cooldown for this projectile (sword) */
+  tickTimer?: number;
+  /** Uses the target's shared Hellfire tick instead of its own */
+  burnShared?: boolean;
+  /** God's Knight's Divine Aegis cannot deflect it (Hellfire) */
+  unblockableByShield?: boolean;
+  /** God's Knight Sacred Sword: plants into the floor at the far baseline */
+  isSword?: boolean;
+  /** Team whose God's Knight threw this sword (stays set if it is deflected) */
+  swordOf?: Team;
+  isStuckSword?: boolean;
+  groundTimer?: number;
   /** Set once this projectile has passed through an invulnerable (airborne) target */
   dodgedBy?: boolean;
 }
@@ -130,14 +264,51 @@ export interface WarriorDefinition {
   name: string;
   maxHp: number;
   baseMoveSpeed: number;
+  /** Seconds between automatic attack cycles */
+  attackInterval: number;
   projectileVisual: string;
-  tauntLines: string[];
-  skills: Record<SkillSlot, SkillMeta>;
-  onUseSkill: (
-    slot: SkillSlot,
-    fighter: FighterState,
-    sim: GameSimulation,
-  ) => boolean;
+  /** Additional projectile visuals this warrior can fire (pre-mounted by the scene) */
+  extraProjectileVisuals?: readonly string[];
+  /** Taunt speech lines selectable from the taunt menu */
+  taunts: readonly string[];
+  innate: { name: string; description: string };
+  /**
+   * Optional named Q skill. Standard mode fires `onAutoAttackCycle` every
+   * `attackInterval`; Classic mode calls `onPrimary` (default: a standard throw).
+   */
+  primary?: { name: string; shortLabel: string; description: string };
+  onPrimary?: (fighter: FighterState, sim: GameSimulation) => void;
+  /** Q is temporarily unavailable (e.g. God's Knight's shield is up); auto Q waits */
+  canPrimary?: (fighter: FighterState, sim: GameSimulation) => boolean;
+  /**
+   * Optional W skill. Without one, W is a plain throw. Standard mode fires it
+   * whenever its cooldown is ready; Classic mode fires it on W. `onUse` returns
+   * false to skip without starting the cooldown (no target, already up...).
+   */
+  secondary?: {
+    name: string;
+    shortLabel: string;
+    icon: string;
+    description: string;
+    maxCooldown: number;
+    onUse: (fighter: FighterState, sim: GameSimulation) => boolean;
+  };
+  ultimate: {
+    name: string;
+    shortLabel: string;
+    icon?: string;
+    description: string;
+    maxCooldown: number;
+    /**
+     * 'leap' (default): invulnerable jump. 'skill': any other active.
+     * 'toggle' (Iron Hide): each press flips it; the cooldown only runs after it breaks.
+     */
+    kind?: 'leap' | 'skill' | 'toggle';
+  };
+  /** Runs every `attackInterval` while playing (spawns the first shot, queues bursts) */
+  onAutoAttackCycle: (fighter: FighterState, sim: GameSimulation) => void;
+  /** Returns true if the ultimate fired (cooldown is then started by the sim) */
+  onUseUltimate: (fighter: FighterState, sim: GameSimulation) => boolean;
 }
 
 /** Result state of the current match ('playing' until a KO or time-up) */
@@ -159,7 +330,6 @@ export type SimEvent =
   | {
       type: 'throw';
       team: Team;
-      slot: SkillSlot;
       warriorId: string;
       x: number;
       z: number;
@@ -176,6 +346,40 @@ export type SimEvent =
       damageType: DamageType;
       remainingHp: number;
     }
+  /** Sun Star thorns bounced damage back at the attacker */
+  | { type: 'thorns_reflect'; attacker: Team; target: Team; x: number; z: number; damage: number }
+  /** Hentopius ink glob landed: `stacks` = target's new ink stack count */
+  | { type: 'ink_stack'; target: Team; x: number; z: number; stacks: number }
+  | { type: 'sunray_start'; team: Team; x: number; z: number }
+  /** Demzo ate an enemy ball (arms stretched to grabX/grabZ) */
+  | { type: 'soul_eat'; team: Team; x: number; z: number; grabX: number; grabZ: number; hpGained: number; stacks: number; grew: boolean }
+  | { type: 'hellfire_start'; team: Team; x: number; z: number }
+  /** Hentopius Q: the giant tentacle starts its whip down the lane at x */
+  | { type: 'tentacle_whip'; team: Team; x: number; z: number }
+  /** Hentopius Q apex: the tentacle slams the far baseline at (x, z) */
+  | { type: 'tentacle_slap'; team: Team; x: number; z: number; hit: boolean; damage: number }
+  /** Hentopius E: a projectile was batted back ('projectile') or a Sunray shoved away ('sunray') */
+  | { type: 'tentacle_deflect'; team: Team; x: number; z: number; kind: 'projectile' | 'sunray' }
+  /** Boar regen tick (Iron Hide toggled off) */
+  | { type: 'regen'; team: Team; x: number; z: number; amount: number }
+  /** A flicked ball ricocheted off a side wall */
+  | { type: 'wall_bounce'; team: Team; x: number; z: number }
+  /** Hentopius E stance raised */
+  | { type: 'tentacle_guard'; team: Team; x: number; z: number }
+  | { type: 'shield_deflect'; team: Team; x: number; z: number }
+  /** God's Hand telegraph begins at (x, z); edge 0 = vertical slam, -1/+1 = sideways punch */
+  | { type: 'gods_hand_start'; team: Team; x: number; z: number; edge: -1 | 0 | 1 }
+  | { type: 'gods_hand_impact'; team: Team; x: number; z: number; edge: -1 | 0 | 1; hit: boolean }
+  /** `team` = the fighter thrown into the wall */
+  | { type: 'wall_slam'; team: Team; x: number; z: number; damage: number }
+  | { type: 'stun'; team: Team; x: number; z: number; duration: number }
+  | { type: 'sword_stuck'; team: Team; x: number; z: number }
+  /** A self-buff skill went up (e.g. 'sun_star') - cosmetic only */
+  | { type: 'skill'; team: Team; warriorId: string; skillId: string; x: number; z: number }
+  | { type: 'speed_of_sound'; team: Team; x: number; z: number }
+  /** Iron Hide raised (on) or dropped (off) */
+  | { type: 'hide'; team: Team; warriorId: string; x: number; z: number; on: boolean }
+  | { type: 'block'; team: Team; warriorId: string; x: number; z: number }
   | { type: 'dodge'; team: Team; warriorId: string; x: number; z: number }
   | { type: 'jump_start'; team: Team; warriorId: string; x: number; z: number }
   | { type: 'jump_land'; team: Team; warriorId: string; x: number; z: number }
@@ -206,6 +410,7 @@ export type SimEventType = SimEvent['type'];
 export interface GameStateSnapshot {
   tick: number;
   phase: MatchPhase;
+  gameplayMode: GameplayMode;
   /** Seconds left in the pre-match countdown (only meaningful in 'countdown') */
   countdownTimer: number;
   timeRemaining: number;
@@ -225,9 +430,9 @@ export type GameState = GameStateSnapshot;
 export function createEmptyPlayerInput(): PlayerInput {
   return {
     moveX: 0,
+    ult: false,
+    taunt: null,
     q: false,
     w: false,
-    e: false,
-    r: false,
   };
 }

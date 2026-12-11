@@ -57,13 +57,39 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
 
     return session.subscribeEvents((events) => {
       for (const ev of events) {
-        if (ev.type === 'hit') {
+        if (ev.type === 'hit' && ev.damageType === 'lingering') {
+          addShake(0.05);
+        } else if (ev.type === 'hit' && ev.damageType === 'burn') {
+          addShake(0.1);
+        } else if (ev.type === 'hellfire_start') {
+          addShake(0.14);
+        } else if (ev.type === 'shield_deflect' || ev.type === 'tentacle_deflect') {
+          addShake(0.16);
+        } else if (ev.type === 'wall_bounce') {
+          addShake(0.04);
+        } else if (ev.type === 'tentacle_slap') {
+          addShake(ev.hit ? 0.1 : 0.04);
+        } else if (ev.type === 'gods_hand_impact') {
+          addShake(ev.hit ? 0.42 : 0.26);
+        } else if (ev.type === 'wall_slam') {
+          addShake(0.36, Math.sign(ev.x) || undefined);
+        } else if (ev.type === 'soul_eat') {
+          addShake(0.06);
+        } else if (ev.type === 'sunray_start') {
+          addShake(0.12);
+        } else if (ev.type === 'thorns_reflect') {
+          addShake(0.1);
+        } else if (ev.type === 'speed_of_sound') {
+          addShake(0.08);
+        } else if (ev.type === 'hit') {
           // Directional trauma: sway toward the impact side, kick along ball travel
           const sideX = Math.abs(ev.x) > 0.25 ? Math.sign(ev.x) : undefined;
           addShake(0.22, sideX);
           if (!gameSettings.getSnapshot().lessAnimation) {
             kickZRef.current = (ev.attacker === 0 ? -1 : 1) * 0.32;
           }
+        } else if (ev.type === 'block') {
+          addShake(0.14);
         } else if (ev.type === 'jump_land') {
           addShake(0.06);
         } else if (ev.type === 'ko') {

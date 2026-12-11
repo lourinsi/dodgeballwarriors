@@ -1,12 +1,12 @@
 import type { ComponentType } from 'react';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
-import { BroarRig } from './BroarRig';
+import { BoarRig } from './BoarRig';
 import { CatRig } from './CatRig';
-import { DemonRig } from './DemonRig';
+import { DemzoRig } from './DemzoRig';
 import { FastBoyRig } from './FastBoyRig';
 import { HentopiusRig } from './HentopiusRig';
-import { KnightRig } from './KnightRig';
+import { GodsKnightRig } from './GodsKnightRig';
 import { SunRig } from './SunRig';
 import { WitchRig } from './WitchRig';
 
@@ -18,12 +18,12 @@ export interface WarriorRigProps {
 /** warriorId -> 3D figurine rig. Unknown ids fall back to Cat. */
 const RIGS: Readonly<Record<string, ComponentType<WarriorRigProps>>> = {
   cat: CatRig,
-  demon: DemonRig,
+  demzo: DemzoRig,
   hentopius: HentopiusRig,
-  broar: BroarRig,
+  boar: BoarRig,
   sun: SunRig,
   fastboy: FastBoyRig,
-  godsknight: KnightRig,
+  gods_knight: GodsKnightRig,
   witch: WitchRig,
 };
 

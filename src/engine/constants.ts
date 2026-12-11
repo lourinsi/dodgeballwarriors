@@ -34,8 +34,17 @@ export const SPAWN_PEDESTAL_RADIUS = 0.85;
 export const STANDARD_ATTACK_DAMAGE = 15;
 export const STANDARD_ATTACK_SPEED = 14;
 export const STANDARD_ATTACK_RADIUS = 0.45;
-export const STANDARD_ATTACK_COOLDOWN = 0.85;
-export const THROW_STAGGER_LOCKOUT = 0.12;
+/** Auto-attack cycle length and Cat's Double Paw follow-up spacing */
+export const AUTO_ATTACK_INTERVAL_SEC = 1.0;
+export const DOUBLE_PAW_DELAY_SEC = 0.18;
+/** Classic mode (manual QWER) tuning */
+export const CLASSIC_ATTACK_COOLDOWN = 0.85;
+export const CLASSIC_THROW_LOCKOUT = 0.12;
+/** Taunts (both modes) */
+export const TAUNT_DURATION_SEC = 1.3;
+export const TAUNT_COOLDOWN_SEC = 2.5;
+/** First auto-attack lands this long after FIGHT! */
+export const FIRST_ATTACK_DELAY_SEC = 0.45;
 
 export const DODGEBALL_RADIUS = STANDARD_ATTACK_RADIUS;
 export const DODGEBALL_REST_Y = 0.45;
@@ -51,15 +60,11 @@ export const COUNTDOWN_SEC = 2.4;
 export const FIGHTER_MAX_HP = 100;
 export const FIGHTER_MOVE_SPEED = 8.5;
 export const FIGHTER_RADIUS = 0.54;
-export const FIGHTER_MAX_ULT_CHARGE = 100;
 
 export const PROJECTILE_SPAWN_Y = 0.65;
 export const CAT_LEAP_PEAK_HEIGHT = 3.2;
 
 /** Feedback & animation durations (seconds) */
-export const ULT_CHARGE_ON_THROW = 5;
-export const ULT_CHARGE_ON_HIT = 22;
-export const ULT_CHARGE_ON_DAMAGE_TAKEN = 12;
 
 export const HIT_FLASH_DURATION_SEC = 0.22;
 export const THROW_ANIM_DURATION_SEC = 0.24;
@@ -121,3 +126,159 @@ export const TEAM_COLORS: Readonly<Record<TeamId, TeamPalette>> = {
 export function getTeamPalette(team: 0 | 1): TeamPalette {
   return team === 0 ? TEAM_COLORS.blue : TEAM_COLORS.red;
 }
+
+/** Boar kit */
+export const BOAR_MUD_COOLDOWN_SEC = 1.0;
+export const BOAR_POOP_COOLDOWN_SEC = 5.0;
+export const BOAR_POOP_DAMAGE = 10;
+export const BOAR_POOP_SPEED = 12;
+/** Horizontal offset of each poop ball from Boar's centre (left / right flank) */
+export const BOAR_POOP_FLANK_X = 1.5;
+/** Poop lands this far to each side of where the opponent stood at launch */
+export const BOAR_POOP_PINCER_X = 0.8;
+/** Permanent slow per poop hit (12% each), total slow capped at 45% */
+export const POOP_SLOW_PER_STACK = 0.12;
+export const POOP_MAX_STACKS = 4;
+export const POOP_MAX_SLOW = 0.45;
+/** Iron Hide (Boar E toggle): break cooldown, speed while up, speed while broken */
+export const IRON_HIDE_BREAK_COOLDOWN_SEC = 7.0;
+export const IRON_HIDE_SPEED_MULT = 0.6;
+export const IRON_HIDE_BROKEN_SPEED_MULT = 0.3;
+/** Boar heals this much once per second while Iron Hide is toggled off */
+export const IRON_HIDE_REGEN_HP = 1;
+export const IRON_HIDE_REGEN_SEC = 1.0;
+/** First auto-poop (Standard mode) comes this long after FIGHT! */
+export const SECONDARY_INITIAL_COOLDOWN_SEC = 2.0;
+
+/** Sun kit */
+export const SUN_THORNS_DURATION_SEC = 2.2;
+/** Fixed damage bounced back per damaging ball hit while thorns are up */
+export const SUN_THORNS_DAMAGE = 5;
+export const SUN_STAR_COOLDOWN_SEC = 7.0;
+export const SUNRAY_COOLDOWN_SEC = 9.0;
+export const SUNRAY_DURATION_SEC = 2.5;
+export const SUNRAY_STEER_SPEED = 8.5;
+export const SUNRAY_TICK_SEC = 0.25;
+export const SUNRAY_TICK_DAMAGE = 5;
+/** Beam half-width: matches the drawn glow (opponent radius is added on top) */
+export const SUNRAY_HALF_WIDTH = 0.75;
+/** How far in front of Sun's center the beam starts (his hands) */
+export const SUNRAY_MUZZLE_OFFSET = 0.42;
+/**
+ * Beam length from Sun's center to the drawn tip. The hitbox is the drawn beam
+ * (a rounded capsule), so damage matches the animation. The baselines are 12.4
+ * apart, so a Sun standing mid-court only reaches about 3.3 to either side of its
+ * own x on the far baseline: the far edges are out of range and a warrior there
+ * can hide. Steering is unchanged (the lane still sweeps the whole width).
+ */
+export const SUNRAY_LENGTH = 12.6;
+
+/** Hentopius kit */
+export const INK_BURST_COUNT = 3;
+export const INK_BURST_DELAY_SEC = 0.13;
+export const INK_GLOB_SPEED = 15.5;
+export const INK_GLOB_RADIUS = 0.44;
+export const INK_MAX_STACKS = 12;
+export const INK_HIT_FLASH_SEC = 0.12;
+/** Q Tentacle Slap: full-court whip that tracks Hentopius's x, lands at the apex */
+export const TENTACLE_SLAP_COOLDOWN_SEC = 4.0;
+/** A slow, readable whip: 0.65s out, slam, 0.85s back. Q is locked until it is home. */
+export const TENTACLE_WHIP_SEC = 1.7;
+export const TENTACLE_WHIP_APEX_SEC = 0.85;
+/** Flick pulls a tentacle that is out back home this fast */
+/** Lane half-width of the slap (target radius is added on top) */
+export const TENTACLE_SLAP_HALF_WIDTH = 0.85;
+export const TENTACLE_SLAP_DAMAGE = 15;
+export const TENTACLE_INK_BONUS = 5;
+/** E Tentacle Deflect: parry stance, cooldown after a deflect / when the stance ends */
+export const TENTACLE_DEFLECT_SEC = 0.85;
+export const TENTACLE_DEFLECT_COOLDOWN_SEC = 2.0;
+export const TENTACLE_DEFLECT_SPEED_MULT = 1.25;
+/**
+ * Flick: the ball is batted away at a diagonal instead of straight back. The angle
+ * (off the court's long axis) grows the closer Hentopius stands to a side wall
+ * and with where on the tentacle the ball landed; it then ricochets off the side walls.
+ */
+export const FLICK_BASE_DEG = 22;
+export const FLICK_EDGE_DEG = 28;
+export const FLICK_OFFSET_DEG = 8;
+export const FLICK_MAX_BOUNCES = 4;
+/** Length of the flick snap animation */
+export const FLICK_ANIM_SEC = 0.34;
+/** A slapped-away Sunray stays pinned at the far edge this long */
+export const SUNRAY_PUSH_LOCK_SEC = 0.45;
+/** Hentopius is stunned this long when his Tentacle Slap is flicked back or blocked by a shield */
+export const TENTACLE_BLOCKED_STUN_SEC = 1.0;
+
+/** Fastboy kit */
+export const SOS_DURATION_SEC = 2.2;
+export const SOS_HP_COST = 5;
+export const SOS_MOVE_MULT = 1.85;
+export const SOS_Q_INTERVAL_SEC = 0.22;
+export const SOS_Q_SPEED = 28;
+/** Homing Ball: slow before midline, surges + homes for 0.5s after, then slow again */
+export const HOMING_PRE_SPEED = 7;
+export const HOMING_SPEED = 29;
+export const HOMING_WINDOW_SEC = 0.5;
+export const HOMING_MAX_STEER_SPEED = 12;
+export const HOMING_STEER_ACCEL = 60;
+export const HOMING_SLOW_SPEED = 7;
+export const HOMING_STUN_SEC = 1.0;
+
+/** Shared 5s W / E cooldowns for the Sun / Hentopius / Fastboy kits */
+export const SKILL_COOLDOWN_SEC = 5.0;
+
+/** Cat */
+export const CAT_LEAP_COOLDOWN_SEC = 2.0;
+
+/** Demzo kit */
+export const SIPHON_COOLDOWN_SEC = 5.0;
+export const SIPHON_HEAL = 5;
+export const SIPHON_MAX_STACKS = 5;
+/** +8% size and hitbox per soul (5 stacks = 1.40x) */
+export const SIPHON_GROWTH_PER_STACK = 0.08;
+export const DEMZO_DIGEST_SEC = 1.0;
+export const DEMZO_GRAB_SEC = 0.25;
+export const HELLFIRE_COOLDOWN_SEC = 7.0;
+/** Very slow creep: ~4.5s to cross the court */
+export const HELLFIRE_SPEED = 2.5;
+/**
+ * Three narrow, deep flame columns (box hitbox; fighter radius is added on top):
+ * long along the court, thin across it, in straight lanes 2.8 apart so there
+ * are safe gaps between them.
+ */
+export const HELLFIRE_HALF_WIDTH = 0.45;
+export const HELLFIRE_HALF_DEPTH = 1.4;
+export const HELLFIRE_LANE_SPACING = 2.8;
+/** Demzo is rooted while he spews the firestorm */
+export const HELLFIRE_CAST_SEC = 1.0;
+export const HELLFIRE_TICK_DAMAGE = 10;
+export const HELLFIRE_TICK_SEC = 0.5;
+
+/** God's Knight kit */
+export const GK_SWORD_SPEED = 10.5;
+export const GK_SWORD_COOLDOWN_SEC = 1.8;
+export const GK_SWORD_RADIUS = 0.52;
+/** Sacred Sword: 5 damage, at most once per second of contact (5 dps), in flight and planted */
+export const GK_SWORD_TICK_DAMAGE = 5;
+export const GK_SWORD_TICK_SEC = 1.0;
+/** Sword plants upright once |z| reaches this (just behind the target baseline) */
+export const GK_SWORD_STICK_Z = 6.5;
+export const GK_SWORD_GROUND_SEC = 2.5;
+export const GK_AEGIS_COOLDOWN_SEC = 5.0;
+export const GK_DEFLECT_SPEED_MULT = 1.25;
+export const GODS_HAND_COOLDOWN_SEC = 7.0;
+export const GODS_HAND_CAST_SEC = 0.85;
+export const GODS_HAND_TELEGRAPH_SEC = 0.42;
+/** How long the hand lingers (visual) after it lands */
+export const GODS_HAND_LINGER_SEC = 0.6;
+export const GODS_HAND_RADIUS = 1.15;
+export const GODS_HAND_DAMAGE = 10;
+export const GODS_HAND_STUN_SEC = 1.5;
+export const GODS_HAND_EDGE_X = 2.75;
+/** Edge punch: fist lands at +-3.4 with a 2-unit-wide hitbox (target radius added on top) */
+export const GODS_HAND_PUNCH_X = 3.4;
+export const GODS_HAND_PUNCH_HALF_WIDTH = 1.0;
+export const GODS_HAND_THROW_X = 3.6;
+export const GODS_HAND_THROW_SEC = 0.4;
+export const GODS_HAND_WALL_DAMAGE = 5;

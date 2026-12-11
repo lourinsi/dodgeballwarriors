@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import type { Group } from 'three';
+import { AdditiveBlending, type Group, type Mesh, type MeshBasicMaterial } from 'three';
 import { getTeamPalette } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
@@ -11,23 +11,143 @@ const YELLOW = '#ffe11a';
 const YELLOW_DARK = '#e0b800';
 const ORANGE = '#ff8a2a';
 const SNEAKER = '#36d16b';
+const STREAKS = 10;
+const GHOSTS = 2;
 
 /** Energetic wedge-shaped speedster: googly eyes, goggles, big green sneakers, streamlined scarf */
 export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
   const refs = useRigRefs();
   const palette = getTeamPalette(team);
   const scarfRef = useRef<(Group | null)[]>([]);
+  const bounceRef = useRef<Group>(null);
+  const sonicRef = useRef<Group>(null);
+  const streakRefs = useRef<(Mesh | null)[]>([]);
+  const streakMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
+  const ghostRefs = useRef<(Group | null)[]>([]);
+  const auraRef = useRef<Mesh>(null);
+  const auraMatRef = useRef<MeshBasicMaterial>(null);
+  const ringRef = useRef<Mesh>(null);
+  const lastDirRef = useRef(1);
+  const sonicAmtRef = useRef(0);
 
   const animate = useCallback((ctx: RigAnimContext) => {
-    const flutter = 0.15 + ctx.speedNorm * 0.45 + (ctx.airborne ? 0.3 : 0);
+    const f = ctx.fighter;
+    const sonic = f.speedOfSoundTimer > 0 && !ctx.isKo;
+    const flutter = 0.15 + ctx.speedNorm * 0.45 + (ctx.airborne ? 0.3 : 0) + (sonic ? 0.5 : 0);
     scarfRef.current.forEach((seg, i) => {
-      if (seg) seg.rotation.y = Math.sin(ctx.t * 12 - i * 0.9) * flutter * 0.6;
+      if (seg) seg.rotation.y = Math.sin(ctx.t * (sonic ? 24 : 12) - i * 0.9) * flutter * 0.6;
       if (seg) seg.rotation.x = 0.1 + ctx.speedNorm * 0.15;
     });
+
+    // Restless idle: can't stand still - bouncy toe-hops (bigger when supersonic)
+    if (bounceRef.current) {
+      const idle = !ctx.isKo && !ctx.airborne && ctx.speedNorm < 0.15;
+      const hop = idle ? Math.abs(Math.sin(ctx.t * (sonic ? 16 : 8.5))) * (sonic ? 0.07 : 0.045) : 0;
+      bounceRef.current.position.y = hop;
+      bounceRef.current.rotation.z = idle ? Math.sin(ctx.t * 4.25) * 0.05 : 0;
+    }
+
+    // ---- Speed of Sound: electric streaks, afterimages, aura ----
+    sonicAmtRef.current += ((sonic ? 1 : 0) - sonicAmtRef.current) * Math.min(1, ctx.dt * 10);
+    const amt = sonicAmtRef.current;
+    if (sonicRef.current) sonicRef.current.visible = amt > 0.02;
+    if (amt <= 0.02) return;
+
+    if (Math.abs(ctx.strafe) > 0.08) lastDirRef.current = Math.sign(ctx.strafe);
+    const dir = lastDirRef.current;
+    const moving = Math.min(1, ctx.speedNorm * 1.4);
+
+    for (let i = 0; i < STREAKS; i++) {
+      const mesh = streakRefs.current[i];
+      const mat = streakMatRefs.current[i];
+      if (!mesh || !mat) continue;
+      const phase = (ctx.t * 2.6 + i / STREAKS) % 1;
+      const yy = 0.15 + ((i * 0.37) % 1) * 1.05;
+      const zz = -0.28 + ((i * 0.61) % 1) * 0.56;
+      if (moving > 0.2) {
+        // Trail behind the strafe direction
+        mesh.position.set(-dir * (0.3 + phase * 1.1), yy, zz);
+        mesh.rotation.set(0, 0, Math.PI / 2);
+        mesh.scale.set(1, (0.35 + moving * 0.75) * (1 - phase * 0.4), 1);
+      } else {
+        // Standing: streaks race up and around the body
+        const a = i * 2.4 + ctx.t * 7;
+        mesh.position.set(Math.cos(a) * 0.48, 0.1 + phase * 1.3, Math.sin(a) * 0.48);
+        mesh.rotation.set(0, 0, 0);
+        mesh.scale.set(1, 0.45, 1);
+      }
+      mat.opacity = (1 - phase) * 0.85 * amt;
+    }
+
+    ghostRefs.current.forEach((ghost, i) => {
+      if (!ghost) return;
+      const lag = (i + 1) * (0.22 + moving * 0.25);
+      ghost.position.set(-dir * lag * (0.35 + moving), Math.sin(ctx.t * 20 + i) * 0.02, -0.04 * (i + 1));
+      ghost.visible = moving > 0.15 || Math.sin(ctx.t * 30 + i * 2) > 0;
+    });
+
+    if (auraRef.current && auraMatRef.current) {
+      auraRef.current.scale.set(1 + Math.sin(ctx.t * 26) * 0.05, 1.05 + Math.sin(ctx.t * 19) * 0.05, 1);
+      auraMatRef.current.opacity = (0.12 + Math.sin(ctx.t * 33) * 0.04) * amt;
+    }
+    if (ringRef.current) ringRef.current.rotation.z += ctx.dt * 14;
   }, []);
 
   return (
     <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate}>
+      {/* ---- Speed of Sound FX (hidden until supersonic) ---- */}
+      <group ref={sonicRef} visible={false}>
+        {Array.from({ length: STREAKS }).map((_, i) => (
+          <mesh
+            key={i}
+            ref={(el) => {
+              streakRefs.current[i] = el;
+            }}
+          >
+            <capsuleGeometry args={[0.018, 0.5, 3, 6]} />
+            <meshBasicMaterial
+              ref={(el) => {
+                streakMatRefs.current[i] = el;
+              }}
+              color={i % 3 === 0 ? '#fde047' : '#67e8f9'}
+              transparent
+              opacity={0}
+              blending={AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+        ))}
+        {Array.from({ length: GHOSTS }).map((_, i) => (
+          <group
+            key={i}
+            ref={(el) => {
+              ghostRefs.current[i] = el;
+            }}
+          >
+            <mesh position={[0, 0.82, 0]} rotation={[0.12, 0, 0]}>
+              <boxGeometry args={[0.62, 0.95, 0.5]} />
+              <meshBasicMaterial
+                color={i === 0 ? '#22d3ee' : '#fde047'}
+                transparent
+                opacity={0.22 - i * 0.07}
+                blending={AdditiveBlending}
+                depthWrite={false}
+              />
+            </mesh>
+          </group>
+        ))}
+        <mesh ref={auraRef} position={[0, 0.72, 0]}>
+          <sphereGeometry args={[0.62, 20, 16]} />
+          <meshBasicMaterial ref={auraMatRef} color="#67e8f9" transparent opacity={0.2} blending={AdditiveBlending} depthWrite={false} />
+        </mesh>
+        <mesh ref={ringRef} position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.62, 0.74, 6]} />
+          <meshBasicMaterial color="#fde047" transparent opacity={0.8} blending={AdditiveBlending} depthWrite={false} side={2} />
+        </mesh>
+      </group>
+
+      <group ref={bounceRef}>
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.14, 0.3, 0]}>
           <Capsule radius={0.035} length={0.16} position={[0, -0.12, 0]} color="#1b1420" castShadow />
@@ -99,11 +219,12 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
           <Blob radius={0.075} position={[0, -0.27, 0.01]} color={ORANGE} castShadow />
           {side === 1 && (
             <group ref={refs.heldBall} position={[0.03, -0.33, 0.13]} scale={0.42}>
-              <ProjectileCore visualType="fastboy_spark" team={team} />
+              <ProjectileCore visualType="fastboy_bolt" team={team} />
             </group>
           )}
         </group>
       ))}
+      </group>
     </WarriorShell>
   );
 }

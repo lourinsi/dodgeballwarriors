@@ -3,7 +3,9 @@ import { gameSettings, type GameSettingsStore } from '../game/settings';
 import {
   PRELOAD_COMBAT_CUE_IDS,
   SFX_MANIFEST,
+  THROW_CUE_BY_VISUAL,
   WARRIOR_CUE_CLIPS,
+  WARRIOR_VOICE,
   type AudioBus,
   type SoundCueId,
 } from './sfxManifest';
@@ -194,18 +196,139 @@ export class SoundManager {
     events: readonly SimEvent[],
     perspectiveTeam: Team | null = null,
   ): void {
+    let poopCried = false;
+    let burnTicked = false;
     for (const ev of events) {
       switch (ev.type) {
         case 'throw': {
-          this.playCue('throw', ev.warriorId);
+          if (ev.visualType === 'demzo_hellfire') {
+            // The three flame walls are voiced by the 'hellfire_start' event
+          } else if (ev.visualType === 'boar_poop') {
+            // Twin poop balls share one battle cry per volley
+            if (!poopCried) {
+              poopCried = true;
+              this.playCue('boar_poop');
+            }
+          } else if (THROW_CUE_BY_VISUAL[ev.visualType]) {
+            this.playCue(THROW_CUE_BY_VISUAL[ev.visualType]);
+          } else {
+            this.playCue('throw', ev.warriorId);
+          }
+          break;
+        }
+
+        case 'skill': {
+          if (ev.skillId === 'sun_star') this.playCue('sun_star');
+          else if (ev.skillId === 'divine_aegis') this.playCue('gk_aegis_up');
+          break;
+        }
+
+        case 'soul_eat': {
+          this.playCue('soul_eat');
+          this.vibrate(15);
+          break;
+        }
+
+        case 'hellfire_start': {
+          this.playCue('hellfire');
+          this.vibrate(25);
+          break;
+        }
+
+        case 'shield_deflect':
+        case 'tentacle_deflect': {
+          this.playCue('shield_deflect');
+          this.vibrate(30);
+          break;
+        }
+
+        case 'tentacle_whip': {
+          this.playCue('tentacle_launch');
+          break;
+        }
+
+        case 'sword_stuck': {
+          this.playCue('gk_sword_stuck');
+          break;
+        }
+
+        case 'gods_hand_start': {
+          this.playCue('gods_hand_call');
+          this.playCue('gods_hand_warning');
+          break;
+        }
+
+        case 'gods_hand_impact': {
+          this.playCue('gods_hand_impact');
+          this.vibrate(ev.hit ? 50 : 25);
+          break;
+        }
+
+        case 'wall_slam': {
+          this.playCue('wall_slam');
+          this.vibrate(45);
+          break;
+        }
+
+        case 'stun': {
+          this.playCue('stun');
+          break;
+        }
+
+        case 'sunray_start': {
+          this.playCue('sun_ray');
+          this.vibrate(20);
+          break;
+        }
+
+        case 'thorns_reflect': {
+          this.playCue('thorns');
+          this.vibrate(18);
+          break;
+        }
+
+        case 'ink_stack': {
+          this.playCue('ink_splat');
+          break;
+        }
+
+        case 'speed_of_sound': {
+          this.playCue('sonic_boom');
+          this.vibrate(15);
+          break;
+        }
+
+        case 'hide': {
+          this.playCue(ev.on ? 'hide_on' : 'hide_off');
+          break;
+        }
+
+        case 'block': {
+          this.playCue('block');
+          this.vibrate(30);
           break;
         }
 
         case 'hit': {
-          this.playCue('hit', ev.targetWarriorId);
-          if (ev.targetWarriorId === 'cat') {
-            this.playCue('cat_hurt');
+          // Sunray ticks (every 0.25s) stay quiet; the beam ignition carries the sound
+          if (ev.damageType === 'lingering') {
+            this.vibrate(8);
+            break;
           }
+          // Hellfire burn ticks: one crackle per step + the hurt voice
+          if (ev.damageType === 'burn') {
+            if (!burnTicked) {
+              burnTicked = true;
+              this.playCue('burn_tick');
+              const burnVoice = WARRIOR_VOICE[ev.targetWarriorId];
+              if (burnVoice) this.playCue(burnVoice.hurt);
+            }
+            this.vibrate(15);
+            break;
+          }
+          this.playCue('hit', ev.targetWarriorId);
+          const voice = WARRIOR_VOICE[ev.targetWarriorId];
+          if (voice) this.playCue(voice.hurt);
           this.vibrate(25);
           break;
         }
@@ -230,9 +353,8 @@ export class SoundManager {
         }
 
         case 'taunt': {
-          if (ev.warriorId === 'cat') {
-            this.playCue('cat_taunt');
-          }
+          const voice = WARRIOR_VOICE[ev.warriorId];
+          if (voice) this.playCue(voice.taunt);
           break;
         }
 
@@ -621,6 +743,13 @@ export class SoundManager {
         endFreq = 540;
         duration = 0.045;
         peakGain = 0.1;
+        break;
+      case 'block':
+        wave = 'square';
+        startFreq = 520;
+        endFreq = 260;
+        duration = 0.12;
+        peakGain = 0.12;
         break;
       case 'cat_taunt':
       case 'cat_hurt':

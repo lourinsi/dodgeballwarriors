@@ -1,9 +1,8 @@
 import { useCallback, useRef, type ReactNode, type RefObject } from 'react';
-import type { Group } from 'three';
-import { getTeamPalette } from '../../engine/constants';
+import { AdditiveBlending, DoubleSide, type Group, type MeshBasicMaterial } from 'three';
+import { FLICK_ANIM_SEC, SKILL_COOLDOWN_SEC, TENTACLE_DEFLECT_SEC, getTeamPalette } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
-import { ProjectileCore } from '../projectileVisuals';
 import { WarriorShell, useRigRefs, type RigAnimContext } from './rigKit';
 import {
   Blob,
@@ -27,6 +26,18 @@ const INK = '#16301c';
 const LEG_SEGMENTS = 5;
 const LEG_CURL = [0.05, 0.25, 0.35, 0.45, 0.55];
 const ARM_SEGMENTS = 4;
+/** Whip window after casting Ink Spit (W) */
+const SPIT_WHIP_SEC = 0.55;
+/** Rest curl of the arm tentacle joints (the throwing arm coils tighter while cocking a Flick) */
+const ARM_CURL = [0, 0.12, 0.18, 0.28];
+
+/** 0..1..0 whip curve for `since` seconds into a `window`-second flourish */
+function whipCurve(since: number, window: number): number {
+  if (since < 0 || since > window) return 0;
+  const p = since / window;
+  // fast snap forward, slower recoil
+  return p < 0.3 ? Math.sin((p / 0.3) * Math.PI * 0.5) : Math.cos(((p - 0.3) / 0.7) * Math.PI * 0.5);
+}
 
 /** One curling tentacle extending down from its pivot and curling toward local +X */
 function Tentacle({
@@ -82,14 +93,76 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
   const armChainL = useRef<(Group | null)[]>([]);
   const armChainR = useRef<(Group | null)[]>([]);
   const pupilsRef = useRef<Group>(null);
+  const whipRefs = useRef<(Group | null)[]>([]);
+  const guardRef = useRef<Group>(null);
+  const flickRef = useRef<Group>(null);
+  const flickMatRef = useRef<MeshBasicMaterial>(null);
 
   const animate = useCallback((ctx: RigAnimContext) => {
-    const { t, speedNorm, airborne, taunting, isKo } = ctx;
+    const { t, speedNorm, airborne, taunting, isKo, fighter: f } = ctx;
 
-    // Mantle breathing / squish
+    // Skill flourishes: Ink Spit (W) whips the front tentacles, Tentacle Slap (Q) whips everything
+    const spit = isKo ? 0 : whipCurve(SKILL_COOLDOWN_SEC - f.wCooldown, SPIT_WHIP_SEC);
+    const slap =
+      isKo || f.tentacleWhipTimer <= 0
+        ? 0
+        : Math.sin(Math.min(1, (f.tentacleWhipDuration - f.tentacleWhipTimer) / f.tentacleWhipDuration) * Math.PI);
+    const lash = Math.max(spit, slap);
+
+    // Flick: cock the throwing tentacle back like a finger behind a thumb, then snap it forward
+    const guard = isKo ? 0 : f.tentacleDeflectTimer;
+    const cock = guard > 0 ? Math.min(1, (TENTACLE_DEFLECT_SEC - guard) / 0.14) : 0;
+    const snapP = f.tentacleFlickTimer > 0 && !isKo ? 1 - f.tentacleFlickTimer / FLICK_ANIM_SEC : -1;
+    const snap = snapP >= 0 ? whipCurve(snapP * FLICK_ANIM_SEC, FLICK_ANIM_SEC) : 0;
+    const flickDir = f.tentacleFlickDir * (f.team === 0 ? -1 : 1); // rig-local x
+    if (guardRef.current) {
+      guardRef.current.visible = cock > 0.3;
+      if (cock > 0) {
+        guardRef.current.scale.setScalar(0.8 + Math.sin(t * 26) * 0.14);
+        guardRef.current.rotation.z = t * 9;
+      }
+    }
+    if (flickRef.current) {
+      flickRef.current.visible = snapP >= 0 && snapP < 0.85;
+      if (flickRef.current.visible) {
+        flickRef.current.position.x = flickDir * 0.12;
+        flickRef.current.rotation.set(0, flickDir * 0.5, flickDir * (1.5 - snapP * 2.6));
+        flickRef.current.scale.setScalar(0.7 + snapP * 0.8);
+        if (flickMatRef.current) flickMatRef.current.opacity = (1 - snapP) * 0.9;
+      }
+    }
+    if (cock > 0 || snap > 0) {
+      if (refs.armR.current) {
+        refs.armR.current.rotation.set(
+          -0.7 * cock - 1.1 * snap,
+          -flickDir * 0.9 * snap,
+          0.35 + 1.0 * cock - 1.5 * snap,
+        );
+      }
+      if (refs.armL.current && cock > 0) refs.armL.current.rotation.set(-0.5 * cock, 0, -0.35 - 0.3 * cock);
+    }
+    const coil = 1 + 3.4 * cock * (1 - snap) - snap * 1.6;
+
+    // Mantle breathing / squish (puffs up to spit ink)
     if (mantleRef.current) {
-      const breath = isKo ? 0 : Math.sin(t * 2.6) * 0.025 + (taunting ? Math.sin(t * 14) * 0.04 : 0);
-      mantleRef.current.scale.set(1 - breath * 0.6, 1 + breath, 1 - breath * 0.6);
+      const breath =
+        (isKo ? 0 : Math.sin(t * 2.6) * 0.025 + (taunting ? Math.sin(t * 14) * 0.04 : 0)) +
+        spit * 0.09 * (1 + Math.sin(t * 46) * 0.25);
+      mantleRef.current.scale.set(1 - breath * 0.6, 1 + breath, 1 - breath * 0.6 + spit * 0.05);
+    }
+
+    // Leg tentacles lash forward (front pair hardest) on W / E
+    whipRefs.current.forEach((whip, legIdx) => {
+      if (!whip) return;
+      const front = legIdx < 2;
+      const wiggle = Math.sin(t * 30 + legIdx) * 0.08 * lash;
+      whip.rotation.x = front ? -(spit * 1.05 + slap * 1.5) + wiggle : slap * 0.45 + spit * 0.2;
+      whip.rotation.z = front ? (legIdx === 0 ? -1 : 1) * slap * 0.35 : 0;
+    });
+
+    // Slap: the throwing arm tentacle cracks forward like a whip
+    if (slap > 0.01 && refs.armR.current) {
+      refs.armR.current.rotation.x = -0.1 - slap * 1.9;
     }
 
     // Leg tentacles ripple; tuck up when airborne
@@ -112,6 +185,8 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
         const seg = segs[i];
         if (!seg) continue;
         seg.rotation.x = -0.1 * i + Math.sin(t * 3.5 - i * 0.7 + phase) * 0.08;
+        // The throwing tentacle coils up while cocking a Flick, then whips open on the snap
+        if (segs === armChainR.current) seg.rotation.z = (ARM_CURL[i] ?? 0) * coil;
       }
     }
 
@@ -119,7 +194,7 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
     if (pupilsRef.current) {
       pupilsRef.current.position.x = 0.022 + Math.sin(t * 0.9) * 0.012;
     }
-  }, []);
+  }, [refs]);
 
   const legs = [
     { y: -Math.PI * 0.25, x: 0.12, z: 0.1, ref: refs.footR },
@@ -133,8 +208,14 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
       {/* ===================== LEG TENTACLES ===================== */}
       {legs.map((leg, i) => (
         <group key={i} ref={leg.ref ?? undefined} position={[leg.x, 0.42, leg.z]}>
-          <group rotation={[0, leg.y, 0.2]}>
-            <Tentacle chainRef={legChains.current[i]} segments={LEG_SEGMENTS} curl={LEG_CURL} baseRadius={0.075} segLen={0.095} />
+          <group
+            ref={(el) => {
+              whipRefs.current[i] = el;
+            }}
+          >
+            <group rotation={[0, leg.y, 0.2]}>
+              <Tentacle chainRef={legChains.current[i]} segments={LEG_SEGMENTS} curl={LEG_CURL} baseRadius={0.075} segLen={0.095} />
+            </group>
           </group>
         </group>
       ))}
@@ -180,13 +261,27 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
               }
             />
           </group>
-          {side === 1 && (
-            <group ref={refs.heldBall} position={[0.03, -0.44, 0.14]} scale={0.43}>
-              <ProjectileCore visualType="hentopius_ink" team={team} />
-            </group>
-          )}
         </group>
       ))}
+
+      {/* ===================== FLICK ===================== */}
+      {/* Charge shimmer around the cocked tentacle (right side) */}
+      <group ref={guardRef} position={[0.5, 0.95, 0.12]} visible={false}>
+        <mesh>
+          <sphereGeometry args={[0.16, 14, 10]} />
+          <meshBasicMaterial color="#67e8f9" transparent opacity={0.4} blending={AdditiveBlending} depthWrite={false} toneMapped={false} />
+        </mesh>
+        <mesh rotation={[0, Math.PI / 2, 0]}>
+          <ringGeometry args={[0.22, 0.27, 24]} />
+          <meshBasicMaterial color="#a5f3fc" transparent opacity={0.75} blending={AdditiveBlending} depthWrite={false} side={DoubleSide} toneMapped={false} />
+        </mesh>
+      </group>
+      {/* Snap swoosh: a cyan crescent that sweeps the way the ball was flicked */}
+      <group ref={flickRef} position={[0, 0.82, 0.5]} visible={false}>
+        <Torus radius={0.5} tube={0.035} arc={Math.PI * 0.75} rotation={[0, 0, Math.PI * 0.125]}>
+          <meshBasicMaterial ref={flickMatRef} color="#a5f3fc" transparent opacity={0.9} blending={AdditiveBlending} depthWrite={false} toneMapped={false} />
+        </Torus>
+      </group>
 
       {/* ===================== MANTLE HEAD ===================== */}
       <group ref={refs.head} position={[0, 0.95, 0]}>

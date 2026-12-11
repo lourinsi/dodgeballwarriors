@@ -1,8 +1,11 @@
 import { useRef, useSyncExternalStore, type PointerEvent } from 'react';
 import { soundManager } from '../audio/soundManager';
-import type { AiDifficulty, SkillSlot, Team } from '../engine/types';
-import { SKILL_SLOTS } from '../engine/types';
-import { WARRIOR_ROSTER, getWarriorDefinition } from '../engine/warriors/registry';
+import type { AiDifficulty, Team, WarriorDefinition } from '../engine/types';
+import {
+  PLAYABLE_WARRIOR_IDS,
+  WARRIOR_ROSTER,
+  getWarriorDefinition,
+} from '../engine/warriors/registry';
 import type { GameSession } from '../game/session';
 import { getWarriorMeta, isWarriorUnlocked } from '../game/warriorMeta';
 import { dragTurntable, turntable } from '../scene/turntable';
@@ -14,18 +17,54 @@ const DIFFICULTIES: readonly { id: AiDifficulty; label: string; icon: string }[]
   { id: 'sweaty', label: 'Sweaty', icon: '🥵' },
 ];
 
-const SLOT_TONE: Readonly<Record<SkillSlot, string>> = {
-  q: 'bg-sky-500',
-  w: 'bg-sky-500',
-  e: 'bg-amber-400 text-slate-950',
-  r: 'bg-pink-500',
-};
-
 function speedLabel(speed: number): string {
   if (speed >= 9.5) return 'Very Fast';
   if (speed >= 8) return 'Fast';
   if (speed >= 6.5) return 'Medium';
   return 'Slow';
+}
+
+interface KitCard {
+  key: string;
+  tag: string;
+  name: string;
+  description: string;
+  tone: 'q' | 'w' | 'e';
+}
+
+const KIT_TONES: Record<KitCard['tone'], { border: string; badge: string }> = {
+  q: { border: 'border-sky-300/35', badge: 'bg-sky-500 text-white' },
+  w: { border: 'border-lime-300/35', badge: 'bg-lime-400 text-slate-950' },
+  e: { border: 'border-amber-300/50 shadow-[0_0_14px_rgba(245,158,11,0.18)]', badge: 'bg-amber-400 text-slate-950' },
+};
+
+/** Q / W / E cards for warriors with a full skill kit */
+function kitCards(warrior: WarriorDefinition, classic: boolean): KitCard[] | null {
+  const w = warrior.secondary;
+  if (!w) return null;
+  return [
+    {
+      key: 'Q',
+      tag: classic ? 'Q · Manual' : 'Q · Auto',
+      name: warrior.primary?.name ?? 'Throw',
+      description: warrior.primary?.description ?? 'Throws a ball (15 dmg).',
+      tone: 'q',
+    },
+    {
+      key: 'W',
+      tag: classic ? 'W · Manual' : 'W · Auto',
+      name: w.name,
+      description: w.description,
+      tone: 'w',
+    },
+    {
+      key: 'E',
+      tag: warrior.ultimate.kind === 'toggle' ? 'E · Toggle' : 'E · Ultimate',
+      name: warrior.ultimate.name,
+      description: warrior.ultimate.description,
+      tone: 'e',
+    },
+  ];
 }
 
 /**
@@ -34,11 +73,14 @@ function speedLabel(speed: number): string {
  */
 export function WarriorSelect({ session }: { session: GameSession }) {
   const roster = useSyncExternalStore(session.subscribeRoster, session.getRoster);
-  const { localTeam, matchMode, aiDifficulty } = useSyncExternalStore(
+  const { localTeam, matchMode, controlMode, aiDifficulty, gameplayMode } = useSyncExternalStore(
     session.input.subscribe,
     session.input.getConfig,
   );
+  const opponentChoice = useSyncExternalStore(session.subscribeRoster, session.getOpponentChoice);
   const opponentTeam: Team = localTeam === 0 ? 1 : 0;
+  const vsAi = matchMode === 'solo' || controlMode === 'mobile';
+  const cards = kitCards(getWarriorDefinition(roster[localTeam]), gameplayMode === 'classic');
 
   const selectedId = roster[localTeam];
   const warrior = getWarriorDefinition(selectedId);
@@ -104,7 +146,7 @@ export function WarriorSelect({ session }: { session: GameSession }) {
         </button>
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <h2 className="truncate text-2xl font-black italic tracking-tight text-white drop-shadow">{warrior.name}</h2>
+            <h2 className={`shrink-0 font-black italic tracking-tight text-white drop-shadow ${warrior.name.length > 10 ? 'text-xl' : 'text-2xl'}`}>{warrior.name}</h2>
             <span className="truncate text-[11px] font-bold text-slate-300/80">{meta.tagline}</span>
           </div>
           <div className="mt-1 flex flex-wrap gap-1">
@@ -114,20 +156,42 @@ export function WarriorSelect({ session }: { session: GameSession }) {
         </div>
       </header>
 
-      <div className="pointer-events-auto mt-2 grid grid-cols-2 gap-1.5">
-        {SKILL_SLOTS.map((slot) => {
-          const s = warrior.skills[slot];
-          return (
-            <div key={slot} className="flex items-center gap-1.5 rounded-xl border border-white/12 bg-slate-950/75 px-2 py-1.5 backdrop-blur-md">
-              <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-black text-white ${SLOT_TONE[slot]}`}>
-                {slot.toUpperCase()}
+      {cards ? (
+        <div className="pointer-events-auto mt-2 grid grid-cols-3 gap-1.5">
+          {cards.map((c) => (
+            <div key={c.key} className={`min-w-0 rounded-xl border bg-slate-950/78 px-2 py-1.5 backdrop-blur-md ${KIT_TONES[c.tone].border}`}>
+              <span className={`whitespace-nowrap rounded px-1 py-0.5 text-[8px] font-black uppercase tracking-wider ${KIT_TONES[c.tone].badge}`}>
+                {c.tag}
               </span>
-              <span className="truncate text-[11px] font-extrabold text-white">{s.name}</span>
-              {s.isUlt && <span className="ml-auto rounded bg-amber-400/25 px-1 text-[8px] font-black text-amber-300">ULT</span>}
+              <p className="mt-1 truncate text-[12px] font-black leading-tight text-white">{c.name}</p>
+              <p className="mt-0.5 text-[9px] font-semibold leading-snug text-slate-300/90">{c.description}</p>
             </div>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      ) : (
+        <div className="pointer-events-auto mt-2 grid grid-cols-2 gap-2">
+          <div className="rounded-xl border border-sky-300/30 bg-slate-950/78 px-2.5 py-2 backdrop-blur-md">
+            <span className="rounded bg-sky-500 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-white">
+              {gameplayMode === 'classic' ? 'Q / W · Manual' : 'Innate · Passive'}
+            </span>
+            <p className="mt-1 text-sm font-black leading-tight text-white">
+              {gameplayMode === 'classic' ? 'Manual Throws' : warrior.innate.name}
+            </p>
+            <p className="mt-0.5 text-[10px] font-semibold leading-snug text-slate-300/90">
+              {gameplayMode === 'classic'
+                ? 'Throw balls yourself with Q and W (0.85s cooldown each).'
+                : warrior.innate.description}
+            </p>
+          </div>
+          <div className="rounded-xl border border-amber-300/45 bg-slate-950/78 px-2.5 py-2 backdrop-blur-md shadow-[0_0_14px_rgba(245,158,11,0.18)]">
+            <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-slate-950">
+              Ultimate · Active
+            </span>
+            <p className="mt-1 text-sm font-black leading-tight text-white">{warrior.ultimate.name}</p>
+            <p className="mt-0.5 text-[10px] font-semibold leading-snug text-slate-300/90">{warrior.ultimate.description}</p>
+          </div>
+        </div>
+      )}
 
       {/* ---------------- Drag-to-spin showcase zone ---------------- */}
       <div
@@ -151,7 +215,46 @@ export function WarriorSelect({ session }: { session: GameSession }) {
 
       {/* ---------------- Difficulty + roster + fight ---------------- */}
       <div className="pointer-events-auto flex flex-col gap-2">
-        {matchMode === 'solo' && (
+        {vsAi && (
+          <div className="flex flex-col gap-1 rounded-2xl border border-white/10 bg-slate-950/72 px-2 py-1.5 backdrop-blur-md">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase tracking-widest text-rose-200/90">AI Opponent</span>
+              <span className="text-[10px] font-bold text-slate-300/80">
+                {opponentChoice === 'random'
+                  ? 'Random pick every match'
+                  : `vs ${getWarriorDefinition(opponentChoice).name} · ${getWarriorMeta(opponentChoice).tagline}`}
+              </span>
+            </div>
+            <div role="radiogroup" aria-label="AI opponent" className="grid grid-cols-6 gap-1">
+              {(['random', ...PLAYABLE_WARRIOR_IDS] as const).map((id) => {
+                const selected = opponentChoice === id;
+                const m = id === 'random' ? null : getWarriorMeta(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    tabIndex={-1}
+                    onClick={blurOnClick(() => session.setOpponentChoice(id))}
+                    className={`flex min-w-0 flex-col items-center rounded-xl px-0.5 py-1 transition active:scale-95 ${
+                      selected
+                        ? 'bg-rose-500 text-white shadow-[0_0_12px_rgba(244,63,94,0.55)]'
+                        : 'border border-white/15 bg-slate-900/80 text-slate-200/85'
+                    }`}
+                  >
+                    <span aria-hidden="true" className="text-base leading-none">{m ? m.emoji : '🎲'}</span>
+                    <span className="mt-0.5 w-full truncate text-center text-[9px] font-black leading-tight">
+                      {id === 'random' ? 'Random' : getWarriorDefinition(id).name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {vsAi && (
           <div className="flex items-center justify-center gap-1.5">
             <span className="text-[10px] font-black uppercase tracking-widest text-slate-300/80">AI</span>
             {DIFFICULTIES.map((d) => (

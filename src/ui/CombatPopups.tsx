@@ -5,7 +5,22 @@ import type { ProjectedCombatEvent } from '../scene/BattleEntities';
 
 const POPUP_POOL_SIZE = 12;
 
-type PopupVariant = 'damage' | 'hurt' | 'dodge' | 'ko';
+type PopupVariant =
+  | 'damage'
+  | 'hurt'
+  | 'tick'
+  | 'burn'
+  | 'dodge'
+  | 'block'
+  | 'ko'
+  | 'ink'
+  | 'thorns'
+  | 'sonic'
+  | 'heal'
+  | 'digest'
+  | 'deflect'
+  | 'stun'
+  | 'wall';
 
 export interface CombatPopupsHandle {
   spawn: (projected: readonly ProjectedCombatEvent[]) => void;
@@ -48,7 +63,15 @@ export function CombatPopups({
 
         // Restart the keyframe animation on a recycled node
         el.classList.remove('is-playing');
-        void el.offsetWidth;
+        // The float keyframe overshoots to 1.28x, so clamp against the scaled width
+        const halfW = (el.offsetWidth / 2) * 1.3;
+        // Keep wide callouts (WALL SLAM!) fully on screen near the court walls
+        const container = el.parentElement;
+        if (container && left.endsWith('px')) {
+          const px = parseFloat(left);
+          const maxX = container.clientWidth - halfW - 6;
+          el.style.left = `${Math.max(halfW + 6, Math.min(maxX, px)).toFixed(1)}px`;
+        }
         el.classList.add('is-playing');
       };
 
@@ -64,7 +87,13 @@ export function CombatPopups({
                 const jitterX = (Math.random() - 0.5) * 26;
                 show(
                   `-${Math.round(event.damage)}`,
-                  localHurt ? 'hurt' : 'damage',
+                  event.damageType === 'lingering'
+                    ? 'tick'
+                    : event.damageType === 'burn'
+                      ? 'burn'
+                      : localHurt
+                        ? 'hurt'
+                        : 'damage',
                   `${(px + jitterX).toFixed(1)}px`,
                   `${py.toFixed(1)}px`,
                 );
@@ -72,6 +101,52 @@ export function CombatPopups({
               }
               case 'dodge': {
                 show('DODGED!', 'dodge', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'ink_stack': {
+                show(`INK x${event.stacks}`, 'ink', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'thorns_reflect': {
+                show(`-${event.damage} THORNS`, 'thorns', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'speed_of_sound': {
+                show('SONIC!', 'sonic', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'soul_eat': {
+                show(
+                  event.grew ? `+${event.hpGained} HP (SIZE UP!)` : `+${event.hpGained} HP`,
+                  'heal',
+                  `${px.toFixed(1)}px`,
+                  `${py.toFixed(1)}px`,
+                );
+                show('DIGESTING...', 'digest', `${px.toFixed(1)}px`, `${(py + 30).toFixed(1)}px`);
+                break;
+              }
+              case 'regen': {
+                show(`+${event.amount}`, 'heal', `${px.toFixed(1)}px`, `${(py - 8).toFixed(1)}px`);
+                break;
+              }
+              case 'shield_deflect': {
+                show('DEFLECTED!', 'deflect', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'tentacle_deflect': {
+                show(event.kind === 'sunray' ? 'SUNRAY PUSHED!' : 'FLICKED!', 'deflect', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'stun': {
+                show('STUNNED!', 'stun', `${px.toFixed(1)}px`, `${(py - 26).toFixed(1)}px`);
+                break;
+              }
+              case 'wall_slam': {
+                show(`WALL SLAM! -${event.damage}`, 'wall', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'block': {
+                show('BLOCKED!', 'block', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'ko': {

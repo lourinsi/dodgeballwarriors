@@ -103,40 +103,6 @@ function MagmaCore({ team }: { team: Team }) {
   );
 }
 
-function InkCore({ team }: { team: Team }) {
-  const c = teamTint(team);
-  return (
-    <group>
-      <mesh castShadow>
-        <sphereGeometry args={[BALL_R * 0.9, 24, 18]} />
-        <meshPhysicalMaterial color="#1a1430" roughness={0.15} clearcoat={1} clearcoatRoughness={0.08} />
-      </mesh>
-      {/* Water-vortex swirl bands */}
-      {[
-        [0.5, 0, 0.2],
-        [-0.4, 0.9, -0.3],
-      ].map((rot, i) => (
-        <mesh key={i} rotation={rot as [number, number, number]}>
-          <torusGeometry args={[BALL_R * (1.0 + i * 0.08), BALL_R * 0.07, 8, 32, Math.PI * 1.5]} />
-          <meshStandardMaterial
-            color={i === 0 ? '#5eead4' : c.light}
-            emissive={i === 0 ? '#14b8a6' : c.glow}
-            emissiveIntensity={1.1}
-            roughness={0.3}
-          />
-        </mesh>
-      ))}
-      {/* Sucker dots */}
-      {[0, 1, 2].map((i) => (
-        <mesh key={i} position={[Math.cos(i * 2.1) * BALL_R * 0.82, BALL_R * 0.3, Math.sin(i * 2.1) * BALL_R * 0.82]} scale={[1, 1, 0.5]}>
-          <sphereGeometry args={[BALL_R * 0.14, 10, 8]} />
-          <meshStandardMaterial color="#86efac" roughness={0.5} />
-        </mesh>
-      ))}
-    </group>
-  );
-}
-
 function BoulderCore({ team }: { team: Team }) {
   const c = teamTint(team);
   return (
@@ -226,33 +192,44 @@ function SparkCore({ team }: { team: Team }) {
   );
 }
 
-function LightCore({ team }: { team: Team }) {
+/** God's Knight Sacred Sword: blade along +Y (tip up), pivot near the crossguard */
+function SwordCore({ team }: { team: Team }) {
   const c = teamTint(team);
   return (
     <group>
-      <mesh>
-        <sphereGeometry args={[BALL_R * 0.82, 22, 18]} />
-        <meshStandardMaterial color="#effcff" emissive="#9be8ff" emissiveIntensity={1.6} roughness={0.2} />
+      {/* Blade + fuller */}
+      <mesh position={[0, 0.2, 0]} castShadow>
+        <boxGeometry args={[0.1, 0.72, 0.026]} />
+        <meshStandardMaterial color="#eef2fb" emissive="#fff1b8" emissiveIntensity={0.35} metalness={0.85} roughness={0.18} />
       </mesh>
-      <mesh rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[BALL_R * 1.0, BALL_R * 0.09, 10, 36]} />
-        <meshStandardMaterial color="#f7c948" emissive="#d99a00" emissiveIntensity={0.6} metalness={0.75} roughness={0.25} />
+      <mesh position={[0, 0.2, 0.014]}>
+        <boxGeometry args={[0.022, 0.62, 0.006]} />
+        <meshStandardMaterial color="#ffd54a" emissive="#ffb000" emissiveIntensity={1.4} />
       </mesh>
-      <mesh rotation={[0, 0, Math.PI / 2]}>
-        <torusGeometry args={[BALL_R * 1.0, BALL_R * 0.05, 8, 36]} />
-        <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.3} />
+      <mesh position={[0, 0.6, 0]} rotation={[0, Math.PI / 4, 0]} scale={[1, 1, 0.26]}>
+        <coneGeometry args={[0.07, 0.12, 4]} />
+        <meshStandardMaterial color="#eef2fb" metalness={0.85} roughness={0.18} />
       </mesh>
-      {/* Holy cross emblem */}
-      <group position={[0, 0, BALL_R * 0.8]}>
-        <mesh>
-          <boxGeometry args={[BALL_R * 0.14, BALL_R * 0.5, BALL_R * 0.1]} />
-          <meshStandardMaterial color="#f7c948" emissive="#ffb700" emissiveIntensity={0.9} metalness={0.6} />
+      {/* Crossguard with team gems */}
+      <mesh position={[0, -0.17, 0]}>
+        <boxGeometry args={[0.34, 0.05, 0.06]} />
+        <meshStandardMaterial color="#f2c14e" emissive="#c98a00" emissiveIntensity={0.45} metalness={0.8} roughness={0.25} />
+      </mesh>
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[side * 0.17, -0.17, 0]}>
+          <sphereGeometry args={[0.035, 10, 8]} />
+          <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.4} />
         </mesh>
-        <mesh position={[0, BALL_R * 0.08, 0]}>
-          <boxGeometry args={[BALL_R * 0.36, BALL_R * 0.12, BALL_R * 0.1]} />
-          <meshStandardMaterial color="#f7c948" emissive="#ffb700" emissiveIntensity={0.9} metalness={0.6} />
-        </mesh>
-      </group>
+      ))}
+      {/* Grip + pommel */}
+      <mesh position={[0, -0.27, 0]}>
+        <cylinderGeometry args={[0.024, 0.026, 0.16, 10]} />
+        <meshStandardMaterial color="#5b3a1e" roughness={0.7} />
+      </mesh>
+      <mesh position={[0, -0.37, 0]}>
+        <sphereGeometry args={[0.042, 12, 10]} />
+        <meshStandardMaterial color="#f2c14e" emissive="#c98a00" emissiveIntensity={0.45} metalness={0.8} roughness={0.25} />
+      </mesh>
     </group>
   );
 }
@@ -374,20 +351,220 @@ function HexRing({ color }: { color: string }) {
   );
 }
 
+/** Boar's Poop: stacked brown swirl with a smiley face and a team-tinted tip */
+function PoopCore({ team }: { team: Team }) {
+  const c = teamTint(team);
+  const brown = '#5b3a1a';
+  return (
+    <group rotation={[0.35, 0, 0]}>
+      {[
+        { y: -0.42, r: 0.78, sy: 0.55, col: '#4a2f14' },
+        { y: -0.12, r: 0.6, sy: 0.55, col: brown },
+        { y: 0.14, r: 0.42, sy: 0.55, col: '#6b4423' },
+      ].map((t, i) => (
+        <mesh key={i} position={[0, t.y * BALL_R, 0]} scale={[1, t.sy, 1]} castShadow>
+          <sphereGeometry args={[t.r * BALL_R, 18, 14]} />
+          <meshStandardMaterial color={t.col} roughness={0.55} />
+        </mesh>
+      ))}
+      <mesh position={[BALL_R * 0.05, BALL_R * 0.52, 0]} rotation={[0, 0, -0.35]} castShadow>
+        <coneGeometry args={[BALL_R * 0.24, BALL_R * 0.62, 12]} />
+        <meshStandardMaterial color="#6b4423" roughness={0.5} />
+      </mesh>
+      <mesh position={[BALL_R * 0.13, BALL_R * 0.82, 0]}>
+        <sphereGeometry args={[BALL_R * 0.09, 8, 6]} />
+        <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.5} />
+      </mesh>
+      {/* face looks down the flight path (+Z) */}
+      {[-1, 1].map((s) => (
+        <mesh key={s} position={[s * BALL_R * 0.17, BALL_R * 0.02, BALL_R * 0.56]}>
+          <sphereGeometry args={[BALL_R * 0.075, 8, 6]} />
+          <meshStandardMaterial color="#120a04" roughness={0.3} />
+        </mesh>
+      ))}
+      <mesh position={[0, -BALL_R * 0.14, BALL_R * 0.6]} rotation={[0.1, 0, Math.PI]}>
+        <torusGeometry args={[BALL_R * 0.16, BALL_R * 0.022, 6, 14, Math.PI]} />
+        <meshStandardMaterial color="#120a04" roughness={0.3} />
+      </mesh>
+    </group>
+  );
+}
+
+function StinkAura() {
+  return (
+    <group>
+      {[0, 1, 2].map((i) => (
+        <mesh key={i} position={[Math.sin(i * 2.2) * BALL_R * 0.6, BALL_R * (0.7 + i * 0.25), -BALL_R * (0.9 + i * 0.35)]}>
+          <sphereGeometry args={[BALL_R * (0.22 - i * 0.04), 8, 6]} />
+          <meshBasicMaterial color="#9bd45a" transparent opacity={0.4 - i * 0.08} depthWrite={false} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Hentopius Ink Spit: wobbly dark glossy purple-black ink glob */
+function InkGlobCore({ team }: { team: Team }) {
+  const c = teamTint(team);
+  return (
+    <group>
+      <mesh castShadow scale={[1, 0.86, 1.08]}>
+        <sphereGeometry args={[BALL_R * 0.82, 22, 16]} />
+        <meshPhysicalMaterial color="#2a0f3d" emissive="#3b0764" emissiveIntensity={0.35} roughness={0.12} clearcoat={1} clearcoatRoughness={0.06} />
+      </mesh>
+      {[
+        [0.62, 0.32, 0.1, 0.34],
+        [-0.55, 0.42, -0.2, 0.28],
+        [0.15, -0.6, 0.35, 0.3],
+        [-0.3, -0.35, -0.6, 0.24],
+      ].map(([x, y, z, r], i) => (
+        <mesh key={i} position={[x * BALL_R, y * BALL_R, z * BALL_R]}>
+          <sphereGeometry args={[BALL_R * r, 12, 10]} />
+          <meshPhysicalMaterial color={i % 2 ? '#1b0a2a' : '#3d1559'} roughness={0.1} clearcoat={1} />
+        </mesh>
+      ))}
+      <mesh position={[BALL_R * 0.25, BALL_R * 0.4, BALL_R * 0.55]}>
+        <sphereGeometry args={[BALL_R * 0.12, 8, 6]} />
+        <meshBasicMaterial color="#f3e8ff" />
+      </mesh>
+      <mesh position={[0, BALL_R * 0.78, 0]}>
+        <sphereGeometry args={[BALL_R * 0.1, 8, 6]} />
+        <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.4} />
+      </mesh>
+    </group>
+  );
+}
+
+/** Fastboy Dash Ball: cyan-gold speed orb with a lightning band */
+function BoltCore({ team }: { team: Team }) {
+  const c = teamTint(team);
+  return (
+    <group>
+      <mesh castShadow>
+        <sphereGeometry args={[BALL_R * 0.88, 22, 18]} />
+        <meshStandardMaterial color="#5ff3ff" emissive="#06b6d4" emissiveIntensity={1.1} roughness={0.25} />
+      </mesh>
+      <mesh rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[BALL_R * 0.9, BALL_R * 0.12, 8, 6]} />
+        <meshStandardMaterial color="#ffd23f" emissive="#f59e0b" emissiveIntensity={1.4} metalness={0.4} roughness={0.3} flatShading />
+      </mesh>
+      {[0, 1, 2].map((i) => (
+        <mesh key={i} rotation={[0, (i / 3) * Math.PI * 2, 0.5]} position={[0, 0, 0]}>
+          <torusGeometry args={[BALL_R * 0.92, BALL_R * 0.035, 4, 7, Math.PI * 0.7]} />
+          <meshBasicMaterial color="#fffbe6" />
+        </mesh>
+      ))}
+      <mesh position={[0, BALL_R * 0.82, 0]}>
+        <octahedronGeometry args={[BALL_R * 0.16, 0]} />
+        <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.6} />
+      </mesh>
+    </group>
+  );
+}
+
+/** Fastboy Homing Ball: orange seeker core in a cyan cage with a lock-on fin ring */
+function HomingCore({ team }: { team: Team }) {
+  const c = teamTint(team);
+  return (
+    <group>
+      <mesh castShadow>
+        <sphereGeometry args={[BALL_R * 0.74, 22, 18]} />
+        <meshStandardMaterial color="#ff8a1f" emissive="#ff5a00" emissiveIntensity={1.6} roughness={0.3} />
+      </mesh>
+      {[0, Math.PI / 2, Math.PI / 4].map((ry, i) => (
+        <mesh key={i} rotation={[i === 2 ? Math.PI / 2 : 0, ry, 0]}>
+          <torusGeometry args={[BALL_R * 0.95, BALL_R * 0.045, 6, 28]} />
+          <meshStandardMaterial color="#67e8f9" emissive="#22d3ee" emissiveIntensity={1.5} />
+        </mesh>
+      ))}
+      {[0, 1, 2, 3].map((i) => (
+        <mesh key={i} position={[Math.cos((i / 4) * Math.PI * 2) * BALL_R * 1.02, 0, Math.sin((i / 4) * Math.PI * 2) * BALL_R * 1.02]} rotation={[0, -(i / 4) * Math.PI * 2, 0]}>
+          <boxGeometry args={[BALL_R * 0.1, BALL_R * 0.42, BALL_R * 0.22]} />
+          <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.2} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+// Hellfire column flame tongues: [x, z, height, radius, layer] (layer 0 = dark crimson shell, 1 = hot core)
+// The column is narrow across the court (x within ~0.45) and long along it (z within ~1.4).
+const HELLFIRE_TONGUES: readonly (readonly [number, number, number, number, number])[] = [
+  [0, -1.2, 1.3, 0.26, 0],
+  [-0.18, -0.75, 2.0, 0.32, 0],
+  [0.16, -0.3, 2.5, 0.36, 0],
+  [-0.14, 0.2, 2.75, 0.38, 0],
+  [0.17, 0.65, 2.3, 0.34, 0],
+  [-0.1, 1.05, 1.8, 0.3, 0],
+  [0.05, 1.38, 1.1, 0.22, 0],
+  [0.05, -0.85, 1.4, 0.18, 1],
+  [-0.06, -0.15, 1.9, 0.22, 1],
+  [0.06, 0.45, 1.75, 0.2, 1],
+  [-0.03, 1.0, 1.2, 0.16, 1],
+];
+
+/**
+ * Demzo Hellfire Firestorm: a towering column of dark-crimson flame, long along
+ * the court and narrow across it, creeping slowly toward the enemy baseline.
+ */
+function HellfireWave() {
+  // Group origin sits 0.22 above the floor (non-spinning visuals); flames grow from the ground
+  return (
+    <group position={[0, -0.22, 0]}>
+      {/* Smouldering ember bed under the whole column */}
+      <mesh position={[0, 0.05, 0]} scale={[0.55, 0.16, 1.55]}>
+        <sphereGeometry args={[1, 20, 14]} />
+        <meshStandardMaterial color="#3b0a0a" emissive="#b91c1c" emissiveIntensity={1.3} roughness={0.8} />
+      </mesh>
+      {HELLFIRE_TONGUES.map(([x, z, h, r, layer], i) => (
+        <mesh key={i} position={[x, h / 2 + 0.04, z]}>
+          <coneGeometry args={[r, h, 8]} />
+          <meshStandardMaterial
+            color={layer ? '#ff8a3d' : '#4c0a0a'}
+            emissive={layer ? '#ff4d00' : '#991b1b'}
+            emissiveIntensity={layer ? 2.2 : 1.1}
+            transparent
+            opacity={layer ? 0.9 : 0.82}
+            depthWrite={false}
+          />
+        </mesh>
+      ))}
+      {/* Black smoke billowing off the top */}
+      {[-0.9, -0.2, 0.5, 1.1].map((z, i) => (
+        <mesh key={i} position={[(i % 2 ? 0.12 : -0.12), 2.7 + (i % 2) * 0.35, z]}>
+          <sphereGeometry args={[0.26 - i * 0.02, 8, 6]} />
+          <meshBasicMaterial color="#1c0a0a" transparent opacity={0.45} depthWrite={false} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Visuals rendered entirely by the (non-spinning) aura */
+export const NON_SPINNING_VISUALS: ReadonlySet<string> = new Set(['demzo_hellfire']);
+
 export function ProjectileCore({ visualType, team }: { visualType: string; team: Team }) {
   switch (visualType) {
-    case 'demon_magma':
+    case 'demzo_ember':
       return <MagmaCore team={team} />;
+    case 'demzo_hellfire':
+      return null;
+    case 'gk_sword':
+      return <SwordCore team={team} />;
     case 'hentopius_ink':
-      return <InkCore team={team} />;
-    case 'broar_boulder':
+      return <InkGlobCore team={team} />;
+    case 'fastboy_bolt':
+      return <BoltCore team={team} />;
+    case 'fastboy_homing':
+      return <HomingCore team={team} />;
+    case 'boar_boulder':
       return <BoulderCore team={team} />;
+    case 'boar_poop':
+      return <PoopCore team={team} />;
     case 'sun_orb':
       return <SunCore team={team} />;
     case 'fastboy_spark':
       return <SparkCore team={team} />;
-    case 'knight_light':
-      return <LightCore team={team} />;
     case 'witch_eye':
       return <EyeCore team={team} />;
     case 'cat_yarn':
@@ -399,12 +576,32 @@ export function ProjectileCore({ visualType, team }: { visualType: string; team:
 export function ProjectileAura({ visualType, team }: { visualType: string; team: Team }) {
   const c = useMemo(() => teamTint(team), [team]);
   switch (visualType) {
-    case 'demon_magma':
+    case 'demzo_ember':
       return team === 0 ? <FlameAura hot="#7dd3fc" glow="#0ea5e9" /> : <FlameAura hot="#ffb347" glow="#ff5a00" />;
+    case 'demzo_hellfire':
+      return <HellfireWave />;
+    case 'gk_sword':
+      return null;
     case 'hentopius_ink':
-      return <Droplets color="#241b45" />;
-    case 'broar_boulder':
+      return <Droplets color="#2a0f3d" count={5} />;
+    case 'fastboy_bolt':
+      return (
+        <>
+          <GlowShell color="#67e8f9" opacity={0.22} scale={1.3} />
+          <SpeedLines color="#fde68a" />
+        </>
+      );
+    case 'fastboy_homing':
+      return (
+        <>
+          <GlowShell color="#fb923c" opacity={0.25} scale={1.35} />
+          <SpeedLines color="#67e8f9" />
+        </>
+      );
+    case 'boar_boulder':
       return <Droplets color="#a8906f" count={3} />;
+    case 'boar_poop':
+      return <StinkAura />;
     case 'sun_orb':
       return (
         <>
@@ -414,8 +611,6 @@ export function ProjectileAura({ visualType, team }: { visualType: string; team:
       );
     case 'fastboy_spark':
       return <SpeedLines color="#e0f2fe" />;
-    case 'knight_light':
-      return <GlowShell color="#a5f3fc" opacity={0.3} scale={1.45} />;
     case 'witch_eye':
       return <HexRing color={team === 0 ? '#22d3ee' : '#c084fc'} />;
     case 'cat_yarn':

@@ -133,6 +133,7 @@ export function WarriorShell({
   const beaconRef = useRef<Mesh>(null);
   const elevatedRef = useRef<Group>(null);
   const bodyPivotRef = useRef<Group>(null);
+  const stunRef = useRef<Group>(null);
 
   const baseRef = useRef(new Map<Object3D, BaseTransform>());
   const flashRef = useRef<FlashEntry[]>([]);
@@ -223,6 +224,17 @@ export function WarriorShell({
       if (airborne) {
         const pulse = 1 + Math.sin(t * 16) * 0.08;
         beaconRef.current.scale.set(pulse, pulse, 1);
+      }
+    }
+
+    // ---- Dizzy stars while stunned (Homing Ball / God's Hand) ----
+    const stun = stunRef.current;
+    if (stun) {
+      const stunned = fighter.statuses.stunned > 0 && fighter.hp > 0;
+      stun.visible = stunned;
+      if (stunned) {
+        stun.rotation.y = t * 5.5;
+        stun.position.y = 1.62 * (fighter.warriorId === 'demzo' ? 1 + fighter.siphonStacks * 0.08 : 1) + Math.sin(t * 7) * 0.04;
       }
     }
 
@@ -398,9 +410,7 @@ export function WarriorShell({
     // ---- Held ball when a throw is ready ----
     const held = refs.heldBall.current;
     if (held) {
-      const ready =
-        (fighter.skills.q.cooldown <= 0.08 || fighter.skills.w.cooldown <= 0.08) &&
-        fighter.throwLockout <= 0.02;
+      const ready = fighter.throwAnimTimer <= 0.02;
       held.visible = !isKo && state.status === 'playing' && ready;
     }
 
@@ -477,6 +487,22 @@ export function WarriorShell({
       <group ref={elevatedRef}>
         <group ref={bodyPivotRef} rotation={[0, baseRotationY, 0]}>
           {children}
+        </group>
+        <group ref={stunRef} position={[0, 1.62, 0]} visible={false}>
+          {[0, 1, 2].map((i) => (
+            <mesh
+              key={i}
+              position={[Math.cos((i / 3) * Math.PI * 2) * 0.36, 0, Math.sin((i / 3) * Math.PI * 2) * 0.36]}
+              rotation={[0.4, (i / 3) * Math.PI * 2, 0]}
+            >
+              <octahedronGeometry args={[0.075, 0]} />
+              <meshStandardMaterial color="#fde047" emissive="#facc15" emissiveIntensity={1.4} />
+            </mesh>
+          ))}
+          <mesh rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.36, 0.012, 6, 32]} />
+            <meshBasicMaterial color="#c4b5fd" transparent opacity={0.6} depthWrite={false} />
+          </mesh>
         </group>
       </group>
     </group>

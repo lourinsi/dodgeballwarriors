@@ -5,10 +5,15 @@ import { GameSimulation } from '../engine/simulation';
 import type { Team } from '../engine/types';
 import { WARRIOR_ROSTER } from '../engine/warriors/registry';
 import { STANDARD_LEAP_DURATION_SEC, STANDARD_TAUNT_DURATION_SEC } from '../engine/warriors/standardKit';
-import { THROW_ANIM_DURATION_SEC } from '../engine/constants';
+import { TENTACLE_WHIP_SEC, THROW_ANIM_DURATION_SEC } from '../engine/constants';
 import { WarriorRig } from './warriors/WarriorRig';
 
-const POSES = ['idle', 'run', 'throw', 'leap', 'taunt', 'hit', 'ko'] as const;
+const POSES = ['idle', 'run', 'throw', 'leap', 'taunt', 'hit', 'ko', 'hide', 'skill'] as const;
+/** 'skill' pose: first half of each cycle shows the W effect, second half the E effect */
+const SKILL_CYCLE_SEC = 2.4;
+/** 'hide' pose: Iron Hide cycle (Boar) - up, shatter, reform, toggle off */
+const HIDE_CYCLE = ['up', 'broken', 'up', 'off'] as const;
+const HIDE_STEP_SEC = 1.2;
 type Pose = (typeof POSES)[number];
 const SPACING = 1.7;
 
@@ -36,8 +41,33 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.y = 0;
       f.tauntTimer = 0;
       f.hitFlashTimer = 0;
+      f.sunThornsTimer = 0;
+      f.sunrayTimer = 0;
+      f.speedOfSoundTimer = 0;
+      f.wCooldown = 0;
+      f.ultCooldown = 0;
+      f.demzoDigestTimer = 0;
+      f.demzoGrabTimer = 0;
+      f.gkShieldUp = false;
+      f.gkCastTimer = 0;
+      f.demzoHellfireCastTimer = 0;
+      f.tentacleWhipTimer = 0;
+      f.tentacleDeflectTimer = 0;
+      f.tentacleFlickTimer = 0;
+      f.statuses.stunned = 0;
+      if (e.id === 'boar') {
+        f.hideState = pose === 'hide' ? HIDE_CYCLE[Math.floor(t / HIDE_STEP_SEC) % HIDE_CYCLE.length] : 'off';
+      }
+      if (e.id === 'demzo') {
+        // Soul count cycles 0..5 so the growth reads on the turntable
+        f.siphonStacks = pose === 'skill' ? Math.floor(t / SKILL_CYCLE_SEC) % 6 : 0;
+      }
       if (pose === 'throw') {
         f.throwAnimTimer = Math.max(0, THROW_ANIM_DURATION_SEC - (t % 0.8));
+        if (e.id === 'hentopius') {
+          f.tentacleWhipDuration = TENTACLE_WHIP_SEC;
+          f.tentacleWhipTimer = Math.max(0, TENTACLE_WHIP_SEC - (t % (TENTACLE_WHIP_SEC + 0.7)));
+        }
       } else if (pose === 'leap') {
         const phase = t % 1.4;
         if (phase < STANDARD_LEAP_DURATION_SEC) {
@@ -47,6 +77,38 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
         }
       } else if (pose === 'taunt') {
         f.tauntTimer = Math.max(0, STANDARD_TAUNT_DURATION_SEC - (t % 1.8));
+      } else if (pose === 'skill') {
+        const c = t % SKILL_CYCLE_SEC;
+        const half = SKILL_CYCLE_SEC / 2;
+        const wPhase = c < half;
+        const since = wPhase ? c : c - half;
+        if (wPhase) {
+          f.sunThornsTimer = half - since;
+          f.wCooldown = 5 - since;
+          f.gkShieldUp = true;
+          // Demzo: grab (0.25s) toward a ball out front, then digest
+          if (since < 0.25) {
+            f.demzoGrabTimer = 0.25 - since;
+            f.demzoGrabX = e.x + 0.8;
+            f.demzoGrabZ = team === 0 ? -2.2 : 2.2;
+          } else {
+            f.demzoDigestTimer = Math.max(0, 1.25 - since);
+          }
+        } else {
+          f.gkCastTimer = half - since;
+          // Demzo spews fire for the 1s cast; Hentopius holds his parry wheel
+          f.demzoHellfireCastTimer = Math.max(0, 1 - since);
+          // Cock for 0.85s, then snap (flick) for 0.34s, looping
+          const flickCycle = since % 1.4;
+          f.tentacleDeflectTimer = Math.max(0, 0.85 - flickCycle);
+          f.tentacleFlickDir = 1;
+          f.tentacleFlickTimer = flickCycle > 0.85 ? Math.max(0, 0.34 - (flickCycle - 0.85)) : 0;
+          f.sunrayTimer = half - since;
+          f.sunrayX = e.x + Math.sin(t * 2.2) * 3;
+          f.ultCooldown = f.ultMaxCooldown - since;
+          f.speedOfSoundTimer = half - since;
+          if (since > half * 0.5) f.vx = f.moveSpeed * (team === 0 ? -1 : 1);
+        }
       } else if (pose === 'hit') {
         f.hitFlashTimer = Math.max(0, 0.22 - (t % 1.1));
       }

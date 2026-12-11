@@ -1,12 +1,12 @@
 import { computeAiInput } from '../engine/ai';
 import { SIMULATION_STEP_SEC } from '../engine/constants';
 import {
-  SKILL_SLOTS,
   type AiDifficulty,
   type GameStateSnapshot,
+  type GameplayMode,
   type PlayerInput,
-  type SkillSlot,
   type Team,
+  TAUNT_CYCLE,
 } from '../engine/types';
 
 export type ControlMode = 'pc' | 'mobile';
@@ -17,17 +17,24 @@ export interface InputConfigSnapshot {
   readonly matchMode: MatchMode;
   readonly localTeam: Team;
   readonly aiDifficulty: AiDifficulty;
-  readonly pressedSlots: Readonly<Record<SkillSlot, boolean>>;
+  readonly gameplayMode: GameplayMode;
+  /** Live hold state of the local player's Ultimate input (drives HUD pressed glow) */
+  readonly ultPressed: boolean;
 }
 
-const EMPTY_PRESSED_SLOTS: Readonly<Record<SkillSlot, boolean>> = {
-  q: false,
-  w: false,
-  e: false,
-  r: false,
-};
+const SOLO_ULT_CODES = ['Space', 'KeyE', 'KeyW', 'ArrowUp'] as const;
 
 const PREVENT_DEFAULT_CODES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space']);
+
+const GAMEPLAY_MODE_KEY = 'dodgeball-warriors:gameplay-mode:v1';
+
+function loadGameplayMode(): GameplayMode {
+  try {
+    return window.localStorage.getItem(GAMEPLAY_MODE_KEY) === 'classic' ? 'classic' : 'standard';
+  } catch {
+    return 'standard';
+  }
+}
 
 function detectDefaultControlMode(): ControlMode {
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -53,18 +60,11 @@ export class GameInputController {
   private readonly latchedCodes = new Set<string>();
 
   private touchMoveX = 0;
-  private readonly touchSkillHeld: Record<SkillSlot, boolean> = {
-    q: false,
-    w: false,
-    e: false,
-    r: false,
-  };
-  private readonly touchSkillLatched: Record<SkillSlot, boolean> = {
-    q: false,
-    w: false,
-    e: false,
-    r: false,
-  };
+  private touchUltHeld = false;
+  private touchUltLatched = false;
+  private touchQ = false;
+  private touchW = false;
+  private pendingTaunt: number | null = null;
 
   private attached = false;
 
@@ -73,8 +73,9 @@ export class GameInputController {
       controlMode: detectDefaultControlMode(),
       matchMode: 'solo',
       aiDifficulty: 'normal',
+      gameplayMode: loadGameplayMode(),
       localTeam: initialLocalTeam,
-      pressedSlots: EMPTY_PRESSED_SLOTS,
+      ultPressed: false,
     };
   }
 
@@ -130,6 +131,29 @@ export class GameInputController {
     this.emitChange();
   };
 
+  public setGameplayMode = (gameplayMode: GameplayMode): void => {
+    if (this.config.gameplayMode === gameplayMode) return;
+    this.clearTransientInputs();
+    this.config = { ...this.config, gameplayMode };
+    try {
+      window.localStorage.setItem(GAMEPLAY_MODE_KEY, gameplayMode);
+    } catch {
+      // Ignore storage errors
+    }
+    this.emitChange();
+  };
+
+  /** Taunt menu / button: play taunt `index` (or TAUNT_CYCLE) for the local player */
+  public requestTaunt = (index: number = TAUNT_CYCLE): void => {
+    this.pendingTaunt = index;
+  };
+
+  /** Classic mode touch buttons */
+  public setTouchAttack = (slot: 'q' | 'w', pressed: boolean): void => {
+    if (slot === 'q') this.touchQ = pressed;
+    else this.touchW = pressed;
+  };
+
   public toggleLocalTeam = (): void => {
     this.setLocalTeam(this.config.localTeam === 0 ? 1 : 0);
   };
@@ -139,13 +163,13 @@ export class GameInputController {
     this.touchMoveX = clampUnit(screenMoveX);
   };
 
-  /** Imperative touch/click setter for Q/W/E/R skill buttons */
-  public setTouchSkill = (slot: SkillSlot, pressed: boolean): void => {
-    this.touchSkillHeld[slot] = pressed;
+  /** Imperative touch/click setter for the single Ultimate button */
+  public setTouchUlt = (pressed: boolean): void => {
+    this.touchUltHeld = pressed;
     if (pressed) {
-      this.touchSkillLatched[slot] = true;
+      this.touchUltLatched = true;
     }
-    this.syncPressedSlots();
+    this.syncUltPressed();
   };
 
   public attach(): () => void {
@@ -181,19 +205,23 @@ export class GameInputController {
 
     let result: [PlayerInput, PlayerInput];
 
+    const classic = this.config.gameplayMode === 'classic';
+    const touchTaunt = this.pendingTaunt;
+    const keyTaunt = (...codes: string[]): number | null =>
+      codes.some((c) => this.isCodeActive(c)) ? TAUNT_CYCLE : null;
+
     if (controlMode === 'mobile') {
       const localInput: PlayerInput = {
         moveX: clampUnit(this.touchMoveX * mirrorFactor),
-        q: this.isTouchSkillActive('q'),
-        w: this.isTouchSkillActive('w'),
-        e: this.isTouchSkillActive('e'),
-        r: this.isTouchSkillActive('r'),
+        ult: this.isTouchUltActive(),
+        taunt: touchTaunt,
+        q: classic && this.touchQ,
+        w: classic && this.touchW,
       };
       const botTeam: Team = localTeam === 0 ? 1 : 0;
       const botInput = computeAiInput(state, botTeam, SIMULATION_STEP_SEC, this.config.aiDifficulty);
       result = localTeam === 0 ? [localInput, botInput] : [botInput, localInput];
     } else if (matchMode === 'local2p') {
-      // PC Local 2P: P1 (Team 0) uses A/D + QWER; P2 (Team 1) uses Arrows + Numpad 1-4 / UIOP
       const p1MoveScreen =
         (this.pressedCodes.has('KeyD') ? 1 : 0) -
         (this.pressedCodes.has('KeyA') ? 1 : 0);
@@ -203,35 +231,29 @@ export class GameInputController {
 
       const p1Input: PlayerInput = {
         moveX: p1MoveScreen * mirrorFactor,
-        q: this.isCodeActive('KeyQ') || (localTeam === 0 && this.isTouchSkillActive('q')),
-        w: this.isCodeActive('KeyW') || (localTeam === 0 && this.isTouchSkillActive('w')),
-        e: this.isCodeActive('KeyE') || (localTeam === 0 && this.isTouchSkillActive('e')),
-        r: this.isCodeActive('KeyR') || (localTeam === 0 && this.isTouchSkillActive('r')),
+        ult: classic
+          ? this.isCodeActive('KeyE')
+          : this.isCodeActive('Space') || (localTeam === 0 && this.isTouchUltActive()),
+        taunt: keyTaunt('KeyR') ?? (localTeam === 0 ? touchTaunt : null),
+        q: classic && this.isCodeActive('KeyQ'),
+        w: classic && this.isCodeActive('KeyW'),
       };
 
       const p2Input: PlayerInput = {
         moveX: p2MoveScreen * mirrorFactor,
-        q:
-          this.isCodeActive('Numpad1') ||
-          this.isCodeActive('KeyU') ||
-          (localTeam === 1 && this.isTouchSkillActive('q')),
-        w:
-          this.isCodeActive('Numpad2') ||
-          this.isCodeActive('KeyI') ||
-          (localTeam === 1 && this.isTouchSkillActive('w')),
-        e:
-          this.isCodeActive('Numpad3') ||
-          this.isCodeActive('KeyO') ||
-          (localTeam === 1 && this.isTouchSkillActive('e')),
-        r:
-          this.isCodeActive('Numpad4') ||
-          this.isCodeActive('KeyP') ||
-          (localTeam === 1 && this.isTouchSkillActive('r')),
+        ult: classic
+          ? this.isCodeActive('Numpad3') || this.isCodeActive('KeyO')
+          : this.isCodeActive('Enter') ||
+            this.isCodeActive('NumpadEnter') ||
+            this.isCodeActive('Numpad0') ||
+            (localTeam === 1 && this.isTouchUltActive()),
+        taunt: keyTaunt('Numpad4', 'KeyP') ?? (localTeam === 1 ? touchTaunt : null),
+        q: classic && (this.isCodeActive('Numpad1') || this.isCodeActive('KeyU')),
+        w: classic && (this.isCodeActive('Numpad2') || this.isCodeActive('KeyI')),
       };
 
       result = [p1Input, p2Input];
     } else {
-      // PC Solo (Default / Online-ready): A/D or ArrowLeft/ArrowRight + QWER (Space aliases Q)
       const moveLeft =
         this.pressedCodes.has('KeyA') || this.pressedCodes.has('ArrowLeft');
       const moveRight =
@@ -240,13 +262,12 @@ export class GameInputController {
 
       const localInput: PlayerInput = {
         moveX: screenMoveX * mirrorFactor,
-        q:
-          this.isCodeActive('KeyQ') ||
-          this.isCodeActive('Space') ||
-          this.isTouchSkillActive('q'),
-        w: this.isCodeActive('KeyW') || this.isTouchSkillActive('w'),
-        e: this.isCodeActive('KeyE') || this.isTouchSkillActive('e'),
-        r: this.isCodeActive('KeyR') || this.isTouchSkillActive('r'),
+        ult: classic
+          ? this.isCodeActive('KeyE') || this.isTouchUltActive()
+          : SOLO_ULT_CODES.some((c) => this.isCodeActive(c)) || this.isTouchUltActive(),
+        taunt: keyTaunt('KeyR', 'KeyT') ?? touchTaunt,
+        q: classic && (this.isCodeActive('KeyQ') || this.isCodeActive('Space') || this.touchQ),
+        w: classic && (this.isCodeActive('KeyW') || this.touchW),
       };
 
       const botTeam: Team = localTeam === 0 ? 1 : 0;
@@ -262,26 +283,26 @@ export class GameInputController {
     return this.pressedCodes.has(code) || this.latchedCodes.has(code);
   }
 
-  private isTouchSkillActive(slot: SkillSlot): boolean {
-    return this.touchSkillHeld[slot] || this.touchSkillLatched[slot];
+  private isTouchUltActive(): boolean {
+    return this.touchUltHeld || this.touchUltLatched;
   }
 
   private consumeLatches(): void {
     this.latchedCodes.clear();
-    for (const slot of SKILL_SLOTS) {
-      this.touchSkillLatched[slot] = false;
-    }
+    this.touchUltLatched = false;
+    this.pendingTaunt = null;
   }
 
   private clearTransientInputs = (): void => {
     this.pressedCodes.clear();
     this.latchedCodes.clear();
     this.touchMoveX = 0;
-    for (const slot of SKILL_SLOTS) {
-      this.touchSkillHeld[slot] = false;
-      this.touchSkillLatched[slot] = false;
-    }
-    this.syncPressedSlots();
+    this.touchUltHeld = false;
+    this.touchUltLatched = false;
+    this.touchQ = false;
+    this.touchW = false;
+    this.pendingTaunt = null;
+    this.syncUltPressed();
   };
 
   private handleVisibilityChange = (): void => {
@@ -309,54 +330,34 @@ export class GameInputController {
       this.latchedCodes.add(event.code);
     }
     this.pressedCodes.add(event.code);
-    this.syncPressedSlots();
+    this.syncUltPressed();
   };
 
   private handleKeyUp = (event: KeyboardEvent): void => {
     this.pressedCodes.delete(event.code);
-    this.syncPressedSlots();
+    this.syncUltPressed();
   };
 
-  private syncPressedSlots(): void {
+  private syncUltPressed(): void {
     const { matchMode, localTeam } = this.config;
     const useP2Keys = matchMode === 'local2p' && localTeam === 1;
+    const classic = this.config.gameplayMode === 'classic';
+    const keys: readonly string[] = useP2Keys
+      ? classic
+        ? ['Numpad3', 'KeyO']
+        : ['Enter', 'NumpadEnter', 'Numpad0']
+      : matchMode === 'local2p'
+        ? classic
+          ? ['KeyE']
+          : ['Space']
+        : classic
+          ? ['KeyE']
+          : SOLO_ULT_CODES;
 
-    const nextQ =
-      this.touchSkillHeld.q ||
-      (useP2Keys
-        ? this.pressedCodes.has('Numpad1') || this.pressedCodes.has('KeyU')
-        : this.pressedCodes.has('KeyQ') ||
-          (matchMode === 'solo' && this.pressedCodes.has('Space')));
-    const nextW =
-      this.touchSkillHeld.w ||
-      (useP2Keys
-        ? this.pressedCodes.has('Numpad2') || this.pressedCodes.has('KeyI')
-        : this.pressedCodes.has('KeyW'));
-    const nextE =
-      this.touchSkillHeld.e ||
-      (useP2Keys
-        ? this.pressedCodes.has('Numpad3') || this.pressedCodes.has('KeyO')
-        : this.pressedCodes.has('KeyE'));
-    const nextR =
-      this.touchSkillHeld.r ||
-      (useP2Keys
-        ? this.pressedCodes.has('Numpad4') || this.pressedCodes.has('KeyP')
-        : this.pressedCodes.has('KeyR'));
+    const next = this.touchUltHeld || keys.some((c) => this.pressedCodes.has(c));
+    if (this.config.ultPressed === next) return;
 
-    const prev = this.config.pressedSlots;
-    if (
-      prev.q === nextQ &&
-      prev.w === nextW &&
-      prev.e === nextE &&
-      prev.r === nextR
-    ) {
-      return;
-    }
-
-    this.config = {
-      ...this.config,
-      pressedSlots: { q: nextQ, w: nextW, e: nextE, r: nextR },
-    };
+    this.config = { ...this.config, ultPressed: next };
     this.emitChange();
   }
 

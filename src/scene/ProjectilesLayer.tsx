@@ -8,6 +8,8 @@ import {
   type MeshStandardMaterial,
 } from 'three';
 import {
+  FIGHTER_RADIUS,
+  GK_SWORD_GROUND_SEC,
   P1_BASELINE_Z,
   P2_BASELINE_Z,
   STANDARD_ATTACK_RADIUS,
@@ -15,21 +17,48 @@ import {
   getTeamPalette,
 } from '../engine/constants';
 import type { GameSimulation } from '../engine/simulation';
-import type { Team } from '../engine/types';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import { gameSettings } from '../game/settings';
-import { ProjectileAura, ProjectileCore } from './projectileVisuals';
+import { NON_SPINNING_VISUALS, ProjectileAura, ProjectileCore } from './projectileVisuals';
 
+const FLARE_HOMING = new Color('#ff9a3c');
+const FLARE_FLICK = new Color('#22d3ee');
 const MAX_RENDERED_PROJECTILES = 16;
 const MAX_RENDERED_IMPACTS = 12;
 const TRAIL_GHOST_COUNT = 4;
 const TEAMS = [0, 1] as const;
+const MAX_VARIANTS = 8;
 
 const COURT_BASELINE_SPAN = Math.abs(P1_BASELINE_Z - P2_BASELINE_Z);
 const NOMINAL_FLIGHT_SEC = COURT_BASELINE_SPAN / STANDARD_ATTACK_SPEED;
 
 function makeGrid<T>(rows: number, cols: number, fill: T): T[][] {
   return Array.from({ length: rows }, () => Array.from({ length: cols }, () => fill));
+}
+
+/**
+ * Which pre-mounted variant draws a projectile: the owner's own visual, else the
+ * same visual from the other team (a ball deflected by Divine Aegis keeps its
+ * look), else the owner's main ball.
+ */
+function pickVariant(
+  variants: readonly { team: number; visual: string }[],
+  owner: number,
+  visual: string,
+  fallback: string | undefined,
+): number {
+  let other = -1;
+  let main = -1;
+  for (let v = 0; v < variants.length; v++) {
+    const cand = variants[v];
+    if (cand.visual === visual) {
+      if (cand.team === owner) return v;
+      if (other < 0) other = v;
+    } else if (cand.team === owner && cand.visual === fallback && main < 0) {
+      main = v;
+    }
+  }
+  return other >= 0 ? other : main;
 }
 
 /**
@@ -45,12 +74,16 @@ export function ProjectilesLayer({
   simulation: GameSimulation;
   roster: readonly [string, string];
 }) {
-  const visualByTeam = useMemo(
+  // One pre-mounted variant per (team, visual): the warrior's main ball plus any extras
+  const variants = useMemo(
     () =>
-      [
-        getWarriorDefinition(roster[0]).projectileVisual,
-        getWarriorDefinition(roster[1]).projectileVisual,
-      ] as const,
+      TEAMS.flatMap((team) => {
+        const def = getWarriorDefinition(roster[team]);
+        return [def.projectileVisual, ...(def.extraProjectileVisuals ?? [])].map((visual) => ({
+          team,
+          visual,
+        }));
+      }),
     [roster],
   );
 
@@ -58,14 +91,18 @@ export function ProjectilesLayer({
   const shadowRefs = useRef<(Mesh | null)[]>([]);
   const shadowMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   const elevatedRefs = useRef<(Group | null)[]>([]);
-  const variantRefs = useRef<(Group | null)[][]>(makeGrid(MAX_RENDERED_PROJECTILES, 2, null));
-  const spinRefs = useRef<(Group | null)[][]>(makeGrid(MAX_RENDERED_PROJECTILES, 2, null));
+  const variantRefs = useRef<(Group | null)[][]>(makeGrid(MAX_RENDERED_PROJECTILES, MAX_VARIANTS, null));
+  const spinRefs = useRef<(Group | null)[][]>(makeGrid(MAX_RENDERED_PROJECTILES, MAX_VARIANTS, null));
   const trailMeshRefs = useRef<(Mesh | null)[][]>(
     makeGrid(MAX_RENDERED_PROJECTILES, TRAIL_GHOST_COUNT, null),
   );
   const trailMatRefs = useRef<(MeshBasicMaterial | null)[][]>(
     makeGrid(MAX_RENDERED_PROJECTILES, TRAIL_GHOST_COUNT, null),
   );
+  const hazardRefs = useRef<(Mesh | null)[]>([]);
+  const hazardMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
+  const flareRefs = useRef<(Mesh | null)[]>([]);
+  const flareMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   const impactMeshRefs = useRef<(Mesh | null)[]>([]);
   const impactMatRefs = useRef<(MeshStandardMaterial | null)[]>([]);
 
@@ -76,6 +113,11 @@ export function ProjectilesLayer({
         return { light: new Color(p.light), glow: new Color(p.glow) };
       }),
     [],
+  );
+
+  const variantFallback = useMemo(
+    () => [variants.find((v) => v.team === 0)?.visual, variants.find((v) => v.team === 1)?.visual],
+    [variants],
   );
 
   useFrame((_, delta) => {
@@ -95,32 +137,107 @@ export function ProjectilesLayer({
       root.visible = true;
       root.position.set(proj.x, 0, proj.z);
 
+      const stuck = proj.isStuckSword === true;
+      const sword = proj.visualType === 'gk_sword';
       // Subtle parabolic flight arc above the pinned ground shadow
       const flightProgress = Math.min(1, proj.age / NOMINAL_FLIGHT_SEC);
-      const arc = Math.sin(flightProgress * Math.PI) * 0.36;
+      const arc = stuck ? 0 : Math.sin(flightProgress * Math.PI) * 0.36;
       const visualY = proj.y + arc;
+
+      // Wide projectiles (Tentacle Slap, Hellfire) get a matching shadow / trail footprint
+      const sizeRatio = proj.radius / STANDARD_ATTACK_RADIUS;
+      const noSpin = NON_SPINNING_VISUALS.has(proj.visualType) || stuck;
+
+      // Planted Sacred Sword: pulsing golden hazard ring for its 2.5s on the ground
+      const hazard = hazardRefs.current[i];
+      const hazardMat = hazardMatRefs.current[i];
+      if (hazard && hazardMat) {
+        hazard.visible = stuck;
+        if (stuck) {
+          const left = proj.groundTimer ?? 0;
+          const pulse = 1 + Math.sin(proj.age * 9) * 0.06;
+          const grow = Math.min(1, (GK_SWORD_GROUND_SEC - left) / 0.15);
+          hazard.scale.setScalar((proj.radius + FIGHTER_RADIUS) * pulse * (0.4 + grow * 0.6));
+          hazardMat.opacity = 0.75 * Math.min(1, left / 0.45);
+        }
+      }
 
       const shadow = shadowRefs.current[i];
       const shadowMat = shadowMatRefs.current[i];
       if (shadow && shadowMat) {
-        const s = Math.max(0.62, 1 - arc * 0.42);
-        shadow.scale.set(s, s, 1);
+        const s = Math.max(0.62, 1 - arc * 0.42) * (noSpin ? sizeRatio * 1.15 : sizeRatio);
+        // Box-hitbox walls (Hellfire) stretch their shadow to the full width
+        const wide = proj.halfWidth !== undefined ? proj.halfWidth / proj.radius : 1;
+        shadow.scale.set(s * wide, s, 1);
         shadowMat.opacity = 0.38 * s;
       }
 
+      // Flicked by Hentopius: a pop + frantic tumble + cyan flare right after the flick
+      const flickAge = proj.flickedAt !== undefined ? proj.age - proj.flickedAt : -1;
+      const flickedBall = proj.flickBounces !== undefined;
+      const flickPop = flickAge >= 0 && flickAge < 0.3 ? 1 - flickAge / 0.3 : 0;
       const elevated = elevatedRefs.current[i];
-      if (elevated) elevated.position.y = visualY;
+      // Homing Ball flares while it hunts, then dims and shrinks as it slows
+      const homing = proj.homingPhase === 'homing';
+      const spent = proj.homingPhase === 'post_homing';
+      if (elevated) {
+        elevated.position.y = stuck ? 0.5 : noSpin ? 0.22 : visualY;
+        elevated.scale.setScalar(
+          (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) * (1 + flickPop * 0.55),
+        );
+      }
+      const flare = flareRefs.current[i];
+      const flareMat = flareMatRefs.current[i];
+      if (flare && flareMat) {
+        const flickGlow = flickAge >= 0 && flickAge < 0.55;
+        flare.visible = homing || flickGlow;
+        if (homing) {
+          const k = 1.55 + Math.sin(proj.age * 42) * 0.25;
+          flare.scale.setScalar(k);
+          flareMat.color.copy(FLARE_HOMING);
+          flareMat.opacity = 0.35 + Math.sin(proj.age * 42) * 0.12;
+        } else if (flickGlow) {
+          flare.scale.setScalar(1.5 + flickPop * 1.2);
+          flareMat.color.copy(FLARE_FLICK);
+          flareMat.opacity = 0.55 * (1 - flickAge / 0.55);
+        }
+      }
 
       const dir = proj.vz > 0 ? 1 : -1;
-      for (const team of TEAMS) {
-        const active = proj.ownerTeam === team;
-        const variant = variantRefs.current[i][team];
-        if (variant) variant.visible = active;
-        const spin = spinRefs.current[i][team];
-        if (active && spin) {
-          spin.rotation.x += dir * delta * 15;
-          spin.rotation.y += delta * 8.5;
-          spin.rotation.z += dir * delta * 5;
+      const chosen = pickVariant(variants, proj.ownerTeam, proj.visualType, variantFallback[proj.ownerTeam]);
+      for (let v = 0; v < variants.length; v++) {
+        const active = v === chosen;
+        const variant = variantRefs.current[i][v];
+        if (variant) {
+          variant.visible = active;
+          // Variants are authored for their own team's travel direction; flip deflected balls
+          if (active) {
+            const natural = variants[v].team === 0 ? -1 : 1;
+            variant.rotation.y = proj.vz !== 0 && dir !== natural ? Math.PI : 0;
+          }
+        }
+        const spin = spinRefs.current[i][v];
+        if (!active || !spin) continue;
+        if (sword) {
+          if (stuck) {
+            // Planted point-down, with a faint holy quiver
+            spin.rotation.set(Math.PI, Math.sin(proj.age * 30) * 0.03, 0);
+          } else {
+            // End over end around the lateral axis
+            spin.rotation.set(spin.rotation.x + dir * delta * (flickedBall ? 34 : 22), 0, 0);
+          }
+        } else if (proj.visualType === 'demzo_hellfire') {
+          // Flames lick and roll instead of spinning
+          spin.scale.set(1, 1, 1);
+          if (variant) {
+            const flick = Math.sin(proj.age * 17 + i) * 0.1 + Math.sin(proj.age * 29 + i * 2) * 0.05;
+            variant.scale.set(1 + flick * 0.3, 1 + flick, 1);
+          }
+        } else if (!noSpin) {
+          const tumble = flickedBall ? 2.6 : 1;
+          spin.rotation.x += dir * delta * 15 * tumble;
+          spin.rotation.y += delta * 8.5 * tumble;
+          spin.rotation.z += dir * delta * 5 * tumble;
         }
       }
 
@@ -132,7 +249,7 @@ export function ProjectilesLayer({
         if (!gMesh || !gMat) continue;
 
         const lagSec = (g + 1) * 0.021;
-        if (lessAnim || proj.age < lagSec * 0.65) {
+        if (lessAnim || noSpin || proj.age < lagSec * 0.65) {
           gMesh.visible = false;
           continue;
         }
@@ -144,6 +261,7 @@ export function ProjectilesLayer({
           -proj.vz * lagSec,
         );
         gMat.color.copy(g % 2 === 0 ? tc.glow : tc.light);
+        gMesh.scale.setScalar(sizeRatio);
       }
     }
 
@@ -179,6 +297,25 @@ export function ProjectilesLayer({
           }}
           visible={false}
         >
+          <mesh
+            ref={(el) => {
+              hazardRefs.current[idx] = el;
+            }}
+            position={[0, 0.03, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            visible={false}
+          >
+            <ringGeometry args={[0.86, 1, 40]} />
+            <meshBasicMaterial
+              ref={(el) => {
+                hazardMatRefs.current[idx] = el;
+              }}
+              color="#ffd54a"
+              transparent
+              opacity={0.75}
+              depthWrite={false}
+            />
+          </mesh>
           <mesh
             ref={(el) => {
               shadowRefs.current[idx] = el;
@@ -224,24 +361,41 @@ export function ProjectilesLayer({
             }}
             position={[0, 0.65, 0]}
           >
-            {TEAMS.map((team: Team) => (
-              <group
-                key={`${team}-${visualByTeam[team]}`}
+            <mesh
+              ref={(el) => {
+                flareRefs.current[idx] = el;
+              }}
+              visible={false}
+            >
+              <sphereGeometry args={[STANDARD_ATTACK_RADIUS, 16, 12]} />
+              <meshBasicMaterial
                 ref={(el) => {
-                  variantRefs.current[idx][team] = el;
+                  flareMatRefs.current[idx] = el;
+                }}
+                color="#ff9a3c"
+                transparent
+                opacity={0.35}
+                depthWrite={false}
+              />
+            </mesh>
+            {variants.map(({ team, visual }, v) => (
+              <group
+                key={`${team}-${visual}`}
+                ref={(el) => {
+                  variantRefs.current[idx][v] = el;
                 }}
                 visible={false}
               >
                 {/* Aura stays aligned with travel: team 0 flies toward -Z */}
                 <group rotation={[0, team === 0 ? Math.PI : 0, 0]}>
-                  <ProjectileAura visualType={visualByTeam[team]} team={team} />
+                  <ProjectileAura visualType={visual} team={team} />
                 </group>
                 <group
                   ref={(el) => {
-                    spinRefs.current[idx][team] = el;
+                    spinRefs.current[idx][v] = el;
                   }}
                 >
-                  <ProjectileCore visualType={visualByTeam[team]} team={team} />
+                  <ProjectileCore visualType={visual} team={team} />
                 </group>
               </group>
             ))}

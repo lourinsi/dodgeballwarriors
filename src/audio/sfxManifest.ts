@@ -15,6 +15,43 @@ export type SoundCueId =
   | 'cat_taunt'
   | 'cat_hurt'
   | 'cat_jump'
+  | 'block'
+  | 'hide_on'
+  | 'hide_off'
+  | 'boar_hurt'
+  | 'boar_taunt'
+  | 'boar_poop'
+  | 'sun_hurt'
+  | 'sun_taunt'
+  | 'sun_star'
+  | 'sun_ray'
+  | 'thorns'
+  | 'hentopius_hurt'
+  | 'hentopius_taunt'
+  | 'ink_spit'
+  | 'ink_splat'
+  | 'tentacle_launch'
+  | 'fastboy_hurt'
+  | 'fastboy_taunt'
+  | 'sonic_boom'
+  | 'homing_launch'
+  | 'stun'
+  | 'demzo_hurt'
+  | 'demzo_taunt'
+  | 'demzo_ember'
+  | 'soul_eat'
+  | 'hellfire'
+  | 'burn_tick'
+  | 'gk_hurt'
+  | 'gk_taunt'
+  | 'gk_sword_throw'
+  | 'gk_sword_stuck'
+  | 'gk_aegis_up'
+  | 'shield_deflect'
+  | 'gods_hand_call'
+  | 'gods_hand_warning'
+  | 'gods_hand_impact'
+  | 'wall_slam'
   | 'bgm_battle';
 
 export interface SoundCueConfig {
@@ -165,6 +202,341 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     volume: 0.82,
   },
 
+  block: {
+    id: 'block',
+    bus: 'sfx',
+    clips: ['/sfx/Boar_MetalSkin.wav'], // Iron Hide / shield absorbs a hit
+    volume: 0.85,
+    pitchJitter: 0.04,
+  },
+
+  /** Iron Hide armor locking on */
+  hide_on: {
+    id: 'hide_on',
+    bus: 'sfx',
+    clips: ['/sfx/Boar_MetalSkin.wav'],
+    volume: 0.55,
+    pitchJitter: 0.03,
+  },
+
+  /** Iron Hide dropped: soft mud thump */
+  hide_off: {
+    id: 'hide_off',
+    bus: 'sfx',
+    clips: ['/sfx/Boar_Flummery.wav', '/sfx/Boar_Flummery1.wav'],
+    volume: 0.5,
+    pitchJitter: 0.04,
+  },
+
+  boar_hurt: {
+    id: 'boar_hurt',
+    bus: 'voice',
+    clips: [
+      '/sfx/BoarVoice Damaged.wav',
+      '/sfx/BoarVoice Damaged1.wav',
+      '/sfx/BoarVoice Damaged2.wav',
+      '/sfx/BoarVoice Damaged3.wav',
+      '/sfx/BoarVoice Damaged4.wav',
+    ],
+    volume: 0.88,
+    pitchJitter: 0.02,
+  },
+
+  boar_taunt: {
+    id: 'boar_taunt',
+    bus: 'voice',
+    clips: ['/sfx/BoarVoice Intro.wav', '/sfx/Boar_Raw.wav', '/sfx/Boar_Raw (2).wav'],
+    volume: 0.9,
+  },
+
+  /** Boar's Poop volley battle cry */
+  boar_poop: {
+    id: 'boar_poop',
+    bus: 'voice',
+    clips: ['/sfx/Boar_Raw.wav', '/sfx/Boar_Raw (2).wav'],
+    volume: 0.8,
+    pitchJitter: 0.04,
+  },
+
+  sun_hurt: {
+    id: 'sun_hurt',
+    bus: 'voice',
+    clips: [
+      '/sfx/SunVoice Damaged.wav',
+      '/sfx/SunVoice Damaged1.wav',
+      '/sfx/SunVoice Damaged2.wav',
+      '/sfx/SunVoice Damaged3.wav',
+    ],
+    volume: 0.88,
+    pitchJitter: 0.02,
+  },
+
+  sun_taunt: {
+    id: 'sun_taunt',
+    bus: 'voice',
+    clips: ['/sfx/SunVoice Intro.wav'],
+    volume: 0.9,
+  },
+
+  /** Sun Star thorns flare up */
+  sun_star: {
+    id: 'sun_star',
+    bus: 'sfx',
+    clips: ['/sfx/Sunmail.wav'],
+    volume: 0.8,
+    pitchJitter: 0.03,
+  },
+
+  /** Sunray beam ignition (+ Sun's ult shout on the voice bus) */
+  sun_ray: {
+    id: 'sun_ray',
+    bus: 'sfx',
+    clips: ['/sfx/Sunray.wav'],
+    volume: 0.85,
+  },
+
+  /** Thorns bounced damage back */
+  thorns: {
+    id: 'thorns',
+    bus: 'sfx',
+    clips: ['/sfx/Whip Crack Bull whip - sound effect.wav', '/sfx/Whip Crack Bull whip - sound effect (2).wav'],
+    volume: 0.6,
+    pitchJitter: 0.05,
+  },
+
+  hentopius_hurt: {
+    id: 'hentopius_hurt',
+    bus: 'voice',
+    clips: [
+      '/sfx/HentopiusVoice Damaged1.wav',
+      '/sfx/HentopiusVoice Damaged3.wav',
+      '/sfx/HentopiusVoice Damaged4.wav',
+      '/sfx/HentopiusVoice Damaged5.wav',
+    ],
+    volume: 0.88,
+    pitchJitter: 0.02,
+  },
+
+  hentopius_taunt: {
+    id: 'hentopius_taunt',
+    bus: 'voice',
+    clips: ['/sfx/HentopiusVoice Intro.wav'],
+    volume: 0.9,
+  },
+
+  /** Each Ink Spit glob leaving the mouth */
+  ink_spit: {
+    id: 'ink_spit',
+    bus: 'sfx',
+    clips: ['/sfx/Hentopius_Squirt.wav'],
+    volume: 0.55,
+    pitchJitter: 0.08,
+  },
+
+  /** Ink glob lands (stack applied) */
+  ink_splat: {
+    id: 'ink_splat',
+    bus: 'sfx',
+    clips: ['/sfx/Hentopius_Flicked.wav'],
+    volume: 0.75,
+    pitchJitter: 0.06,
+  },
+
+  tentacle_launch: {
+    id: 'tentacle_launch',
+    bus: 'sfx',
+    clips: ['/sfx/Hentopius_TentacleLaunch.wav'],
+    volume: 0.85,
+  },
+
+  fastboy_hurt: {
+    id: 'fastboy_hurt',
+    bus: 'voice',
+    clips: [
+      '/sfx/FastboyVoice Damaged.wav',
+      '/sfx/FastboyVoice Damaged1.wav',
+      '/sfx/FastboyVoice Damaged2.wav',
+      '/sfx/FastboyVoice Damaged3.wav',
+    ],
+    volume: 0.88,
+    pitchJitter: 0.02,
+  },
+
+  fastboy_taunt: {
+    id: 'fastboy_taunt',
+    bus: 'voice',
+    clips: ['/sfx/FastboyVoice Dodged1.wav', '/sfx/FastboyVoice Dodged2.wav'],
+    volume: 0.9,
+  },
+
+  /** Speed of Sound kicks in */
+  sonic_boom: {
+    id: 'sonic_boom',
+    bus: 'sfx',
+    clips: ['/sfx/FastBoy_DodgeIncrease.wav'],
+    volume: 0.85,
+  },
+
+  /** Homing Ball launch */
+  homing_launch: {
+    id: 'homing_launch',
+    bus: 'sfx',
+    clips: ['/sfx/FastBoy_BallBoost.wav'],
+    volume: 0.7,
+    pitchJitter: 0.03,
+  },
+
+  /** Fastboy Homing Ball / God's Hand stun */
+  stun: {
+    id: 'stun',
+    bus: 'sfx',
+    clips: ['/sfx/Hentopius_Flicked.wav'],
+    volume: 0.55,
+    pitchJitter: 0.08,
+  },
+
+  demzo_hurt: {
+    id: 'demzo_hurt',
+    bus: 'voice',
+    clips: [
+      '/sfx/DemonVoice Damaged.wav',
+      '/sfx/DemonVoice Damaged1.wav',
+      '/sfx/DemonVoice Damaged2.wav',
+      '/sfx/DemonVoice Damaged3.wav',
+    ],
+    volume: 0.88,
+    pitchJitter: 0.02,
+  },
+
+  demzo_taunt: {
+    id: 'demzo_taunt',
+    bus: 'voice',
+    clips: ['/sfx/DemonVoice Intro.wav'],
+    volume: 0.9,
+  },
+
+  /** Ember Toss */
+  demzo_ember: {
+    id: 'demzo_ember',
+    bus: 'sfx',
+    clips: ['/sfx/Demon_Fireball.wav'],
+    volume: 0.6,
+    pitchJitter: 0.05,
+  },
+
+  /** Soul Siphon gulp (+ a voiced chomp) */
+  soul_eat: {
+    id: 'soul_eat',
+    bus: 'sfx',
+    clips: ['/sfx/Demon_Eat.wav'],
+    volume: 0.85,
+    pitchJitter: 0.04,
+  },
+
+  /** Hellfire Firestorm ignition */
+  hellfire: {
+    id: 'hellfire',
+    bus: 'sfx',
+    clips: ['/sfx/Demon_Firebreath.wav'],
+    volume: 0.85,
+  },
+
+  /** Hellfire burn tick */
+  burn_tick: {
+    id: 'burn_tick',
+    bus: 'sfx',
+    clips: ['/sfx/Fire_Demon.wav'],
+    volume: 0.4,
+    pitchJitter: 0.08,
+  },
+
+  gk_hurt: {
+    id: 'gk_hurt',
+    bus: 'voice',
+    clips: [
+      '/sfx/God\'sKnightVoice Damaged.wav',
+      '/sfx/God\'sKnightVoice Damaged1.wav',
+      '/sfx/God\'sKnightVoice Damaged2.wav',
+      '/sfx/God\'sKnightVoice Damaged3.wav',
+      '/sfx/God\'sKnightVoice Damaged4.wav',
+    ],
+    volume: 0.88,
+    pitchJitter: 0.02,
+  },
+
+  gk_taunt: {
+    id: 'gk_taunt',
+    bus: 'voice',
+    clips: ['/sfx/God\'sKnightVoice Intro.wav'],
+    volume: 0.9,
+  },
+
+  gk_sword_throw: {
+    id: 'gk_sword_throw',
+    bus: 'sfx',
+    clips: ['/sfx/God\'sKnight_SwordThrow.wav', '/sfx/God\'sKnight_SwordThrow2.wav'],
+    volume: 0.6,
+    pitchJitter: 0.04,
+  },
+
+  gk_sword_stuck: {
+    id: 'gk_sword_stuck',
+    bus: 'sfx',
+    clips: ['/sfx/God\'sKnight_SwordStuck.wav'],
+    volume: 0.7,
+    pitchJitter: 0.05,
+  },
+
+  /** Divine Aegis raised */
+  gk_aegis_up: {
+    id: 'gk_aegis_up',
+    bus: 'voice',
+    clips: ['/sfx/God\'sKnightVoice Blocked.wav'],
+    volume: 0.7,
+  },
+
+  shield_deflect: {
+    id: 'shield_deflect',
+    bus: 'sfx',
+    clips: [
+      '/sfx/God\'sKnight_ShieldDeflects.wav',
+      '/sfx/God\'sKnight_ShieldDeflects2.wav',
+      '/sfx/God\'sKnight_ShieldDeflects3.wav',
+    ],
+    volume: 0.9,
+    pitchJitter: 0.03,
+  },
+
+  /** God's Hand: the prayer + voiced call */
+  gods_hand_call: {
+    id: 'gods_hand_call',
+    bus: 'voice',
+    clips: ['/sfx/God\'sKnight_Call.wav', '/sfx/God\'sKnightVoice Ult.wav', '/sfx/God\'sKnightVoice Ult1.wav'],
+    volume: 0.9,
+  },
+
+  gods_hand_warning: {
+    id: 'gods_hand_warning',
+    bus: 'sfx',
+    clips: ['/sfx/God\'sKnightFistWarningSFX.wav', '/sfx/God\'sKnightFistWarningSFX (2).wav'],
+    volume: 0.75,
+  },
+
+  gods_hand_impact: {
+    id: 'gods_hand_impact',
+    bus: 'sfx',
+    clips: ['/sfx/God\'sKnight_Fist.wav'],
+    volume: 1,
+  },
+
+  wall_slam: {
+    id: 'wall_slam',
+    bus: 'sfx',
+    clips: ['/sfx/God\'sKnight_Fist.wav'],
+    volume: 0.8,
+    pitchJitter: 0.12,
+  },
+
   bgm_battle: {
     id: 'bgm_battle',
     bus: 'bgm',
@@ -191,7 +563,63 @@ export const PRELOAD_COMBAT_CUE_IDS: readonly SoundCueId[] = [
   'cat_taunt',
   'cat_hurt',
   'cat_jump',
+  'block',
+  'hide_on',
+  'hide_off',
+  'boar_hurt',
+  'boar_taunt',
+  'boar_poop',
+  'sun_hurt',
+  'sun_taunt',
+  'sun_star',
+  'sun_ray',
+  'thorns',
+  'hentopius_hurt',
+  'hentopius_taunt',
+  'ink_spit',
+  'ink_splat',
+  'tentacle_launch',
+  'fastboy_hurt',
+  'fastboy_taunt',
+  'sonic_boom',
+  'homing_launch',
+  'stun',
+  'demzo_hurt',
+  'demzo_taunt',
+  'demzo_ember',
+  'soul_eat',
+  'hellfire',
+  'burn_tick',
+  'gk_hurt',
+  'gk_taunt',
+  'gk_sword_throw',
+  'gk_sword_stuck',
+  'gk_aegis_up',
+  'shield_deflect',
+  'gods_hand_call',
+  'gods_hand_warning',
+  'gods_hand_impact',
+  'wall_slam',
 ];
+
+/** Per-warrior voice lines (hurt grunt + taunt) */
+export const WARRIOR_VOICE: Readonly<Record<string, { hurt: SoundCueId; taunt: SoundCueId }>> = {
+  cat: { hurt: 'cat_hurt', taunt: 'cat_taunt' },
+  boar: { hurt: 'boar_hurt', taunt: 'boar_taunt' },
+  sun: { hurt: 'sun_hurt', taunt: 'sun_taunt' },
+  hentopius: { hurt: 'hentopius_hurt', taunt: 'hentopius_taunt' },
+  fastboy: { hurt: 'fastboy_hurt', taunt: 'fastboy_taunt' },
+  demzo: { hurt: 'demzo_hurt', taunt: 'demzo_taunt' },
+  gods_knight: { hurt: 'gk_hurt', taunt: 'gk_taunt' },
+};
+
+/** Throw cue by projectile visual (skills sound different from the basic toss) */
+export const THROW_CUE_BY_VISUAL: Readonly<Record<string, SoundCueId>> = {
+  hentopius_ink: 'ink_spit',
+  fastboy_homing: 'homing_launch',
+  demzo_ember: 'demzo_ember',
+  gk_sword: 'gk_sword_throw',
+};
 
 /**
  * Warrior-flavoured clip pools. A cue triggered by a warrior listed here uses
@@ -204,12 +632,6 @@ export const WARRIOR_CUE_CLIPS: Readonly<
   fastboy: {
     dodge: ['/sfx/FastBoy_Dodges1.wav', '/sfx/FastBoy_Dodges2.wav', '/sfx/FastBoy_Dodges3.wav'],
     jump_start: ['/sfx/FastBoy_DodgeIncrease.wav', '/sfx/FastBoy_BallBoost.wav'],
-  },
-  broar: {
-    jump_land: ['/sfx/Boar_Flummery.wav', '/sfx/Boar_Flummery1.wav'],
-  },
-  godsknight: {
-    throw: ['/sfx/God\'sKnight_SwordThrow.wav', '/sfx/God\'sKnight_SwordThrow2.wav'],
   },
   hentopius: {
     hit: ['/sfx/Hentopius_Flicked.wav'],
