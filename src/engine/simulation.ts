@@ -593,6 +593,11 @@ export class GameSimulation {
   public stun(target: FighterState, durationSec: number, x: number, z: number): void {
     this.applyStatus(target, 'stunned', durationSec);
     target.vx = 0;
+    // A stunned Sun loses concentration: the Sunray stops at once
+    if (target.sunrayTimer > 0) {
+      target.sunrayTimer = 0;
+      target.sunrayTickTimer = 0;
+    }
     this.emit({ type: 'stun', team: target.team, x, z, duration: durationSec });
   }
 
@@ -998,17 +1003,29 @@ export class GameSimulation {
     hen.ultCooldown = TENTACLE_DEFLECT_COOLDOWN_SEC;
   }
 
-  /** Tentacle Deflect shoves an enemy Sunray to the far edge, away from Hentopius (it never turns back on Sun) */
+  /**
+   * An enemy Sunray that touches a Flicking Hentopius or a God's Knight with the Divine
+   * Aegis up is blocked: the beam is shoved to the far edge, away from the blocker (it
+   * never turns back on Sun), and the stance / shield is spent.
+   */
   private checkSunrayDeflect(sun: FighterState): void {
-    const hen = this.getOpponent(sun);
-    if (hen.tentacleDeflectTimer <= 0 || sun.sunrayPushTimer > 0) return;
-    if (!sunrayHitsBody(sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX), hen.x, hen.z, hen.radius)) return;
-    sun.sunrayX = hen.x >= 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
-    hen.tentacleFlickDir = sun.sunrayX >= hen.x ? 1 : -1;
-    hen.tentacleFlickTimer = FLICK_ANIM_SEC;
+    const foe = this.getOpponent(sun);
+    const flicking = foe.tentacleDeflectTimer > 0;
+    if ((!flicking && !foe.gkShieldUp) || sun.sunrayPushTimer > 0) return;
+    if (!sunrayHitsBody(sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX), foe.x, foe.z, foe.radius)) return;
+    sun.sunrayX = foe.x >= 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
     sun.sunrayPushTimer = SUNRAY_PUSH_LOCK_SEC;
-    this.endTentacleDeflect(hen);
-    this.emit({ type: 'tentacle_deflect', team: hen.team, x: hen.x, z: hen.z, kind: 'sunray' });
+    if (flicking) {
+      foe.tentacleFlickDir = sun.sunrayX >= foe.x ? 1 : -1;
+      foe.tentacleFlickTimer = FLICK_ANIM_SEC;
+      this.endTentacleDeflect(foe);
+      this.emit({ type: 'tentacle_deflect', team: foe.team, x: foe.x, z: foe.z, kind: 'sunray' });
+    } else {
+      foe.gkShieldUp = false;
+      foe.wCooldown = GK_AEGIS_COOLDOWN_SEC;
+      this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+      this.emit({ type: 'shield_deflect', team: foe.team, x: foe.x, z: foe.z, kind: 'sunray' });
+    }
   }
 
   /** Sun Star thorns: a fixed 5 back at the attacker per damaging hit */
@@ -1382,12 +1399,14 @@ export class GameSimulation {
         continue;
       }
 
-      // Divine Aegis: bat the ball back at 1.25x speed (Hellfire and planted swords excepted)
+      // Divine Aegis: bat the ball back (Hellfire included) at 1.25x speed in a straight line; planted swords excepted
       if (target.gkShieldUp && !proj.unblockableByShield && !proj.isStuckSword) {
         proj.ownerTeam = target.team;
         proj.vz = -proj.vz * GK_DEFLECT_SPEED_MULT;
         proj.dodgedBy = undefined;
         if (proj.tickTimer !== undefined) proj.tickTimer = 0;
+        // A blocked Hellfire column can burn its caster right away
+        if (proj.burnShared) attacker.hellfireTickTimer = 0;
         target.gkShieldUp = false;
         target.wCooldown = GK_AEGIS_COOLDOWN_SEC;
         this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);

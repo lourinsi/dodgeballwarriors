@@ -130,7 +130,7 @@ export function CombatPopups({
                 break;
               }
               case 'shield_deflect': {
-                show('DEFLECTED!', 'deflect', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show(event.kind === 'sunray' ? 'SUNRAY BLOCKED!' : 'DEFLECTED!', 'deflect', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'tentacle_deflect': {

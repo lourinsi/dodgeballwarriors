@@ -412,7 +412,7 @@ export function VfxLayer({ session }: { session: GameSession }) {
 
           case 'shield_deflect': {
             spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.35, 1.9, 0.26, '#ffd54a');
-            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 1.3, 0.2, '#ffffff');
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 1.3, 0.2, ev.kind === 'sunray' ? '#ff9d1c' : '#ffffff');
             if (!lessAnim) {
               spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 14, 3.2, 6.4, 3.6, 0.14, 0.42, ['#ffe066', '#ffd54a', '#ffffff', '#f59e0b']);
             }

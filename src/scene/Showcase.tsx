@@ -5,7 +5,7 @@ import { GameSimulation } from '../engine/simulation';
 import type { Team } from '../engine/types';
 import { WARRIOR_ROSTER } from '../engine/warriors/registry';
 import { STANDARD_LEAP_DURATION_SEC, STANDARD_TAUNT_DURATION_SEC } from '../engine/warriors/standardKit';
-import { TENTACLE_WHIP_SEC, THROW_ANIM_DURATION_SEC } from '../engine/constants';
+import { GODS_HAND_CAST_SEC, TENTACLE_WHIP_SEC, THROW_ANIM_DURATION_SEC } from '../engine/constants';
 import { WarriorRig } from './warriors/WarriorRig';
 
 const POSES = ['idle', 'run', 'throw', 'leap', 'taunt', 'hit', 'ko', 'hide', 'skill'] as const;
@@ -50,6 +50,7 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.demzoGrabTimer = 0;
       f.gkShieldUp = false;
       f.gkCastTimer = 0;
+      f.gkHandActive = false;
       f.demzoHellfireCastTimer = 0;
       f.tentacleWhipTimer = 0;
       f.tentacleDeflectTimer = 0;
@@ -95,7 +96,11 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
             f.demzoDigestTimer = Math.max(0, 1.25 - since);
           }
         } else {
-          f.gkCastTimer = half - since;
+          // God's Hand: raise the arms, then launch (stretched to span the whole cast)
+          const castAge = since * 1.4;
+          f.gkHandActive = true;
+          f.gkHandAge = castAge;
+          f.gkCastTimer = Math.max(0, GODS_HAND_CAST_SEC - castAge);
           // Demzo spews fire for the 1s cast; Hentopius holds his parry wheel
           f.demzoHellfireCastTimer = Math.max(0, 1 - since);
           // Cock for 0.85s, then snap (flick) for 0.34s, looping

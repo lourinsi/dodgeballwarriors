@@ -193,7 +193,7 @@ export function computeAiInput(
   if (swordHazardX !== null && !primaryThreat) {
     const away = ai.x >= swordHazardX ? 1 : -1;
     moveX = away === 1 ? (PLAYER_MAX_X - ai.x < 0.9 ? -1 : 1) : ai.x - PLAYER_MIN_X < 0.9 ? 1 : -1;
-  } else if (inBeam && !primaryThreat) {
+  } else if (inBeam && !primaryThreat && !ai.gkShieldUp) {
     const roomLeft = ai.x - PLAYER_MIN_X;
     const roomRight = PLAYER_MAX_X - ai.x;
     const away = ai.x >= opponent.sunrayX ? 1 : -1;
@@ -398,7 +398,9 @@ export function computeAiInput(
         !primaryThreat.proj.unblockableByShield &&
         primaryThreat.timeToArrival < 0.42 + (1 - tune.leapAccuracy) * 0.1) ||
         // ...or an enemy Tentacle Slap about to land in our lane
-        (slapApexIn > 0.04 && slapApexIn < 0.5));
+        (slapApexIn > 0.04 && slapApexIn < 0.5) ||
+        // ...or an enemy Sunray sweeping onto us (the Aegis shoves it to the far edge)
+        (inBeam && opponent.sunrayPushTimer <= 0));
   }
   const useW = aiHud.hasSecondary
     ? secondaryW

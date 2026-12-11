@@ -366,7 +366,7 @@ export type SimEvent =
   | { type: 'wall_bounce'; team: Team; x: number; z: number }
   /** Hentopius E stance raised */
   | { type: 'tentacle_guard'; team: Team; x: number; z: number }
-  | { type: 'shield_deflect'; team: Team; x: number; z: number }
+  | { type: 'shield_deflect'; team: Team; x: number; z: number; kind?: 'sunray' }
   /** God's Hand telegraph begins at (x, z); edge 0 = vertical slam, -1/+1 = sideways punch */
   | { type: 'gods_hand_start'; team: Team; x: number; z: number; edge: -1 | 0 | 1 }
   | { type: 'gods_hand_impact'; team: Team; x: number; z: number; edge: -1 | 0 | 1; hit: boolean }

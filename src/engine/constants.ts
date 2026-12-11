@@ -131,15 +131,15 @@ export function getTeamPalette(team: 0 | 1): TeamPalette {
 export const BOAR_MUD_COOLDOWN_SEC = 1.0;
 export const BOAR_POOP_COOLDOWN_SEC = 5.0;
 export const BOAR_POOP_DAMAGE = 10;
-export const BOAR_POOP_SPEED = 12;
+export const BOAR_POOP_SPEED = 7;
 /** Horizontal offset of each poop ball from Boar's centre (left / right flank) */
 export const BOAR_POOP_FLANK_X = 1.5;
 /** Poop lands this far to each side of where the opponent stood at launch */
-export const BOAR_POOP_PINCER_X = 0.8;
+export const BOAR_POOP_PINCER_X = 2.0;
 /** Permanent slow per poop hit (12% each), total slow capped at 45% */
-export const POOP_SLOW_PER_STACK = 0.12;
+export const POOP_SLOW_PER_STACK = 0.25;
 export const POOP_MAX_STACKS = 4;
-export const POOP_MAX_SLOW = 0.45;
+export const POOP_MAX_SLOW = 0.75;
 /** Iron Hide (Boar E toggle): break cooldown, speed while up, speed while broken */
 export const IRON_HIDE_BREAK_COOLDOWN_SEC = 7.0;
 export const IRON_HIDE_SPEED_MULT = 0.6;
@@ -175,10 +175,10 @@ export const SUNRAY_LENGTH = 12.6;
 
 /** Hentopius kit */
 export const INK_BURST_COUNT = 3;
-export const INK_BURST_DELAY_SEC = 0.13;
+export const INK_BURST_DELAY_SEC = 0.20;
 export const INK_GLOB_SPEED = 15.5;
 export const INK_GLOB_RADIUS = 0.44;
-export const INK_MAX_STACKS = 12;
+export const INK_MAX_STACKS = 5;
 export const INK_HIT_FLASH_SEC = 0.12;
 /** Q Tentacle Slap: full-court whip that tracks Hentopius's x, lands at the apex */
 export const TENTACLE_SLAP_COOLDOWN_SEC = 4.0;
@@ -234,9 +234,9 @@ export const CAT_LEAP_COOLDOWN_SEC = 2.0;
 /** Demzo kit */
 export const SIPHON_COOLDOWN_SEC = 5.0;
 export const SIPHON_HEAL = 5;
-export const SIPHON_MAX_STACKS = 5;
+export const SIPHON_MAX_STACKS = 10;
 /** +8% size and hitbox per soul (5 stacks = 1.40x) */
-export const SIPHON_GROWTH_PER_STACK = 0.08;
+export const SIPHON_GROWTH_PER_STACK = 0.20;
 export const DEMZO_DIGEST_SEC = 1.0;
 export const DEMZO_GRAB_SEC = 0.25;
 export const HELLFIRE_COOLDOWN_SEC = 7.0;
@@ -268,8 +268,15 @@ export const GK_SWORD_GROUND_SEC = 2.5;
 export const GK_AEGIS_COOLDOWN_SEC = 5.0;
 export const GK_DEFLECT_SPEED_MULT = 1.25;
 export const GODS_HAND_COOLDOWN_SEC = 7.0;
-export const GODS_HAND_CAST_SEC = 0.85;
-export const GODS_HAND_TELEGRAPH_SEC = 0.42;
+/**
+ * God's Hand timeline: GK raises both arms (RAISE, the fist charges in the sky and
+ * the rune builds on the enemy baseline), then launches the hand (LAUNCH). The hand
+ * lands TELEGRAPH_SEC after the cast starts; GK stays rooted a beat longer (CAST).
+ */
+export const GODS_HAND_RAISE_SEC = 0.45;
+export const GODS_HAND_LAUNCH_SEC = 0.3;
+export const GODS_HAND_TELEGRAPH_SEC = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC;
+export const GODS_HAND_CAST_SEC = GODS_HAND_TELEGRAPH_SEC + 0.25;
 /** How long the hand lingers (visual) after it lands */
 export const GODS_HAND_LINGER_SEC = 0.6;
 export const GODS_HAND_RADIUS = 1.15;

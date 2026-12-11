@@ -1,6 +1,12 @@
 import { useCallback, useRef } from 'react';
 import type { Group, Mesh, MeshBasicMaterial } from 'three';
-import { getTeamPalette } from '../../engine/constants';
+import {
+  GODS_HAND_CAST_SEC,
+  GODS_HAND_LAUNCH_SEC,
+  GODS_HAND_RAISE_SEC,
+  GODS_HAND_TELEGRAPH_SEC,
+  getTeamPalette,
+} from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
@@ -49,6 +55,7 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
   const aegisGlowMatRef = useRef<MeshBasicMaterial>(null);
   const bucklerRef = useRef<Group>(null);
   const haloRef = useRef<Group>(null);
+  const handGlowRefs = useRef<(Mesh | null)[]>([]);
   const backSwordRef = useRef<Group>(null);
 
   const animate = useCallback(
@@ -81,23 +88,40 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
         armL.rotation.set(-1.25 * k, 0.35 * k, -0.25 + 0.1 * (1 - k));
       }
 
-      // ---- God's Hand: prayer channel, hands raised, halo blazing ----
+      // ---- God's Hand: 1) both arms rise slowly overhead, halo swelling; 2) the hand is launched ----
       const casting = fighter.gkCastTimer > 0 && !isKo;
+      // Seconds into the cast (the sim keeps this on the fighter; fully raised if unknown)
+      const castAge = fighter.gkHandActive ? fighter.gkHandAge : GODS_HAND_CAST_SEC - fighter.gkCastTimer;
+      const raiseP = Math.min(1, castAge / GODS_HAND_RAISE_SEC);
+      const launchP = Math.max(0, Math.min(1, (castAge - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
+      const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / 0.25));
       if (haloRef.current) {
         haloRef.current.visible = casting;
         if (casting) {
-          haloRef.current.rotation.z = t * 3;
-          haloRef.current.scale.setScalar(1 + Math.sin(t * 18) * 0.06);
+          haloRef.current.rotation.z = t * (3 + raiseP * 5);
+          haloRef.current.scale.setScalar((0.55 + raiseP * 0.75) * (1 + Math.sin(t * 18) * 0.06) * (1 - recoverP * 0.4));
         }
       }
+      for (const glow of handGlowRefs.current) {
+        if (!glow) continue;
+        glow.visible = casting && recoverP < 1;
+        if (glow.visible) glow.scale.setScalar((0.3 + raiseP * 0.9) * (1 + Math.sin(t * 24) * 0.12) * (1 - recoverP));
+      }
       if (casting) {
+        // Raise: arms sweep up to a high V over the head (ease-out, a little tremble as they charge).
+        // Launch: they snap forward and down, throwing the hand. Recover: relax.
+        const easeOut = 1 - (1 - raiseP) ** 3;
+        const thrust = launchP * launchP;
+        const raiseX = -2.95 * easeOut;
+        const armX = (raiseX + thrust * 1.75) * (1 - recoverP);
+        const tremble = Math.sin(t * 38) * 0.035 * raiseP * (1 - launchP);
         for (const [ref, side] of [[refs.armL, -1], [refs.armR, 1]] as const) {
           const a = ref.current;
-          // Hands pressed together in front of the visor
-          if (a) a.rotation.set(-2.05 + Math.sin(t * 9) * 0.04, 0, side * -0.62);
+          // Wide V overhead so the raised arms read clearly beside the helm, closing as they throw
+          if (a) a.rotation.set(armX + tremble, 0, side * (0.25 + 0.75 * easeOut * (1 - launchP)));
         }
-        if (refs.head.current) refs.head.current.rotation.x = -0.35;
-        if (refs.footL.current) refs.footL.current.rotation.x = -0.5;
+        if (refs.head.current) refs.head.current.rotation.x = -0.45 * easeOut * (1 - launchP) + 0.2 * thrust * (1 - recoverP);
+        if (refs.footL.current) refs.footL.current.rotation.x = -0.5 * easeOut;
       }
       if (refs.heldBall.current && (casting || shieldUp)) refs.heldBall.current.visible = false;
       if (backSwordRef.current) backSwordRef.current.visible = true;
@@ -171,6 +195,17 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
           <Capsule radius={0.08} length={0.12} position={[0, -0.12, 0]} color={SILVER_DARK} metalness={0.5} roughness={0.3} />
           <Cylinder radiusTop={0.09} radiusBottom={0.095} height={0.07} position={[0, -0.24, 0]} {...gold} />
           <Blob radius={0.09} position={[0, -0.31, 0.01]} {...silver} castShadow />
+          {/* Holy light gathering in each raised hand (God's Hand charge) */}
+          <mesh
+            ref={(el) => {
+              handGlowRefs.current[side === -1 ? 0 : 1] = el;
+            }}
+            position={[0, -0.34, 0.01]}
+            visible={false}
+          >
+            <sphereGeometry args={[0.2, 14, 12]} />
+            <meshBasicMaterial color="#ffe27a" transparent opacity={0.55} depthWrite={false} toneMapped={false} />
+          </mesh>
           {side === -1 && (
             // Small buckler while the Aegis is down
             <group ref={bucklerRef} position={[-0.07, -0.24, 0.08]} rotation={[0, -0.6, 0]} scale={0.42}>

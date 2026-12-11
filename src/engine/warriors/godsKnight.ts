@@ -50,7 +50,7 @@ function raiseAegis(fighter: FighterState, sim: GameSimulation): boolean {
   return false;
 }
 
-/** E: God's Hand - 0.85s rooted cast; a giant fist strikes the enemy baseline at his x */
+/** E: God's Hand - rooted cast: raise both arms, then launch the hand; the fist strikes the enemy baseline at his x */
 function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.gkCastTimer > 0 || fighter.jumpTimer > 0) return false;
   sim.startGodsHand(fighter);
@@ -92,7 +92,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     shortLabel: 'AEGIS',
     icon: '🛡️',
     description:
-      'Raise a golden shield that deflects the next ball back at 1.25x speed (not Hellfire). Q is locked while it is up; 5s cooldown after a deflect.',
+      'Raise a golden shield that deflects the next ball or Hellfire column straight back at 1.25x speed. It also blocks a Sunray, shoving the beam to the far edge. Q is locked while it is up; 5s cooldown after a deflect.',
     maxCooldown: GK_AEGIS_COOLDOWN_SEC,
     onUse: raiseAegis,
   },
@@ -101,7 +101,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     shortLabel: 'HAND',
     icon: '✊',
     description:
-      'Pray for 0.85s: a giant fist strikes the enemy baseline at your x. Center = slam (10 dmg + 1.5s stun). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (10 + 5 wall slam + stun), a miss whiffs.',
+      'Raise both arms (0.45s), then launch the hand (0.3s): a giant fist strikes the enemy baseline at your x, so you can watch it coming. Center = slam (10 dmg + 1.5s stun). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (10 + 5 wall slam + stun), a miss whiffs.',
     maxCooldown: GODS_HAND_COOLDOWN_SEC,
     kind: 'skill',
   },

@@ -2,9 +2,11 @@ import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three';
 import {
+  GODS_HAND_LAUNCH_SEC,
   GODS_HAND_LINGER_SEC,
   GODS_HAND_PUNCH_HALF_WIDTH,
   GODS_HAND_RADIUS,
+  GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
   GODS_HAND_THROW_SEC,
   PLAYER_MAX_X,
@@ -21,6 +23,10 @@ const PUNCH_START_X = PLAYER_MAX_X + 1.7;
 
 function easeInCubic(p: number): number {
   return p * p * p;
+}
+
+function easeOutCubic(p: number): number {
+  return 1 - (1 - p) ** 3;
 }
 
 /** One giant golden gauntleted fist; knuckles face local +Z */
@@ -83,8 +89,8 @@ function GauntletFist() {
 }
 
 /**
- * God's Knight E. Per team: a golden warning rune on the enemy baseline during
- * the 0.42s telegraph, then a giant gauntlet that slams down (center) or jabs a
+ * God's Knight E. Per team: a golden warning rune on the enemy baseline that builds while
+ * GK raises his arms (the fist charges up in the sky), then a giant gauntlet that is launched: it slams down (center) or jabs a
  * 2-unit zone at the court edge (edge). An edge hit shoves the target into the
  * far wall; an edge miss just whiffs in place and pulls back.
  * Driven entirely by FighterState in useFrame (zero React re-renders).
@@ -111,6 +117,9 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
       root.visible = true;
       const target = state.fighters[team === 0 ? 1 : 0];
       const age = gk.gkHandAge;
+      // Phase 1: GK raises his arms (fist charges). Phase 2: the hand is launched.
+      const raise = Math.min(1, age / GODS_HAND_RAISE_SEC);
+      const launch = Math.max(0, Math.min(1, (age - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
       const tele = Math.min(1, age / GODS_HAND_TELEGRAPH_SEC);
       const after = Math.max(0, age - GODS_HAND_TELEGRAPH_SEC);
       const fade = 1 - Math.min(1, after / GODS_HAND_LINGER_SEC);
@@ -123,7 +132,7 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
         slamRune.visible = edge === 0;
         slamRune.position.set(gk.gkHandX, 0.035, gk.gkHandZ);
         slamRune.rotation.y = age * 2.4;
-        slamRune.scale.setScalar(0.35 + 0.65 * Math.min(1, tele * 2.5));
+        slamRune.scale.setScalar(0.35 + 0.65 * easeOutCubic(raise));
       }
       if (edgeRune) {
         edgeRune.visible = edge !== 0;
@@ -131,7 +140,8 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
         // Chevrons point the way the fist will shove
         edgeRune.scale.set(edge < 0 ? 1 : -1, 1, 1);
       }
-      const pulse = 0.55 + Math.sin(age * 34) * 0.25;
+      // Pulse speeds up as the launch nears
+      const pulse = 0.55 + Math.sin(age * (14 + tele * 30)) * 0.25;
       for (const mat of runeMatRefs.current[team]) {
         if (mat) mat.opacity = (after > 0 ? fade * 0.6 : pulse) * 0.9;
       }
@@ -142,27 +152,35 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
       if (beam && beamMat) {
         beam.visible = edge === 0;
         beam.position.set(gk.gkHandX, 4, gk.gkHandZ);
-        beamMat.opacity = after > 0 ? 0.3 * fade : 0.12 + tele * 0.2;
+        beamMat.opacity = after > 0 ? 0.3 * fade : 0.08 + raise * 0.12 + launch * 0.2;
       }
 
       // ---- The fist ----
       const fist = fistRefs.current[team];
       if (!fist) continue;
       if (edge === 0) {
-        // Drops out of the sky, accelerating, knuckles down
-        const y = after > 0 ? 0.62 + after * after * 6 : SLAM_START_Y - (SLAM_START_Y - 0.62) * easeInCubic(tele);
+        // Charges up in the sky while GK raises his arms, then is launched: drops accelerating, knuckles down
+        const hover = SLAM_START_Y + Math.sin(age * 9) * 0.12 * (1 - launch);
+        const y =
+          after > 0
+            ? 0.62 + after * after * 6
+            : launch > 0
+              ? SLAM_START_Y - (SLAM_START_Y - 0.62) * easeInCubic(launch)
+              : hover;
         fist.position.set(gk.gkHandX, y, gk.gkHandZ);
-        fist.rotation.set(Math.PI / 2, 0, 0);
+        fist.rotation.set(Math.PI / 2, launch > 0 ? 0 : age * 3.2, 0);
         const squash = after > 0 && after < 0.12 ? 1 - Math.sin((after / 0.12) * Math.PI) * 0.18 : 1;
-        fist.scale.set(1.75, 1.75, 1.75 * squash);
+        const grow = 0.3 + 0.7 * easeOutCubic(raise);
+        fist.scale.set(1.75 * grow, 1.75 * grow, 1.75 * grow * squash);
       } else {
         // Winds up just outside the wall, then a short jab into its 2-unit edge zone
         const windX = edge * PUNCH_START_X;
         const jabX = gk.gkHandX;
         let x: number;
         if (after <= 0) {
-          const jab = Math.max(0, (tele - 0.7) / 0.3);
-          x = windX + edge * Math.sin(tele * Math.PI * 0.7) * 0.45 + (jabX - windX) * easeInCubic(jab);
+          // Charges just outside the wall (drawing back) while GK raises his arms, then jabs in
+          const cocked = windX + edge * 0.5 * easeOutCubic(raise);
+          x = cocked + (jabX - cocked) * easeInCubic(launch);
         } else if (gk.gkHandHit) {
           // Hit: ride behind the target as it's hurled into the far wall, then pull away
           const pull = Math.max(0, after - GODS_HAND_THROW_SEC);
@@ -171,9 +189,9 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
           // Whiff: no cross-court sweep - just recoil back out of the court
           x = jabX + edge * after * 4.5;
         }
-        fist.position.set(x, 0.95, gk.gkHandZ);
+        fist.position.set(x, 0.95 + (after <= 0 ? Math.sin(age * 9) * 0.06 * (1 - launch) : 0), gk.gkHandZ);
         fist.rotation.set(0, (-edge * Math.PI) / 2, 0);
-        fist.scale.setScalar(1.6);
+        fist.scale.setScalar(after <= 0 ? 1.6 * (0.3 + 0.7 * easeOutCubic(raise)) : 1.6);
       }
       fist.visible = fade > 0.02;
     }

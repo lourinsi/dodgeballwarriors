@@ -113,7 +113,6 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
       damageType: 'burn',
       visualType: 'demzo_hellfire',
       burnShared: true,
-      unblockableByShield: true,
       swapHand: false,
     });
   }
