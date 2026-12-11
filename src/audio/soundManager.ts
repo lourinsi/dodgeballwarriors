@@ -3,6 +3,7 @@ import { gameSettings, type GameSettingsStore } from '../game/settings';
 import {
   PRELOAD_COMBAT_CUE_IDS,
   SFX_MANIFEST,
+  WARRIOR_CUE_CLIPS,
   type AudioBus,
   type SoundCueId,
 } from './sfxManifest';
@@ -20,6 +21,9 @@ const IMA_STEP_TABLE = [
   11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794,
   32767,
 ] as const;
+
+/** One-shots longer than this are tracked so screen transitions can cut them */
+const LONG_ONE_SHOT_SEC = 1.5;
 
 /**
  * Decodes 4-bit IMA ADPCM WAV files (format tag 0x0011, used by the BGM WAVs
@@ -133,8 +137,9 @@ export class SoundManager {
 
   private readonly buffers = new Map<string, AudioBuffer>();
   private readonly inflightLoads = new Map<string, Promise<AudioBuffer | null>>();
-  private readonly lastPlayedClip = new Map<SoundCueId, string>();
+  private readonly lastPlayedClip = new Map<string, string>();
 
+  private readonly longOneShots = new Set<{ source: AudioBufferSourceNode; gain: GainNode }>();
   private bgmSource: AudioBufferSourceNode | null = null;
   private bgmLoading = false;
   private unlocked = false;
@@ -192,12 +197,12 @@ export class SoundManager {
     for (const ev of events) {
       switch (ev.type) {
         case 'throw': {
-          this.playCue('throw');
+          this.playCue('throw', ev.warriorId);
           break;
         }
 
         case 'hit': {
-          this.playCue('hit');
+          this.playCue('hit', ev.targetWarriorId);
           if (ev.targetWarriorId === 'cat') {
             this.playCue('cat_hurt');
           }
@@ -206,13 +211,13 @@ export class SoundManager {
         }
 
         case 'dodge': {
-          this.playCue('dodge');
+          this.playCue('dodge', ev.warriorId);
           this.vibrate(12);
           break;
         }
 
         case 'jump_start': {
-          this.playCue('jump_start');
+          this.playCue('jump_start', ev.warriorId);
           if (ev.warriorId === 'cat') {
             this.playCue('cat_jump');
           }
@@ -220,13 +225,23 @@ export class SoundManager {
         }
 
         case 'jump_land': {
-          this.playCue('jump_land');
+          this.playCue('jump_land', ev.warriorId);
           break;
         }
 
         case 'taunt': {
           if (ev.warriorId === 'cat') {
             this.playCue('cat_taunt');
+          }
+          break;
+        }
+
+        case 'countdown': {
+          if (ev.count > 0) {
+            this.playCue('countdown_tick');
+          } else {
+            this.playCue('countdown_go');
+            this.vibrate(20);
           }
           break;
         }
@@ -244,7 +259,7 @@ export class SoundManager {
     }
   }
 
-  public playCue(cueId: SoundCueId): void {
+  public playCue(cueId: SoundCueId, warriorId?: string): void {
     // Never create/schedule on a locked context: sources queued at
     // currentTime 0 on a suspended context would all fire at once on unlock.
     if (!this.unlocked || document.hidden) return;
@@ -258,7 +273,12 @@ export class SoundManager {
       void ctx.resume();
     }
 
-    const clipUrl = this.pickNonRepeatingClip(cueId, cue.clips);
+    const override = warriorId ? WARRIOR_CUE_CLIPS[warriorId]?.[cueId] : undefined;
+    const clips = override ?? cue.clips;
+    const clipUrl = this.pickNonRepeatingClip(
+      override ? `${cueId}:${warriorId}` : cueId,
+      clips,
+    );
     if (!clipUrl) {
       this.playSynthFallback(ctx, cueId, cue.bus);
       return;
@@ -412,7 +432,7 @@ export class SoundManager {
   };
 
   private pickNonRepeatingClip(
-    cueId: SoundCueId,
+    cueId: string,
     clips: readonly string[],
   ): string | null {
     if (clips.length === 0) return null;
@@ -486,7 +506,32 @@ export class SoundManager {
     source.connect(gain);
     gain.connect(this.busGains[bus]);
     source.start(0);
+
+    // Track long one-shots (KO gong, long whooshes) so screen changes can cut them
+    if (!loop && buffer.duration > LONG_ONE_SHOT_SEC) {
+      const entry = { source, gain };
+      this.longOneShots.add(entry);
+      source.onended = () => {
+        this.longOneShots.delete(entry);
+      };
+    }
   }
+
+  /** Quickly fades out lingering long one-shots (e.g. the 10s KO gong) */
+  public stopLongOneShots = (): void => {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    for (const { source, gain } of this.longOneShots) {
+      try {
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setTargetAtTime(0, now, 0.05);
+        source.stop(now + 0.3);
+      } catch {
+        // Already stopped
+      }
+    }
+    this.longOneShots.clear();
+  };
 
   /**
    * Lightweight Web Audio synthesized fallback so missing/uncached files never

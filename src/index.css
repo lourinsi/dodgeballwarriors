@@ -184,6 +184,282 @@ body,
   animation: settings-pop-in 140ms ease-out;
 }
 
+/* ==========================================================================
+   Screen flow: menu, select, countdown, modals (src/ui/*)
+   ========================================================================== */
+@keyframes screen-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.screen-fade-in {
+  animation: screen-fade-in 260ms ease-out;
+}
+
+.title-logo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 0.9;
+  font-family: "Arial Black", "Segoe UI Black", Impact, system-ui, sans-serif;
+  font-style: italic;
+  font-weight: 900;
+  paint-order: stroke fill;
+  transform: rotate(-4deg);
+  animation: title-bob 3.2s ease-in-out infinite;
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.55));
+}
+
+.title-logo-top {
+  font-size: clamp(30px, 10vw, 48px);
+  color: #e0f2fe;
+  -webkit-text-stroke: 7px #0c1a3a;
+  letter-spacing: 0.02em;
+}
+
+.title-logo-main {
+  font-size: clamp(40px, 13.5vw, 68px);
+  padding: 0 0.12em;
+  background: linear-gradient(180deg, #fff7c2 0%, #fcd34d 45%, #f59e0b 70%, #ea580c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 9px #3b1405;
+  letter-spacing: 0.01em;
+}
+
+@keyframes title-bob {
+  0%,
+  100% {
+    transform: rotate(-4deg) translateY(0);
+  }
+  50% {
+    transform: rotate(-3deg) translateY(-6px);
+  }
+}
+
+.play-btn {
+  position: relative;
+  border-radius: 22px;
+  padding: 14px 0 16px;
+  font-family: "Arial Black", "Segoe UI Black", Impact, system-ui, sans-serif;
+  font-style: italic;
+  font-size: 30px;
+  letter-spacing: 0.06em;
+  color: #fff;
+  -webkit-text-stroke: 1.5px #7c2d12;
+  paint-order: stroke fill;
+  background: linear-gradient(180deg, #fde047 0%, #f59e0b 55%, #ea580c 100%);
+  border: 3px solid #fff7d6;
+  box-shadow:
+    0 6px 0 #9a3412,
+    0 12px 24px rgba(0, 0, 0, 0.45),
+    inset 0 2px 0 rgba(255, 255, 255, 0.6);
+  transition:
+    transform 80ms ease-out,
+    box-shadow 80ms ease-out,
+    filter 120ms;
+}
+
+.play-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.play-btn:active:not(:disabled) {
+  transform: translateY(5px);
+  box-shadow:
+    0 1px 0 #9a3412,
+    0 4px 10px rgba(0, 0, 0, 0.45),
+    inset 0 2px 0 rgba(255, 255, 255, 0.6);
+}
+
+.fight-btn {
+  font-size: 26px;
+  padding: 10px 0 12px;
+  background: linear-gradient(180deg, #fb7185 0%, #ef4444 55%, #b91c1c 100%);
+  -webkit-text-stroke: 1.5px #4c0519;
+  box-shadow:
+    0 6px 0 #7f1d1d,
+    0 12px 24px rgba(0, 0, 0, 0.45),
+    inset 0 2px 0 rgba(255, 255, 255, 0.5);
+}
+
+.fight-btn:disabled {
+  background: linear-gradient(180deg, #64748b 0%, #334155 100%);
+  -webkit-text-stroke: 1px #0f172a;
+  border-color: #94a3b8;
+  box-shadow: 0 4px 0 #1e293b;
+  opacity: 0.85;
+}
+
+.menu-btn {
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 900;
+  color: #f8fafc;
+  background: rgba(30, 41, 59, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 3px 0 rgba(2, 6, 23, 0.9);
+  transition: transform 80ms ease-out;
+}
+
+.menu-btn:active {
+  transform: translateY(2px);
+}
+
+.menu-btn-primary {
+  background: linear-gradient(180deg, #38bdf8 0%, #2563eb 100%);
+  border-color: rgba(186, 230, 253, 0.6);
+  box-shadow: 0 3px 0 #1e3a8a;
+}
+
+.stat-badge {
+  border-radius: 999px;
+  background: rgba(2, 6, 23, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 1px 8px;
+  font-size: 10px;
+  font-weight: 900;
+  color: #e2e8f0;
+}
+
+.roster-strip {
+  scrollbar-width: none;
+}
+
+.roster-strip::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes modal-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.85) translateY(10px);
+  }
+  70% {
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.modal-pop {
+  animation: modal-pop 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+/* Let the K.O.! slam land before the summary card pops in */
+.modal-pop-delayed {
+  animation-delay: 900ms;
+}
+
+.end-title {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 5px #020617;
+  font-family: "Arial Black", "Segoe UI Black", Impact, system-ui, sans-serif;
+}
+
+.countdown-callout {
+  opacity: 0;
+  font-family: "Arial Black", "Segoe UI Black", Impact, system-ui, sans-serif;
+  font-style: italic;
+  font-weight: 900;
+  line-height: 1;
+  paint-order: stroke fill;
+  white-space: nowrap;
+}
+
+.countdown-callout[data-beat="number"] {
+  font-size: 120px;
+  color: #ffffff;
+  -webkit-text-stroke: 10px #0c1a3a;
+  text-shadow: 0 8px 0 #020617, 0 0 34px rgba(56, 189, 248, 0.8);
+}
+
+.countdown-callout[data-beat="fight"] {
+  font-size: 78px;
+  background: linear-gradient(180deg, #fff7c2 0%, #fcd34d 45%, #f97316 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 9px #450a0a;
+  filter: drop-shadow(0 0 26px rgba(249, 115, 22, 0.85));
+}
+
+.countdown-callout.is-playing {
+  animation: countdown-slam 780ms cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+
+.countdown-callout[data-beat="fight"].is-playing {
+  animation: countdown-fight 1100ms cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+}
+
+.countdown-callout[data-calm="1"].is-playing {
+  animation: combat-popup-calm 780ms linear forwards;
+}
+
+@keyframes countdown-slam {
+  0% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(0.92);
+  }
+  34% {
+    transform: scale(1.04);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes countdown-fight {
+  0% {
+    opacity: 0;
+    transform: scale(0.3) rotate(-12deg);
+  }
+  20% {
+    opacity: 1;
+    transform: scale(1.18) rotate(-5deg);
+  }
+  32% {
+    transform: scale(1) rotate(-5deg);
+  }
+  72% {
+    opacity: 1;
+    transform: scale(1.03) rotate(-5deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.4) rotate(-5deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-logo,
+  .modal-pop,
+  .screen-fade-in {
+    animation: none;
+  }
+  .countdown-callout.is-playing,
+  .countdown-callout[data-beat="fight"].is-playing {
+    animation: combat-popup-calm 780ms linear forwards;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .combat-popup.is-playing,
   .combat-popup[data-variant="ko"].is-playing {

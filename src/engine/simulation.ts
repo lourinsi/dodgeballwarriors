@@ -1,6 +1,7 @@
 import {
   ARENA_HALF_LENGTH,
   CAT_LEAP_PEAK_HEIGHT,
+  COUNTDOWN_SEC,
   FIGHTER_MAX_ULT_CHARGE,
   FIGHTER_RADIUS,
   HIT_FLASH_DURATION_SEC,
@@ -30,6 +31,7 @@ import {
   type FighterStatusType,
   type GameStateSnapshot,
   type ImpactEffectState,
+  type MatchPhase,
   type PlayerInput,
   type Projectile,
   type SimEvent,
@@ -44,6 +46,11 @@ import {
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
+}
+
+/** 3, 2, 1 beat for the remaining countdown seconds */
+function countdownBeat(secondsLeft: number): number {
+  return clamp(Math.ceil(secondsLeft / (COUNTDOWN_SEC / 3) - 1e-6), 1, 3);
 }
 
 function createInitialSkills(warrior: WarriorDefinition): FighterSkills {
@@ -108,6 +115,9 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
       stunned: 0,
     },
     skills: createInitialSkills(warrior),
+    hitsLanded: 0,
+    dodgesCount: 0,
+    damageDealt: 0,
   };
 }
 
@@ -151,6 +161,8 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
   const f1 = cloneFighter(source.fighters[1]);
   return {
     tick: source.tick,
+    phase: source.phase,
+    countdownTimer: source.countdownTimer,
     timeRemaining: source.timeRemaining,
     status: source.status,
     winner: source.winner,
@@ -184,6 +196,8 @@ export class GameSimulation {
     const f1 = createInitialFighter(1, this.warriorIds[1]);
     return {
       tick: 0,
+      phase: 'countdown',
+      countdownTimer: COUNTDOWN_SEC,
       timeRemaining: MATCH_DURATION_SEC,
       status: 'playing',
       winner: null,
@@ -196,12 +210,26 @@ export class GameSimulation {
     };
   }
 
-  public reset(warriorIds?: [string, string]): void {
+  /**
+   * Fully resets HP, cooldowns, statuses, projectiles, impacts, hitstop,
+   * stats and the event buffer. Defaults to a fresh 'countdown' phase.
+   */
+  public reset(warriorIds?: [string, string], phase: MatchPhase = 'countdown'): void {
     if (warriorIds) {
       this.warriorIds = warriorIds;
     }
     this.state = this.createInitialState();
     this.events = [];
+    this.setPhase(phase);
+  }
+
+  /** Moves to a flow phase without touching fighters (countdown restarts its timer) */
+  public setPhase(phase: MatchPhase): void {
+    this.state.phase = phase;
+    if (phase === 'countdown') {
+      this.state.countdownTimer = COUNTDOWN_SEC;
+      this.emit({ type: 'countdown', count: 3 });
+    }
   }
 
   /** Returns and clears all events emitted since the last drain */
@@ -345,7 +373,23 @@ export class GameSimulation {
       return;
     }
 
-    if (this.state.status !== 'playing') {
+    // Pre-match countdown: tick 3 -> 2 -> 1 -> FIGHT!, then unlock combat
+    if (this.state.phase === 'countdown') {
+      const before = countdownBeat(this.state.countdownTimer);
+      this.state.countdownTimer = Math.max(0, this.state.countdownTimer - dt);
+      if (this.state.countdownTimer <= 0) {
+        this.state.phase = 'playing';
+        this.emit({ type: 'countdown', count: 0 });
+      } else {
+        const after = countdownBeat(this.state.countdownTimer);
+        if (after !== before) {
+          this.emit({ type: 'countdown', count: after });
+        }
+      }
+    }
+
+    // Menu / select / countdown / ended: fighters idle, nothing advances combat
+    if (this.state.phase !== 'playing' || this.state.status !== 'playing') {
       for (const fighter of this.state.fighters) {
         fighter.vx = 0;
         fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
@@ -421,6 +465,7 @@ export class GameSimulation {
     const loser =
       winner === 'draw' ? null : this.state.fighters[winner === 0 ? 1 : 0];
     this.state.hitstopTimer = HITSTOP_KO_SEC;
+    this.state.phase = 'ended';
     this.emit({
       type: 'ko',
       winner,
@@ -524,6 +569,7 @@ export class GameSimulation {
       if (this.isInvulnerable(target)) {
         if (overlaps && !proj.dodgedBy) {
           proj.dodgedBy = true;
+          target.dodgesCount += 1;
           this.emit({
             type: 'dodge',
             team: target.team,
@@ -539,7 +585,10 @@ export class GameSimulation {
       const attacker = this.state.fighters[proj.ownerTeam];
 
       if (overlaps) {
+        const dealt = Math.min(target.hp, proj.damage);
         target.hp = Math.max(0, target.hp - proj.damage);
+        attacker.hitsLanded += 1;
+        attacker.damageDealt += dealt;
         target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
         target.ultCharge = Math.min(
           target.maxUltCharge,

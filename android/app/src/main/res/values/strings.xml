@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Dodge Ball Warriors</string>
+    <string name="title_activity_main">Dodge Ball Warriors</string>
+    <string name="package_name">com.dodgeballwarriors.game</string>
+    <string name="custom_url_scheme">com.dodgeballwarriors.game</string>
+</resources>

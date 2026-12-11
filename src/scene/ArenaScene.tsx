@@ -8,6 +8,7 @@ import {
 } from './BattleEntities';
 import { CameraRig } from './CameraRig';
 import { Court } from './Court';
+import { SelectStage } from './SelectStage';
 import { VfxLayer } from './VfxLayer';
 
 function ArenaLighting({ localTeam }: { localTeam: Team }) {
@@ -82,6 +83,7 @@ export function ArenaScene({
         onProjectWorldPoint={onProjectWorldPoint}
       />
       <VfxLayer session={session} />
+      <SelectStage session={session} localTeam={localTeam} />
     </Canvas>
   );
 }

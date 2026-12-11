@@ -2,6 +2,7 @@ import { computeAiInput } from '../engine/ai';
 import { SIMULATION_STEP_SEC } from '../engine/constants';
 import {
   SKILL_SLOTS,
+  type AiDifficulty,
   type GameStateSnapshot,
   type PlayerInput,
   type SkillSlot,
@@ -15,6 +16,7 @@ export interface InputConfigSnapshot {
   readonly controlMode: ControlMode;
   readonly matchMode: MatchMode;
   readonly localTeam: Team;
+  readonly aiDifficulty: AiDifficulty;
   readonly pressedSlots: Readonly<Record<SkillSlot, boolean>>;
 }
 
@@ -70,6 +72,7 @@ export class GameInputController {
     this.config = {
       controlMode: detectDefaultControlMode(),
       matchMode: 'solo',
+      aiDifficulty: 'normal',
       localTeam: initialLocalTeam,
       pressedSlots: EMPTY_PRESSED_SLOTS,
     };
@@ -118,6 +121,12 @@ export class GameInputController {
     if (this.config.localTeam === team) return;
     this.clearTransientInputs();
     this.config = { ...this.config, localTeam: team };
+    this.emitChange();
+  };
+
+  public setAiDifficulty = (aiDifficulty: AiDifficulty): void => {
+    if (this.config.aiDifficulty === aiDifficulty) return;
+    this.config = { ...this.config, aiDifficulty };
     this.emitChange();
   };
 
@@ -181,7 +190,7 @@ export class GameInputController {
         r: this.isTouchSkillActive('r'),
       };
       const botTeam: Team = localTeam === 0 ? 1 : 0;
-      const botInput = computeAiInput(state, botTeam, SIMULATION_STEP_SEC);
+      const botInput = computeAiInput(state, botTeam, SIMULATION_STEP_SEC, this.config.aiDifficulty);
       result = localTeam === 0 ? [localInput, botInput] : [botInput, localInput];
     } else if (matchMode === 'local2p') {
       // PC Local 2P: P1 (Team 0) uses A/D + QWER; P2 (Team 1) uses Arrows + Numpad 1-4 / UIOP
@@ -241,7 +250,7 @@ export class GameInputController {
       };
 
       const botTeam: Team = localTeam === 0 ? 1 : 0;
-      const botInput = computeAiInput(state, botTeam, SIMULATION_STEP_SEC);
+      const botInput = computeAiInput(state, botTeam, SIMULATION_STEP_SEC, this.config.aiDifficulty);
       result = localTeam === 0 ? [localInput, botInput] : [botInput, localInput];
     }
 

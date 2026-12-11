@@ -9,6 +9,8 @@ export type SoundCueId =
   | 'ko'
   | 'victory'
   | 'defeat'
+  | 'countdown_tick'
+  | 'countdown_go'
   | 'ui_click'
   | 'cat_taunt'
   | 'cat_hurt'
@@ -36,8 +38,6 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'sfx',
     clips: [
       '/sfx/RegularAttack.wav', // RegularAttack / whoosh
-      '/sfx/God\'sKnight_SwordThrow.wav', // Fast throw swipe 1
-      '/sfx/God\'sKnight_SwordThrow2.wav', // Fast throw swipe 2
     ],
     volume: 0.72,
     pitchJitter: 0.04,
@@ -48,8 +48,6 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'sfx',
     clips: [
       '/sfx/Golf Ball Hit - Gaming Sound Effect HD.wav', // Ball Hit HD smack
-      '/sfx/Hentopius_Flicked.wav', // Crisp impact slap
-      '/sfx/WitchSmn_Crack.wav', // Impact crack
     ],
     volume: 0.85,
     pitchJitter: 0.04,
@@ -59,9 +57,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     id: 'dodge',
     bus: 'sfx',
     clips: [
-      '/sfx/FastBoy_Dodges1.wav', // FastBoy_Dodges1
-      '/sfx/FastBoy_Dodges2.wav', // FastBoy_Dodges2
-      '/sfx/FastBoy_Dodges3.wav', // FastBoy_Dodges3
+      // generic: synth fallback (warrior-specific clips live in WARRIOR_CUE_CLIPS)
     ],
     volume: 0.78,
     pitchJitter: 0.03,
@@ -71,8 +67,6 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     id: 'jump_start',
     bus: 'sfx',
     clips: [
-      '/sfx/FastBoy_DodgeIncrease.wav', // Springy upward dodge boost
-      '/sfx/FastBoy_BallBoost.wav', // BallBoost leap whoosh
     ],
     volume: 0.65,
     pitchJitter: 0.03,
@@ -82,8 +76,6 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     id: 'jump_land',
     bus: 'sfx',
     clips: [
-      '/sfx/Boar_Flummery.wav', // Boar_Flummery (soft thump)
-      '/sfx/Boar_Flummery1.wav', // Boar_Flummery1 (soft thump)
     ],
     volume: 0.55,
     pitchJitter: 0.03,
@@ -111,6 +103,20 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'sfx',
     clips: [],
     volume: 0.8,
+  },
+
+  countdown_tick: {
+    id: 'countdown_tick',
+    bus: 'sfx',
+    clips: ['/sfx/Cooldown.wav'], // Clicks::Cooldown (short tick)
+    volume: 0.75,
+  },
+
+  countdown_go: {
+    id: 'countdown_go',
+    bus: 'sfx',
+    clips: ['/sfx/small cowbell.wav'], // Clicks::small cowbell (FIGHT! chime)
+    volume: 0.85,
   },
 
   ui_click: {
@@ -179,8 +185,36 @@ export const PRELOAD_COMBAT_CUE_IDS: readonly SoundCueId[] = [
   'jump_start',
   'jump_land',
   'ko',
+  'countdown_tick',
+  'countdown_go',
   'ui_click',
   'cat_taunt',
   'cat_hurt',
   'cat_jump',
 ];
+
+/**
+ * Warrior-flavoured clip pools. A cue triggered by a warrior listed here uses
+ * these clips instead of the neutral generic ones, so e.g. FastBoy dodge sounds
+ * never play in a Cat vs Cat match.
+ */
+export const WARRIOR_CUE_CLIPS: Readonly<
+  Record<string, Partial<Record<SoundCueId, readonly string[]>>>
+> = {
+  fastboy: {
+    dodge: ['/sfx/FastBoy_Dodges1.wav', '/sfx/FastBoy_Dodges2.wav', '/sfx/FastBoy_Dodges3.wav'],
+    jump_start: ['/sfx/FastBoy_DodgeIncrease.wav', '/sfx/FastBoy_BallBoost.wav'],
+  },
+  broar: {
+    jump_land: ['/sfx/Boar_Flummery.wav', '/sfx/Boar_Flummery1.wav'],
+  },
+  godsknight: {
+    throw: ['/sfx/God\'sKnight_SwordThrow.wav', '/sfx/God\'sKnight_SwordThrow2.wav'],
+  },
+  hentopius: {
+    hit: ['/sfx/Hentopius_Flicked.wav'],
+  },
+  witch: {
+    hit: ['/sfx/WitchSmn_Crack.wav'],
+  },
+};

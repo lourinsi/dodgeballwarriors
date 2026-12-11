@@ -44,6 +44,8 @@ export const DODGEBALL_REST_Y = 0.45;
 export const SIMULATION_STEP_SEC = 1 / 60;
 export const MAX_FRAME_DELTA_SEC = 0.1;
 export const MATCH_DURATION_SEC = 120;
+/** 3 -> 2 -> 1 -> FIGHT! (each beat = COUNTDOWN_SEC / 3) */
+export const COUNTDOWN_SEC = 2.4;
 
 /** Default fighter & projectile physical parameters */
 export const FIGHTER_MAX_HP = 100;

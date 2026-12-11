@@ -1,11 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
-import type { GameSimulation } from '../engine/simulation';
 import type { SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { ProjectilesLayer } from './ProjectilesLayer';
-import { CatRig } from './warriors/CatRig';
+import { WarriorRig } from './warriors/WarriorRig';
 
 export type TauntBubbleProjectHandler = (
   team: Team,
@@ -25,22 +24,6 @@ export interface ProjectedCombatEvent {
 export type CombatPopupProjectorCallback = (
   projectedEvents: readonly ProjectedCombatEvent[],
 ) => void;
-
-function WarriorRig({
-  simulation,
-  team,
-  warriorId,
-}: {
-  simulation: GameSimulation;
-  team: Team;
-  warriorId: string;
-}) {
-  switch (warriorId) {
-    case 'cat':
-    default:
-      return <CatRig simulation={simulation} team={team} />;
-  }
-}
 
 /**
  * Projects 3D fighter taunt coordinates (in useFrame) and discrete SimEvents
@@ -133,21 +116,19 @@ export function BattleEntities({
   onProjectTaunt?: TauntBubbleProjectHandler;
   onProjectWorldPoint?: CombatPopupProjectorCallback;
 }) {
-  const initialState = session.simulation.getState();
+  const roster = useSyncExternalStore(session.subscribeRoster, session.getRoster);
 
   return (
     <group name="battle-entities">
-      <WarriorRig
-        simulation={session.simulation}
-        team={0}
-        warriorId={initialState.fighters[0].warriorId}
-      />
-      <WarriorRig
-        simulation={session.simulation}
-        team={1}
-        warriorId={initialState.fighters[1].warriorId}
-      />
-      <ProjectilesLayer simulation={session.simulation} />
+      {([0, 1] as const).map((team) => (
+        <WarriorRig
+          key={`${team}-${roster[team]}`}
+          simulation={session.simulation}
+          team={team}
+          warriorId={roster[team]}
+        />
+      ))}
+      <ProjectilesLayer simulation={session.simulation} roster={roster} />
       <SceneOverlayProjector
         session={session}
         onProjectTaunt={onProjectTaunt}

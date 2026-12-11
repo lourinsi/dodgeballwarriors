@@ -1,32 +1,41 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { soundManager } from './audio/soundManager';
 import type { Team } from './engine/types';
-import { GameSession } from './game/session';
+import { attachNativeBackButton } from './game/nativeBackButton';
+import { GameSession, isMatchPhase } from './game/session';
 import { ArenaScene } from './scene/ArenaScene';
 import type { ProjectedCombatEvent } from './scene/BattleEntities';
 import { CombatPopups, type CombatPopupsHandle } from './ui/CombatPopups';
+import { CountdownCallout } from './ui/CountdownCallout';
 import { GameHud, type TauntBubbleDomRefs } from './ui/GameHud';
+import { MainMenu } from './ui/MainMenu';
 import { PortraitShell } from './ui/PortraitShell';
+import { WarriorSelect } from './ui/WarriorSelect';
 
+/**
+ * Root: one persistent 3D <Canvas> for every screen (no WebGL context churn)
+ * with phase-driven overlays: Main Menu -> Warrior Select -> countdown ->
+ * match HUD -> post-match summary.
+ */
 export function App() {
   const [session] = useState(() => new GameSession());
   const tauntBubbleRefs = useRef<TauntBubbleDomRefs>([null, null]);
   const lastTextsRef = useRef<[string | null, string | null]>([null, null]);
   const popupsRef = useRef<CombatPopupsHandle>(null);
 
-  useEffect(() => {
-    return session.input.attach();
-  }, [session]);
+  const flow = useSyncExternalStore(session.subscribeFlow, session.getFlow);
+  const inputConfig = useSyncExternalStore(session.input.subscribe, session.input.getConfig);
+  const inMatch = isMatchPhase(flow.phase);
 
-  // Web Audio: unlock on first gesture, route SimEvents to SFX/voice/haptics
+  useEffect(() => session.input.attach(), [session]);
+  useEffect(() => attachNativeBackButton(session), [session]);
+
+  // Web Audio: unlock on first gesture, route SimEvents to SFX / voice / haptics
   useEffect(() => {
     const detachAudio = soundManager.attach();
     const unsubscribe = session.subscribeEvents((events) => {
       const { matchMode, localTeam } = session.input.getConfig();
-      soundManager.handleSimEvents(
-        events,
-        matchMode === 'solo' ? localTeam : null,
-      );
+      soundManager.handleSimEvents(events, matchMode === 'solo' ? localTeam : null);
     });
     return () => {
       unsubscribe();
@@ -34,22 +43,33 @@ export function App() {
     };
   }, [session]);
 
-  const handleProjectWorldPoint = useCallback(
-    (projected: readonly ProjectedCombatEvent[]) => {
-      popupsRef.current?.spawn(projected);
-    },
-    [],
-  );
+  // Cut lingering long one-shots (KO gong, long whooshes) whenever a new screen / match starts
+  useEffect(() => {
+    if (flow.phase === 'countdown' || flow.phase === 'menu' || flow.phase === 'select') {
+      soundManager.stopLongOneShots();
+    }
+  }, [flow.phase]);
+
+  // Escape toggles pause during the countdown or a live match
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.repeat) return;
+      const { phase } = session.getFlow();
+      if (phase === 'countdown' || phase === 'playing') {
+        session.togglePause();
+        soundManager.playUiClick();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [session]);
+
+  const handleProjectWorldPoint = useCallback((projected: readonly ProjectedCombatEvent[]) => {
+    popupsRef.current?.spawn(projected);
+  }, []);
 
   const handleProjectTaunt = useCallback(
-    (
-      team: Team,
-      text: string | null,
-      px: number,
-      py: number,
-      opacity: number,
-      scale: number,
-    ) => {
+    (team: Team, text: string | null, px: number, py: number, opacity: number, scale: number) => {
       const el = tauntBubbleRefs.current[team];
       if (!el) return;
 
@@ -73,11 +93,6 @@ export function App() {
     [],
   );
 
-  const inputConfig = useSyncExternalStore(
-    session.input.subscribe,
-    session.input.getConfig,
-  );
-
   return (
     <PortraitShell>
       <div className="absolute inset-0">
@@ -89,7 +104,10 @@ export function App() {
         />
       </div>
       <CombatPopups ref={popupsRef} session={session} />
-      <GameHud session={session} tauntBubbleRefs={tauntBubbleRefs} />
+      <CountdownCallout session={session} />
+      {flow.phase === 'menu' && <MainMenu session={session} />}
+      {flow.phase === 'select' && <WarriorSelect session={session} />}
+      {inMatch && <GameHud session={session} tauntBubbleRefs={tauntBubbleRefs} />}
     </PortraitShell>
   );
 }

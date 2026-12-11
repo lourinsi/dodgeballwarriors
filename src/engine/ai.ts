@@ -1,6 +1,7 @@
 import { PLAYER_MAX_X, PLAYER_MIN_X } from './constants';
 import {
   createEmptyPlayerInput,
+  type AiDifficulty,
   type GameState,
   type PlayerInput,
   type Projectile,
@@ -12,6 +13,64 @@ interface IncomingThreat {
   timeToArrival: number;
 }
 
+interface AiTuning {
+  /** How far ahead (seconds) incoming balls are noticed */
+  reactionWindow: number;
+  /** Extra lateral margin used when deciding a ball is dangerous */
+  dodgeMargin: number;
+  /** Latest time-to-arrival at which the AI will still leap over a ball */
+  leapWindow: number;
+  /** Fraction of leap opportunities actually taken (deterministic by tick) */
+  leapAccuracy: number;
+  /** Fraction of Q throws followed by a W double-throw combo */
+  comboRate: number;
+  /** Max lateral offset to consider itself lined up for a shot */
+  aimTolerance: number;
+  /** Throw anyway every N ticks to keep pressure */
+  pressureEvery: number;
+  /** Strafe speed multiplier */
+  moveScale: number;
+}
+
+const AI_TUNING: Readonly<Record<AiDifficulty, AiTuning>> = {
+  chill: {
+    reactionWindow: 0.5,
+    dodgeMargin: 0.3,
+    leapWindow: 0.14,
+    leapAccuracy: 0.35,
+    comboRate: 0.2,
+    aimTolerance: 0.85,
+    pressureEvery: 110,
+    moveScale: 0.72,
+  },
+  normal: {
+    reactionWindow: 0.92,
+    dodgeMargin: 0.62,
+    leapWindow: 0.24,
+    leapAccuracy: 0.8,
+    comboRate: 0.66,
+    aimTolerance: 1.25,
+    pressureEvery: 64,
+    moveScale: 1,
+  },
+  sweaty: {
+    reactionWindow: 1.15,
+    dodgeMargin: 0.8,
+    leapWindow: 0.3,
+    leapAccuracy: 1,
+    comboRate: 1,
+    aimTolerance: 1.6,
+    pressureEvery: 40,
+    moveScale: 1,
+  },
+};
+
+/** Deterministic 0..1 pseudo-random value from the tick (keeps replays stable) */
+function tickNoise(tick: number, salt: number): number {
+  const x = Math.sin(tick * 12.9898 + salt * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
 /**
  * Pure TypeScript AI controller for Solo ("Vs AI") mode.
  * Zero React, Three.js, or DOM imports.
@@ -20,13 +79,15 @@ export function computeAiInput(
   state: Readonly<GameState>,
   aiTeam: Team,
   dt: number,
+  difficulty: AiDifficulty = 'normal',
 ): PlayerInput {
   void dt;
 
-  if (state.status !== 'playing') {
+  if (state.phase !== 'playing' || state.status !== 'playing') {
     return createEmptyPlayerInput();
   }
 
+  const tune = AI_TUNING[difficulty];
   const ai = state.fighters[aiTeam];
   const opponentTeam: Team = aiTeam === 0 ? 1 : 0;
   const opponent = state.fighters[opponentTeam];
@@ -35,15 +96,14 @@ export function computeAiInput(
   const threats: IncomingThreat[] = [];
   for (const proj of state.projectiles) {
     if (proj.ownerTeam === aiTeam || proj.vz === 0) continue;
-    const dz = ai.z - proj.z;
-    const tta = dz / proj.vz;
-    if (tta > -0.05 && tta < 0.92) {
+    const tta = (ai.z - proj.z) / proj.vz;
+    if (tta > -0.05 && tta < tune.reactionWindow) {
       threats.push({ proj, timeToArrival: tta });
     }
   }
   threats.sort((a, b) => a.timeToArrival - b.timeToArrival);
 
-  const dodgeCorridor = ai.radius + 0.45 + 0.62;
+  const dodgeCorridor = ai.radius + 0.45 + tune.dodgeMargin;
   const primaryThreat =
     threats.find((t) => Math.abs(t.proj.x - ai.x) < dodgeCorridor) ?? null;
 
@@ -55,22 +115,23 @@ export function computeAiInput(
     const lateralGap = Math.abs(proj.x - ai.x);
     const hitDangerWidth = ai.radius + proj.radius + 0.16;
 
-    // Reactive Cat Jump (E): leap over very close / unavoidable shots or multi-ball traps
+    // Reactive leap (E) over very close / unavoidable shots or multi-ball traps
     const multiBallPinch =
       threats.length >= 2 &&
       Math.abs(threats[0].proj.x - threats[1].proj.x) > 0.65 &&
       timeToArrival < 0.36;
 
-    if (
-      ai.skills.e.cooldown <= 0 &&
-      ai.jumpTimer <= 0 &&
-      ((timeToArrival > 0 && timeToArrival < 0.24 && lateralGap < hitDangerWidth) ||
-        multiBallPinch)
-    ) {
+    const wantsLeap =
+      (timeToArrival > 0 && timeToArrival < tune.leapWindow && lateralGap < hitDangerWidth) ||
+      multiBallPinch;
+    // Decide once per projectile so chill AI doesn't re-roll every tick
+    const takesLeap = tickNoise(proj.id, 3) < tune.leapAccuracy;
+
+    if (ai.skills.e.cooldown <= 0 && ai.jumpTimer <= 0 && wantsLeap && takesLeap) {
       useJumpE = true;
     }
 
-    // Steer away toward the side with more court room when pinched, or away from ball center
+    // Steer toward the side with more court room when pinched, or away from the ball
     const roomLeft = ai.x - PLAYER_MIN_X;
     const roomRight = PLAYER_MAX_X - ai.x;
 
@@ -84,7 +145,7 @@ export function computeAiInput(
       moveX = roomRight >= roomLeft ? 1 : -1;
     }
   } else {
-    // Smooth natural strafing toward opponent's X with gentle organic imperfection
+    // Smooth natural strafing toward the opponent's X with organic imperfection
     const organicOffset =
       Math.sin(state.tick * 0.041 + aiTeam * 1.9) * 1.08 +
       Math.cos(state.tick * 0.019) * 0.42;
@@ -97,11 +158,12 @@ export function computeAiInput(
       moveX = Math.max(-1, Math.min(1, deltaX * 1.75));
     }
   }
+  moveX *= tune.moveScale;
 
-  // 2. Offense (Q Paw Toss + occasional W Quick Paw ~0.2s combo follow-up)
+  // 2. Offense (Q + occasional W ~0.2s combo follow-up)
   const opponentAirborne = opponent.jumpTimer > 0.2;
-  const alignedForShot = Math.abs(ai.x - opponent.x) < 1.25;
-  const pressureTick = state.tick % 64 === 0;
+  const alignedForShot = Math.abs(ai.x - opponent.x) < tune.aimTolerance;
+  const pressureTick = state.tick % tune.pressureEvery === 0;
 
   const useThrowQ =
     !opponentAirborne &&
@@ -110,10 +172,9 @@ export function computeAiInput(
     state.tick > 24 &&
     (alignedForShot || pressureTick);
 
-  // Chain W ~0.18s–0.28s after Q on ~2/3 of combos for rapid 1-2 double yarn bursts
   const qTimeSinceCast = ai.skills.q.maxCooldown - ai.skills.q.cooldown;
   const comboWindow = qTimeSinceCast >= 0.17 && qTimeSinceCast <= 0.29;
-  const wantsCombo = (state.tick >> 4) % 3 !== 0;
+  const wantsCombo = tickNoise(state.tick >> 4, 7) < tune.comboRate;
   const useSkillW =
     !useThrowQ &&
     !opponentAirborne &&
@@ -121,11 +182,10 @@ export function computeAiInput(
     ai.throwLockout <= 0 &&
     comboWindow &&
     wantsCombo &&
-    Math.abs(ai.x - opponent.x) < 1.75;
+    Math.abs(ai.x - opponent.x) < tune.aimTolerance + 0.5;
 
-  // 3. Personality (R Taunt): cheeky rare emote right after landing a hit or leaping a shot
-  const justLandedHit =
-    opponent.hitFlashTimer > 0.17 && state.tick % 5 === 0;
+  // 3. Personality (R taunt): cheeky emote after landing a hit or leaping a shot
+  const justLandedHit = opponent.hitFlashTimer > 0.17 && state.tick % 5 === 0;
   const stylishMidAirDodge =
     ai.jumpTimer > 0.18 &&
     ai.jumpTimer < 0.32 &&
@@ -149,6 +209,7 @@ export function computeAiInput(
 export function computeBotInput(
   state: Readonly<GameState>,
   botTeam: Team,
+  difficulty: AiDifficulty = 'normal',
 ): PlayerInput {
-  return computeAiInput(state, botTeam, 1 / 60);
+  return computeAiInput(state, botTeam, 1 / 60, difficulty);
 }

@@ -75,6 +75,10 @@ export interface FighterState {
   throwAnimTimer: number;
   statuses: FighterStatuses;
   skills: FighterSkills;
+  /** Per-match battle highlights for the post-match summary */
+  hitsLanded: number;
+  dodgesCount: number;
+  damageDealt: number;
 }
 
 export interface FighterHud {
@@ -136,7 +140,16 @@ export interface WarriorDefinition {
   ) => boolean;
 }
 
+/** Result state of the current match ('playing' until a KO or time-up) */
 export type MatchStatus = 'playing' | 'ko' | 'timeup';
+
+/**
+ * Screen / flow phase. Only 'playing' advances combat; 'countdown' keeps
+ * fighters idling on their baselines; 'menu' / 'select' are idle backdrops.
+ */
+export type MatchPhase = 'menu' | 'select' | 'countdown' | 'playing' | 'ended';
+
+export type AiDifficulty = 'chill' | 'normal' | 'sweaty';
 
 /**
  * Discrete gameplay events emitted by the simulation each tick and drained by
@@ -180,7 +193,9 @@ export type SimEvent =
       loserWarriorId?: string;
       x: number;
       z: number;
-    };
+    }
+  /** Pre-match countdown beat: 3, 2, 1, then 0 = "FIGHT!" */
+  | { type: 'countdown'; count: number };
 
 export type SimEventType = SimEvent['type'];
 
@@ -190,6 +205,9 @@ export type SimEventType = SimEvent['type'];
  */
 export interface GameStateSnapshot {
   tick: number;
+  phase: MatchPhase;
+  /** Seconds left in the pre-match countdown (only meaningful in 'countdown') */
+  countdownTimer: number;
   timeRemaining: number;
   status: MatchStatus;
   winner: Team | 'draw' | null;
