@@ -22,6 +22,7 @@ type PopupVariant =
   | 'stun'
   | 'wall'
   | 'witchheal'
+  | 'cost'
   | 'winion';
 
 export interface CombatPopupsHandle {
@@ -85,7 +86,7 @@ export function CombatPopups({
           for (const { event, px, py } of projected) {
             switch (event.type) {
               case 'hit': {
-                const localHurt = matchMode === 'solo' && event.target === localTeam;
+                const localHurt = (matchMode === 'solo' || matchMode === 'online') && event.target === localTeam;
                 const jitterX = (Math.random() - 0.5) * 26;
                 show(
                   `-${Math.round(event.damage)}`,
@@ -135,6 +136,10 @@ export function CombatPopups({
                 // Gentle drifting +1s: jitter sideways so back-to-back ticks don't stack
                 const jitterX = (Math.random() - 0.5) * 30;
                 show(`+${event.amount} HP`, 'witchheal', `${(px + jitterX).toFixed(1)}px`, `${(py - 6).toFixed(1)}px`);
+                break;
+              }
+              case 'hp_cost': {
+                show(`-${event.amount} HP`, 'cost', `${px.toFixed(1)}px`, `${(py - 6).toFixed(1)}px`);
                 break;
               }
               case 'winion_death': {

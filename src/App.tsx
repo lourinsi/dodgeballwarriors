@@ -3,22 +3,26 @@ import { soundManager } from './audio/soundManager';
 import type { Team } from './engine/types';
 import { attachNativeBackButton } from './game/nativeBackButton';
 import { GameSession, isMatchPhase } from './game/session';
+import { OnlineSession } from './net/onlineSession';
 import { ArenaScene } from './scene/ArenaScene';
 import type { ProjectedCombatEvent } from './scene/BattleEntities';
 import { CombatPopups, type CombatPopupsHandle } from './ui/CombatPopups';
 import { CountdownCallout } from './ui/CountdownCallout';
 import { GameHud, type TauntBubbleDomRefs } from './ui/GameHud';
 import { MainMenu } from './ui/MainMenu';
+import { OnlineLobby } from './ui/OnlineLobby';
+import { OpponentDisconnectedModal } from './ui/onlineWidgets';
 import { PortraitShell } from './ui/PortraitShell';
 import { WarriorSelect } from './ui/WarriorSelect';
 
 /**
  * Root: one persistent 3D <Canvas> for every screen (no WebGL context churn)
- * with phase-driven overlays: Main Menu -> Warrior Select -> countdown ->
- * match HUD -> post-match summary.
+ * with phase-driven overlays: Main Menu -> (Online Lobby ->) Warrior Select ->
+ * countdown -> match HUD -> post-match summary.
  */
 export function App() {
   const [session] = useState(() => new GameSession());
+  const [online] = useState(() => new OnlineSession(session));
   const tauntBubbleRefs = useRef<TauntBubbleDomRefs>([null, null]);
   const lastTextsRef = useRef<[string | null, string | null]>([null, null]);
   const popupsRef = useRef<CombatPopupsHandle>(null);
@@ -28,14 +32,18 @@ export function App() {
   const inMatch = isMatchPhase(flow.phase);
 
   useEffect(() => session.input.attach(), [session]);
-  useEffect(() => attachNativeBackButton(session), [session]);
+  useEffect(() => attachNativeBackButton(session, online), [session, online]);
 
   // Web Audio: unlock on first gesture, route SimEvents to SFX / voice / haptics
   useEffect(() => {
     const detachAudio = soundManager.attach();
     const unsubscribe = session.subscribeEvents((events) => {
       const { matchMode, localTeam } = session.input.getConfig();
-      soundManager.handleSimEvents(events, matchMode === 'solo' ? localTeam : null);
+      // Solo / online: your own KO sting (victory vs defeat); shared-screen modes stay neutral
+      soundManager.handleSimEvents(
+        events,
+        matchMode === 'solo' || matchMode === 'online' ? localTeam : null,
+      );
     });
     return () => {
       unsubscribe();
@@ -45,7 +53,7 @@ export function App() {
 
   // Cut lingering long one-shots (KO gong, long whooshes) whenever a new screen / match starts
   useEffect(() => {
-    if (flow.phase === 'countdown' || flow.phase === 'menu' || flow.phase === 'select') {
+    if (flow.phase === 'countdown' || flow.phase === 'menu' || flow.phase === 'lobby' || flow.phase === 'select') {
       soundManager.stopLongOneShots();
     }
   }, [flow.phase]);
@@ -105,9 +113,11 @@ export function App() {
       </div>
       <CombatPopups ref={popupsRef} session={session} />
       <CountdownCallout session={session} />
-      {flow.phase === 'menu' && <MainMenu session={session} />}
-      {flow.phase === 'select' && <WarriorSelect session={session} />}
-      {inMatch && <GameHud session={session} tauntBubbleRefs={tauntBubbleRefs} />}
+      {flow.phase === 'menu' && <MainMenu session={session} online={online} />}
+      {flow.phase === 'lobby' && <OnlineLobby online={online} />}
+      {flow.phase === 'select' && <WarriorSelect session={session} online={online} />}
+      {inMatch && <GameHud session={session} online={online} tauntBubbleRefs={tauntBubbleRefs} />}
+      {inputConfig.matchMode === 'online' && <OpponentDisconnectedModal online={online} phase={flow.phase} />}
     </PortraitShell>
   );
 }

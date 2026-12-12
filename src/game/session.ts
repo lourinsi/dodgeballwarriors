@@ -3,8 +3,11 @@ import { GameSimulation, resolveOpponentChoice } from '../engine/simulation';
 import {
   createEmptyPlayerInput,
   type GameStateSnapshot,
+  type GameplayMode,
   type MatchPhase,
+  type NetMatchSnapshot,
   type OpponentChoice,
+  type PlayerInput,
   type SimEvent,
   type Team,
 } from '../engine/types';
@@ -13,7 +16,55 @@ import {
   PLAYABLE_WARRIOR_IDS,
   isWarriorId,
 } from '../engine/warriors/registry';
-import { GameInputController } from './input';
+import { GameInputController, type MatchMode } from './input';
+
+/** Online guest: share of the real (non-latency) position divergence corrected per snapshot */
+const GUEST_X_BLEND = 0.18;
+/** Online guest: a divergence beyond this many world units is corrected at once */
+const GUEST_X_SNAP_DISTANCE = 1.4;
+/**
+ * Online guest: never run the match more than this far past the newest host snapshot
+ * (a slow host frame rate would otherwise let the guest drift ahead, then snap back)
+ */
+const GUEST_MAX_EXTRAPOLATION_SEC = 0.1;
+
+/**
+ * The online match link the session drives every frame (implemented in
+ * src/net/onlineSession.ts). The session owns the fixed-timestep loop; the link
+ * only moves inputs, snapshots and events over the network.
+ */
+export interface MatchNetLink {
+  readonly role: 'host' | 'guest';
+  /** True while the match must not advance (rival gone, not connected) */
+  isHalted(): boolean;
+
+  /** Host: the rival's input for the next combat tick (presses since the last tick are latched) */
+  takeRemoteInput(): PlayerInput;
+  /** Host: once per rendered frame after stepping: streams events and paced snapshots */
+  onHostFrame(simulation: GameSimulation, events: readonly SimEvent[], deltaSec: number): void;
+
+  /** Guest: the newest authoritative snapshot not applied yet (null if none arrived) */
+  takeSnapshot(): NetMatchSnapshot | null;
+  /** Guest: host events received since the last frame (drive audio / VFX / popups) */
+  takeHostEvents(): SimEvent[];
+  /** Guest: the local player's input for this tick (the link paces and latches sends) */
+  sendLocalInput(input: PlayerInput): void;
+  /** Guest: snapshots are fresh enough to keep predicting between them */
+  canPredict(): boolean;
+  /** Guest: own predicted x from about one round trip ago (NaN if unknown) */
+  pastPredictedX(): number;
+  recordPredictedX(x: number): void;
+  shiftPredictedX(dx: number): void;
+}
+
+/** Offline settings put aside while an online room is open */
+interface OfflineState {
+  roster: WarriorRoster;
+  matchMode: MatchMode;
+  localTeam: Team;
+  gameplayMode: GameplayMode;
+  playerRandom: boolean;
+}
 
 export type SimEventListener = (events: readonly SimEvent[]) => void;
 
@@ -110,6 +161,13 @@ export class GameSession {
   private readonly rosterListeners = new Set<() => void>();
   private flow: FlowState = { phase: 'menu', paused: false };
   private readonly flowListeners = new Set<() => void>();
+  /** Online room link (null offline) */
+  private netLink: MatchNetLink | null = null;
+  private offlineState: OfflineState | null = null;
+  /** Online guest: phase of the last applied host snapshot (a predicted KO never ends the match) */
+  private guestAuthPhase: MatchPhase | null = null;
+  /** Online guest: simulated seconds since the last applied host snapshot */
+  private guestExtrapolatedSec = 0;
 
   constructor() {
     this.roster = loadRoster();
@@ -171,7 +229,13 @@ export class GameSession {
   /** True when the non-local team is driven by the AI (same rule as input sampling) */
   public isVsAi = (): boolean => {
     const { matchMode, controlMode } = this.input.getConfig();
+    if (matchMode === 'online') return false;
     return matchMode === 'solo' || matchMode === 'aivai' || controlMode === 'mobile';
+  };
+
+  /** True while an online room is open (the rival is a remote player) */
+  public isOnline = (): boolean => {
+    return this.input.getConfig().matchMode === 'online';
   };
 
   /** True while the local fighter is a Random pick (re-rolled every match) */
@@ -191,7 +255,8 @@ export class GameSession {
   /** Pick a specific warrior for the local side (turns Random off) */
   public choosePlayerWarrior = (warriorId: string): void => {
     if (!isWarriorId(warriorId)) return;
-    this.savePlayerRandom(false);
+    if (this.isOnline()) this.playerRandom = false;
+    else this.savePlayerRandom(false);
     this.setWarrior(this.input.getConfig().localTeam, warriorId);
     this.notifyRoster();
   };
@@ -233,6 +298,78 @@ export class GameSession {
     this.restart('menu');
   };
 
+  /** Online matchmaking screen (idle orbiting arena behind it) */
+  public goToLobby = (): void => {
+    this.restart('lobby');
+  };
+
+  // ---------------------------------------------------------------- online
+
+  /** Attaches (or detaches) the online match link driving this session */
+  public setNetLink = (link: MatchNetLink | null): void => {
+    this.netLink = link;
+    this.accumulatorSec = 0;
+    this.guestAuthPhase = null;
+  };
+
+  /**
+   * Switches to an online room as `localTeam` (host = 0, guest = 1). The offline
+   * roster / mode / side are put aside and come back with exitOnline(). The local
+   * player keeps their warrior pick on their new side.
+   */
+  public enterOnline = (localTeam: Team): void => {
+    const config = this.input.getConfig();
+    if (!this.offlineState) {
+      this.offlineState = {
+        roster: this.roster,
+        matchMode: config.matchMode,
+        localTeam: config.localTeam,
+        gameplayMode: config.gameplayMode,
+        playerRandom: this.playerRandom,
+      };
+    }
+    const myPick = this.offlineState.roster[this.offlineState.localTeam];
+    this.input.setMatchMode('online');
+    this.input.setLocalTeam(localTeam);
+    this.playerRandom = false;
+    this.roster = localTeam === 0 ? [myPick, DEFAULT_WARRIOR_ID] : [DEFAULT_WARRIOR_ID, myPick];
+    this.notifyRoster();
+  };
+
+  /** Leaves online play: restores the offline roster, mode, side and gameplay style */
+  public exitOnline = (): void => {
+    this.netLink = null;
+    this.guestAuthPhase = null;
+    const saved = this.offlineState;
+    if (!saved) return;
+    this.offlineState = null;
+    this.input.setMatchMode(saved.matchMode);
+    this.input.setLocalTeam(saved.localTeam);
+    this.input.setGameplayMode(saved.gameplayMode, false);
+    this.playerRandom = saved.playerRandom;
+    this.roster = saved.roster;
+    this.notifyRoster();
+  };
+
+  /** Online Warrior Select: both picks as agreed over the network (never persisted) */
+  public setOnlineRoster = (roster: WarriorRoster): void => {
+    if (!isWarriorId(roster[0]) || !isWarriorId(roster[1])) return;
+    if (roster[0] === this.roster[0] && roster[1] === this.roster[1]) return;
+    this.roster = [roster[0], roster[1]];
+    const phase = this.flow.phase;
+    if (phase === 'select' || phase === 'lobby' || phase === 'menu') this.restart(phase);
+    this.notifyRoster();
+  };
+
+  /** Online: a fresh synchronized match with the agreed roster and Standard / Classic mode */
+  public startOnlineMatch = (roster: WarriorRoster, mode: GameplayMode): void => {
+    if (!isWarriorId(roster[0]) || !isWarriorId(roster[1])) return;
+    this.input.setGameplayMode(mode, false);
+    this.roster = [roster[0], roster[1]];
+    this.notifyRoster();
+    this.restart('countdown');
+  };
+
   public goToSelect = (): void => {
     if (isMatchPhase(this.flow.phase)) {
       // Leaving a match: wipe HP, projectiles, timers and stats
@@ -257,11 +394,12 @@ export class GameSession {
     this.restart('countdown');
   };
 
+  /** Online, the pause menu is only an overlay: the live match keeps running */
   public setPaused = (paused: boolean): void => {
     const canPause = this.flow.phase === 'countdown' || this.flow.phase === 'playing';
     const next = paused && canPause;
     if (next === this.flow.paused) return;
-    this.accumulatorSec = 0;
+    if (!this.netLink) this.accumulatorSec = 0;
     this.setFlow({ ...this.flow, paused: next });
   };
 
@@ -273,9 +411,9 @@ export class GameSession {
   public setWarrior = (team: Team, warriorId: string): void => {
     if (!isWarriorId(warriorId) || this.roster[team] === warriorId) return;
     this.roster = team === 0 ? [warriorId, this.roster[1]] : [this.roster[0], warriorId];
-    saveRoster(this.roster);
+    if (!this.isOnline()) saveRoster(this.roster);
     const phase = this.flow.phase;
-    this.restart(phase === 'menu' || phase === 'select' ? phase : 'countdown');
+    this.restart(phase === 'menu' || phase === 'lobby' || phase === 'select' ? phase : 'countdown');
     this.notifyRoster();
   };
 
@@ -290,6 +428,8 @@ export class GameSession {
    * (or fixed) AI opponent each roll here, so every rematch can be a surprise.
    */
   private resolveRandomPicks(): void {
+    // Online picks are agreed with the rival before the match: never re-roll them
+    if (this.isOnline()) return;
     const { localTeam } = this.input.getConfig();
     const aiTeam: Team = localTeam === 0 ? 1 : 0;
     const next: [string, string] = [this.roster[0], this.roster[1]];
@@ -310,6 +450,8 @@ export class GameSession {
     );
     this.accumulatorSec = 0;
     this.hudEmitAccumulatorSec = 0;
+    this.guestAuthPhase = null;
+    this.guestExtrapolatedSec = 0;
     this.publishHudSnapshot();
     this.setFlow({ phase, paused: false });
   }
@@ -327,10 +469,19 @@ export class GameSession {
   /**
    * Called each render frame with elapsed seconds; runs deterministic 60Hz ticks
    * and fans out drained SimEvents to audio, VFX, camera shake, and popups.
+   * Online, the host runs the authoritative match (the rival's input fills their
+   * slot) and an online guest mirrors it (see advanceGuestFrame).
    */
   public advanceFrame(deltaSec: number): void {
-    // Paused: freeze the simulation entirely (3D idle VFX keep rendering)
-    if (this.flow.paused) return;
+    const net = this.netLink;
+    // Paused: freeze the simulation entirely (3D idle VFX keep rendering).
+    // An online match can't be paused: the rival keeps playing.
+    if (this.flow.paused && !net) return;
+    if (net?.isHalted()) return;
+    if (net?.role === 'guest') {
+      this.advanceGuestFrame(deltaSec, net);
+      return;
+    }
 
     const clampedDelta = Math.min(Math.max(0, deltaSec), MAX_FRAME_DELTA_SEC);
     this.accumulatorSec += clampedDelta;
@@ -339,6 +490,7 @@ export class GameSession {
     const prevStatus = this.hudSnapshot.status;
     const prevSig0 = fighterEventSignature(this.hudSnapshot, 0);
     const prevSig1 = fighterEventSignature(this.hudSnapshot, 1);
+    const remoteTeam: Team = this.input.getConfig().localTeam === 0 ? 1 : 0;
 
     let stepped = false;
     while (this.accumulatorSec >= SIMULATION_STEP_SEC) {
@@ -354,6 +506,8 @@ export class GameSession {
         );
       } else {
         const inputs = this.input.sampleInputs(liveBefore);
+        // Online host: the rival's slot is driven by their streamed input, never the AI
+        if (net) inputs[remoteTeam] = net.takeRemoteInput();
         this.simulation.stepWithInputs(inputs, SIMULATION_STEP_SEC);
       }
       this.accumulatorSec -= SIMULATION_STEP_SEC;
@@ -362,10 +516,9 @@ export class GameSession {
 
     const drainedEvents = this.simulation.drainEvents();
     if (drainedEvents.length > 0) {
-      for (const listener of this.simEventListeners) {
-        listener(drainedEvents);
-      }
+      this.emitSimEvents(drainedEvents);
     }
+    net?.onHostFrame(this.simulation, drainedEvents, clampedDelta);
 
     if (!stepped) return;
 
@@ -386,6 +539,127 @@ export class GameSession {
     if (urgentChange || this.hudEmitAccumulatorSec >= 1 / 30) {
       this.hudEmitAccumulatorSec = 0;
       this.publishHudSnapshot();
+    }
+  }
+
+  /**
+   * Online guest frame. Applies the newest authoritative host snapshot, then keeps
+   * stepping the local simulation forward until the next one arrives so every
+   * timer, projectile and animation stays smooth at 60fps:
+   * - the local fighter's movement is predicted at once (no input lag), and the
+   *   snapshot only blends in the real divergence from the host (no rubber-band);
+   * - everything else extrapolates with the inputs the host last applied, so
+   *   skills appear when the host confirms them (no predicted-then-undone flicker);
+   * - locally predicted events are dropped: the host's real events drive audio,
+   *   VFX and popups, and the screen flow follows the host's phase.
+   */
+  private advanceGuestFrame(deltaSec: number, net: MatchNetLink): void {
+    const clampedDelta = Math.min(Math.max(0, deltaSec), MAX_FRAME_DELTA_SEC);
+    const localTeam = this.input.getConfig().localTeam;
+    const remoteTeam: Team = localTeam === 0 ? 1 : 0;
+
+    const prevStatus = this.hudSnapshot.status;
+    const prevSig0 = fighterEventSignature(this.hudSnapshot, 0);
+    const prevSig1 = fighterEventSignature(this.hudSnapshot, 1);
+
+    // 1. Authoritative state from the host
+    const snapshot = net.takeSnapshot();
+    if (snapshot) {
+      const pastX = net.pastPredictedX();
+      const correction = this.simulation.applySnapshot(
+        snapshot,
+        Number.isFinite(pastX)
+          ? { team: localTeam, pastPredictedX: pastX, blend: GUEST_X_BLEND, snapDistance: GUEST_X_SNAP_DISTANCE }
+          : undefined,
+      );
+      if (correction !== 0) net.shiftPredictedX(correction);
+      this.guestAuthPhase = snapshot.phase;
+      this.guestExtrapolatedSec = 0;
+    }
+
+    // 2. Predict forward (only while snapshots keep coming: never run away on a stall)
+    const phaseNow = this.simulation.getState().phase;
+    const matchLive = phaseNow === 'countdown' || phaseNow === 'playing';
+    const predicting = !matchLive || net.canPredict();
+    if (predicting) {
+      this.accumulatorSec += clampedDelta;
+    } else {
+      this.accumulatorSec = 0;
+      // Stalled: still tell the host what the player is doing (e.g. a key release)
+      const live = this.simulation.getState();
+      if (live.phase === 'playing') net.sendLocalInput(this.input.sampleInputs(live)[localTeam]);
+    }
+    this.hudEmitAccumulatorSec += clampedDelta;
+
+    let stepped = false;
+    while (this.accumulatorSec >= SIMULATION_STEP_SEC) {
+      if (matchLive && this.guestExtrapolatedSec >= GUEST_MAX_EXTRAPOLATION_SEC) {
+        // Far enough past the host: hold here until its next snapshot (inputs still flow)
+        this.accumulatorSec = 0;
+        const held = this.simulation.getState();
+        if (held.phase === 'playing') net.sendLocalInput(this.input.sampleInputs(held)[localTeam]);
+        break;
+      }
+      const live = this.simulation.getState();
+      if (live.phase === 'playing' && live.hitstopTimer <= 0) {
+        const local = this.input.sampleInputs(live)[localTeam];
+        net.sendLocalInput(local);
+        const acked = this.simulation.getLastInputs();
+        const me = live.fighters[localTeam];
+        // A channeling Sun steers her beam with moveX: leave that to the host
+        const predictedLocal: PlayerInput = {
+          ...acked[localTeam],
+          taunt: null,
+          moveX: me.sunrayTimer > 0 ? acked[localTeam].moveX : local.moveX,
+        };
+        const predictedRemote: PlayerInput = { ...acked[remoteTeam], taunt: null };
+        this.simulation.stepWithInputs(
+          localTeam === 0 ? [predictedLocal, predictedRemote] : [predictedRemote, predictedLocal],
+          SIMULATION_STEP_SEC,
+        );
+      } else {
+        this.simulation.stepWithInputs(
+          [createEmptyPlayerInput(), createEmptyPlayerInput()],
+          SIMULATION_STEP_SEC,
+        );
+      }
+      if (matchLive) {
+        net.recordPredictedX(this.simulation.getState().fighters[localTeam].x);
+        this.guestExtrapolatedSec += SIMULATION_STEP_SEC;
+      }
+      this.accumulatorSec -= SIMULATION_STEP_SEC;
+      stepped = true;
+    }
+
+    // 3. Predicted events are never shown; the host's real ones are
+    this.simulation.drainEvents();
+    const hostEvents = net.takeHostEvents();
+    if (hostEvents.length > 0) this.emitSimEvents(hostEvents);
+
+    if (!stepped && !snapshot && hostEvents.length === 0) return;
+
+    const live = this.simulation.getState();
+    // The screen flow follows the host: a locally predicted FIGHT! or KO never flips it
+    const phase = this.guestAuthPhase ?? live.phase;
+    if (phase !== this.flow.phase) {
+      this.setFlow({ phase, paused: false });
+    }
+    if (!isMatchPhase(phase)) return;
+
+    const urgentChange =
+      hostEvents.length > 0 ||
+      live.status !== prevStatus ||
+      fighterEventSignature(live, 0) !== prevSig0 ||
+      fighterEventSignature(live, 1) !== prevSig1;
+    if (urgentChange || this.hudEmitAccumulatorSec >= 1 / 30) {
+      this.hudEmitAccumulatorSec = 0;
+      this.publishHudSnapshot();
+    }
+  }
+
+  private emitSimEvents(events: readonly SimEvent[]): void {
+    for (const listener of this.simEventListeners) {
+      listener(events);
     }
   }
 

@@ -8,6 +8,7 @@ import {
   PLAYER_MIN_X,
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_WHIP_APEX_SEC,
+  WITCH_WINION_HP_COST,
 } from './constants';
 import {
   TAUNT_CYCLE,
@@ -461,8 +462,8 @@ export function computeAiInput(
     );
     secondaryW = wReady && ai.demzoDigestTimer <= 0 && onMyHalf;
   } else if (warriorId === 'witch') {
-    // Summon Winion whenever it is up (the sim refuses while Witch Doctoring locks her)
-    secondaryW = wReady && ai.witchCancelTimer <= 0;
+    // Summon Winion whenever it is up (Witch Doctoring no longer blocks casting)
+    secondaryW = wReady && ai.hp > WITCH_WINION_HP_COST + 10;
   } else if (warriorId === 'gods_knight') {
     // Divine Aegis: raise it just before a deflectable ball arrives
     secondaryW =

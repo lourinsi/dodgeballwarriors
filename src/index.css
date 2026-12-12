@@ -116,6 +116,14 @@ body,
   text-shadow: 0 0 12px rgba(244, 63, 94, 0.7);
 }
 
+.combat-popup[data-variant="cost"] {
+  font-size: 22px;
+  color: #fb7185;
+  -webkit-text-stroke: 4px #4c0519;
+  paint-order: stroke fill;
+  text-shadow: 0 2px 0 #2a0410, 0 0 12px rgba(251, 113, 133, 0.6);
+}
+
 .combat-popup[data-variant="witchheal"] {
   font-size: 19px;
   color: #d9f99d;

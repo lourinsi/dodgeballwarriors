@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { MATCH_DURATION_SEC, WITCH_CANCEL_SEC, WITCH_HEAL_AMOUNT, WITCH_HEAL_TICK_SEC, getTeamPalette } from '../engine/constants';
+import { MATCH_DURATION_SEC, WITCH_CANCEL_SEC, getTeamPalette } from '../engine/constants';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import {
   type FighterHud,
@@ -16,7 +16,9 @@ import {
 } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
+import type { OnlineSession } from '../net/onlineSession';
 import { SettingsButton, blurOnClick } from './controls';
+import { PingBadge } from './onlineWidgets';
 
 export type TauntBubbleDomRefs = [HTMLDivElement | null, HTMLDivElement | null];
 
@@ -108,7 +110,7 @@ function HpBarCard({
               <span className="rounded bg-amber-400/30 px-1 py-px text-[8px] font-black text-amber-200" title="Sun Star thorns">{compact ? '🌟' : '🌟 THORNS'}</span>
             )}
             {fighter.witchChanneling && !fighter.witchCanceling && (
-              <span className="rounded bg-emerald-500/35 px-1 py-px text-[8px] font-black text-emerald-50 ring-1 ring-fuchsia-300/60" title={`Witch Doctoring: rooted, +${WITCH_HEAL_AMOUNT} HP every ${WITCH_HEAL_TICK_SEC}s. Press E again to cancel (${WITCH_CANCEL_SEC}s wind-down)`}>{compact ? '🌿' : '🌿 CHANNELING'}</span>
+              <span className="rounded bg-emerald-500/35 px-1 py-px text-[8px] font-black text-emerald-50 ring-1 ring-fuchsia-300/60" title={`Witch Doctoring: rooted, cooldowns recover 2x faster. Press E again to cancel (${WITCH_CANCEL_SEC}s wind-down)`}>{compact ? '🌿' : '🌿 CHANNELING'}</span>
             )}
             {fighter.witchCanceling && (
               <span className="rounded bg-fuchsia-600/45 px-1 py-px text-[8px] font-black tabular-nums text-fuchsia-50 ring-1 ring-fuchsia-300/60" title="Winding down: still rooted and vulnerable, no casting">{compact ? '⏳' : '⏳ CANCELING'} {witchCancelSec(fighter)}s</span>
@@ -253,7 +255,7 @@ function PcUltCard({
         : fighter.witchCanceling
           ? `Canceling · ${witchCancelSec(fighter)}s`
           : fighter.witchChanneling
-            ? `Channeling · +${WITCH_HEAL_AMOUNT} HP / ${WITCH_HEAL_TICK_SEC}s · press to cancel`
+            ? `Channeling · 2x cooldowns · press to cancel`
         : fighter.sosChanneling
           ? `Charging · ${Math.round(fighter.sosCharge * 100)}% evade · release!`
           : fighter.speedOfSoundActive && fighter.evadeChance > 0
@@ -742,6 +744,27 @@ function ModalShell({ children, delayed = false }: { children: ReactNode; delaye
   );
 }
 
+/** Online: the menu is an overlay only, the match keeps running for both players */
+function OnlinePauseModal({ session, online }: { session: GameSession; online: OnlineSession }) {
+  return (
+    <ModalShell>
+      <span className="text-[10px] font-black uppercase tracking-[0.25em] text-rose-300">● Live match</span>
+      <h2 className="text-2xl font-black italic tracking-tight text-white">Menu</h2>
+      <p className="-mt-1 text-xs font-semibold text-slate-300">
+        Online matches can&apos;t be paused: the fight continues in real time while this menu is open.
+      </p>
+      <div className="flex w-full flex-col gap-2 pt-1">
+        <button type="button" onClick={blurOnClick(() => session.setPaused(false))} className="menu-btn menu-btn-primary">
+          ▶ Resume
+        </button>
+        <button type="button" onClick={blurOnClick(() => online.leaveToMenu('forfeit'))} className="menu-btn !border-rose-300/40 !bg-rose-900/90">
+          🏳️ Leave Match (forfeit)
+        </button>
+      </div>
+    </ModalShell>
+  );
+}
+
 function PauseModal({ session }: { session: GameSession }) {
   return (
     <ModalShell>
@@ -762,14 +785,47 @@ function PauseModal({ session }: { session: GameSession }) {
   );
 }
 
+/** Online post-match buttons: Rematch vote (both must agree) + Leave Lobby */
+function OnlineEndActions({ online }: { online: OnlineSession }) {
+  const { localRematch, opponentRematch } = useSyncExternalStore(online.subscribe, online.getView);
+  const votes = (localRematch ? 1 : 0) + (opponentRematch ? 1 : 0);
+  return (
+    <div className="flex w-full flex-col gap-2 pt-1">
+      {opponentRematch && !localRematch && (
+        <p className="animate-pulse rounded-xl bg-emerald-900/70 px-2 py-1 text-xs font-black text-emerald-100">
+          Opponent wants a rematch!
+        </p>
+      )}
+      <div className="flex w-full gap-2">
+        <button type="button" onClick={blurOnClick(() => online.leaveToMenu())} className="menu-btn flex-1">
+          Leave Lobby
+        </button>
+        <button
+          type="button"
+          aria-pressed={localRematch}
+          onClick={blurOnClick(online.voteRematch)}
+          className={`menu-btn menu-btn-primary flex-[1.6] ${localRematch ? '!bg-none !bg-emerald-600' : ''}`}
+        >
+          {localRematch ? `✓ Rematch (${votes}/2)` : votes > 0 ? `Rematch (${votes}/2)` : 'Rematch'}
+        </button>
+      </div>
+      {localRematch && !opponentRematch && (
+        <p className="text-[10px] font-bold text-slate-400">Waiting for your opponent… tap again to cancel</p>
+      )}
+    </div>
+  );
+}
+
 function MatchEndModal({
   session,
+  online,
   snapshot,
   localTeam,
   solo,
   spectate,
 }: {
   session: GameSession;
+  online: OnlineSession | null;
   snapshot: GameStateSnapshot;
   localTeam: Team;
   solo: boolean;
@@ -814,23 +870,29 @@ function MatchEndModal({
         </div>
       </div>
 
-      <div className="flex w-full gap-2 pt-1">
-        <button type="button" onClick={blurOnClick(session.goToMenu)} className="menu-btn flex-1">
-          Menu
-        </button>
-        <button type="button" onClick={blurOnClick(session.rematch)} className="menu-btn menu-btn-primary flex-[1.6]">
-          Rematch
-        </button>
-      </div>
+      {online ? (
+        <OnlineEndActions online={online} />
+      ) : (
+        <div className="flex w-full gap-2 pt-1">
+          <button type="button" onClick={blurOnClick(session.goToMenu)} className="menu-btn flex-1">
+            Menu
+          </button>
+          <button type="button" onClick={blurOnClick(session.rematch)} className="menu-btn menu-btn-primary flex-[1.6]">
+            Rematch
+          </button>
+        </div>
+      )}
     </ModalShell>
   );
 }
 
 export function GameHud({
   session,
+  online,
   tauntBubbleRefs,
 }: {
   session: GameSession;
+  online?: OnlineSession;
   tauntBubbleRefs?: RefObject<TauntBubbleDomRefs>;
 }) {
   const snapshot = useSyncExternalStore(session.subscribeHud, session.getHudSnapshot);
@@ -850,7 +912,10 @@ export function GameHud({
   const canPause = flow.phase === 'countdown' || flow.phase === 'playing';
 
   const spectate = matchMode === 'aivai';
-  const opponentBadge = matchMode === 'local2p' ? (opponentTeam === 0 ? 'P1' : 'P2') : 'AI';
+  const onlineLink = matchMode === 'online' && online ? online : null;
+  /** You vs one rival (AI or online): keyboard scheme, Victory / Defeat wording */
+  const soloLike = matchMode === 'solo' || onlineLink !== null;
+  const opponentBadge = onlineLink ? 'RIVAL' : matchMode === 'local2p' ? (opponentTeam === 0 ? 'P1' : 'P2') : 'AI';
   const localBadge = spectate ? 'AI' : matchMode === 'local2p' ? (localTeam === 0 ? 'P1' : 'P2') : 'YOU';
 
   return (
@@ -894,6 +959,7 @@ export function GameHud({
         <HpBarCard fighter={opponentFighter} badgeText={opponentBadge} compact />
 
         <div className="flex shrink-0 items-center gap-1">
+          {onlineLink && <PingBadge online={onlineLink} />}
           <div
             className={`flex items-center gap-1 rounded-full border px-2 py-1 backdrop-blur-md shadow-md ${
               lowTime ? 'border-red-400/60 bg-red-950/80 text-red-100' : 'border-amber-300/25 bg-slate-950/80 text-white'
@@ -912,8 +978,8 @@ export function GameHud({
           <button
             type="button"
             tabIndex={-1}
-            title="Pause (Esc)"
-            aria-label="Pause"
+            title={onlineLink ? 'Menu (Esc) · the match keeps running' : 'Pause (Esc)'}
+            aria-label={onlineLink ? 'Menu' : 'Pause'}
             disabled={!canPause}
             onClick={blurOnClick(session.togglePause)}
             className="pointer-events-auto flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-slate-950/85 text-xs font-black text-white backdrop-blur-md shadow-md transition hover:border-white/40 active:scale-90 disabled:opacity-40"
@@ -925,9 +991,16 @@ export function GameHud({
         </div>
       </header>
 
-      {flow.paused && <PauseModal session={session} />}
+      {flow.paused && (onlineLink ? <OnlinePauseModal session={session} online={onlineLink} /> : <PauseModal session={session} />)}
       {flow.phase === 'ended' && (
-        <MatchEndModal session={session} snapshot={snapshot} localTeam={localTeam} solo={matchMode === 'solo'} spectate={spectate} />
+        <MatchEndModal
+          session={session}
+          online={onlineLink}
+          snapshot={snapshot}
+          localTeam={localTeam}
+          solo={soloLike}
+          spectate={spectate}
+        />
       )}
 
       {/* ===================================================================
@@ -954,17 +1027,17 @@ export function GameHud({
                 fighter={localFighter}
                 isPressed={ultPressed}
                 lessAnimation={lessAnimation}
-                keyLabel={matchMode === 'solo' ? 'SPACE' : localTeam === 0 ? 'SPACE' : 'ENTER'}
+                keyLabel={soloLike ? 'SPACE' : localTeam === 0 ? 'SPACE' : 'ENTER'}
                 onPressChange={session.input.setTouchUlt}
               />
             )}
 
             <p className="rounded-full bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-slate-200/85 backdrop-blur-sm">
               {classic
-                ? matchMode === 'solo'
+                ? soloLike
                   ? `Move: A / D or ← / →  •  Q/W: Skills  •  E: ${localFighter.ultName}  •  R: Taunt`
                   : 'P1: A/D + QWER  •  P2: ←/→ + Num1-4 / UIOP'
-                : matchMode === 'solo'
+                : soloLike
                   ? localFighter.sunrayActive
                     ? 'Channeling Sunray: A / D or ← / → steers the beam'
                     : 'Move: A / D or ← / →  •  Q & W fire automatically  •  R: Taunt'

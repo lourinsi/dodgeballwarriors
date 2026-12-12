@@ -56,7 +56,7 @@ export function siphonScale(stacks: number): number {
   return 1 + SIPHON_GROWTH_PER_STACK * Math.min(SIPHON_MAX_STACKS, stacks);
 }
 
-/** W: Soul Siphon - stretch out, eat an enemy ball, +5 HP, grow, digest for 1s */
+/** W: Soul Siphon - stretch out, eat an enemy ball, +5 HP, grow, digest for 2s (walk at half speed) */
 function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.demzoDigestTimer > 0) return false;
   const target = findSiphonTarget(fighter, sim);
@@ -113,6 +113,7 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
       damageType: 'burn',
       visualType: 'demzo_hellfire',
       burnShared: true,
+      isUltimate: true,
       swapHand: false,
     });
   }
@@ -124,7 +125,7 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
  * Demzo - the soul-eating imp.
  *  Q Ember Toss        (1.0s): 15 dmg ember.
  *  W Soul Siphon       (5.0s): eats the nearest enemy ball on his half: +5 HP, +8% size
- *                              (max 5 souls), then digests for 1s (rooted, no Q / E).
+ *                              (max 5 souls), then digests for 2s (can walk at half speed, no Q / E).
  *  E Hellfire Firestorm(7.0s): rooted 1s, spews three tall, narrow flame columns
  *                              in lanes 2.8 apart that creep very slowly down the
  *                              court, 10 dmg per 0.5s of contact. Hide in the gaps.
@@ -155,7 +156,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'SOUL',
     icon: '👻',
     description:
-      'Stretchy arms eat the nearest enemy ball on your half: +5 HP and +8% size (up to 5 souls), then 1s digesting (rooted, no Q/E). Only fires if there is a ball to eat.',
+      'Stretchy arms eat the nearest enemy ball on your half: +5 HP and +8% size (up to 5 souls), then 2s digesting (you can still walk, at half speed, but no Q/E). Only fires if there is a ball to eat.',
     maxCooldown: SIPHON_COOLDOWN_SEC,
     onUse: soulSiphon,
   },

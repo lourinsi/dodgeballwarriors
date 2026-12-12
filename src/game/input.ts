@@ -1,6 +1,7 @@
 import { computeAiInput } from '../engine/ai';
 import { SIMULATION_STEP_SEC } from '../engine/constants';
 import {
+  createEmptyPlayerInput,
   type AiDifficulty,
   type GameStateSnapshot,
   type GameplayMode,
@@ -10,8 +11,11 @@ import {
 } from '../engine/types';
 
 export type ControlMode = 'pc' | 'mobile';
-/** solo = you vs AI, local2p = two players on one keyboard, aivai = spectate two AIs */
-export type MatchMode = 'solo' | 'local2p' | 'aivai';
+/**
+ * solo = you vs AI, local2p = two players on one keyboard, aivai = spectate two AIs,
+ * online = you vs a remote player (the rival's input arrives over the network)
+ */
+export type MatchMode = 'solo' | 'local2p' | 'aivai' | 'online';
 
 export interface InputConfigSnapshot {
   readonly controlMode: ControlMode;
@@ -132,14 +136,17 @@ export class GameInputController {
     this.emitChange();
   };
 
-  public setGameplayMode = (gameplayMode: GameplayMode): void => {
+  /** `persist = false` for temporary modes (an online host's pick) that must not become the saved default */
+  public setGameplayMode = (gameplayMode: GameplayMode, persist: boolean = true): void => {
     if (this.config.gameplayMode === gameplayMode) return;
     this.clearTransientInputs();
     this.config = { ...this.config, gameplayMode };
-    try {
-      window.localStorage.setItem(GAMEPLAY_MODE_KEY, gameplayMode);
-    } catch {
-      // Ignore storage errors
+    if (persist) {
+      try {
+        window.localStorage.setItem(GAMEPLAY_MODE_KEY, gameplayMode);
+      } catch {
+        // Ignore storage errors
+      }
     }
     this.emitChange();
   };
@@ -211,7 +218,24 @@ export class GameInputController {
     const keyTaunt = (...codes: string[]): number | null =>
       codes.some((c) => this.isCodeActive(c)) ? TAUNT_CYCLE : null;
 
-    if (matchMode === 'aivai') {
+    if (matchMode === 'online') {
+      // Online: keyboard and touch both drive the local fighter; the rival's slot
+      // stays idle here (the session fills it with the remote player's input)
+      const keyMoveX =
+        (this.pressedCodes.has('KeyD') || this.pressedCodes.has('ArrowRight') ? 1 : 0) -
+        (this.pressedCodes.has('KeyA') || this.pressedCodes.has('ArrowLeft') ? 1 : 0);
+      const localInput: PlayerInput = {
+        moveX: clampUnit((keyMoveX !== 0 ? keyMoveX : this.touchMoveX) * mirrorFactor),
+        ult: classic
+          ? this.isCodeActive('KeyE') || this.isTouchUltActive()
+          : SOLO_ULT_CODES.some((c) => this.isCodeActive(c)) || this.isTouchUltActive(),
+        taunt: keyTaunt('KeyR', 'KeyT') ?? touchTaunt,
+        q: classic && (this.isCodeActive('KeyQ') || this.isCodeActive('Space') || this.touchQ),
+        w: classic && (this.isCodeActive('KeyW') || this.touchW),
+      };
+      const idle = createEmptyPlayerInput();
+      result = localTeam === 0 ? [localInput, idle] : [idle, localInput];
+    } else if (matchMode === 'aivai') {
       // Spectator mode: nobody holds a controller, both fighters are AI
       result = [
         computeAiInput(state, 0, SIMULATION_STEP_SEC, this.config.aiDifficulty),

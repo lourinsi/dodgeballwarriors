@@ -1,6 +1,6 @@
 import { useRef, useSyncExternalStore, type PointerEvent } from 'react';
 import { soundManager } from '../audio/soundManager';
-import type { AiDifficulty, Team, WarriorDefinition } from '../engine/types';
+import type { AiDifficulty, GameplayMode, Team, WarriorDefinition } from '../engine/types';
 import {
   PLAYABLE_WARRIOR_IDS,
   WARRIOR_ROSTER,
@@ -8,8 +8,10 @@ import {
 } from '../engine/warriors/registry';
 import type { GameSession } from '../game/session';
 import { getWarriorMeta, isWarriorUnlocked } from '../game/warriorMeta';
+import type { OnlineSession, OnlineView } from '../net/onlineSession';
 import { dragTurntable, turntable } from '../scene/turntable';
 import { blurOnClick } from './controls';
+import { PingBadge } from './onlineWidgets';
 
 const DIFFICULTIES: readonly { id: AiDifficulty; label: string; icon: string }[] = [
   { id: 'chill', label: 'Chill', icon: '😌' },
@@ -67,11 +69,80 @@ function kitCards(warrior: WarriorDefinition, classic: boolean): KitCard[] | nul
   ];
 }
 
+const COMBAT_MODES: readonly { id: GameplayMode; label: string; hint: string }[] = [
+  { id: 'standard', label: 'Standard', hint: 'Auto-attack + Ult' },
+  { id: 'classic', label: 'Classic', hint: 'Manual Q W E R' },
+];
+
+/** Online: the rival's live pick + Ready badge, and the (host-chosen) Standard / Classic mode */
+function OnlineRivalPanel({ online, view }: { online: OnlineSession; view: OnlineView }) {
+  const rivalId = view.opponentWarrior;
+  const meta = rivalId ? getWarriorMeta(rivalId) : null;
+  const isHost = view.role === 'host';
+  return (
+    <div className="flex flex-col gap-1.5 rounded-2xl border border-white/10 bg-slate-950/78 p-1.5 backdrop-blur-md">
+      <div className="flex items-center gap-2 px-0.5">
+        <span
+          aria-hidden="true"
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xl ${rivalId ? '' : 'animate-pulse'}`}
+          style={{ background: `radial-gradient(circle at 35% 30%, ${meta?.color ?? '#475569'}, #0f172a 85%)` }}
+        >
+          {meta?.emoji ?? '❔'}
+        </span>
+        <div className="min-w-0 flex-1">
+          <span className="block text-[9px] font-black uppercase tracking-widest text-rose-200/90">Opponent</span>
+          <span className="block truncate text-sm font-black leading-tight text-white">
+            {rivalId ? getWarriorDefinition(rivalId).name : 'Connecting…'}
+          </span>
+        </div>
+        {view.opponentReady ? (
+          <span className="shrink-0 rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.6)]">
+            READY ✓
+          </span>
+        ) : (
+          <span className="shrink-0 animate-pulse rounded-full border border-white/15 bg-slate-800 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-slate-200">
+            Choosing…
+          </span>
+        )}
+      </div>
+
+      {isHost ? (
+        <div role="radiogroup" aria-label="Combat mode (you are the host)" className="flex gap-1 rounded-xl bg-slate-900/80 p-1">
+          {COMBAT_MODES.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              role="radio"
+              aria-checked={view.combatMode === g.id}
+              tabIndex={-1}
+              onClick={blurOnClick(() => online.setCombatMode(g.id))}
+              className={`flex flex-1 flex-col items-center rounded-lg px-2 py-0.5 transition active:scale-95 ${
+                view.combatMode === g.id ? 'bg-gradient-to-b from-sky-300 to-sky-500 text-slate-950' : 'text-slate-200/80 hover:bg-white/8'
+              }`}
+            >
+              <span className="text-[11px] font-black leading-tight">{g.label}</span>
+              <span className="text-[8px] font-bold leading-tight opacity-75">{g.hint}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="flex items-center justify-center gap-1.5 rounded-xl bg-slate-900/80 px-2 py-1">
+          <span className="rounded bg-sky-500 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-slate-950">
+            {view.combatMode === 'classic' ? 'Classic' : 'Standard'}
+          </span>
+          <span className="text-[10px] font-bold text-slate-300/80">mode · set by the host</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Hero select screen over the persistent 3D arena. The selected warrior
  * stands on a glowing pedestal; drag horizontally to spin the figurine.
+ * Online, it shows the rival's live pick and Ready state instead of AI options.
  */
-export function WarriorSelect({ session }: { session: GameSession }) {
+export function WarriorSelect({ session, online }: { session: GameSession; online?: OnlineSession }) {
   const roster = useSyncExternalStore(session.subscribeRoster, session.getRoster);
   const { localTeam, matchMode, controlMode, aiDifficulty, gameplayMode } = useSyncExternalStore(
     session.input.subscribe,
@@ -80,7 +151,13 @@ export function WarriorSelect({ session }: { session: GameSession }) {
   const opponentChoice = useSyncExternalStore(session.subscribeRoster, session.getOpponentChoice);
   const opponentTeam: Team = localTeam === 0 ? 1 : 0;
   const spectate = matchMode === 'aivai';
-  const vsAi = matchMode === 'solo' || matchMode === 'aivai' || controlMode === 'mobile';
+  const onlineView = useSyncExternalStore(
+    online?.subscribe ?? noopSubscribe,
+    online?.getView ?? nullView,
+  );
+  const isOnline = matchMode === 'online' && online !== undefined && onlineView !== null;
+  const lockedIn = isOnline && onlineView.localReady;
+  const vsAi = !isOnline && (matchMode === 'solo' || matchMode === 'aivai' || controlMode === 'mobile');
   const playerRandom = useSyncExternalStore(session.subscribeRoster, session.getPlayerRandom);
   const cards = kitCards(getWarriorDefinition(roster[localTeam]), gameplayMode === 'classic');
 
@@ -141,7 +218,7 @@ export function WarriorSelect({ session }: { session: GameSession }) {
           type="button"
           tabIndex={-1}
           aria-label="Back to menu"
-          onClick={blurOnClick(session.goToMenu)}
+          onClick={blurOnClick(isOnline ? online.leaveToLobby : session.goToMenu)}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/20 bg-slate-950/85 text-lg font-black text-white shadow-md transition active:scale-90"
         >
           ←
@@ -154,9 +231,15 @@ export function WarriorSelect({ session }: { session: GameSession }) {
           <div className="mt-1 flex flex-wrap gap-1">
             <span className="stat-badge">❤ {warrior.maxHp} HP</span>
             <span className="stat-badge">⚡ {speedLabel(warrior.baseMoveSpeed)}</span>
-            {playerRandom && <span className="stat-badge">🎲 Random · re-rolls every match</span>}
+            {playerRandom && !isOnline && <span className="stat-badge">🎲 Random · re-rolls every match</span>}
+            {isOnline && (
+              <span className="stat-badge">
+                🌐 {onlineView.roomCode ? `Room ${onlineView.roomCode}` : 'Quick Match'} · {onlineView.role === 'host' ? 'Host' : 'Guest'}
+              </span>
+            )}
           </div>
         </div>
+        {isOnline && <PingBadge online={online} />}
       </header>
 
       {cards ? (
@@ -281,12 +364,24 @@ export function WarriorSelect({ session }: { session: GameSession }) {
           </div>
         )}
 
+        {isOnline && <OnlineRivalPanel online={online} view={onlineView} />}
+
         {spectate && (
           <span className="px-1 text-[10px] font-black uppercase tracking-widest text-sky-200/90">🔵 Blue AI fighter</span>
         )}
-        <div role="listbox" aria-label="Warrior roster" className="roster-strip -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
+        {isOnline && (
+          <span className="px-1 text-[10px] font-black uppercase tracking-widest text-sky-200/90">
+            Your pick {lockedIn && '· locked in'}
+          </span>
+        )}
+        <div
+          role="listbox"
+          aria-label="Warrior roster"
+          aria-disabled={lockedIn}
+          className={`roster-strip -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 transition-opacity ${lockedIn ? 'pointer-events-none opacity-45' : ''}`}
+        >
           {/* Random: any playable warrior, re-rolled every match (tap again to re-roll the preview) */}
-          <button
+          {!isOnline && <button
             type="button"
             role="option"
             aria-selected={playerRandom}
@@ -305,7 +400,7 @@ export function WarriorSelect({ session }: { session: GameSession }) {
             </span>
             <span className="w-full truncate text-center text-[10px] font-black text-white">Random</span>
             <span className="rounded-full bg-violet-500 px-1.5 text-[8px] font-black uppercase text-white">Any</span>
-          </button>
+          </button>}
           {WARRIOR_ROSTER.map((w) => {
             const m = getWarriorMeta(w.id);
             const ready = isWarriorUnlocked(w.id);
@@ -340,10 +435,35 @@ export function WarriorSelect({ session }: { session: GameSession }) {
           })}
         </div>
 
-        <button type="button" disabled={!unlocked} onClick={startFight} className="play-btn fight-btn w-full">
-          {!unlocked ? '🔒 LOCKED' : spectate ? '🍿 WATCH!' : 'FIGHT!'}
-        </button>
+        {isOnline ? (
+          <>
+            {lockedIn && (
+              <p className="-mb-0.5 flex items-center justify-center gap-1.5 text-xs font-black text-emerald-200">
+                <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
+                {onlineView.opponentReady ? 'Both ready · starting!' : 'Waiting for opponent…'}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={!unlocked}
+              onClick={() => {
+                soundManager.playUiClick();
+                online.setReady(!onlineView.localReady);
+              }}
+              className={`play-btn fight-btn w-full ${lockedIn ? '!bg-none !bg-slate-700' : ''}`}
+            >
+              {lockedIn ? 'CANCEL READY' : 'READY'}
+            </button>
+          </>
+        ) : (
+          <button type="button" disabled={!unlocked} onClick={startFight} className="play-btn fight-btn w-full">
+            {!unlocked ? '🔒 LOCKED' : spectate ? '🍿 WATCH!' : 'FIGHT!'}
+          </button>
+        )}
       </div>
     </div>
   );
 }
+
+const noopSubscribe = (): (() => void) => () => {};
+const nullView = (): OnlineView | null => null;

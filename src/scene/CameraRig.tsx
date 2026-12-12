@@ -127,7 +127,7 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
     const targetLook = targetLookRef.current;
     let glideRate = 2.4;
 
-    if (phase === 'menu') {
+    if (phase === 'menu' || phase === 'lobby') {
       orbitAngleRef.current += delta * (lessAnim ? 0.04 : 0.11);
       const a = orbitAngleRef.current;
       targetPos.set(Math.sin(a) * 12.5, 8.2, Math.cos(a) * 12.5 * mirrorZ);

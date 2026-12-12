@@ -83,6 +83,9 @@ import {
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
   THROW_ANIM_DURATION_SEC,
+  DEMZO_DIGEST_MOVE_MULT,
+  HELLFIRE_WINION_ABSORB,
+  SUNRAY_WINION_PUSH,
   WINION_EYEBALL_DAMAGE,
   WINION_EYEBALL_RADIUS,
   WINION_EYEBALL_REVEAL_DIST,
@@ -94,10 +97,12 @@ import {
   WINION_RADIUS,
   WITCH_CANCEL_SEC,
   WITCH_DOCTORING_COOLDOWN_SEC,
-  WITCH_HEAL_AMOUNT,
+  // WITCH_HEAL_AMOUNT (healing disabled),
   WITCH_HEAL_TICK_SEC,
+  WITCH_WINION_HP_COST,
 } from './constants';
 import {
+  createEmptyPlayerInput,
   type DamageType,
   type FighterHud,
   type FighterState,
@@ -106,11 +111,14 @@ import {
   type GameStateSnapshot,
   type ImpactEffectState,
   type MatchPhase,
+  type NetMatchSnapshot,
+  type NetWinion,
   type OpponentChoice,
   type PlayerInput,
   type ProjectileEffect,
   type Projectile,
   type SimEvent,
+  type SnapshotPrediction,
   type Team,
   type Winion,
 } from './types';
@@ -272,6 +280,20 @@ function cloneFighter(fighter: FighterState): FighterState {
   };
 }
 
+function copyInputInto(target: PlayerInput, source: PlayerInput): void {
+  target.moveX = source.moveX;
+  target.ult = source.ult;
+  target.taunt = null;
+  target.q = source.q;
+  target.w = source.w;
+}
+
+function createWinionPool(): Winion[] {
+  return Array.from({ length: WINION_MAX_PER_TEAM * 2 }, (_, i) =>
+    createWinion(i < WINION_MAX_PER_TEAM ? 0 : 1),
+  );
+}
+
 /** God's Knight's single-sword rule: his sword is still flying or planted */
 function hasSwordOut(team: Team, projectiles: readonly Projectile[]): boolean {
   for (const p of projectiles) if (p.swordOf === team) return true;
@@ -397,6 +419,11 @@ export class GameSimulation {
   private events: SimEvent[] = [];
   /** Deterministic xorshift32 for evade rolls (keeps matches reproducible) */
   private rngState = 0x2545f491;
+  /** Inputs of the latest combat tick (no taunts): online snapshots carry them for extrapolation */
+  private readonly lastInputs: [PlayerInput, PlayerInput] = [
+    createEmptyPlayerInput(),
+    createEmptyPlayerInput(),
+  ];
 
   constructor(
     warriorIds: [string, string] = [DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID],
@@ -422,9 +449,7 @@ export class GameSimulation {
       fightersHud: [buildFighterHud(f0, [], []), buildFighterHud(f1, [], [])],
       projectiles: [],
       impacts: [],
-      winions: Array.from({ length: WINION_MAX_PER_TEAM * 2 }, (_, i) =>
-        createWinion(i < WINION_MAX_PER_TEAM ? 0 : 1),
-      ),
+      winions: createWinionPool(),
     };
   }
 
@@ -446,6 +471,9 @@ export class GameSimulation {
     this.state = this.createInitialState();
     this.events = [];
     this.rngState = 0x2545f491;
+    const idle = createEmptyPlayerInput();
+    copyInputInto(this.lastInputs[0], idle);
+    copyInputInto(this.lastInputs[1], idle);
     this.setPhase(phase);
   }
 
@@ -537,9 +565,103 @@ export class GameSimulation {
     return cloneSnapshot(this.state);
   }
 
-  /** Restores authoritative match state from a serialized snapshot */
-  public applySnapshot(snapshot: GameStateSnapshot): void {
-    this.state = cloneSnapshot(snapshot);
+  /** Inputs the latest combat tick stepped with (taunts stripped) */
+  public getLastInputs(): Readonly<[Readonly<PlayerInput>, Readonly<PlayerInput>]> {
+    return this.lastInputs;
+  }
+
+  /**
+   * Serializes the authoritative match state for online sync: a deep, JSON-safe
+   * copy (live Winions only) that never aliases the running simulation.
+   */
+  public exportSnapshot(): NetMatchSnapshot {
+    const s = this.state;
+    const winions: NetWinion[] = [];
+    for (let slot = 0; slot < s.winions.length; slot++) {
+      const w = s.winions[slot];
+      if (w.active) winions.push({ ...w, slot });
+    }
+    return {
+      tick: s.tick,
+      phase: s.phase,
+      countdownTimer: s.countdownTimer,
+      hitstopTimer: s.hitstopTimer,
+      combatMode: this.gameplayMode,
+      timeRemaining: s.timeRemaining,
+      status: s.status,
+      winner: s.winner,
+      nextEntityId: s.nextEntityId,
+      rngState: this.rngState,
+      fighters: [cloneFighter(s.fighters[0]), cloneFighter(s.fighters[1])],
+      projectiles: s.projectiles.map((p) => ({ ...p })),
+      winions,
+      impacts: s.impacts.map((imp) => ({ ...imp })),
+      lastInputs: [{ ...this.lastInputs[0], taunt: null }, { ...this.lastInputs[1], taunt: null }],
+    };
+  }
+
+  /**
+   * Replaces the match state with an authoritative snapshot (online guest).
+   * With `prediction`, the predicted team keeps its locally simulated lateral
+   * position and only the real divergence from the host is blended in, so the
+   * fighter never rubber-bands back by the network latency. Returns the x
+   * correction applied to that fighter (0 if none), so the caller can shift its
+   * own prediction history by the same amount.
+   */
+  public applySnapshot(snapshot: NetMatchSnapshot, prediction?: SnapshotPrediction): number {
+    const predicted = prediction ? this.state.fighters[prediction.team] : null;
+    const localX = predicted?.x ?? 0;
+    const localVx = predicted?.vx ?? 0;
+    const wasPlaying = this.state.phase === 'playing';
+
+    const f0 = cloneFighter(snapshot.fighters[0]);
+    const f1 = cloneFighter(snapshot.fighters[1]);
+    this.warriorIds = [f0.warriorId, f1.warriorId];
+    this.gameplayMode = snapshot.combatMode;
+    this.rngState = snapshot.rngState | 0;
+    copyInputInto(this.lastInputs[0], snapshot.lastInputs[0]);
+    copyInputInto(this.lastInputs[1], snapshot.lastInputs[1]);
+
+    const winions = createWinionPool();
+    for (const w of snapshot.winions) {
+      if (!Number.isInteger(w.slot) || w.slot < 0 || w.slot >= winions.length) continue;
+      const { slot, ...winion } = w;
+      winions[slot] = winion;
+    }
+    const projectiles = snapshot.projectiles.map((p) => ({ ...p }));
+
+    this.state = {
+      tick: snapshot.tick,
+      phase: snapshot.phase,
+      gameplayMode: snapshot.combatMode,
+      countdownTimer: snapshot.countdownTimer,
+      timeRemaining: snapshot.timeRemaining,
+      status: snapshot.status,
+      winner: snapshot.winner,
+      nextEntityId: snapshot.nextEntityId,
+      hitstopTimer: snapshot.hitstopTimer,
+      fighters: [f0, f1],
+      fightersHud: [buildFighterHud(f0, projectiles, winions), buildFighterHud(f1, projectiles, winions)],
+      projectiles,
+      impacts: snapshot.impacts.map((imp) => ({ ...imp })),
+      winions,
+    };
+
+    if (!prediction || !predicted || !wasPlaying || snapshot.phase !== 'playing') return 0;
+    const fighter = this.state.fighters[prediction.team];
+    if (fighter.warriorId !== predicted.warriorId || !Number.isFinite(prediction.pastPredictedX)) return 0;
+    // Host-driven motion (God's Hand throw) is authoritative: take it as-is
+    if (fighter.knockbackTimer > 0) return fighter.x - localX;
+
+    const divergence = fighter.x - prediction.pastPredictedX;
+    const step =
+      Math.abs(divergence) > prediction.snapDistance
+        ? divergence
+        : divergence * clamp(prediction.blend, 0, 1);
+    const x = clamp(localX + step, PLAYER_MIN_X, PLAYER_MAX_X);
+    fighter.x = x;
+    fighter.vx = localVx;
+    return x - localX;
   }
 
   /** Applies or extends a timed status effect on a fighter */
@@ -586,6 +708,8 @@ export class GameSimulation {
       pierce?: boolean;
       burnShared?: boolean;
       unblockableByShield?: boolean;
+      /** Label as an ultimate-class attack (default: basic attack) */
+      isUltimate?: boolean;
       isSword?: boolean;
     },
   ): Projectile {
@@ -639,6 +763,7 @@ export class GameSimulation {
     }
     if (opts.burnShared) projectile.burnShared = true;
     if (opts.unblockableByShield) projectile.unblockableByShield = true;
+    if (opts.isUltimate) projectile.isUltimate = true;
     if (opts.isSword) {
       projectile.isSword = true;
       projectile.swordOf = fighter.team;
@@ -743,6 +868,8 @@ export class GameSimulation {
 
     this.state.tick += 1;
     this.state.timeRemaining = Math.max(0, this.state.timeRemaining - dt);
+    copyInputInto(this.lastInputs[0], inputs[0]);
+    copyInputInto(this.lastInputs[1], inputs[1]);
 
     // 1. Update fighter timers, jump arcs, movement, and auto-attacks, and the ultimate
     for (const team of [0, 1] as const) {
@@ -752,14 +879,14 @@ export class GameSimulation {
       this.updateFighterTimersAndJump(fighter, dt);
       const warrior = getWarriorDefinition(fighter.warriorId);
 
-      // Skill locks: Sunray channel / Demzo digesting / God's Knight casting root the
-      // fighter; digesting also blocks Q + E, casting blocks Q + W (+ E, already on CD)
+      // Skill locks: Sunray channel / God's Knight casting root the fighter (Demzo digesting
+      // only slows him and blocks Q + E), casting blocks Q + W (+ E, already on CD)
       const channeling = fighter.sunrayTimer > 0;
       const digesting = fighter.demzoDigestTimer > 0;
       const casting = fighter.gkCastTimer > 0;
       const stunned = fighter.statuses.stunned > 0;
-      // Witch Doctoring (channel + cancel wind-down) roots her and locks Q; she can still
-      // summon a Winion while healing, but not during the cancel wind-down
+      // Witch Doctoring (channel + cancel wind-down) only roots her: every cast still works
+      // and her cooldowns run at double speed
       const witchLocked = isWitchLocked(fighter);
       const rooted =
         fighter.demzoHellfireCastTimer > 0 ||
@@ -774,9 +901,10 @@ export class GameSimulation {
           PLAYER_MIN_X,
           PLAYER_MAX_X,
         );
-      } else if (!stunned && !digesting && !casting && !rooted) {
+      } else if (!stunned && !casting && !rooted) {
+        // Digesting Demzo still walks, at half speed
         const clampedMoveX = clamp(input.moveX, -1, 1);
-        fighter.vx = clampedMoveX * fighter.moveSpeed;
+        fighter.vx = clampedMoveX * fighter.moveSpeed * (digesting ? DEMZO_DIGEST_MOVE_MULT : 1);
         fighter.x = clamp(
           fighter.x + fighter.vx * dt,
           PLAYER_MIN_X,
@@ -792,9 +920,8 @@ export class GameSimulation {
           digesting ||
           casting ||
           fighter.sosChanneling ||
-          witchLocked ||
           (warrior.canPrimary !== undefined && !warrior.canPrimary(fighter, this));
-        const wBlocked = digesting || casting || fighter.sosChanneling || fighter.witchCancelTimer > 0;
+        const wBlocked = digesting || casting || fighter.sosChanneling;
         if (this.gameplayMode === 'classic') {
           if (fighter.queuedThrow && fighter.throwLockout <= 0) {
             const queued = fighter.queuedThrow;
@@ -804,7 +931,7 @@ export class GameSimulation {
           if (input.q && !qBlocked) this.tryManualThrow(fighter, 'q');
           if (input.w && !wBlocked) this.tryManualThrow(fighter, 'w');
         } else {
-          this.tickAutoAttack(fighter, dt, qBlocked, wBlocked);
+          this.tickAutoAttack(fighter, witchLocked ? dt * 2 : dt, qBlocked, wBlocked);
         }
         if (warrior.ultimate.kind === 'toggle') {
           // One flip per press (Iron Hide), never blocked by its own cooldown
@@ -877,9 +1004,11 @@ export class GameSimulation {
   private updateFighterTimersAndJump(fighter: FighterState, dt: number): void {
     fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
     fighter.throwAnimTimer = Math.max(0, fighter.throwAnimTimer - dt);
-    fighter.ultCooldown = Math.max(0, fighter.ultCooldown - dt);
-    fighter.qCooldown = Math.max(0, fighter.qCooldown - dt);
-    fighter.wCooldown = Math.max(0, fighter.wCooldown - dt);
+    // Witch Doctoring (channel + wind-down): every cooldown recovers twice as fast (-50%)
+    const cdDt = isWitchLocked(fighter) ? dt * 2 : dt;
+    fighter.ultCooldown = Math.max(0, fighter.ultCooldown - cdDt);
+    fighter.qCooldown = Math.max(0, fighter.qCooldown - cdDt);
+    fighter.wCooldown = Math.max(0, fighter.wCooldown - cdDt);
     fighter.demzoDigestTimer = Math.max(0, fighter.demzoDigestTimer - dt);
     fighter.demzoGrabTimer = Math.max(0, fighter.demzoGrabTimer - dt);
     fighter.hellfireTickTimer = Math.max(0, fighter.hellfireTickTimer - dt);
@@ -1163,23 +1292,18 @@ export class GameSimulation {
    */
   private checkSunrayDeflect(sun: FighterState): void {
     const foe = this.getOpponent(sun);
-    // An enemy Winion in the beam absorbs it: it dies and the beam is shoved to the far
-    // edge away from it, exactly like a Flick
-    // (the first one along the beam, nearest Sun)
-    let guard: Winion | null = null;
+    // The Sunray is an ultimate: every enemy Winion the beam touches dies, and each one only
+    // nudges the beam a little sideways (away from it) - nothing like a full Flick shove.
     if (sun.sunrayPushTimer <= 0) {
       const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX);
+      let nudge = 0;
       for (const w of this.state.winions) {
         if (!w.active || w.ownerTeam !== foe.team) continue;
         if (!sunrayHitsBody(beam, w.x, w.z, w.radius)) continue;
-        if (!guard || Math.abs(w.z - sun.z) < Math.abs(guard.z - sun.z)) guard = w;
+        this.killWinion(w);
+        nudge += (w.x >= sun.sunrayX ? -1 : 1) * SUNRAY_WINION_PUSH;
       }
-    }
-    if (guard) {
-      this.killWinion(guard);
-      sun.sunrayX = guard.x >= 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
-      sun.sunrayPushTimer = SUNRAY_PUSH_LOCK_SEC;
-      return;
+      if (nudge !== 0) sun.sunrayX = clamp(sun.sunrayX + nudge, PLAYER_MIN_X, PLAYER_MAX_X);
     }
     const flicking = foe.tentacleDeflectTimer > 0;
     if ((!flicking && !foe.gkShieldUp) || sun.sunrayPushTimer > 0) return;
@@ -1498,7 +1622,9 @@ export class GameSimulation {
     fighter.sosChanneling = false;
     fighter.sosCharge = 0;
     fighter.evadeChance = chance;
-    fighter.hp = Math.max(1, fighter.hp - SOS_HP_COST);
+    const sosPaid = Math.min(SOS_HP_COST, fighter.hp - 1);
+    fighter.hp -= sosPaid;
+    if (sosPaid > 0) this.emit({ type: 'hp_cost', team: fighter.team, x: fighter.x, z: fighter.z, amount: sosPaid });
     fighter.speedOfSoundTimer = SOS_DURATION_SEC;
     fighter.attackInterval = SOS_Q_INTERVAL_SEC;
     fighter.attackTimer = 0;
@@ -1522,7 +1648,9 @@ export class GameSimulation {
         break;
       }
     }
-    if (!winion) return false;
+    if (!winion || witch.hp <= WITCH_WINION_HP_COST) return false;
+    witch.hp -= WITCH_WINION_HP_COST;
+    this.emit({ type: 'hp_cost', team: witch.team, x: witch.x, z: witch.z, amount: WITCH_WINION_HP_COST });
     // "In front" = toward the opponent (team 0 faces -Z, team 1 faces +Z)
     const [x, z] = this.findWinionSpot(witch);
     winion.id = this.state.nextEntityId++;
@@ -1732,10 +1860,11 @@ export class GameSimulation {
     witch.witchHealTimer -= dt;
     if (witch.witchHealTimer > 1e-6) return;
     witch.witchHealTimer += WITCH_HEAL_TICK_SEC;
-    if (witch.hp <= 0 || witch.hp >= witch.maxHp) return;
-    const amount = Math.min(WITCH_HEAL_AMOUNT, witch.maxHp - witch.hp);
-    witch.hp += amount;
-    this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount });
+    // Healing is disabled for now (Witch Doctoring only roots her and halves her cooldowns):
+    // if (witch.hp <= 0 || witch.hp >= witch.maxHp) return;
+    // const amount = Math.min(WITCH_HEAL_AMOUNT, witch.maxHp - witch.hp);
+    // witch.hp += amount;
+    // this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount });
   }
 
   private nextRandom(): number {
@@ -1817,16 +1946,26 @@ export class GameSimulation {
 
       if (proj.isStealthEyeball) this.updateEyeballStealth(proj, target, dt);
 
-      // An enemy Winion bodyguards its Witch: it absorbs the first attack that touches it
-      // and dies. Everything is absorbed - balls, a Hellfire column (only that one), the
-      // Sacred Sword (which frees God's Knight to throw again).
+      // An enemy Winion bodyguards its Witch: it absorbs the first BASIC attack that touches
+      // it and dies (balls, the Sacred Sword...). Hellfire is an ultimate: it kills each Winion
+      // it touches and halves its damage on the 1st kill and is absorbed by the 2nd.
       let absorbed = false;
       for (const guard of this.state.winions) {
         if (!guard.active || guard.ownerTeam !== targetTeam) continue;
         if (!this.projectileTouches(proj, guard.x, guard.z, guard.radius)) continue;
         this.killWinion(guard);
-        absorbed = true;
-        break;
+        if (!proj.isUltimate) {
+          absorbed = true;
+          break;
+        }
+        const killed = (proj.winionsDestroyed ?? 0) + 1;
+        proj.winionsDestroyed = killed;
+        if (killed >= HELLFIRE_WINION_ABSORB) {
+          absorbed = true;
+          break;
+        }
+        // Each Winion it survives halves the damage (once -> 1/2, twice -> absorbed)
+        proj.damage *= 0.5;
       }
       if (absorbed) continue;
       const dx = proj.x - target.x;

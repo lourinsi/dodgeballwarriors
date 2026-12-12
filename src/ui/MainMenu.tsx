@@ -2,12 +2,13 @@ import { useSyncExternalStore } from 'react';
 import { soundManager } from '../audio/soundManager';
 import { getTeamPalette } from '../engine/constants';
 import type { GameSession } from '../game/session';
+import type { OnlineSession } from '../net/onlineSession';
 import { ControlModeToggle, SettingsButton, blurOnClick } from './controls';
 
 /**
  * Title screen floating over the live, slowly orbiting 3D arena.
  */
-export function MainMenu({ session }: { session: GameSession }) {
+export function MainMenu({ session, online }: { session: GameSession; online: OnlineSession }) {
   const { matchMode, controlMode, localTeam, gameplayMode } = useSyncExternalStore(
     session.input.subscribe,
     session.input.getConfig,
@@ -76,15 +77,15 @@ export function MainMenu({ session }: { session: GameSession }) {
             type="button"
             role="radio"
             aria-checked={false}
-            aria-disabled="true"
             tabIndex={-1}
-            title="Online PvP is coming soon"
-            className="relative flex min-w-0 flex-1 cursor-not-allowed flex-col items-center rounded-xl px-1 py-2 text-xs font-black text-slate-400/70"
+            title="Live 1v1 against another player: Quick Match or a private room code"
+            onClick={blurOnClick(online.openLobby)}
+            className="relative flex min-w-0 flex-1 flex-col items-center rounded-xl px-1 py-2 text-xs font-black text-slate-200/80 transition hover:bg-white/8 active:scale-95"
           >
-            <span aria-hidden="true" className="text-base leading-none grayscale">🌐</span>
+            <span aria-hidden="true" className="text-base leading-none">🌐</span>
             <span className="mt-0.5">Online PvP</span>
-            <span className="absolute -right-1 -top-2 rotate-6 rounded-full bg-fuchsia-500 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-white shadow">
-              Soon
+            <span className="absolute -right-1 -top-2 rotate-6 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-slate-950 shadow">
+              Live
             </span>
           </button>
         </div>

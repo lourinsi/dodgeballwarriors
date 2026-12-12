@@ -264,6 +264,13 @@ export interface Projectile {
   burnShared?: boolean;
   /** God's Knight's Divine Aegis cannot deflect it (Hellfire) */
   unblockableByShield?: boolean;
+  /**
+   * Ultimate-class attack (Hellfire). Everything else is a basic attack (Qs and similar).
+   * Winions only block basic attacks; ultimates kill them without being stopped.
+   */
+  isUltimate?: boolean;
+  /** Winions this ultimate has destroyed so far (Hellfire weakens per Winion, absorbed at 3) */
+  winionsDestroyed?: number;
   /** God's Knight Sacred Sword: plants into the floor at the far baseline */
   isSword?: boolean;
   /** Team whose God's Knight threw this sword (stays set if it is deflected) */
@@ -374,9 +381,10 @@ export type MatchStatus = 'playing' | 'ko' | 'timeup';
 
 /**
  * Screen / flow phase. Only 'playing' advances combat; 'countdown' keeps
- * fighters idling on their baselines; 'menu' / 'select' are idle backdrops.
+ * fighters idling on their baselines; 'menu' / 'lobby' (online matchmaking) /
+ * 'select' are idle backdrops.
  */
-export type MatchPhase = 'menu' | 'select' | 'countdown' | 'playing' | 'ended';
+export type MatchPhase = 'menu' | 'lobby' | 'select' | 'countdown' | 'playing' | 'ended';
 
 export type AiDifficulty = 'chill' | 'normal' | 'sweaty';
 
@@ -463,7 +471,9 @@ export type SimEvent =
   /** A Winion (owned by `team`) tanked a projectile and died at (x, z) */
   | { type: 'winion_death'; team: Team; x: number; z: number }
   /** Witch Doctoring heal tick */
-  | { type: 'witch_heal'; team: Team; x: number; z: number; amount: number };
+  | { type: 'witch_heal'; team: Team; x: number; z: number; amount: number }
+  /** An ability paid HP to be used (Speed of Sound, Summon Winion) */
+  | { type: 'hp_cost'; team: Team; x: number; z: number; amount: number };
 
 export type SimEventType = SimEvent['type'];
 
@@ -495,6 +505,57 @@ export interface GameStateSnapshot {
 }
 
 export type GameState = GameStateSnapshot;
+
+/** A live Winion in a network snapshot, tagged with its pool slot (empty slots are not sent) */
+export interface NetWinion extends Winion {
+  slot: number;
+}
+
+/**
+ * JSON-serializable authoritative match state for online play: everything a
+ * guest client needs to mirror the host's GameSimulation. HUD summaries are
+ * rebuilt on the receiving side, and only live Winions travel.
+ */
+export interface NetMatchSnapshot {
+  tick: number;
+  phase: MatchPhase;
+  countdownTimer: number;
+  hitstopTimer: number;
+  combatMode: GameplayMode;
+  timeRemaining: number;
+  status: MatchStatus;
+  winner: Team | 'draw' | null;
+  nextEntityId: number;
+  /** Evade-roll RNG state, so a guest's between-snapshot prediction rolls the same dice */
+  rngState: number;
+  /** Both fighters with every warrior-specific field, statuses and match stats */
+  fighters: [FighterState, FighterState];
+  /** Live projectiles: balls, planted swords, stealth eyeballs, homing balls, Hellfire walls */
+  projectiles: Projectile[];
+  winions: NetWinion[];
+  impacts: ImpactEffectState[];
+  /** The inputs each fighter last stepped with (taunts stripped): lets a guest extrapolate */
+  lastInputs: [PlayerInput, PlayerInput];
+}
+
+/**
+ * How a client blends its own locally predicted lateral movement into an
+ * authoritative snapshot instead of snapping back to it (no rubber-banding).
+ */
+export interface SnapshotPrediction {
+  /** The team this client steers and predicts */
+  team: Team;
+  /**
+   * This client's own predicted x for `team` from about one round trip ago, the
+   * moment the snapshot's host state corresponds to. The gap between that and the
+   * snapshot's x is the real divergence; the rest is just latency.
+   */
+  pastPredictedX: number;
+  /** Fraction (0..1) of the divergence corrected by this snapshot */
+  blend: number;
+  /** A divergence larger than this (world units) is corrected at once */
+  snapDistance: number;
+}
 
 export function createEmptyPlayerInput(): PlayerInput {
   return {

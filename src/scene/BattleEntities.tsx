@@ -30,6 +30,7 @@ const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
   'stun',
   'wall_slam',
   'witch_heal',
+  'hp_cost',
   'winion_death',
 ]);
 
@@ -98,7 +99,8 @@ function SceneOverlayProjector({
           ev.type === 'speed_of_sound' ||
           ev.type === 'soul_eat' ||
           ev.type === 'stun' ||
-          ev.type === 'witch_heal'
+          ev.type === 'witch_heal' ||
+          ev.type === 'hp_cost'
             ? 2.1
             : ev.type === 'ko' || ev.type === 'thorns_reflect'
               ? 1.8

@@ -207,6 +207,10 @@ export const FLICK_MAX_BOUNCES = 4;
 export const FLICK_ANIM_SEC = 0.34;
 /** A slapped-away Sunray stays pinned at the far edge this long */
 export const SUNRAY_PUSH_LOCK_SEC = 0.45;
+/** Each Winion the Sunray kills nudges the beam this far sideways (a small push, not a full Flick) */
+export const SUNRAY_WINION_PUSH = 1.8;
+/** Hellfire loses half its damage on the 1st Winion it destroys, and is absorbed by the 2nd */
+export const HELLFIRE_WINION_ABSORB = 2;
 /** Hentopius is stunned this long when his Tentacle Slap is flicked back or blocked by a shield */
 export const TENTACLE_BLOCKED_STUN_SEC = 1.0;
 
@@ -239,7 +243,9 @@ export const SIPHON_HEAL = 5;
 export const SIPHON_MAX_STACKS = 10;
 /** +8% size and hitbox per soul (5 stacks = 1.40x) */
 export const SIPHON_GROWTH_PER_STACK = 0.20;
-export const DEMZO_DIGEST_SEC = 1.0;
+export const DEMZO_DIGEST_SEC = 2.0;
+/** Demzo can walk while digesting, at this fraction of his speed */
+export const DEMZO_DIGEST_MOVE_MULT = 0.5;
 export const DEMZO_GRAB_SEC = 0.25;
 export const HELLFIRE_COOLDOWN_SEC = 7.0;
 /** Very slow creep: ~4.5s to cross the court */
@@ -298,12 +304,14 @@ export const WITCH_HEX_DAMAGE = 15;
 export const WITCH_HEX_SPEED = 14;
 export const WITCH_HEX_RADIUS = 0.45;
 export const WITCH_WINION_COOLDOWN_SEC = 5.0;
+/** Summoning a Winion costs Witch this much HP (refused if it would leave her at 0) */
+export const WITCH_WINION_HP_COST = 5;
 export const WITCH_DOCTORING_COOLDOWN_SEC = 2.0;
 /** Witch Doctoring: +1 HP every 0.5s while channeling */
-export const WITCH_HEAL_TICK_SEC = 0.1;
+export const WITCH_HEAL_TICK_SEC = 0.2;
 export const WITCH_HEAL_AMOUNT = 1;
 /** Pressing E again winds the jutsu down: rooted, no casting, no healing for 2s */
-export const WITCH_CANCEL_SEC = 1.0;
+export const WITCH_CANCEL_SEC = 1.5;
 /** Winion: a 1 HP immobile turret summoned this far in front of Witch */
 export const WINION_HP = 1;
 export const WINION_RADIUS = 0.46;
