@@ -118,7 +118,9 @@ export function computeAiInput(
   const dxToOpponent = Math.abs(ai.x - opponent.x);
   const opponentAirborne = opponent.jumpTimer > 0.2;
   /** One deterministic roll per ~0.5s window, so lower difficulties hesitate with skills */
-  const skillRoll = (salt: number) => tickNoise(state.tick >> 5, salt) < tune.abilityRate;
+  // Late and behind: stop hesitating, use every skill as soon as it is sensible
+  const desperate = state.timeRemaining < 12 && ai.hp < opponent.hp;
+  const skillRoll = (salt: number) => desperate || tickNoise(state.tick >> 5, salt) < tune.abilityRate;
 
   // Sun channeling Sunray: rooted, so moveX steers the beam onto the target's predicted lane
   if (ai.sunrayTimer > 0) {
@@ -185,7 +187,7 @@ export function computeAiInput(
     !ai.gkShieldUp &&
     !deflecting &&
     opponent.warriorId === 'hentopius' &&
-    ((state.gameplayMode !== 'classic' && opponent.attackTimer < 0.32 && opponent.statuses.stunned <= 0) ||
+    ((state.gameplayMode !== 'classic' && opponent.attackTimer < 0.32) ||
       (opponent.tentacleWhipTimer > 0 && !opponent.tentacleWhipResolved)) &&
     Math.abs(ai.x - opponent.x) < slapLane &&
     tickNoise(state.tick >> 6, 41) < tune.leapAccuracy;
@@ -261,12 +263,14 @@ export function computeAiInput(
     const roomLeft = ai.x - PLAYER_MIN_X;
     const roomRight = PLAYER_MAX_X - ai.x;
 
-    if (roomLeft < 1.15) {
-      moveX = 1;
-    } else if (roomRight < 1.15) {
-      moveX = -1;
-    } else if (Math.abs(ai.x - proj.x) > 0.22) {
-      moveX = ai.x > proj.x ? 1 : -1;
+    if (Math.abs(ai.x - proj.x) > 0.22) {
+      // Step away from the ball; only when the wall is right behind us (nowhere to go) do we
+      // commit to slipping past it on the open side. (A "near a wall, run to the other side"
+      // rule here used to flip direction every tick against a wall.)
+      const away = ai.x > proj.x ? 1 : -1;
+      const roomAway = away === 1 ? roomRight : roomLeft;
+      // Pinned against the wall: hold still if the ball will miss, slip across only if it won't
+      moveX = roomAway > 0.45 ? away : lateralGap < hitDangerWidth ? -away : 0;
     } else {
       moveX = roomRight >= roomLeft ? 1 : -1;
     }
@@ -298,13 +302,38 @@ export function computeAiInput(
       // Line up the Sunray / God's Hand (lining up near an edge turns it into the wall punch)
       desiredX = opponent.x;
     }
-    const targetX = Math.max(PLAYER_MIN_X + 0.35, Math.min(PLAYER_MAX_X - 0.35, desiredX));
+    let targetX = Math.max(PLAYER_MIN_X + 0.35, Math.min(PLAYER_MAX_X - 0.35, desiredX));
+    // Never wander back into the lane of a ball we just sidestepped (that is what made the
+    // AI jitter): park just outside every incoming lane instead, on the side we are already on
+    for (const t of threats) {
+      const half = dodgeCorridor + (t.proj.halfWidth ?? 0) + 0.1;
+      if (Math.abs(targetX - t.proj.x) < half) {
+        const side = ai.x >= t.proj.x ? 1 : -1;
+        const edge = t.proj.x + side * half;
+        // No room on that side: stay put instead of crossing the lane
+        targetX = edge < PLAYER_MIN_X + 0.35 || edge > PLAYER_MAX_X - 0.35 ? ai.x : edge;
+      }
+    }
     const deltaX = targetX - ai.x;
     if (Math.abs(deltaX) > 0.16) {
       moveX = Math.max(-1, Math.min(1, deltaX * 1.75));
     }
   }
   moveX *= tune.moveScale;
+
+  // Smooth the steering so the AI never flickers left/right ("blur"): ease from the speed it
+  // is already moving at toward the wanted direction. Genuine emergencies react quickly;
+  // everything else takes a few ticks, so a flip-flopping wish averages out to a calm drift.
+  {
+    const current = Math.max(-1, Math.min(1, ai.vx / Math.max(0.01, ai.moveSpeed)));
+    const urgent =
+      (primaryThreat !== null && primaryThreat.timeToArrival < 0.45) ||
+      inBeam ||
+      slapIncoming ||
+      swordHazardX !== null;
+    moveX = current + (moveX - current) * (urgent ? 0.55 : 0.12);
+    if (Math.abs(moveX) < 0.05) moveX = 0;
+  }
 
   const aiHud = state.fightersHud[aiTeam];
   // Non-leap ultimates: warrior-specific triggers instead of reactive leaps
@@ -315,11 +344,17 @@ export function computeAiInput(
       case 'sun': {
         // Rooted beam: avoid casting into an incoming ball; aligned, or healthy enough to trade
         const healthy = ai.hp / ai.maxHp >= 0.45;
+        // An enemy Winion standing in their lane parries the beam outright: don't waste it
+        const winionParry = state.winions.some(
+          (w) => w.active && w.ownerTeam === opponentTeam && Math.abs(w.x - opponent.x) < 0.9,
+        );
+        const crawling = opponent.statuses.slowed > 0;
         useUlt =
           ready &&
           !imminentHit &&
           !opponentAirborne &&
-          (dxToOpponent < tune.aimTolerance || (healthy && dxToOpponent < 2.6)) &&
+          !winionParry &&
+          (dxToOpponent < tune.aimTolerance || (healthy && dxToOpponent < 2.6) || (crawling && dxToOpponent < 3.2)) &&
           skillRoll(11);
         break;
       }
@@ -367,12 +402,16 @@ export function computeAiInput(
           Math.abs(ai.x) >= GODS_HAND_EDGE_X &&
           Math.abs(opponent.x - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6 &&
           Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6;
-        useUlt = ready && (slamLined || edgePunch) && !imminentHit && !opponentAirborne && skillRoll(37);
+        // A slowed target cannot sidestep the fist: slam a bit more loosely
+        const crawling = opponent.statuses.slowed > 0 && Math.abs(ai.x) < GODS_HAND_EDGE_X && dxToOpponent < GODS_HAND_RADIUS + opponent.radius;
+        useUlt = ready && (slamLined || edgePunch || crawling) && !imminentHit && !opponentAirborne && skillRoll(37);
         break;
       }
       case 'witch': {
-        // Witch Doctoring (edge-triggered): press to start, press again to begin the 2s cancel.
-        // Sunray / Hellfire while she has no Winion cover (she is rooted): bail out early.
+        // Witch Doctoring (edge-triggered): press to start, press again to cancel. While it runs
+        // she heals, gets 50% CDR and can still cast, but crawls at 10% speed - so channel
+        // whenever she is hurt or her Winion is on cooldown, but only when she is covered
+        // or nothing is coming, and never into an attack she could not sidestep.
         if (ai.witchCancelTimer > 0) break;
         const sheltered = myWinions.some((w) => Math.abs(ai.x - w.x) < w.radius + 0.25);
         const unblockable =
@@ -380,28 +419,29 @@ export function computeAiInput(
           ((opponent.sunrayTimer > 0 && opponent.sunrayPushTimer <= 0) ||
             opponent.demzoHellfireCastTimer > 0 ||
             state.projectiles.some((p) => p.ownerTeam !== aiTeam && p.burnShared === true));
-        // Lane attacks that ignore the Winion: Tentacle Slap, God's Hand
+        // Lane attacks that ignore the Winion and punish a crawling target: Tentacle Slap, God's Hand
         const laneSkillReady =
           (opponent.warriorId === 'hentopius' || opponent.warriorId === 'gods_knight') &&
-          (opponent.ultCooldown <= 1.5 || opponent.attackTimer < 1.5 || opponent.qCooldown < 1.5);
+          (opponent.ultCooldown <= 1.2 || opponent.tentacleWhipTimer > 0 || opponent.gkCastTimer > 0);
         if (ai.witchChanneling) {
-          // Topped up, an unblockable threat, or the cover is gone and shots are coming in
-          const exposed = myWinions.length === 0 && (primaryThreat !== null || ai.hitFlashTimer > 0);
-          useUlt = ai.hp >= Math.min(90, ai.maxHp) || unblockable || exposed;
+          // Stop early when the benefit is spent, or something we cannot crawl away from shows up
+          const exposed = myWinions.length === 0 && primaryThreat !== null && primaryThreat.timeToArrival < 0.7;
+          const spent = ai.hp >= ai.maxHp - 1 && ai.wCooldown <= 0.3;
+          useUlt = unblockable || laneSkillReady || exposed || spent;
           break;
         }
         const lethalInbound = threats.some(
           (t) => t.timeToArrival < 0.9 && (t.proj.pierce === true || t.proj.damage >= ai.hp),
         );
-        const quiet = primaryThreat === null || primaryThreat.timeToArrival > 0.9;
+        const quiet = primaryThreat === null || primaryThreat.timeToArrival > 1.2;
+        const benefits = ai.hp <= ai.maxHp - 5 || ai.wCooldown > 1.5;
         useUlt =
           ready &&
-          ai.hp <= 70 &&
+          benefits &&
           !unblockable &&
           !lethalInbound &&
-          sheltered &&
-          quiet &&
           !laneSkillReady &&
+          (sheltered || quiet) &&
           skillRoll(59);
         break;
       }

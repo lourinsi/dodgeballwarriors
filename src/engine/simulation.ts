@@ -84,8 +84,9 @@ import {
   STANDARD_ATTACK_SPEED,
   THROW_ANIM_DURATION_SEC,
   DEMZO_DIGEST_MOVE_MULT,
+  SLOW_SPEED_MULT,
   HELLFIRE_WINION_ABSORB,
-  SUNRAY_WINION_PUSH,
+  WINION_LIFESPAN_SEC,
   WINION_EYEBALL_DAMAGE,
   WINION_EYEBALL_RADIUS,
   WINION_EYEBALL_REVEAL_DIST,
@@ -97,7 +98,8 @@ import {
   WINION_RADIUS,
   WITCH_CANCEL_SEC,
   WITCH_DOCTORING_COOLDOWN_SEC,
-  // WITCH_HEAL_AMOUNT (healing disabled),
+  WITCH_CHANNEL_MAX_SEC,
+  WITCH_HEAL_AMOUNT,
   WITCH_HEAL_TICK_SEC,
   WITCH_WINION_HP_COST,
 } from './constants';
@@ -129,7 +131,7 @@ import {
   isWarriorId,
 } from './warriors/registry';
 import { sunrayBeam, sunrayHitsBody } from './warriors/sunray';
-import { isWitchLocked } from './warriors/witch';
+import { isWitchChannelling, isWitchLocked } from './warriors/witch';
 import {
   tentacleExtendTime,
   tentacleWhipEndZ,
@@ -231,6 +233,7 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     gkHandHit: false,
     witchChanneling: false,
     witchHealTimer: 0,
+    witchChannelTimer: 0,
     witchCancelTimer: 0,
     knockbackTimer: 0,
     knockbackFromX: 0,
@@ -247,7 +250,7 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     throwAnimTimer: 0,
     statuses: {
       invulnerable: 0,
-      stunned: 0,
+      slowed: 0,
     },
     hitsLanded: 0,
     dodgesCount: 0,
@@ -367,7 +370,7 @@ function buildFighterHud(
     winionActive: winionCount > 0,
     winionCount,
     tentacleOut: fighter.tentacleWhipTimer > 0,
-    stunned: fighter.statuses.stunned > 0,
+    slowed: fighter.statuses.slowed > 0,
     qName: warrior.primary?.shortLabel ?? 'Toss',
     hasSecondary: warrior.secondary !== undefined,
     wName: warrior.secondary?.name ?? 'Quick',
@@ -792,19 +795,13 @@ export class GameSimulation {
     return hasSwordOut(fighter.team, this.state.projectiles);
   }
 
-  /** Stuns a fighter and announces it (popup / VFX) */
+  /**
+   * There are no stuns: this slows the fighter to 10% of their current speed for the given
+   * time and announces it (popup / VFX). Nothing is interrupted: a Sunray keeps channeling,
+   * Speed of Sound keeps charging, Witch Doctoring keeps going.
+   */
   public stun(target: FighterState, durationSec: number, x: number, z: number): void {
-    this.applyStatus(target, 'stunned', durationSec);
-    target.vx = 0;
-    // A stunned Fastboy stops charging and settles for the evade chance reached so far
-    if (target.sosChanneling) this.endSosChannel(target);
-    // A stunned (or knocked-back) Witch drops Witch Doctoring at once
-    if (target.witchChanneling || target.witchCancelTimer > 0) this.endWitchDoctoring(target);
-    // A stunned Sun loses concentration: the Sunray stops at once
-    if (target.sunrayTimer > 0) {
-      target.sunrayTimer = 0;
-      target.sunrayTickTimer = 0;
-    }
+    this.applyStatus(target, 'slowed', durationSec);
     this.emit({ type: 'stun', team: target.team, x, z, duration: durationSec });
   }
 
@@ -876,7 +873,7 @@ export class GameSimulation {
       const fighter = this.state.fighters[team];
       const input = inputs[team];
 
-      this.updateFighterTimersAndJump(fighter, dt);
+      this.updateFighterTimersAndJump(fighter, dt, isWitchChannelling(fighter) ? 2 : 1);
       const warrior = getWarriorDefinition(fighter.warriorId);
 
       // Skill locks: Sunray channel / God's Knight casting root the fighter (Demzo digesting
@@ -884,15 +881,11 @@ export class GameSimulation {
       const channeling = fighter.sunrayTimer > 0;
       const digesting = fighter.demzoDigestTimer > 0;
       const casting = fighter.gkCastTimer > 0;
-      const stunned = fighter.statuses.stunned > 0;
-      // Witch Doctoring (channel + cancel wind-down) only roots her: every cast still works
-      // and her cooldowns run at double speed
-      const witchLocked = isWitchLocked(fighter);
-      const rooted =
-        fighter.demzoHellfireCastTimer > 0 ||
-        fighter.knockbackTimer > 0 ||
-        fighter.sosChanneling ||
-        witchLocked;
+      // Witch Doctoring: she walks at 10% speed and can cast throughout; the channel itself
+      // heals and halves her cooldowns (see updateFighterTimersAndJump / updateWitchDoctoring)
+      // Only the Sunray (and a knockback shove) holds a fighter in place; self-casts just slow
+      const selfSlow = casting || fighter.demzoHellfireCastTimer > 0 || fighter.sosChanneling;
+      const rooted = fighter.knockbackTimer > 0;
       if (channeling) {
         // moveX steers the beam lane instead of Sun (not while it is slapped away)
         fighter.vx = 0;
@@ -901,10 +894,14 @@ export class GameSimulation {
           PLAYER_MIN_X,
           PLAYER_MAX_X,
         );
-      } else if (!stunned && !casting && !rooted) {
-        // Digesting Demzo still walks, at half speed
+      } else if (!rooted) {
+        // Digesting Demzo walks at half speed; slows (stun-likes, self-casts) take 90% off
+        // whatever the current speed is
         const clampedMoveX = clamp(input.moveX, -1, 1);
-        fighter.vx = clampedMoveX * fighter.moveSpeed * (digesting ? DEMZO_DIGEST_MOVE_MULT : 1);
+        const speedMult =
+          (digesting ? DEMZO_DIGEST_MOVE_MULT : 1) *
+          (fighter.statuses.slowed > 0 || selfSlow || isWitchLocked(fighter) ? SLOW_SPEED_MULT : 1);
+        fighter.vx = clampedMoveX * fighter.moveSpeed * speedMult;
         fighter.x = clamp(
           fighter.x + fighter.vx * dt,
           PLAYER_MIN_X,
@@ -914,7 +911,7 @@ export class GameSimulation {
         fighter.vx = 0;
       }
 
-      if (!stunned && !channeling) {
+      if (!channeling) {
         // Charging Speed of Sound: no casting at all until the channel ends
         const qBlocked =
           digesting ||
@@ -931,7 +928,7 @@ export class GameSimulation {
           if (input.q && !qBlocked) this.tryManualThrow(fighter, 'q');
           if (input.w && !wBlocked) this.tryManualThrow(fighter, 'w');
         } else {
-          this.tickAutoAttack(fighter, witchLocked ? dt * 2 : dt, qBlocked, wBlocked);
+          this.tickAutoAttack(fighter, isWitchChannelling(fighter) ? dt * 2 : dt, qBlocked, wBlocked);
         }
         if (warrior.ultimate.kind === 'toggle') {
           // One flip per press (Iron Hide), never blocked by its own cooldown
@@ -943,14 +940,7 @@ export class GameSimulation {
         } else if (warrior.ultimate.kind === 'stance') {
           // One action per press (start / cancel); the kit owns its cooldown
           if (input.ult && !fighter.ultWasDown && !digesting && !casting) {
-            const movedVx = fighter.vx;
-            const wasChanneling = fighter.witchChanneling;
             warrior.onUseUltimate(fighter, this);
-            // Movement for this tick already ran: a channel that just began takes it back
-            if (!wasChanneling && fighter.witchChanneling && movedVx !== 0) {
-              fighter.x = clamp(fighter.x - movedVx * dt, PLAYER_MIN_X, PLAYER_MAX_X);
-              fighter.vx = 0;
-            }
           }
         } else if (input.ult && !digesting && !casting) {
           this.tryUseUltimate(fighter);
@@ -1001,11 +991,11 @@ export class GameSimulation {
     });
   }
 
-  private updateFighterTimersAndJump(fighter: FighterState, dt: number): void {
+  private updateFighterTimersAndJump(fighter: FighterState, dt: number, cooldownRate = 1): void {
     fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
     fighter.throwAnimTimer = Math.max(0, fighter.throwAnimTimer - dt);
-    // Witch Doctoring (channel + wind-down): every cooldown recovers twice as fast (-50%)
-    const cdDt = isWitchLocked(fighter) ? dt * 2 : dt;
+    // Witch Doctoring channel: every cooldown recovers twice as fast (-50%)
+    const cdDt = dt * cooldownRate;
     fighter.ultCooldown = Math.max(0, fighter.ultCooldown - cdDt);
     fighter.qCooldown = Math.max(0, fighter.qCooldown - cdDt);
     fighter.wCooldown = Math.max(0, fighter.wCooldown - cdDt);
@@ -1065,7 +1055,7 @@ export class GameSimulation {
       0,
       fighter.statuses.invulnerable - dt,
     );
-    fighter.statuses.stunned = Math.max(0, fighter.statuses.stunned - dt);
+    fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
   }
 
   /** Advances the leap arc and emits 'jump_land' on the tick jumpTimer reaches 0 */
@@ -1292,18 +1282,22 @@ export class GameSimulation {
    */
   private checkSunrayDeflect(sun: FighterState): void {
     const foe = this.getOpponent(sun);
-    // The Sunray is an ultimate: every enemy Winion the beam touches dies, and each one only
-    // nudges the beam a little sideways (away from it) - nothing like a full Flick shove.
+    // An enemy Winion in the beam fully parries it, exactly like a Flick: it dies and the beam
+    // is shoved to the far edge away from it (the first one along the beam, nearest Sun)
+    let guard: Winion | null = null;
     if (sun.sunrayPushTimer <= 0) {
       const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX);
-      let nudge = 0;
       for (const w of this.state.winions) {
         if (!w.active || w.ownerTeam !== foe.team) continue;
         if (!sunrayHitsBody(beam, w.x, w.z, w.radius)) continue;
-        this.killWinion(w);
-        nudge += (w.x >= sun.sunrayX ? -1 : 1) * SUNRAY_WINION_PUSH;
+        if (!guard || Math.abs(w.z - sun.z) < Math.abs(guard.z - sun.z)) guard = w;
       }
-      if (nudge !== 0) sun.sunrayX = clamp(sun.sunrayX + nudge, PLAYER_MIN_X, PLAYER_MAX_X);
+    }
+    if (guard) {
+      this.killWinion(guard);
+      sun.sunrayX = guard.x >= 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
+      sun.sunrayPushTimer = SUNRAY_PUSH_LOCK_SEC;
+      return;
     }
     const flicking = foe.tentacleDeflectTimer > 0;
     if ((!flicking && !foe.gkShieldUp) || sun.sunrayPushTimer > 0) return;
@@ -1702,10 +1696,10 @@ export class GameSimulation {
   }
 
   /** The Winion sacrifices its 1 HP */
-  private killWinion(winion: Winion): void {
+  private killWinion(winion: Winion, expired = false): void {
     winion.hp = 0;
     winion.active = false;
-    this.emit({ type: 'winion_death', team: winion.ownerTeam, x: winion.x, z: winion.z });
+    this.emit({ type: 'winion_death', team: winion.ownerTeam, x: winion.x, z: winion.z, expired });
   }
 
   /** Projectile overlap with a circle at (x, z) (Hellfire walls use their box) */
@@ -1730,6 +1724,10 @@ export class GameSimulation {
       if (!winion.active) continue;
       winion.age += dt;
       winion.spitTimer = Math.max(0, winion.spitTimer - dt);
+      if (winion.age >= WINION_LIFESPAN_SEC) {
+        this.killWinion(winion, true);
+        continue;
+      }
       if (!this.hasLiveEyeball(winion)) this.spitEyeball(winion);
     }
   }
@@ -1815,22 +1813,14 @@ export class GameSimulation {
   public toggleWitchDoctoring(witch: FighterState): void {
     if (witch.witchCancelTimer > 0) return;
     if (witch.witchChanneling) {
-      witch.witchCancelTimer = WITCH_CANCEL_SEC;
-      this.emit({
-        type: 'skill',
-        team: witch.team,
-        warriorId: witch.warriorId,
-        skillId: 'witch_cancel',
-        x: witch.x,
-        z: witch.z,
-      });
+      this.beginWitchCancel(witch);
       return;
     }
-    if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.statuses.stunned > 0 || witch.hp <= 0) return;
+    if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.hp <= 0) return;
     witch.witchChanneling = true;
     witch.witchHealTimer = WITCH_HEAL_TICK_SEC;
+    witch.witchChannelTimer = WITCH_CHANNEL_MAX_SEC;
     witch.witchCancelTimer = 0;
-    witch.vx = 0;
     this.emit({
       type: 'skill',
       team: witch.team,
@@ -1841,15 +1831,29 @@ export class GameSimulation {
     });
   }
 
-  /** Witch Doctoring over (cancel finished, or broken by a stun): the 2s cooldown starts */
+  /** Pressing E again (or the 5s max): start the 1s wind-down, still slowed until it ends */
+  private beginWitchCancel(witch: FighterState): void {
+    witch.witchCancelTimer = WITCH_CANCEL_SEC;
+    this.emit({
+      type: 'skill',
+      team: witch.team,
+      warriorId: witch.warriorId,
+      skillId: 'witch_cancel',
+      x: witch.x,
+      z: witch.z,
+    });
+  }
+
+  /** Witch Doctoring over (wind-down finished): the cooldown starts and her speed returns */
   private endWitchDoctoring(witch: FighterState): void {
     witch.witchChanneling = false;
     witch.witchCancelTimer = 0;
     witch.witchHealTimer = 0;
+    witch.witchChannelTimer = 0;
     witch.ultCooldown = WITCH_DOCTORING_COOLDOWN_SEC;
   }
 
-  /** Witch Doctoring tick: +1 HP every 0.5s while channeling; the cancel wind-down heals nothing */
+  /** Witch Doctoring tick: heals while channeling (damage never interrupts it); the 5s max ends it into the cancel wind-down, which heals nothing */
   private updateWitchDoctoring(witch: FighterState, dt: number): void {
     if (witch.witchCancelTimer > 0) {
       witch.witchCancelTimer -= dt;
@@ -1857,14 +1861,18 @@ export class GameSimulation {
       return;
     }
     if (!witch.witchChanneling) return;
+    witch.witchChannelTimer -= dt;
+    if (witch.witchChannelTimer <= 1e-6) {
+      this.beginWitchCancel(witch);
+      return;
+    }
     witch.witchHealTimer -= dt;
     if (witch.witchHealTimer > 1e-6) return;
     witch.witchHealTimer += WITCH_HEAL_TICK_SEC;
-    // Healing is disabled for now (Witch Doctoring only roots her and halves her cooldowns):
-    // if (witch.hp <= 0 || witch.hp >= witch.maxHp) return;
-    // const amount = Math.min(WITCH_HEAL_AMOUNT, witch.maxHp - witch.hp);
-    // witch.hp += amount;
-    // this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount });
+    if (witch.hp <= 0 || witch.hp >= witch.maxHp) return;
+    const amount = Math.min(WITCH_HEAL_AMOUNT, witch.maxHp - witch.hp);
+    witch.hp += amount;
+    this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount });
   }
 
   private nextRandom(): number {
@@ -1883,7 +1891,6 @@ export class GameSimulation {
   }
 
   private tryUseUltimate(fighter: FighterState): void {
-    if (fighter.statuses.stunned > 0) return;
     const warrior = getWarriorDefinition(fighter.warriorId);
     if (fighter.ultCooldown > 0) return;
     if (warrior.onUseUltimate(fighter, this)) {

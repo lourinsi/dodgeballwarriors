@@ -227,12 +227,12 @@ export function WarriorShell({
       }
     }
 
-    // ---- Dizzy stars while stunned (Homing Ball / God's Hand) ----
+    // ---- Dizzy stars while slowed (Homing Ball / God's Hand / blocked slap) ----
     const stun = stunRef.current;
     if (stun) {
-      const stunned = fighter.statuses.stunned > 0 && fighter.hp > 0;
-      stun.visible = stunned;
-      if (stunned) {
+      const slowed = fighter.statuses.slowed > 0 && fighter.hp > 0;
+      stun.visible = slowed;
+      if (slowed) {
         stun.rotation.y = t * 5.5;
         stun.position.y = 1.62 * (fighter.warriorId === 'demzo' ? 1 + fighter.siphonStacks * 0.08 : 1) + Math.sin(t * 7) * 0.04;
       }

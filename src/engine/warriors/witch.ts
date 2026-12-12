@@ -1,9 +1,13 @@
 import {
   WINION_EYEBALL_DAMAGE,
   WINION_EYEBALL_STEALTH_SEC,
+  WINION_LIFESPAN_SEC,
   WINION_MAX_PER_TEAM,
   WITCH_CANCEL_SEC,
+  WITCH_CHANNEL_MAX_SEC,
   WITCH_DOCTORING_COOLDOWN_SEC,
+  WITCH_HEAL_AMOUNT,
+  WITCH_HEAL_TICK_SEC,
   WITCH_HEX_COOLDOWN_SEC,
   WITCH_HEX_DAMAGE,
   WITCH_HEX_RADIUS,
@@ -14,7 +18,11 @@ import {
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
 
-/** Witch Doctoring channel or its cancel wind-down: rooted only; every cast still works, cooldowns recover 2x faster */
+/** Witch Doctoring channel or its cancel wind-down: she walks at 10% speed but can still cast */
+export function isWitchChannelling(fighter: FighterState): boolean {
+  return fighter.witchChanneling && fighter.witchCancelTimer <= 0;
+}
+
 export function isWitchLocked(fighter: FighterState): boolean {
   return fighter.witchChanneling || fighter.witchCancelTimer > 0;
 }
@@ -51,9 +59,9 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
  *    Winions stay, so she builds an army (WINION_MAX_PER_TEAM cap). Each keeps one slow
  *    stealth eyeball in the air at the opponent while it lives, and absorbs the first
  *    basic attack touching it (Q-type projectiles, Sacred Sword, Tentacle Slap). Ultimates
- *    (Hellfire: half dmg after 1 kill, absorbed by the 2nd; Sunray: kills, small nudge aside). God's Hand ignores it.
- *  E Witch Doctoring: channel (heal disabled; rooted only; all casts work, cooldowns 2x speed). Press again to
- *    cancel: a vulnerable wind-down, then the cooldown starts.
+ *    (Hellfire: half dmg after 1 kill, absorbed by the 2nd; Sunray: fully parried like a Flick). God's Hand ignores it.
+ *  E Witch Doctoring: channel (+1 HP per 0.5s, cooldowns 2x, 5s max, she crawls at 10% speed but casts freely). Press again
+ *    to cancel: a 1s wind-down at the same slow speed, then the 7s cooldown starts.
  */
 export const WITCH_WARRIOR: WarriorDefinition = {
   id: 'witch',
@@ -67,7 +75,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
   innate: {
     name: 'Winion Army',
     description:
-      'Her Winions stay where they were summoned until the opponent kills them, so they pile up into an army. Each one spits a stealth eyeball the moment it appears and another each time the last one lands, and absorbs the first basic attack (Q-type: balls, the Sacred Sword, a Tentacle Slap) that touches it. Ultimates are not stopped outright: Hellfire loses half its damage when it kills a Winion (the 2nd absorbs it), and a Sunray kills each Winion it touches and is nudged slightly aside.',
+      'Her Winions stay where they were summoned until the opponent kills them (or they expire after 7s), so they pile up into an army. Each one spits a stealth eyeball the moment it appears and another each time the last one lands, and absorbs the first basic attack (Q-type: balls, the Sacred Sword, a Tentacle Slap) that touches it. Hellfire is only weakened: it loses half its damage when it kills a Winion (the 2nd absorbs it). A Sunray is fully parried by a Winion, like a Flick: the Winion dies and the beam is shoved to the far edge.',
   },
   primary: {
     name: 'Hex Bolt',
@@ -79,7 +87,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     name: 'Summon Winion',
     shortLabel: 'WINION',
     icon: '👁️',
-    description: `Summon a 1 HP Winion in front of you. Older Winions stay, so you build an army (new ones line up toward the net, then beside them; up to ${WINION_MAX_PER_TEAM}). A Winion cannot move: it stays on that spot as a meatshield. The moment it appears it spits a slow ${n(WINION_EYEBALL_DAMAGE)} dmg eyeball straight at where the opponent stands: visible for ${n(WINION_EYEBALL_STEALTH_SEC)}s, then invisible until it pops back into view a few units before it lands. As soon as that eyeball's flight ends it spits the next one, for as long as it lives. A Winion absorbs the first BASIC attack (Q-type) that touches it and dies: any ball is destroyed, the Sacred Sword is gone, and a Tentacle Slap stops on it and pulls back. Ultimates are only weakened: a Hellfire column that kills a Winion deals half damage (the 2nd one absorbs it), and the Sunray kills every Winion it touches and is nudged slightly sideways by each (God's Hand ignores Winions). Costs ${n(WITCH_WINION_HP_COST)} HP (refused if it would kill you). Can be cast while Witch Doctoring heals. ${n(WITCH_WINION_COOLDOWN_SEC)}s cooldown.`,
+    description: `Summon a 1 HP Winion in front of you. Older Winions stay, so you build an army (new ones line up toward the net, then beside them; up to ${WINION_MAX_PER_TEAM}). A Winion cannot move: it stays on that spot as a meatshield. The moment it appears it spits a slow ${n(WINION_EYEBALL_DAMAGE)} dmg eyeball straight at where the opponent stands: visible for ${n(WINION_EYEBALL_STEALTH_SEC)}s, then invisible until it pops back into view a few units before it lands. As soon as that eyeball's flight ends it spits the next one, for as long as it lives. A Winion absorbs the first BASIC attack (Q-type) that touches it and dies: any ball is destroyed, the Sacred Sword is gone, and a Tentacle Slap stops on it and pulls back. A Hellfire column that kills a Winion deals half damage (the 2nd one absorbs it). A Sunray is fully parried like a Flick: the Winion dies and the beam is shoved to the far edge (God's Hand ignores Winions). Costs ${n(WITCH_WINION_HP_COST)} HP (refused if it would kill you). Can be cast while Witch Doctoring heals. A Winion that survives expires after ${n(WINION_LIFESPAN_SEC)}s. ${n(WITCH_WINION_COOLDOWN_SEC)}s cooldown.`,
     maxCooldown: WITCH_WINION_COOLDOWN_SEC,
     onUse: summonWinion,
   },
@@ -87,7 +95,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     name: 'Witch Doctoring',
     shortLabel: 'HEAL',
     icon: '🌿',
-    description: `Press to channel (healing is disabled): you are rooted. You can still cast everything, and all cooldowns recover 50% faster. Press again to cancel: a ${n(WITCH_CANCEL_SEC)}s wind-down where you stay rooted and vulnerable (casting and the faster cooldowns continue). ${n(WITCH_DOCTORING_COOLDOWN_SEC)}s cooldown after the wind-down. A stun breaks the channel at once.`,
+    description: `Press to channel (up to ${n(WITCH_CHANNEL_MAX_SEC)}s): heal +${n(WITCH_HEAL_AMOUNT)} HP every ${n(WITCH_HEAL_TICK_SEC)}s and recover all cooldowns 50% faster. You crawl at 10% speed but can still cast everything, and damage never interrupts it. Press again to cancel: after a ${n(WITCH_CANCEL_SEC)}s wind-down (still slowed, no healing or faster cooldowns) your speed returns. ${n(WITCH_DOCTORING_COOLDOWN_SEC)}s cooldown starts once it ends.`,
     maxCooldown: WITCH_DOCTORING_COOLDOWN_SEC,
     kind: 'stance',
   },

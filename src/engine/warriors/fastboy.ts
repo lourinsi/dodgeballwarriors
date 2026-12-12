@@ -19,7 +19,7 @@ function fireDashBall(fighter: FighterState, sim: GameSimulation): void {
   });
 }
 
-/** W: Homing Ball - drifts at 7, surges to 29 + homes for 0.5s past midline; 15 dmg + 1s stun */
+/** W: Homing Ball - drifts at 7, surges to 29 + homes for 0.5s past midline; 15 dmg + 2s 90% slow */
 function fireHomingBall(fighter: FighterState, sim: GameSimulation): boolean {
   sim.spawnProjectile(fighter, {
     visualType: 'fastboy_homing',
@@ -41,7 +41,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
   taunts: ['Fast!', 'Gotta zoom!', 'Catch me!', 'Too slow~'],
   innate: {
     name: 'Dash Ball & Homing Ball',
-    description: 'Auto-throws a Dash Ball every 1s and a Homing Ball every 5s that surges at you past midcourt and stuns.',
+    description: 'Auto-throws a Dash Ball every 1s and a Homing Ball every 5s that surges at you past midcourt and slows.',
   },
   primary: {
     name: 'Dash Ball',
@@ -53,7 +53,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     name: 'Homing Ball',
     shortLabel: 'HOME',
     icon: '🎯',
-    description: 'A slow ball that surges to 4x speed past midcourt and curves at the enemy for 0.5s. 15 dmg + 1s stun.',
+    description: 'A slow ball that surges to 4x speed past midcourt and curves at the enemy for 0.5s. 15 dmg + 2s 90% slow.',
     maxCooldown: SKILL_COOLDOWN_SEC,
     onUse: fireHomingBall,
   },
@@ -61,7 +61,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     name: 'Speed of Sound',
     shortLabel: 'SONIC',
     icon: '⚡',
-    description: `HOLD to charge (up to ${SOS_CHANNEL_MAX_SEC}s): you cannot move or cast, and your evade chance climbs from 0% to 100%. Release (or stun) to go supersonic for ${SOS_DURATION_SEC}s: 1.85x speed, no Q cooldown, 2x-speed balls, and that evade chance against every attack. Costs ${SOS_HP_COST} HP.`,
+    description: `HOLD to charge (up to ${SOS_CHANNEL_MAX_SEC}s): you crawl at 10% speed and cannot cast, and your evade chance climbs from 0% to 100%. Release to go supersonic for ${SOS_DURATION_SEC}s: 1.85x speed, no Q cooldown, 2x-speed balls, and that evade chance against every attack. Costs ${SOS_HP_COST} HP.`,
     maxCooldown: SKILL_COOLDOWN_SEC,
     kind: 'channel',
   },

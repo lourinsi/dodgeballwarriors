@@ -26,7 +26,7 @@ export interface PlayerInput {
   w: boolean;
 }
 
-export type FighterStatusType = 'invulnerable' | 'stunned';
+export type FighterStatusType = 'invulnerable' | 'slowed';
 
 /** 'lingering' = damage-over-time ticks (Sunray beam) */
 /** 'lingering' = Sunray ticks, 'burn' = Hellfire ticks */
@@ -132,6 +132,8 @@ export interface FighterState {
   /** Witch E Witch Doctoring: channeling (rooted, heals), time to the next +1 HP, and the 2s cancel wind-down */
   witchChanneling: boolean;
   witchHealTimer: number;
+  /** Seconds of channel left before Witch Doctoring ends by itself */
+  witchChannelTimer: number;
   witchCancelTimer: number;
   /** Being thrown across the court by God's Hand (ends in a wall slam) */
   knockbackTimer: number;
@@ -215,7 +217,8 @@ export interface FighterHud {
   winionCount: number;
   /** Hentopius: the slap tentacle is still out, so Q is locked until it is home */
   tentacleOut: boolean;
-  stunned: boolean;
+  /** Under the 90% slow (replaces stuns) */
+  slowed: boolean;
   /** Q skill display name ("Solar Orb", "Mud", "Toss"...) */
   qName: string;
   hasSecondary: boolean;
@@ -469,7 +472,7 @@ export type SimEvent =
   /** Witch W: a Winion popped up at (x, z) */
   | { type: 'winion_summon'; team: Team; x: number; z: number }
   /** A Winion (owned by `team`) tanked a projectile and died at (x, z) */
-  | { type: 'winion_death'; team: Team; x: number; z: number }
+  | { type: 'winion_death'; team: Team; x: number; z: number; expired?: boolean }
   /** Witch Doctoring heal tick */
   | { type: 'witch_heal'; team: Team; x: number; z: number; amount: number }
   /** An ability paid HP to be used (Speed of Sound, Summon Winion) */

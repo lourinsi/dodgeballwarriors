@@ -143,7 +143,7 @@ export function CombatPopups({
                 break;
               }
               case 'winion_death': {
-                show('WINION BLOCK!', 'winion', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show(event.expired ? 'WINION FADES' : 'WINION BLOCK!', 'winion', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'shield_deflect': {
@@ -155,7 +155,7 @@ export function CombatPopups({
                 break;
               }
               case 'stun': {
-                show('STUNNED!', 'stun', `${px.toFixed(1)}px`, `${(py - 26).toFixed(1)}px`);
+                show('SLOWED!', 'stun', `${px.toFixed(1)}px`, `${(py - 26).toFixed(1)}px`);
                 break;
               }
               case 'wall_slam': {

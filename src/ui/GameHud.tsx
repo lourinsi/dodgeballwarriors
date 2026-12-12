@@ -95,8 +95,8 @@ function HpBarCard({
             {fighter.tentacleDeflecting && (
               <span className="rounded bg-cyan-400/30 px-1 py-px text-[8px] font-black text-cyan-100" title="Flick: tentacle cocked">{compact ? '🐙' : '🐙 FLICK'}</span>
             )}
-            {fighter.stunned && (
-              <span className="rounded bg-violet-500/40 px-1 py-px text-[8px] font-black text-violet-100" title="Stunned">{compact ? '💫' : '💫 STUN'}</span>
+            {fighter.slowed && (
+              <span className="rounded bg-violet-500/40 px-1 py-px text-[8px] font-black text-violet-100" title="Slowed: 90% slower">{compact ? '🐌' : '🐌 SLOW'}</span>
             )}
             {fighter.inkStacks > 0 && (
               <span
@@ -110,16 +110,16 @@ function HpBarCard({
               <span className="rounded bg-amber-400/30 px-1 py-px text-[8px] font-black text-amber-200" title="Sun Star thorns">{compact ? '🌟' : '🌟 THORNS'}</span>
             )}
             {fighter.witchChanneling && !fighter.witchCanceling && (
-              <span className="rounded bg-emerald-500/35 px-1 py-px text-[8px] font-black text-emerald-50 ring-1 ring-fuchsia-300/60" title={`Witch Doctoring: rooted, cooldowns recover 2x faster. Press E again to cancel (${WITCH_CANCEL_SEC}s wind-down)`}>{compact ? '🌿' : '🌿 CHANNELING'}</span>
+              <span className="rounded bg-emerald-500/35 px-1 py-px text-[8px] font-black text-emerald-50 ring-1 ring-fuchsia-300/60" title={`Witch Doctoring: heals, cooldowns 2x faster, you crawl at 10% speed but can cast. Press E again to cancel (${WITCH_CANCEL_SEC}s wind-down)`}>{compact ? '🌿' : '🌿 CHANNELING'}</span>
             )}
             {fighter.witchCanceling && (
-              <span className="rounded bg-fuchsia-600/45 px-1 py-px text-[8px] font-black tabular-nums text-fuchsia-50 ring-1 ring-fuchsia-300/60" title="Winding down: still rooted and vulnerable, no casting">{compact ? '⏳' : '⏳ CANCELING'} {witchCancelSec(fighter)}s</span>
+              <span className="rounded bg-fuchsia-600/45 px-1 py-px text-[8px] font-black tabular-nums text-fuchsia-50 ring-1 ring-fuchsia-300/60" title="Winding down: still slowed, casting allowed, no healing">{compact ? '⏳' : '⏳ CANCELING'} {witchCancelSec(fighter)}s</span>
             )}
             {fighter.winionActive && (
               <span className="rounded bg-violet-500/35 px-1 py-px text-[8px] font-black text-violet-50" title="Winions on guard: each tanks one enemy shot">{compact ? '👁' : '👁 WINION'}{fighter.winionCount > 1 ? ` ×${fighter.winionCount}` : ''}</span>
             )}
             {fighter.sosChanneling && (
-              <span className="rounded bg-cyan-400/40 px-1 py-px text-[8px] font-black text-cyan-50 ring-1 ring-cyan-200/60" title="Charging Speed of Sound: rooted, evade chance rising">⚡ {Math.round(fighter.sosCharge * 100)}%</span>
+              <span className="rounded bg-cyan-400/40 px-1 py-px text-[8px] font-black text-cyan-50 ring-1 ring-cyan-200/60" title="Charging Speed of Sound: crawling, evade chance rising">⚡ {Math.round(fighter.sosCharge * 100)}%</span>
             )}
             {fighter.speedOfSoundActive && (
               <span className="rounded bg-cyan-400/30 px-1 py-px text-[8px] font-black text-cyan-200" title="Speed of Sound">

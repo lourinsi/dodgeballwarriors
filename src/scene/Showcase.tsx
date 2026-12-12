@@ -69,7 +69,7 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.tentacleWhipBlockedAt = -1;
       f.tentacleDeflectTimer = 0;
       f.tentacleFlickTimer = 0;
-      f.statuses.stunned = 0;
+      f.statuses.slowed = 0;
       f.witchChanneling = false;
       f.witchCancelTimer = 0;
       const winion = e.sim.getState().winions[team * WINION_MAX_PER_TEAM];

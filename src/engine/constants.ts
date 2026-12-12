@@ -207,12 +207,10 @@ export const FLICK_MAX_BOUNCES = 4;
 export const FLICK_ANIM_SEC = 0.34;
 /** A slapped-away Sunray stays pinned at the far edge this long */
 export const SUNRAY_PUSH_LOCK_SEC = 0.45;
-/** Each Winion the Sunray kills nudges the beam this far sideways (a small push, not a full Flick) */
-export const SUNRAY_WINION_PUSH = 1.8;
 /** Hellfire loses half its damage on the 1st Winion it destroys, and is absorbed by the 2nd */
 export const HELLFIRE_WINION_ABSORB = 2;
-/** Hentopius is stunned this long when his Tentacle Slap is flicked back or blocked by a shield */
-export const TENTACLE_BLOCKED_STUN_SEC = 1.0;
+/** Hentopius is slowed (90%) this long when his Tentacle Slap is flicked back or blocked by a shield */
+export const TENTACLE_BLOCKED_STUN_SEC = 2.0;
 
 /** Fastboy kit */
 /** Hold E up to this long: the evade chance climbs linearly 0% -> 100% */
@@ -229,7 +227,7 @@ export const HOMING_WINDOW_SEC = 0.5;
 export const HOMING_MAX_STEER_SPEED = 12;
 export const HOMING_STEER_ACCEL = 60;
 export const HOMING_SLOW_SPEED = 7;
-export const HOMING_STUN_SEC = 1.0;
+export const HOMING_STUN_SEC = 2.0;
 
 /** Shared 5s W / E cooldowns for the Sun / Hentopius / Fastboy kits */
 export const SKILL_COOLDOWN_SEC = 5.0;
@@ -289,7 +287,7 @@ export const GODS_HAND_CAST_SEC = GODS_HAND_TELEGRAPH_SEC + 0.25;
 export const GODS_HAND_LINGER_SEC = 0.6;
 export const GODS_HAND_RADIUS = 1.15;
 export const GODS_HAND_DAMAGE = 10;
-export const GODS_HAND_STUN_SEC = 1.5;
+export const GODS_HAND_STUN_SEC = 2.0;
 export const GODS_HAND_EDGE_X = 2.75;
 /** Edge punch: fist lands at +-3.4 with a 2-unit-wide hitbox (target radius added on top) */
 export const GODS_HAND_PUNCH_X = 3.4;
@@ -298,19 +296,26 @@ export const GODS_HAND_THROW_X = 3.6;
 export const GODS_HAND_THROW_SEC = 0.4;
 export const GODS_HAND_WALL_DAMAGE = 5;
 
+/** There are no stuns: stun-like effects (and self-casts that used to root) leave a fighter this share of their CURRENT speed */
+export const SLOW_SPEED_MULT = 0.1;
+
 /** Witch kit */
 export const WITCH_HEX_COOLDOWN_SEC = 1.0;
 export const WITCH_HEX_DAMAGE = 15;
 export const WITCH_HEX_SPEED = 14;
 export const WITCH_HEX_RADIUS = 0.45;
 export const WITCH_WINION_COOLDOWN_SEC = 5.0;
+/** A Winion that is never killed expires after this long */
+export const WINION_LIFESPAN_SEC = 7.0;
 /** Summoning a Winion costs Witch this much HP (refused if it would leave her at 0) */
 export const WITCH_WINION_HP_COST = 5;
-export const WITCH_DOCTORING_COOLDOWN_SEC = 2.0;
+export const WITCH_DOCTORING_COOLDOWN_SEC = 5.0;
 /** Witch Doctoring: +1 HP every 0.5s while channeling */
-export const WITCH_HEAL_TICK_SEC = 0.2;
+export const WITCH_HEAL_TICK_SEC = 0.5;
+/** Witch Doctoring ends by itself (into the cancel wind-down) after this long */
+export const WITCH_CHANNEL_MAX_SEC = 5.0;
 export const WITCH_HEAL_AMOUNT = 1;
-/** Pressing E again winds the jutsu down: rooted, no casting, no healing for 2s */
+/** Pressing E again winds the jutsu down: no healing for this long */
 export const WITCH_CANCEL_SEC = 1.5;
 /** Winion: a 1 HP immobile turret summoned this far in front of Witch */
 export const WINION_HP = 1;

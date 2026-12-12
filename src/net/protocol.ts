@@ -194,7 +194,7 @@ function diffFighter(prev: FighterState, next: FighterState): FighterDelta {
     if (key === 'statuses') {
       if (
         prev.statuses.invulnerable !== next.statuses.invulnerable ||
-        prev.statuses.stunned !== next.statuses.stunned
+        prev.statuses.slowed !== next.statuses.slowed
       ) {
         out.statuses = next.statuses;
       }
