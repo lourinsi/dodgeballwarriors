@@ -246,7 +246,7 @@ export const TENTACLE_RETRACT_SEC = 0.85;
 export const TENTACLE_WHIP_SEC = TENTACLE_WHIP_APEX_SEC + TENTACLE_SWEEP_SEC + TENTACLE_RETRACT_SEC;
 /** Lane half-width of the thrust (target radius is added on top) */
 export const TENTACLE_SLAP_HALF_WIDTH = 0.85;
-/** Thrust contact: damage + an 85% slow (stacks with other slows) + interrupts channels */
+/** Thrust contact: damage + an 85% slow (stacks with other slows); it does not interrupt */
 export const TENTACLE_SLAP_DAMAGE = 10;
 export const TENTACLE_SLAP_SLOW_MULT = 0.15;
 export const TENTACLE_SLAP_SLOW_SEC = 2.0;

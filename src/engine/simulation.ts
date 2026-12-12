@@ -1461,8 +1461,8 @@ export class GameSimulation {
   }
 
   /**
-   * The Tentacle Slap reaches its target. Thrust: 10 dmg + 85% slow for 2s + interrupts
-   * channels. Sweep: 5 dmg. A dodge (invulnerable / evade) spends the sweep but lets a
+   * The Tentacle Slap reaches its target. Thrust: 10 dmg + 85% slow for 2s (no interrupt).
+   * Sweep: 5 dmg, a separate attack. A dodge (invulnerable / evade) spends the sweep but lets a
    * dodged thrust sweep on; a shield or Flick parries it (Hentopius is slowed, and a
    * parried thrust stops there - no sweep); Iron Hide soaks it.
    */
@@ -1490,10 +1490,10 @@ export class GameSimulation {
     this.emit({ type: 'tentacle_slap', team: hen.team, x: target.x, z: target.z, hit: true, damage });
     this.dealDamage(hen, target, damage, 'standard', target.x, target.z, true);
     if (this.state.status !== 'playing') return;
+    // The thrust snares (it does not interrupt channels)
     if (!sweep) {
       target.tentacleSnareTimer = Math.max(target.tentacleSnareTimer, TENTACLE_SLAP_SLOW_SEC);
       this.emit({ type: 'stun', team: target.team, x: target.x, z: target.z, duration: TENTACLE_SLAP_SLOW_SEC });
-      this.interruptChannels(target);
     }
     this.applyThorns(hen, target, damage);
   }
