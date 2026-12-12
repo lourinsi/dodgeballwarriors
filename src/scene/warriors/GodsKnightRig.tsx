@@ -10,7 +10,7 @@ import {
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, useRigRefs, type RigAnimContext } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Chain, Cloth, Cylinder, Torus } from './rigParts';
 
 const SILVER = '#d7dde8';
@@ -39,13 +39,18 @@ function AegisShield() {
   );
 }
 
+/** E ready: golden halo over the helm, blazing cross and gold trim */
+const GODS_KNIGHT_ULT: UltSignalStyle = { glow: '#ffd54a', tint: '#ffe9a0', tintMix: 0.3, glowIntensity: 1.5, ring: '#fbbf24', spark: '#fff3b0', motion: 'orbit', height: 1.6, haloY: 1.86 };
+
 /**
  * God's Knight: silver-and-gold paladin with a crested great helm, glowing
  * visor, team cape and tabard. Raises the Divine Aegis forward while it is up,
  * and kneels into a prayer channel (hands raised, halo blazing) for God's Hand.
  */
+
 export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
   const refs = useRigRefs();
+  const ultParts = useUltParts();
   const palette = getTeamPalette(team);
   const capeRef = useRef<(Group | null)[]>([]);
   const visorGlowRef = useRef<Group>(null);
@@ -130,7 +135,7 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
   );
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate}>
+    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={GODS_KNIGHT_ULT} ultParts={ultParts}>
       {/* ===================== LEGS ===================== */}
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.14, 0.32, 0]}>
@@ -143,15 +148,17 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
       {/* ===================== TORSO ===================== */}
       <Blob radius={1} position={[0, 0.56, 0]} scale={[0.3, 0.33, 0.27]} {...silver} castShadow />
       {/* Gold breastplate trim */}
-      <group position={[0, 0.66, 0]} scale={[0.305, 1, 0.275]}>
+      <group ref={ultPart(ultParts, 0)} position={[0, 0.66, 0]} scale={[0.305, 1, 0.275]}>
         <Torus radius={1} tube={0.035} rotation={[Math.PI / 2, 0, 0]} tubularSegments={32} {...gold} />
       </group>
       {/* Team tabard with a gold cross */}
       <Box size={[0.3, 0.46, 0.03]} radius={0.012} position={[0, 0.5, 0.265]} rotation={[0.08, 0, 0]}>
         <Cloth color={palette.primary} />
       </Box>
-      <Box size={[0.05, 0.22, 0.02]} radius={0.006} position={[0, 0.55, 0.285]} {...gold} />
-      <Box size={[0.15, 0.05, 0.02]} radius={0.006} position={[0, 0.6, 0.285]} {...gold} />
+      <group ref={ultPart(ultParts, 1)}>
+        <Box size={[0.05, 0.22, 0.02]} radius={0.006} position={[0, 0.55, 0.285]} {...gold} />
+        <Box size={[0.15, 0.05, 0.02]} radius={0.006} position={[0, 0.6, 0.285]} {...gold} />
+      </group>
       {/* Belt */}
       <group position={[0, 0.36, 0]} scale={[0.26, 1, 0.235]}>
         <Torus radius={1} tube={0.05} rotation={[Math.PI / 2, 0, 0]} color="#4b3621" roughness={0.6} />
@@ -225,8 +232,10 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
         <Cylinder radiusTop={0.3} radiusBottom={0.33} height={0.42} radialSegments={24} {...silver} castShadow />
         <Blob radius={0.3} position={[0, 0.2, 0]} theta={[0, Math.PI / 2]} {...silver} />
         {/* Gold brow band + nasal cross */}
-        <Cylinder radiusTop={0.335} radiusBottom={0.335} height={0.05} radialSegments={24} position={[0, 0.12, 0]} {...gold} />
-        <Box size={[0.05, 0.34, 0.05]} radius={0.015} position={[0, 0.0, 0.32]} {...gold} />
+        <group ref={ultPart(ultParts, 2)}>
+          <Cylinder radiusTop={0.335} radiusBottom={0.335} height={0.05} radialSegments={24} position={[0, 0.12, 0]} {...gold} />
+          <Box size={[0.05, 0.34, 0.05]} radius={0.015} position={[0, 0.0, 0.32]} {...gold} />
+        </group>
         {/* Visor slit + glowing eyes */}
         <Box size={[0.42, 0.06, 0.04]} radius={0.015} position={[0, 0.04, 0.315]} color="#111827" />
         <group ref={visorGlowRef}>
@@ -239,6 +248,7 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
         ))}
         {/* Golden crest fin front-to-back */}
         <group position={[0, 0.44, -0.02]}>
+          <group ref={ultPart(ultParts, 3)}>
           {[0, 1, 2, 3, 4].map((i) => (
             <Box
               key={i}
@@ -249,6 +259,7 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
               {...gold}
             />
           ))}
+          </group>
           {/* Team-colored crest plume */}
           <Blob radius={0.07} position={[0, 0.06, -0.3]} scale={[0.7, 1, 1.4]}>
             <Cloth color={palette.primary} />

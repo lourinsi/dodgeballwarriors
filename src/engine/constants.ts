@@ -136,17 +136,40 @@ export const BOAR_POOP_SPEED = 7;
 export const BOAR_POOP_FLANK_X = 1.5;
 /** Poop lands this far to each side of where the opponent stood at launch */
 export const BOAR_POOP_PINCER_X = 2.0;
-/** Permanent slow per poop hit (12% each), total slow capped at 45% */
+/** Permanent slow per poop hit (25% each), total slow capped at 75% */
 export const POOP_SLOW_PER_STACK = 0.25;
 export const POOP_MAX_STACKS = 4;
 export const POOP_MAX_SLOW = 0.75;
-/** Iron Hide (Boar E toggle): break cooldown, speed while up, speed while broken */
-export const IRON_HIDE_BREAK_COOLDOWN_SEC = 7.0;
-export const IRON_HIDE_SPEED_MULT = 0.6;
-export const IRON_HIDE_BROKEN_SPEED_MULT = 0.3;
-/** Boar heals this much once per second while Iron Hide is toggled off */
+/** Iron Hide (Boar W): blocks the first hit, shatters, then this cooldown starts */
+export const IRON_HIDE_COOLDOWN_SEC = 7.0;
+/** Boar regenerates this much every IRON_HIDE_REGEN_SEC while Iron Hide is not on (broken or unused) */
 export const IRON_HIDE_REGEN_HP = 1;
-export const IRON_HIDE_REGEN_SEC = 1.0;
+export const IRON_HIDE_REGEN_SEC = 2.0;
+/** Boar E Rage: charge to the midline, hold it with a damage shield, then charge home */
+export const BOAR_RAGE_COOLDOWN_SEC = 5.0;
+/** Rage lasts this long from the press (the dash in counts), then Boar charges home */
+export const BOAR_RAGE_DURATION_SEC = 5.0;
+/** Damage shield (HP) for the duration; Iron Hide, if up, still takes the first hit */
+export const BOAR_RAGE_SHIELD = 40;
+/** Dash speed to the midline and back (immune while dashing) */
+export const BOAR_RAGE_DASH_SPEED = 16;
+/** Boar holds this z while raging (the center line) */
+export const BOAR_RAGE_MID_Z = 0;
+/** Mud ball radius while raging (2x the standard 0.45) */
+export const BOAR_RAGE_MUD_RADIUS = 0.9;
+/** ...and hits this much harder (15 -> 20) */
+export const BOAR_RAGE_MUD_DAMAGE_BONUS = 5;
+/** The Rage shield breaking leaves Boar under the slowed debuff this long */
+export const BOAR_RAGE_SHIELD_BREAK_SLOW_SEC = 2.0;
+/**
+ * Boar vs Boar: two raging Boars holding the midline lock up and brawl like wild bears
+ * (once per Rage each). Both rage clocks pause; at the end each takes this much damage
+ * straight to HP (shields and Iron Hide don't help).
+ */
+export const BOAR_BRAWL_SEC = 1.5;
+export const BOAR_BRAWL_DAMAGE = 20;
+/** Each brawler stands this far back from the center line, on its own side */
+export const BOAR_BRAWL_GAP_Z = 0.55;
 /** First auto-poop (Standard mode) comes this long after FIGHT! */
 export const SECONDARY_INITIAL_COOLDOWN_SEC = 2.0;
 
@@ -209,7 +232,7 @@ export const FLICK_ANIM_SEC = 0.34;
 export const SUNRAY_PUSH_LOCK_SEC = 0.45;
 /** Hellfire loses half its damage on the 1st Winion it destroys, and is absorbed by the 2nd */
 export const HELLFIRE_WINION_ABSORB = 2;
-/** Hentopius is slowed (90%) this long when his Tentacle Slap is flicked back or blocked by a shield */
+/** Hentopius is slowed (97%) this long when his Tentacle Slap is flicked back or blocked by a shield */
 export const TENTACLE_BLOCKED_STUN_SEC = 2.0;
 
 /** Fastboy kit */
@@ -296,8 +319,10 @@ export const GODS_HAND_THROW_X = 3.6;
 export const GODS_HAND_THROW_SEC = 0.4;
 export const GODS_HAND_WALL_DAMAGE = 5;
 
-/** There are no stuns: stun-like effects (and self-casts that used to root) leave a fighter this share of their CURRENT speed */
-export const SLOW_SPEED_MULT = 0.1;
+/** There are no stuns: the 'slowed' debuff (stun-like hits) leaves this share of CURRENT speed: a snail crawl (97% slow) */
+export const SLOW_SPEED_MULT = 0.03;
+/** Self-casts that used to root (GK cast, Hellfire cast, SoS charge, Witch Doctoring) keep this share (90% slow) */
+export const SELF_CAST_SPEED_MULT = 0.1;
 
 /** Witch kit */
 export const WITCH_HEX_COOLDOWN_SEC = 1.0;
@@ -306,24 +331,32 @@ export const WITCH_HEX_SPEED = 14;
 export const WITCH_HEX_RADIUS = 0.45;
 export const WITCH_WINION_COOLDOWN_SEC = 5.0;
 /** A Winion that is never killed expires after this long */
-export const WINION_LIFESPAN_SEC = 7.0;
+export const WINION_LIFESPAN_SEC = 10.0;
 /** Summoning a Winion costs Witch this much HP (refused if it would leave her at 0) */
-export const WITCH_WINION_HP_COST = 5;
-export const WITCH_DOCTORING_COOLDOWN_SEC = 5.0;
-/** Witch Doctoring: +1 HP every 0.5s while channeling */
-export const WITCH_HEAL_TICK_SEC = 0.5;
-/** Witch Doctoring ends by itself (into the cancel wind-down) after this long */
-export const WITCH_CHANNEL_MAX_SEC = 5.0;
-export const WITCH_HEAL_AMOUNT = 1;
-/** Pressing E again winds the jutsu down: no healing for this long */
-export const WITCH_CANCEL_SEC = 1.5;
+export const WITCH_WINION_HP_COST = 1;
+/** Witch E Ritual (toggle): cooldown, started when the Ritual is turned off */
+export const WITCH_RITUAL_COOLDOWN_SEC = 3.0;
+/** While the Ritual runs it drains Witch this much every WITCH_RITUAL_DRAIN_SEC (never below 1 HP) */
+export const WITCH_RITUAL_DRAIN_HP = 1;
+export const WITCH_RITUAL_DRAIN_SEC = 2.0;
+/** While the Ritual is off Witch regenerates this much every WITCH_REGEN_SEC */
+export const WITCH_REGEN_HP = 1;
+export const WITCH_REGEN_SEC = 2.0;
+/** When the Ritual ends she heals this much per second it ran (rounded down): 10s -> +2 HP */
+export const WITCH_RITUAL_END_HEAL_PER_SEC = 0.25;
+/**
+ * 50% CDR: a Q / W cast while the Ritual runs gets this share of its normal cooldown.
+ * Only casts made during the Ritual: cooldowns already running are not touched when
+ * it starts or ends.
+ */
+export const WITCH_RITUAL_CD_MULT = 0.5;
 /** Winion: a 1 HP immobile turret summoned this far in front of Witch */
 export const WINION_HP = 1;
 export const WINION_RADIUS = 0.46;
 export const WINION_FORWARD_OFFSET = 1.15;
 /**
- * Winions are never replaced: Witch builds an army. Pre-allocated slots per team
- * (more than a 60s match can summon); at the cap a summon is simply declined.
+ * Winions are never replaced: each lives out its lifespan, so W can be spammed. Pre-allocated
+ * slots per team (far more than can be alive at once); at the cap a summon is simply declined.
  */
 export const WINION_MAX_PER_TEAM = 16;
 export const WINION_EYEBALL_DAMAGE = 5;
@@ -336,4 +369,4 @@ export const WINION_EYEBALL_RADIUS = 0.15;
  * back into view once it is within REVEAL_DIST of the target's line (~0.35s before impact).
  */
 export const WINION_EYEBALL_STEALTH_SEC = 1.0;
-export const WINION_EYEBALL_REVEAL_DIST = 3.0;
+export const WINION_EYEBALL_REVEAL_DIST = 1.8;

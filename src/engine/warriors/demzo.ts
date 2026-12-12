@@ -134,7 +134,7 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
 export const DEMZO_WARRIOR: WarriorDefinition = {
   id: 'demzo',
   name: 'Demzo',
-  maxHp: 110,
+  maxHp: 100,
   baseMoveSpeed: 7.8,
   attackInterval: 1.0,
   projectileVisual: 'demzo_ember',

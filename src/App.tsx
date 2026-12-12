@@ -9,6 +9,7 @@ import type { ProjectedCombatEvent } from './scene/BattleEntities';
 import { CombatPopups, type CombatPopupsHandle } from './ui/CombatPopups';
 import { CountdownCallout } from './ui/CountdownCallout';
 import { GameHud, type TauntBubbleDomRefs } from './ui/GameHud';
+import { paintOverheadPlate, type OverheadPlateDomRefs } from './ui/OverheadPlates';
 import { MainMenu } from './ui/MainMenu';
 import { OnlineLobby } from './ui/OnlineLobby';
 import { OpponentDisconnectedModal } from './ui/onlineWidgets';
@@ -24,6 +25,7 @@ export function App() {
   const [session] = useState(() => new GameSession());
   const [online] = useState(() => new OnlineSession(session));
   const tauntBubbleRefs = useRef<TauntBubbleDomRefs>([null, null]);
+  const overheadRefs = useRef<OverheadPlateDomRefs>([null, null]);
   const lastTextsRef = useRef<[string | null, string | null]>([null, null]);
   const popupsRef = useRef<CombatPopupsHandle>(null);
 
@@ -101,6 +103,15 @@ export function App() {
     [],
   );
 
+  // Overhead HP plates: moved + updated straight on the DOM every frame (no React renders)
+  const handleProjectOverhead = useCallback(
+    (team: Team, px: number, py: number, hp: number, maxHp: number, ultReady: boolean, visible: boolean) => {
+      const el = overheadRefs.current[team];
+      if (el) paintOverheadPlate(el, { px, py, hp, maxHp, ultReady, visible });
+    },
+    [],
+  );
+
   return (
     <PortraitShell>
       <div className="absolute inset-0">
@@ -109,6 +120,7 @@ export function App() {
           localTeam={inputConfig.localTeam}
           onProjectTaunt={handleProjectTaunt}
           onProjectWorldPoint={handleProjectWorldPoint}
+          onProjectOverhead={handleProjectOverhead}
         />
       </div>
       <CombatPopups ref={popupsRef} session={session} />
@@ -116,7 +128,7 @@ export function App() {
       {flow.phase === 'menu' && <MainMenu session={session} online={online} />}
       {flow.phase === 'lobby' && <OnlineLobby online={online} />}
       {flow.phase === 'select' && <WarriorSelect session={session} online={online} />}
-      {inMatch && <GameHud session={session} online={online} tauntBubbleRefs={tauntBubbleRefs} />}
+      {inMatch && <GameHud session={session} online={online} tauntBubbleRefs={tauntBubbleRefs} overheadRefs={overheadRefs} />}
       {inputConfig.matchMode === 'online' && <OpponentDisconnectedModal online={online} phase={flow.phase} />}
     </PortraitShell>
   );

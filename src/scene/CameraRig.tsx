@@ -90,6 +90,8 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
           }
         } else if (ev.type === 'block') {
           addShake(0.14);
+        } else if (ev.type === 'boar_brawl') {
+          addShake(0.3);
         } else if (ev.type === 'jump_land') {
           addShake(0.06);
         } else if (ev.type === 'ko') {

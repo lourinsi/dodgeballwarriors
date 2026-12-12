@@ -3,11 +3,12 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type PointerEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
-import { MATCH_DURATION_SEC, WITCH_CANCEL_SEC, getTeamPalette } from '../engine/constants';
+import { BOAR_RAGE_SHIELD, MATCH_DURATION_SEC, getTeamPalette } from '../engine/constants';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import {
   type FighterHud,
@@ -16,9 +17,11 @@ import {
 } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
+import { getWarriorMeta } from '../game/warriorMeta';
 import type { OnlineSession } from '../net/onlineSession';
 import { SettingsButton, blurOnClick } from './controls';
 import { PingBadge } from './onlineWidgets';
+import { OverheadPlates, type OverheadPlateDomRefs } from './OverheadPlates';
 
 export type TauntBubbleDomRefs = [HTMLDivElement | null, HTMLDivElement | null];
 
@@ -29,411 +32,409 @@ function formatMatchClock(secondsRemaining: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+/** Big cooldown counter: whole seconds ("5s"), tenths in the last second ("0.4") */
+function formatCooldown(sec: number): string {
+  return sec >= 1 ? `${Math.ceil(sec)}s` : sec.toFixed(1);
+}
 
-function HpBarCard({
-  fighter,
-  badgeText,
-  compact = false,
-}: {
-  fighter: FighterHud;
-  badgeText: string;
-  compact?: boolean;
-}) {
-  const palette = getTeamPalette(fighter.team);
-  const hpPercent = Math.max(
-    0,
-    Math.min(100, (fighter.hp / fighter.maxHp) * 100),
-  );
+/** "RED GOD'S KNIGHT": team + warrior, never truncated */
+function fighterTitle(fighter: FighterHud): string {
+  return `${getTeamPalette(fighter.team).shortLabel} ${fighter.warriorName}`.toUpperCase();
+}
 
+/* ==========================================================================
+   Status badges (INK x2, SLOWED, SOULS x3 ...)
+   ========================================================================== */
+
+function Badge({ className, title, children }: { className: string; title?: string; children: ReactNode }) {
   return (
-    <div
-      className={`flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/78 px-2.5 py-1.5 backdrop-blur-md shadow-lg ${
-        compact ? 'min-w-0 flex-1 max-w-[188px]' : 'w-full max-w-[272px]'
-      }`}
-    >
-      <span
-        className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-lg px-1.5 text-[10px] font-black tracking-wider text-white shadow-inner"
-        style={{ backgroundColor: palette.primary }}
-      >
-        {badgeText}
-      </span>
-
-      <div className="min-w-0 flex-1">
-        <div className="mb-0.5 flex items-center justify-between gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-200/90">
-          <span className="flex items-center gap-1 truncate">
-            <span>
-              {palette.shortLabel} {fighter.warriorName}
-            </span>
-            {fighter.poopStacks > 0 && (
-              <span
-                title={`Poop slow x${fighter.poopStacks}`}
-                className="rounded bg-lime-400/25 px-1 py-px text-[8px] font-black text-lime-300"
-              >
-                💩×{fighter.poopStacks}
-              </span>
-            )}
-            {fighter.regenerating && (
-              <span className="rounded bg-emerald-500/30 px-1 py-px text-[8px] font-black text-emerald-200" title="Iron Hide is not up: +1 HP per second">{compact ? '+1' : '✚ REGEN +1/s'}</span>
-            )}
-            {fighter.ultToggle && fighter.hideState === 'up' && (
-              <span className="rounded bg-slate-300/25 px-1 py-px text-[8px] font-black text-slate-100" title="Iron Hide">🛡</span>
-            )}
-            {fighter.siphonStacks > 0 && (
-              <span
-                title={`Souls eaten: +${fighter.siphonStacks * 8}% size`}
-                className="rounded bg-rose-700/80 px-1 py-px text-[8px] font-black text-rose-50 ring-1 ring-rose-300/60"
-              >
-                {compact ? `👻${fighter.siphonStacks}` : `SOULS x${fighter.siphonStacks}`}
-              </span>
-            )}
-            {fighter.gkShieldUp && (
-              <span className="rounded bg-yellow-400/30 px-1 py-px text-[8px] font-black text-yellow-100" title="Divine Aegis raised">{compact ? '🛡' : '🛡 AEGIS'}</span>
-            )}
-            {fighter.gkSwordOut && (
-              <span className="rounded bg-amber-300/25 px-1 py-px text-[8px] font-black text-amber-100" title="Sacred Sword is out: Q locked until it despawns">{compact ? '🗡' : '🗡 SWORD OUT'}</span>
-            )}
-            {fighter.tentacleDeflecting && (
-              <span className="rounded bg-cyan-400/30 px-1 py-px text-[8px] font-black text-cyan-100" title="Flick: tentacle cocked">{compact ? '🐙' : '🐙 FLICK'}</span>
-            )}
-            {fighter.slowed && (
-              <span className="rounded bg-violet-500/40 px-1 py-px text-[8px] font-black text-violet-100" title="Slowed: 90% slower">{compact ? '🐌' : '🐌 SLOW'}</span>
-            )}
-            {fighter.inkStacks > 0 && (
-              <span
-                title={`Ink stacks: Tentacle Slap deals +${fighter.inkStacks * 5}`}
-                className="rounded bg-purple-600/80 px-1 py-px text-[8px] font-black text-purple-50 ring-1 ring-purple-300/60"
-              >
-                INK x{fighter.inkStacks}
-              </span>
-            )}
-            {fighter.sunThornsActive && (
-              <span className="rounded bg-amber-400/30 px-1 py-px text-[8px] font-black text-amber-200" title="Sun Star thorns">{compact ? '🌟' : '🌟 THORNS'}</span>
-            )}
-            {fighter.witchChanneling && !fighter.witchCanceling && (
-              <span className="rounded bg-emerald-500/35 px-1 py-px text-[8px] font-black text-emerald-50 ring-1 ring-fuchsia-300/60" title={`Witch Doctoring: heals, cooldowns 2x faster, you crawl at 10% speed but can cast. Press E again to cancel (${WITCH_CANCEL_SEC}s wind-down)`}>{compact ? '🌿' : '🌿 CHANNELING'}</span>
-            )}
-            {fighter.witchCanceling && (
-              <span className="rounded bg-fuchsia-600/45 px-1 py-px text-[8px] font-black tabular-nums text-fuchsia-50 ring-1 ring-fuchsia-300/60" title="Winding down: still slowed, casting allowed, no healing">{compact ? '⏳' : '⏳ CANCELING'} {witchCancelSec(fighter)}s</span>
-            )}
-            {fighter.winionActive && (
-              <span className="rounded bg-violet-500/35 px-1 py-px text-[8px] font-black text-violet-50" title="Winions on guard: each tanks one enemy shot">{compact ? '👁' : '👁 WINION'}{fighter.winionCount > 1 ? ` ×${fighter.winionCount}` : ''}</span>
-            )}
-            {fighter.sosChanneling && (
-              <span className="rounded bg-cyan-400/40 px-1 py-px text-[8px] font-black text-cyan-50 ring-1 ring-cyan-200/60" title="Charging Speed of Sound: crawling, evade chance rising">⚡ {Math.round(fighter.sosCharge * 100)}%</span>
-            )}
-            {fighter.speedOfSoundActive && (
-              <span className="rounded bg-cyan-400/30 px-1 py-px text-[8px] font-black text-cyan-200" title="Speed of Sound">
-                {compact ? '⚡' : '⚡ SONIC'}
-                {fighter.evadeChance > 0 && ` ${Math.round(fighter.evadeChance * 100)}%`}
-              </span>
-            )}
-            {fighter.sunrayActive && (
-              <span className="rounded bg-yellow-300/30 px-1 py-px text-[8px] font-black text-yellow-100" title="Sunray">{compact ? '☀' : '☀ RAY'}</span>
-            )}
-            {fighter.isAirborne && (
-              <span className="rounded bg-amber-400/25 px-1 py-px text-[8px] font-black text-amber-300">
-                AIR
-              </span>
-            )}
-          </span>
-          <span className="tabular-nums text-white">
-            {Math.ceil(fighter.hp)}/{fighter.maxHp}
-          </span>
-        </div>
-
-        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-900/95 ring-1 ring-white/10">
-          <div
-            className="h-full rounded-full transition-[width] duration-100 ease-out"
-            style={{
-              width: `${hpPercent}%`,
-              background: `linear-gradient(90deg, ${palette.dark} 0%, ${palette.primary} 55%, ${palette.light} 100%)`,
-            }}
-          />
-        </div>
-        {(fighter.sosChanneling || fighter.evadeChance > 0) && (
-          <div className="mt-1 flex items-center gap-1.5" title="Evade chance against every attack">
-            <span className="text-[9px] font-black uppercase tracking-wider text-cyan-200">Evade</span>
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-900/95 ring-1 ring-cyan-300/30">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-yellow-300"
-                style={{ width: `${Math.round((fighter.sosChanneling ? fighter.sosCharge : fighter.evadeChance) * 100)}%` }}
-              />
-            </div>
-            <span className="w-9 text-right text-[11px] font-black tabular-nums text-cyan-100">
-              {Math.round((fighter.sosChanneling ? fighter.sosCharge : fighter.evadeChance) * 100)}%
-            </span>
-          </div>
-        )}
-      </div>
-    </div>
+    <span title={title} className={`whitespace-nowrap rounded-md px-1.5 py-px text-[9px] font-black leading-[14px] tracking-wide shadow-sm ${className}`}>
+      {children}
+    </span>
   );
 }
 
-function UltCooldownSweep({ fighter, round, end }: { fighter: FighterHud; round?: boolean; end?: boolean }) {
-  const ratio =
-    fighter.ultCooldown > 0.01 && fighter.ultMaxCooldown > 0
-      ? Math.min(1, fighter.ultCooldown / fighter.ultMaxCooldown)
-      : 0;
-  if (ratio <= 0 || fighter.ultActive) return null;
-  const sweepDeg = Math.round(ratio * 360);
-  return (
-    <div
-      aria-hidden="true"
-      className={`pointer-events-none absolute inset-0 z-20 flex items-center ${end ? 'justify-end pr-3' : 'justify-center'} ${round ? 'rounded-full' : ''}`}
-      style={{
-        background: `conic-gradient(rgba(2, 6, 23, 0.84) ${sweepDeg}deg, rgba(2, 6, 23, 0.28) ${sweepDeg}deg)`,
-      }}
-    >
-      <span className="font-mono text-sm font-black tabular-nums text-white drop-shadow">
-        {fighter.ultCooldown.toFixed(1)}
-      </span>
-    </div>
-  );
-}
-
-/** Standard mode: God's Knight's auto Q waits while his one Sacred Sword is out */
-function SwordOutChip() {
-  return (
-    <div className="pointer-events-none flex items-center gap-1.5 rounded-full border border-amber-200/40 bg-slate-950/78 px-2 py-0.5 backdrop-blur-md">
-      <span aria-hidden="true" className="text-xs leading-none">🗡</span>
-      <span className="text-[9px] font-black uppercase tracking-wider text-amber-200">Sword out · Q locked</span>
-    </div>
-  );
-}
-
-/** Standard mode: shows the automatic W skill charging (it fires on its own) */
-function AutoSkillChip({ fighter }: { fighter: FighterHud }) {
-  if (fighter.gkShieldUp) {
-    // Divine Aegis: stays raised until it deflects a ball
-    return (
-      <div className="pointer-events-none flex items-center gap-1.5 rounded-full border border-yellow-200/60 bg-yellow-700/70 px-2 py-0.5 backdrop-blur-md">
-        <span aria-hidden="true" className="text-xs leading-none">{fighter.wIcon}</span>
-        <span className="text-[9px] font-black uppercase tracking-wider text-yellow-50">{fighter.wName} · Raised</span>
-      </div>
+function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' | 'end' }) {
+  const items: ReactNode[] = [];
+  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed: 97% slower for 2s">🐌 SLOWED</Badge>);
+  if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks: Tentacle Slap deals +${fighter.inkStacks * 5}`}>INK x{fighter.inkStacks}</Badge>);
+  if (fighter.siphonStacks > 0) items.push(<Badge key="souls" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/60" title={`Souls eaten: +${fighter.siphonStacks * 8}% size`}>SOULS x{fighter.siphonStacks}</Badge>);
+  if (fighter.poopStacks > 0) items.push(<Badge key="poop" className="bg-lime-700/85 text-lime-50 ring-1 ring-lime-300/50" title="Poop slow">💩 x{fighter.poopStacks}</Badge>);
+  if (fighter.digesting) items.push(<Badge key="digest" className="bg-red-800/85 text-red-50">DIGESTING</Badge>);
+  if (fighter.regenerating) items.push(<Badge key="regen" className="bg-emerald-700/85 text-emerald-50" title="Regenerating: +1 HP every 2s">✚ REGEN</Badge>);
+  if (fighter.boarBrawling) items.push(<Badge key="brawl" className="bg-amber-600/95 text-amber-50 ring-1 ring-red-400/80" title="Boar vs Boar brawl: both take 20 damage">🐗💥 BRAWL!</Badge>);
+  if (fighter.boarRaging) items.push(<Badge key="rage" className="bg-red-700/90 text-orange-50 ring-1 ring-orange-300/70" title="Rage: midline hold, 20 HP shield, 2x mud">🔥 RAGE{fighter.boarRageLeft > 0 ? ` ${fighter.boarRageLeft.toFixed(1)}s` : ''}</Badge>);
+  if (fighter.hideState === 'up') items.push(<Badge key="hide" className="bg-slate-500/85 text-white" title="Iron Hide: blocks the next hit">🛡 IRON HIDE</Badge>);
+  if (fighter.gkShieldUp) items.push(<Badge key="aegis" className="bg-yellow-600/85 text-yellow-50">🛡 AEGIS</Badge>);
+  if (fighter.gkSwordOut) items.push(<Badge key="sword" className="bg-amber-700/85 text-amber-50" title="Sacred Sword is out: Q locked until it despawns">🗡 SWORD OUT</Badge>);
+  if (fighter.tentacleDeflecting) items.push(<Badge key="flick" className="bg-cyan-700/85 text-cyan-50">🐙 FLICK</Badge>);
+  if (fighter.sunThornsActive) items.push(<Badge key="thorns" className="bg-amber-600/85 text-amber-50">🌟 THORNS</Badge>);
+  if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀ SUNRAY</Badge>);
+  if (fighter.witchChannelActive) {
+    items.push(
+      <Badge key="brew" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-emerald-300/70" title="Ritual: -1 HP every 2s, Q & W cast now get 50% CDR; ending it heals 0.25 HP per second it ran">🕯️ RITUAL {fighter.witchRitualTime.toFixed(1)}s</Badge>,
     );
   }
-  const pct = Math.round(
-    (1 - Math.min(1, fighter.wCooldown / Math.max(0.01, fighter.wMaxCooldown))) * 100,
-  );
+  if (fighter.winionActive) items.push(<Badge key="winion" className="bg-violet-700/85 text-violet-50" title="Winion on guard: blocks one basic attack">👁 WINION{fighter.winionCount > 1 ? ` x${fighter.winionCount}` : ''}</Badge>);
+  if (fighter.sosChanneling) items.push(<Badge key="sosc" className="bg-cyan-600/90 text-cyan-50">⚡ {Math.round(fighter.sosCharge * 100)}%</Badge>);
+  if (fighter.speedOfSoundActive) items.push(<Badge key="sos" className="bg-cyan-700/85 text-cyan-50">⚡ SONIC{fighter.evadeChance > 0 ? ` ${Math.round(fighter.evadeChance * 100)}%` : ''}</Badge>);
+  if (fighter.isAirborne) items.push(<Badge key="air" className="bg-amber-500/85 text-amber-950">AIR</Badge>);
+  if (items.length === 0) return null;
+  return <div className={`flex flex-wrap gap-1 ${align === 'end' ? 'justify-end' : 'justify-start'}`}>{items}</div>;
+}
+
+/* ==========================================================================
+   Fighter cards (portrait frame + full name + bold HP bar)
+   ========================================================================== */
+
+function Portrait({ fighter, size }: { fighter: FighterHud; size: number }) {
+  const palette = getTeamPalette(fighter.team);
+  const meta = getWarriorMeta(fighter.warriorId);
   return (
-    <div className="pointer-events-none flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/78 px-2 py-0.5 backdrop-blur-md">
-      <span aria-hidden="true" className="text-xs leading-none">{fighter.wIcon}</span>
-      <span className="text-[9px] font-black uppercase tracking-wider text-lime-200">Auto {fighter.wName}</span>
-      <span className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-900 ring-1 ring-white/10">
-        <span className="block h-full rounded-full bg-lime-400" style={{ width: `${pct}%` }} />
+    <span
+      aria-hidden="true"
+      className="relative flex shrink-0 items-center justify-center rounded-xl"
+      style={{
+        width: size,
+        height: size,
+        background: `linear-gradient(145deg, ${palette.light}, ${palette.dark})`,
+        boxShadow: `0 0 0 2px rgba(255,255,255,0.85), 0 0 0 4px ${palette.primary}, 0 4px 12px rgba(0,0,0,0.5)`,
+      }}
+    >
+      <span
+        className="flex items-center justify-center rounded-lg bg-slate-950/55"
+        style={{ width: size - 6, height: size - 6, fontSize: size * 0.52 }}
+      >
+        {meta.emoji}
+      </span>
+    </span>
+  );
+}
+
+function FighterCard({
+  fighter,
+  tag,
+  placement,
+}: {
+  fighter: FighterHud;
+  tag: string;
+  placement: 'top' | 'bottom';
+}) {
+  const palette = getTeamPalette(fighter.team);
+  const ratio = Math.max(0, Math.min(1, fighter.hp / Math.max(1, fighter.maxHp)));
+  const critical = placement === 'bottom' && ratio < 0.3 && fighter.hp > 0;
+  const big = placement === 'bottom';
+  const evade = fighter.sosChanneling ? fighter.sosCharge : fighter.evadeChance;
+
+  return (
+    <div className={`flex min-w-0 flex-col gap-1 ${big ? 'w-full' : 'w-full max-w-[236px]'}`}>
+      {placement === 'bottom' && <StatusBadges fighter={fighter} align="start" />}
+      <div
+        className="flex items-center gap-2 rounded-2xl border bg-slate-950/82 py-1.5 pl-1.5 pr-2 shadow-[0_6px_18px_rgba(0,0,0,0.45)] backdrop-blur-md"
+        style={{ borderColor: `${palette.primary}99` }}
+      >
+        <Portrait fighter={fighter} size={big ? 42 : 38} />
+        <div className="min-w-0 flex-1">
+          <div className="mb-1 flex items-center gap-1.5">
+            <span className="whitespace-nowrap text-[11px] font-black leading-none tracking-wide text-white drop-shadow">
+              {fighterTitle(fighter)}
+            </span>
+            <span
+              className="rounded px-1 py-px text-[8px] font-black leading-none tracking-wider text-white"
+              style={{ backgroundColor: palette.primary }}
+            >
+              {tag}
+            </span>
+          </div>
+          <div
+            className={`relative w-full overflow-hidden rounded-md bg-slate-900 ring-1 ring-white/20 ${big ? 'h-[18px]' : 'h-4'}`}
+            role="meter"
+            aria-label={`${fighterTitle(fighter)} HP`}
+            aria-valuemin={0}
+            aria-valuemax={fighter.maxHp}
+            aria-valuenow={Math.ceil(fighter.hp)}
+          >
+            <div
+              className={`h-full transition-[width] duration-150 ease-out ${critical ? 'hp-critical' : ''}`}
+              style={{
+                width: `${ratio * 100}%`,
+                background: `linear-gradient(180deg, ${palette.light} 0%, ${palette.primary} 55%, ${palette.dark} 100%)`,
+              }}
+            />
+            <span className="absolute inset-0 flex items-center justify-center font-mono text-[11px] font-black tabular-nums tracking-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_4px_rgba(0,0,0,0.8)]">
+              {Math.ceil(fighter.hp)} / {fighter.maxHp}
+            </span>
+          </div>
+          {fighter.rageShield > 0 && (
+            <div className="mt-1 flex items-center gap-1.5" title="Rage shield: soaks damage before HP">
+              <span className="text-[8px] font-black uppercase tracking-wider text-amber-200">🛡 Shield</span>
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-900 ring-1 ring-amber-300/50">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-orange-500 via-amber-300 to-yellow-100 shadow-[0_0_8px_rgba(251,191,36,0.8)] transition-[width] duration-150"
+                  style={{ width: `${Math.round((fighter.rageShield / BOAR_RAGE_SHIELD) * 100)}%` }}
+                />
+              </div>
+              <span className="text-[10px] font-black tabular-nums text-amber-100">{Math.ceil(fighter.rageShield)}</span>
+            </div>
+          )}
+          {(fighter.sosChanneling || fighter.evadeChance > 0) && (
+            <div className="mt-1 flex items-center gap-1.5" title="Evade chance against every attack">
+              <span className="text-[8px] font-black uppercase tracking-wider text-cyan-200">Evade</span>
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-900 ring-1 ring-cyan-300/30">
+                <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-yellow-300" style={{ width: `${Math.round(evade * 100)}%` }} />
+              </div>
+              <span className="text-[9px] font-black tabular-nums text-cyan-100">{Math.round(evade * 100)}%</span>
+            </div>
+          )}
+        </div>
+      </div>
+      {placement === 'top' && <StatusBadges fighter={fighter} align="start" />}
+    </div>
+  );
+}
+
+/* ==========================================================================
+   Skill cluster: Q / W circular badges + big ornate E button
+   ========================================================================== */
+
+/** Dark radial sweep: covers the remaining fraction of the cooldown */
+function sweepStyle(ratio: number): CSSProperties {
+  const deg = Math.round(ratio * 360);
+  return { background: `conic-gradient(rgba(2,6,23,0.86) ${deg}deg, rgba(2,6,23,0.12) ${deg}deg)` };
+}
+
+interface SkillState {
+  icon: string;
+  slot: 'Q' | 'W';
+  label: string;
+  /** Seconds left (0 = ready) and full cooldown */
+  remaining: number;
+  max: number;
+  /** Something blocks the skill outright (sword out, tentacle out) */
+  lockedText?: string;
+  /** The skill is up and doing its thing (Aegis raised, Winion standing) */
+  activeText?: string;
+}
+
+function SkillBadge({
+  skill,
+  auto,
+  interactive,
+  onPress,
+}: {
+  skill: SkillState;
+  auto: boolean;
+  interactive: boolean;
+  onPress?: (pressed: boolean) => void;
+}) {
+  const cooling = skill.remaining > 0.01 && !skill.lockedText;
+  const ratio = cooling && skill.max > 0 ? Math.min(1, skill.remaining / skill.max) : 0;
+  const ready = !cooling && !skill.lockedText;
+  const ring = skill.lockedText
+    ? 'border-slate-500/80'
+    : skill.activeText
+      ? 'border-violet-300 shadow-[0_0_12px_rgba(196,181,253,0.7)]'
+      : ready
+        ? 'border-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.75)]'
+        : 'border-slate-400/50';
+
+  return (
+    <div className="flex flex-col items-center gap-0.5">
+      <button
+        type="button"
+        tabIndex={-1}
+        disabled={!interactive}
+        aria-label={`${skill.slot}: ${skill.label}${ready ? ' ready' : cooling ? ` ${formatCooldown(skill.remaining)}` : ''}`}
+        onPointerDown={(e) => {
+          if (!interactive) return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          onPress?.(true);
+        }}
+        onPointerUp={() => onPress?.(false)}
+        onPointerCancel={() => onPress?.(false)}
+        onLostPointerCapture={() => onPress?.(false)}
+        className={`relative flex h-[54px] w-[54px] touch-none items-center justify-center overflow-hidden rounded-full border-[3px] bg-gradient-to-b from-slate-700/95 to-slate-950/95 transition-transform duration-75 select-none ${ring} ${
+          interactive ? 'pointer-events-auto active:scale-90' : 'pointer-events-none'
+        }`}
+      >
+        <span aria-hidden="true" className={`text-[24px] leading-none ${skill.lockedText ? 'opacity-40 grayscale' : ''}`}>
+          {skill.icon}
+        </span>
+        {cooling && (
+          <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center rounded-full" style={sweepStyle(ratio)}>
+            <span className="font-mono text-[17px] font-black tabular-nums text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+              {formatCooldown(skill.remaining)}
+            </span>
+          </span>
+        )}
+        {skill.lockedText && (
+          <span className="absolute inset-x-0 bottom-1.5 text-center text-[8px] font-black tracking-wider text-slate-200">{skill.lockedText}</span>
+        )}
+        {auto && !skill.lockedText && (
+          <span className="absolute right-0.5 top-0.5 rounded-full bg-sky-500 px-1 text-[7px] font-black leading-[11px] text-white">A</span>
+        )}
+      </button>
+      <span className="whitespace-nowrap rounded-full bg-slate-950/75 px-1.5 text-[8px] font-black uppercase leading-[13px] tracking-wider text-slate-100">
+        {skill.slot} • {skill.activeText ?? skill.label}
       </span>
     </div>
   );
 }
 
-/** PC: one sleek centered Ultimate card (Space) with cooldown sweep + ready glow */
-function PcUltCard({
+function ultStateText(f: FighterHud): string | null {
+  if (!f.ultActive) return null;
+  if (f.boarBrawling) return 'BRAWL!';
+  if (f.boarRaging) return f.boarRageLeft > 0 ? `RAGE ${f.boarRageLeft.toFixed(1)}s` : 'RETURN';
+  if (f.witchChannelActive) return `RITUAL ${f.witchRitualTime.toFixed(0)}s`;
+  if (f.sosChanneling) return `${Math.round(f.sosCharge * 100)}%`;
+  if (f.ultLeap) return 'AIRBORNE';
+  if (f.sunrayActive) return 'BEAM';
+  if (f.tentacleDeflecting) return 'FLICK';
+  if (f.hellfireCasting) return 'FIRE!';
+  if (f.speedOfSoundActive) return 'SONIC';
+  return 'ACTIVE';
+}
+
+function UltButton({
   fighter,
-  isPressed,
+  pressed,
+  interactive,
   lessAnimation,
-  keyLabel,
   onPressChange,
 }: {
   fighter: FighterHud;
-  isPressed: boolean;
+  pressed: boolean;
+  interactive: boolean;
   lessAnimation: boolean;
-  keyLabel: string;
   onPressChange: (pressed: boolean) => void;
 }) {
+  const state = ultStateText(fighter);
   const active = fighter.ultActive;
-  const onCooldown = fighter.ultCooldown > 0.01 && !active;
-  const ready = !onCooldown && !active;
-  const stateText = fighter.ultToggle
-    ? active
-      ? 'Shell up · press to drop'
-      : fighter.hideState === 'broken'
-        ? 'Shattered! · +1 HP/s'
-        : 'Off · +1 HP/s · press to raise'
-    : active
-      ? fighter.ultLeap
-        ? 'Airborne!'
-        : fighter.witchCanceling
-          ? `Canceling · ${witchCancelSec(fighter)}s`
-          : fighter.witchChanneling
-            ? `Channeling · 2x cooldowns · press to cancel`
-        : fighter.sosChanneling
-          ? `Charging · ${Math.round(fighter.sosCharge * 100)}% evade · release!`
-          : fighter.speedOfSoundActive && fighter.evadeChance > 0
-            ? `Sonic · ${Math.round(fighter.evadeChance * 100)}% evade`
-        : fighter.tentacleDeflecting
-          ? 'Flick ready!'
-          : fighter.hellfireCasting
-            ? 'Spewing fire!'
-            : 'Active!'
-      : ready
-        ? fighter.ultChannel
-          ? 'Hold to charge evade'
-          : fighter.ultStance
-            ? 'Press to channel'
-            : 'Ready'
-        : 'Recharging';
+  const cooling = !active && fighter.ultCooldown > 0.01;
+  const ready = fighter.ultReady && !active;
+  const ratio = cooling && fighter.ultMaxCooldown > 0 ? Math.min(1, fighter.ultCooldown / fighter.ultMaxCooldown) : 0;
+  const channel = fighter.witchChannelActive;
 
   return (
-    <button
-      type="button"
-      tabIndex={-1}
-      onPointerDown={(e) => {
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        onPressChange(true);
-      }}
-      onPointerUp={() => onPressChange(false)}
-      onPointerCancel={() => onPressChange(false)}
-      onLostPointerCapture={() => onPressChange(false)}
-      className={`pointer-events-auto relative flex h-14 w-60 items-center gap-2.5 overflow-hidden rounded-2xl border px-2.5 text-left backdrop-blur-md transition-all duration-75 select-none ${
-        active
-          ? 'scale-105 border-amber-300 bg-gradient-to-b from-amber-500/45 to-amber-900/85 text-amber-50 ring-2 ring-amber-300/90 shadow-[0_0_22px_rgba(251,191,36,0.75)]'
-          : ready
-            ? 'border-amber-400/70 bg-gradient-to-b from-amber-500/22 to-slate-950/90 text-amber-50 shadow-[0_0_16px_rgba(245,158,11,0.35)]'
-            : 'border-white/15 bg-slate-950/85 text-slate-200'
-      } ${isPressed ? 'translate-y-0.5 scale-95 brightness-125' : ''} ${
-        ready && !lessAnimation ? 'ult-ready-pulse' : ''
-      }`}
-    >
-      <span
-        aria-hidden="true"
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-950/70 text-xl ring-1 ring-amber-300/40"
-      >
-        {fighter.ultIcon}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-[9px] font-black uppercase tracking-widest text-amber-300/90">
-          Ultimate
-        </span>
-        <span className="block truncate text-sm font-black leading-tight">{fighter.ultName}</span>
-        <span className="block text-[9px] font-bold uppercase tracking-wider opacity-70">
-          {stateText}
-        </span>
-      </span>
-      <span
-        className={`flex h-6 min-w-12 items-center justify-center rounded-md px-1.5 text-[10px] font-black tracking-wider ${
-          isPressed ? 'bg-white text-slate-950' : 'bg-amber-400 text-slate-950'
+    <div className="flex flex-col items-center gap-0.5">
+      <button
+        type="button"
+        tabIndex={-1}
+        disabled={!interactive}
+        aria-label={`E: ${fighter.ultName}${ready ? ' ready' : cooling ? ` ${formatCooldown(fighter.ultCooldown)}` : ''}`}
+        onPointerDown={(e) => {
+          if (!interactive) return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          onPressChange(true);
+        }}
+        onPointerUp={() => onPressChange(false)}
+        onPointerCancel={() => onPressChange(false)}
+        onLostPointerCapture={() => onPressChange(false)}
+        className={`ult-e-frame relative flex h-[92px] w-[92px] touch-none items-center justify-center rounded-full p-[5px] transition-transform duration-75 select-none ${
+          interactive ? 'pointer-events-auto' : 'pointer-events-none'
+        } ${ready ? 'is-ready' : ''} ${active ? 'is-active' : ''} ${ready && !lessAnimation ? 'ult-e-ready-pulse' : ''} ${
+          pressed ? 'scale-90 brightness-125' : ''
         }`}
       >
-        {keyLabel}
-      </span>
-      <UltCooldownSweep fighter={fighter} end />
-    </button>
-  );
-}
-
-/** One classic-mode (QWER) button with key badge + cooldown sweep */
-function ClassicKey({
-  keyLabel,
-  name,
-  cooldown,
-  maxCooldown,
-  tone,
-  big,
-  active,
-  onDown,
-  onUp,
-}: {
-  keyLabel: string;
-  name: string;
-  cooldown: number;
-  maxCooldown: number;
-  tone: 'throw' | 'ult' | 'taunt' | 'shield';
-  big?: boolean;
-  active?: boolean;
-  onDown: () => void;
-  onUp?: () => void;
-}) {
-  const ratio = cooldown > 0.01 && maxCooldown > 0 ? Math.min(1, cooldown / maxCooldown) : 0;
-  const toneClass =
-    tone === 'ult'
-      ? active
-        ? 'scale-105 border-amber-200 bg-amber-500/60 text-amber-50 ring-2 ring-amber-300 shadow-[0_0_18px_rgba(251,191,36,0.8)]'
-        : 'border-amber-400/70 bg-gradient-to-b from-amber-500/25 to-slate-950/90 text-amber-50'
-      : tone === 'shield'
-        ? active
-          ? 'border-slate-100 bg-gradient-to-b from-slate-400/60 to-slate-800/90 text-white ring-2 ring-slate-200/80 shadow-[0_0_16px_rgba(226,232,240,0.6)]'
-          : 'border-white/20 bg-slate-950/85 text-slate-400'
-      : tone === 'taunt'
-        ? 'border-pink-300/40 bg-slate-950/85 text-pink-100'
-        : 'border-sky-300/50 bg-slate-950/85 text-white';
-  return (
-    <button
-      type="button"
-      tabIndex={-1}
-      onPointerDown={(e) => {
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        onDown();
-      }}
-      onPointerUp={() => onUp?.()}
-      onPointerCancel={() => onUp?.()}
-      onLostPointerCapture={() => onUp?.()}
-      className={`pointer-events-auto relative flex touch-none flex-col items-center justify-between overflow-hidden rounded-xl border p-1.5 backdrop-blur-md transition-all duration-75 select-none active:scale-95 ${
-        big ? 'h-[68px] w-[68px]' : 'h-14 w-16'
-      } ${toneClass}`}
-    >
-      <span
-        className={`flex h-4 min-w-4 items-center justify-center rounded px-1 text-[10px] font-black leading-none ${
-          tone === 'ult' ? 'bg-amber-500 text-slate-950' : tone === 'shield' ? 'bg-slate-200 text-slate-950' : tone === 'taunt' ? 'bg-pink-500 text-white' : 'bg-sky-500 text-white'
-        }`}
-      >
-        {keyLabel}
-      </span>
-      <span className="w-full truncate text-center text-[10px] font-extrabold">{name}</span>
-      {ratio > 0 && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
-          style={{
-            background: `conic-gradient(rgba(2, 6, 23, 0.84) ${Math.round(ratio * 360)}deg, rgba(2, 6, 23, 0.28) ${Math.round(ratio * 360)}deg)`,
-          }}
+        <span
+          className={`relative flex h-full w-full flex-col items-center justify-center overflow-hidden rounded-full ${
+            active
+              ? channel
+                ? 'bg-gradient-to-b from-emerald-400 to-violet-700'
+                : 'bg-gradient-to-b from-amber-300 to-amber-600'
+              : 'bg-gradient-to-b from-[#3b1d6e] to-[#120624]'
+          }`}
         >
-          <span className="font-mono text-xs font-black tabular-nums text-white">{cooldown.toFixed(1)}</span>
-        </div>
-      )}
-    </button>
-  );
-}
-
-/** Seconds left in Witch's cancel wind-down, one decimal ("1.4") */
-function witchCancelSec(fighter: FighterHud): string {
-  return (fighter.witchCancelProgress * WITCH_CANCEL_SEC).toFixed(1);
-}
-
-/** Fit a skill name on a small key: long names fall back to a short label */
-function keyName(name: string, short?: string): string {
-  if (name.length <= 9) return name;
-  if (short) return short.charAt(0) + short.slice(1).toLowerCase();
-  return name.split(' ')[0];
-}
-
-/** Classic mode: manual Q / W throws, E ultimate, R taunt */
-function ClassicPad({ fighter, session, mobile }: { fighter: FighterHud; session: GameSession; mobile: boolean }) {
-  const input = session.input;
-  const keys = (
-    <>
-      <ClassicKey keyLabel="Q" name={fighter.gkSwordOut ? 'SWORD OUT' : fighter.tentacleOut ? 'OUT' : fighter.qName} tone={fighter.gkSwordOut || fighter.tentacleOut ? 'shield' : 'throw'} big={mobile} cooldown={fighter.qCooldown} maxCooldown={fighter.qMaxCooldown}
-        onDown={() => input.setTouchAttack('q', true)} onUp={() => input.setTouchAttack('q', false)} />
-      <ClassicKey keyLabel="W" name={keyName(fighter.wName, fighter.wShortLabel)} tone={fighter.gkShieldUp ? 'shield' : 'throw'} active={fighter.gkShieldUp} big={mobile} cooldown={fighter.wCooldown} maxCooldown={fighter.wMaxCooldown}
-        onDown={() => input.setTouchAttack('w', true)} onUp={() => input.setTouchAttack('w', false)} />
-      <ClassicKey keyLabel="E"
-        name={fighter.ultToggle ? `Hide ${fighter.hideState === 'up' ? 'ON' : fighter.hideState === 'broken' ? '✕' : 'OFF'}` : fighter.sosChanneling ? `${Math.round(fighter.sosCharge * 100)}%` : fighter.witchCanceling ? `${witchCancelSec(fighter)}s` : fighter.witchChanneling ? 'Cancel' : keyName(fighter.ultName, fighter.ultShortLabel)}
-        tone={fighter.ultToggle ? 'shield' : 'ult'} big={mobile} active={fighter.ultActive}
-        cooldown={fighter.ultActive ? 0 : fighter.ultCooldown} maxCooldown={fighter.ultMaxCooldown}
-        onDown={() => input.setTouchUlt(true)} onUp={() => input.setTouchUlt(false)} />
-      <ClassicKey keyLabel="R" name="Taunt" tone="taunt" big={mobile} cooldown={fighter.tauntCooldown} maxCooldown={2.5}
-        onDown={() => input.requestTaunt()} />
-    </>
-  );
-  return mobile ? (
-    <div className="grid w-[150px] grid-cols-2 gap-2">{keys}</div>
-  ) : (
-    <div className="flex items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-slate-950/78 px-2 py-1.5 backdrop-blur-md shadow-xl">
-      {keys}
+          <span aria-hidden="true" className={`text-[30px] leading-none ${cooling ? 'opacity-50' : ''}`}>{fighter.ultIcon}</span>
+          <span className={`mt-0.5 text-[11px] font-black leading-none tracking-wider ${active ? 'text-white' : ready ? 'text-amber-200' : 'text-slate-300'}`}>
+            {state ?? (ready ? 'READY!' : fighter.ultShortLabel)}
+          </span>
+          {cooling && (
+            <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center rounded-full" style={sweepStyle(ratio)}>
+              <span className="font-mono text-[26px] font-black tabular-nums text-white [text-shadow:0_2px_4px_rgba(0,0,0,0.9)]">
+                {formatCooldown(fighter.ultCooldown)}
+              </span>
+            </span>
+          )}
+        </span>
+      </button>
+      <span className="whitespace-nowrap rounded-full bg-gradient-to-r from-violet-900/90 via-slate-950/90 to-violet-900/90 px-2 text-[9px] font-black uppercase leading-[14px] tracking-wider text-amber-200 ring-1 ring-amber-300/50">
+        E • {channel ? 'Tap to end' : 'Ultimate'}
+      </span>
     </div>
   );
 }
+
+/** Q / W displays from the HUD: Classic shows the manual cooldowns, Standard the live auto-cast timers */
+function buildSkills(f: FighterHud, classic: boolean): { q: SkillState; w: SkillState | null } {
+  const meta = getWarriorMeta(f.warriorId);
+  const qLocked = f.gkSwordOut ? 'OUT' : f.tentacleOut ? 'OUT' : undefined;
+  const q: SkillState = {
+    icon: meta.qIcon,
+    slot: 'Q',
+    label: f.qFullName,
+    remaining: classic ? f.qCooldown : (1 - Math.min(1, f.attackProgress)) * f.qMaxCooldown,
+    max: f.qMaxCooldown,
+    lockedText: qLocked,
+  };
+  if (!classic && !f.hasSecondary) return { q, w: null };
+  const w: SkillState = {
+    icon: f.wIcon,
+    slot: 'W',
+    label: f.wShortLabel || f.wName,
+    remaining: f.gkShieldUp ? 0 : f.wCooldown,
+    max: f.wMaxCooldown,
+    activeText: f.gkShieldUp
+      ? 'RAISED'
+      : f.warriorId === 'boar' && f.hideState === 'up'
+        ? 'ARMORED'
+        : !classic && f.winionActive
+          ? 'ON GUARD'
+          : undefined,
+  };
+  return { q, w };
+}
+
+function SkillCluster({
+  fighter,
+  session,
+  classic,
+  interactive,
+  ultPressed,
+  lessAnimation,
+}: {
+  fighter: FighterHud;
+  session: GameSession;
+  classic: boolean;
+  interactive: boolean;
+  ultPressed: boolean;
+  lessAnimation: boolean;
+}) {
+  const { q, w } = buildSkills(fighter, classic);
+  const input = session.input;
+  const tappable = interactive && classic;
+  return (
+    <div className="flex shrink-0 items-end gap-1.5">
+      <div className="flex flex-col items-center gap-1">
+        {w && <SkillBadge skill={w} auto={!classic} interactive={tappable} onPress={(p) => input.setTouchAttack('w', p)} />}
+        <SkillBadge skill={q} auto={!classic} interactive={tappable} onPress={(p) => input.setTouchAttack('q', p)} />
+      </div>
+      <UltButton
+        fighter={fighter}
+        pressed={ultPressed}
+        interactive={interactive}
+        lessAnimation={lessAnimation}
+        onPressChange={input.setTouchUlt}
+      />
+    </div>
+  );
+}
+
+/* ==========================================================================
+   Taunt menu
+   ========================================================================== */
 
 /** ⋯ button + popover listing every taunt for the local warrior */
 function TauntMenu({ session, fighter }: { session: GameSession; fighter: FighterHud }) {
@@ -456,12 +457,12 @@ function TauntMenu({ session, fighter }: { session: GameSession; fighter: Fighte
       <button
         type="button"
         tabIndex={-1}
-        title="Taunts"
+        title="Taunts (R)"
         aria-label="Taunts"
         aria-expanded={open}
         onClick={blurOnClick(() => setOpen((v) => !v))}
-        className={`flex h-7 w-7 items-center justify-center rounded-full border text-sm font-black leading-none text-white backdrop-blur-md shadow-md transition active:scale-90 ${
-          open ? 'border-pink-300 bg-pink-600/80' : 'border-white/20 bg-slate-950/85 hover:border-white/40'
+        className={`flex h-8 w-8 items-center justify-center rounded-full border text-sm font-black leading-none text-white backdrop-blur-md shadow-md transition active:scale-90 ${
+          open ? 'border-pink-300 bg-pink-600/80' : 'border-white/25 bg-slate-950/85 hover:border-white/45'
         }`}
       >
         <span aria-hidden="true" className="flex gap-0.5">
@@ -474,7 +475,7 @@ function TauntMenu({ session, fighter }: { session: GameSession; fighter: Fighte
         <div
           role="menu"
           aria-label="Taunts"
-          className="settings-pop-in absolute right-0 top-9 z-40 flex w-44 flex-col gap-1 rounded-2xl border border-white/15 bg-slate-950/92 p-1.5 shadow-2xl backdrop-blur-md"
+          className="settings-pop-in absolute right-0 top-10 z-40 flex w-44 flex-col gap-1 rounded-2xl border border-white/15 bg-slate-950/92 p-1.5 shadow-2xl backdrop-blur-md"
         >
           <span className="px-1.5 pt-0.5 text-[9px] font-black uppercase tracking-widest text-pink-300/90">
             Taunts {cooling ? `· ${fighter.tauntCooldown.toFixed(1)}s` : ''}
@@ -501,69 +502,52 @@ function TauntMenu({ session, fighter }: { session: GameSession; fighter: Fighte
   );
 }
 
-const RAIL_KNOB_RADIUS_PX = 22;
-const RAIL_EDGE_PADDING_PX = 6;
-const RAIL_DEAD_ZONE_PX = 4;
-const RAIL_SNAP_TRANSITION = 'transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1)';
+/* ==========================================================================
+   Mobile movement pad: wide track, analog thumb drag + full-speed edge tap zones
+   ========================================================================== */
+
+/** Fraction of the half-width that maps to full speed: the outer ends act as tap zones */
+const PAD_FULL_AT = 0.55;
+const PAD_DEAD_ZONE = 0.06;
+const PAD_SNAP_TRANSITION = 'transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1)';
 
 /**
- * Horizontal movement rail with a sliding thumb knob. Pointer drag maps to
- * -1..1 and the knob springs back to center on release. All visuals update
+ * Pointer position across the pad maps to -1..1: drag the thumb for analog
+ * control, or tap / hold either end zone for full speed. All visuals update
  * imperatively via refs: dragging never re-renders React.
  */
-function MobileMoveRail({
-  onMoveX,
-}: {
-  onMoveX: (screenMoveX: number) => void;
-}) {
+function MovementPad({ onMoveX }: { onMoveX: (screenMoveX: number) => void }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
-  const fillRef = useRef<HTMLDivElement>(null);
-  const leftChevronRef = useRef<HTMLSpanElement>(null);
-  const rightChevronRef = useRef<HTMLSpanElement>(null);
+  const leftZoneRef = useRef<HTMLSpanElement>(null);
+  const rightZoneRef = useRef<HTMLSpanElement>(null);
   const activePointerRef = useRef<number | null>(null);
-  const travelPxRef = useRef(40);
 
   const paint = (value: number, snapping: boolean) => {
-    const travel = travelPxRef.current;
-    const transition = snapping ? RAIL_SNAP_TRANSITION : 'none';
-    const held = activePointerRef.current !== null;
-
+    const el = trackRef.current;
     const knob = knobRef.current;
-    if (knob) {
-      knob.style.transition = transition;
-      knob.style.transform = `translate(calc(-50% + ${(value * travel).toFixed(
-        1,
-      )}px), -50%) scale(${held ? 1.08 : 1})`;
+    if (el && knob) {
+      const travel = Math.max(10, el.clientWidth * 0.5 - 30);
+      knob.style.transition = snapping ? PAD_SNAP_TRANSITION : 'none';
+      knob.style.transform = `translate(calc(-50% + ${(value * travel).toFixed(1)}px), -50%) scale(${activePointerRef.current !== null ? 1.08 : 1})`;
     }
-    const fill = fillRef.current;
-    if (fill) {
-      fill.style.width = `${travel}px`;
-      fill.style.transition = snapping ? 'transform 200ms ease-out' : 'none';
-      fill.style.transform = `scaleX(${value.toFixed(3)})`;
-    }
-    if (leftChevronRef.current) {
-      leftChevronRef.current.style.opacity = (0.35 + Math.max(0, -value) * 0.65).toFixed(2);
-    }
-    if (rightChevronRef.current) {
-      rightChevronRef.current.style.opacity = (0.35 + Math.max(0, value) * 0.65).toFixed(2);
-    }
-    trackRef.current?.setAttribute('aria-valuenow', String(Math.round(value * 100)));
+    const lit = (zone: HTMLSpanElement | null, amt: number) => {
+      if (!zone) return;
+      zone.style.opacity = (0.45 + amt * 0.55).toFixed(2);
+      zone.style.boxShadow = amt > 0.95 ? 'inset 0 0 14px rgba(125,211,252,0.85)' : 'none';
+    };
+    lit(leftZoneRef.current, Math.max(0, -value));
+    lit(rightZoneRef.current, Math.max(0, value));
+    el?.setAttribute('aria-valuenow', String(Math.round(value * 100)));
   };
 
   const updateFromClientX = (clientX: number) => {
     const el = trackRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    travelPxRef.current = Math.max(
-      16,
-      rect.width * 0.5 - RAIL_KNOB_RADIUS_PX - RAIL_EDGE_PADDING_PX,
-    );
-    const rawDelta = clientX - (rect.left + rect.width * 0.5);
-    const value =
-      Math.abs(rawDelta) < RAIL_DEAD_ZONE_PX
-        ? 0
-        : Math.max(-1, Math.min(1, rawDelta / travelPxRef.current));
+    const half = rect.width * 0.5;
+    const rel = (clientX - (rect.left + half)) / half; // -1..1 across the pad
+    const value = Math.abs(rel) < PAD_DEAD_ZONE ? 0 : Math.max(-1, Math.min(1, rel / PAD_FULL_AT));
     paint(value, false);
     onMoveX(value);
   };
@@ -578,7 +562,7 @@ function MobileMoveRail({
     <div
       ref={trackRef}
       role="slider"
-      aria-label="Horizontal movement rail"
+      aria-label="Movement pad"
       aria-valuemin={-100}
       aria-valuemax={100}
       aria-valuenow={0}
@@ -601,48 +585,33 @@ function MobileMoveRail({
       onLostPointerCapture={(e) => {
         if (activePointerRef.current === e.pointerId) release();
       }}
-      className="pointer-events-auto relative h-14 w-36 touch-none rounded-full border border-sky-300/35 bg-slate-950/70 shadow-[inset_0_2px_10px_rgba(0,0,0,0.55),0_6px_18px_rgba(0,0,0,0.35)] backdrop-blur-md select-none"
+      className="pointer-events-auto relative h-[58px] w-full touch-none rounded-2xl border border-sky-300/40 bg-slate-950/72 shadow-[inset_0_2px_10px_rgba(0,0,0,0.55),0_6px_18px_rgba(0,0,0,0.35)] backdrop-blur-md select-none"
     >
-      {/* Rail groove */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-5 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-white/10 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6)]"
-      />
-      {/* Center detent */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 h-3.5 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/25"
-      />
-      {/* Directional fill growing from center toward the knob */}
-      <div
-        ref={fillRef}
-        aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 h-1.5 -translate-y-1/2 origin-left rounded-full bg-gradient-to-r from-sky-400 to-cyan-200 shadow-[0_0_10px_rgba(56,189,248,0.7)]"
-        style={{ width: 40, transform: 'scaleX(0)' }}
-      />
-
+      {/* Full-speed tap zones */}
       <span
-        ref={leftChevronRef}
+        ref={leftZoneRef}
         aria-hidden="true"
-        className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-black text-sky-200"
-        style={{ opacity: 0.35 }}
+        className="pointer-events-none absolute inset-y-1 left-1 flex w-[26%] items-center justify-center rounded-xl bg-sky-500/25 text-lg font-black text-sky-100"
+        style={{ opacity: 0.45 }}
       >
         ◀
       </span>
       <span
-        ref={rightChevronRef}
+        ref={rightZoneRef}
         aria-hidden="true"
-        className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-black text-sky-200"
-        style={{ opacity: 0.35 }}
+        className="pointer-events-none absolute inset-y-1 right-1 flex w-[26%] items-center justify-center rounded-xl bg-sky-500/25 text-lg font-black text-sky-100"
+        style={{ opacity: 0.45 }}
       >
         ▶
       </span>
-
-      {/* Sliding thumb knob */}
+      {/* Groove + center detent */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-[27%] top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-white/12 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6)]" />
+      <div aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 h-4 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/30" />
+      {/* Thumb knob */}
       <div
         ref={knobRef}
         aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 flex h-11 w-11 items-center justify-center rounded-full border border-sky-100/80 bg-gradient-to-b from-sky-300/70 to-sky-600/70 shadow-[0_0_16px_rgba(56,189,248,0.55),inset_0_1px_2px_rgba(255,255,255,0.5)]"
+        className="pointer-events-none absolute left-1/2 top-1/2 flex h-11 w-11 items-center justify-center rounded-full border border-sky-100/80 bg-gradient-to-b from-sky-300/80 to-sky-600/80 shadow-[0_0_16px_rgba(56,189,248,0.55),inset_0_1px_2px_rgba(255,255,255,0.5)]"
         style={{ transform: 'translate(-50%, -50%)' }}
       >
         <div className="flex gap-0.5">
@@ -655,61 +624,9 @@ function MobileMoveRail({
   );
 }
 
-/** Mobile: one large thumb-friendly Ultimate button with a circular cooldown sweep */
-function MobileUltButton({
-  fighter,
-  isPressed,
-  lessAnimation,
-  onPressChange,
-}: {
-  fighter: FighterHud;
-  isPressed: boolean;
-  lessAnimation: boolean;
-  onPressChange: (pressed: boolean) => void;
-}) {
-  const active = fighter.ultActive;
-  const ready = fighter.ultCooldown <= 0.01 && !active;
-
-  return (
-    <button
-      type="button"
-      tabIndex={-1}
-      onPointerDown={(e) => {
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        onPressChange(true);
-      }}
-      onPointerUp={() => onPressChange(false)}
-      onPointerCancel={() => onPressChange(false)}
-      onLostPointerCapture={() => onPressChange(false)}
-      className={`pointer-events-auto relative flex h-24 w-24 touch-none flex-col items-center justify-center overflow-hidden rounded-full border-2 backdrop-blur-md transition-all select-none ${
-        active
-          ? 'scale-105 border-amber-200 bg-gradient-to-b from-amber-400 to-amber-600 text-slate-950 ring-2 ring-amber-200 shadow-[0_0_26px_rgba(251,191,36,0.9)]'
-          : ready
-            ? 'border-amber-300/90 bg-gradient-to-b from-amber-500/45 to-slate-950/90 text-amber-100 shadow-[0_0_20px_rgba(245,158,11,0.45)]'
-            : 'border-white/20 bg-slate-950/85 text-slate-200'
-      } ${isPressed ? 'scale-92 brightness-125' : ''} ${ready && !lessAnimation ? 'ult-ready-pulse' : ''}`}
-    >
-      <span aria-hidden="true" className="relative z-10 text-2xl leading-none">{fighter.ultIcon}</span>
-      <span className="relative z-10 text-[13px] font-black leading-tight tracking-wider">
-        {fighter.ultShortLabel}
-      </span>
-      <span className="relative z-10 text-[8px] font-black uppercase tracking-widest opacity-75">
-        {fighter.sosChanneling
-          ? `${Math.round(fighter.sosCharge * 100)}%`
-          : fighter.witchCanceling
-            ? `${witchCancelSec(fighter)}s`
-            : fighter.witchChanneling
-              ? 'CHANNEL'
-              : fighter.ultChannel && ready
-                ? 'HOLD'
-                : 'ULT'}
-      </span>
-      <UltCooldownSweep fighter={fighter} round />
-    </button>
-  );
-}
-
+/* ==========================================================================
+   Modals
+   ========================================================================== */
 
 function formatDuration(totalSec: number): string {
   const clamped = Math.max(0, Math.round(totalSec));
@@ -890,10 +807,12 @@ export function GameHud({
   session,
   online,
   tauntBubbleRefs,
+  overheadRefs,
 }: {
   session: GameSession;
   online?: OnlineSession;
   tauntBubbleRefs?: RefObject<TauntBubbleDomRefs>;
+  overheadRefs?: RefObject<OverheadPlateDomRefs>;
 }) {
   const snapshot = useSyncExternalStore(session.subscribeHud, session.getHudSnapshot);
   const inputConfig = useSyncExternalStore(session.input.subscribe, session.input.getConfig);
@@ -912,11 +831,22 @@ export function GameHud({
   const canPause = flow.phase === 'countdown' || flow.phase === 'playing';
 
   const spectate = matchMode === 'aivai';
+  const mobile = controlMode !== 'pc';
   const onlineLink = matchMode === 'online' && online ? online : null;
   /** You vs one rival (AI or online): keyboard scheme, Victory / Defeat wording */
   const soloLike = matchMode === 'solo' || onlineLink !== null;
-  const opponentBadge = onlineLink ? 'RIVAL' : matchMode === 'local2p' ? (opponentTeam === 0 ? 'P1' : 'P2') : 'AI';
-  const localBadge = spectate ? 'AI' : matchMode === 'local2p' ? (localTeam === 0 ? 'P1' : 'P2') : 'YOU';
+  const opponentTag = spectate ? 'AI' : onlineLink ? 'RIVAL' : matchMode === 'local2p' ? (opponentTeam === 0 ? 'P1' : 'P2') : 'AI';
+  const localTag = spectate ? 'AI' : matchMode === 'local2p' ? (localTeam === 0 ? 'P1' : 'P2') : 'YOU';
+
+  const keyHint = classic
+    ? soloLike
+      ? `A/D or ←/→ move • Q/W skills • E ${localFighter.ultName} • R taunt`
+      : 'P1: A/D + QWER • P2: ←/→ + Num1-4 / UIOP'
+    : soloLike
+      ? localFighter.sunrayActive
+        ? 'Sunray: A/D or ←/→ steers the beam'
+        : 'A/D or ←/→ move • Q & W auto-cast • Space/E ultimate • R taunt'
+      : 'P1: A/D + Space • P2: ←/→ + Enter';
 
   return (
     <div
@@ -924,11 +854,14 @@ export function GameHud({
       className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between"
       style={{
         paddingTop: 'max(0.55rem, env(safe-area-inset-top))',
-        paddingBottom: 'max(0.55rem, env(safe-area-inset-bottom))',
+        paddingBottom: 'max(0.45rem, env(safe-area-inset-bottom))',
         paddingLeft: 'max(0.6rem, env(safe-area-inset-left))',
         paddingRight: 'max(0.6rem, env(safe-area-inset-right))',
       }}
     >
+      {/* 3D-projected overhead HP plates (imperatively positioned, no re-renders) */}
+      <OverheadPlates refs={overheadRefs} ultTeams={matchMode === 'local2p' ? [0, 1] : [localTeam]} />
+
       {/* 3D-projected floating taunt speech bubbles (imperatively positioned) */}
       {([0, 1] as const).map((teamIdx) => {
         const bubblePalette = getTeamPalette(teamIdx);
@@ -954,40 +887,40 @@ export function GameHud({
         );
       })}
 
-      {/* TOP BAR: opponent HP + match timer + pause + settings */}
-      <header className="relative flex items-center justify-between gap-1.5">
-        <HpBarCard fighter={opponentFighter} badgeText={opponentBadge} compact />
+      {/* TOP BAR: opponent card (left) · timer + pause + settings (right) */}
+      <header className="relative flex items-start justify-between gap-2">
+        <FighterCard fighter={opponentFighter} tag={opponentTag} placement="top" />
 
-        <div className="flex shrink-0 items-center gap-1">
-          {onlineLink && <PingBadge online={onlineLink} />}
-          <div
-            className={`flex items-center gap-1 rounded-full border px-2 py-1 backdrop-blur-md shadow-md ${
-              lowTime ? 'border-red-400/60 bg-red-950/80 text-red-100' : 'border-amber-300/25 bg-slate-950/80 text-white'
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                lowTime ? 'animate-ping bg-red-400' : 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'
+        <div className="flex shrink-0 flex-col items-end gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <div
+              className={`flex h-8 items-center gap-1.5 rounded-full border px-3 shadow-md backdrop-blur-md ${
+                lowTime ? 'border-red-400/70 bg-red-950/85 text-red-100' : 'border-amber-300/40 bg-slate-950/85 text-white'
               }`}
-            />
-            <span className="font-mono text-xs font-extrabold tracking-tight tabular-nums">
-              {formatMatchClock(snapshot.timeRemaining)}
-            </span>
+              aria-label="Match time"
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${lowTime ? 'animate-ping bg-red-400' : 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'}`} />
+              <span className="font-mono text-sm font-black tracking-tight tabular-nums">{formatMatchClock(snapshot.timeRemaining)}</span>
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              title={onlineLink ? 'Menu (Esc) · the match keeps running' : 'Pause (Esc)'}
+              aria-label={onlineLink ? 'Menu' : 'Pause'}
+              disabled={!canPause}
+              onClick={blurOnClick(session.togglePause)}
+              className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full border border-white/25 bg-slate-950/85 text-xs font-black text-white shadow-md backdrop-blur-md transition hover:border-white/45 active:scale-90 disabled:opacity-40"
+            >
+              ⏸
+            </button>
+            <SettingsButton />
           </div>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            title={onlineLink ? 'Menu (Esc) · the match keeps running' : 'Pause (Esc)'}
-            aria-label={onlineLink ? 'Menu' : 'Pause'}
-            disabled={!canPause}
-            onClick={blurOnClick(session.togglePause)}
-            className="pointer-events-auto flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-slate-950/85 text-xs font-black text-white backdrop-blur-md shadow-md transition hover:border-white/40 active:scale-90 disabled:opacity-40"
-          >
-            ⏸
-          </button>
-          {!spectate && <TauntMenu session={session} fighter={localFighter} />}
-          <SettingsButton />
+          {(onlineLink || !spectate) && (
+            <div className="flex items-center gap-1.5">
+              {onlineLink && <PingBadge online={onlineLink} />}
+              {!spectate && <TauntMenu session={session} fighter={localFighter} />}
+            </div>
+          )}
         </div>
       </header>
 
@@ -1003,70 +936,33 @@ export function GameHud({
         />
       )}
 
-      {/* ===================================================================
-          BOTTOM AREA: PC Ultimate card OR Mobile drag rail + Ultimate button
-         =================================================================== */}
-      <footer className="flex flex-col items-center gap-1.5">
+      {/* BOTTOM: player card (+ mobile movement pad) left · Q/W/E skill cluster right */}
+      <footer className="flex flex-col gap-1.5">
+        <div className="flex items-end justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <FighterCard fighter={localFighter} tag={localTag} placement="bottom" />
+            {mobile && !spectate && <MovementPad onMoveX={session.input.setTouchMoveX} />}
+          </div>
+          <SkillCluster
+            fighter={localFighter}
+            session={session}
+            classic={classic}
+            interactive={!spectate}
+            ultPressed={ultPressed}
+            lessAnimation={lessAnimation}
+          />
+        </div>
+
         {spectate ? (
-          <div className="flex w-full flex-col items-center gap-1.5">
-            <HpBarCard fighter={localFighter} badgeText={localBadge} />
-            <p className="rounded-full bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-slate-200/85 backdrop-blur-sm">
-              🍿 Spectating · AI vs AI
-            </p>
-          </div>
-        ) : controlMode === 'pc' ? (
-          <div className="flex w-full flex-col items-center gap-1.5">
-            <HpBarCard fighter={localFighter} badgeText={localBadge} />
-
-            {!classic && localFighter.hasSecondary && <AutoSkillChip fighter={localFighter} />}
-            {!classic && localFighter.gkSwordOut && <SwordOutChip />}
-            {classic ? (
-              <ClassicPad fighter={localFighter} session={session} mobile={false} />
-            ) : (
-              <PcUltCard
-                fighter={localFighter}
-                isPressed={ultPressed}
-                lessAnimation={lessAnimation}
-                keyLabel={soloLike ? 'SPACE' : localTeam === 0 ? 'SPACE' : 'ENTER'}
-                onPressChange={session.input.setTouchUlt}
-              />
-            )}
-
-            <p className="rounded-full bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-slate-200/85 backdrop-blur-sm">
-              {classic
-                ? soloLike
-                  ? `Move: A / D or ← / →  •  Q/W: Skills  •  E: ${localFighter.ultName}  •  R: Taunt`
-                  : 'P1: A/D + QWER  •  P2: ←/→ + Num1-4 / UIOP'
-                : soloLike
-                  ? localFighter.sunrayActive
-                    ? 'Channeling Sunray: A / D or ← / → steers the beam'
-                    : 'Move: A / D or ← / →  •  Q & W fire automatically  •  R: Taunt'
-                  : 'P1: A/D + Space  •  P2: ←/→ + Enter  •  Auto-Attacks Every 1s'}
-            </p>
-          </div>
+          <p className="mx-auto rounded-full border border-white/15 bg-slate-950/75 px-3 py-0.5 text-[10px] font-black uppercase tracking-[0.18em] text-slate-100 backdrop-blur-sm">
+            🍿 Spectating • AI vs AI
+          </p>
         ) : (
-          <div className="flex w-full flex-col gap-2">
-            <div className="flex items-end justify-between px-0.5">
-              <MobileMoveRail onMoveX={session.input.setTouchMoveX} />
-
-              {classic ? (
-                <ClassicPad fighter={localFighter} session={session} mobile />
-              ) : (
-                <MobileUltButton
-                  fighter={localFighter}
-                  isPressed={ultPressed}
-                  lessAnimation={lessAnimation}
-                  onPressChange={session.input.setTouchUlt}
-                />
-              )}
-            </div>
-
-            <div className="mx-auto flex w-full flex-col items-center gap-1">
-              {!classic && localFighter.hasSecondary && <AutoSkillChip fighter={localFighter} />}
-            {!classic && localFighter.gkSwordOut && <SwordOutChip />}
-              <HpBarCard fighter={localFighter} badgeText={localBadge} />
-            </div>
-          </div>
+          !mobile && (
+            <p className="mx-auto rounded-full bg-slate-950/60 px-2.5 py-0.5 text-[9px] font-semibold tracking-wide text-slate-200/85 backdrop-blur-sm">
+              {keyHint}
+            </p>
+          )
         )}
       </footer>
     </div>

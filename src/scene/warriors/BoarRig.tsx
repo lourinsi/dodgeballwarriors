@@ -1,10 +1,10 @@
 import { useCallback, useRef } from 'react';
-import type { Group, Mesh, MeshStandardMaterial } from 'three';
-import { getTeamPalette } from '../../engine/constants';
+import { AdditiveBlending, DoubleSide, type Group, type Mesh, type MeshBasicMaterial, type MeshStandardMaterial } from 'three';
+import { BOAR_RAGE_SHIELD, getTeamPalette } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { HideState, Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, useRigRefs, type RigAnimContext } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
 import { Blob, Capsule, Chain, Cloth, Cone, Cylinder, KoEye, SquintEye, Torus, Wrap } from './rigParts';
 
 const FUR = '#a8703f';
@@ -37,9 +37,22 @@ function easeOutBack(u: number): number {
   return 1 + (c + 1) * x * x * x + c * x * x;
 }
 
+/** Rage (E): molten flame tongues licking up around his feet */
+const RAGE_FLAMES = 9;
+const RAGE_CRIMSON = '#ff2a12';
+/** Boar vs Boar brawl: dust cloud puffs + impact stars in front of him */
+const BRAWL_DUST = 8;
+const BRAWL_STARS = 5;
+const RAGE_MOLTEN = '#ff7a1a';
+
+/** E ready: tusks and shoulder plates glow molten amber, rising embers */
+const BOAR_ULT: UltSignalStyle = { glow: '#ff8a1f', tint: '#ffb347', tintMix: 0.35, glowIntensity: 1.35, ring: '#f59e0b', spark: '#fb923c', motion: 'rise', height: 1.5 };
+
 /** Chunky armored boar-bear: green horns, purple snout, tusks, iron pauldrons & gauntlets */
+
 export function BoarRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
   const refs = useRigRefs();
+  const ultParts = useUltParts();
   const cloth = getTeamPalette(team).primary;
   const clothDark = getTeamPalette(team).dark;
 
@@ -55,8 +68,119 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
     t: 0,
   });
 
+  // Rage: crimson fire aura + translucent shield dome (fades as the 20 HP shield drains)
+  const rageRef = useRef<Group>(null);
+  const rageColumnMatRef = useRef<MeshBasicMaterial>(null);
+  const rageRingMatRef = useRef<MeshBasicMaterial>(null);
+  const flameRefs = useRef<(Mesh | null)[]>([]);
+  const rageDomeRef = useRef<Mesh>(null);
+  const rageDomeMatRef = useRef<MeshStandardMaterial>(null);
+  const rageWireMatRef = useRef<MeshBasicMaterial>(null);
+  const rageAmt = useRef(0);
+  const shieldAmt = useRef(0);
+  const brawlRef = useRef<Group>(null);
+  const dustRefs = useRef<(Mesh | null)[]>([]);
+  const starRefs = useRef<(Mesh | null)[]>([]);
+  const brawlAmt = useRef(0);
+
+  const animateRage = useCallback(
+    (ctx: RigAnimContext) => {
+      const fighter = ctx.fighter;
+      const raging = !ctx.isKo && (fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome);
+      const dashing = fighter.boarDashingMid || fighter.boarDashingHome;
+      rageAmt.current += ((raging ? 1 : 0) - rageAmt.current) * Math.min(1, ctx.dt * 8);
+      const shieldTarget = raging ? fighter.boarRageShield / BOAR_RAGE_SHIELD : 0;
+      shieldAmt.current += (shieldTarget - shieldAmt.current) * Math.min(1, ctx.dt * 10);
+      const r = rageAmt.current;
+      const sh = shieldAmt.current;
+
+      const group = rageRef.current;
+      if (group) {
+        group.visible = r > 0.02;
+        if (group.visible) {
+          const flicker = 0.85 + Math.sin(ctx.t * 23) * 0.08 + Math.sin(ctx.t * 37) * 0.07;
+          if (rageColumnMatRef.current) rageColumnMatRef.current.opacity = r * 0.22 * flicker * (dashing ? 1.5 : 1);
+          if (rageRingMatRef.current) rageRingMatRef.current.opacity = r * 0.75 * flicker;
+          flameRefs.current.forEach((m, i) => {
+            if (!m) return;
+            const a = (i / RAGE_FLAMES) * Math.PI * 2 + ctx.t * 1.6;
+            const lick = 0.65 + 0.35 * Math.sin(ctx.t * 13 + i * 2.1);
+            m.position.set(Math.cos(a) * 0.52, 0.18 + lick * 0.16, Math.sin(a) * 0.52);
+            m.scale.set(r, r * (0.8 + lick * 0.9), r);
+          });
+        }
+      }
+
+      const dome = rageDomeRef.current;
+      if (dome) {
+        dome.visible = sh > 0.02;
+        if (dome.visible) {
+          const pulse = 1 + Math.sin(ctx.t * 5.5) * 0.02;
+          dome.scale.set(0.9 * pulse, 0.98 * pulse, 0.9 * pulse);
+          dome.rotation.y = ctx.t * 0.6;
+          if (rageDomeMatRef.current) {
+            rageDomeMatRef.current.opacity = 0.1 + sh * 0.2;
+            rageDomeMatRef.current.emissiveIntensity = 0.5 + sh * 0.9;
+          }
+          if (rageWireMatRef.current) rageWireMatRef.current.opacity = 0.12 + sh * 0.4;
+        }
+      }
+
+      // ---- Boar vs Boar brawl: windmilling paws, head-butts, a rolling dust cloud ----
+      const brawling = !ctx.isKo && fighter.boarBrawlTimer > 0;
+      brawlAmt.current += ((brawling ? 1 : 0) - brawlAmt.current) * Math.min(1, ctx.dt * 12);
+      const bw = brawlAmt.current;
+      const brawlGroup = brawlRef.current;
+      if (brawlGroup) {
+        brawlGroup.visible = bw > 0.02;
+        if (brawlGroup.visible) {
+          dustRefs.current.forEach((m, i) => {
+            if (!m) return;
+            const a = ctx.t * (5 + (i % 3)) + i * 0.8;
+            const puff = 0.7 + 0.3 * Math.sin(ctx.t * 17 + i * 1.7);
+            m.position.set(Math.cos(a) * 0.55, 0.35 + Math.abs(Math.sin(a * 1.3)) * 0.7, 0.75 + Math.sin(a) * 0.35);
+            m.scale.setScalar(bw * (0.22 + puff * 0.16));
+          });
+          starRefs.current.forEach((m, i) => {
+            if (!m) return;
+            // Each star pops, flies out and fades on its own short loop
+            const k = (ctx.t * 2.6 + i / BRAWL_STARS) % 1;
+            const a = i * 2.4 + Math.floor(ctx.t * 2.6 + i / BRAWL_STARS) * 1.7;
+            m.position.set(Math.cos(a) * (0.2 + k * 0.6), 0.7 + k * 0.6, 0.75 + Math.sin(a) * 0.25);
+            m.rotation.set(k * 6, k * 4, 0);
+            m.scale.setScalar(bw * Math.sin(k * Math.PI) * 0.12);
+          });
+        }
+      }
+      if (brawling) {
+        const armL = refs.armL.current;
+        const armR = refs.armR.current;
+        const head = refs.head.current;
+        const swing = ctx.t * 24;
+        if (armL) { armL.rotation.x += -1.2 + Math.sin(swing) * 1.3; armL.rotation.z -= 0.4 + Math.cos(swing) * 0.35; }
+        if (armR) { armR.rotation.x += -1.2 + Math.sin(swing + Math.PI) * 1.3; armR.rotation.z += 0.4 + Math.cos(swing + Math.PI) * 0.35; }
+        if (head) {
+          head.rotation.x += 0.28 + Math.max(0, Math.sin(ctx.t * 11)) * 0.3;
+          head.rotation.z += Math.sin(ctx.t * 31) * 0.18;
+        }
+      }
+
+      // Charging: head down, arms swept back
+      if (dashing) {
+        const head = refs.head.current;
+        if (head) head.rotation.x += 0.35;
+        const armL = refs.armL.current;
+        const armR = refs.armR.current;
+        if (armL) armL.rotation.x += 0.7;
+        if (armR) armR.rotation.x += 0.7;
+      }
+    },
+    [refs],
+  );
+
   const animate = useCallback(
     (ctx: RigAnimContext) => {
+      animateRage(ctx);
       const shell = shellRef.current;
       const dome = domeRef.current;
       const domeMat = domeMatRef.current;
@@ -167,11 +291,11 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
         if (head) head.rotation.z += Math.sin(f.t * 30) * 0.08 * k;
       }
     },
-    [refs],
+    [refs, animateRage],
   );
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} shadowRadius={0.62} animate={animate}>
+    <WarriorShell simulation={simulation} team={team} refs={refs} shadowRadius={0.62} animate={animate} ultSignal={BOAR_ULT} ultParts={ultParts}>
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.17, 0.32, 0]}>
           <Capsule radius={0.12} length={0.08} position={[0, -0.09, 0]} color={FUR} castShadow />
@@ -209,8 +333,11 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
       {/* Arms with iron pauldrons + heavy gauntlets */}
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === 1 ? refs.armR : refs.armL} position={[side * 0.36, 0.76, 0]} rotation={[-0.15, 0, side * 0.25]}>
-          <Blob radius={0.15} position={[side * 0.02, 0.04, 0]} scale={[1, 0.7, 1]} theta={[0, 1.7]} color={IRON} metalness={0.3} roughness={0.3} castShadow />
-          <Cone radius={0.035} height={0.09} position={[side * 0.04, 0.12, 0]} color={IRON_DARK} metalness={0.3} />
+          {/* Shoulder plate: glows molten when E is ready */}
+          <group ref={ultPart(ultParts, side === -1 ? 0 : 1)}>
+            <Blob radius={0.15} position={[side * 0.02, 0.04, 0]} scale={[1, 0.7, 1]} theta={[0, 1.7]} color={IRON} metalness={0.3} roughness={0.3} castShadow />
+            <Cone radius={0.035} height={0.09} position={[side * 0.04, 0.12, 0]} color={IRON_DARK} metalness={0.3} />
+          </group>
           <Capsule radius={0.1} length={0.1} position={[0, -0.11, 0]} color={FUR} castShadow />
           <Cylinder radiusTop={0.105} radiusBottom={0.12} height={0.12} position={[0, -0.24, 0]} color={IRON} metalness={0.3} roughness={0.3} />
           <Wrap radius={0.123} length={0.03} color={cloth} position={[0, -0.3, 0]} />
@@ -225,6 +352,75 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
 
 
       {/* Iron Hide: hardened mud/armor shell (plates animate on / off / shatter) */}
+      {/* Rage: molten-crimson fire aura (feet ring, flame tongues, heat column) */}
+      <group ref={rageRef} visible={false}>
+        <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.42, 0.78, 40, 1]} />
+          <meshBasicMaterial ref={rageRingMatRef} color={RAGE_CRIMSON} transparent opacity={0} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
+        </mesh>
+        <mesh position={[0, 0.75, 0]}>
+          <cylinderGeometry args={[0.6, 0.74, 1.5, 28, 1, true]} />
+          <meshBasicMaterial ref={rageColumnMatRef} color={RAGE_MOLTEN} transparent opacity={0} depthWrite={false} side={DoubleSide} blending={AdditiveBlending} toneMapped={false} />
+        </mesh>
+        {Array.from({ length: RAGE_FLAMES }).map((_, i) => (
+          <mesh
+            key={i}
+            ref={(el) => {
+              flameRefs.current[i] = el;
+            }}
+          >
+            <coneGeometry args={[0.09, 0.42, 7]} />
+            <meshBasicMaterial color={i % 2 ? RAGE_CRIMSON : RAGE_MOLTEN} transparent opacity={0.85} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
+          </mesh>
+        ))}
+      </group>
+
+      {/* Rage shield: translucent molten dome, fading as the 20 HP shield drains */}
+      <mesh ref={rageDomeRef} position={[0, SHELL_Y, 0]} visible={false}>
+        <sphereGeometry args={[1, 32, 20]} />
+        <meshStandardMaterial
+          ref={rageDomeMatRef}
+          color="#ffb15c"
+          emissive="#ff5a1f"
+          emissiveIntensity={1}
+          transparent
+          opacity={0.25}
+          depthWrite={false}
+          side={DoubleSide}
+          roughness={0.2}
+        />
+        <mesh scale={1.01}>
+          <icosahedronGeometry args={[1, 1]} />
+          <meshBasicMaterial ref={rageWireMatRef} color="#ffd27a" wireframe transparent opacity={0.4} depthWrite={false} toneMapped={false} />
+        </mesh>
+      </mesh>
+
+      {/* Boar vs Boar brawl: dust cloud + impact stars where the two meet */}
+      <group ref={brawlRef} visible={false}>
+        {Array.from({ length: BRAWL_DUST }).map((_, i) => (
+          <mesh
+            key={`d${i}`}
+            ref={(el) => {
+              dustRefs.current[i] = el;
+            }}
+          >
+            <sphereGeometry args={[1, 10, 8]} />
+            <meshStandardMaterial color={i % 2 ? '#c9a27a' : '#a88462'} transparent opacity={0.78} roughness={1} depthWrite={false} />
+          </mesh>
+        ))}
+        {Array.from({ length: BRAWL_STARS }).map((_, i) => (
+          <mesh
+            key={`s${i}`}
+            ref={(el) => {
+              starRefs.current[i] = el;
+            }}
+          >
+            <octahedronGeometry args={[1, 0]} />
+            <meshBasicMaterial color={i % 2 ? '#fff3a3' : '#ffd23f'} toneMapped={false} />
+          </mesh>
+        ))}
+      </group>
+
       <group ref={shellRef} position={[0, SHELL_Y, 0]} visible={false}>
         <mesh ref={domeRef} scale={[0.66, 0.78, 0.6]}>
           <sphereGeometry args={[1, 28, 20]} />
@@ -287,10 +483,12 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
         {([-1, 1] as const).map((side) => (
           <Blob key={side} radius={0.03} position={[side * 0.05, -0.06, 0.4]} scale={[0.8, 1.2, 0.5]} color="#4c1d65" />
         ))}
-        {/* Tusks */}
-        {([-1, 1] as const).map((side) => (
-          <Cone key={side} radius={0.025} height={0.09} position={[side * 0.12, -0.15, 0.3]} rotation={[0.2, 0, -side * 0.25]} color="#fffbeb" roughness={0.3} />
-        ))}
+        {/* Tusks (glow when E is ready) */}
+        <group ref={ultPart(ultParts, 2)}>
+          {([-1, 1] as const).map((side) => (
+            <Cone key={side} radius={0.025} height={0.09} position={[side * 0.12, -0.15, 0.3]} rotation={[0.2, 0, -side * 0.25]} color="#fffbeb" roughness={0.3} />
+          ))}
+        </group>
 
         <group ref={refs.face}>
           {([-1, 1] as const).map((side) => (

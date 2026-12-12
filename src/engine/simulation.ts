@@ -54,11 +54,18 @@ import {
   CAT_LEAP_PEAK_HEIGHT,
   CLASSIC_ATTACK_COOLDOWN,
   CLASSIC_THROW_LOCKOUT,
-  IRON_HIDE_BREAK_COOLDOWN_SEC,
-  IRON_HIDE_BROKEN_SPEED_MULT,
+  IRON_HIDE_COOLDOWN_SEC,
   IRON_HIDE_REGEN_HP,
   IRON_HIDE_REGEN_SEC,
-  IRON_HIDE_SPEED_MULT,
+  BOAR_RAGE_COOLDOWN_SEC,
+  BOAR_RAGE_DASH_SPEED,
+  BOAR_RAGE_DURATION_SEC,
+  BOAR_RAGE_MID_Z,
+  BOAR_RAGE_SHIELD,
+  BOAR_RAGE_SHIELD_BREAK_SLOW_SEC,
+  BOAR_BRAWL_DAMAGE,
+  BOAR_BRAWL_GAP_Z,
+  BOAR_BRAWL_SEC,
   TENTACLE_BLOCKED_STUN_SEC,
   POOP_MAX_STACKS,
   POOP_SLOW_PER_STACK,
@@ -84,6 +91,7 @@ import {
   STANDARD_ATTACK_SPEED,
   THROW_ANIM_DURATION_SEC,
   DEMZO_DIGEST_MOVE_MULT,
+  SELF_CAST_SPEED_MULT,
   SLOW_SPEED_MULT,
   HELLFIRE_WINION_ABSORB,
   WINION_LIFESPAN_SEC,
@@ -96,11 +104,13 @@ import {
   WINION_MAX_PER_TEAM,
   WINION_HP,
   WINION_RADIUS,
-  WITCH_CANCEL_SEC,
-  WITCH_DOCTORING_COOLDOWN_SEC,
-  WITCH_CHANNEL_MAX_SEC,
-  WITCH_HEAL_AMOUNT,
-  WITCH_HEAL_TICK_SEC,
+  WITCH_RITUAL_CD_MULT,
+  WITCH_REGEN_HP,
+  WITCH_REGEN_SEC,
+  WITCH_RITUAL_END_HEAL_PER_SEC,
+  WITCH_RITUAL_COOLDOWN_SEC,
+  WITCH_RITUAL_DRAIN_HP,
+  WITCH_RITUAL_DRAIN_SEC,
   WITCH_WINION_HP_COST,
 } from './constants';
 import {
@@ -131,7 +141,7 @@ import {
   isWarriorId,
 } from './warriors/registry';
 import { sunrayBeam, sunrayHitsBody } from './warriors/sunray';
-import { isWitchChannelling, isWitchLocked } from './warriors/witch';
+import { isUltActive, isUltReady } from './ultReady';
 import {
   tentacleExtendTime,
   tentacleWhipEndZ,
@@ -152,6 +162,12 @@ export function resolveOpponentChoice(
   }
   const pool = PLAYABLE_WARRIOR_IDS;
   return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
+}
+
+/** Moves value toward target by at most step (lands exactly on target) */
+function approach(value: number, target: number, step: number): number {
+  if (Math.abs(target - value) <= step) return target;
+  return value + Math.sign(target - value) * step;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -190,11 +206,17 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     throwLockout: 0,
     queuedThrow: null,
     tauntCooldown: 0,
-    // Iron Hide (E toggle) starts lowered: the player raises it when they want it
+    // Iron Hide (W) starts off: Standard mode arms it once W comes off its first cooldown
     hideState: 'off',
-    hideEnabled: false,
     poopStacks: 0,
     regenTimer: 0,
+    boarRageTimer: 0,
+    boarDashingMid: false,
+    boarDashingHome: false,
+    boarRageShield: 0,
+    boarBrawlTimer: 0,
+    boarBrawlX: 0,
+    boarBrawled: false,
     sunThornsTimer: 0,
     sunrayTimer: 0,
     sunrayX: 0,
@@ -232,9 +254,11 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     gkHandResolved: false,
     gkHandHit: false,
     witchChanneling: false,
-    witchHealTimer: 0,
-    witchChannelTimer: 0,
-    witchCancelTimer: 0,
+    witchTickTimer: 0,
+    witchRitualTime: 0,
+    witchBrewActive: false,
+    qCdMult: 1,
+    wCdMult: 1,
     knockbackTimer: 0,
     knockbackFromX: 0,
     knockbackTargetX: 0,
@@ -325,28 +349,21 @@ function buildFighterHud(
     ultName: warrior.ultimate.name,
     ultShortLabel: warrior.ultimate.shortLabel,
     ultIcon: warrior.ultimate.icon ?? '🐾',
-    ultToggle: warrior.ultimate.kind === 'toggle',
     ultLeap: (warrior.ultimate.kind ?? 'leap') === 'leap',
     wIcon: warrior.secondary?.icon ?? '🧶',
-    ultActive:
-      (warrior.ultimate.kind ?? 'leap') === 'leap'
-        ? fighter.jumpTimer > 0 || fighter.y > 0.05
-        : warrior.ultimate.kind === 'toggle'
-          ? fighter.hideState === 'up'
-          : fighter.sunrayTimer > 0 ||
-            fighter.speedOfSoundTimer > 0 ||
-            fighter.sosChanneling ||
-            fighter.witchChanneling ||
-            fighter.gkCastTimer > 0 ||
-            fighter.demzoHellfireCastTimer > 0 ||
-            fighter.tentacleDeflectTimer > 0,
+    ultActive: isUltActive(fighter, warrior),
+    ultReady: isUltReady(fighter),
     hideState: fighter.hideState,
     poopStacks: fighter.poopStacks,
     regenerating:
-      warrior.ultimate.kind === 'toggle' &&
-      fighter.hideState !== 'up' &&
       fighter.hp > 0 &&
-      fighter.hp < fighter.maxHp,
+      fighter.hp < fighter.maxHp &&
+      ((fighter.warriorId === 'boar' && fighter.hideState !== 'up') ||
+        (fighter.warriorId === 'witch' && !fighter.witchChanneling)),
+    boarRaging: fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome,
+    boarRageLeft: fighter.boarRageTimer,
+    rageShield: fighter.boarRageShield,
+    boarBrawling: fighter.boarBrawlTimer > 0,
     sunThornsActive: fighter.sunThornsTimer > 0,
     sunrayActive: fighter.sunrayTimer > 0,
     sunrayX: fighter.sunrayX,
@@ -364,23 +381,25 @@ function buildFighterHud(
     gkSwordOut: warrior.id === 'gods_knight' && hasSwordOut(fighter.team, projectiles),
     hellfireCasting: fighter.demzoHellfireCastTimer > 0,
     tentacleDeflecting: fighter.tentacleDeflectTimer > 0,
-    witchChanneling: fighter.witchChanneling,
-    witchCanceling: fighter.witchCancelTimer > 0,
-    witchCancelProgress: clamp(fighter.witchCancelTimer / WITCH_CANCEL_SEC, 0, 1),
+    witchChannelActive: fighter.witchChanneling,
+    witchBrewActive: fighter.witchChanneling && fighter.witchBrewActive,
+    witchRitualTime: fighter.witchChanneling ? fighter.witchRitualTime : 0,
     winionActive: winionCount > 0,
     winionCount,
     tentacleOut: fighter.tentacleWhipTimer > 0,
     slowed: fighter.statuses.slowed > 0,
     qName: warrior.primary?.shortLabel ?? 'Toss',
+    qFullName: warrior.primary?.name ?? 'Toss',
     hasSecondary: warrior.secondary !== undefined,
     wName: warrior.secondary?.name ?? 'Quick',
     wShortLabel: warrior.secondary?.shortLabel ?? 'QUICK',
-    wMaxCooldown: warrior.secondary?.maxCooldown ?? CLASSIC_ATTACK_COOLDOWN,
-    qMaxCooldown: warrior.secondary ? fighter.attackInterval : CLASSIC_ATTACK_COOLDOWN,
+    // Max = the cooldown the last cast actually got (halved if cast during the Ritual)
+    wMaxCooldown: (warrior.secondary?.maxCooldown ?? CLASSIC_ATTACK_COOLDOWN) * fighter.wCdMult,
+    qMaxCooldown: (warrior.secondary ? fighter.attackInterval : CLASSIC_ATTACK_COOLDOWN) * fighter.qCdMult,
     isAirborne: fighter.jumpTimer > 0 || fighter.y > 0.05,
     attackProgress:
       fighter.attackInterval > 0
-        ? clamp(1 - fighter.attackTimer / fighter.attackInterval, 0, 1)
+        ? clamp(1 - fighter.attackTimer / (fighter.attackInterval * fighter.qCdMult), 0, 1)
         : 0,
     tauntText: fighter.tauntText,
     tauntTimer: fighter.tauntTimer,
@@ -511,7 +530,134 @@ export class GameSimulation {
   }
 
   public isInvulnerable(fighter: FighterState): boolean {
-    return fighter.statuses.invulnerable > 0 || fighter.jumpTimer > 0;
+    return (
+      fighter.statuses.invulnerable > 0 ||
+      fighter.jumpTimer > 0 ||
+      // Boar Rage: immune while charging to the midline and back home
+      fighter.boarDashingMid ||
+      fighter.boarDashingHome
+    );
+  }
+
+  /** Boar E Rage: charge to the midline with a damage shield (updateBoarRage runs it) */
+  public startBoarRage(fighter: FighterState): void {
+    fighter.boarRageTimer = BOAR_RAGE_DURATION_SEC;
+    fighter.boarDashingMid = true;
+    fighter.boarDashingHome = false;
+    fighter.boarRageShield = BOAR_RAGE_SHIELD;
+    fighter.boarBrawled = false;
+    fighter.boarBrawlTimer = 0;
+    this.emit({
+      type: 'skill',
+      team: fighter.team,
+      warriorId: fighter.warriorId,
+      skillId: 'boar_rage',
+      x: fighter.x,
+      z: fighter.z,
+    });
+  }
+
+  /**
+   * Boar vs Boar: when both are raging on the midline (neither dashing, neither has
+   * brawled this Rage) they lock up for BOAR_BRAWL_SEC, then both take BOAR_BRAWL_DAMAGE
+   * straight to HP. Their rage clocks pause meanwhile, so whoever raged first still goes
+   * home first and the other keeps attacking.
+   */
+  private updateBoarBrawl(dt: number): void {
+    const [a, b] = this.state.fighters;
+    if (a.boarBrawlTimer > 0 || b.boarBrawlTimer > 0) {
+      const left = Math.max(0, Math.max(a.boarBrawlTimer, b.boarBrawlTimer) - dt);
+      a.boarBrawlTimer = left;
+      b.boarBrawlTimer = left;
+      if (left <= 0) this.resolveBoarBrawl(a, b);
+      return;
+    }
+    const holding = (f: FighterState) =>
+      f.boarRageTimer > 0 && !f.boarDashingMid && !f.boarDashingHome && !f.boarBrawled && f.hp > 0;
+    if (!holding(a) || !holding(b)) return;
+    const x = clamp((a.x + b.x) * 0.5, PLAYER_MIN_X, PLAYER_MAX_X);
+    for (const f of [a, b]) {
+      f.boarBrawlTimer = BOAR_BRAWL_SEC;
+      f.boarBrawlX = x;
+      f.boarBrawled = true;
+      f.vx = 0;
+    }
+    this.emit({ type: 'boar_brawl', x, z: BOAR_RAGE_MID_Z });
+  }
+
+  /** End of the brawl: both take the damage at once (a double KO is a draw) */
+  private resolveBoarBrawl(a: FighterState, b: FighterState): void {
+    for (const [target, attacker] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const dealt = Math.min(target.hp, BOAR_BRAWL_DAMAGE);
+      target.hp = Math.max(0, target.hp - BOAR_BRAWL_DAMAGE);
+      attacker.damageDealt += dealt;
+      attacker.hitsLanded += 1;
+      target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
+      this.emit({
+        type: 'hit',
+        attacker: attacker.team,
+        target: target.team,
+        targetWarriorId: target.warriorId,
+        x: target.x,
+        z: target.z,
+        damage: BOAR_BRAWL_DAMAGE,
+        damageType: 'standard',
+        remainingHp: target.hp,
+      });
+    }
+    this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC * 2);
+    if (this.state.status !== 'playing') return;
+    if (a.hp <= 0 && b.hp <= 0) {
+      this.state.status = 'ko';
+      this.state.winner = 'draw';
+      this.emitKo('draw');
+    } else if (a.hp <= 0 || b.hp <= 0) {
+      const winner: Team = a.hp <= 0 ? b.team : a.team;
+      this.state.status = 'ko';
+      this.state.winner = winner;
+      this.emitKo(winner);
+    }
+  }
+
+  /** Rage: dash in, hold the midline (strafing is normal movement), then dash home */
+  private updateBoarRage(fighter: FighterState, dt: number): void {
+    const step = BOAR_RAGE_DASH_SPEED * dt;
+    if (fighter.boarBrawlTimer > 0) {
+      // Brawling: the rage clock pauses; square up just off the line, on his own side
+      const side = fighter.team === 0 ? 1 : -1;
+      fighter.z = approach(fighter.z, BOAR_RAGE_MID_Z + side * BOAR_BRAWL_GAP_Z, step);
+      fighter.x = approach(fighter.x, fighter.boarBrawlX, step);
+      return;
+    }
+    if (fighter.boarRageTimer > 0) {
+      fighter.boarRageTimer = Math.max(0, fighter.boarRageTimer - dt);
+      // Dash in, or step back onto the line after a brawl
+      fighter.z = approach(fighter.z, BOAR_RAGE_MID_Z, step);
+      if (fighter.boarDashingMid && fighter.z === BOAR_RAGE_MID_Z) fighter.boarDashingMid = false;
+      if (fighter.boarRageTimer > 0) return;
+      // Time's up: drop the shield, start the cooldown and charge home
+      fighter.boarDashingMid = false;
+      fighter.boarRageShield = 0;
+      fighter.boarDashingHome = true;
+      fighter.ultCooldown = BOAR_RAGE_COOLDOWN_SEC;
+      this.emit({
+        type: 'skill',
+        team: fighter.team,
+        warriorId: fighter.warriorId,
+        skillId: 'boar_rage_end',
+        x: fighter.x,
+        z: fighter.z,
+      });
+      return;
+    }
+    if (fighter.boarDashingHome) {
+      const home = fighter.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
+      fighter.z = approach(fighter.z, home, step);
+      if (fighter.z === home) fighter.boarDashingHome = false;
+    }
   }
 
   /** Starts an airborne jump with invulnerability and emits 'jump_start' */
@@ -798,9 +944,12 @@ export class GameSimulation {
   /**
    * There are no stuns: this slows the fighter to 10% of their current speed for the given
    * time and announces it (popup / VFX). Nothing is interrupted: a Sunray keeps channeling,
-   * Speed of Sound keeps charging, Witch Doctoring keeps going.
+   * Speed of Sound keeps charging, the Witch Ritual keeps going. (Only a God's Hand hit
+   * stops channels: see interruptChannels.)
    */
   public stun(target: FighterState, durationSec: number, x: number, z: number): void {
+    // Boar's Rage dashes shrug off slows too
+    if (target.boarDashingMid || target.boarDashingHome) return;
     this.applyStatus(target, 'slowed', durationSec);
     this.emit({ type: 'stun', team: target.team, x, z, duration: durationSec });
   }
@@ -873,7 +1022,9 @@ export class GameSimulation {
       const fighter = this.state.fighters[team];
       const input = inputs[team];
 
-      this.updateFighterTimersAndJump(fighter, dt, isWitchChannelling(fighter) ? 2 : 1);
+      // Witch Ritual: Q / W cast while it runs get 50% CDR (see castCooldownMult)
+      fighter.witchBrewActive = fighter.witchChanneling;
+      this.updateFighterTimersAndJump(fighter, dt);
       const warrior = getWarriorDefinition(fighter.warriorId);
 
       // Skill locks: Sunray channel / God's Knight casting root the fighter (Demzo digesting
@@ -881,11 +1032,12 @@ export class GameSimulation {
       const channeling = fighter.sunrayTimer > 0;
       const digesting = fighter.demzoDigestTimer > 0;
       const casting = fighter.gkCastTimer > 0;
-      // Witch Doctoring: she walks at 10% speed and can cast throughout; the channel itself
-      // heals and halves her cooldowns (see updateFighterTimersAndJump / updateWitchDoctoring)
+      // Witch Ritual: she crawls at 10% speed and can cast throughout (Q / W cast during it
+      // get 50% CDR); it drains her HP instead of healing (updateWitchRitual)
       // Only the Sunray (and a knockback shove) holds a fighter in place; self-casts just slow
       const selfSlow = casting || fighter.demzoHellfireCastTimer > 0 || fighter.sosChanneling;
-      const rooted = fighter.knockbackTimer > 0;
+      // A Boar vs Boar brawl locks both in place too (updateBoarRage positions them)
+      const rooted = fighter.knockbackTimer > 0 || fighter.boarBrawlTimer > 0;
       if (channeling) {
         // moveX steers the beam lane instead of Sun (not while it is slapped away)
         fighter.vx = 0;
@@ -895,12 +1047,13 @@ export class GameSimulation {
           PLAYER_MAX_X,
         );
       } else if (!rooted) {
-        // Digesting Demzo walks at half speed; slows (stun-likes, self-casts) take 90% off
-        // whatever the current speed is
+        // Every slow stacks multiplicatively on the current speed: digest (50%), the slowed
+        // debuff (97%) and self-casts (90%), on top of poop / Iron Hide already in moveSpeed
         const clampedMoveX = clamp(input.moveX, -1, 1);
         const speedMult =
           (digesting ? DEMZO_DIGEST_MOVE_MULT : 1) *
-          (fighter.statuses.slowed > 0 || selfSlow || isWitchLocked(fighter) ? SLOW_SPEED_MULT : 1);
+          (fighter.statuses.slowed > 0 ? SLOW_SPEED_MULT : 1) *
+          (selfSlow || fighter.witchChanneling ? SELF_CAST_SPEED_MULT : 1);
         fighter.vx = clampedMoveX * fighter.moveSpeed * speedMult;
         fighter.x = clamp(
           fighter.x + fighter.vx * dt,
@@ -913,12 +1066,14 @@ export class GameSimulation {
 
       if (!channeling) {
         // Charging Speed of Sound: no casting at all until the channel ends
+        const brawling = fighter.boarBrawlTimer > 0;
         const qBlocked =
           digesting ||
           casting ||
+          brawling ||
           fighter.sosChanneling ||
           (warrior.canPrimary !== undefined && !warrior.canPrimary(fighter, this));
-        const wBlocked = digesting || casting || fighter.sosChanneling;
+        const wBlocked = digesting || casting || brawling || fighter.sosChanneling;
         if (this.gameplayMode === 'classic') {
           if (fighter.queuedThrow && fighter.throwLockout <= 0) {
             const queued = fighter.queuedThrow;
@@ -928,14 +1083,9 @@ export class GameSimulation {
           if (input.q && !qBlocked) this.tryManualThrow(fighter, 'q');
           if (input.w && !wBlocked) this.tryManualThrow(fighter, 'w');
         } else {
-          this.tickAutoAttack(fighter, isWitchChannelling(fighter) ? dt * 2 : dt, qBlocked, wBlocked);
+          this.tickAutoAttack(fighter, dt, qBlocked, wBlocked);
         }
-        if (warrior.ultimate.kind === 'toggle') {
-          // One flip per press (Iron Hide), never blocked by its own cooldown
-          if (input.ult && !fighter.ultWasDown && !digesting && !casting) {
-            warrior.onUseUltimate(fighter, this);
-          }
-        } else if (warrior.ultimate.kind === 'channel') {
+        if (warrior.ultimate.kind === 'channel') {
           this.updateSosChannel(fighter, input.ult, dt, digesting || casting);
         } else if (warrior.ultimate.kind === 'stance') {
           // One action per press (start / cancel); the kit owns its cooldown
@@ -955,6 +1105,9 @@ export class GameSimulation {
       this.updateWarriorEffects(fighter, dt);
       if (this.state.status !== 'playing') break;
     }
+
+    // 1b. Boar vs Boar: two raging Boars on the midline brawl
+    if (this.state.status === 'playing') this.updateBoarBrawl(dt);
 
     // 2. Winion turrets spit, then projectiles advance & resolve collisions
     this.updateWinions(dt);
@@ -991,14 +1144,18 @@ export class GameSimulation {
     });
   }
 
-  private updateFighterTimersAndJump(fighter: FighterState, dt: number, cooldownRate = 1): void {
+  /** Share of the normal Q / W cooldown a cast made right now gets (Witch Ritual: 50% CDR) */
+  private castCooldownMult(fighter: FighterState): number {
+    return fighter.witchChanneling ? WITCH_RITUAL_CD_MULT : 1;
+  }
+
+  private updateFighterTimersAndJump(fighter: FighterState, dt: number): void {
     fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
     fighter.throwAnimTimer = Math.max(0, fighter.throwAnimTimer - dt);
-    // Witch Doctoring channel: every cooldown recovers twice as fast (-50%)
-    const cdDt = dt * cooldownRate;
-    fighter.ultCooldown = Math.max(0, fighter.ultCooldown - cdDt);
-    fighter.qCooldown = Math.max(0, fighter.qCooldown - cdDt);
-    fighter.wCooldown = Math.max(0, fighter.wCooldown - cdDt);
+    // Cooldowns always tick at normal speed; the Ritual's CDR is applied when a skill is cast
+    fighter.ultCooldown = Math.max(0, fighter.ultCooldown - dt);
+    fighter.qCooldown = Math.max(0, fighter.qCooldown - dt);
+    fighter.wCooldown = Math.max(0, fighter.wCooldown - dt);
     fighter.demzoDigestTimer = Math.max(0, fighter.demzoDigestTimer - dt);
     fighter.demzoGrabTimer = Math.max(0, fighter.demzoGrabTimer - dt);
     fighter.hellfireTickTimer = Math.max(0, fighter.hellfireTickTimer - dt);
@@ -1008,18 +1165,10 @@ export class GameSimulation {
     fighter.tentacleFlickTimer = Math.max(0, fighter.tentacleFlickTimer - dt);
     if (fighter.knockbackTimer > 0) this.updateKnockback(fighter, dt);
 
-    // Iron Hide reforms once its E break cooldown ends (unless toggled off)
-    if (fighter.hideState === 'broken' && fighter.ultCooldown <= 0) {
-      fighter.hideState = fighter.hideEnabled ? 'up' : 'off';
-      if (fighter.hideState === 'up') this.notifyHide(fighter, true);
-    }
-    // Boar: 1 HP per second whenever Iron Hide is not up (toggled off or broken)
-    if (
-      getWarriorDefinition(fighter.warriorId).ultimate.kind === 'toggle' &&
-      fighter.hideState !== 'up' &&
-      fighter.hp > 0 &&
-      fighter.hp < fighter.maxHp
-    ) {
+    // A shattered Iron Hide is gone for good once W is ready again (W re-arms it)
+    if (fighter.hideState === 'broken' && fighter.wCooldown <= 0) fighter.hideState = 'off';
+    // Boar: 1 HP every 2s while Iron Hide is not on (broken or unused)
+    if (fighter.warriorId === 'boar' && fighter.hideState !== 'up' && fighter.hp > 0 && fighter.hp < fighter.maxHp) {
       fighter.regenTimer += dt;
       if (fighter.regenTimer >= IRON_HIDE_REGEN_SEC - 1e-6) {
         fighter.regenTimer -= IRON_HIDE_REGEN_SEC;
@@ -1029,16 +1178,9 @@ export class GameSimulation {
     } else {
       fighter.regenTimer = 0;
     }
-    // Movement speed: Iron Hide slows, a broken hide slows more, Poop stacks last all match
-    const hideMult =
-      fighter.hideState === 'up'
-        ? IRON_HIDE_SPEED_MULT
-        : fighter.hideState === 'broken'
-          ? IRON_HIDE_BROKEN_SPEED_MULT
-          : 1;
+    // Movement speed: Speed of Sound boost, Poop stacks last all match
     fighter.moveSpeed =
       getWarriorDefinition(fighter.warriorId).baseMoveSpeed *
-      hideMult *
       (fighter.speedOfSoundTimer > 0 ? SOS_MOVE_MULT : 1) *
       (1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks));
     fighter.throwLockout = Math.max(0, fighter.throwLockout - dt);
@@ -1086,7 +1228,11 @@ export class GameSimulation {
   private updateWarriorEffects(fighter: FighterState, dt: number): void {
     fighter.sunThornsTimer = Math.max(0, fighter.sunThornsTimer - dt);
 
-    if (fighter.witchChanneling || fighter.witchCancelTimer > 0) this.updateWitchDoctoring(fighter, dt);
+    if (fighter.warriorId === 'witch') this.updateWitchRitual(fighter, dt);
+
+    if (fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome) {
+      this.updateBoarRage(fighter, dt);
+    }
 
     if (fighter.gkHandActive) {
       fighter.gkHandAge += dt;
@@ -1345,10 +1491,10 @@ export class GameSimulation {
     this.dealDamage(sun, target, SUNRAY_TICK_DAMAGE, 'lingering', target.x, target.z, true);
   }
 
-  /** Iron Hide absorbs one hit, then shatters (reforms when its E cooldown ends) */
+  /** Iron Hide absorbs one hit, then shatters and its W cooldown starts */
   private breakHide(target: FighterState, x: number, z: number): void {
     target.hideState = 'broken';
-    target.ultCooldown = IRON_HIDE_BREAK_COOLDOWN_SEC;
+    target.wCooldown = IRON_HIDE_COOLDOWN_SEC;
     this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
     this.emit({ type: 'block', team: target.team, warriorId: target.warriorId, x, z });
   }
@@ -1364,7 +1510,10 @@ export class GameSimulation {
     gk.gkHandEdge = Math.abs(targetX) < GODS_HAND_EDGE_X ? 0 : targetX < 0 ? -1 : 1;
     // Center: slam at his x. Edge: a sideways punch landing at +-3.4
     gk.gkHandX = gk.gkHandEdge === 0 ? targetX : gk.gkHandEdge * GODS_HAND_PUNCH_X;
-    gk.gkHandZ = opponent.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
+    // The hand comes down where the opponent fights from: their baseline, or the
+    // midline while a Boar is raging there (dash in included)
+    gk.gkHandZ =
+      opponent.boarRageTimer > 0 ? BOAR_RAGE_MID_Z : opponent.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
     gk.gkHandResolved = false;
     gk.gkHandHit = false;
     this.emit({
@@ -1412,11 +1561,48 @@ export class GameSimulation {
     this.dealDamage(gk, target, GODS_HAND_DAMAGE, 'standard', target.x, target.z, true);
     if (this.state.status !== 'playing') return;
     this.stun(target, GODS_HAND_STUN_SEC, target.x, target.z);
+    // Slam or edge punch alike: a God's Hand hit stops whatever the target is channeling
+    this.interruptChannels(target);
     if (edge !== 0) {
       target.knockbackFromX = target.x;
       target.knockbackTargetX = edge < 0 ? GODS_HAND_THROW_X : -GODS_HAND_THROW_X;
       target.knockbackTimer = GODS_HAND_THROW_SEC;
     }
+  }
+
+  /**
+   * God's Hand interrupt: ends every channel / cast the fighter is in. Witch's Ritual ends
+   * normally (cooldown + end heal); the Sunray beam cuts off; the Speed of Sound charge
+   * fizzles (no Speed of Sound, no HP cost, ult on cooldown); the Hellfire cast root ends
+   * (its flames are already out); an enemy God's Knight's own unlanded hand is cancelled.
+   */
+  private interruptChannels(target: FighterState): void {
+    let interrupted = false;
+    if (target.witchChanneling) {
+      this.endWitchRitual(target);
+      interrupted = true;
+    }
+    if (target.sunrayTimer > 0) {
+      target.sunrayTimer = 0;
+      target.sunrayTickTimer = 0;
+      interrupted = true;
+    }
+    if (target.sosChanneling) {
+      target.sosChanneling = false;
+      target.sosCharge = 0;
+      target.ultCooldown = target.ultMaxCooldown;
+      interrupted = true;
+    }
+    if (target.demzoHellfireCastTimer > 0) {
+      target.demzoHellfireCastTimer = 0;
+      interrupted = true;
+    }
+    if (target.gkCastTimer > 0) {
+      target.gkCastTimer = 0;
+      if (target.gkHandActive && !target.gkHandResolved) target.gkHandActive = false;
+      interrupted = true;
+    }
+    if (interrupted) this.emit({ type: 'interrupt', team: target.team, x: target.x, z: target.z });
   }
 
   /** Flies a God's-Hand-punched fighter across the court; wall slam on arrival */
@@ -1448,6 +1634,26 @@ export class GameSimulation {
     z: number,
     emitHit: boolean,
   ): number {
+    // Boar's Rage shield soaks damage first (Iron Hide, if up, already took the first hit)
+    if (target.boarRageShield > 0 && damage > 0) {
+      const absorbed = Math.min(target.boarRageShield, damage);
+      target.boarRageShield -= absorbed;
+      damage -= absorbed;
+      this.emit({ type: 'rage_shield', team: target.team, x, z, absorbed, remaining: target.boarRageShield });
+      // The shield shattering leaves Boar under the slowed debuff
+      if (target.boarRageShield <= 1e-6) {
+        target.boarRageShield = 0;
+        this.stun(target, BOAR_RAGE_SHIELD_BREAK_SLOW_SEC, x, z);
+      }
+      if (damage <= 1e-6) {
+        target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
+        if (emitHit && damageType === 'standard') {
+          attacker.hitsLanded += 1;
+          this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+        }
+        return 0;
+      }
+    }
     const dealt = Math.min(target.hp, damage);
     target.hp = Math.max(0, target.hp - damage);
     attacker.damageDealt += dealt;
@@ -1534,7 +1740,8 @@ export class GameSimulation {
       fighter.wCooldown <= 0 &&
       warrior.secondary.onUse(fighter, this)
     ) {
-      fighter.wCooldown = warrior.secondary.maxCooldown;
+      fighter.wCdMult = this.castCooldownMult(fighter);
+      fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
     }
 
     // A blocked Q holds its timer at 0 and fires the moment it unlocks
@@ -1544,7 +1751,8 @@ export class GameSimulation {
     }
     fighter.attackTimer -= dt;
     if (fighter.attackTimer <= 0) {
-      fighter.attackTimer += fighter.attackInterval;
+      fighter.qCdMult = this.castCooldownMult(fighter);
+      fighter.attackTimer += fighter.attackInterval * fighter.qCdMult;
       warrior.onAutoAttackCycle(fighter, this);
     }
   }
@@ -1560,13 +1768,20 @@ export class GameSimulation {
     const warrior = getWarriorDefinition(fighter.warriorId);
     if (slot === 'w' && warrior.secondary) {
       if (!warrior.secondary.onUse(fighter, this)) return;
-      fighter.wCooldown = warrior.secondary.maxCooldown;
+      fighter.wCdMult = this.castCooldownMult(fighter);
+      fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
     } else {
       if (warrior.onPrimary) warrior.onPrimary(fighter, this);
       else this.spawnStandardAttack(fighter);
-      const cooldown = warrior.secondary ? fighter.attackInterval : CLASSIC_ATTACK_COOLDOWN;
-      if (slot === 'q') fighter.qCooldown = cooldown;
-      else fighter.wCooldown = cooldown;
+      const mult = this.castCooldownMult(fighter);
+      const cooldown = (warrior.secondary ? fighter.attackInterval : CLASSIC_ATTACK_COOLDOWN) * mult;
+      if (slot === 'q') {
+        fighter.qCdMult = mult;
+        fighter.qCooldown = cooldown;
+      } else {
+        fighter.wCdMult = mult;
+        fighter.wCooldown = cooldown;
+      }
     }
     fighter.throwLockout = CLASSIC_THROW_LOCKOUT;
   }
@@ -1628,23 +1843,24 @@ export class GameSimulation {
   }
 
   /**
-   * Witch W: a 1 HP Winion pops up in front of her. Older Winions stay (she builds an
-   * army); if the spot is taken it lines up further toward the net, then beside them.
-   * It never moves, and spits its first eyeball right away. Returns false at the cap.
+   * Witch W: a 1 HP Winion pops up right in front of her (or beside the ones already
+   * standing there). Earlier Winions stay: each lives until killed or its lifespan ends.
+   * It never moves and spits its first eyeball right away.
+   * Costs WITCH_WINION_HP_COST (3) HP, but never takes her below 1.
    */
   public summonWinion(witch: FighterState): boolean {
+    // Spammable: take a free slot, never replacing a live Winion (all slots full: declined,
+    // no cost - out of reach anyway, since each one expires long before 16 can stack up)
     const base = witch.team * WINION_MAX_PER_TEAM;
     let winion: Winion | null = null;
-    for (let k = 0; k < WINION_MAX_PER_TEAM; k++) {
+    for (let k = 0; k < WINION_MAX_PER_TEAM && !winion; k++) {
       const w = this.state.winions[base + k];
-      if (!w.active) {
-        winion = w;
-        break;
-      }
+      if (!w.active) winion = w;
     }
-    if (!winion || witch.hp <= WITCH_WINION_HP_COST) return false;
-    witch.hp -= WITCH_WINION_HP_COST;
-    this.emit({ type: 'hp_cost', team: witch.team, x: witch.x, z: witch.z, amount: WITCH_WINION_HP_COST });
+    if (!winion) return false;
+    const paid = Math.min(WITCH_WINION_HP_COST, Math.max(0, witch.hp - 1));
+    witch.hp = Math.max(1, witch.hp - WITCH_WINION_HP_COST);
+    if (paid > 0) this.emit({ type: 'hp_cost', team: witch.team, x: witch.x, z: witch.z, amount: paid });
     // "In front" = toward the opponent (team 0 faces -Z, team 1 faces +Z)
     const [x, z] = this.findWinionSpot(witch);
     winion.id = this.state.nextEntityId++;
@@ -1807,70 +2023,85 @@ export class GameSimulation {
   }
 
   /**
-   * Witch E. Idle: start channeling (needs the cooldown). Channeling: start the 2s
-   * cancel wind-down. Already winding down: nothing.
+   * Witch E Ritual (toggle). Off: start it (needs the cooldown). On: turn it off at once;
+   * the cooldown starts when it ends.
    */
-  public toggleWitchDoctoring(witch: FighterState): void {
-    if (witch.witchCancelTimer > 0) return;
+  public toggleWitchRitual(witch: FighterState): void {
     if (witch.witchChanneling) {
-      this.beginWitchCancel(witch);
+      this.endWitchRitual(witch);
       return;
     }
     if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.hp <= 0) return;
     witch.witchChanneling = true;
-    witch.witchHealTimer = WITCH_HEAL_TICK_SEC;
-    witch.witchChannelTimer = WITCH_CHANNEL_MAX_SEC;
-    witch.witchCancelTimer = 0;
+    witch.witchBrewActive = true;
+    witch.witchTickTimer = 0;
+    witch.witchRitualTime = 0;
     this.emit({
       type: 'skill',
       team: witch.team,
       warriorId: witch.warriorId,
-      skillId: 'witch_doctoring',
+      skillId: 'witch_ritual',
       x: witch.x,
       z: witch.z,
     });
   }
 
-  /** Pressing E again (or the 5s max): start the 1s wind-down, still slowed until it ends */
-  private beginWitchCancel(witch: FighterState): void {
-    witch.witchCancelTimer = WITCH_CANCEL_SEC;
-    this.emit({
-      type: 'skill',
-      team: witch.team,
-      warriorId: witch.warriorId,
-      skillId: 'witch_cancel',
-      x: witch.x,
-      z: witch.z,
-    });
-  }
-
-  /** Witch Doctoring over (wind-down finished): the cooldown starts and her speed returns */
-  private endWitchDoctoring(witch: FighterState): void {
-    witch.witchChanneling = false;
-    witch.witchCancelTimer = 0;
-    witch.witchHealTimer = 0;
-    witch.witchChannelTimer = 0;
-    witch.ultCooldown = WITCH_DOCTORING_COOLDOWN_SEC;
-  }
-
-  /** Witch Doctoring tick: heals while channeling (damage never interrupts it); the 5s max ends it into the cancel wind-down, which heals nothing */
-  private updateWitchDoctoring(witch: FighterState, dt: number): void {
-    if (witch.witchCancelTimer > 0) {
-      witch.witchCancelTimer -= dt;
-      if (witch.witchCancelTimer <= 1e-6) this.endWitchDoctoring(witch);
-      return;
-    }
+  /**
+   * Ritual over (turned off, drained to 1 HP, or knocked back): the cooldown starts now,
+   * and she heals a quarter HP per second it ran (rounded down: 10s -> +2 HP)
+   */
+  private endWitchRitual(witch: FighterState): void {
     if (!witch.witchChanneling) return;
-    witch.witchChannelTimer -= dt;
-    if (witch.witchChannelTimer <= 1e-6) {
-      this.beginWitchCancel(witch);
+    const heal = Math.min(
+      Math.floor(witch.witchRitualTime * WITCH_RITUAL_END_HEAL_PER_SEC + 1e-6),
+      witch.maxHp - witch.hp,
+    );
+    if (heal > 0 && witch.hp > 0) {
+      witch.hp += heal;
+      this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount: heal });
+    }
+    witch.witchChanneling = false;
+    witch.witchBrewActive = false;
+    witch.witchTickTimer = 0;
+    witch.witchRitualTime = 0;
+    witch.ultCooldown = WITCH_RITUAL_COOLDOWN_SEC;
+    this.emit({
+      type: 'skill',
+      team: witch.team,
+      warriorId: witch.warriorId,
+      skillId: 'witch_ritual_end',
+      x: witch.x,
+      z: witch.z,
+    });
+  }
+
+  /**
+   * Witch every tick. Ritual on: -1 HP every 2 seconds (never below 1 HP; at 1 HP it ends
+   * itself). Ritual off: +1 HP regen every 2 seconds. Damage never interrupts the Ritual.
+   */
+  private updateWitchRitual(witch: FighterState, dt: number): void {
+    if (witch.hp <= 0) return;
+    if (witch.witchChanneling) {
+      witch.witchRitualTime += dt;
+      witch.witchTickTimer += dt;
+      if (witch.witchTickTimer < WITCH_RITUAL_DRAIN_SEC - 1e-6) return;
+      witch.witchTickTimer -= WITCH_RITUAL_DRAIN_SEC;
+      const paid = Math.min(WITCH_RITUAL_DRAIN_HP, witch.hp - 1);
+      if (paid > 0) {
+        witch.hp -= paid;
+        this.emit({ type: 'hp_cost', team: witch.team, x: witch.x, z: witch.z, amount: paid });
+      }
+      if (witch.hp <= 1) this.endWitchRitual(witch);
       return;
     }
-    witch.witchHealTimer -= dt;
-    if (witch.witchHealTimer > 1e-6) return;
-    witch.witchHealTimer += WITCH_HEAL_TICK_SEC;
-    if (witch.hp <= 0 || witch.hp >= witch.maxHp) return;
-    const amount = Math.min(WITCH_HEAL_AMOUNT, witch.maxHp - witch.hp);
+    if (witch.hp >= witch.maxHp) {
+      witch.witchTickTimer = 0;
+      return;
+    }
+    witch.witchTickTimer += dt;
+    if (witch.witchTickTimer < WITCH_REGEN_SEC - 1e-6) return;
+    witch.witchTickTimer -= WITCH_REGEN_SEC;
+    const amount = Math.min(WITCH_REGEN_HP, witch.maxHp - witch.hp);
     witch.hp += amount;
     this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount });
   }

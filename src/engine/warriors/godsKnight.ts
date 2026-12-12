@@ -63,13 +63,13 @@ function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
  *                          Only one sword at a time: Q stays locked until it despawns.
  *  W Divine Aegis (5.0s): shield up until it deflects a ball back at 1.25x speed. No Q while up.
  *  E God's Hand   (5.0s): fist strikes the enemy baseline at your x. Center = slam
- *                          (10 + 2s 90% slow); near an edge = a 2-unit punch at that edge
+ *                          (10 + 2s 97% slow); near an edge = a 2-unit punch at that edge
  *                          that hurls a target into the far wall (+5), or whiffs.
  */
 export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
   id: 'gods_knight',
   name: "God's Knight",
-  maxHp: 115,
+  maxHp: 100,
   baseMoveSpeed: 7.6,
   attackInterval: GK_SWORD_COOLDOWN_SEC,
   projectileVisual: 'gk_sword',
@@ -101,7 +101,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     shortLabel: 'HAND',
     icon: '✊',
     description:
-      'Raise both arms (0.45s), then launch the hand (0.3s): a giant fist strikes the enemy baseline at your x, so you can watch it coming. Center = slam (10 dmg + 2s 90% slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (10 + 5 wall slam + 2s slow), a miss whiffs.',
+      'Raise both arms (0.45s), then launch the hand (0.3s): a giant fist strikes the enemy baseline at your x, so you can watch it coming. Center = slam (10 dmg + 2s 97% slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (10 + 5 wall slam + 2s slow), a miss whiffs.',
     maxCooldown: GODS_HAND_COOLDOWN_SEC,
     kind: 'skill',
   },

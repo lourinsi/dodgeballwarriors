@@ -1,9 +1,13 @@
 import { createRef, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
+  AdditiveBlending,
+  CanvasTexture,
   Color,
+  DoubleSide,
   Euler,
   MeshStandardMaterial,
+  SRGBColorSpace,
   Vector3,
   type Group,
   type Mesh,
@@ -18,6 +22,7 @@ import {
 } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { FighterState, Team } from '../../engine/types';
+import { isUltReady } from '../../engine/ultReady';
 import { STANDARD_TAUNT_DURATION_SEC } from '../../engine/warriors/standardKit';
 import { turntable } from '../turntable';
 
@@ -88,6 +93,105 @@ export interface RigAnimContext {
   jumpProg: number;
 }
 
+/**
+ * "Ultimate ready" look for one warrior: when E is ready the rig's signal parts light up
+ * (and may shift toward a tint), a pulsing floor ring + rotating "ULT READY" rune ring
+ * appear at its feet, and themed motes swirl around it.
+ */
+export interface UltSignalStyle {
+  /** Emissive glow of the signal parts */
+  glow: string;
+  /** Base-color shift of the signal parts (Witch's hat turns magenta) and how far (0..1) */
+  tint?: string;
+  tintMix?: number;
+  /** Peak emissive intensity of the signal parts */
+  glowIntensity?: number;
+  /** Floor ring + rune text color */
+  ring: string;
+  /** Mote color */
+  spark: string;
+  /** Optional second mote color, alternating with spark (Witch: purple + gold) */
+  spark2?: string;
+  /** orbit: twinkling motes · rise: embers drifting up · crackle: flickering electric arcs */
+  motion: 'orbit' | 'rise' | 'crackle';
+  /** Top of the figurine (motes stay below it) */
+  height?: number;
+  /** Floating halo above the head at this height (God's Knight) */
+  haloY?: number;
+}
+
+/** Collects the groups whose materials light up when E is ready (see ultPart) */
+export function useUltParts(): RefObject<(Object3D | null)[]> {
+  return useRef<(Object3D | null)[]>([]);
+}
+
+/** Callback ref registering a signal-part group at slot i */
+export function ultPart(parts: RefObject<(Object3D | null)[]>, i: number) {
+  return (el: Object3D | null) => {
+    parts.current[i] = el;
+  };
+}
+
+interface GlowEntry {
+  material: MeshStandardMaterial;
+  baseColor: Color;
+  baseEmissive: Color;
+  baseIntensity: number;
+}
+
+const ULT_SPARK_COUNT = 10;
+const ULT_RING_RADIUS = 1.02;
+let ultRuneTexture: CanvasTexture | null = null;
+
+/** White "ULT READY ✦" rune ring on a transparent canvas, tinted per warrior by the material */
+function getUltRuneTexture(): CanvasTexture {
+  if (ultRuneTexture) return ultRuneTexture;
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext('2d');
+  if (g) {
+    const c = size / 2;
+    g.strokeStyle = '#ffffff';
+    g.fillStyle = '#ffffff';
+    g.lineWidth = 7;
+    g.beginPath();
+    g.arc(c, c, c - 10, 0, Math.PI * 2);
+    g.stroke();
+    g.lineWidth = 4;
+    g.beginPath();
+    g.arc(c, c, c - 76, 0, Math.PI * 2);
+    g.stroke();
+    // Text runs around the band between the two circles
+    g.font = '900 40px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    const label = 'ULT READY ✦ ULT READY ✦ ULT READY ✦ ';
+    const radius = c - 43;
+    const chars = [...label];
+    const step = (Math.PI * 2) / chars.length;
+    chars.forEach((ch, i) => {
+      g.save();
+      g.translate(c, c);
+      g.rotate(i * step);
+      g.translate(0, -radius);
+      g.fillText(ch, 0, 0);
+      g.restore();
+    });
+  }
+  ultRuneTexture = new CanvasTexture(canvas);
+  ultRuneTexture.colorSpace = SRGBColorSpace;
+  ultRuneTexture.anisotropy = 4;
+  return ultRuneTexture;
+}
+
+/** Deterministic 0..1 hash for the electric-arc flicker */
+function hash01(a: number, b: number): number {
+  const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
 interface BaseTransform {
   position: Vector3;
   rotation: Euler;
@@ -109,6 +213,9 @@ export interface WarriorShellProps {
   /** Custom per-warrior animation (blinks, tentacles, wings, rays...) */
   animate?: (ctx: RigAnimContext) => void;
   shadowRadius?: number;
+  /** "Ultimate ready" signal look + the parts that light up (see useUltParts / ultPart) */
+  ultSignal?: UltSignalStyle;
+  ultParts?: RefObject<(Object3D | null)[]>;
   children: ReactNode;
 }
 
@@ -124,6 +231,8 @@ export function WarriorShell({
   refs,
   animate,
   shadowRadius = 0.56,
+  ultSignal,
+  ultParts,
   children,
 }: WarriorShellProps) {
   const palette = getTeamPalette(team);
@@ -134,6 +243,19 @@ export function WarriorShell({
   const elevatedRef = useRef<Group>(null);
   const bodyPivotRef = useRef<Group>(null);
   const stunRef = useRef<Group>(null);
+  const ultFloorRef = useRef<Group>(null);
+  const ultPulseMatRef = useRef<MeshBasicMaterial>(null);
+  const ultRuneRef = useRef<Mesh>(null);
+  const ultRuneMatRef = useRef<MeshBasicMaterial>(null);
+  const ultSparksRef = useRef<Group>(null);
+  const ultSparkRefs = useRef<(Mesh | null)[]>([]);
+  const ultHaloRef = useRef<Group>(null);
+  const ultHaloMatRef = useRef<MeshBasicMaterial>(null);
+  const ultAmtRef = useRef(0);
+  const ultGlowRef = useRef<GlowEntry[]>([]);
+  const ultGlowAppliedRef = useRef(false);
+  const ultTint = useRef(new Color());
+  const ultGlow = useRef(new Color());
 
   const baseRef = useRef(new Map<Object3D, BaseTransform>());
   const flashRef = useRef<FlashEntry[]>([]);
@@ -190,7 +312,30 @@ export function WarriorShell({
       }
     });
     flashRef.current = entries;
-  }, [refs, team]);
+
+    // Signal parts: remember each material's resting color / glow to blend from
+    const glow: GlowEntry[] = [];
+    const glowSeen = new Set<MeshStandardMaterial>();
+    for (const part of ultParts?.current ?? []) {
+      part?.traverse((obj) => {
+        const mat = (obj as Mesh).material;
+        const mats = Array.isArray(mat) ? mat : mat ? [mat] : [];
+        for (const m of mats) {
+          if (m instanceof MeshStandardMaterial && !glowSeen.has(m)) {
+            glowSeen.add(m);
+            glow.push({
+              material: m,
+              baseColor: m.color.clone(),
+              baseEmissive: m.emissive.clone(),
+              baseIntensity: m.emissiveIntensity,
+            });
+          }
+        }
+      });
+    }
+    ultGlowRef.current = glow;
+    ultGlowAppliedRef.current = false;
+  }, [refs, team, ultParts]);
 
   const baseRotationY = team === 0 ? Math.PI : 0;
 
@@ -435,6 +580,86 @@ export function WarriorShell({
       flashingRef.current = false;
     }
 
+    // ---- Ultimate ready: glowing parts, floor ring + rune ring, motes, halo ----
+    if (ultSignal) {
+      const live = state.phase === 'playing' || state.phase === 'countdown';
+      const ready = live && !isKo && isUltReady(fighter);
+      ultAmtRef.current += ((ready ? 1 : 0) - ultAmtRef.current) * Math.min(1, delta * 6);
+      const amt = ultAmtRef.current < 0.01 && !ready ? 0 : ultAmtRef.current;
+      const pulse = 0.5 + Math.sin(t * 4.2) * 0.5;
+
+      const floor = ultFloorRef.current;
+      if (floor) {
+        floor.visible = amt > 0.01;
+        if (floor.visible) {
+          const s = 0.92 + amt * 0.08 + pulse * 0.05;
+          floor.scale.set(s, s, 1);
+          if (ultPulseMatRef.current) ultPulseMatRef.current.opacity = amt * (0.45 + pulse * 0.4);
+          if (ultRuneRef.current) ultRuneRef.current.rotation.z = t * 0.55;
+          if (ultRuneMatRef.current) ultRuneMatRef.current.opacity = amt * (0.55 + pulse * 0.3);
+        }
+      }
+
+      const sparks = ultSparksRef.current;
+      if (sparks) {
+        sparks.visible = amt > 0.01;
+        if (sparks.visible) {
+          const height = ultSignal.height ?? 1.3;
+          ultSparkRefs.current.forEach((m, i) => {
+            if (!m) return;
+            const phase = (i / ULT_SPARK_COUNT) * Math.PI * 2;
+            if (ultSignal.motion === 'rise') {
+              const p = (t * 0.55 + i / ULT_SPARK_COUNT) % 1;
+              const r = 0.3 + hash01(i, 1) * 0.32;
+              const a = phase + t * 0.4;
+              m.position.set(Math.cos(a) * r, 0.15 + p * height, Math.sin(a) * r);
+              m.scale.setScalar(amt * (1 - p) * (0.8 + hash01(i, 2) * 0.6));
+            } else if (ultSignal.motion === 'crackle') {
+              const slot = Math.floor(t * 11 + i * 0.37);
+              const on = hash01(i, slot) > 0.45;
+              const a = hash01(i * 3, slot) * Math.PI * 2;
+              const r = 0.32 + hash01(i * 5, slot) * 0.25;
+              m.visible = on;
+              m.position.set(Math.cos(a) * r, 0.3 + hash01(i * 7, slot) * height * 0.8, Math.sin(a) * r);
+              m.rotation.set(hash01(i, slot + 1) * 3, a, hash01(i * 11, slot) * 3);
+              m.scale.set(amt, amt * (0.7 + hash01(i, slot + 2)), amt);
+            } else {
+              const a = phase + t * 1.5;
+              const r = 0.55 + Math.sin(t * 2 + i) * 0.08;
+              m.position.set(Math.cos(a) * r, 0.25 + (i % 5) * (height / 5.5) + Math.sin(t * 2.4 + i) * 0.07, Math.sin(a) * r);
+              m.rotation.set(t * 2 + i, t * 3, 0);
+              m.scale.setScalar(amt * (0.7 + Math.sin(t * 9 + i * 1.7) * 0.35));
+            }
+          });
+        }
+      }
+
+      const halo = ultHaloRef.current;
+      if (halo) {
+        halo.visible = amt > 0.01;
+        if (halo.visible) {
+          halo.position.y = (ultSignal.haloY ?? 1.6) + Math.sin(t * 2.6) * 0.035;
+          halo.rotation.y = t * 0.8;
+          halo.scale.setScalar(0.6 + amt * 0.4);
+          if (ultHaloMatRef.current) ultHaloMatRef.current.opacity = amt * (0.75 + pulse * 0.25);
+        }
+      }
+
+      // Signal parts (the hit flash owns the emissive while it plays)
+      if (!hurt && (amt > 0 || ultGlowAppliedRef.current)) {
+        ultTint.current.set(ultSignal.tint ?? ultSignal.glow);
+        ultGlow.current.set(ultSignal.glow);
+        const mix = amt * (ultSignal.tintMix ?? 0);
+        const peak = ultSignal.glowIntensity ?? 1.1;
+        for (const e of ultGlowRef.current) {
+          e.material.color.copy(e.baseColor).lerp(ultTint.current, mix);
+          e.material.emissive.copy(e.baseEmissive).lerp(ultGlow.current, amt);
+          e.material.emissiveIntensity = e.baseIntensity + (peak * (0.7 + pulse * 0.45) - e.baseIntensity) * amt;
+        }
+        ultGlowAppliedRef.current = amt > 0;
+      }
+    }
+
     // ---- Per-warrior flourishes ----
     const fn = animateRef.current;
     if (fn) {
@@ -484,10 +709,71 @@ export function WarriorShell({
         />
       </mesh>
 
+      {ultSignal && (
+        <group ref={ultFloorRef} position={[0, 0.032, 0]} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
+          <mesh>
+            <ringGeometry args={[shadowRadius + 0.1, shadowRadius + 0.2, 48]} />
+            <meshBasicMaterial
+              ref={ultPulseMatRef}
+              color={ultSignal.ring}
+              transparent
+              opacity={0}
+              depthWrite={false}
+              blending={AdditiveBlending}
+              toneMapped={false}
+            />
+          </mesh>
+          <mesh ref={ultRuneRef} position={[0, 0, 0.002]}>
+            <planeGeometry args={[ULT_RING_RADIUS * 2, ULT_RING_RADIUS * 2]} />
+            <meshBasicMaterial
+              ref={ultRuneMatRef}
+              map={getUltRuneTexture()}
+              color={ultSignal.ring}
+              transparent
+              opacity={0}
+              depthWrite={false}
+              blending={AdditiveBlending}
+              toneMapped={false}
+            />
+          </mesh>
+        </group>
+      )}
+
       <group ref={elevatedRef}>
         <group ref={bodyPivotRef} rotation={[0, baseRotationY, 0]}>
           {children}
         </group>
+        {ultSignal && (
+          <group ref={ultSparksRef} visible={false}>
+            {Array.from({ length: ULT_SPARK_COUNT }).map((_, i) => (
+              <mesh
+                key={i}
+                ref={(el) => {
+                  ultSparkRefs.current[i] = el;
+                }}
+              >
+                {ultSignal.motion === 'crackle' ? (
+                  <boxGeometry args={[0.018, 0.2, 0.018]} />
+                ) : (
+                  <octahedronGeometry args={[ultSignal.motion === 'rise' ? 0.035 : 0.045, 0]} />
+                )}
+                <meshBasicMaterial color={i % 2 === 1 && ultSignal.spark2 ? ultSignal.spark2 : ultSignal.spark} transparent opacity={0.95} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
+              </mesh>
+            ))}
+          </group>
+        )}
+        {ultSignal?.haloY !== undefined && (
+          <group ref={ultHaloRef} visible={false}>
+            <mesh rotation={[Math.PI / 2, 0, 0]}>
+              <torusGeometry args={[0.27, 0.035, 10, 40]} />
+              <meshBasicMaterial ref={ultHaloMatRef} color={ultSignal.glow} transparent opacity={0} depthWrite={false} toneMapped={false} side={DoubleSide} />
+            </mesh>
+            <mesh rotation={[Math.PI / 2, 0, 0]}>
+              <torusGeometry args={[0.27, 0.08, 8, 40]} />
+              <meshBasicMaterial color={ultSignal.glow} transparent opacity={0.22} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
+            </mesh>
+          </group>
+        )}
         <group ref={stunRef} position={[0, 1.62, 0]} visible={false}>
           {[0, 1, 2].map((i) => (
             <mesh

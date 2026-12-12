@@ -604,7 +604,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     volume: 0.85,
   },
 
-  /** Witch Doctoring starts */
+  /** Witch's Ritual starts */
   witch_regen_start: {
     id: 'witch_regen_start',
     bus: 'sfx',

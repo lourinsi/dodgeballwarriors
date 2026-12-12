@@ -203,8 +203,13 @@ export function ProjectilesLayer({
             : proj.isStealthEyeball
               ? proj.y + 0.12 + Math.sin(proj.age * 5 + i) * 0.08
               : visualY;
-        // The eyeball model is drawn at its hitbox size (WINION_EYEBALL_RADIUS)
-        const coreScale = proj.isStealthEyeball ? proj.radius / EYEBALL_MODEL_RADIUS : 1;
+        // The eyeball model is drawn at its hitbox size (WINION_EYEBALL_RADIUS); Boar's
+        // mud boulder grows with its hitbox (2x while he rages)
+        const coreScale = proj.isStealthEyeball
+          ? proj.radius / EYEBALL_MODEL_RADIUS
+          : proj.visualType === 'boar_boulder'
+            ? sizeRatio
+            : 1;
         elevated.scale.setScalar(
           coreScale *
           (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) *

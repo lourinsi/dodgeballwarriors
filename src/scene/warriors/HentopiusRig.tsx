@@ -3,7 +3,7 @@ import { AdditiveBlending, DoubleSide, type Group, type MeshBasicMaterial } from
 import { FLICK_ANIM_SEC, SKILL_COOLDOWN_SEC, TENTACLE_DEFLECT_SEC, getTeamPalette } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
-import { WarriorShell, useRigRefs, type RigAnimContext } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
 import {
   Blob,
   Box,
@@ -75,13 +75,18 @@ function Tentacle({
   );
 }
 
+/** E ready: tentacle tips and mantle markings pulse bioluminescent cyan-violet */
+const HENTOPIUS_ULT: UltSignalStyle = { glow: '#5eead4', tint: '#a78bfa', tintMix: 0.4, glowIntensity: 1.5, ring: '#22d3ee', spark: '#c4b5fd', motion: 'orbit', height: 1.4 };
+
 /**
  * Smug octopus brawler: bulbous spotted mantle, half-lidded "¬ Ü ¬" side-eye,
  * sailor cap and team neckerchief, curling sucker tentacles (arms + legs),
  * team tentacle wraps, and an ink-vortex dodgeball.
  */
+
 export function HentopiusRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
   const refs = useRigRefs();
+  const ultParts = useUltParts();
   const palette = getTeamPalette(team);
   const cloth = palette.primary;
   const clothDark = palette.dark;
@@ -204,7 +209,7 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
   ];
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} shadowRadius={0.6}>
+    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={HENTOPIUS_ULT} ultParts={ultParts} shadowRadius={0.6}>
       {/* ===================== LEG TENTACLES ===================== */}
       {legs.map((leg, i) => (
         <group key={i} ref={leg.ref ?? undefined} position={[leg.x, 0.42, leg.z]}>
@@ -256,7 +261,9 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
               tip={
                 <group position={[0, -0.09, 0]}>
                   <Wrap radius={0.042} length={0.06} color={cloth} />
-                  <Blob radius={0.06} position={[0, -0.06, 0]} scale={[1, 0.8, 1]} color={GREEN} />
+                  <group ref={ultPart(ultParts, side === -1 ? 0 : 1)}>
+                    <Blob radius={0.06} position={[0, -0.06, 0]} scale={[1, 0.8, 1]} color={GREEN} />
+                  </group>
                 </group>
               }
             />
@@ -294,7 +301,10 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
             [-0.3, 0.1, -0.2, 0.05],
             [0.32, 0.16, -0.12, 0.05],
           ].map(([x, y, z, r], i) => (
-            <Blob key={i} radius={r} position={[x, y, z]} scale={[1, 1, 0.4]} rotation={[0, Math.atan2(x, z), 0]} color={SPOT} />
+            // Mantle markings pulse when E is ready
+            <group key={i} ref={ultPart(ultParts, 2 + i)}>
+              <Blob radius={r} position={[x, y, z]} scale={[1, 1, 0.4]} rotation={[0, Math.atan2(x, z), 0]} color={SPOT} />
+            </group>
           ))}
         </group>
 

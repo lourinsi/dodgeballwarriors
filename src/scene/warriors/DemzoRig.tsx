@@ -5,7 +5,7 @@ import { siphonScale } from '../../engine/warriors/demzo';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, useRigRefs, type RigAnimContext } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
 import {
   Blob,
   Box,
@@ -106,6 +106,9 @@ function GrabArm({ armRef, limbRef, handRef }: {
   );
 }
 
+/** E ready: horns and spade tail ignite with crimson-orange hellfire embers */
+const DEMZO_ULT: UltSignalStyle = { glow: '#ff4d00', tint: '#ff7a1a', tintMix: 0.35, glowIntensity: 1.6, ring: '#ef4444', spark: '#fb923c', motion: 'rise', height: 1.55 };
+
 /**
  * Demzo - soul-eating crimson imp: glowing curved horns, slit-pupil glowing
  * eyes, fanged cheeky grin with purple tongue, bat wings, spade tail, charcoal
@@ -113,8 +116,10 @@ function GrabArm({ armRef, limbRef, handRef }: {
  * Soul Siphon: stretchy arms shoot out to snatch an enemy ball, then he
  * chews with puffed cheeks, and grows 8% bigger per soul (up to 1.40x).
  */
+
 export function DemzoRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
   const refs = useRigRefs();
+  const ultParts = useUltParts();
   const palette = getTeamPalette(team);
   const cloth = palette.primary;
   const clothDark = palette.dark;
@@ -268,7 +273,7 @@ export function DemzoRig({ simulation, team }: { simulation: GameSimulation; tea
   }, [refs]);
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate}>
+    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={DEMZO_ULT} ultParts={ultParts}>
       <group ref={growRef}>
       {/* ===================== LEGS ===================== */}
       {([-1, 1] as const).map((side) => (
@@ -359,7 +364,7 @@ export function DemzoRig({ simulation, team }: { simulation: GameSimulation; tea
             <>
               <Capsule radius={0.032 - i * 0.002} length={0.06} position={[0, 0.04, 0]} color={SKIN} castShadow={i < 2} />
               {i === 5 && (
-                <mesh position={[0, 0.13, 0]} scale={[1, 1.3, 0.35]}>
+                <mesh ref={ultPart(ultParts, 1)} position={[0, 0.13, 0]} scale={[1, 1.3, 0.35]}>
                   <octahedronGeometry args={[0.075, 0]} />
                   <meshStandardMaterial color={SKIN_DARK} emissive="#ff4d00" emissiveIntensity={0.35} roughness={0.4} flatShading />
                 </mesh>
@@ -404,8 +409,10 @@ export function DemzoRig({ simulation, team }: { simulation: GameSimulation; tea
         <Blob radius={0.35} segments={30} scale={[1.08, 0.97, 1]} color={SKIN} castShadow />
         {/* Darker widow's peak cap */}
         <Blob radius={0.356} segments={30} scale={[1.08, 0.97, 1]} phi={[3.4, 2.8]} theta={[0, 1.2]} color={SKIN_DARK} />
-        <Horn side={-1} />
-        <Horn side={1} />
+        <group ref={ultPart(ultParts, 0)}>
+          <Horn side={-1} />
+          <Horn side={1} />
+        </group>
 
         {/* Pointy imp ears */}
         {([-1, 1] as const).map((side) => (

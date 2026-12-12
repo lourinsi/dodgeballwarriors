@@ -34,7 +34,7 @@ function castSunray(fighter: FighterState, sim: GameSimulation): boolean {
 export const SUN_WARRIOR: WarriorDefinition = {
   id: 'sun',
   name: 'Sun',
-  maxHp: 105,
+  maxHp: 100,
   baseMoveSpeed: 8.0,
   attackInterval: 1.0,
   projectileVisual: 'sun_orb',

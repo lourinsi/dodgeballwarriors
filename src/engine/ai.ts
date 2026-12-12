@@ -1,11 +1,14 @@
 import {
   CLASSIC_ATTACK_COOLDOWN,
+  DEMZO_DIGEST_MOVE_MULT,
   GODS_HAND_EDGE_X,
   GODS_HAND_PUNCH_HALF_WIDTH,
   GODS_HAND_PUNCH_X,
   GODS_HAND_RADIUS,
   PLAYER_MAX_X,
   PLAYER_MIN_X,
+  SELF_CAST_SPEED_MULT,
+  SLOW_SPEED_MULT,
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_WHIP_APEX_SEC,
   WITCH_WINION_HP_COST,
@@ -325,7 +328,15 @@ export function computeAiInput(
   // is already moving at toward the wanted direction. Genuine emergencies react quickly;
   // everything else takes a few ticks, so a flip-flopping wish averages out to a calm drift.
   {
-    const current = Math.max(-1, Math.min(1, ai.vx / Math.max(0.01, ai.moveSpeed)));
+    // Measure against the speed she can actually reach right now (slows / digesting / casts)
+    const speedMult =
+      (ai.demzoDigestTimer > 0 ? DEMZO_DIGEST_MOVE_MULT : 1) *
+      (ai.statuses.slowed > 0 ? SLOW_SPEED_MULT : 1) *
+      (ai.gkCastTimer > 0 || ai.demzoHellfireCastTimer > 0 || ai.sosChanneling || ai.witchChanneling
+        ? SELF_CAST_SPEED_MULT
+        : 1);
+    const reachable = Math.max(0.01, ai.moveSpeed * speedMult);
+    const current = Math.max(-1, Math.min(1, ai.vx / reachable));
     const urgent =
       (primaryThreat !== null && primaryThreat.timeToArrival < 0.45) ||
       inBeam ||
@@ -408,11 +419,11 @@ export function computeAiInput(
         break;
       }
       case 'witch': {
-        // Witch Doctoring (edge-triggered): press to start, press again to cancel. While it runs
-        // she heals, gets 50% CDR and can still cast, but crawls at 10% speed - so channel
-        // whenever she is hurt or her Winion is on cooldown, but only when she is covered
-        // or nothing is coming, and never into an attack she could not sidestep.
-        if (ai.witchCancelTimer > 0) break;
+        // Ritual (toggle, edge-triggered): while on she crawls at 10% speed, every Q / W she
+        // casts gets half its cooldown, and she loses 1 HP / 2s; off, she regenerates 1 HP / 2s.
+        // Cooldowns already running are not sped up, so start it just before the Winion comes
+        // back (covered or quiet), and drop it once that cut-price Winion is out, HP runs low,
+        // or an attack she cannot crawl out of is coming.
         const sheltered = myWinions.some((w) => Math.abs(ai.x - w.x) < w.radius + 0.25);
         const unblockable =
           !sheltered &&
@@ -424,17 +435,22 @@ export function computeAiInput(
           (opponent.warriorId === 'hentopius' || opponent.warriorId === 'gods_knight') &&
           (opponent.ultCooldown <= 1.2 || opponent.tentacleWhipTimer > 0 || opponent.gkCastTimer > 0);
         if (ai.witchChanneling) {
-          // Stop early when the benefit is spent, or something we cannot crawl away from shows up
-          const exposed = myWinions.length === 0 && primaryThreat !== null && primaryThreat.timeToArrival < 0.7;
-          const spent = ai.hp >= ai.maxHp - 1 && ai.wCooldown <= 0.3;
-          useUlt = unblockable || laneSkillReady || exposed || spent;
+          // Turn it off once the halved Winion is cast, HP runs low, it has run long enough, or
+          // an area attack she cannot crawl out of is coming: Sunray / Hellfire, or a Tentacle
+          // Slap / God's Hand cast in her lane
+          const inLane = Math.abs(ai.x - opponent.x) < 1.4;
+          const laneAoE =
+            inLane && ((opponent.tentacleWhipTimer > 0 && !opponent.tentacleWhipResolved) || opponent.gkCastTimer > 0);
+          useUlt =
+            (ai.wCooldown > 0 && ai.wCdMult < 1 && ai.witchRitualTime > 0.3) || ai.hp <= 30 || ai.witchRitualTime >= 4.5 || unblockable || laneAoE;
           break;
         }
         const lethalInbound = threats.some(
           (t) => t.timeToArrival < 0.9 && (t.proj.pierce === true || t.proj.damage >= ai.hp),
         );
         const quiet = primaryThreat === null || primaryThreat.timeToArrival > 1.2;
-        const benefits = ai.hp <= ai.maxHp - 5 || ai.wCooldown > 1.5;
+        // Worth the HP: a Winion about to be cast (so it gets the halved cooldown), with HP to spare
+        const benefits = ai.wCooldown < 1 && ai.hp > 40;
         useUlt =
           ready &&
           benefits &&
@@ -446,11 +462,12 @@ export function computeAiInput(
         break;
       }
       case 'boar':
-        // Iron Hide toggle (edge-triggered): raise it whenever it is down and ready
-        useUlt = ai.hideState === 'off' && ai.ultCooldown <= 0 && state.tick > 30;
+        // Rage: charge the midline as soon as it is up (immune on the way in); the
+        // shared steering then strafes it to line up the 2x mud and dodge shots
+        useUlt = ready && !aiHud.boarRaging && state.tick > 30 && !opponentAirborne;
         break;
       default:
-        // Boar's Poop and other aimed skills: fire when roughly lined up
+        // Other aimed skills: fire when roughly lined up
         useUlt = ready && dxToOpponent < tune.aimTolerance + 0.6 && opponent.jumpTimer <= 0.2;
         break;
     }
@@ -502,8 +519,11 @@ export function computeAiInput(
     );
     secondaryW = wReady && ai.demzoDigestTimer <= 0 && onMyHalf;
   } else if (warriorId === 'witch') {
-    // Summon Winion whenever it is up (Witch Doctoring no longer blocks casting)
+    // Summon Winion: spammable (earlier ones stay), so cast it whenever it is up with HP to spare
     secondaryW = wReady && ai.hp > WITCH_WINION_HP_COST + 10;
+  } else if (warriorId === 'boar') {
+    // Iron Hide: put the armor on whenever it is off and W is ready
+    secondaryW = wReady && ai.hideState !== 'up';
   } else if (warriorId === 'gods_knight') {
     // Divine Aegis: raise it just before a deflectable ball arrives
     secondaryW =

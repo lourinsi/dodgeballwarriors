@@ -6,14 +6,14 @@ import type { Team } from '../engine/types';
 import { WARRIOR_ROSTER } from '../engine/warriors/registry';
 import { STANDARD_LEAP_DURATION_SEC, STANDARD_TAUNT_DURATION_SEC } from '../engine/warriors/standardKit';
 import {
+  BOAR_RAGE_SHIELD,
   GODS_HAND_CAST_SEC,
   SOS_CHANNEL_MAX_SEC,
   TENTACLE_WHIP_SEC,
   THROW_ANIM_DURATION_SEC,
   WINION_FORWARD_OFFSET,
   WINION_MAX_PER_TEAM,
-  WITCH_CANCEL_SEC,
-  WITCH_HEAL_TICK_SEC,
+  WITCH_RITUAL_DRAIN_SEC,
 } from '../engine/constants';
 import { WarriorRig } from './warriors/WarriorRig';
 import { WinionLayer } from './WinionLayer';
@@ -71,7 +71,11 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.tentacleFlickTimer = 0;
       f.statuses.slowed = 0;
       f.witchChanneling = false;
-      f.witchCancelTimer = 0;
+      f.witchBrewActive = false;
+      f.boarRageTimer = 0;
+      f.boarDashingMid = false;
+      f.boarDashingHome = false;
+      f.boarRageShield = 0;
       const winion = e.sim.getState().winions[team * WINION_MAX_PER_TEAM];
       winion.active = false;
       if (e.id === 'boar') {
@@ -135,10 +139,13 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           f.sunrayTimer = half - since;
           f.sunrayX = e.x + Math.sin(t * 2.2) * 3;
           f.ultCooldown = f.ultMaxCooldown - since;
-          // Witch Doctoring: channel (runes, float, hand-seal), then the cancel wind-down (ring fills)
+          // Witch Ritual: runes, float, hand-seal, pulsing on each drain tick
           f.witchChanneling = true;
-          f.witchHealTimer = WITCH_HEAL_TICK_SEC - (since % WITCH_HEAL_TICK_SEC);
-          f.witchCancelTimer = since < half * 0.55 ? 0 : WITCH_CANCEL_SEC * (1 - (since - half * 0.55) / (half * 0.45));
+          f.witchTickTimer = since % WITCH_RITUAL_DRAIN_SEC;
+          f.witchBrewActive = true;
+          // Boar Rage: the shield drains 20 -> 0 across the pose (no dash on the turntable)
+          f.boarRageTimer = Math.max(0.01, half - since);
+          f.boarRageShield = BOAR_RAGE_SHIELD * Math.max(0, 1 - since / half);
           // Fastboy: hold to charge for the first half of the pose, then supersonic with that evade
           const charging = since < half * 0.55;
           f.sosChanneling = charging;

@@ -70,12 +70,22 @@ export interface FighterState {
   /** Classic mode: a throw pressed during the stagger window fires once it clears */
   queuedThrow: 'q' | 'w' | null;
   tauntCooldown: number;
-  /** Boar kit: Iron Hide state, whether it reforms, and permanent Poop slow stacks */
+  /** Boar W Iron Hide: up (blocks the next hit), broken (cooling down) or off; Poop slow stacks */
   hideState: HideState;
-  hideEnabled: boolean;
   poopStacks: number;
-  /** Boar: seconds accumulated toward the next Iron-Hide-off regen tick */
+  /** Boar: seconds toward the next regen tick (only while Iron Hide is not on) */
   regenTimer: number;
+  /** Boar E Rage: seconds left (counted from the press), dash phases, remaining damage shield */
+  boarRageTimer: number;
+  /** Charging to the midline: immune to all damage, slows and knockbacks */
+  boarDashingMid: boolean;
+  /** Charging back to the baseline after Rage: immune as well */
+  boarDashingHome: boolean;
+  boarRageShield: number;
+  /** Boar vs Boar midline brawl: seconds left, meeting x, and whether this Rage already brawled */
+  boarBrawlTimer: number;
+  boarBrawlX: number;
+  boarBrawled: boolean;
   /** Sun: Sun Star thorns remaining (reflects 50% of projectile damage) */
   sunThornsTimer: number;
   /** Sun: Sunray channel remaining, beam lane x, and time to the next damage tick */
@@ -129,12 +139,17 @@ export interface FighterState {
   gkHandEdge: -1 | 0 | 1;
   gkHandResolved: boolean;
   gkHandHit: boolean;
-  /** Witch E Witch Doctoring: channeling (rooted, heals), time to the next +1 HP, and the 2s cancel wind-down */
+  /** Witch E Ritual (toggle): running (90% slow, 2x Q / W cooldowns, drains HP) */
   witchChanneling: boolean;
-  witchHealTimer: number;
-  /** Seconds of channel left before Witch Doctoring ends by itself */
-  witchChannelTimer: number;
-  witchCancelTimer: number;
+  /** Seconds accumulated toward the next tick: -1 HP while the Ritual runs, +1 HP regen while it is off */
+  witchTickTimer: number;
+  /** Seconds the current Ritual has been running */
+  witchRitualTime: number;
+  /** The Ritual's cooldown cut applies to casts made now (same as witchChanneling) */
+  witchBrewActive: boolean;
+  /** Share of the normal cooldown the last Q / W cast got (Ritual: 0.5) - sizes the HUD rings */
+  qCdMult: number;
+  wCdMult: number;
   /** Being thrown across the court by God's Hand (ends in a wall slam) */
   knockbackTimer: number;
   knockbackFromX: number;
@@ -175,8 +190,6 @@ export interface FighterHud {
   ultName: string;
   ultShortLabel: string;
   ultIcon: string;
-  /** E is an on/off toggle (Iron Hide) rather than a cooldown skill */
-  ultToggle: boolean;
   /** Ultimate is the invulnerable leap (AI dodges with it) */
   ultLeap: boolean;
   wIcon: string;
@@ -184,8 +197,14 @@ export interface FighterHud {
   ultActive: boolean;
   hideState: HideState;
   poopStacks: number;
-  /** Boar is healing 1 HP/s because Iron Hide is toggled off */
+  /** Boar is regenerating (Iron Hide broken or unused, not at full HP) */
   regenerating: boolean;
+  /** Boar Rage: running (dashes included), seconds left, remaining damage shield */
+  boarRaging: boolean;
+  boarRageLeft: number;
+  rageShield: number;
+  /** Locked in a Boar vs Boar midline brawl */
+  boarBrawling: boolean;
   sunThornsActive: boolean;
   sunrayActive: boolean;
   sunrayX: number;
@@ -208,19 +227,24 @@ export interface FighterHud {
   gkSwordOut: boolean;
   hellfireCasting: boolean;
   tentacleDeflecting: boolean;
-  /** Witch: Witch Doctoring channel (rooted, healing) and its 2s cancel wind-down (0..1 left) */
-  witchChanneling: boolean;
-  witchCanceling: boolean;
-  witchCancelProgress: number;
+  /** Witch: the Ritual is running (and its cooldown boost applies) */
+  witchChannelActive: boolean;
+  witchBrewActive: boolean;
+  /** Seconds the current Ritual has been running */
+  witchRitualTime: number;
+  /** E can be used right now (off cooldown, not already running, alive) */
+  ultReady: boolean;
   /** Witch: at least one of her Winions is standing guard, and how many */
   winionActive: boolean;
   winionCount: number;
   /** Hentopius: the slap tentacle is still out, so Q is locked until it is home */
   tentacleOut: boolean;
-  /** Under the 90% slow (replaces stuns) */
+  /** Under the 97% slowed debuff (replaces stuns) */
   slowed: boolean;
   /** Q skill display name ("Solar Orb", "Mud", "Toss"...) */
   qName: string;
+  /** Full Q skill name for the HUD skill badge ("Hex Bolt", "Sacred Sword"...) */
+  qFullName: string;
   hasSecondary: boolean;
   wName: string;
   wShortLabel: string;
@@ -367,11 +391,10 @@ export interface WarriorDefinition {
     maxCooldown: number;
     /**
      * 'leap' (default): invulnerable jump. 'skill': any other active.
-     * 'toggle' (Iron Hide): each press flips it; the cooldown only runs after it breaks.
      * 'channel' (Fastboy): hold to charge; the sim runs the hold (onUseUltimate is unused).
      * 'stance' (Witch): onUseUltimate runs once per press, even mid-stance, and owns its cooldown.
      */
-    kind?: 'leap' | 'skill' | 'toggle' | 'channel' | 'stance';
+    kind?: 'leap' | 'skill' | 'channel' | 'stance';
   };
   /** Runs every `attackInterval` while playing (spawns the first shot, queues bursts) */
   onAutoAttackCycle: (fighter: FighterState, sim: GameSimulation) => void;
@@ -449,6 +472,10 @@ export type SimEvent =
   /** Iron Hide raised (on) or dropped (off) */
   | { type: 'hide'; team: Team; warriorId: string; x: number; z: number; on: boolean }
   | { type: 'block'; team: Team; warriorId: string; x: number; z: number }
+  /** Two raging Boars lock up at the midline (brawl starts; the damage lands as 'hit's) */
+  | { type: 'boar_brawl'; x: number; z: number }
+  /** Boar Rage shield soaked damage (absorbed), with this much shield left */
+  | { type: 'rage_shield'; team: Team; x: number; z: number; absorbed: number; remaining: number }
   | { type: 'dodge'; team: Team; warriorId: string; x: number; z: number }
   | { type: 'jump_start'; team: Team; warriorId: string; x: number; z: number }
   | { type: 'jump_land'; team: Team; warriorId: string; x: number; z: number }
@@ -475,6 +502,8 @@ export type SimEvent =
   | { type: 'winion_death'; team: Team; x: number; z: number; expired?: boolean }
   /** Witch Doctoring heal tick */
   | { type: 'witch_heal'; team: Team; x: number; z: number; amount: number }
+  /** A God's Hand hit stopped the fighter's channel / cast (Ritual, Sunray, SoS charge, ...) */
+  | { type: 'interrupt'; team: Team; x: number; z: number }
   /** An ability paid HP to be used (Speed of Sound, Summon Winion) */
   | { type: 'hp_cost'; team: Team; x: number; z: number; amount: number };
 

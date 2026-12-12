@@ -57,7 +57,7 @@ function tentacleDeflect(fighter: FighterState, sim: GameSimulation): boolean {
 export const HENTOPIUS_WARRIOR: WarriorDefinition = {
   id: 'hentopius',
   name: 'Hentopius',
-  maxHp: 105,
+  maxHp: 100,
   baseMoveSpeed: 8.0,
   attackInterval: TENTACLE_SLAP_COOLDOWN_SEC,
   // No Q ball any more: the ink glob is his only projectile

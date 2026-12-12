@@ -61,7 +61,7 @@ function kitCards(warrior: WarriorDefinition, classic: boolean): KitCard[] | nul
     },
     {
       key: 'E',
-      tag: warrior.ultimate.kind === 'toggle' ? 'E · Toggle' : 'E · Ultimate',
+      tag: 'E · Ultimate',
       name: warrior.ultimate.name,
       description: warrior.ultimate.description,
       tone: 'e',

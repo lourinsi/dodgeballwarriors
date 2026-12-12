@@ -220,10 +220,14 @@ export class SoundManager {
         case 'skill': {
           if (ev.skillId === 'sun_star') this.playCue('sun_star');
           else if (ev.skillId === 'divine_aegis') this.playCue('gk_aegis_up');
-          else if (ev.skillId === 'witch_doctoring') {
+          else if (ev.skillId === 'boar_rage') {
+            this.playCue('boar_taunt');
+            this.vibrate(25);
+          }
+          else if (ev.skillId === 'witch_ritual') {
             this.playCue('witch_regen_start');
             this.playCue('witch_regen_voice');
-          } else if (ev.skillId === 'witch_cancel') this.playCue('witch_regen_stop');
+          } else if (ev.skillId === 'witch_ritual_end') this.playCue('witch_regen_stop');
           break;
         }
 
@@ -322,6 +326,18 @@ export class SoundManager {
 
         case 'hide': {
           this.playCue(ev.on ? 'hide_on' : 'hide_off');
+          break;
+        }
+
+        case 'rage_shield': {
+          this.playCue('block');
+          break;
+        }
+
+        case 'boar_brawl': {
+          this.playCue('boar_taunt');
+          this.playCue('wall_slam');
+          this.vibrate(40);
           break;
         }
 

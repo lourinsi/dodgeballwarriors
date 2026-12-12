@@ -154,6 +154,10 @@ export function CombatPopups({
                 show(event.kind === 'sunray' ? 'SUNRAY PUSHED!' : 'FLICKED!', 'deflect', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
+              case 'interrupt': {
+                show('INTERRUPTED!', 'wall', `${px.toFixed(1)}px`, `${(py - 52).toFixed(1)}px`);
+                break;
+              }
               case 'stun': {
                 show('SLOWED!', 'stun', `${px.toFixed(1)}px`, `${(py - 26).toFixed(1)}px`);
                 break;
@@ -164,6 +168,19 @@ export function CombatPopups({
               }
               case 'block': {
                 show('BLOCKED!', 'block', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'boar_brawl': {
+                show('BRAWL!', 'wall', `${px.toFixed(1)}px`, `${(py - 12).toFixed(1)}px`);
+                break;
+              }
+              case 'rage_shield': {
+                show(
+                  event.remaining > 0 ? `🛡 -${Math.round(event.absorbed)}` : `🛡 -${Math.round(event.absorbed)} SHIELD BROKEN`,
+                  'block',
+                  `${px.toFixed(1)}px`,
+                  `${(py - 10).toFixed(1)}px`,
+                );
                 break;
               }
               case 'ko': {

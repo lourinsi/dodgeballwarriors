@@ -19,7 +19,7 @@ function fireDashBall(fighter: FighterState, sim: GameSimulation): void {
   });
 }
 
-/** W: Homing Ball - drifts at 7, surges to 29 + homes for 0.5s past midline; 15 dmg + 2s 90% slow */
+/** W: Homing Ball - drifts at 7, surges to 29 + homes for 0.5s past midline; 15 dmg + 2s 97% slow */
 function fireHomingBall(fighter: FighterState, sim: GameSimulation): boolean {
   sim.spawnProjectile(fighter, {
     visualType: 'fastboy_homing',
@@ -33,7 +33,7 @@ function fireHomingBall(fighter: FighterState, sim: GameSimulation): boolean {
 export const FASTBOY_WARRIOR: WarriorDefinition = {
   id: 'fastboy',
   name: 'Fastboy',
-  maxHp: 95,
+  maxHp: 100,
   baseMoveSpeed: 9.8,
   attackInterval: 1.0,
   projectileVisual: 'fastboy_bolt',
@@ -53,7 +53,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     name: 'Homing Ball',
     shortLabel: 'HOME',
     icon: '🎯',
-    description: 'A slow ball that surges to 4x speed past midcourt and curves at the enemy for 0.5s. 15 dmg + 2s 90% slow.',
+    description: 'A slow ball that surges to 4x speed past midcourt and curves at the enemy for 0.5s. 15 dmg + 2s 97% slow.',
     maxCooldown: SKILL_COOLDOWN_SEC,
     onUse: fireHomingBall,
   },
