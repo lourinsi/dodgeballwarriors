@@ -585,7 +585,9 @@ function HomingCore({ team }: { team: Team }) {
 }
 
 // Hellfire column flame tongues: [x, z, height, radius, layer] (layer 0 = dark crimson shell, 1 = hot core)
-// The column is narrow across the court (x within ~0.45) and long along it (z within ~1.4).
+// Authored HELLFIRE_MODEL_HALF_WIDTH across the court and ~1.4 deep; ProjectilesLayer stretches
+// it on x to the column's live hitbox width as the firestorm fans out.
+export const HELLFIRE_MODEL_HALF_WIDTH = 0.45;
 const HELLFIRE_TONGUES: readonly (readonly [number, number, number, number, number])[] = [
   [0, -1.2, 1.3, 0.26, 0],
   [-0.18, -0.75, 2.0, 0.32, 0],

@@ -1,7 +1,7 @@
 import {
   INK_BURST_COUNT,
   INK_BURST_DELAY_SEC,
-  SKILL_COOLDOWN_SEC,
+  INK_SPIT_COOLDOWN_SEC,
   TENTACLE_DEFLECT_COOLDOWN_SEC,
   TENTACLE_DEFLECT_SEC,
   TENTACLE_SLAP_COOLDOWN_SEC,
@@ -42,9 +42,8 @@ function castInkSpit(fighter: FighterState, sim: GameSimulation): boolean {
 
 /**
  * E: Flick - cock a tentacle for 0.85s. The first enemy projectile (Hellfire
- * included) to touch it is flicked away at a diagonal angle that depends on where
- * Hentopius stands, ricocheting off the side walls; an enemy Sunray is shoved to
- * the far edge. The 2s cooldown starts on a flick or when the stance ends (handled
+ * included) to touch it is flicked straight at where the opponent stands at that
+ * moment (aimed once, not homing), twice as big; an enemy Sunray is shoved to the far edge. The 2s cooldown starts on a flick or when the stance ends (handled
  * by the sim), so this returns false. It runs independently of Q.
  */
 function tentacleDeflect(fighter: FighterState, sim: GameSimulation): boolean {
@@ -66,7 +65,7 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
   innate: {
     name: 'Tentacle Slap & Ink Spit',
     description:
-      'Auto-slaps down his lane whenever his tentacle is home and spits 3 ink globs every 5s. Each Ink stack adds +5 to the next slap.',
+      `Auto-slaps down his lane whenever his tentacle is home and spits 3 ink globs every ${INK_SPIT_COOLDOWN_SEC}s. Each Ink stack adds +5 to the next slap.`,
   },
   primary: {
     name: 'Tentacle Slap',
@@ -80,8 +79,8 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
     name: 'Ink Spit',
     shortLabel: 'INK',
     icon: '🦑',
-    description: 'Spits 3 rapid ink globs: 0 dmg, each hit adds 1 Ink stack.',
-    maxCooldown: SKILL_COOLDOWN_SEC,
+    description: `Spits 3 rapid ink globs: 0 dmg, each hit adds 1 Ink stack. ${INK_SPIT_COOLDOWN_SEC}s cooldown.`,
+    maxCooldown: INK_SPIT_COOLDOWN_SEC,
     onUse: castInkSpit,
   },
   ultimate: {
@@ -89,7 +88,7 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
     shortLabel: 'FLICK',
     icon: '🐙',
     description:
-      'Cock a tentacle for 0.85s and flick the next enemy projectile (even Hellfire) away at a diagonal angle set by where you stand, 1.25x speed. It ricochets off the arena walls, so it is hard to predict. Also shoves a Sunray to the far edge. A flicked projectile also cashes in the Ink stacks on its target (+5 each). Works at the same time as Tentacle Slap. 2s cooldown after a flick or when the stance ends.',
+      'Cock a tentacle for 0.85s and flick the next enemy projectile (even Hellfire) straight at where the opponent is standing, twice as big and at 1.25x speed. It is aimed, not homing: it flies in a straight line, so they can still sidestep it. Also shoves a Sunray to the far edge. A flicked projectile also cashes in the Ink stacks on its target (+5 each). Works at the same time as Tentacle Slap. 2s cooldown after a flick or when the stance ends.',
     maxCooldown: TENTACLE_DEFLECT_COOLDOWN_SEC,
     kind: 'skill',
   },

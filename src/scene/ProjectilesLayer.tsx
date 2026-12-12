@@ -9,7 +9,9 @@ import {
 } from 'three';
 import {
   FIGHTER_RADIUS,
+  FLICK_SIZE_MULT,
   GK_SWORD_GROUND_SEC,
+  HELLFIRE_HALF_DEPTH,
   P1_BASELINE_Z,
   P2_BASELINE_Z,
   STANDARD_ATTACK_RADIUS,
@@ -20,7 +22,13 @@ import {
 import type { GameSimulation } from '../engine/simulation';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import { gameSettings } from '../game/settings';
-import { EYEBALL_MODEL_RADIUS, NON_SPINNING_VISUALS, ProjectileAura, ProjectileCore } from './projectileVisuals';
+import {
+  EYEBALL_MODEL_RADIUS,
+  HELLFIRE_MODEL_HALF_WIDTH,
+  NON_SPINNING_VISUALS,
+  ProjectileAura,
+  ProjectileCore,
+} from './projectileVisuals';
 
 const FLARE_HOMING = new Color('#ff9a3c');
 const FLARE_FLICK = new Color('#22d3ee');
@@ -204,12 +212,18 @@ export function ProjectilesLayer({
               ? proj.y + 0.12 + Math.sin(proj.age * 5 + i) * 0.08
               : visualY;
         // The eyeball model is drawn at its hitbox size (WINION_EYEBALL_RADIUS); Boar's
-        // mud boulder grows with its hitbox (2x while he rages)
+        // mud boulder grows with its hitbox (2x while he rages); Hellfire's depth / height
+        // follow its hitbox depth (its width is stretched below). Every other model has a
+        // fixed size, so a Hentopius-flicked one (2x hitbox) is drawn FLICK_SIZE_MULT bigger.
         const coreScale = proj.isStealthEyeball
           ? proj.radius / EYEBALL_MODEL_RADIUS
           : proj.visualType === 'boar_boulder'
             ? sizeRatio
-            : 1;
+            : proj.visualType === 'demzo_hellfire'
+              ? proj.radius / HELLFIRE_HALF_DEPTH
+              : proj.flickedAt !== undefined
+                ? FLICK_SIZE_MULT
+                : 1;
         elevated.scale.setScalar(
           coreScale *
           (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) *
@@ -278,11 +292,15 @@ export function ProjectilesLayer({
             Math.sin(proj.age * 9 + i) * 0.2,
           );
         } else if (proj.visualType === 'demzo_hellfire') {
-          // Flames lick and roll instead of spinning
+          // Flames lick and roll instead of spinning, stretched across to the column's
+          // live hitbox width (the firestorm fans out and widens as it creeps)
           spin.scale.set(1, 1, 1);
           if (variant) {
             const flick = Math.sin(proj.age * 17 + i) * 0.1 + Math.sin(proj.age * 29 + i * 2) * 0.05;
-            variant.scale.set(1 + flick * 0.3, 1 + flick, 1);
+            // The parent is already scaled by the depth ratio (coreScale): undo it on x
+            const depthScale = proj.radius / HELLFIRE_HALF_DEPTH;
+            const wide = (proj.halfWidth ?? HELLFIRE_MODEL_HALF_WIDTH) / HELLFIRE_MODEL_HALF_WIDTH / depthScale;
+            variant.scale.set(wide * (1 + flick * 0.3), 1 + flick, 1);
           }
         } else if (!noSpin) {
           const tumble = flickedBall ? 2.6 : 1;

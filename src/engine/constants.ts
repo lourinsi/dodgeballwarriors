@@ -194,7 +194,7 @@ export const SUNRAY_MUZZLE_OFFSET = 0.42;
  * own x on the far baseline: the far edges are out of range and a warrior there
  * can hide. Steering is unchanged (the lane still sweeps the whole width).
  */
-export const SUNRAY_LENGTH = 12.6;
+export const SUNRAY_LENGTH = 12.0;
 
 /** Hentopius kit */
 export const INK_BURST_COUNT = 3;
@@ -203,6 +203,8 @@ export const INK_GLOB_SPEED = 15.5;
 export const INK_GLOB_RADIUS = 0.65;
 export const INK_MAX_STACKS = 5;
 export const INK_HIT_FLASH_SEC = 0.12;
+/** W Ink Spit cooldown */
+export const INK_SPIT_COOLDOWN_SEC = 3.0;
 /** Q Tentacle Slap: full-court whip that tracks Hentopius's x, lands at the apex */
 export const TENTACLE_SLAP_COOLDOWN_SEC = 4.0;
 /** A slow, readable whip: 0.65s out, slam, 0.85s back. Q is locked until it is home. */
@@ -218,14 +220,12 @@ export const TENTACLE_DEFLECT_SEC = 0.85;
 export const TENTACLE_DEFLECT_COOLDOWN_SEC = 2.0;
 export const TENTACLE_DEFLECT_SPEED_MULT = 1.25;
 /**
- * Flick: the ball is batted away at a diagonal instead of straight back. The angle
- * (off the court's long axis) grows the closer Hentopius stands to a side wall
- * and with where on the tentacle the ball landed; it then ricochets off the side walls.
+ * Flick: the ball is batted straight at where the opponent stands at that moment (aimed
+ * once, not homing). A flicked ball still ricochets off a side wall if it ever reaches one.
  */
-export const FLICK_BASE_DEG = 22;
-export const FLICK_EDGE_DEG = 28;
-export const FLICK_OFFSET_DEG = 8;
 export const FLICK_MAX_BOUNCES = 4;
+/** A flicked projectile comes back this much bigger (hitbox and model; first flick only) */
+export const FLICK_SIZE_MULT = 2;
 /** Length of the flick snap animation */
 export const FLICK_ANIM_SEC = 0.34;
 /** A slapped-away Sunray stays pinned at the far edge this long */
@@ -237,8 +237,10 @@ export const TENTACLE_BLOCKED_STUN_SEC = 2.0;
 
 /** Fastboy kit */
 /** Hold E up to this long: the evade chance climbs linearly 0% -> 100% */
-export const SOS_CHANNEL_MAX_SEC = 2.0;
-export const SOS_DURATION_SEC = 2.5;
+export const SOS_CHANNEL_MAX_SEC = 2.5;
+/** Speed of Sound lasts SOS_DURATION_SEC at 0% charge, scaling linearly up to SOS_MAX_DURATION_SEC at 100% */
+export const SOS_DURATION_SEC = 2.2;
+export const SOS_MAX_DURATION_SEC = 3.5;
 export const SOS_HP_COST = 5;
 export const SOS_MOVE_MULT = 1.85;
 export const SOS_Q_INTERVAL_SEC = 0.22;
@@ -252,7 +254,7 @@ export const HOMING_STEER_ACCEL = 60;
 export const HOMING_SLOW_SPEED = 7;
 export const HOMING_STUN_SEC = 2.0;
 
-/** Shared 5s W / E cooldowns for the Sun / Hentopius / Fastboy kits */
+/** Shared 5s W / E cooldowns for the Fastboy kit */
 export const SKILL_COOLDOWN_SEC = 5.0;
 
 /** Cat */
@@ -270,19 +272,26 @@ export const DEMZO_DIGEST_MOVE_MULT = 0.5;
 export const DEMZO_GRAB_SEC = 0.25;
 export const HELLFIRE_COOLDOWN_SEC = 7.0;
 /** Very slow creep: ~4.5s to cross the court */
-export const HELLFIRE_SPEED = 2.5;
+export const HELLFIRE_SPEED = 2.0;
 /**
- * Three narrow, deep flame columns (box hitbox; fighter radius is added on top):
- * long along the court, thin across it, in straight lanes 2.8 apart so there
- * are safe gaps between them.
+ * Three deep flame columns (box hitbox; fighter radius is added on top) that fan out as
+ * they creep. At the cast they are narrow and packed almost edge to edge (one tight
+ * blaze); they spread apart and widen evenly until their front edge reaches a fighter
+ * standing on the far baseline, and keep that final shape from there on. Then each gap
+ * between two columns is HELLFIRE_END_GAP_FIGHTERS fighter widths across.
  */
-export const HELLFIRE_HALF_WIDTH = 0.45;
 export const HELLFIRE_HALF_DEPTH = 1.4;
-export const HELLFIRE_LANE_SPACING = 2.8;
+export const HELLFIRE_START_HALF_WIDTH = 0.3;
+export const HELLFIRE_START_SPACING = 0.75;
+export const HELLFIRE_END_HALF_WIDTH = 0.7;
+export const HELLFIRE_END_GAP_FIGHTERS = 2.2;
+/** Lane spacing once fully spread: column width + a gap of 1.2 fighter widths (~2.7) */
+export const HELLFIRE_END_SPACING =
+  2 * HELLFIRE_END_HALF_WIDTH + HELLFIRE_END_GAP_FIGHTERS * 2 * FIGHTER_RADIUS;
 /** Demzo is rooted while he spews the firestorm */
 export const HELLFIRE_CAST_SEC = 1.0;
-export const HELLFIRE_TICK_DAMAGE = 10;
-export const HELLFIRE_TICK_SEC = 0.5;
+export const HELLFIRE_TICK_DAMAGE = 5;
+export const HELLFIRE_TICK_SEC = 0.25;
 
 /** God's Knight kit */
 export const GK_SWORD_SPEED = 10.5;

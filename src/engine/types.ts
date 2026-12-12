@@ -281,6 +281,14 @@ export interface Projectile {
   flickedAt?: number;
   /** Box hitbox half-width on x (Hellfire wall); `radius` is then the half-depth on z */
   halfWidth?: number;
+  /**
+   * Hellfire fan-out: lane (-1 / 0 / 1) around spreadCenterX, spreading from spreadFromZ
+   * (at the cast) to spreadToZ (fully spread). Cleared when the column is flicked.
+   */
+  spreadLane?: number;
+  spreadCenterX?: number;
+  spreadFromZ?: number;
+  spreadToZ?: number;
   /** Stun applied on hit (Fastboy Homing Ball) */
   stunOnHit?: number;
   /** Passes through the target, dealing `damage` once per tick interval of contact */

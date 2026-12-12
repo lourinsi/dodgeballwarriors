@@ -24,6 +24,11 @@ import {
   GODS_HAND_WALL_DAMAGE,
   GK_AEGIS_COOLDOWN_SEC,
   HELLFIRE_TICK_SEC,
+  HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_END_SPACING,
+  HELLFIRE_HALF_DEPTH,
+  HELLFIRE_START_HALF_WIDTH,
+  HELLFIRE_START_SPACING,
   POOP_MAX_SLOW,
   INK_BURST_DELAY_SEC,
   INK_GLOB_RADIUS,
@@ -32,6 +37,7 @@ import {
   INK_MAX_STACKS,
   SOS_CHANNEL_MAX_SEC,
   SOS_DURATION_SEC,
+  SOS_MAX_DURATION_SEC,
   SOS_HP_COST,
   SOS_MOVE_MULT,
   SOS_Q_INTERVAL_SEC,
@@ -41,10 +47,8 @@ import {
   SUNRAY_TICK_DAMAGE,
   SUNRAY_TICK_SEC,
   FLICK_ANIM_SEC,
-  FLICK_BASE_DEG,
-  FLICK_EDGE_DEG,
   FLICK_MAX_BOUNCES,
-  FLICK_OFFSET_DEG,
+  FLICK_SIZE_MULT,
   TENTACLE_DEFLECT_COOLDOWN_SEC,
   TENTACLE_DEFLECT_SPEED_MULT,
   TENTACLE_INK_BONUS,
@@ -1388,22 +1392,33 @@ export class GameSimulation {
   }
 
   /**
-   * Flick: bat a projectile away at a diagonal angle (not straight back). The angle
-   * depends on where Hentopius stands; the ball then ricochets off the side walls.
+   * Flick: bat a projectile straight at where the opponent stands right now. It is aimed
+   * once, not homing: it flies in a straight line at 1.25x speed, so a moving opponent
+   * can still step out of its path. It comes back twice as big (first flick only, so a
+   * Hentopius mirror cannot keep doubling it).
    */
   private flickProjectile(proj: Projectile, hen: FighterState): void {
+    if (proj.flickedAt === undefined) {
+      proj.radius *= FLICK_SIZE_MULT;
+      if (proj.halfWidth !== undefined) proj.halfWidth *= FLICK_SIZE_MULT;
+    }
     const speed = Math.hypot(proj.vx, proj.vz) * TENTACLE_DEFLECT_SPEED_MULT;
-    const dirZ = proj.vz >= 0 ? 1 : -1;
-    const edgeness = Math.min(1, Math.abs(hen.x) / PLAYER_MAX_X);
-    const offset = clamp(proj.x - hen.x, -1, 1);
-    const angle =
-      ((FLICK_BASE_DEG + FLICK_EDGE_DEG * edgeness + Math.abs(offset) * FLICK_OFFSET_DEG) * Math.PI) / 180;
-    // Cross the court: flick toward the side opposite the one Hentopius stands on
-    // (dead center: toward the side the ball struck)
-    const side = hen.x > 0.6 ? -1 : hen.x < -0.6 ? 1 : offset >= 0 ? 1 : -1;
+    const foe = this.getOpponent(hen);
+    let dx = foe.x - proj.x;
+    // Always send it across the net, toward the opponent's side (team 0 faces -Z)
+    let dz = foe.z - proj.z;
+    const towardFoe = hen.team === 0 ? -1 : 1;
+    if (Math.sign(dz) !== towardFoe) dz = towardFoe * Math.max(1, Math.abs(dz));
+    const len = Math.hypot(dx, dz);
+    dx /= len;
+    dz /= len;
+    // Which way the tentacle snaps (rig animation): toward the side the ball is sent
+    const side = dx > 0.02 ? 1 : dx < -0.02 ? -1 : proj.x >= hen.x ? 1 : -1;
     proj.ownerTeam = hen.team;
-    proj.vz = -dirZ * speed * Math.cos(angle);
-    proj.vx = side * speed * Math.sin(angle);
+    proj.vx = dx * speed;
+    proj.vz = dz * speed;
+    // A flicked Hellfire column stops fanning out and keeps its current width
+    proj.spreadLane = undefined;
     proj.dodgedBy = undefined;
     proj.evadeRolled = false;
     proj.homingPhase = undefined;
@@ -1413,6 +1428,38 @@ export class GameSimulation {
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
     hen.tentacleFlickDir = side;
     hen.tentacleFlickTimer = FLICK_ANIM_SEC;
+  }
+
+  /**
+   * Demzo Hellfire: makes a just-spawned column fan out from the cast spot. It is fully
+   * spread once its front edge reaches a fighter standing on the far baseline.
+   */
+  public startHellfireSpread(proj: Projectile, lane: number, centerX: number): void {
+    const dir = proj.vz < 0 ? -1 : 1;
+    const farBaseline = dir < 0 ? P2_BASELINE_Z : P1_BASELINE_Z;
+    proj.spreadLane = lane;
+    proj.spreadCenterX = centerX;
+    proj.spreadFromZ = proj.z;
+    proj.spreadToZ = farBaseline - dir * (HELLFIRE_HALF_DEPTH + FIGHTER_RADIUS);
+    this.updateHellfireSpread(proj);
+  }
+
+  /**
+   * Places a fanning Hellfire column for how far it has crept: spacing and width grow
+   * linearly from the packed cast shape to the final one (gaps of 1.2 fighter widths),
+   * then hold. vx mirrors the sideways drift so anything predicting x + vx * t is right.
+   */
+  private updateHellfireSpread(proj: Projectile): void {
+    const lane = proj.spreadLane ?? 0;
+    const from = proj.spreadFromZ ?? proj.z;
+    const span = (proj.spreadToZ ?? proj.z) - from;
+    const t = Math.abs(span) < 1e-6 ? 1 : clamp((proj.z - from) / span, 0, 1);
+    proj.x = (proj.spreadCenterX ?? proj.x) + lane * (HELLFIRE_START_SPACING + (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * t);
+    proj.halfWidth = HELLFIRE_START_HALF_WIDTH + (HELLFIRE_END_HALF_WIDTH - HELLFIRE_START_HALF_WIDTH) * t;
+    proj.vx =
+      t < 1 && Math.abs(span) > 1e-6
+        ? (lane * (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * Math.abs(proj.vz)) / Math.abs(span)
+        : 0;
   }
 
   /** Tentacle Deflect stance is over (timed out or used): start its 2s cooldown */
@@ -1825,7 +1872,10 @@ export class GameSimulation {
     }
   }
 
-  /** Channel over (released, full, or stunned): Speed of Sound starts with the evade chance reached */
+  /**
+   * Channel over (released or full): Speed of Sound starts with the evade chance reached,
+   * lasting 2.2s at 0% charge up to 3.5s at 100%
+   */
   private endSosChannel(fighter: FighterState): void {
     const chance = clamp(fighter.sosCharge / SOS_CHANNEL_MAX_SEC, 0, 1);
     fighter.sosChanneling = false;
@@ -1834,7 +1884,7 @@ export class GameSimulation {
     const sosPaid = Math.min(SOS_HP_COST, fighter.hp - 1);
     fighter.hp -= sosPaid;
     if (sosPaid > 0) this.emit({ type: 'hp_cost', team: fighter.team, x: fighter.x, z: fighter.z, amount: sosPaid });
-    fighter.speedOfSoundTimer = SOS_DURATION_SEC;
+    fighter.speedOfSoundTimer = SOS_DURATION_SEC + (SOS_MAX_DURATION_SEC - SOS_DURATION_SEC) * chance;
     fighter.attackInterval = SOS_Q_INTERVAL_SEC;
     fighter.attackTimer = 0;
     fighter.qCooldown = 0;
@@ -2151,6 +2201,7 @@ export class GameSimulation {
           proj.x = clamp(proj.x, -ARENA_HALF_WIDTH + proj.radius, ARENA_HALF_WIDTH - proj.radius);
         }
         proj.z += proj.vz * dt;
+        if (proj.spreadLane !== undefined) this.updateHellfireSpread(proj);
         // Flicked balls ricochet off the side walls
         if (proj.flickBounces) {
           const limit = ARENA_HALF_WIDTH - (proj.halfWidth ?? proj.radius);

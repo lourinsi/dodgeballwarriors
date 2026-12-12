@@ -4,9 +4,10 @@ import {
   FIGHTER_RADIUS,
   HELLFIRE_CAST_SEC,
   HELLFIRE_COOLDOWN_SEC,
+  HELLFIRE_END_SPACING,
   HELLFIRE_HALF_DEPTH,
-  HELLFIRE_HALF_WIDTH,
-  HELLFIRE_LANE_SPACING,
+  HELLFIRE_START_HALF_WIDTH,
+  HELLFIRE_START_SPACING,
   HELLFIRE_SPEED,
   HELLFIRE_TICK_DAMAGE,
   SIPHON_COOLDOWN_SEC,
@@ -89,26 +90,28 @@ function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
 }
 
 /**
- * E: Hellfire Firestorm - Demzo roots for 1s and spews three tall, narrow flame
- * columns in straight lanes 2.8 apart (gaps between them are safe). They creep
- * very slowly down the court: 10 dmg / 0.5s of contact, unblockable by shields.
+ * E: Hellfire Firestorm - Demzo roots for 1s and spews three tall flame columns that
+ * start as one tight blaze and fan out as they creep very slowly down the court, so
+ * that by the far baseline each gap fits 1.2 fighters (the sim spreads them).
+ * 10 dmg / 0.5s of contact, unblockable by shields.
  */
 function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.demzoDigestTimer > 0 || fighter.demzoHellfireCastTimer > 0) return false;
   fighter.demzoHellfireCastTimer = HELLFIRE_CAST_SEC;
   fighter.vx = 0;
-  // Center lane follows Demzo but is kept far enough in that all three lanes fit on court
+  // The fan is centered on Demzo but kept far enough in that it still fits on court
+  // once fully spread
   const centerX = Math.max(
-    -(PLAYER_MAX_X - HELLFIRE_LANE_SPACING),
-    Math.min(PLAYER_MAX_X - HELLFIRE_LANE_SPACING, fighter.x),
+    -(PLAYER_MAX_X - HELLFIRE_END_SPACING),
+    Math.min(PLAYER_MAX_X - HELLFIRE_END_SPACING, fighter.x),
   );
   for (const lane of [0, -1, 1]) {
-    sim.spawnProjectile(fighter, {
-      offsetX: centerX + lane * HELLFIRE_LANE_SPACING - fighter.x,
+    const column = sim.spawnProjectile(fighter, {
+      offsetX: centerX + lane * HELLFIRE_START_SPACING - fighter.x,
       vx: 0,
       speed: HELLFIRE_SPEED,
       radius: HELLFIRE_HALF_DEPTH,
-      halfWidth: HELLFIRE_HALF_WIDTH,
+      halfWidth: HELLFIRE_START_HALF_WIDTH,
       damage: HELLFIRE_TICK_DAMAGE,
       damageType: 'burn',
       visualType: 'demzo_hellfire',
@@ -116,6 +119,7 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
       isUltimate: true,
       swapHand: false,
     });
+    sim.startHellfireSpread(column, lane, centerX);
   }
   sim.emitEvent({ type: 'hellfire_start', team: fighter.team, x: fighter.x, z: fighter.z });
   return true;
@@ -126,9 +130,10 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
  *  Q Ember Toss        (1.0s): 15 dmg ember.
  *  W Soul Siphon       (5.0s): eats the nearest enemy ball on his half: +5 HP, +8% size
  *                              (max 5 souls), then digests for 2s (can walk at half speed, no Q / E).
- *  E Hellfire Firestorm(7.0s): rooted 1s, spews three tall, narrow flame columns
- *                              in lanes 2.8 apart that creep very slowly down the
- *                              court, 10 dmg per 0.5s of contact. Hide in the gaps.
+ *  E Hellfire Firestorm(7.0s): rooted 1s, spews three tall flame columns that start
+ *                              as one tight blaze and fan out wider as they creep very
+ *                              slowly down the court, 10 dmg per 0.5s of contact.
+ *                              By the far baseline each gap fits 1.2 fighters: hide in one.
  *                              Shields can't stop them.
  */
 export const DEMZO_WARRIOR: WarriorDefinition = {
@@ -165,7 +170,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'FIRE',
     icon: '🔥',
     description:
-      'Roots Demzo for 1s as he spews three towering columns of hellfire that creep very slowly down the court in separate lanes: 10 dmg per 0.5s of contact. Shields can\'t block them; hide in the gaps or leap over.',
+      'Roots Demzo for 1s as he spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is just over a fighter wide. 10 dmg per 0.5s of contact. Shields can\'t block them; hide in a gap or leap over.',
     maxCooldown: HELLFIRE_COOLDOWN_SEC,
     kind: 'skill',
   },

@@ -1,6 +1,6 @@
 import { useCallback, useRef, type ReactNode, type RefObject } from 'react';
 import { AdditiveBlending, DoubleSide, type Group, type MeshBasicMaterial } from 'three';
-import { FLICK_ANIM_SEC, SKILL_COOLDOWN_SEC, TENTACLE_DEFLECT_SEC, getTeamPalette } from '../../engine/constants';
+import { FLICK_ANIM_SEC, INK_SPIT_COOLDOWN_SEC, TENTACLE_DEFLECT_SEC, getTeamPalette } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
@@ -107,7 +107,7 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
     const { t, speedNorm, airborne, taunting, isKo, fighter: f } = ctx;
 
     // Skill flourishes: Ink Spit (W) whips the front tentacles, Tentacle Slap (Q) whips everything
-    const spit = isKo ? 0 : whipCurve(SKILL_COOLDOWN_SEC - f.wCooldown, SPIT_WHIP_SEC);
+    const spit = isKo ? 0 : whipCurve(INK_SPIT_COOLDOWN_SEC - f.wCooldown, SPIT_WHIP_SEC);
     const slap =
       isKo || f.tentacleWhipTimer <= 0
         ? 0
