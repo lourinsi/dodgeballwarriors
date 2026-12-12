@@ -1,18 +1,20 @@
 import {
   CLASSIC_ATTACK_COOLDOWN,
-  DEMZO_DIGEST_MOVE_MULT,
+  DOUBLE_PAW_DELAY_SEC,
   GODS_HAND_EDGE_X,
   GODS_HAND_PUNCH_HALF_WIDTH,
   GODS_HAND_PUNCH_X,
   GODS_HAND_RADIUS,
   PLAYER_MAX_X,
   PLAYER_MIN_X,
-  SELF_CAST_SPEED_MULT,
-  SLOW_SPEED_MULT,
   TENTACLE_SLAP_HALF_WIDTH,
+  TENTACLE_WINION_ABSORB,
   TENTACLE_WHIP_APEX_SEC,
-  WITCH_WINION_HP_COST,
+  TENTACLE_SWEEP_HALF_WIDTH,
+  TENTACLE_SWEEP_LENGTH,
+  TENTACLE_SWEEP_SEC,
 } from './constants';
+import { currentMoveSpeed } from './movement';
 import {
   TAUNT_CYCLE,
   createEmptyPlayerInput,
@@ -22,6 +24,8 @@ import {
   type Projectile,
   type Team,
 } from './types';
+import { getWarriorDefinition } from './warriors/registry';
+import { STANDARD_LEAP_DURATION_SEC } from './warriors/standardKit';
 import { sunrayBeam, sunrayHitsBody } from './warriors/sunray';
 
 interface IncomingThreat {
@@ -169,31 +173,66 @@ export function computeAiInput(
   // Wide Hellfire walls count their half-width too
   const primaryThreat =
     threats.find((t) => Math.abs(t.proj.x - ai.x) < dodgeCorridor + (t.proj.halfWidth ?? 0)) ?? null;
-  const deflecting = ai.tentacleDeflectTimer > 0;
+  const deflecting = ai.tentacleFlickArmed;
 
-  // Enemy Hentopius: his Tentacle Slap hits his whole lane at the apex - step out of it
-  const slapLane = TENTACLE_SLAP_HALF_WIDTH + ai.radius + 0.25 + tune.dodgeMargin * 0.3;
-  // Seconds until the enemy slap lands, while we are standing in its lane (Infinity = no slap)
-  // Our own Winion standing in his lane soaks the slap for us
-  const winionSoaksSlap =
-    myWinions.some((w) => Math.abs(w.x - opponent.x) <= TENTACLE_SLAP_HALF_WIDTH + w.radius);
-  const slapApexIn =
-    !winionSoaksSlap &&
+  // Enemy Hentopius Tentacle Slap (E): the thrust hits its lane at the far end, then the
+  // tentacle sweeps a fixed length toward wherever we stand at that moment. Safe spots are
+  // out of its reach on either side of the lane; if neither can be reached in time, at least
+  // step out of the lane (a sweep is half a thrust).
+  const enemySlap =
     opponent.warriorId === 'hentopius' &&
     opponent.tentacleWhipTimer > 0 &&
-    !opponent.tentacleWhipResolved &&
-    Math.abs(ai.x - opponent.x) <= TENTACLE_SLAP_HALF_WIDTH + ai.radius
-      ? TENTACLE_WHIP_APEX_SEC - (opponent.tentacleWhipDuration - opponent.tentacleWhipTimer)
+    opponent.tentacleWhipBlockedAt < 0 &&
+    !opponent.tentacleSweepHit;
+  const slapElapsed = opponent.tentacleWhipDuration - opponent.tentacleWhipTimer;
+  const slapLaneHalf = TENTACLE_SLAP_HALF_WIDTH + ai.radius + 0.25 + tune.dodgeMargin * 0.3;
+  // Our own Winions standing in his lane soak the thrust for us: it takes two (one only halves it)
+  const winionSoaksSlap =
+    enemySlap &&
+    myWinions.filter((w) => Math.abs(w.x - opponent.tentacleLaneX) <= TENTACLE_SLAP_HALF_WIDTH + w.radius).length +
+      opponent.tentacleWinionsKilled >=
+      TENTACLE_WINION_ABSORB;
+  const inSlapLane = enemySlap && Math.abs(ai.x - opponent.tentacleLaneX) <= TENTACLE_SLAP_HALF_WIDTH + ai.radius;
+  // Seconds until the thrust lands on us while we stand in its lane (Infinity = no thrust coming)
+  const slapApexIn =
+    enemySlap && !winionSoaksSlap && !opponent.tentacleWhipResolved && inSlapLane
+      ? TENTACLE_WHIP_APEX_SEC - slapElapsed
       : Infinity;
-  const slapIncoming =
+  let slapEscapeX: number | null = null;
+  if (
+    enemySlap &&
     !winionSoaksSlap &&
     !ai.gkShieldUp &&
     !deflecting &&
-    opponent.warriorId === 'hentopius' &&
-    ((state.gameplayMode !== 'classic' && opponent.attackTimer < 0.32) ||
-      (opponent.tentacleWhipTimer > 0 && !opponent.tentacleWhipResolved)) &&
-    Math.abs(ai.x - opponent.x) < slapLane &&
-    tickNoise(state.tick >> 6, 41) < tune.leapAccuracy;
+    slapElapsed < TENTACLE_WHIP_APEX_SEC &&
+    tickNoise(state.tick >> 6, 41) < tune.leapAccuracy
+  ) {
+    const lane = opponent.tentacleLaneX;
+    const sweepReach = TENTACLE_SWEEP_HALF_WIDTH + ai.radius + 0.2;
+    const inLane = Math.abs(ai.x - lane) < slapLaneHalf;
+    // The sweep will come our way: it reaches TENTACLE_SWEEP_LENGTH either side of the lane
+    const inSweep = Math.abs(ai.x - lane) < TENTACLE_SWEEP_LENGTH + sweepReach;
+    const inCourt = (x: number) => x >= PLAYER_MIN_X + 0.2 && x <= PLAYER_MAX_X - 0.2;
+    const speed = Math.max(0.5, ai.moveSpeed);
+    // Time until the sweep gets to us (it starts at the apex and slides at a steady pace)
+    const timeLeft =
+      TENTACLE_WHIP_APEX_SEC - slapElapsed + (TENTACLE_SWEEP_SEC * Math.min(Math.abs(ai.x - lane), TENTACLE_SWEEP_LENGTH)) / TENTACLE_SWEEP_LENGTH;
+    const options: number[] = [];
+    for (const side of [-1, 1]) {
+      const x = lane + side * (TENTACLE_SWEEP_LENGTH + sweepReach + 0.1);
+      // Never cross the lane to get there (the thrust is coming down it)
+      const crossesLane = (ai.x - lane) * side < 0;
+      if (inCourt(x) && !crossesLane && timeLeft > Math.abs(x - ai.x) / speed + 0.1) options.push(x);
+    }
+    if ((inLane || inSweep) && options.length > 0) {
+      slapEscapeX = options.reduce((best, x) => (Math.abs(x - ai.x) < Math.abs(best - ai.x) ? x : best));
+    } else if (inLane) {
+      slapEscapeX = ai.x >= lane ? lane + slapLaneHalf + 0.1 : lane - slapLaneHalf - 0.1;
+    }
+  }
+  const slapIncoming = slapEscapeX !== null;
+  /** Hentopius E aim: thrust straight at them (a dodge toward center runs into the sweep coming back) */
+  const hentopiusSlapX = opponent.x;
 
   let moveX = 0;
   let useUlt = false;
@@ -208,7 +247,6 @@ export function computeAiInput(
   }
 
   // Enemy Sunray: the beam lane is a threat too - get out of it (or leap it)
-  const beamGap = opponent.sunrayTimer > 0 ? Math.abs(ai.x - opponent.sunrayX) : Infinity;
   // Out of range (far edges) = safe, so the AI only dodges a beam that can actually reach it
   const inBeam =
     opponent.sunrayTimer > 0 &&
@@ -238,9 +276,9 @@ export function computeAiInput(
     // Divine Aegis / Tentacle Deflect is up: step into the ball to bat it back
     const deltaX = primaryThreat.proj.x - ai.x;
     moveX = Math.abs(deltaX) > 0.12 ? Math.max(-1, Math.min(1, deltaX * 3)) : 0;
-  } else if (slapIncoming && !primaryThreat) {
-    const away = ai.x >= opponent.x ? 1 : -1;
-    moveX = away === 1 ? (PLAYER_MAX_X - ai.x < 0.9 ? -1 : 1) : ai.x - PLAYER_MIN_X < 0.9 ? 1 : -1;
+  } else if (slapEscapeX !== null && !primaryThreat) {
+    const deltaX = slapEscapeX - ai.x;
+    moveX = Math.abs(deltaX) > 0.08 ? Math.sign(deltaX) : 0;
   } else if (primaryThreat) {
     const { proj, timeToArrival } = primaryThreat;
     const lateralGap = Math.abs(proj.x - ai.x);
@@ -289,17 +327,21 @@ export function computeAiInput(
     } else if (warriorId === 'fastboy' && ai.speedOfSoundTimer > 0) {
       // Supersonic: sweep the whole baseline to flood every lane with Dash Balls
       desiredX = Math.sin(state.tick * 0.085 + aiTeam) * 3.7;
+    } else if (warriorId === 'hentopius' && ai.tentacleWhipTimer > 0 && !ai.tentacleWhipResolved && ai.tentacleWhipBlockedAt < 0) {
+      // Tentacle Slap winding out: its lane follows us, so steer it onto them
+      desiredX = opponent.x + opponent.vx * 0.12;
+    } else if (warriorId === 'hentopius' && ai.ultCooldown <= 0.4 && ai.tentacleWhipTimer <= 0) {
+      // Tentacle Slap coming up: get to the lane it is cast from
+      desiredX = hentopiusSlapX;
     } else if (
       warriorId === 'hentopius' &&
-      (ai.wCooldown < 0.45 ||
-        opponent.inkStacks > 0 ||
-        (state.gameplayMode === 'classic' ? ai.qCooldown < 0.35 : ai.attackTimer < 0.45))
+      (state.gameplayMode === 'classic' ? ai.qCooldown < 0.35 : ai.attackTimer < 0.45)
     ) {
-      // Line up the 3-glob Ink Spit / the lane-wide Tentacle Slap (hard when they're inked)
+      // Line up the 3-glob Ink burst (it hurts more with every stack)
       const lead = opponent.vx * 0.16;
-      desiredX = opponent.x + lead + Math.sin(state.tick * 0.05) * (opponent.inkStacks > 0 ? 0.1 : 0.25);
-    } else if (warriorId === 'witch' && coverWinion && ai.hp <= 70 && ai.ultCooldown <= 0) {
-      // Hurt: duck behind the nearest stationary Winion's lane (it tanks the next shot) to heal there
+      desiredX = opponent.x + lead + Math.sin(state.tick * 0.05) * 0.15;
+    } else if (warriorId === 'witch' && coverWinion && (ai.ultCooldown <= 0 || ai.witchChanneling)) {
+      // Ritual up or running (she crawls in it): sit behind the nearest Winion's lane (it tanks the next shot)
       desiredX = coverWinion.x;
     } else if ((warriorId === 'sun' || warriorId === 'gods_knight') && ai.ultCooldown <= 0) {
       // Line up the Sunray / God's Hand (lining up near an edge turns it into the wall punch)
@@ -329,13 +371,7 @@ export function computeAiInput(
   // everything else takes a few ticks, so a flip-flopping wish averages out to a calm drift.
   {
     // Measure against the speed she can actually reach right now (slows / digesting / casts)
-    const speedMult =
-      (ai.demzoDigestTimer > 0 ? DEMZO_DIGEST_MOVE_MULT : 1) *
-      (ai.statuses.slowed > 0 ? SLOW_SPEED_MULT : 1) *
-      (ai.gkCastTimer > 0 || ai.demzoHellfireCastTimer > 0 || ai.sosChanneling || ai.witchChanneling
-        ? SELF_CAST_SPEED_MULT
-        : 1);
-    const reachable = Math.max(0.01, ai.moveSpeed * speedMult);
+    const reachable = Math.max(0.01, currentMoveSpeed(ai));
     const current = Math.max(-1, Math.min(1, ai.vx / reachable));
     const urgent =
       (primaryThreat !== null && primaryThreat.timeToArrival < 0.45) ||
@@ -370,22 +406,10 @@ export function computeAiInput(
         break;
       }
       case 'hentopius': {
-        // Tentacle Deflect: parry a projectile (Hellfire too) just before it lands,
-        // or an enemy Sunray sweeping onto us
-        if (!ready || deflecting) break;
-        const parryBall =
-          primaryThreat !== null &&
-          !primaryThreat.proj.isStuckSword &&
-          primaryThreat.timeToArrival < 0.3 &&
-          tickNoise(primaryThreat.proj.id, 43) < tune.leapAccuracy;
-        const beamNear =
-          opponent.sunrayTimer > 0 &&
-          opponent.sunrayPushTimer <= 0 &&
-          beamGap < 1.15 + ai.radius &&
-          tickNoise(state.tick >> 4, 47) < tune.leapAccuracy;
-        // A slap about to land in our lane: flick it back (stuns the slapper)
-        const parrySlap = slapApexIn > 0.04 && slapApexIn < 0.4;
-        useUlt = parryBall || beamNear || parrySlap;
+        // Tentacle Slap: cast from the slap lane (on them, or just off center on their side
+        // so the sweep covers that whole half), never into an airborne target
+        if (!ready || ai.tentacleWhipTimer > 0 || opponentAirborne) break;
+        useUlt = Math.abs(ai.x - hentopiusSlapX) < 0.3 && !imminentHit && skillRoll(53);
         break;
       }
       case 'fastboy': {
@@ -396,7 +420,8 @@ export function computeAiInput(
         } else {
           // Rooted while charging: only start when no ball is about to arrive
           const calm = primaryThreat === null || primaryThreat.timeToArrival > 1.1;
-          useUlt = ready && ai.hp > 35 && ai.speedOfSoundTimer <= 0 && calm && skillRoll(17);
+          // HP costs never kill (they stop at 1 HP), so low HP is no reason to hold back
+          useUlt = ready && ai.speedOfSoundTimer <= 0 && calm && skillRoll(17);
         }
         break;
       }
@@ -419,11 +444,11 @@ export function computeAiInput(
         break;
       }
       case 'witch': {
-        // Ritual (toggle, edge-triggered): while on she crawls at 10% speed, every Q / W she
-        // casts gets half its cooldown, and she loses 1 HP / 2s; off, she regenerates 1 HP / 2s.
-        // Cooldowns already running are not sped up, so start it just before the Winion comes
-        // back (covered or quiet), and drop it once that cut-price Winion is out, HP runs low,
-        // or an attack she cannot crawl out of is coming.
+        // Ritual (toggle, edge-triggered): while on she crawls at 15% speed, every Q / W she
+        // casts gets half its cooldown, and she loses 1 HP / 2s (never below 1: it ends itself
+        // there); ending it heals a quarter HP per second it ran. She abuses it: on the moment
+        // it is ready, and kept on for as long as it lasts, only dropped to escape an attack she
+        // cannot crawl out of.
         const sheltered = myWinions.some((w) => Math.abs(ai.x - w.x) < w.radius + 0.25);
         const unblockable =
           !sheltered &&
@@ -435,30 +460,22 @@ export function computeAiInput(
           (opponent.warriorId === 'hentopius' || opponent.warriorId === 'gods_knight') &&
           (opponent.ultCooldown <= 1.2 || opponent.tentacleWhipTimer > 0 || opponent.gkCastTimer > 0);
         if (ai.witchChanneling) {
-          // Turn it off once the halved Winion is cast, HP runs low, it has run long enough, or
-          // an area attack she cannot crawl out of is coming: Sunray / Hellfire, or a Tentacle
-          // Slap / God's Hand cast in her lane
-          const inLane = Math.abs(ai.x - opponent.x) < 1.4;
+          // Turn it off only for an area attack she cannot crawl out of: Sunray / Hellfire, or a
+          // Tentacle Slap / God's Hand cast in her lane
+          const laneX = opponent.tentacleWhipTimer > 0 ? opponent.tentacleLaneX : opponent.x;
+          const inLane = Math.abs(ai.x - laneX) < 1.4;
           const laneAoE =
             inLane && ((opponent.tentacleWhipTimer > 0 && !opponent.tentacleWhipResolved) || opponent.gkCastTimer > 0);
-          useUlt =
-            (ai.wCooldown > 0 && ai.wCdMult < 1 && ai.witchRitualTime > 0.3) || ai.hp <= 30 || ai.witchRitualTime >= 4.5 || unblockable || laneAoE;
+          useUlt = unblockable || laneAoE;
           break;
         }
         const lethalInbound = threats.some(
           (t) => t.timeToArrival < 0.9 && (t.proj.pierce === true || t.proj.damage >= ai.hp),
         );
-        const quiet = primaryThreat === null || primaryThreat.timeToArrival > 1.2;
-        // Worth the HP: a Winion about to be cast (so it gets the halved cooldown), with HP to spare
-        const benefits = ai.wCooldown < 1 && ai.hp > 40;
-        useUlt =
-          ready &&
-          benefits &&
-          !unblockable &&
-          !lethalInbound &&
-          !laneSkillReady &&
-          (sheltered || quiet) &&
-          skillRoll(59);
+        // On whenever it is ready, unless she would be caught crawling: an area attack, a
+        // lethal ball about to land, or a lane skill cast at her right now
+        const laneSkillCasting = laneSkillReady && (opponent.tentacleWhipTimer > 0 || opponent.gkCastTimer > 0);
+        useUlt = ready && !unblockable && !lethalInbound && !laneSkillCasting;
         break;
       }
       case 'boar':
@@ -471,6 +488,24 @@ export function computeAiInput(
         useUlt = ready && dxToOpponent < tune.aimTolerance + 0.6 && opponent.jumpTimer <= 0.2;
         break;
     }
+  }
+
+  // Aimed-leap warriors (Cat): every throw made mid-leap is aimed at the enemy, so leap on
+  // offense too, not just to dodge: whenever the leap is up, timed so the next throw (both
+  // Double Paw balls) leaves while airborne. Held back only when a ball in our lane would
+  // arrive right as we land.
+  const leapAims = aiHud.ultLeap && getWarriorDefinition(warriorId).leapAimsAttacks === true;
+  const airAimed = leapAims && ai.jumpTimer > 0;
+  if (leapAims && !useUlt && ai.ultCooldown <= 0 && ai.jumpTimer <= 0 && state.tick > 40 && !opponentAirborne) {
+    const throwSoon =
+      state.gameplayMode === 'classic'
+        ? ai.qCooldown <= 0.25 && ai.throwLockout <= 0.25
+        : ai.attackTimer > 0.04 && ai.attackTimer <= STANDARD_LEAP_DURATION_SEC - DOUBLE_PAW_DELAY_SEC - 0.15;
+    const landsIntoBall =
+      primaryThreat !== null &&
+      primaryThreat.timeToArrival > STANDARD_LEAP_DURATION_SEC - 0.1 &&
+      primaryThreat.timeToArrival < STANDARD_LEAP_DURATION_SEC + 0.35;
+    useUlt = throwSoon && !landsIntoBall && (desperate || tickNoise(state.tick >> 6, 59) < 0.55 + tune.leapAccuracy * 0.45);
   }
 
   // Personality: cheeky taunt after landing a hit or leaping a shot
@@ -493,22 +528,30 @@ export function computeAiInput(
   const canThrow = !opponentAirborne && ai.throwLockout <= 0 && state.tick > 24;
   const supersonic = ai.speedOfSoundTimer > 0;
   const shieldUp = ai.gkShieldUp;
-  // Tentacle Slap only lands in Hentopius's lane, so wait until lined up (or pressure)
-  const slapAligned = dxToOpponent < TENTACLE_SLAP_HALF_WIDTH + opponent.radius - 0.1;
   const useQ =
     canThrow &&
     ai.qCooldown <= 0 &&
     !shieldUp &&
     !aiHud.gkSwordOut &&
-    (warriorId === 'hentopius'
-      ? slapAligned || pressureTick
-      : aligned || pressureTick || supersonic || warriorId === 'gods_knight');
+    (aligned || pressureTick || supersonic || airAimed || warriorId === 'gods_knight');
   const sinceQ = CLASSIC_ATTACK_COOLDOWN - ai.qCooldown;
   const wReady = ai.wCooldown <= 0 && state.tick > 24;
   let secondaryW = canThrow && wReady && aligned;
   if (warriorId === 'sun') {
     // Sun Star: raise thorns when a ball is inbound (or occasionally to bait throws)
     secondaryW = wReady && (threats.length > 0 || (aligned && skillRoll(19)));
+  } else if (warriorId === 'hentopius') {
+    // Flick (toggle): arm it as a projectile closes in, a Tentacle Slap thrust nears our lane
+    // or a Sunray sweeps onto us. Never pressed while armed (that would switch it off).
+    secondaryW =
+      wReady &&
+      !deflecting &&
+      ((primaryThreat !== null &&
+        !primaryThreat.proj.isStuckSword &&
+        primaryThreat.timeToArrival < 0.7 &&
+        tickNoise(primaryThreat.proj.id, 43) < tune.leapAccuracy) ||
+        (slapApexIn > 0.04 && slapApexIn < 0.5) ||
+        (inBeam && opponent.sunrayPushTimer <= 0));
   } else if (warriorId === 'fastboy') {
     // Homing Ball finds its own way once past midcourt
     secondaryW = canThrow && wReady && skillRoll(23);
@@ -519,8 +562,9 @@ export function computeAiInput(
     );
     secondaryW = wReady && ai.demzoDigestTimer <= 0 && onMyHalf;
   } else if (warriorId === 'witch') {
-    // Summon Winion: spammable (earlier ones stay), so cast it whenever it is up with HP to spare
-    secondaryW = wReady && ai.hp > WITCH_WINION_HP_COST + 10;
+    // Summon Winion: spammable (earlier ones stay) and its HP cost never kills (it stops at
+    // 1 HP), so cast it whenever it is up
+    secondaryW = wReady;
   } else if (warriorId === 'boar') {
     // Iron Hide: put the armor on whenever it is off and W is ready
     secondaryW = wReady && ai.hideState !== 'up';
@@ -544,8 +588,9 @@ export function computeAiInput(
     ai.wCooldown <= 0 &&
     sinceQ >= 0.17 &&
     sinceQ <= 0.29 &&
-    tickNoise(state.tick >> 4, 7) < tune.comboRate &&
-    Math.abs(ai.x - opponent.x) < tune.aimTolerance + 0.5;
+    // Mid-leap throws aim themselves: always follow up
+    (airAimed ||
+      (tickNoise(state.tick >> 4, 7) < tune.comboRate && Math.abs(ai.x - opponent.x) < tune.aimTolerance + 0.5));
   return { moveX, ult: useUlt, taunt, q: useQ, w: useW };
 }
 

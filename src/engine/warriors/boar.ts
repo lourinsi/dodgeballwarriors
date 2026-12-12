@@ -6,12 +6,20 @@ import {
   BOAR_RAGE_MUD_DAMAGE_BONUS,
   BOAR_RAGE_MUD_RADIUS,
   BOAR_RAGE_SHIELD,
+  IRON_HIDE_ARMOR,
+  IRON_HIDE_BREAK_SLOW_MULT,
+  IRON_HIDE_BREAK_SLOW_SEC,
   IRON_HIDE_COOLDOWN_SEC,
+  IRON_HIDE_DOWN_MOVE_MULT,
   IRON_HIDE_REGEN_SEC,
+  IRON_HIDE_UP_MOVE_MULT,
   STANDARD_ATTACK_DAMAGE,
 } from '../constants';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
+
+/** A speed multiplier as the percentage it slows by (0.7 -> 30) */
+const pct = (mult: number): number => Math.round((1 - mult) * 100);
 
 /** Boar is raging: dash in, midline hold or dash home */
 export function isBoarRaging(fighter: Readonly<FighterState>): boolean {
@@ -29,12 +37,24 @@ function throwMud(fighter: FighterState, sim: GameSimulation): void {
 }
 
 /**
- * W: Iron Hide - put the mud armor on. It blocks the next hit, then shatters; the
- * cooldown starts on the shatter (not now), so this always returns false.
+ * W: Iron Hide - a toggle, on from the start of the match. On, its 10 armor soaks damage
+ * (slows / interrupts still land; the sim does it) until it runs out and shatters; the
+ * cooldown starts on the shatter (not now), so this always returns false. In Classic a fresh W press while it is
+ * on takes it off (no cooldown); Standard mode puts it on whenever it is ready and never
+ * takes it off.
  */
 function raiseIronHide(fighter: FighterState, sim: GameSimulation): boolean {
-  if (fighter.hideState === 'up') return false;
+  // (Classic calls this once per fresh W press: secondary.toggle)
+  if (fighter.hideState === 'up') {
+    if (sim.isClassicMode()) {
+      fighter.hideState = 'off';
+      sim.notifyHide(fighter, false);
+    }
+    return false;
+  }
   fighter.hideState = 'up';
+  // Armor left over from a toggle-off is kept; a fresh hide (after a shatter) is full
+  if (fighter.hideArmor <= 0) fighter.hideArmor = IRON_HIDE_ARMOR;
   sim.notifyHide(fighter, true);
   return false;
 }
@@ -49,9 +69,10 @@ function startRage(fighter: FighterState, sim: GameSimulation): boolean {
 /**
  * Boar - the tank.
  *  Q Mud Throw (1.0s): 15 dmg mud boulder (auto in Standard mode); 2x size, 20 dmg while raging.
- *  W Iron Hide (7.0s): armor that blocks the first hit, then shatters; the cooldown
- *              starts on the shatter (auto re-armed in Standard mode). While it is not
- *              on (broken or unused) Boar regenerates 1 HP every 2s.
+ *  W Iron Hide (5.0s): toggle armor, on from the start: 10 armor soaks damage (not
+ *              slows or interrupts); emptied it shatters (a 2s 85% slow); the
+ *              cooldown starts on the shatter (auto re-armed in Standard mode). On, Boar
+ *              moves at 50% speed; off (or on cooldown) at 70%, and regenerates 1 HP every 2s.
  *  E Rage      (7.0s, 5.0s): charges to the midline (immune while dashing), strafes it
  *              with a 20 HP damage shield and 2x mud, then charges home (immune) and
  *              the cooldown starts.
@@ -66,7 +87,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
   taunts: ['OINK-RAWR!', 'Iron hide!', 'Come at me!', 'Oink oink!'],
   innate: {
     name: 'Mud Tank',
-    description: 'Auto-throws mud every 1s. Iron Hide soaks a hit, and Rage takes the fight to the midline.',
+    description: "Auto-throws mud every 1s. Iron Hide armor soaks damage, and Rage takes the fight to the midline.",
   },
   primary: {
     name: 'Mud Throw',
@@ -78,8 +99,9 @@ export const BOAR_WARRIOR: WarriorDefinition = {
     name: 'Iron Hide',
     shortLabel: 'HIDE',
     icon: '🛡️',
-    description: `Put on mud armor that blocks the first hit, then shatters. The ${IRON_HIDE_COOLDOWN_SEC}s cooldown starts when it breaks (re-armed automatically in Standard mode). While it is not on (broken or unused) you regenerate 1 HP every ${IRON_HIDE_REGEN_SEC}s.`,
+    description: `Toggle mud armor (on from the start): ${IRON_HIDE_ARMOR} armor soaks damage before your HP. When it runs out it shatters, staggering you (${pct(IRON_HIDE_BREAK_SLOW_MULT)}% slow for ${IRON_HIDE_BREAK_SLOW_SEC}s). It soaks damage only: slows and interrupts still land. Armor left when you take it off is kept. Heavy: ${pct(IRON_HIDE_UP_MOVE_MULT)}% slower while on, ${pct(IRON_HIDE_DOWN_MOVE_MULT)}% slower while off or broken. The ${IRON_HIDE_COOLDOWN_SEC}s cooldown starts when it breaks (re-armed automatically in Standard mode). While it is not on you regenerate 1 HP every ${IRON_HIDE_REGEN_SEC}s.`,
     maxCooldown: IRON_HIDE_COOLDOWN_SEC,
+    toggle: true,
     onUse: raiseIronHide,
   },
   ultimate: {

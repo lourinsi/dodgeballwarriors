@@ -1,26 +1,45 @@
 import {
   HOMING_PRE_SPEED,
   HOMING_STUN_SEC,
-  SKILL_COOLDOWN_SEC,
+  FASTBOY_DASH_BALL_COOLDOWN_SEC,
+  FASTBOY_HOMING_COOLDOWN_SEC,
+  FASTBOY_SOS_COOLDOWN_SEC,
   SOS_CHANNEL_MAX_SEC,
+  SOS_CRAMP_SEC,
+  SOS_CRAMP_SLOW_MULT,
   SOS_DURATION_SEC,
   SOS_MAX_DURATION_SEC,
   SOS_HP_COST,
+  SOS_Q_DAMAGE,
   SOS_Q_SPEED,
+  STANDARD_ATTACK_DAMAGE,
   STANDARD_ATTACK_SPEED,
+  SELF_CAST_SPEED_MULT,
+  SLOW_SPEED_MULT,
 } from '../constants';
 import type { FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 
-/** Q: Dash Ball - double speed (and 0.22s recast) during Speed of Sound */
+/**
+ * Q: Dash Ball. During Speed of Sound: double speed, 0.22s recast, 5 damage each (Ink still
+ * adds on top), and each one is aimed at the opponent's spot at
+ * the throw (like a Winion eyeball, but it stays visible)
+ */
 function fireDashBall(fighter: FighterState, sim: GameSimulation): void {
+  const supersonic = fighter.speedOfSoundTimer > 0;
   sim.spawnProjectile(fighter, {
     visualType: 'fastboy_bolt',
-    speed: fighter.speedOfSoundTimer > 0 ? SOS_Q_SPEED : STANDARD_ATTACK_SPEED,
+    speed: supersonic ? SOS_Q_SPEED : STANDARD_ATTACK_SPEED,
+    aimX: supersonic ? sim.getOpponent(fighter).x : undefined,
+    damage: supersonic ? SOS_Q_DAMAGE : STANDARD_ATTACK_DAMAGE,
   });
 }
 
-/** W: Homing Ball - drifts at 7, surges to 29 + homes for 0.5s past midline; 15 dmg + 2s 97% slow */
+/**
+ * W: Homing Ball - drifts at 7, surges to 29 + homes for 0.5s past midline; 15 dmg + 2s 85%
+ * slow. Against a raging Boar on the midline it turns sideways there and chases him along
+ * the line until it hits him or the side wall (run by the sim).
+ */
 function fireHomingBall(fighter: FighterState, sim: GameSimulation): boolean {
   sim.spawnProjectile(fighter, {
     visualType: 'fastboy_homing',
@@ -36,34 +55,34 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
   name: 'Fastboy',
   maxHp: 100,
   baseMoveSpeed: 9.8,
-  attackInterval: 1.0,
+  attackInterval: FASTBOY_DASH_BALL_COOLDOWN_SEC,
   projectileVisual: 'fastboy_bolt',
   extraProjectileVisuals: ['fastboy_homing'],
   taunts: ['Fast!', 'Gotta zoom!', 'Catch me!', 'Too slow~'],
   innate: {
     name: 'Dash Ball & Homing Ball',
-    description: 'Auto-throws a Dash Ball every 1s and a Homing Ball every 5s that surges at you past midcourt and slows.',
+    description: `Auto-throws a Dash Ball every ${FASTBOY_DASH_BALL_COOLDOWN_SEC}s and a Homing Ball every ${FASTBOY_HOMING_COOLDOWN_SEC}s that surges at you past midcourt and slows.`,
   },
   primary: {
     name: 'Dash Ball',
     shortLabel: 'Dash',
-    description: 'Throws a speed ball (15 dmg). 1s cooldown, 0.22s at 2x speed during Speed of Sound.',
+    description: `Throws a speed ball (${STANDARD_ATTACK_DAMAGE} dmg). ${FASTBOY_DASH_BALL_COOLDOWN_SEC}s cooldown. During Speed of Sound: 0.22s cooldown, 2x speed, ${SOS_Q_DAMAGE} dmg each, and each one is aimed at where the enemy stands.`,
   },
   onPrimary: fireDashBall,
   secondary: {
     name: 'Homing Ball',
     shortLabel: 'HOME',
     icon: '🎯',
-    description: 'A slow ball that surges to 4x speed past midcourt and curves at the enemy for 0.5s. 15 dmg + 2s 97% slow.',
-    maxCooldown: SKILL_COOLDOWN_SEC,
+    description: `A slow ball that surges to 4x speed past midcourt and curves at the enemy for 0.5s. Against a raging Boar holding the midline it turns sideways there and chases him along the line until it hits him or the wall. 15 dmg + 2s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow.`,
+    maxCooldown: FASTBOY_HOMING_COOLDOWN_SEC,
     onUse: fireHomingBall,
   },
   ultimate: {
     name: 'Speed of Sound',
     shortLabel: 'SONIC',
     icon: '⚡',
-    description: `HOLD to charge (up to ${SOS_CHANNEL_MAX_SEC}s): you crawl at 10% speed and cannot cast, and your evade chance climbs from 0% to 100%. Release to go supersonic for ${SOS_DURATION_SEC}s at no charge, scaling up to ${SOS_MAX_DURATION_SEC}s at full charge: 1.85x speed, no Q cooldown, 2x-speed balls, and that evade chance against every attack. Costs ${SOS_HP_COST} HP.`,
-    maxCooldown: SKILL_COOLDOWN_SEC,
+    description: `HOLD to charge (up to ${SOS_CHANNEL_MAX_SEC}s): you crawl at ${Math.round(SELF_CAST_SPEED_MULT * 100)}% speed and cannot cast, and your evade chance climbs from 0% to 100%. Release to go supersonic for ${SOS_DURATION_SEC}s at no charge, scaling up to ${SOS_MAX_DURATION_SEC}s at full charge: 1.85x speed, no Q cooldown, 2x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy, and that evade chance against every attack. Costs ${SOS_HP_COST} HP. When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower for ${SOS_CRAMP_SEC}s. The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts when the supersonic run ends; a charge that gets interrupted costs no cooldown.`,
+    maxCooldown: FASTBOY_SOS_COOLDOWN_SEC,
     kind: 'channel',
   },
   onAutoAttackCycle: fireDashBall,

@@ -67,8 +67,12 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.demzoHellfireCastTimer = 0;
       f.tentacleWhipTimer = 0;
       f.tentacleWhipBlockedAt = -1;
-      f.tentacleDeflectTimer = 0;
+      f.tentacleFlickArmed = false;
+      f.gkParryTimer = 0;
       f.tentacleFlickTimer = 0;
+      f.tentacleSnareTimer = 0;
+      f.sosCrampTimer = 0;
+      f.hideBreakSlowTimer = 0;
       f.statuses.slowed = 0;
       f.witchChanneling = false;
       f.witchBrewActive = false;
@@ -109,6 +113,8 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           f.sunThornsTimer = half - since;
           f.wCooldown = 5 - since;
           f.gkShieldUp = true;
+          // Aegis: waits a beat, then shows the active parry window
+          f.gkParryTimer = since > 0.6 ? Math.max(0.05, 2 - (since - 0.6)) : 0;
           // Witch: Winion pops up in front of her and spits on a loop (dies into smoke at the switch)
           winion.active = true;
           winion.x = e.x;
@@ -131,11 +137,11 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           f.gkCastTimer = Math.max(0, GODS_HAND_CAST_SEC - castAge);
           // Demzo spews fire for the 1s cast; Hentopius holds his parry wheel
           f.demzoHellfireCastTimer = Math.max(0, 1 - since);
-          // Cock for 0.85s, then snap (flick) for 0.34s, looping
-          const flickCycle = since % 1.4;
-          f.tentacleDeflectTimer = Math.max(0, 0.85 - flickCycle);
-          f.tentacleFlickDir = 1;
-          f.tentacleFlickTimer = flickCycle > 0.85 ? Math.max(0, 0.34 - (flickCycle - 0.85)) : 0;
+          // Flick armed: the parry wheel whirls the whole time, snapping a flick every 0.7s
+          const flickCycle = since % 0.7;
+          f.tentacleFlickArmed = true;
+          f.tentacleFlickDir = Math.floor(since / 0.7) % 2 ? 1 : -1;
+          f.tentacleFlickTimer = flickCycle < 0.34 ? 0.34 - flickCycle : 0;
           f.sunrayTimer = half - since;
           f.sunrayX = e.x + Math.sin(t * 2.2) * 3;
           f.ultCooldown = f.ultMaxCooldown - since;

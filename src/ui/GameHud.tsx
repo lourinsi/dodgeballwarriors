@@ -8,7 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { BOAR_RAGE_SHIELD, MATCH_DURATION_SEC, getTeamPalette } from '../engine/constants';
+import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR, MATCH_DURATION_SEC, getTeamPalette } from '../engine/constants';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import {
   type FighterHud,
@@ -56,18 +56,20 @@ function Badge({ className, title, children }: { className: string; title?: stri
 
 function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' | 'end' }) {
   const items: ReactNode[] = [];
-  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed: 97% slower for 2s">🐌 SLOWED</Badge>);
-  if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks: Tentacle Slap deals +${fighter.inkStacks * 5}`}>INK x{fighter.inkStacks}</Badge>);
+  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed (85% each from God's Hand / Homing Ball, a Tentacle Slap, cramps and shatters; they stack, up to 97%)">🐌 SLOWED</Badge>);
+  if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max 10): every hit you take deals +${fighter.inkStacks} damage`}>INK x{fighter.inkStacks}</Badge>);
   if (fighter.siphonStacks > 0) items.push(<Badge key="souls" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/60" title={`Souls eaten: +${fighter.siphonStacks * 8}% size`}>SOULS x{fighter.siphonStacks}</Badge>);
   if (fighter.poopStacks > 0) items.push(<Badge key="poop" className="bg-lime-700/85 text-lime-50 ring-1 ring-lime-300/50" title="Poop slow">💩 x{fighter.poopStacks}</Badge>);
   if (fighter.digesting) items.push(<Badge key="digest" className="bg-red-800/85 text-red-50">DIGESTING</Badge>);
   if (fighter.regenerating) items.push(<Badge key="regen" className="bg-emerald-700/85 text-emerald-50" title="Regenerating: +1 HP every 2s">✚ REGEN</Badge>);
   if (fighter.boarBrawling) items.push(<Badge key="brawl" className="bg-amber-600/95 text-amber-50 ring-1 ring-red-400/80" title="Boar vs Boar brawl: both take 20 damage">🐗💥 BRAWL!</Badge>);
-  if (fighter.boarRaging) items.push(<Badge key="rage" className="bg-red-700/90 text-orange-50 ring-1 ring-orange-300/70" title="Rage: midline hold, 20 HP shield, 2x mud">🔥 RAGE{fighter.boarRageLeft > 0 ? ` ${fighter.boarRageLeft.toFixed(1)}s` : ''}</Badge>);
-  if (fighter.hideState === 'up') items.push(<Badge key="hide" className="bg-slate-500/85 text-white" title="Iron Hide: blocks the next hit">🛡 IRON HIDE</Badge>);
-  if (fighter.gkShieldUp) items.push(<Badge key="aegis" className="bg-yellow-600/85 text-yellow-50">🛡 AEGIS</Badge>);
+  if (fighter.boarRaging) items.push(<Badge key="rage" className="bg-red-700/90 text-orange-50 ring-1 ring-orange-300/70" title={`Rage: midline hold, ${BOAR_RAGE_SHIELD} HP shield, 2x mud`}>🔥 RAGE{fighter.boarRageLeft > 0 ? ` ${fighter.boarRageLeft.toFixed(1)}s` : ''}</Badge>);
+  if (fighter.hideState === 'up') items.push(<Badge key="hide" className="bg-slate-500/85 text-white" title="Iron Hide: armor soaks damage until it shatters (slows and interrupts still land). 50% slower while on">🛡 IRON HIDE</Badge>);
+  if (fighter.gkShieldUp) items.push(fighter.gkParryLeft > 0
+    ? <Badge key="aegis" className="bg-yellow-500/95 text-yellow-950 ring-1 ring-yellow-200/80" title="Divine Aegis active parry: every ball is launched diagonally">🛡 PARRY {fighter.gkParryLeft.toFixed(1)}s</Badge>
+    : <Badge key="aegis" className="bg-yellow-600/85 text-yellow-50" title="Divine Aegis: the first hit starts a 2s active parry">🛡 AEGIS</Badge>);
   if (fighter.gkSwordOut) items.push(<Badge key="sword" className="bg-amber-700/85 text-amber-50" title="Sacred Sword is out: Q locked until it despawns">🗡 SWORD OUT</Badge>);
-  if (fighter.tentacleDeflecting) items.push(<Badge key="flick" className="bg-cyan-700/85 text-cyan-50">🐙 FLICK</Badge>);
+  if (fighter.tentacleDeflecting) items.push(<Badge key="flick" className="bg-cyan-700/85 text-cyan-50" title="Flick armed: the first attack that touches him is flicked back 1.25x faster and 1.5x larger">🌀 FLICK ARMED</Badge>);
   if (fighter.sunThornsActive) items.push(<Badge key="thorns" className="bg-amber-600/85 text-amber-50">🌟 THORNS</Badge>);
   if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀ SUNRAY</Badge>);
   if (fighter.witchChannelActive) {
@@ -165,6 +167,18 @@ function FighterCard({
               {Math.ceil(fighter.hp)} / {fighter.maxHp}
             </span>
           </div>
+          {fighter.hideArmor > 0 && (
+            <div className="mt-1 flex items-center gap-1.5" title="Iron Hide armor: soaks damage before HP, shatters when emptied">
+              <span className="text-[8px] font-black uppercase tracking-wider text-slate-200">🪨 Armor</span>
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-900 ring-1 ring-slate-300/50">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-slate-500 via-slate-300 to-stone-100 shadow-[0_0_6px_rgba(226,232,240,0.6)] transition-[width] duration-150"
+                  style={{ width: `${Math.round(Math.min(1, fighter.hideArmor / IRON_HIDE_ARMOR) * 100)}%` }}
+                />
+              </div>
+              <span className="text-[10px] font-black tabular-nums text-slate-100">{Math.ceil(fighter.hideArmor)}</span>
+            </div>
+          )}
           {fighter.rageShield > 0 && (
             <div className="mt-1 flex items-center gap-1.5" title="Rage shield: soaks damage before HP">
               <span className="text-[8px] font-black uppercase tracking-wider text-amber-200">🛡 Shield</span>
@@ -290,7 +304,7 @@ function ultStateText(f: FighterHud): string | null {
   if (f.sosChanneling) return `${Math.round(f.sosCharge * 100)}%`;
   if (f.ultLeap) return 'AIRBORNE';
   if (f.sunrayActive) return 'BEAM';
-  if (f.tentacleDeflecting) return 'FLICK';
+  if (f.tentacleOut) return 'SLAP!';
   if (f.hellfireCasting) return 'FIRE!';
   if (f.speedOfSoundActive) return 'SONIC';
   return 'ACTIVE';
@@ -370,7 +384,7 @@ function UltButton({
 /** Q / W displays from the HUD: Classic shows the manual cooldowns, Standard the live auto-cast timers */
 function buildSkills(f: FighterHud, classic: boolean): { q: SkillState; w: SkillState | null } {
   const meta = getWarriorMeta(f.warriorId);
-  const qLocked = f.gkSwordOut ? 'OUT' : f.tentacleOut ? 'OUT' : undefined;
+  const qLocked = f.gkSwordOut ? 'OUT' : undefined;
   const q: SkillState = {
     icon: meta.qIcon,
     slot: 'Q',
@@ -387,8 +401,12 @@ function buildSkills(f: FighterHud, classic: boolean): { q: SkillState; w: Skill
     remaining: f.gkShieldUp ? 0 : f.wCooldown,
     max: f.wMaxCooldown,
     activeText: f.gkShieldUp
-      ? 'RAISED'
-      : f.warriorId === 'boar' && f.hideState === 'up'
+      ? f.gkParryLeft > 0
+        ? `PARRY ${f.gkParryLeft.toFixed(1)}s`
+        : 'RAISED'
+      : f.tentacleDeflecting
+        ? 'ARMED'
+        : f.warriorId === 'boar' && f.hideState === 'up'
         ? 'ARMORED'
         : !classic && f.winionActive
           ? 'ON GUARD'

@@ -1,5 +1,6 @@
 import {
   DEMZO_DIGEST_SEC,
+  DEMZO_EMBER_COOLDOWN_SEC,
   DEMZO_GRAB_SEC,
   FIGHTER_RADIUS,
   HELLFIRE_CAST_SEC,
@@ -141,19 +142,19 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
   name: 'Demzo',
   maxHp: 100,
   baseMoveSpeed: 7.8,
-  attackInterval: 1.0,
+  attackInterval: DEMZO_EMBER_COOLDOWN_SEC,
   projectileVisual: 'demzo_ember',
   extraProjectileVisuals: ['demzo_hellfire'],
   taunts: ['Feel the heat!', 'Hehehe~', 'Your soul looks tasty!', 'Burn, baby!'],
   innate: {
     name: 'Ember Toss & Soul Siphon',
     description:
-      'Auto-throws an ember every 1s. Soul Siphon eats enemy balls that cross onto his half (+5 HP, grows bigger).',
+      `Auto-throws an ember every ${DEMZO_EMBER_COOLDOWN_SEC}s. Soul Siphon eats enemy balls that cross onto his half (+5 HP, grows bigger).`,
   },
   primary: {
     name: 'Ember Toss',
     shortLabel: 'Ember',
-    description: 'Throws a burning ember (15 dmg). 1s cooldown.',
+    description: `Throws a burning ember (15 dmg). ${DEMZO_EMBER_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: fireEmber,
   secondary: {

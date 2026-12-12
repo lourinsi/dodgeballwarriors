@@ -68,7 +68,7 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
     t: 0,
   });
 
-  // Rage: crimson fire aura + translucent shield dome (fades as the 20 HP shield drains)
+  // Rage: crimson fire aura + translucent shield dome (fades as the Rage shield drains)
   const rageRef = useRef<Group>(null);
   const rageColumnMatRef = useRef<MeshBasicMaterial>(null);
   const rageRingMatRef = useRef<MeshBasicMaterial>(null);
@@ -375,7 +375,7 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
         ))}
       </group>
 
-      {/* Rage shield: translucent molten dome, fading as the 20 HP shield drains */}
+      {/* Rage shield: translucent molten dome, fading as the Rage shield drains */}
       <mesh ref={rageDomeRef} position={[0, SHELL_Y, 0]} visible={false}>
         <sphereGeometry args={[1, 32, 20]} />
         <meshStandardMaterial

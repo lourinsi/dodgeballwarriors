@@ -1,7 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
+import { SOS_CRAMP_SEC } from '../engine/constants';
 import { isUltReady } from '../engine/ultReady';
+import { crampCaption } from '../ui/crampLines';
 import type { SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { ProjectilesLayer } from './ProjectilesLayer';
@@ -34,8 +36,10 @@ const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
   'hp_cost',
   'winion_death',
   'rage_shield',
+  'hide_armor',
   'boar_brawl',
   'interrupt',
+  'sos_cramp',
 ]);
 
 export type TauntBubbleProjectHandler = (
@@ -56,6 +60,12 @@ export type OverheadPlateProjectHandler = (
   maxHp: number,
   ultReady: boolean,
   visible: boolean,
+  /** Gag caption floating above the plate (Fastboy's post-Speed-of-Sound cramp), or null */
+  caption: string | null,
+  /** Iron Hide armor while it is on (0 = no bar) */
+  armor: number,
+  /** Rage damage shield left (0 = no bar) */
+  shield: number,
 ) => void;
 
 /** Height above the fighter's feet where the overhead plate stack sits (world units) */
@@ -157,6 +167,11 @@ function SceneOverlayProjector({
           fighter.maxHp,
           isUltReady(fighter),
           vec.z < 1,
+          fighter.sosCrampTimer > 0
+            ? crampCaption(fighter.sosCrampCount, SOS_CRAMP_SEC - fighter.sosCrampTimer)
+            : null,
+          fighter.hideState === 'up' ? fighter.hideArmor : 0,
+          fighter.boarRageShield,
         );
       }
       if (!onProjectTaunt) continue;

@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import { getTeamPalette } from '../engine/constants';
+import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR, getTeamPalette } from '../engine/constants';
 import type { Team } from '../engine/types';
 
 export type OverheadPlateDomRefs = [HTMLDivElement | null, HTMLDivElement | null];
@@ -13,6 +13,12 @@ export interface OverheadPlateFrame {
   ultReady: boolean;
   /** Fighter is in front of the camera */
   visible: boolean;
+  /** Gag caption floating above the plate (e.g. Fastboy's cramp lines), or null */
+  caption: string | null;
+  /** Iron Hide armor left while it is on (0 hides the bar) */
+  armor: number;
+  /** Boar Rage damage shield left (0 hides the bar) */
+  shield: number;
 }
 
 /** What was last written to a plate, so a frame only touches the DOM when something changed */
@@ -21,6 +27,9 @@ interface PlateCache {
   pct: number;
   ult: boolean;
   shown: boolean;
+  caption: string | null;
+  armor: number;
+  shield: number;
 }
 
 const plateCache = new WeakMap<HTMLDivElement, PlateCache>();
@@ -32,7 +41,7 @@ const plateCache = new WeakMap<HTMLDivElement, PlateCache>();
 export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame): void {
   let cache = plateCache.get(el);
   if (!cache) {
-    cache = { text: '', pct: -1, ult: false, shown: false };
+    cache = { text: '', pct: -1, ult: false, shown: false, caption: null, armor: -1, shield: -1 };
     plateCache.set(el, cache);
   }
   if (cache.shown !== frame.visible) {
@@ -56,12 +65,61 @@ export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame
     const fill = el.querySelector<HTMLElement>('[data-plate-fill]');
     if (fill) fill.style.width = `${pct}%`;
   }
+  const armor = Math.max(0, Math.ceil(frame.armor));
+  if (armor !== cache.armor) {
+    cache.armor = armor;
+    paintSubBar(el, 'armor', armor, IRON_HIDE_ARMOR);
+  }
+  const shield = Math.max(0, Math.ceil(frame.shield));
+  if (shield !== cache.shield) {
+    cache.shield = shield;
+    paintSubBar(el, 'shield', shield, BOAR_RAGE_SHIELD);
+  }
   const ult = frame.ultReady && el.dataset.ultEnabled === '1';
   if (ult !== cache.ult) {
     cache.ult = ult;
     const badge = el.querySelector<HTMLElement>('[data-plate-ult]');
     if (badge) badge.style.visibility = ult ? 'visible' : 'hidden';
   }
+  if (frame.caption !== cache.caption) {
+    cache.caption = frame.caption;
+    const cap = el.querySelector<HTMLElement>('[data-plate-caption]');
+    if (cap) {
+      cap.textContent = frame.caption ?? '';
+      cap.style.display = frame.caption ? '' : 'none';
+      // Re-trigger the pop-in wobble each time the line changes
+      cap.classList.remove('is-new');
+      if (frame.caption) {
+        void cap.offsetWidth;
+        cap.classList.add('is-new');
+      }
+    }
+  }
+}
+
+/** Shows / hides one of the thin bars under the HP plate (Iron Hide armor, Rage shield) and sets its fill + number */
+function paintSubBar(el: HTMLDivElement, kind: 'armor' | 'shield', value: number, max: number): void {
+  const row = el.querySelector<HTMLElement>(`[data-plate-${kind}]`);
+  if (!row) return;
+  row.style.display = value > 0 ? 'flex' : 'none';
+  if (value <= 0) return;
+  const fill = row.querySelector<HTMLElement>('[data-sub-fill]');
+  if (fill) fill.style.width = `${Math.round(Math.min(1, value / Math.max(1, max)) * 100)}%`;
+  const num = row.querySelector<HTMLElement>('[data-sub-text]');
+  if (num) num.textContent = String(value);
+}
+
+/** One thin bar under the HP plate (hidden until paintSubBar shows it) */
+function SubBar({ kind, icon, fill, ring, text }: { kind: 'armor' | 'shield'; icon: string; fill: string; ring: string; text: string }) {
+  return (
+    <div {...{ [`data-plate-${kind}`]: '' }} className="w-[78px] items-center gap-[3px]" style={{ display: 'none' }}>
+      <span className="text-[8px] leading-none">{icon}</span>
+      <div className={`relative h-[5px] flex-1 overflow-hidden rounded-full bg-slate-950/85 ring-1 ${ring}`}>
+        <div data-sub-fill="" className={`h-full rounded-full transition-[width] duration-150 ease-out ${fill}`} style={{ width: '100%' }} />
+      </div>
+      <span data-sub-text="" className={`min-w-[12px] text-right font-mono text-[8.5px] font-black leading-none tabular-nums ${text} [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]`} />
+    </div>
+  );
 }
 
 /**
@@ -91,6 +149,7 @@ export function OverheadPlates({
             className="pointer-events-none absolute left-0 top-0 z-[15] flex flex-col items-center gap-[3px]"
             style={{ opacity: 0, willChange: 'transform' }}
           >
+            <span data-plate-caption="" className="overhead-caption" style={{ display: 'none' }} />
             <div
               className="relative h-[14px] w-[78px] overflow-hidden rounded-[5px] bg-slate-950/85 shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
               style={{ boxShadow: `0 0 0 1.5px ${palette.dark}, 0 2px 6px rgba(0,0,0,0.55)` }}
@@ -105,6 +164,8 @@ export function OverheadPlates({
                 className="absolute inset-0 flex items-center justify-center font-mono text-[9.5px] font-black tabular-nums leading-none text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]"
               />
             </div>
+            <SubBar kind="armor" icon="🪨" fill="bg-gradient-to-r from-slate-500 via-slate-300 to-stone-100" ring="ring-slate-300/60" text="text-slate-100" />
+            <SubBar kind="shield" icon="🛡" fill="bg-gradient-to-r from-orange-500 via-amber-300 to-yellow-100" ring="ring-amber-300/60" text="text-amber-100" />
             <span
               data-plate-ult=""
               className="overhead-ult-badge whitespace-nowrap rounded-full px-2 text-[9px] font-black leading-[15px] tracking-wider text-amber-50"

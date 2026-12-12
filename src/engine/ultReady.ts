@@ -3,8 +3,8 @@ import { getWarriorDefinition } from './warriors/registry';
 
 /**
  * Whether a fighter's E (Ultimate) is in effect right now: airborne leap, or any channel /
- * cast / stance (Sunray, Speed of Sound, Witch's Ritual, God's Hand, Hellfire, Flick,
- * Boar's Rage).
+ * cast / stance (Sunray, Speed of Sound, Witch's Ritual, God's Hand, Hellfire, Tentacle
+ * Slap, Boar's Rage).
  */
 export function isUltActive(fighter: Readonly<FighterState>, warrior: WarriorDefinition): boolean {
   const kind = warrior.ultimate.kind ?? 'leap';
@@ -16,7 +16,7 @@ export function isUltActive(fighter: Readonly<FighterState>, warrior: WarriorDef
     fighter.witchChanneling ||
     fighter.gkCastTimer > 0 ||
     fighter.demzoHellfireCastTimer > 0 ||
-    fighter.tentacleDeflectTimer > 0 ||
+    fighter.tentacleWhipTimer > 0 ||
     fighter.boarRageTimer > 0 ||
     fighter.boarDashingMid ||
     fighter.boarDashingHome

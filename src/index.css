@@ -116,6 +116,47 @@ body,
   text-shadow: 0 0 12px rgba(244, 63, 94, 0.7);
 }
 
+.combat-popup[data-variant="cramp"] {
+  font-size: 24px;
+  color: #fed7aa;
+  -webkit-text-stroke: 5px #7c2d12;
+  paint-order: stroke fill;
+  text-shadow: 0 2px 0 #431407, 0 0 14px rgba(249, 115, 22, 0.8);
+}
+
+/* Gag caption above an overhead plate (Fastboy's post-Speed-of-Sound cramp lines) */
+.overhead-caption {
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-family: "Arial Black", "Segoe UI Black", Impact, system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.02em;
+  line-height: 16px;
+  color: #fff7ed;
+  background: linear-gradient(90deg, #c2410c, #ea580c 50%, #c2410c);
+  box-shadow: 0 0 0 1.5px #431407, 0 2px 6px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.8);
+  animation: overhead-caption-wobble 0.6s ease-in-out infinite;
+}
+
+.overhead-caption.is-new {
+  animation: overhead-caption-pop 0.22s ease-out, overhead-caption-wobble 0.6s ease-in-out 0.22s infinite;
+}
+
+@keyframes overhead-caption-wobble {
+  0%, 100% { transform: rotate(-3deg) translateY(0); }
+  50% { transform: rotate(3deg) translateY(-2px); }
+}
+
+@keyframes overhead-caption-pop {
+  from { transform: scale(0.4) rotate(-8deg); opacity: 0; }
+  60% { transform: scale(1.18) rotate(4deg); opacity: 1; }
+  to { transform: scale(1) rotate(0deg); }
+}
+
 .combat-popup[data-variant="cost"] {
   font-size: 22px;
   color: #fb7185;
@@ -657,6 +698,8 @@ body,
   .ult-e-ready-pulse,
   .hp-critical,
   .overhead-ult-badge,
+  .overhead-caption,
+  .overhead-caption.is-new,
   .settings-pop-in {
     animation: none;
   }

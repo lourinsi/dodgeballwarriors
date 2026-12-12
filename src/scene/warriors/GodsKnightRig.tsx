@@ -83,8 +83,10 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
         aegisRef.current.position.y = 0.72 + Math.sin(t * 3) * 0.015;
       }
       if (aegisGlowRef.current && aegisGlowMatRef.current) {
-        aegisGlowMatRef.current.opacity = (0.18 + Math.sin(t * 6) * 0.06) * k;
-        aegisGlowRef.current.scale.setScalar(1 + Math.sin(t * 6) * 0.04);
+        // Active parry window: the glow blazes and throbs fast until the shield drops
+        const parrying = shieldUp && fighter.gkParryTimer > 0 ? 1 : 0;
+        aegisGlowMatRef.current.opacity = (0.18 + Math.sin(t * 6) * 0.06 + parrying * (0.4 + Math.sin(t * 24) * 0.12)) * k;
+        aegisGlowRef.current.scale.setScalar(1 + Math.sin(t * 6) * 0.04 + parrying * (0.22 + Math.sin(t * 24) * 0.05));
       }
       if (bucklerRef.current) bucklerRef.current.visible = k < 0.5;
       const armL = refs.armL.current;

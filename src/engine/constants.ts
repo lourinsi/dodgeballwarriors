@@ -34,10 +34,12 @@ export const SPAWN_PEDESTAL_RADIUS = 0.85;
 export const STANDARD_ATTACK_DAMAGE = 15;
 export const STANDARD_ATTACK_SPEED = 14;
 export const STANDARD_ATTACK_RADIUS = 0.45;
-/** Auto-attack cycle length and Cat's Double Paw follow-up spacing */
-export const AUTO_ATTACK_INTERVAL_SEC = 1.0;
+/** Cat's Double Paw follow-up spacing */
 export const DOUBLE_PAW_DELAY_SEC = 0.18;
-/** Classic mode (manual QWER) tuning */
+/**
+ * Classic mode (manual QWER) tuning. CLASSIC_ATTACK_COOLDOWN is only the fallback for a
+ * plain Q / W throw of a warrior without its own (every current warrior sets its own).
+ */
 export const CLASSIC_ATTACK_COOLDOWN = 0.85;
 export const CLASSIC_THROW_LOCKOUT = 0.12;
 /** Taunts (both modes) */
@@ -123,6 +125,15 @@ export const TEAM_COLORS: Readonly<Record<TeamId, TeamPalette>> = {
   },
 } as const;
 
+/**
+ * Game rounding for HP / damage / heals: halves always round UP (7.5 -> 8, 2.5 -> 3), the
+ * rest to the nearest whole number. The tiny epsilon absorbs float drift from summed frame
+ * times (e.g. a 10s Ritual adds up to 9.99999...s).
+ */
+export function roundHalfUp(value: number): number {
+  return Math.floor(value + 0.5 + 1e-6);
+}
+
 export function getTeamPalette(team: 0 | 1): TeamPalette {
   return team === 0 ? TEAM_COLORS.blue : TEAM_COLORS.red;
 }
@@ -140,21 +151,30 @@ export const BOAR_POOP_PINCER_X = 2.0;
 export const POOP_SLOW_PER_STACK = 0.25;
 export const POOP_MAX_STACKS = 4;
 export const POOP_MAX_SLOW = 0.75;
-/** Iron Hide (Boar W): blocks the first hit, shatters, then this cooldown starts */
-export const IRON_HIDE_COOLDOWN_SEC = 7.0;
+/** Iron Hide (Boar W): this much armor soaks damage (slows / interrupts still land); emptied it shatters, then the cooldown starts */
+export const IRON_HIDE_ARMOR = 15;
+export const IRON_HIDE_COOLDOWN_SEC = 5.0;
 /** Boar regenerates this much every IRON_HIDE_REGEN_SEC while Iron Hide is not on (broken or unused) */
 export const IRON_HIDE_REGEN_HP = 1;
 export const IRON_HIDE_REGEN_SEC = 2.0;
+/** Boar moves at 50% speed while Iron Hide is on, 70% while it is off (toggled off or broken / on cooldown) */
+export const IRON_HIDE_UP_MOVE_MULT = 0.5;
+export const IRON_HIDE_DOWN_MOVE_MULT = 0.7;
+/** The moment Iron Hide shatters Boar staggers: an 85% slow for this long */
+export const IRON_HIDE_BREAK_SLOW_SEC = 2.0;
+export const IRON_HIDE_BREAK_SLOW_MULT = 0.15;
 /** Boar E Rage: charge to the midline, hold it with a damage shield, then charge home */
 export const BOAR_RAGE_COOLDOWN_SEC = 5.0;
 /** Rage lasts this long from the press (the dash in counts), then Boar charges home */
 export const BOAR_RAGE_DURATION_SEC = 5.0;
-/** Damage shield (HP) for the duration; Iron Hide, if up, still takes the first hit */
-export const BOAR_RAGE_SHIELD = 40;
+/** Damage shield (HP) for the duration; Iron Hide armor, if up, soaks damage before it */
+export const BOAR_RAGE_SHIELD = 25;
 /** Dash speed to the midline and back (immune while dashing) */
 export const BOAR_RAGE_DASH_SPEED = 16;
-/** Boar holds this z while raging (the center line) */
+/** The center line Boar charges to when raging */
 export const BOAR_RAGE_MID_Z = 0;
+/** ...he stops just short of it, this far back on his own side (two raging Boars can trade mud) */
+export const BOAR_RAGE_HOLD_GAP_Z = 1.0;
 /** Mud ball radius while raging (2x the standard 0.45) */
 export const BOAR_RAGE_MUD_RADIUS = 0.9;
 /** ...and hits this much harder (15 -> 20) */
@@ -174,9 +194,11 @@ export const BOAR_BRAWL_GAP_Z = 0.55;
 export const SECONDARY_INITIAL_COOLDOWN_SEC = 2.0;
 
 /** Sun kit */
+/** Q Solar Orb */
+export const SUN_ORB_COOLDOWN_SEC = 1.0;
 export const SUN_THORNS_DURATION_SEC = 2.2;
-/** Fixed damage bounced back per damaging ball hit while thorns are up */
-export const SUN_THORNS_DAMAGE = 5;
+/** Fixed damage bounced back per damaging hit while thorns are up (Ink on the attacker amplifies it) */
+export const SUN_THORNS_DAMAGE = 1;
 export const SUN_STAR_COOLDOWN_SEC = 7.0;
 export const SUNRAY_COOLDOWN_SEC = 9.0;
 export const SUNRAY_DURATION_SEC = 2.5;
@@ -197,54 +219,88 @@ export const SUNRAY_MUZZLE_OFFSET = 0.42;
 export const SUNRAY_LENGTH = 12.0;
 
 /** Hentopius kit */
+/** Q Ink: a burst of INK_BURST_COUNT globs every INK_SPIT_COOLDOWN_SEC */
+export const INK_SPIT_COOLDOWN_SEC = 3.0;
 export const INK_BURST_COUNT = 3;
 export const INK_BURST_DELAY_SEC = 0.20;
 export const INK_GLOB_SPEED = 15.5;
 export const INK_GLOB_RADIUS = 0.65;
-export const INK_MAX_STACKS = 5;
-export const INK_HIT_FLASH_SEC = 0.12;
-/** W Ink Spit cooldown */
-export const INK_SPIT_COOLDOWN_SEC = 3.0;
-/** Q Tentacle Slap: full-court whip that tracks Hentopius's x, lands at the apex */
-export const TENTACLE_SLAP_COOLDOWN_SEC = 4.0;
-/** A slow, readable whip: 0.65s out, slam, 0.85s back. Q is locked until it is home. */
-export const TENTACLE_WHIP_SEC = 1.7;
+/** Ink stacks are permanent (never expire, never used up) and cap here */
+export const INK_MAX_STACKS = 10;
+/** Each glob deals this + 1 per Ink stack the target already has, then adds a stack (1 -> 11) */
+export const INK_BASE_DAMAGE = 1;
+/**
+ * E Tentacle Slap: the tentacle thrusts straight down his lane (it follows him until it
+ * lands) to the far end, then sweeps a fixed length toward where the enemy stands at that
+ * moment (picked once: no homing), then slithers home.
+ */
+export const TENTACLE_SLAP_COOLDOWN_SEC = 7.0;
+/** Thrust out to the far end (the old slow, readable wind-out) */
 export const TENTACLE_WHIP_APEX_SEC = 0.85;
-/** Flick pulls a tentacle that is out back home this fast */
-/** Lane half-width of the slap (target radius is added on top) */
+/** Sideways sweep along the far end, from the landing lane toward the enemy */
+export const TENTACLE_SWEEP_SEC = 0.45;
+/** The sweep always slides this far from the landing lane (stopping at the court edge) */
+export const TENTACLE_SWEEP_LENGTH = 3.0;
+/** Slither home after the sweep */
+export const TENTACLE_RETRACT_SEC = 0.85;
+export const TENTACLE_WHIP_SEC = TENTACLE_WHIP_APEX_SEC + TENTACLE_SWEEP_SEC + TENTACLE_RETRACT_SEC;
+/** Lane half-width of the thrust (target radius is added on top) */
 export const TENTACLE_SLAP_HALF_WIDTH = 0.85;
-export const TENTACLE_SLAP_DAMAGE = 15;
-export const TENTACLE_INK_BONUS = 5;
-/** E Tentacle Deflect: parry stance, cooldown after a deflect / when the stance ends */
-export const TENTACLE_DEFLECT_SEC = 0.85;
-export const TENTACLE_DEFLECT_COOLDOWN_SEC = 2.0;
+/** Thrust contact: damage + an 85% slow (stacks with other slows) + interrupts channels */
+export const TENTACLE_SLAP_DAMAGE = 10;
+export const TENTACLE_SLAP_SLOW_MULT = 0.15;
+export const TENTACLE_SLAP_SLOW_SEC = 2.0;
+/** The sweep is a second attack: it hits for this even when the thrust already landed */
+export const TENTACLE_SWEEP_DAMAGE = 5;
+/** Half-thickness of the sweeping tentacle body (target radius is added on top) */
+export const TENTACLE_SWEEP_HALF_WIDTH = 0.45;
+/**
+ * Winions vs the thrust, like Hellfire: the 1st one in the lane dies and the thrust goes on at
+ * half damage (halves round up); the 2nd one dies and stops it there (no sweep). Winions only
+ * block the initial thrust: once it sweeps, they cannot block or weaken it
+ */
+export const TENTACLE_WINION_ABSORB = 2;
+export const TENTACLE_WINION_DAMAGE_MULT = 0.5;
+/**
+ * W Flick is a toggle: once armed it stays ready until the first enemy attack touches
+ * Hentopius, which it flicks away (pressing W again disarms it). The cooldown starts on
+ * the flick.
+ */
+export const TENTACLE_DEFLECT_COOLDOWN_SEC = 5.0;
+/** A flicked projectile flies 1.25x faster... */
 export const TENTACLE_DEFLECT_SPEED_MULT = 1.25;
+/** ...and 1.5x larger than it came in */
+export const FLICK_SIZE_MULT = 1.5;
 /**
  * Flick: the ball is batted straight at where the opponent stands at that moment (aimed
- * once, not homing). A flicked ball still ricochets off a side wall if it ever reaches one.
+ * once, not homing). A flicked ball (or a Divine Aegis parry) ricochets off the side
+ * walls this many times.
  */
 export const FLICK_MAX_BOUNCES = 4;
-/** A flicked projectile comes back this much bigger (hitbox and model; first flick only) */
-export const FLICK_SIZE_MULT = 2;
 /** Length of the flick snap animation */
 export const FLICK_ANIM_SEC = 0.34;
 /** A slapped-away Sunray stays pinned at the far edge this long */
 export const SUNRAY_PUSH_LOCK_SEC = 0.45;
 /** Hellfire loses half its damage on the 1st Winion it destroys, and is absorbed by the 2nd */
 export const HELLFIRE_WINION_ABSORB = 2;
-/** Hentopius is slowed (97%) this long when his Tentacle Slap is flicked back or blocked by a shield */
+/** Hentopius is slowed (the slowed debuff) this long when his Tentacle Slap is parried by a Flick or blocked by a shield */
 export const TENTACLE_BLOCKED_STUN_SEC = 2.0;
 
 /** Fastboy kit */
 /** Hold E up to this long: the evade chance climbs linearly 0% -> 100% */
-export const SOS_CHANNEL_MAX_SEC = 2.5;
+export const SOS_CHANNEL_MAX_SEC = 3.5;
 /** Speed of Sound lasts SOS_DURATION_SEC at 0% charge, scaling linearly up to SOS_MAX_DURATION_SEC at 100% */
-export const SOS_DURATION_SEC = 2.2;
-export const SOS_MAX_DURATION_SEC = 3.5;
+export const SOS_DURATION_SEC = 1.5;
+export const SOS_MAX_DURATION_SEC = 2.5;
 export const SOS_HP_COST = 5;
 export const SOS_MOVE_MULT = 1.85;
 export const SOS_Q_INTERVAL_SEC = 0.22;
 export const SOS_Q_SPEED = 28;
+/** Dash Balls thrown during Speed of Sound deal this much (Ink still adds on top) */
+export const SOS_Q_DAMAGE = 5;
+/** After the supersonic run ends Fastboy cramps up: 85% slower (stacks with other slows) for this long */
+export const SOS_CRAMP_SEC = 3;
+export const SOS_CRAMP_SLOW_MULT = 0.15;
 /** Homing Ball: slow before midline, surges + homes for 0.5s after, then slow again */
 export const HOMING_PRE_SPEED = 7;
 export const HOMING_SPEED = 29;
@@ -252,12 +308,28 @@ export const HOMING_WINDOW_SEC = 0.5;
 export const HOMING_MAX_STEER_SPEED = 12;
 export const HOMING_STEER_ACCEL = 60;
 export const HOMING_SLOW_SPEED = 7;
+/**
+ * A raging Boar holds the midline: a Homing Ball reaching it turns sideways and runs along
+ * the line at this speed, chasing him, until it hits him or the side wall
+ */
+export const HOMING_SIDEWAYS_SPEED = 14;
 export const HOMING_STUN_SEC = 2.0;
 
-/** Shared 5s W / E cooldowns for the Fastboy kit */
-export const SKILL_COOLDOWN_SEC = 5.0;
+/** Fastboy kit: one cooldown per skill */
+/** Q Dash Ball (Speed of Sound swaps in SOS_Q_INTERVAL_SEC while it lasts) */
+export const FASTBOY_DASH_BALL_COOLDOWN_SEC = 1.0;
+/** W Homing Ball */
+export const FASTBOY_HOMING_COOLDOWN_SEC = 5.0;
+/** E Speed of Sound: starts only once the supersonic run is over (an interrupted charge costs no cooldown) */
+export const FASTBOY_SOS_COOLDOWN_SEC = 5.0;
 
 /** Cat */
+/** Q Yarn Ball (auto-throw cycle; each cycle is a 2-ball Double Paw volley) */
+export const CAT_YARN_COOLDOWN_SEC = 1.0;
+/** Classic mode: Cat has no W skill, so Q and W are both plain yarn throws */
+export const CAT_CLASSIC_Q_COOLDOWN_SEC = 0.85;
+export const CAT_CLASSIC_W_COOLDOWN_SEC = 0.85;
+/** E Cat Leap */
 export const CAT_LEAP_COOLDOWN_SEC = 2.0;
 
 /** Demzo kit */
@@ -271,6 +343,8 @@ export const DEMZO_DIGEST_SEC = 2.0;
 export const DEMZO_DIGEST_MOVE_MULT = 0.5;
 export const DEMZO_GRAB_SEC = 0.25;
 export const HELLFIRE_COOLDOWN_SEC = 7.0;
+/** Demzo Q Ember Toss */
+export const DEMZO_EMBER_COOLDOWN_SEC = 1.0;
 /** Very slow creep: ~4.5s to cross the court */
 export const HELLFIRE_SPEED = 2.0;
 /**
@@ -303,9 +377,23 @@ export const GK_SWORD_TICK_SEC = 1.0;
 /** Sword plants upright once |z| reaches this (just behind the target baseline) */
 export const GK_SWORD_STICK_Z = 6.5;
 export const GK_SWORD_GROUND_SEC = 2.5;
-export const GK_AEGIS_COOLDOWN_SEC = 5.0;
-export const GK_DEFLECT_SPEED_MULT = 1.25;
-export const GODS_HAND_COOLDOWN_SEC = 7.0;
+export const GK_AEGIS_COOLDOWN_SEC = 7.0;
+export const GK_DEFLECT_SPEED_MULT = 1.00;
+/**
+ * Divine Aegis active parry: the shield stays up until the first hit, then keeps parrying
+ * everything for this long (from that first hit). The cooldown starts when it drops.
+ */
+export const GK_PARRY_SEC = 2.0;
+/**
+ * A parried ball is launched diagonally across the court, away from the side GK stands on
+ * (dead center: away from where it struck the shield), and bounces off the side walls.
+ * Angle from straight ahead = BASE + EDGE x (how far out GK stands) + OFFSET x (how far
+ * off-center it struck).
+ */
+export const GK_PARRY_BASE_DEG = 22;
+export const GK_PARRY_EDGE_DEG = 28;
+export const GK_PARRY_OFFSET_DEG = 8;
+export const GODS_HAND_COOLDOWN_SEC = 5.0;
 /**
  * God's Hand timeline: GK raises both arms (RAISE, the fist charges in the sky and
  * the rune builds on the enemy baseline), then launches the hand (LAUNCH). The hand
@@ -328,10 +416,16 @@ export const GODS_HAND_THROW_X = 3.6;
 export const GODS_HAND_THROW_SEC = 0.4;
 export const GODS_HAND_WALL_DAMAGE = 5;
 
-/** There are no stuns: the 'slowed' debuff (stun-like hits) leaves this share of CURRENT speed: a snail crawl (97% slow) */
-export const SLOW_SPEED_MULT = 0.03;
-/** Self-casts that used to root (GK cast, Hellfire cast, SoS charge, Witch Doctoring) keep this share (90% slow) */
-export const SELF_CAST_SPEED_MULT = 0.1;
+/** The 'slowed' debuff (God's Hand, Homing Ball, Rage shield break...): an 85% slow */
+export const SLOW_SPEED_MULT = 0.15;
+/**
+ * Hard slow cap: however many slows stack (debuffs, Iron Hide weight, Poop, digesting,
+ * self-cast crawls), a fighter always keeps at least this share of their base move speed:
+ * 97% slow at most.
+ */
+export const MIN_MOVE_SPEED_MULT = 0.03;
+/** Self-casts that used to root (GK cast, Hellfire cast, SoS charge, Witch Ritual) keep this share (85% slow) */
+export const SELF_CAST_SPEED_MULT = 0.15;
 
 /** Witch kit */
 export const WITCH_HEX_COOLDOWN_SEC = 1.0;
@@ -351,7 +445,7 @@ export const WITCH_RITUAL_DRAIN_SEC = 2.0;
 /** While the Ritual is off Witch regenerates this much every WITCH_REGEN_SEC */
 export const WITCH_REGEN_HP = 1;
 export const WITCH_REGEN_SEC = 2.0;
-/** When the Ritual ends she heals this much per second it ran (rounded down): 10s -> +2 HP */
+/** When the Ritual ends she heals this much per second it ran (halves round up): 10s -> +3 HP */
 export const WITCH_RITUAL_END_HEAL_PER_SEC = 0.25;
 /**
  * 50% CDR: a Q / W cast while the Ritual runs gets this share of its normal cooldown.

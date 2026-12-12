@@ -15,7 +15,7 @@ export interface WarriorMeta {
 export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
   cat: { emoji: '🐱', qIcon: '🐾', color: '#f59e0b', tagline: 'Cheeky calico brawler' },
   demzo: { emoji: '😈', qIcon: '🔥', color: '#ef4444', tagline: 'Soul-eating hellfire imp' },
-  hentopius: { emoji: '🐙', qIcon: '🦑', color: '#22c55e', tagline: 'Smug ink-stacking octopus' },
+  hentopius: { emoji: '🐙', qIcon: '🖋️', color: '#22c55e', tagline: 'Smug ink-stacking octopus' },
   boar: { emoji: '🐗', qIcon: '🟤', color: '#b45309', tagline: 'Poop-slinging iron-hide tank' },
   sun: { emoji: '☀️', qIcon: '🔆', color: '#facc15', tagline: 'Thorned solar beam caster' },
   fastboy: { emoji: '⚡', qIcon: '💨', color: '#22d3ee', tagline: 'Supersonic homing speedster' },

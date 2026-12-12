@@ -105,9 +105,20 @@ export function App() {
 
   // Overhead HP plates: moved + updated straight on the DOM every frame (no React renders)
   const handleProjectOverhead = useCallback(
-    (team: Team, px: number, py: number, hp: number, maxHp: number, ultReady: boolean, visible: boolean) => {
+    (
+      team: Team,
+      px: number,
+      py: number,
+      hp: number,
+      maxHp: number,
+      ultReady: boolean,
+      visible: boolean,
+      caption: string | null,
+      armor: number,
+      shield: number,
+    ) => {
       const el = overheadRefs.current[team];
-      if (el) paintOverheadPlate(el, { px, py, hp, maxHp, ultReady, visible });
+      if (el) paintOverheadPlate(el, { px, py, hp, maxHp, ultReady, visible, caption, armor, shield });
     },
     [],
   );

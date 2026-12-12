@@ -9,7 +9,6 @@ import {
 } from 'three';
 import {
   FIGHTER_RADIUS,
-  FLICK_SIZE_MULT,
   GK_SWORD_GROUND_SEC,
   HELLFIRE_HALF_DEPTH,
   P1_BASELINE_Z,
@@ -200,7 +199,7 @@ export function ProjectilesLayer({
       const flickPop = flickAge >= 0 && flickAge < 0.3 ? 1 - flickAge / 0.3 : 0;
       const elevated = elevatedRefs.current[i];
       // Homing Ball flares while it hunts, then dims and shrinks as it slows
-      const homing = proj.homingPhase === 'homing';
+      const homing = proj.homingPhase === 'homing' || proj.homingPhase === 'sideways';
       const spent = proj.homingPhase === 'post_homing';
       if (elevated) {
         // The slow stealth eyeball floats with an eerie bob instead of a thrown arc
@@ -213,17 +212,14 @@ export function ProjectilesLayer({
               : visualY;
         // The eyeball model is drawn at its hitbox size (WINION_EYEBALL_RADIUS); Boar's
         // mud boulder grows with its hitbox (2x while he rages); Hellfire's depth / height
-        // follow its hitbox depth (its width is stretched below). Every other model has a
-        // fixed size, so a Hentopius-flicked one (2x hitbox) is drawn FLICK_SIZE_MULT bigger.
+        // follow its hitbox depth (its width is stretched below)
         const coreScale = proj.isStealthEyeball
           ? proj.radius / EYEBALL_MODEL_RADIUS
           : proj.visualType === 'boar_boulder'
             ? sizeRatio
             : proj.visualType === 'demzo_hellfire'
               ? proj.radius / HELLFIRE_HALF_DEPTH
-              : proj.flickedAt !== undefined
-                ? FLICK_SIZE_MULT
-                : 1;
+              : 1;
         elevated.scale.setScalar(
           coreScale *
           (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) *

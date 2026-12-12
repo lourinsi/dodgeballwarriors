@@ -329,6 +329,7 @@ export class SoundManager {
           break;
         }
 
+        case 'hide_armor':
         case 'rage_shield': {
           this.playCue('block');
           break;

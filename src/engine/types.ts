@@ -38,7 +38,7 @@ export type OpponentChoice = 'random' | (string & {});
 /** On-hit side effects carried by a projectile */
 export type ProjectileEffect = 'poop';
 
-/** Boar's Iron Hide: off, shield up (blocks next hit), or broken (reforming) */
+/** Boar's Iron Hide: off, shield up (blocks the next hit's damage), or broken (reforming) */
 export type HideState = 'off' | 'up' | 'broken';
 
 export type FighterStatuses = Record<FighterStatusType, number>;
@@ -70,7 +70,7 @@ export interface FighterState {
   /** Classic mode: a throw pressed during the stagger window fires once it clears */
   queuedThrow: 'q' | 'w' | null;
   tauntCooldown: number;
-  /** Boar W Iron Hide: up (blocks the next hit), broken (cooling down) or off; Poop slow stacks */
+  /** Boar W Iron Hide: up (blocks the next hit's damage; slows / interrupts still land), broken (cooling down) or off; Poop slow stacks */
   hideState: HideState;
   poopStacks: number;
   /** Boar: seconds toward the next regen tick (only while Iron Hide is not on) */
@@ -86,7 +86,7 @@ export interface FighterState {
   boarBrawlTimer: number;
   boarBrawlX: number;
   boarBrawled: boolean;
-  /** Sun: Sun Star thorns remaining (reflects 50% of projectile damage) */
+  /** Sun: Sun Star thorns remaining (every damaging hit on Sun deals 1 back, Ink-amplified) */
   sunThornsTimer: number;
   /** Sun: Sunray channel remaining, beam lane x, and time to the next damage tick */
   sunrayTimer: number;
@@ -94,20 +94,41 @@ export interface FighterState {
   sunrayTickTimer: number;
   /** Sun: beam slapped away by Tentacle Deflect - pinned at the far edge (no steering) */
   sunrayPushTimer: number;
-  /** Hentopius ink stacks applied to this fighter (consumed by Tentacle Slap) */
+  /** Ink stacks on this fighter: permanent (never expire or get used up), max 10; every hit on it deals +1 per stack */
   inkStacks: number;
-  /** Hentopius: Ink Spit follow-up globs still queued, and time to the next */
+  /** Hentopius Q Ink: follow-up globs of the burst still queued, and time to the next */
   inkBurstRemaining: number;
   inkBurstTimer: number;
-  /** Hentopius Q Tentacle Slap: whip time left / total, and whether the apex slap resolved */
+  /** Hentopius E Tentacle Slap: whip time left / total, and whether the thrust phase is over */
   tentacleWhipTimer: number;
   tentacleWhipDuration: number;
   tentacleWhipResolved: boolean;
+  /** The thrust already resolved on the target (hit, or parried by a shield / Flick) */
   tentacleWhipHit: boolean;
-  /** Whip time (s) at which an enemy Winion stopped the tentacle (-1 = not blocked); it then retracts from there */
+  /** Tentacle Slap: the sweep already resolved (hit, dodged or parried); separate from the thrust */
+  tentacleSweepHit: boolean;
+  /** Whip time (s) at which a Winion / shield / Flick stopped the tentacle (-1 = not); it retracts from there, no sweep */
   tentacleWhipBlockedAt: number;
-  /** Hentopius E Tentacle Deflect: parry stance remaining */
-  tentacleDeflectTimer: number;
+  /** Enemy Winions this Tentacle Slap has killed so far (1 = half damage, 2 = stopped) */
+  tentacleWinionsKilled: number;
+  /** Slap lane x (locked at the cast), sweep direction (-1 / 1, toward that side wall) and live tip x */
+  tentacleLaneX: number;
+  /** Tentacle Slap: the z its far end reaches, locked at the cast (sim.skillTargetZ) */
+  tentacleTargetZ: number;
+  /** Tentacle Slap sweep direction (+1 / -1), picked as the tip reaches the far end; 0 until then */
+  tentacleSweepDir: number;
+  tentacleTipX: number;
+  /** Hit by a Tentacle Slap thrust: 85% slow left (stacks with the other slows) */
+  tentacleSnareTimer: number;
+  /** Fastboy after Speed of Sound: cramp (85% slow) left, and how many cramps so far (rotates the caption) */
+  sosCrampTimer: number;
+  /** Boar Iron Hide: armor left (soaks damage while the hide is on; kept while toggled off) */
+  hideArmor: number;
+  /** Boar: the stagger (85% slow) left after Iron Hide shattered */
+  hideBreakSlowTimer: number;
+  sosCrampCount: number;
+  /** Hentopius W Flick toggled on: flicks the first enemy attack that touches him, then switches off */
+  tentacleFlickArmed: boolean;
   /** Hentopius Flick snap animation left, and which way (world x sign) the ball went */
   tentacleFlickTimer: number;
   tentacleFlickDir: number;
@@ -130,6 +151,8 @@ export interface FighterState {
   hellfireTickTimer: number;
   /** God's Knight: Divine Aegis raised, and the God's Hand cast lock */
   gkShieldUp: boolean;
+  /** Divine Aegis active parry left: starts at the first hit, the shield drops when it runs out (0 = waiting for a hit) */
+  gkParryTimer: number;
   gkCastTimer: number;
   /** God's Hand in flight: target spot, 0 = vertical slam / -1 or +1 = sideways punch from that edge */
   gkHandActive: boolean;
@@ -139,7 +162,7 @@ export interface FighterState {
   gkHandEdge: -1 | 0 | 1;
   gkHandResolved: boolean;
   gkHandHit: boolean;
-  /** Witch E Ritual (toggle): running (90% slow, 2x Q / W cooldowns, drains HP) */
+  /** Witch E Ritual (toggle): running (85% slow, 2x Q / W cooldowns, drains HP) */
   witchChanneling: boolean;
   /** Seconds accumulated toward the next tick: -1 HP while the Ritual runs, +1 HP regen while it is off */
   witchTickTimer: number;
@@ -203,6 +226,8 @@ export interface FighterHud {
   boarRaging: boolean;
   boarRageLeft: number;
   rageShield: number;
+  /** Iron Hide armor while the hide is on (0 when off / broken) */
+  hideArmor: number;
   /** Locked in a Boar vs Boar midline brawl */
   boarBrawling: boolean;
   sunThornsActive: boolean;
@@ -237,9 +262,11 @@ export interface FighterHud {
   /** Witch: at least one of her Winions is standing guard, and how many */
   winionActive: boolean;
   winionCount: number;
-  /** Hentopius: the slap tentacle is still out, so Q is locked until it is home */
+  /** Hentopius: the Tentacle Slap (E) is out */
   tentacleOut: boolean;
-  /** Under the 97% slowed debuff (replaces stuns) */
+  /** God's Knight: seconds left on the Divine Aegis active parry (0 = shield waiting for its first hit) */
+  gkParryLeft: number;
+  /** Under a slow: the slowed debuff, Tentacle snare, SoS cramp or Iron Hide stagger (85% each) */
   slowed: boolean;
   /** Q skill display name ("Solar Orb", "Mud", "Toss"...) */
   qName: string;
@@ -272,10 +299,11 @@ export interface Projectile {
   age: number;
   effect?: ProjectileEffect;
   /** Fastboy Homing Ball: straight until midline, homes for homingTimer, then slows */
-  homingPhase?: 'pre_midline' | 'homing' | 'post_homing';
+  /** Homing Ball flight; 'sideways' = running along the midline after a raging Boar */
+  homingPhase?: 'pre_midline' | 'homing' | 'post_homing' | 'sideways';
   homingTimer?: number;
-  /** Hentopius Ink Spit: no HP damage, adds an ink stack */
-  isZeroDamageInk?: boolean;
+  /** Hentopius Ink glob: deals 1 + the target's Ink stacks, then adds a stack */
+  isInk?: boolean;
   /** Flicked by Hentopius: side-wall bounces left, and the projectile age it was flicked at */
   flickBounces?: number;
   flickedAt?: number;
@@ -362,8 +390,16 @@ export interface WarriorDefinition {
   name: string;
   maxHp: number;
   baseMoveSpeed: number;
-  /** Seconds between automatic attack cycles */
+  /** Seconds between automatic attack cycles (also the Classic Q cooldown of a warrior with a W skill) */
   attackInterval: number;
+  /**
+   * Basic throws made mid-leap are aimed at the opponent's spot at the throw (like a Winion
+   * eyeball): Cat's Leap
+   */
+  leapAimsAttacks?: boolean;
+  /** Classic mode, warriors without a W skill only: cooldowns of the plain Q / W throws */
+  classicQCooldown?: number;
+  classicWCooldown?: number;
   projectileVisual: string;
   /** Additional projectile visuals this warrior can fire (pre-mounted by the scene) */
   extraProjectileVisuals?: readonly string[];
@@ -389,6 +425,11 @@ export interface WarriorDefinition {
     icon: string;
     description: string;
     maxCooldown: number;
+    /**
+     * A toggle (Iron Hide, Flick): in Classic onUse runs once per fresh W press (no throw
+     * lockout or queue), so one tap flips it; Standard mode calls it whenever W is ready
+     */
+    toggle?: boolean;
     onUse: (fighter: FighterState, sim: GameSimulation) => boolean;
   };
   ultimate: {
@@ -454,14 +495,14 @@ export type SimEvent =
   /** Demzo ate an enemy ball (arms stretched to grabX/grabZ) */
   | { type: 'soul_eat'; team: Team; x: number; z: number; grabX: number; grabZ: number; hpGained: number; stacks: number; grew: boolean }
   | { type: 'hellfire_start'; team: Team; x: number; z: number }
-  /** Hentopius Q: the giant tentacle starts its whip down the lane at x */
+  /** Hentopius E: the giant tentacle starts its thrust down the lane at x */
   | { type: 'tentacle_whip'; team: Team; x: number; z: number }
-  /** Hentopius Q apex: the tentacle slams the far baseline at (x, z) */
+  /** Hentopius E: the thrust reaches the far end / the sweep connects at (x, z) */
   | { type: 'tentacle_slap'; team: Team; x: number; z: number; hit: boolean; damage: number }
   /** Hentopius E: a projectile was batted back ('projectile') or a Sunray shoved away ('sunray') */
   | { type: 'tentacle_deflect'; team: Team; x: number; z: number; kind: 'projectile' | 'sunray' }
-  /** Boar regen tick (Iron Hide toggled off) */
-  | { type: 'regen'; team: Team; x: number; z: number; amount: number }
+  /** Boar regen tick (Iron Hide toggled off); `label` names the source for the popup */
+  | { type: 'regen'; team: Team; x: number; z: number; amount: number; label: string }
   /** A flicked ball ricocheted off a side wall */
   | { type: 'wall_bounce'; team: Team; x: number; z: number }
   /** Hentopius E stance raised */
@@ -484,6 +525,7 @@ export type SimEvent =
   | { type: 'boar_brawl'; x: number; z: number }
   /** Boar Rage shield soaked damage (absorbed), with this much shield left */
   | { type: 'rage_shield'; team: Team; x: number; z: number; absorbed: number; remaining: number }
+  | { type: 'hide_armor'; team: Team; x: number; z: number; absorbed: number; remaining: number }
   | { type: 'dodge'; team: Team; warriorId: string; x: number; z: number }
   | { type: 'jump_start'; team: Team; warriorId: string; x: number; z: number }
   | { type: 'jump_land'; team: Team; warriorId: string; x: number; z: number }
@@ -508,12 +550,14 @@ export type SimEvent =
   | { type: 'winion_summon'; team: Team; x: number; z: number }
   /** A Winion (owned by `team`) tanked a projectile and died at (x, z) */
   | { type: 'winion_death'; team: Team; x: number; z: number; expired?: boolean }
-  /** Witch Doctoring heal tick */
-  | { type: 'witch_heal'; team: Team; x: number; z: number; amount: number }
+  /** Witch heal (regen tick / end-of-Ritual heal); `label` names the source for the popup */
+  | { type: 'witch_heal'; team: Team; x: number; z: number; amount: number; label: string }
   /** A God's Hand hit stopped the fighter's channel / cast (Ritual, Sunray, SoS charge, ...) */
   | { type: 'interrupt'; team: Team; x: number; z: number }
-  /** An ability paid HP to be used (Speed of Sound, Summon Winion) */
-  | { type: 'hp_cost'; team: Team; x: number; z: number; amount: number };
+  /** An ability paid HP (Speed of Sound, Summon Winion, Ritual drain); `label` names it for the popup */
+  | { type: 'hp_cost'; team: Team; x: number; z: number; amount: number; label: string }
+  /** Fastboy's Speed of Sound ran out and he cramps up (85% slow for `duration`); `count` rotates the gag line */
+  | { type: 'sos_cramp'; team: Team; x: number; z: number; duration: number; count: number };
 
 export type SimEventType = SimEvent['type'];
 

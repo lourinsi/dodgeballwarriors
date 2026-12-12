@@ -15,6 +15,8 @@ import {
   WITCH_HEX_SPEED,
   WITCH_WINION_COOLDOWN_SEC,
   WITCH_WINION_HP_COST,
+  roundHalfUp,
+  SELF_CAST_SPEED_MULT,
 } from '../constants';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
@@ -54,12 +56,12 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
  *  W Summon Winion (3 HP): a 1 HP Winion pops up in front of her (beside any still standing)
  *    and never moves; earlier ones stay, each expiring after its own lifespan. It keeps one slow stealth eyeball in
  *    the air at the opponent while it lives, and absorbs the first basic attack touching
- *    it (Q-type projectiles, Sacred Sword, Tentacle Slap). Hellfire: half damage after 1
- *    kill, absorbed by the 2nd; Sunray: fully parried like a Flick. God's Hand ignores it.
- *  E Ritual (toggle): while on she crawls at 10% speed but casts freely, Q / W cast
+ *    it (Q-type projectiles, Sacred Sword). Hellfire and the Tentacle Slap thrust: half damage
+ *    after 1 kill, stopped by the 2nd (the slap's sweep ignores Winions); Sunray: fully parried like a Flick. God's Hand ignores it.
+ *  E Ritual (toggle): while on she crawls at 15% speed but casts freely, Q / W cast
  *    during it get half their cooldown (already-running ones are untouched), and it drains 1 HP every 2s (never below 1). While off she regenerates
  *    1 HP every 2s. Press again to turn it off; ending it heals 0.25 HP per second it ran
- *    (rounded down: 12s -> +3 HP) and starts the 3s cooldown.
+ *    (halves round up: 10s -> +3 HP) and starts the 3s cooldown.
  */
 export const WITCH_WARRIOR: WarriorDefinition = {
   id: 'witch',
@@ -85,7 +87,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     name: 'Summon Winion',
     shortLabel: 'WINION',
     icon: '👁️',
-    description: `Pay ${n(WITCH_WINION_HP_COST)} HP (never below 1) to summon a 1 HP Winion right in front of you. Spam it: your earlier Winions stay, lining up side by side. Each cannot move and expires after ${n(WINION_LIFESPAN_SEC)}s if nobody kills it. It spits a slow ${n(WINION_EYEBALL_DAMAGE)} dmg eyeball at the spot where the opponent stands: visible for ${n(WINION_EYEBALL_STEALTH_SEC)}s, then invisible until it is ${n(WINION_EYEBALL_REVEAL_DIST)} units from them. It absorbs the first basic attack (Q-type) that touches it and dies. Hellfire deals half damage after killing it, and a Sunray is fully parried like a Flick (God's Hand ignores Winions). ${n(WITCH_WINION_COOLDOWN_SEC)}s cooldown.`,
+    description: `Pay ${n(WITCH_WINION_HP_COST)} HP (never below 1) to summon a 1 HP Winion right in front of you. Spam it: your earlier Winions stay, lining up side by side. Each cannot move and expires after ${n(WINION_LIFESPAN_SEC)}s if nobody kills it. It spits a slow ${n(WINION_EYEBALL_DAMAGE)} dmg eyeball at the spot where the opponent stands: visible for ${n(WINION_EYEBALL_STEALTH_SEC)}s, then invisible until it is ${n(WINION_EYEBALL_REVEAL_DIST)} units from them. It absorbs the first basic attack (Q-type) that touches it and dies. Hellfire and a Tentacle Slap thrust deal half damage after killing one, and are stopped by a second (Winions cannot block the slap's sweep); a Sunray is fully parried like a Flick (God's Hand ignores Winions). ${n(WITCH_WINION_COOLDOWN_SEC)}s cooldown.`,
     maxCooldown: WITCH_WINION_COOLDOWN_SEC,
     onUse: summonWinion,
   },
@@ -93,7 +95,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     name: 'Ritual',
     shortLabel: 'RITUAL',
     icon: '🕯️',
-    description: `Toggle a dark ritual: while it runs you crawl at 10% speed but can still cast Q and W, and every Q / W cast during the ritual gets 50% cooldown reduction (cooldowns already running are unchanged), and it drains ${n(WITCH_RITUAL_DRAIN_HP)} HP every ${n(WITCH_RITUAL_DRAIN_SEC)}s (never below 1 HP). Damage never interrupts it. While it is off you regenerate ${n(WITCH_REGEN_HP)} HP every ${n(WITCH_REGEN_SEC)}s. Press again to turn it off: when the ritual ends you heal ${n(WITCH_RITUAL_END_HEAL_PER_SEC)} HP for every second it ran (rounded down: 12s = +${n(Math.floor(12 * WITCH_RITUAL_END_HEAL_PER_SEC))} HP). ${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starting when the ritual ends.`,
+    description: `Toggle a dark ritual: while it runs you crawl at ${Math.round(SELF_CAST_SPEED_MULT * 100)}% speed but can still cast Q and W, and every Q / W cast during the ritual gets 50% cooldown reduction (cooldowns already running are unchanged), and it drains ${n(WITCH_RITUAL_DRAIN_HP)} HP every ${n(WITCH_RITUAL_DRAIN_SEC)}s (never below 1 HP). Damage never interrupts it. While it is off you regenerate ${n(WITCH_REGEN_HP)} HP every ${n(WITCH_REGEN_SEC)}s. Press again to turn it off: when the ritual ends you heal ${n(WITCH_RITUAL_END_HEAL_PER_SEC)} HP for every second it ran (halves round up: 10s = +${n(roundHalfUp(10 * WITCH_RITUAL_END_HEAL_PER_SEC))} HP). ${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starting when the ritual ends.`,
     maxCooldown: WITCH_RITUAL_COOLDOWN_SEC,
     kind: 'stance',
   },
