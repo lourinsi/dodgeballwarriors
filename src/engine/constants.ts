@@ -212,7 +212,7 @@ export const IRON_HIDE_BREAK_SLOW_SEC = 2.0;
 export const IRON_HIDE_BREAK_SLOW_MULT = 0.15;
 
 /** E Rage: the cooldown starts on cast */
-export const BOAR_RAGE_COOLDOWN_SEC = 5.0;
+export const BOAR_RAGE_COOLDOWN_SEC = 8.0;
 /** Rage lasts this long from the press (the dash in counts), then Boar charges home */
 export const BOAR_RAGE_DURATION_SEC = 5.0;
 /**
