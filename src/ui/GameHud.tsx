@@ -56,7 +56,7 @@ function Badge({ className, title, children }: { className: string; title?: stri
 
 function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' | 'end' }) {
   const items: ReactNode[] = [];
-  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed (85% each from God's Hand / Homing Ball, a Tentacle Slap, cramps and shatters; they stack, up to 97%)">🐌 SLOWED</Badge>);
+  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed (85% each from God's Hand / Homing Ball, cramps and shatters; they stack, up to 97%)">🐌 SLOWED</Badge>);
   if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max 10): every hit you take deals +${fighter.inkStacks} damage`}>INK x{fighter.inkStacks}</Badge>);
   if (fighter.siphonStacks > 0) items.push(<Badge key="souls" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/60" title={`Souls eaten: +${fighter.siphonStacks * 8}% size`}>SOULS x{fighter.siphonStacks}</Badge>);
   if (fighter.poopStacks > 0) items.push(<Badge key="poop" className="bg-lime-700/85 text-lime-50 ring-1 ring-lime-300/50" title="Poop slow">💩 x{fighter.poopStacks}</Badge>);

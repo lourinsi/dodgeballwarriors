@@ -15,7 +15,7 @@ import {
   TENTACLE_SWEEP_SEC,
   ULT_WINION_ABSORB,
 } from './constants';
-import { currentMoveSpeed } from './movement';
+import { currentMoveSpeed, isSlowed } from './movement';
 import {
   TAUNT_CYCLE,
   createEmptyPlayerInput,
@@ -397,7 +397,7 @@ export function computeAiInput(
         const winionParry = state.winions.some(
           (w) => w.active && w.ownerTeam === opponentTeam && Math.abs(w.x - opponent.x) < 0.9,
         );
-        const crawling = opponent.statuses.slowed > 0;
+        const crawling = isSlowed(opponent);
         useUlt =
           ready &&
           !imminentHit &&
@@ -441,7 +441,7 @@ export function computeAiInput(
           Math.abs(opponent.x - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6 &&
           Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6;
         // A slowed target cannot sidestep the fist: slam a bit more loosely
-        const crawling = opponent.statuses.slowed > 0 && Math.abs(ai.x) < GODS_HAND_EDGE_X && dxToOpponent < GODS_HAND_RADIUS + opponent.radius;
+        const crawling = isSlowed(opponent) && Math.abs(ai.x) < GODS_HAND_EDGE_X && dxToOpponent < GODS_HAND_RADIUS + opponent.radius;
         useUlt = ready && (slamLined || edgePunch || crawling) && !imminentHit && !opponentAirborne && skillRoll(37);
         break;
       }

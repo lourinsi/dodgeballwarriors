@@ -246,10 +246,8 @@ export const TENTACLE_RETRACT_SEC = 0.85;
 export const TENTACLE_WHIP_SEC = TENTACLE_WHIP_APEX_SEC + TENTACLE_SWEEP_SEC + TENTACLE_RETRACT_SEC;
 /** Lane half-width of the thrust (target radius is added on top) */
 export const TENTACLE_SLAP_HALF_WIDTH = 0.85;
-/** Thrust contact: damage + an 85% slow (stacks with other slows); it does not interrupt */
+/** Thrust contact damage (no slow, no interrupt) */
 export const TENTACLE_SLAP_DAMAGE = 10;
-export const TENTACLE_SLAP_SLOW_MULT = 0.15;
-export const TENTACLE_SLAP_SLOW_SEC = 2.0;
 /** The sweep is a second attack: it hits for this even when the thrust already landed */
 export const TENTACLE_SWEEP_DAMAGE = 5;
 /** Half-thickness of the sweeping tentacle body (target radius is added on top) */

@@ -9,8 +9,6 @@ import {
   TENTACLE_DEFLECT_SPEED_MULT,
   TENTACLE_SLAP_COOLDOWN_SEC,
   TENTACLE_SLAP_DAMAGE,
-  TENTACLE_SLAP_SLOW_MULT,
-  TENTACLE_SLAP_SLOW_SEC,
   TENTACLE_SWEEP_DAMAGE,
   TENTACLE_WHIP_SEC,
   TENTACLE_SWEEP_LENGTH,
@@ -50,7 +48,7 @@ function flick(fighter: FighterState, sim: GameSimulation): boolean {
 
 /**
  * E: Tentacle Slap - a giant tentacle thrusts straight down his lane to the far end: 10 dmg
- * + 85% slow for 2s on contact (no interrupt). While it winds out the lane slides
+ * on contact (no slow, no interrupt). While it winds out the lane slides
  * along with Hentopius (the sim moves it); it locks where the thrust lands. From there it
  * sweeps a fixed length toward wherever the enemy is at that moment (no homing): 5 dmg to a
  * target it sweeps across, even one the thrust already hit (two separate attacks). Then it
@@ -78,8 +76,6 @@ function tentacleSlap(fighter: FighterState, sim: GameSimulation): boolean {
 
 /** "1", "0.2", "1.5": seconds / numbers for the kit text, without trailing zeros */
 const n = (v: number): string => String(Math.round(v * 100) / 100);
-/** The thrust's slow as a percentage (0.15 speed = 85% slow) */
-const SNARE_PCT = Math.round((1 - TENTACLE_SLAP_SLOW_MULT) * 100);
 
 /**
  * Hentopius - the smug ink-stacking octopus. (Numbers come from constants.ts.)
@@ -88,8 +84,7 @@ const SNARE_PCT = Math.round((1 - TENTACLE_SLAP_SLOW_MULT) * 100);
  *    fighter by +1 per stack, whatever the source (himself included if he gets inked).
  *  W Flick (5s after a flick): toggle; flicks the first enemy attack that touches him,
  *    batting a projectile straight at the opponent 1.25x faster and 1.5x larger.
- *  E Tentacle Slap (7s): thrust down his lane, which follows him until it lands (10 dmg,
- *    85% slow 2s),
+ *  E Tentacle Slap (7s): thrust down his lane, which follows him until it lands (10 dmg),
  *    then a fixed-length sweep toward where the enemy is when it lands (5 dmg).
  */
 export const HENTOPIUS_WARRIOR: WarriorDefinition = {
@@ -123,7 +118,7 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
     name: 'Tentacle Slap',
     shortLabel: 'SLAP',
     icon: '🐙',
-    description: `A giant tentacle thrusts straight down your lane to the far end (it moves with you while it winds out, and locks where it lands): ${n(TENTACLE_SLAP_DAMAGE)} dmg, and a ${SNARE_PCT}% slow for ${n(TENTACLE_SLAP_SLOW_SEC)}s. There it sweeps ${n(TENTACLE_SWEEP_LENGTH)} units sideways toward where the enemy stands at that moment (it picks the side once, it does not home): ${n(TENTACLE_SWEEP_DAMAGE)} dmg, a second hit on top of the thrust if it caught them too. Like Hellfire, the thrust crushes enemy Winions in the lane: after the 1st it deals half damage, and the 2nd stops it (no sweep). Winions cannot block the sweep. ${n(TENTACLE_SLAP_COOLDOWN_SEC)}s cooldown.`,
+    description: `A giant tentacle thrusts straight down your lane to the far end (it moves with you while it winds out, and locks where it lands): ${n(TENTACLE_SLAP_DAMAGE)} dmg. There it sweeps ${n(TENTACLE_SWEEP_LENGTH)} units sideways toward where the enemy stands at that moment (it picks the side once, it does not home): ${n(TENTACLE_SWEEP_DAMAGE)} dmg, a second hit on top of the thrust if it caught them too. Like Hellfire, the thrust crushes enemy Winions in the lane: after the 1st it deals half damage, and the 2nd stops it (no sweep). Winions cannot block the sweep. ${n(TENTACLE_SLAP_COOLDOWN_SEC)}s cooldown.`,
     maxCooldown: TENTACLE_SLAP_COOLDOWN_SEC,
     kind: 'skill',
   },
