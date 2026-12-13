@@ -13,17 +13,16 @@ import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
 
 /**
- * Q is locked while Divine Aegis is raised, God's Hand is being cast, or his
- * one Sacred Sword is still flying / planted (single-sword rule)
+ * Q is locked only while God's Hand is being cast. Divine Aegis does not block it, and
+ * swords already out (flying or planted) do not either: several can be on the court at once.
  */
-function canThrowSword(fighter: FighterState, sim: GameSimulation): boolean {
-  if (fighter.gkShieldUp || fighter.gkCastTimer > 0) return false;
-  return !sim.hasSwordOut(fighter);
+function canThrowSword(fighter: FighterState): boolean {
+  return fighter.gkCastTimer <= 0;
 }
 
 /** Q: Sacred Sword - pierces (10 dmg on its first hit, then 5 dmg / 1s contact), then plants at the far baseline for 2.5s */
 function throwSword(fighter: FighterState, sim: GameSimulation): void {
-  if (!canThrowSword(fighter, sim)) return;
+  if (!canThrowSword(fighter)) return;
   sim.spawnProjectile(fighter, {
     visualType: 'gk_sword',
     speed: GK_SWORD_SPEED,
@@ -64,11 +63,12 @@ function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
 
 /**
  * God's Knight - the holy paladin.
- *  Q Sacred Sword (1.8s): piercing sword (10 dmg first hit, then 5 dps) that plants at the far baseline (2.5s hazard, 5 dps).
- *                          Only one sword at a time: Q stays locked until it despawns.
+ *  Q Sacred Sword (2.5s): piercing sword (10 dmg first hit, then 5 dps) that plants at the far baseline (2.5s hazard, 5 dps).
+ *                          Several swords can be out at once (no waiting for the last one).
  *  W Divine Aegis (7.0s): shield up until the first hit, then a 2s active parry: every ball
  *                          is launched diagonally (away from his side) and bounces off the walls.
- *                          No Q while up; the cooldown starts when it drops.
+ *                          Independent of Q (he keeps throwing behind it); the cooldown
+ *                          starts when it drops.
  *  E God's Hand   (5.0s): fist strikes the enemy baseline at your x. Center = slam
  *                          (10 + 2s 85% slow); near an edge = a 2-unit punch at that edge
  *                          that hurls a target into the far wall (+5), or whiffs.
@@ -84,13 +84,13 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
   innate: {
     name: 'Sacred Sword & Divine Aegis',
     description:
-      `Auto-throws a piercing sword whenever his last one is gone and the shield is down. Divine Aegis rises whenever it is ready; its first hit starts a ${GK_PARRY_SEC}s active parry.`,
+      `Auto-throws a piercing sword whenever Q is ready. Divine Aegis rises whenever it is ready; its first hit starts a ${GK_PARRY_SEC}s active parry.`,
   },
   primary: {
     name: 'Sacred Sword',
     shortLabel: 'Sword',
     description:
-      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. It plants at the far baseline as a 2.5s hazard (${GK_SWORD_TICK_DAMAGE} dps). One sword at a time: locked while it flies or stays planted, and while the shield is up. 1.8s cooldown.`,
+      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. It plants at the far baseline as a 2.5s hazard (${GK_SWORD_TICK_DAMAGE} dps). Several swords can be out at once, and you keep throwing with the shield up. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: throwSword,
   canPrimary: canThrowSword,
@@ -98,7 +98,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     name: 'Divine Aegis',
     shortLabel: 'AEGIS',
     icon: '🛡️',
-    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry: every ball or Hellfire column that reaches you is launched diagonally across the court, away from the side you stand on, and bounces off the side walls. It also blocks a Sunray (shoving the beam to the far edge) and a Tentacle Slap. Q is locked while it is up; ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
+    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry: every ball or Hellfire column that reaches you is launched diagonally across the court, away from the side you stand on, and bounces off the side walls. It also blocks a Sunray (shoving the beam to the far edge) and a Tentacle Slap. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
     maxCooldown: GK_AEGIS_COOLDOWN_SEC,
     onUse: raiseAegis,
   },
