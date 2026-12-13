@@ -50,7 +50,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_ZONER,
     blurbs: {
       q: 'Flicks a red-hot coal at your face. Rude.',
-      w: 'Eats enemy balls on his half to heal and grow.',
+      w: 'Eats enemy projectiles on his half to heal and grow.',
       e: 'Breathes out 3 levels of hell.',
     },
   },
@@ -132,6 +132,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
 export const ATTACK_TYPE_META: Readonly<Record<AttackType, { label: string; icon: string; className: string }>> = {
   projectile: { label: 'Projectile', icon: '🎯', className: 'bg-sky-400/15 text-sky-200 border-sky-300/30' },
   melee: { label: 'Melee', icon: '👊', className: 'bg-orange-400/15 text-orange-200 border-orange-300/30' },
+  breath: { label: 'Breath', icon: '🔥', className: 'bg-red-500/15 text-red-200 border-red-400/35' },
   beam: { label: 'Beam', icon: '🔆', className: 'bg-yellow-300/15 text-yellow-100 border-yellow-200/30' },
   strike: { label: 'Strike', icon: '⚡', className: 'bg-amber-400/15 text-amber-200 border-amber-300/30' },
   defense: { label: 'Defense', icon: '🛡️', className: 'bg-emerald-400/15 text-emerald-200 border-emerald-300/30' },

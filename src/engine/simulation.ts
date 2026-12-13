@@ -555,8 +555,6 @@ export class GameSimulation {
   }
 
   private emit(event: SimEvent): void {
-    // Every launched projectile (kit throws and Winion eyeballs alike) announces itself here
-    if (event.type === 'throw') this.state.fighters[event.team].projectilesThrown += 1;
     this.events.push(event);
   }
 
@@ -923,6 +921,8 @@ export class GameSimulation {
       unblockableByShield?: boolean;
       /** Label as an ultimate-class attack (default: basic attack) */
       isUltimate?: boolean;
+      /** Not a real projectile (Hellfire columns): a Special in the stats, immune to Soul Siphon */
+      isSpecial?: boolean;
       isSword?: boolean;
     },
   ): Projectile {
@@ -977,6 +977,8 @@ export class GameSimulation {
     if (opts.burnShared) projectile.burnShared = true;
     if (opts.unblockableByShield) projectile.unblockableByShield = true;
     if (opts.isUltimate) projectile.isUltimate = true;
+    if (opts.isSpecial) projectile.isSpecial = true;
+    else fighter.projectilesThrown += 1;
     if (opts.isSword) {
       projectile.isSword = true;
       projectile.swordOf = fighter.team;
@@ -2321,6 +2323,7 @@ export class GameSimulation {
       isInvisible: false,
     };
     this.state.projectiles.push(projectile);
+    this.state.fighters[winion.ownerTeam].projectilesThrown += 1;
     this.emit({
       type: 'throw',
       team: winion.ownerTeam,

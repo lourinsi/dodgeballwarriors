@@ -247,7 +247,7 @@ export function MatchEndScreen({
             <StatRow icon="✨" label="Specials" left={left.specialsUsed} right={right.specialsUsed} colors={statColors} />
           </div>
           <p className="mt-1.5 text-center text-[9px] font-semibold leading-tight text-slate-400">
-            Projectiles = anything thrown · Specials = non-projectile skills (slaps, beams, strikes, shields…)
+            Projectiles = anything thrown · Specials = non-projectile skills (slaps, beams, hellfire, shields…)
           </p>
         </div>
 
