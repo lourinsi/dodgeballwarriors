@@ -429,7 +429,7 @@ export function computeAiInput(
       }
       case 'demzo':
         // Hellfire: three slow walls - fire whenever free (not mid-digest), unless the target is airborne
-        useUlt = ready && ai.demzoDigestTimer <= 0 && !opponentAirborne && !imminentHit && skillRoll(31);
+        useUlt = ready && !opponentAirborne && !imminentHit && skillRoll(31);
         break;
       case 'gods_knight': {
         // God's Hand: aligned for the slam, or at an edge while they hug that edge (2-unit punch)
@@ -447,8 +447,8 @@ export function computeAiInput(
       }
       case 'witch': {
         // Ritual (toggle, edge-triggered): while on she crawls at 15% speed, every Q / W she
-        // casts gets half its cooldown, and she loses 1 HP / 2s (never below 1: it ends itself
-        // there); ending it heals a quarter HP per second it ran. She abuses it: on the moment
+        // casts gets half its cooldown (no HP drain or end heal any more).
+        // She abuses it: on the moment
         // it is ready, and kept on for as long as it lasts, only dropped to escape an attack she
         // cannot crawl out of.
         const sheltered = myWinions.some((w) => Math.abs(ai.x - w.x) < w.radius + 0.25);
@@ -533,8 +533,6 @@ export function computeAiInput(
   const useQ =
     canThrow &&
     ai.qCooldown <= 0 &&
-    !shieldUp &&
-    !aiHud.gkSwordOut &&
     (aligned || pressureTick || supersonic || airAimed || warriorId === 'gods_knight');
   const sinceQ = CLASSIC_ATTACK_COOLDOWN - ai.qCooldown;
   const wReady = ai.wCooldown <= 0 && state.tick > 24;

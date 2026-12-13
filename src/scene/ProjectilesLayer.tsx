@@ -36,6 +36,8 @@ const FLARE_REVEAL = new Color('#a21caf');
 /** Stealth eyeball: shimmer length when it vanishes, flash length when it pops back */
 const VANISH_SHIMMER_SEC = 0.2;
 const REVEAL_FLASH_SEC = 0.26;
+/** Hitbox radius the Sacred Sword model is drawn for: a bigger GK_SWORD_RADIUS draws a bigger sword */
+const SWORD_MODEL_RADIUS = 0.52;
 const MAX_RENDERED_PROJECTILES = 16;
 const MAX_RENDERED_IMPACTS = 12;
 const TRAIL_GHOST_COUNT = 4;
@@ -219,7 +221,9 @@ export function ProjectilesLayer({
             ? sizeRatio
             : proj.visualType === 'demzo_hellfire'
               ? proj.radius / HELLFIRE_HALF_DEPTH
-              : 1;
+              : sword
+                ? proj.radius / SWORD_MODEL_RADIUS
+                : 1;
         elevated.scale.setScalar(
           coreScale *
           (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) *

@@ -58,7 +58,7 @@ export function siphonScale(stacks: number): number {
   return 1 + SIPHON_GROWTH_PER_STACK * Math.min(SIPHON_MAX_STACKS, stacks);
 }
 
-/** W: Soul Siphon - stretch out, eat an enemy ball, +5 HP, grow, digest for 2s (walk at half speed) */
+/** W: Soul Siphon - stretch out, eat an enemy ball, +5 HP, grow, digest for 2s (no slow, no lockout: only W waits) */
 function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.demzoDigestTimer > 0) return false;
   // Never at full HP: there is nothing to heal (declined = no cooldown spent)
@@ -93,15 +93,14 @@ function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
 }
 
 /**
- * E: Hellfire Firestorm - Demzo roots for 1s and spews three tall flame columns that
+ * E: Hellfire Firestorm - Demzo spews three tall flame columns that
  * start as one tight blaze and fan out as they creep very slowly down the court, so
  * that by the far baseline each gap fits 1.2 fighters (the sim spreads them).
  * 10 dmg / 0.5s of contact, unblockable by shields.
  */
 function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
-  if (fighter.demzoDigestTimer > 0 || fighter.demzoHellfireCastTimer > 0) return false;
+  if (fighter.demzoHellfireCastTimer > 0) return false;
   fighter.demzoHellfireCastTimer = HELLFIRE_CAST_SEC;
-  fighter.vx = 0;
   // The fan is centered on Demzo but kept far enough in that it still fits on court
   // once fully spread
   const centerX = Math.max(
@@ -131,9 +130,9 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
 /**
  * Demzo - the soul-eating imp.
  *  Q Ember Toss        (1.0s): 15 dmg ember.
- *  W Soul Siphon       (5.0s): eats the nearest enemy ball on his half: +5 HP, +8% size
- *                              (max 5 souls), then digests for 2s (can walk at half speed, no Q / E).
- *  E Hellfire Firestorm(7.0s): rooted 1s, spews three tall flame columns that start
+ *  W Soul Siphon       (5.0s): eats the nearest enemy ball on his half: +5 HP, +5% size
+ *                              (max 10 souls), then digests for 2s (moves and casts normally).
+ *  E Hellfire Firestorm(5.0s): spews three tall flame columns that start
  *                              as one tight blaze and fan out wider as they creep very
  *                              slowly down the court, 10 dmg per 0.5s of contact.
  *                              By the far baseline each gap fits 1.2 fighters: hide in one.
@@ -164,7 +163,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'SOUL',
     icon: '👻',
     description:
-      'Stretchy arms eat the nearest enemy ball on your half: +5 HP and +8% size (up to 5 souls), then 2s digesting (you can still walk, at half speed, but no Q/E). Only fires if there is a ball to eat and you are not at full HP.',
+      `Stretchy arms eat the nearest enemy ball on your half: +${SIPHON_HEAL} HP and +${Math.round(SIPHON_GROWTH_PER_STACK * 100)}% size (up to ${SIPHON_MAX_STACKS} souls), then ${DEMZO_DIGEST_SEC}s digesting (you move and cast normally; only Soul Siphon waits). Only fires if there is a ball to eat and you are not at full HP.`,
     maxCooldown: SIPHON_COOLDOWN_SEC,
     onUse: soulSiphon,
   },
@@ -173,7 +172,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'FIRE',
     icon: '🔥',
     description:
-      'Roots Demzo for 1s as he spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is just over a fighter wide. 10 dmg per 0.5s of contact. Shields can\'t block them; hide in a gap or leap over.',
+      'Demzo spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is just over a fighter wide. 10 dmg per 0.5s of contact. Shields can\'t block them; hide in a gap or leap over.',
     maxCooldown: HELLFIRE_COOLDOWN_SEC,
     kind: 'skill',
   },

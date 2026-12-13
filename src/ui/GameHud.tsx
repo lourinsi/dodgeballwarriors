@@ -68,7 +68,6 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   if (fighter.gkShieldUp) items.push(fighter.gkParryLeft > 0
     ? <Badge key="aegis" className="bg-yellow-500/95 text-yellow-950 ring-1 ring-yellow-200/80" title="Divine Aegis active parry: every ball is launched diagonally">🛡 PARRY {fighter.gkParryLeft.toFixed(1)}s</Badge>
     : <Badge key="aegis" className="bg-yellow-600/85 text-yellow-50" title="Divine Aegis: the first hit starts a 2s active parry">🛡 AEGIS</Badge>);
-  if (fighter.gkSwordOut) items.push(<Badge key="sword" className="bg-amber-700/85 text-amber-50" title="Sacred Sword is out: Q locked until it despawns">🗡 SWORD OUT</Badge>);
   if (fighter.tentacleDeflecting) items.push(<Badge key="flick" className="bg-cyan-700/85 text-cyan-50" title="Flick armed: the first attack that touches him is flicked back 1.25x faster and 1.5x larger">🌀 FLICK ARMED</Badge>);
   if (fighter.sunThornsActive) items.push(<Badge key="thorns" className="bg-amber-600/85 text-amber-50">🌟 THORNS</Badge>);
   if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀ SUNRAY</Badge>);
@@ -384,14 +383,12 @@ function UltButton({
 /** Q / W displays from the HUD: Classic shows the manual cooldowns, Standard the live auto-cast timers */
 function buildSkills(f: FighterHud, classic: boolean): { q: SkillState; w: SkillState | null } {
   const meta = getWarriorMeta(f.warriorId);
-  const qLocked = f.gkSwordOut ? 'OUT' : undefined;
   const q: SkillState = {
     icon: meta.qIcon,
     slot: 'Q',
     label: f.qFullName,
     remaining: classic ? f.qCooldown : (1 - Math.min(1, f.attackProgress)) * f.qMaxCooldown,
     max: f.qMaxCooldown,
-    lockedText: qLocked,
   };
   if (!classic && !f.hasSecondary) return { q, w: null };
   const w: SkillState = {

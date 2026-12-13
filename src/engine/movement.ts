@@ -1,5 +1,4 @@
 import {
-  DEMZO_DIGEST_MOVE_MULT,
   IRON_HIDE_BREAK_SLOW_MULT,
   MIN_MOVE_SPEED_MULT,
   SELF_CAST_SPEED_MULT,
@@ -13,7 +12,7 @@ import { getWarriorDefinition } from './warriors/registry';
 /** Casting something that makes the caster crawl (God's Knight, Hellfire, SoS charge, Witch Ritual) */
 export function isSelfCastSlowed(fighter: Readonly<FighterState>): boolean {
   return (
-    fighter.gkCastTimer > 0 || fighter.demzoHellfireCastTimer > 0 || fighter.sosChanneling || fighter.witchChanneling
+    fighter.gkCastTimer > 0 || fighter.sosChanneling || fighter.witchChanneling
   );
 }
 
@@ -38,7 +37,6 @@ export function currentMoveSpeed(fighter: Readonly<FighterState>): number {
   const debuffed = !isBoarRaging(fighter);
   const slowed =
     fighter.moveSpeed *
-    (fighter.demzoDigestTimer > 0 ? DEMZO_DIGEST_MOVE_MULT : 1) *
     (debuffed && fighter.statuses.slowed > 0 ? SLOW_SPEED_MULT : 1) *
     (debuffed && fighter.sosCrampTimer > 0 ? SOS_CRAMP_SLOW_MULT : 1) *
     (debuffed && fighter.hideBreakSlowTimer > 0 ? IRON_HIDE_BREAK_SLOW_MULT : 1) *

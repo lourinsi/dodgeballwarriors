@@ -246,8 +246,6 @@ export interface FighterHud {
   digesting: boolean;
   gkShieldUp: boolean;
   gkCasting: boolean;
-  /** God's Knight: his Sacred Sword is in flight or planted, Q is locked */
-  gkSwordOut: boolean;
   hellfireCasting: boolean;
   tentacleDeflecting: boolean;
   /** Witch: the Ritual is running (and its cooldown boost applies) */
@@ -412,7 +410,7 @@ export interface WarriorDefinition {
    */
   primary?: { name: string; shortLabel: string; description: string };
   onPrimary?: (fighter: FighterState, sim: GameSimulation) => void;
-  /** Q is temporarily unavailable (e.g. God's Knight's shield is up); auto Q waits */
+  /** Q is temporarily unavailable (e.g. God's Knight casting God's Hand); auto Q waits */
   canPrimary?: (fighter: FighterState, sim: GameSimulation) => boolean;
   /**
    * Optional W skill. Without one, W is a plain throw. Standard mode fires it
