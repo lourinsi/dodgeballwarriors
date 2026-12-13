@@ -1,9 +1,9 @@
 import {
   SUN_ORB_COOLDOWN_SEC,
-  SUN_STAR_COOLDOWN_SEC,
+  SOLAR_WIND_COOLDOWN_SEC,
+  SOLAR_WIND_DURATION_SEC,
+  SOLAR_WIND_RADIUS,
   SUNRAY_COOLDOWN_SEC,
-  SUN_THORNS_DAMAGE,
-  SUN_THORNS_DURATION_SEC,
   SUNRAY_DURATION_SEC,
   SUNRAY_TICK_SEC,
 } from '../constants';
@@ -15,11 +15,19 @@ function fireSolarOrb(fighter: FighterState, sim: GameSimulation): void {
   sim.spawnProjectile(fighter, { visualType: 'sun_orb' });
 }
 
-/** W: Sun Star - 2.2s of thorns: every enemy hit on Sun deals SUN_THORNS_DAMAGE back (Ink-amplified) */
-function castSunStar(fighter: FighterState, sim: GameSimulation): boolean {
-  fighter.sunThornsTimer = SUN_THORNS_DURATION_SEC;
-  sim.emitEvent({ type: 'skill', team: fighter.team, warriorId: fighter.warriorId, skillId: 'sun_star', x: fighter.x, z: fighter.z });
-  return true;
+/**
+ * W: Solar Wind - arm it, like the Divine Aegis. It holds (and W holds its cooldown) until
+ * the first enemy ball enters the field; that sets off 2s of wind that slows incoming balls
+ * by 85% and curves them toward the sidelines. The cooldown starts when the wind dies down
+ * (both run in the sim). It can be armed mid-Sunray.
+ */
+function armSolarWind(fighter: FighterState, sim: GameSimulation): boolean {
+  if (fighter.sunWindArmed) return false;
+  fighter.sunWindArmed = true;
+  fighter.sunWindTimer = 0;
+  sim.emitEvent({ type: 'skill', team: fighter.team, warriorId: fighter.warriorId, skillId: 'solar_wind', x: fighter.x, z: fighter.z });
+  // Cooldown starts when the wind ends, not now
+  return false;
 }
 
 /** E: Sunray - rooted 1.5s beam, steered with move input; its length leaves the far edges out of range */
@@ -42,8 +50,8 @@ export const SUN_WARRIOR: WarriorDefinition = {
   projectileVisual: 'sun_orb',
   taunts: ['Shine on!', 'Feeling hot?', 'Rise and shine!', 'Bask in it!'],
   innate: {
-    name: 'Solar Orb & Sun Star',
-    description: `Auto-throws a Solar Orb every ${SUN_ORB_COOLDOWN_SEC}s. Sun Star thorns hit back for ${SUN_THORNS_DAMAGE} whenever a ball strikes Sun (+1 per Ink stack on the attacker).`,
+    name: 'Solar Orb & Solar Wind',
+    description: `Auto-throws a Solar Orb every ${SUN_ORB_COOLDOWN_SEC}s. Solar Wind arms whenever it is ready; the first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off.`,
   },
   primary: {
     name: 'Solar Orb',
@@ -53,13 +61,14 @@ export const SUN_WARRIOR: WarriorDefinition = {
   },
   onPrimary: fireSolarOrb,
   secondary: {
-    name: 'Sun Star',
+    name: 'Solar Wind',
     attackType: 'defense',
-    shortLabel: 'STAR',
-    icon: '🌟',
-    description: `Thorns for 2.2s: every enemy ball that hits you deals ${SUN_THORNS_DAMAGE} damage back to the thrower (+1 per Ink stack on them). 7s cooldown.`,
-    maxCooldown: SUN_STAR_COOLDOWN_SEC,
-    onUse: castSunStar,
+    shortLabel: 'WIND',
+    icon: '🌬️',
+    description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball inside it flies 85% slower and curves out toward the sidelines. A ball thrown straight at you still lands if you stand still, but you get far more time to step aside. Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
+    maxCooldown: SOLAR_WIND_COOLDOWN_SEC,
+    castWhileChanneling: true,
+    onUse: armSolarWind,
   },
   ultimate: {
     name: 'Sunray',

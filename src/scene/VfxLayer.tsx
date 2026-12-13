@@ -302,10 +302,11 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'skill': {
-            if (ev.skillId === 'sun_star') {
-              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 1.9, 0.36, '#ffd23f');
+            if (ev.skillId === 'solar_wind') {
+              // Solar Wind armed: a soft golden swirl settles around Sun
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 1.9, 0.36, '#ffe9a3');
               if (!lessAnim) {
-                spawnSparks(ev.x, 0.9, ev.z, 10, 2.2, 3.6, 3.2, 0.12, 0.42, ['#ffe066', '#ffb400', '#fff7cc']);
+                spawnSparks(ev.x, 0.9, ev.z, 8, 1.6, 2.8, 2.2, 0.1, 0.4, ['#fff7cc', '#ffe066', '#ffffff']);
               }
             } else if (ev.skillId === 'witch_ritual') {
               // Ritual circle flares as Witch starts her Ritual
@@ -319,11 +320,11 @@ export function VfxLayer({ session }: { session: GameSession }) {
             break;
           }
 
-          case 'thorns_reflect': {
-            // Golden thorn shards burst off the attacker
-            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.25, 1.3, 0.22, '#ffd23f');
+          case 'solar_wind': {
+            // Solar Wind set off: a gust rolls out to the edge of the field
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.6, 2.4, 0.4, '#fff1b8');
             if (!lessAnim) {
-              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 10, 3.0, 5.2, 4.0, 0.13, 0.4, ['#ffe066', '#ff9d1c', '#ffffff']);
+              spawnSparks(ev.x, 0.8, ev.z, 12, 2.6, 4.4, 1.6, 0.1, 0.45, ['#fff7cc', '#ffe066', '#ffffff']);
             }
             break;
           }

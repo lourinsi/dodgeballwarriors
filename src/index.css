@@ -91,7 +91,7 @@ body,
   box-shadow: 0 0 14px rgba(168, 85, 247, 0.65);
 }
 
-.combat-popup[data-variant="thorns"] {
+.combat-popup[data-variant="wind"] {
   font-size: 22px;
   color: #ffe066;
   -webkit-text-stroke: 5px #7c3f00;

@@ -52,7 +52,13 @@ import {
   IRON_HIDE_BREAK_SLOW_SEC,
   IRON_HIDE_DOWN_MOVE_MULT,
   IRON_HIDE_UP_MOVE_MULT,
-  SUN_THORNS_DAMAGE,
+  SOLAR_WIND_COOLDOWN_SEC,
+  SOLAR_WIND_DURATION_SEC,
+  SOLAR_WIND_MAX_TURN_DEG,
+  SOLAR_WIND_RADIUS,
+  SOLAR_WIND_SLAP_SKEW_SPEED,
+  SOLAR_WIND_SPEED_MULT,
+  SOLAR_WIND_TURN_DEG_PER_SEC,
   SUNRAY_PUSH_LOCK_SEC,
   SUNRAY_STEER_SPEED,
   SUNRAY_TICK_DAMAGE,
@@ -233,7 +239,8 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     boarBrawlTimer: 0,
     boarBrawlX: 0,
     boarBrawled: false,
-    sunThornsTimer: 0,
+    sunWindArmed: false,
+    sunWindTimer: 0,
     sunrayTimer: 0,
     sunrayX: 0,
     sunrayTickTimer: 0,
@@ -255,6 +262,8 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     tentacleTargetZ: 0,
     tentacleSweepDir: 0,
     tentacleTipX: 0,
+    tentacleWindSkew: 0,
+    tentacleWindSide: 0,
     sosCrampTimer: 0,
     hideArmor: warriorId === 'boar' ? IRON_HIDE_ARMOR : 0,
     hideBreakSlowTimer: 0,
@@ -388,7 +397,8 @@ function buildFighterHud(
     rageShield: fighter.boarRageShield,
     hideArmor: fighter.hideState === 'up' ? fighter.hideArmor : 0,
     boarBrawling: fighter.boarBrawlTimer > 0,
-    sunThornsActive: fighter.sunThornsTimer > 0,
+    sunWindArmed: fighter.sunWindArmed,
+    sunWindLeft: fighter.sunWindArmed ? Math.max(0, fighter.sunWindTimer) : 0,
     sunrayActive: fighter.sunrayTimer > 0,
     sunrayX: fighter.sunrayX,
     inkStacks: fighter.inkStacks,
@@ -461,7 +471,7 @@ function boarRageHoldZ(team: Team): number {
 
 /**
  * Ink amplifies every damaging hit on the fighter carrying it: +1 damage per stack, from any
- * source (balls, Tentacle Slap, flicked / parried balls, burns, God's Hand, thorns...).
+ * source (balls, Tentacle Slap, flicked / parried balls, burns, God's Hand...).
  * HP costs a fighter pays itself never go through here.
  */
 function inkAmplified(target: FighterState, damage: number): number {
@@ -1164,6 +1174,9 @@ export class GameSimulation {
         } else if (input.ult && !casting) {
           this.tryUseUltimate(fighter);
         }
+      } else if (warrior.secondary?.castWhileChanneling && fighter.wCooldown <= 0 && (this.gameplayMode !== 'classic' || input.w)) {
+        // Solar Wind can be armed mid-Sunray (it only arms; its cooldown starts when it ends)
+        warrior.secondary.onUse(fighter, this);
       }
       fighter.wWasDown = input.w;
       fighter.ultWasDown = input.ult;
@@ -1294,11 +1307,15 @@ export class GameSimulation {
   }
 
   /**
-   * Timed warrior skill states that run in both modes: Sun Star thorns,
+   * Timed warrior skill states that run in both modes: Solar Wind,
    * Sunray damage ticks, Ink Spit follow-up globs, Speed of Sound expiry.
    */
   private updateWarriorEffects(fighter: FighterState, dt: number): void {
-    fighter.sunThornsTimer = Math.max(0, fighter.sunThornsTimer - dt);
+    // Solar Wind: counts down once a ball set it off, then dies down and its cooldown starts
+    if (fighter.sunWindArmed && fighter.sunWindTimer > 0) {
+      fighter.sunWindTimer -= dt;
+      if (fighter.sunWindTimer <= 1e-6) this.endSolarWind(fighter);
+    }
 
     if (fighter.warriorId === 'witch') this.updateWitchRitual(fighter, dt);
 
@@ -1322,10 +1339,12 @@ export class GameSimulation {
       const elapsed = fighter.tentacleWhipDuration - fighter.tentacleWhipTimer;
       // Winding out, the tentacle shoots straight out of Hentopius: its lane slides along
       // with him (not with the enemy) until the thrust lands - at the far end, on a target
-      // or on a Winion wall. There it locks, and the sweep runs from where it landed.
+      // or on a Winion wall. There it locks, and the sweep runs from where it landed. An
+      // enemy Solar Wind skews it outward while its tip is inside the field.
       if (!fighter.tentacleWhipResolved && fighter.tentacleWhipBlockedAt < 0) {
-        fighter.tentacleLaneX = fighter.x;
-        fighter.tentacleTipX = fighter.x;
+        this.applySolarWindToSlap(fighter, elapsed, dt);
+        fighter.tentacleLaneX = clamp(fighter.x + fighter.tentacleWindSkew, -PLAYER_MAX_X, PLAYER_MAX_X);
+        fighter.tentacleTipX = fighter.tentacleLaneX;
       }
       if (!fighter.tentacleWhipResolved) {
         // Thrust: an enemy Winion in the lane stops it first, else it reaches the target
@@ -1340,7 +1359,7 @@ export class GameSimulation {
       }
       // Sweep a fixed length toward the enemy (skipped when the tentacle was stopped)
       if (fighter.tentacleWhipBlockedAt < 0 && elapsed >= TENTACLE_WHIP_APEX_SEC - 1e-6) {
-        this.updateTentacleSweep(fighter, elapsed);
+        this.updateTentacleSweep(fighter, elapsed, dt);
         if (this.state.status !== 'playing') return;
       }
     }
@@ -1425,14 +1444,18 @@ export class GameSimulation {
    * the lane, toward where the enemy stood as it got there (no homing). The body (Hentopius -> tip) catches a target it sweeps
    * across: 5 dmg, a separate attack from the thrust (both can land).
    */
-  private updateTentacleSweep(hen: FighterState, elapsed: number): void {
+  private updateTentacleSweep(hen: FighterState, elapsed: number, dt: number): void {
     // The tip just reached the far end: the sweep heads toward where the enemy is now, once
     // (it does not home in on them afterwards)
     if (hen.tentacleSweepDir === 0) {
       hen.tentacleSweepDir = tentacleSweepDir(hen.tentacleLaneX, this.getOpponent(hen).x);
     }
     const prevTip = hen.tentacleTipX;
-    const tip = tentacleSweepTipX(hen.tentacleLaneX, hen.tentacleSweepDir, tentacleSweepProgress(elapsed));
+    // The tip advances by this tick's share of the eased sweep (an enemy Solar Wind can bend it)
+    const step =
+      tentacleSweepTipX(hen.tentacleLaneX, hen.tentacleSweepDir, tentacleSweepProgress(elapsed)) -
+      tentacleSweepTipX(hen.tentacleLaneX, hen.tentacleSweepDir, tentacleSweepProgress(elapsed - dt));
+    const tip = clamp(prevTip + this.solarWindSweepStep(hen, prevTip, step, dt), -PLAYER_MAX_X, PLAYER_MAX_X);
     hen.tentacleTipX = tip;
     // The sweep is its own attack: it can land even when the thrust already did
     if (hen.tentacleSweepHit || tip === prevTip) return;
@@ -1479,8 +1502,6 @@ export class GameSimulation {
     const damage = !sweep && hen.tentacleWinionsKilled > 0 ? roundHalfUp(base * TENTACLE_WINION_DAMAGE_MULT) : base;
     this.emit({ type: 'tentacle_slap', team: hen.team, x: target.x, z: target.z, hit: true, damage });
     this.dealDamage(hen, target, damage, 'standard', target.x, target.z, true);
-    if (this.state.status !== 'playing') return;
-    this.applyThorns(hen, target, damage);
   }
 
   /** Stops the slap tentacle where it is now: it slithers home from there (no sweep) */
@@ -1715,18 +1736,121 @@ export class GameSimulation {
     }
   }
 
-  /** Sun Star thorns: a fixed 1 back at the attacker per damaging hit (+1 per Ink stack on the attacker) */
-  private applyThorns(attacker: FighterState, target: FighterState, damage: number): void {
-    if (damage <= 0 || target.sunThornsTimer <= 0 || this.state.status !== 'playing') return;
-    this.emit({
-      type: 'thorns_reflect',
-      attacker: attacker.team,
-      target: target.team,
-      x: attacker.x,
-      z: attacker.z,
-      damage: inkAmplified(attacker, SUN_THORNS_DAMAGE),
-    });
-    this.dealDamage(target, attacker, SUN_THORNS_DAMAGE, 'standard', attacker.x, attacker.z, false);
+  /** The Solar Wind died down: it is spent and its cooldown starts */
+  private endSolarWind(sun: FighterState): void {
+    sun.sunWindArmed = false;
+    sun.sunWindTimer = 0;
+    sun.wCdMult = this.castCooldownMult(sun);
+    sun.wCooldown = SOLAR_WIND_COOLDOWN_SEC * sun.wCdMult;
+  }
+
+  /**
+   * Sun's Solar Wind on a Tentacle Slap thrust: once the tip winds out into the field (armed:
+   * that sets it off), the landing lane slides out toward the sideline on the tip's side of
+   * Sun for as long as the tip stays inside it and the wind blows. The skew stays afterwards.
+   */
+  private applySolarWindToSlap(hen: FighterState, elapsed: number, dt: number): void {
+    const sun = this.getOpponent(hen);
+    if (!sun.sunWindArmed || sun.hp <= 0) return;
+    const dir = hen.facingZ;
+    const startZ = tentacleWhipStartZ(hen.z, dir);
+    const endZ = tentacleWhipEndZ(hen.tentacleTargetZ, dir);
+    const reach = tentacleWhipReach(Math.min(elapsed, TENTACLE_WHIP_APEX_SEC), hen.tentacleWhipDuration);
+    const tipX = hen.x + hen.tentacleWindSkew;
+    const tipZ = startZ + (endZ - startZ) * reach;
+    const dx = tipX - sun.x;
+    const dz = tipZ - sun.z;
+    if (dx * dx + dz * dz > SOLAR_WIND_RADIUS * SOLAR_WIND_RADIUS) return;
+    if (sun.sunWindTimer <= 0) {
+      sun.sunWindTimer = SOLAR_WIND_DURATION_SEC;
+      this.emit({ type: 'solar_wind', team: sun.team, x: sun.x, z: sun.z });
+    }
+    if (hen.tentacleWindSide === 0) {
+      hen.tentacleWindSide = Math.abs(dx) > 0.05 ? (dx > 0 ? 1 : -1) : sun.x >= 0 ? -1 : 1;
+    }
+    hen.tentacleWindSkew += hen.tentacleWindSide * SOLAR_WIND_SLAP_SKEW_SPEED * dt;
+  }
+
+  /**
+   * Sun's Solar Wind on a Tentacle Slap sweep: while the tip slides along the far end inside
+   * the field, it advances 85% slower and is pushed back out toward the sideline (away from
+   * Sun). Returns this tick's tip movement on x.
+   */
+  private solarWindSweepStep(hen: FighterState, tipX: number, step: number, dt: number): number {
+    const sun = this.getOpponent(hen);
+    if (!sun.sunWindArmed || sun.hp <= 0 || step === 0) return step;
+    const dx = tipX - sun.x;
+    const dz = tentacleWhipEndZ(hen.tentacleTargetZ, hen.facingZ) - sun.z;
+    if (dx * dx + dz * dz > SOLAR_WIND_RADIUS * SOLAR_WIND_RADIUS) return step;
+    if (sun.sunWindTimer <= 0) {
+      sun.sunWindTimer = SOLAR_WIND_DURATION_SEC;
+      this.emit({ type: 'solar_wind', team: sun.team, x: sun.x, z: sun.z });
+    }
+    // Away from Sun (the sweep came from that side, so dead-on it blows back the way it came)
+    const away = Math.abs(dx) > 0.05 ? (dx > 0 ? 1 : -1) : -Math.sign(step);
+    return step * SOLAR_WIND_SPEED_MULT + away * SOLAR_WIND_SLAP_SKEW_SPEED * dt;
+  }
+
+  /** A ball leaves the Solar Wind (or the wind ends): it picks its full speed back up on its new line */
+  private releaseFromWind(proj: Projectile): void {
+    const base = proj.windBaseSpeed;
+    if (base === undefined) return;
+    proj.windBaseSpeed = undefined;
+    proj.windSide = undefined;
+    const speed = Math.hypot(proj.vx, proj.vz);
+    if (speed > 1e-6) {
+      proj.vx *= base / speed;
+      proj.vz *= base / speed;
+    }
+  }
+
+  /**
+   * Sun's Solar Wind on an enemy ball, before it moves this tick. Armed, the first incoming
+   * ball to enter the field sets it off; while it blows, every incoming ball inside it flies
+   * 85% slower and curves outward toward the sideline (away from Sun's line). Hellfire
+   * columns are caught too (they stop fanning out and keep their width, like an Aegis parry);
+   * planted swords are not flying and stay put.
+   */
+  private applySolarWind(proj: Projectile, dt: number): void {
+    const sun = this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
+    if (!sun.sunWindArmed || sun.hp <= 0 || proj.isStuckSword) {
+      this.releaseFromWind(proj);
+      return;
+    }
+    const dx = proj.x - sun.x;
+    const dz = proj.z - sun.z;
+    // A Hellfire column is a box: the field reaches it as soon as its nearest edge is inside
+    const edgeDx = Math.max(0, Math.abs(dx) - (proj.halfWidth ?? 0));
+    if (edgeDx * edgeDx + dz * dz > SOLAR_WIND_RADIUS * SOLAR_WIND_RADIUS) {
+      this.releaseFromWind(proj);
+      return;
+    }
+    if (proj.windBaseSpeed === undefined) {
+      // Only a ball still flying at Sun is caught (one already past him flies on)
+      if (dz * proj.vz >= 0) return;
+      if (sun.sunWindTimer <= 0) {
+        sun.sunWindTimer = SOLAR_WIND_DURATION_SEC;
+        this.emit({ type: 'solar_wind', team: sun.team, x: sun.x, z: sun.z });
+      }
+      proj.windBaseSpeed = Math.hypot(proj.vx, proj.vz);
+      // Out toward the sideline on the ball's side of Sun (dead-on: the roomier side)
+      proj.windSide =
+        Math.abs(dx) > 0.05 ? (dx > 0 ? 1 : -1) : Math.abs(proj.vx) > 0.05 ? (proj.vx > 0 ? 1 : -1) : sun.x >= 0 ? -1 : 1;
+      // The wind takes over the ball's flight: a Homing Ball stops chasing, a Hellfire
+      // column stops fanning out (it keeps its current width)
+      proj.homingPhase = undefined;
+      proj.homingTimer = undefined;
+      proj.spreadLane = undefined;
+    }
+    const side = proj.windSide ?? 1;
+    const dirZ = proj.vz >= 0 ? 1 : -1;
+    // Angle off straight-on, measured toward `side`; it only ever turns further out
+    const angle = Math.atan2(side * proj.vx, Math.abs(proj.vz));
+    const maxTurn = (SOLAR_WIND_MAX_TURN_DEG * Math.PI) / 180;
+    const turned = angle >= maxTurn ? angle : Math.min(maxTurn, angle + ((SOLAR_WIND_TURN_DEG_PER_SEC * Math.PI) / 180) * dt);
+    const speed = proj.windBaseSpeed * SOLAR_WIND_SPEED_MULT;
+    proj.vx = side * Math.sin(turned) * speed;
+    proj.vz = dirZ * Math.cos(turned) * speed;
   }
 
   /** One Sunray damage tick down the beam lane (full court length) */
@@ -2448,6 +2572,7 @@ export class GameSimulation {
         proj.groundTimer = (proj.groundTimer ?? 0) - dt;
         if (proj.groundTimer <= 0) continue;
       } else {
+        this.applySolarWind(proj, dt);
         if (proj.homingPhase) this.steerHoming(proj, dt);
         proj.x += proj.vx * dt;
         if (proj.homingPhase) {
@@ -2615,8 +2740,6 @@ export class GameSimulation {
       // Sacred Sword: only its first hit deals the full GK_SWORD_HIT_DAMAGE; then it ticks for 5
       if (proj.isSword) proj.damage = GK_SWORD_TICK_DAMAGE;
 
-      // Sun Star thorns: every damaging enemy ball (or persistent tick) deals a fixed 1 back (Ink-amplified)
-      this.applyThorns(attacker, target, damage);
     }
 
     this.state.projectiles = activeProjectiles;

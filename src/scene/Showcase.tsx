@@ -51,7 +51,8 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.y = 0;
       f.tauntTimer = 0;
       f.hitFlashTimer = 0;
-      f.sunThornsTimer = 0;
+      f.sunWindArmed = false;
+      f.sunWindTimer = 0;
       f.sunrayTimer = 0;
       f.speedOfSoundTimer = 0;
       f.sosChanneling = false;
@@ -109,7 +110,9 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
         const wPhase = c < half;
         const since = wPhase ? c : c - half;
         if (wPhase) {
-          f.sunThornsTimer = half - since;
+          // Solar Wind: armed a beat, then blowing
+          f.sunWindArmed = true;
+          f.sunWindTimer = since > 0.6 ? Math.max(0.05, 2 - (since - 0.6)) : 0;
           f.wCooldown = 5 - since;
           f.gkShieldUp = true;
           // Aegis: waits a beat, then shows the active parry window

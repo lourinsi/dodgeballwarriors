@@ -23,9 +23,9 @@ export type SoundCueId =
   | 'boar_poop'
   | 'sun_hurt'
   | 'sun_taunt'
-  | 'sun_star'
+  | 'solar_wind_arm'
   | 'sun_ray'
-  | 'thorns'
+  | 'solar_wind'
   | 'hentopius_hurt'
   | 'hentopius_taunt'
   | 'ink_spit'
@@ -289,9 +289,9 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     volume: 0.9,
   },
 
-  /** Sun Star thorns flare up */
-  sun_star: {
-    id: 'sun_star',
+  /** Solar Wind armed */
+  solar_wind_arm: {
+    id: 'solar_wind_arm',
     bus: 'sfx',
     clips: ['/sfx/Sunmail.wav'],
     volume: 0.8,
@@ -306,12 +306,12 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     volume: 0.85,
   },
 
-  /** Thorns bounced damage back */
-  thorns: {
-    id: 'thorns',
+  /** Solar Wind set off by an incoming ball (placeholder whoosh until a dedicated gust clip exists) */
+  solar_wind: {
+    id: 'solar_wind',
     bus: 'sfx',
-    clips: ['/sfx/Whip Crack Bull whip - sound effect.wav', '/sfx/Whip Crack Bull whip - sound effect (2).wav'],
-    volume: 0.6,
+    clips: ['/sfx/FastBoy_Dodging.wav'],
+    volume: 0.65,
     pitchJitter: 0.05,
   },
 
@@ -670,9 +670,9 @@ export const PRELOAD_COMBAT_CUE_IDS: readonly SoundCueId[] = [
   'boar_poop',
   'sun_hurt',
   'sun_taunt',
-  'sun_star',
+  'solar_wind_arm',
   'sun_ray',
-  'thorns',
+  'solar_wind',
   'hentopius_hurt',
   'hentopius_taunt',
   'ink_spit',

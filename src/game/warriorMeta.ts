@@ -82,11 +82,11 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     emoji: '☀️',
     qIcon: '🔆',
     color: '#facc15',
-    tagline: 'Thorned solar beam caster',
+    tagline: 'Wind-warded solar beam caster',
     role: ROLE_ZONER,
     blurbs: {
       q: 'Throws a tiny sun. Hot to the touch.',
-      w: 'Sprouts thorns. Hit him, get poked back.',
+      w: 'Hot air rises. So do your throws, right past him.',
       e: 'Plants his feet and lasers the court. Wiggle to steer the burn.',
     },
   },
