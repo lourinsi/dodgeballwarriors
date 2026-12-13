@@ -177,7 +177,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'FIRE',
     icon: '🔥',
     description:
-      'Demzo spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is just over a fighter wide. 10 dmg per 0.5s of contact. Shields can\'t block them; hide in a gap or leap over.',
+      `Demzo spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is just over a fighter wide. 10 dmg per 0.5s of contact. Shields can't block them; hide in a gap or leap over. ${HELLFIRE_COOLDOWN_SEC}s cooldown, starting on cast.`,
     maxCooldown: HELLFIRE_COOLDOWN_SEC,
     kind: 'skill',
   },

@@ -80,7 +80,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   }
   if (fighter.winionActive) items.push(<Badge key="winion" className="bg-violet-700/85 text-violet-50" title="Winion on guard: blocks one basic attack">👁 WINION{fighter.winionCount > 1 ? ` x${fighter.winionCount}` : ''}</Badge>);
   if (fighter.sosChanneling) items.push(<Badge key="sosc" className="bg-cyan-600/90 text-cyan-50">⚡ {Math.round(fighter.sosCharge * 100)}%</Badge>);
-  if (fighter.speedOfSoundActive) items.push(<Badge key="sos" className="bg-cyan-700/85 text-cyan-50">⚡ SONIC{fighter.evadeChance > 0 ? ` ${Math.round(fighter.evadeChance * 100)}%` : ''}</Badge>);
+  if (fighter.speedOfSoundActive) items.push(<Badge key="sos" className="bg-cyan-700/85 text-cyan-50">⚡ SONIC</Badge>);
   if (fighter.isAirborne) items.push(<Badge key="air" className="bg-amber-500/85 text-amber-950">AIR</Badge>);
   if (items.length === 0) return null;
   return <div className={`flex flex-wrap gap-1 ${align === 'end' ? 'justify-end' : 'justify-start'}`}>{items}</div>;
@@ -127,7 +127,6 @@ function FighterCard({
   const ratio = Math.max(0, Math.min(1, fighter.hp / Math.max(1, fighter.maxHp)));
   const critical = placement === 'bottom' && ratio < 0.3 && fighter.hp > 0;
   const big = placement === 'bottom';
-  const evade = fighter.sosChanneling ? fighter.sosCharge : fighter.evadeChance;
 
   return (
     <div className={`flex min-w-0 flex-col gap-1 ${big ? 'w-full' : 'w-full max-w-[236px]'}`}>
@@ -190,15 +189,6 @@ function FighterCard({
                 />
               </div>
               <span className="text-[10px] font-black tabular-nums text-amber-100">{Math.ceil(fighter.rageShield)}</span>
-            </div>
-          )}
-          {(fighter.sosChanneling || fighter.evadeChance > 0) && (
-            <div className="mt-1 flex items-center gap-1.5" title="Evade chance against every attack">
-              <span className="text-[8px] font-black uppercase tracking-wider text-cyan-200">Evade</span>
-              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-900 ring-1 ring-cyan-300/30">
-                <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-yellow-300" style={{ width: `${Math.round(evade * 100)}%` }} />
-              </div>
-              <span className="text-[9px] font-black tabular-nums text-cyan-100">{Math.round(evade * 100)}%</span>
             </div>
           )}
         </div>

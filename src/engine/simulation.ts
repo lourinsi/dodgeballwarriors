@@ -43,9 +43,8 @@ import {
   INK_BASE_DAMAGE,
   INK_MAX_STACKS,
   SOS_CHANNEL_MAX_SEC,
-  SOS_DURATION_SEC,
-  SOS_MAX_DURATION_SEC,
-  SOS_HP_COST,
+  SOS_MIN_CHANNEL_SEC,
+  SOS_TOO_SHORT_HINT_SEC,
   SOS_MOVE_MULT,
   SOS_Q_INTERVAL_SEC,
   SOS_CRAMP_SEC,
@@ -57,9 +56,14 @@ import {
   SOLAR_WIND_MAX_TURN_DEG,
   SOLAR_WIND_RADIUS,
   SOLAR_WIND_SLAP_SKEW_SPEED,
+  SOLAR_WIND_BURN_SIZE,
+  SOLAR_WIND_SHRINK_MULT,
+  SOLAR_WIND_SHRINK_SEC,
   SOLAR_WIND_SPEED_MULT,
   SOLAR_WIND_TURN_DEG_PER_SEC,
   SUNRAY_PUSH_LOCK_SEC,
+  SUNRAY_BLOCK_SLIDE_SEC,
+  SUNRAY_BLOCK_CLEARANCE,
   SUNRAY_STEER_SPEED,
   SUNRAY_TICK_DAMAGE,
   SUNRAY_TICK_SEC,
@@ -79,7 +83,6 @@ import {
   CLASSIC_THROW_LOCKOUT,
   IRON_HIDE_ARMOR,
   IRON_HIDE_COOLDOWN_SEC,
-  BOAR_RAGE_COOLDOWN_SEC,
   BOAR_RAGE_DASH_SPEED,
   BOAR_RAGE_DURATION_SEC,
   BOAR_RAGE_HOLD_GAP_Z,
@@ -245,6 +248,9 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     sunrayX: 0,
     sunrayTickTimer: 0,
     sunrayPushTimer: 0,
+    sunraySlideTimer: 0,
+    sunraySlideFromX: 0,
+    sunraySlideToX: 0,
     inkStacks: 0,
     inkBurstRemaining: 0,
     inkBurstTimer: 0,
@@ -264,6 +270,8 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     tentacleTipX: 0,
     tentacleWindSkew: 0,
     tentacleWindSide: 0,
+    tentacleSizeMult: 1,
+    tentacleWindShrinkTimer: 0,
     sosCrampTimer: 0,
     hideArmor: warriorId === 'boar' ? IRON_HIDE_ARMOR : 0,
     hideBreakSlowTimer: 0,
@@ -271,7 +279,7 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     speedOfSoundTimer: 0,
     sosChanneling: false,
     sosCharge: 0,
-    evadeChance: 0,
+    sosTooShortTimer: 0,
     siphonStacks: 0,
     demzoDigestTimer: 0,
     demzoGrabTimer: 0,
@@ -405,7 +413,6 @@ function buildFighterHud(
     speedOfSoundActive: fighter.speedOfSoundTimer > 0,
     sosChanneling: fighter.sosChanneling,
     sosCharge: clamp(fighter.sosCharge / SOS_CHANNEL_MAX_SEC, 0, 1),
-    evadeChance: fighter.speedOfSoundTimer > 0 ? fighter.evadeChance : 0,
     ultChannel: warrior.ultimate.kind === 'channel',
     ultStance: warrior.ultimate.kind === 'stance',
     siphonStacks: fighter.siphonStacks,
@@ -487,8 +494,6 @@ export class GameSimulation {
   private gameplayMode: GameplayMode = 'standard';
   private state: GameStateSnapshot;
   private events: SimEvent[] = [];
-  /** Deterministic xorshift32 for evade rolls (keeps matches reproducible) */
-  private rngState = 0x2545f491;
   /** Inputs of the latest combat tick (no taunts): online snapshots carry them for extrapolation */
   private readonly lastInputs: [PlayerInput, PlayerInput] = [
     createEmptyPlayerInput(),
@@ -540,7 +545,6 @@ export class GameSimulation {
     }
     this.state = this.createInitialState();
     this.events = [];
-    this.rngState = 0x2545f491;
     const idle = createEmptyPlayerInput();
     copyInputInto(this.lastInputs[0], idle);
     copyInputInto(this.lastInputs[1], idle);
@@ -609,6 +613,8 @@ export class GameSimulation {
 
   /** Boar E Rage: charge to the midline with a damage shield (updateBoarRage runs it) */
   public startBoarRage(fighter: FighterState): void {
+    // Cast: the cooldown starts now
+    fighter.ultCooldown = fighter.ultMaxCooldown;
     fighter.boarRageTimer = BOAR_RAGE_DURATION_SEC;
     fighter.boarDashingMid = true;
     fighter.boarDashingHome = false;
@@ -708,11 +714,10 @@ export class GameSimulation {
       fighter.z = approach(fighter.z, holdZ, step);
       if (fighter.boarDashingMid && fighter.z === holdZ) fighter.boarDashingMid = false;
       if (fighter.boarRageTimer > 0) return;
-      // Time's up: drop the shield, start the cooldown and charge home
+      // Time's up: drop the shield and charge home (the cooldown has run since the cast)
       fighter.boarDashingMid = false;
       fighter.boarRageShield = 0;
       fighter.boarDashingHome = true;
-      fighter.ultCooldown = BOAR_RAGE_COOLDOWN_SEC;
       this.emit({
         type: 'skill',
         team: fighter.team,
@@ -810,7 +815,6 @@ export class GameSimulation {
       status: s.status,
       winner: s.winner,
       nextEntityId: s.nextEntityId,
-      rngState: this.rngState,
       fighters: [cloneFighter(s.fighters[0]), cloneFighter(s.fighters[1])],
       projectiles: s.projectiles.map((p) => ({ ...p })),
       winions,
@@ -837,7 +841,6 @@ export class GameSimulation {
     const f1 = cloneFighter(snapshot.fighters[1]);
     this.warriorIds = [f0.warriorId, f1.warriorId];
     this.gameplayMode = snapshot.combatMode;
-    this.rngState = snapshot.rngState | 0;
     copyInputInto(this.lastInputs[0], snapshot.lastInputs[0]);
     copyInputInto(this.lastInputs[1], snapshot.lastInputs[1]);
 
@@ -1277,6 +1280,7 @@ export class GameSimulation {
       0,
       fighter.statuses.invulnerable - dt,
     );
+    fighter.sosTooShortTimer = Math.max(0, fighter.sosTooShortTimer - dt);
     // Rage pauses every slow on Boar: the time left comes back once he is home
     if (!raging) {
       fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
@@ -1373,14 +1377,12 @@ export class GameSimulation {
     if (fighter.speedOfSoundTimer > 0) {
       fighter.speedOfSoundTimer -= dt;
       if (fighter.speedOfSoundTimer <= 0) {
-        // Supersonic over: back to the normal Q rhythm, with Q ready right away. Speed of
-        // Sound is finished now, so its cooldown starts here (never earlier)
+        // Supersonic over: back to the normal Q rhythm, with Q ready right away (the
+        // cooldown has run since it was cast)
         fighter.speedOfSoundTimer = 0;
-        fighter.evadeChance = 0;
         fighter.attackInterval = getWarriorDefinition(fighter.warriorId).attackInterval;
         fighter.attackTimer = 0;
         fighter.qCooldown = 0;
-        fighter.ultCooldown = fighter.ultMaxCooldown;
         // ...and his legs give out: an 85% slow cramp
         fighter.sosCrampTimer = SOS_CRAMP_SEC;
         fighter.sosCrampCount += 1;
@@ -1405,6 +1407,13 @@ export class GameSimulation {
     }
 
     if (fighter.sunrayTimer > 0) {
+      // A blocked beam slides quickly off the blocker (ease-out)
+      if (fighter.sunraySlideTimer > 0) {
+        fighter.sunraySlideTimer = Math.max(0, fighter.sunraySlideTimer - dt);
+        const p = 1 - fighter.sunraySlideTimer / SUNRAY_BLOCK_SLIDE_SEC;
+        const ease = 1 - (1 - p) * (1 - p) * (1 - p);
+        fighter.sunrayX = fighter.sunraySlideFromX + (fighter.sunraySlideToX - fighter.sunraySlideFromX) * ease;
+      }
       this.checkSunrayDeflect(fighter);
       fighter.sunrayTimer -= dt;
       fighter.sunrayTickTimer -= dt;
@@ -1425,7 +1434,7 @@ export class GameSimulation {
    */
   private checkTentacleThrust(hen: FighterState, elapsed: number): void {
     const target = this.getOpponent(hen);
-    if (Math.abs(target.x - hen.tentacleLaneX) > TENTACLE_SLAP_HALF_WIDTH + target.radius) return;
+    if (Math.abs(target.x - hen.tentacleLaneX) > TENTACLE_SLAP_HALF_WIDTH * hen.tentacleSizeMult + target.radius) return;
     // Only a target standing where the slap was aimed (a Boar who charged off it is missed)
     if (Math.abs(target.z - hen.tentacleTargetZ) > target.radius + 0.3) return;
     const dir = hen.facingZ;
@@ -1468,20 +1477,20 @@ export class GameSimulation {
     const frac = Math.abs(endZ - startZ) < 1e-3 ? 1 : clamp((target.z - startZ) / (endZ - startZ), 0, 1);
     const from = hen.x + (prevTip - hen.x) * frac;
     const to = hen.x + (tip - hen.x) * frac;
-    const reach = TENTACLE_SWEEP_HALF_WIDTH + target.radius;
+    const reach = TENTACLE_SWEEP_HALF_WIDTH * hen.tentacleSizeMult + target.radius;
     if (target.x < Math.min(from, to) - reach || target.x > Math.max(from, to) + reach) return;
     this.landTentacle(hen, target, elapsed, true);
   }
 
   /**
    * The Tentacle Slap reaches its target. Thrust: 10 dmg + 85% slow for 2s (no interrupt).
-   * Sweep: 5 dmg, a separate attack. A dodge (invulnerable / evade) spends the sweep but lets a
+   * Sweep: 5 dmg, a separate attack. A dodge (invulnerable) spends the sweep but lets a
    * dodged thrust sweep on; a shield or Flick parries it (Hentopius is slowed, and a
    * parried thrust stops there - no sweep); Iron Hide soaks it.
    */
   private landTentacle(hen: FighterState, target: FighterState, elapsed: number, sweep: boolean): void {
     // Thrust and sweep are two separate attacks: each resolves (hit, dodge, parry) on its own
-    if (this.isInvulnerable(target) || this.rollEvade(target)) {
+    if (this.isInvulnerable(target)) {
       if (sweep) hen.tentacleSweepHit = true;
       target.dodgesCount += 1;
       this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
@@ -1540,7 +1549,7 @@ export class GameSimulation {
       let guardReach = Infinity;
       for (const w of this.state.winions) {
         if (!w.active || w.ownerTeam !== target.team) continue;
-        if (Math.abs(w.x - hen.tentacleLaneX) > TENTACLE_SLAP_HALF_WIDTH + w.radius) continue;
+        if (Math.abs(w.x - hen.tentacleLaneX) > TENTACLE_SLAP_HALF_WIDTH * hen.tentacleSizeMult + w.radius) continue;
         const wr = clamp(((w.z - dir * w.radius) - startZ) * dir / span, 0, 1);
         if (wr < guardReach) {
           guardReach = wr;
@@ -1603,7 +1612,6 @@ export class GameSimulation {
     // A flicked Hellfire column stops fanning out and keeps its current width
     proj.spreadLane = undefined;
     proj.dodgedBy = undefined;
-    proj.evadeRolled = false;
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
     proj.flickBounces = FLICK_MAX_BOUNCES;
@@ -1634,7 +1642,6 @@ export class GameSimulation {
     // A parried Hellfire column stops fanning out and keeps its current width
     proj.spreadLane = undefined;
     proj.dodgedBy = undefined;
-    proj.evadeRolled = false;
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
     proj.flickBounces = FLICK_MAX_BOUNCES;
@@ -1642,10 +1649,17 @@ export class GameSimulation {
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
   }
 
-  /** The Aegis' first hit starts its active parry window (later hits inside it change nothing) */
-  private startAegisParry(gk: FighterState): void {
-    if (gk.gkParryTimer <= 0) gk.gkParryTimer = GK_PARRY_SEC;
-    this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+  /**
+   * The Aegis' first hit starts its active parry window (later hits inside it change nothing).
+   * `hitstop` false skips the impact freeze (a Sunray pressed onto the shield re-blocks every
+   * few frames: only the block that opens the window freezes)
+   */
+  private startAegisParry(gk: FighterState, hitstop = true): void {
+    if (gk.gkParryTimer <= 0) {
+      gk.gkParryTimer = GK_PARRY_SEC;
+      hitstop = true;
+    }
+    if (hitstop) this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
   }
 
   /** The Aegis parry window is over: the shield drops and its cooldown starts */
@@ -1698,15 +1712,18 @@ export class GameSimulation {
 
   /**
    * An enemy Sunray that touches a Hentopius with Flick armed or a God's Knight with the
-   * Divine Aegis up is blocked: the beam is shoved to the far edge, away from the blocker
-   * (it never turns back on Sun). The Flick is spent; the Aegis starts its active parry.
+   * Divine Aegis up is blocked: the beam is knocked just off the blocker (knockSunrayOff)
+   * The Flick is spent; the Aegis starts its active parry.
    */
   private checkSunrayDeflect(sun: FighterState): void {
     const foe = this.getOpponent(sun);
     // An enemy Winion in the beam fully parries it, exactly like a Flick: it dies and the beam
-    // is shoved to the far edge away from it (the first one along the beam, nearest Sun)
+    // is knocked just off it (the first one along the beam, nearest Sun)
+    // Blocking always comes before damage: checked every tick (not just once the steering lock
+    // is over), except while the beam is already sliding off a block
+    if (sun.sunraySlideTimer > 0) return;
     let guard: Winion | null = null;
-    if (sun.sunrayPushTimer <= 0) {
+    {
       const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX);
       for (const w of this.state.winions) {
         if (!w.active || w.ownerTeam !== foe.team) continue;
@@ -1716,24 +1733,51 @@ export class GameSimulation {
     }
     if (guard) {
       this.killWinion(guard);
-      sun.sunrayX = guard.x >= 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
-      sun.sunrayPushTimer = SUNRAY_PUSH_LOCK_SEC;
+      this.knockSunrayOff(sun, guard.x, guard.z, guard.radius);
       return;
     }
     const flicking = foe.tentacleFlickArmed;
-    if ((!flicking && !foe.gkShieldUp) || sun.sunrayPushTimer > 0) return;
+    if (!flicking && !foe.gkShieldUp) return;
     if (!sunrayHitsBody(sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX), foe.x, foe.z, foe.radius)) return;
-    sun.sunrayX = foe.x >= 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
-    sun.sunrayPushTimer = SUNRAY_PUSH_LOCK_SEC;
+    this.knockSunrayOff(sun, foe.x, foe.z, foe.radius);
     if (flicking) {
       foe.tentacleFlickDir = sun.sunrayX >= foe.x ? 1 : -1;
       foe.tentacleFlickTimer = FLICK_ANIM_SEC;
       this.spendFlick(foe);
       this.emit({ type: 'tentacle_deflect', team: foe.team, x: foe.x, z: foe.z, kind: 'sunray' });
     } else {
-      this.startAegisParry(foe);
+      this.startAegisParry(foe, false);
       this.emit({ type: 'shield_deflect', team: foe.team, x: foe.x, z: foe.z, kind: 'sunray' });
     }
+  }
+
+  /**
+   * A blocked Sunray is knocked just off the blocker: its lane slides away from them (the way
+   * it already leaned; dead-on, toward the roomier side) until the beam clears their body by
+   * SUNRAY_BLOCK_CLEARANCE, then stays put until the push lock ends.
+   */
+  private knockSunrayOff(sun: FighterState, bx: number, bz: number, radius: number): void {
+    const clearsAt = (laneX: number): boolean =>
+      !sunrayHitsBody(sunrayBeam(sun.x, sun.z, sun.facingZ, laneX), bx, bz, radius, SUNRAY_BLOCK_CLEARANCE);
+    const offset = sun.sunrayX - bx;
+    const lean = Math.abs(offset) > 0.05 ? Math.sign(offset) : bx >= 0 ? -1 : 1;
+    let target: number | null = null;
+    for (const side of [lean, -lean]) {
+      // Step out from the blocker until the beam clears them (or the court ends)
+      for (let d = 0.2; d <= PLAYER_MAX_X - PLAYER_MIN_X; d += 0.05) {
+        const x = bx + side * d;
+        if (x < PLAYER_MIN_X || x > PLAYER_MAX_X) break;
+        if (clearsAt(x)) {
+          target = x;
+          break;
+        }
+      }
+      if (target !== null) break;
+    }
+    sun.sunraySlideFromX = sun.sunrayX;
+    sun.sunraySlideToX = target ?? (bx >= 0 ? PLAYER_MIN_X : PLAYER_MAX_X);
+    sun.sunraySlideTimer = SUNRAY_BLOCK_SLIDE_SEC;
+    sun.sunrayPushTimer = SUNRAY_PUSH_LOCK_SEC;
   }
 
   /** The Solar Wind died down: it is spent and its cooldown starts */
@@ -1769,6 +1813,60 @@ export class GameSimulation {
       hen.tentacleWindSide = Math.abs(dx) > 0.05 ? (dx > 0 ? 1 : -1) : sun.x >= 0 ? -1 : 1;
     }
     hen.tentacleWindSkew += hen.tentacleWindSide * SOLAR_WIND_SLAP_SKEW_SPEED * dt;
+    this.shrinkSlapInWind(hen, dt);
+  }
+
+  /**
+   * A Tentacle Slap inside the blowing Solar Wind shrinks one step every SOLAR_WIND_SHRINK_SEC.
+   * Once its sweeping body is thinner than the burn threshold it burns up: the tentacle is
+   * gone (no more hits, nothing left to retract). Returns true when it burned.
+   */
+  private shrinkSlapInWind(hen: FighterState, dt: number): boolean {
+    hen.tentacleWindShrinkTimer += dt;
+    while (hen.tentacleWindShrinkTimer >= SOLAR_WIND_SHRINK_SEC - 1e-6) {
+      hen.tentacleWindShrinkTimer -= SOLAR_WIND_SHRINK_SEC;
+      hen.tentacleSizeMult *= SOLAR_WIND_SHRINK_MULT;
+      const size = TENTACLE_SWEEP_HALF_WIDTH * hen.tentacleSizeMult;
+      if (size < SOLAR_WIND_BURN_SIZE) {
+        hen.tentacleWhipHit = true;
+        hen.tentacleSweepHit = true;
+        hen.tentacleWhipResolved = true;
+        hen.tentacleWhipTimer = 0;
+        hen.throwAnimTimer = 0;
+        const dir = hen.facingZ;
+        this.emit({
+          type: 'wind_burn',
+          team: hen.team,
+          x: hen.tentacleTipX,
+          z: tentacleWhipEndZ(hen.tentacleTargetZ, dir),
+          size,
+          kind: 'tentacle',
+        });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * A projectile inside the blowing Solar Wind shrinks one step (hitbox + model) every
+   * SOLAR_WIND_SHRINK_SEC. Once its smallest half-size is under the burn threshold it burns
+   * up. Returns true when it burned (the caller drops it).
+   */
+  private shrinkProjectileInWind(proj: Projectile, dt: number): boolean {
+    proj.windShrinkTimer = (proj.windShrinkTimer ?? 0) + dt;
+    while (proj.windShrinkTimer >= SOLAR_WIND_SHRINK_SEC - 1e-6) {
+      proj.windShrinkTimer -= SOLAR_WIND_SHRINK_SEC;
+      proj.sizeMult = (proj.sizeMult ?? 1) * SOLAR_WIND_SHRINK_MULT;
+      proj.radius *= SOLAR_WIND_SHRINK_MULT;
+      if (proj.halfWidth !== undefined) proj.halfWidth *= SOLAR_WIND_SHRINK_MULT;
+      const size = Math.min(proj.radius, proj.halfWidth ?? proj.radius);
+      if (size < SOLAR_WIND_BURN_SIZE) {
+        this.emit({ type: 'wind_burn', team: proj.ownerTeam, x: proj.x, z: proj.z, size: proj.radius, kind: 'projectile' });
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1788,6 +1886,7 @@ export class GameSimulation {
     }
     // Away from Sun (the sweep came from that side, so dead-on it blows back the way it came)
     const away = Math.abs(dx) > 0.05 ? (dx > 0 ? 1 : -1) : -Math.sign(step);
+    if (this.shrinkSlapInWind(hen, dt)) return 0;
     return step * SOLAR_WIND_SPEED_MULT + away * SOLAR_WIND_SLAP_SKEW_SPEED * dt;
   }
 
@@ -1809,13 +1908,14 @@ export class GameSimulation {
    * ball to enter the field sets it off; while it blows, every incoming ball inside it flies
    * 85% slower and curves outward toward the sideline (away from Sun's line). Hellfire
    * columns are caught too (they stop fanning out and keep their width, like an Aegis parry);
-   * planted swords are not flying and stay put.
+   * planted swords are not flying and stay put. Everything inside also shrinks, and burns up
+   * past the burn threshold: returns true then (the caller drops it).
    */
-  private applySolarWind(proj: Projectile, dt: number): void {
+  private applySolarWind(proj: Projectile, dt: number): boolean {
     const sun = this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
     if (!sun.sunWindArmed || sun.hp <= 0 || proj.isStuckSword) {
       this.releaseFromWind(proj);
-      return;
+      return false;
     }
     const dx = proj.x - sun.x;
     const dz = proj.z - sun.z;
@@ -1823,11 +1923,11 @@ export class GameSimulation {
     const edgeDx = Math.max(0, Math.abs(dx) - (proj.halfWidth ?? 0));
     if (edgeDx * edgeDx + dz * dz > SOLAR_WIND_RADIUS * SOLAR_WIND_RADIUS) {
       this.releaseFromWind(proj);
-      return;
+      return false;
     }
     if (proj.windBaseSpeed === undefined) {
       // Only a ball still flying at Sun is caught (one already past him flies on)
-      if (dz * proj.vz >= 0) return;
+      if (dz * proj.vz >= 0) return false;
       if (sun.sunWindTimer <= 0) {
         sun.sunWindTimer = SOLAR_WIND_DURATION_SEC;
         this.emit({ type: 'solar_wind', team: sun.team, x: sun.x, z: sun.z });
@@ -1851,15 +1951,21 @@ export class GameSimulation {
     const speed = proj.windBaseSpeed * SOLAR_WIND_SPEED_MULT;
     proj.vx = side * Math.sin(turned) * speed;
     proj.vz = dirZ * Math.cos(turned) * speed;
+    return this.shrinkProjectileInWind(proj, dt);
   }
 
   /** One Sunray damage tick down the beam lane (full court length) */
   private sunrayTick(sun: FighterState): void {
+    // Sliding off a blocker: no damage until it has cleared them
+    if (sun.sunraySlideTimer > 0) return;
     const target = this.getOpponent(sun);
-    if (this.isInvulnerable(target) || this.rollEvade(target)) return;
+    if (this.isInvulnerable(target)) return;
     // The hitbox is the drawn beam itself (angled capsule, tip included)
     const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX);
     if (!sunrayHitsBody(beam, target.x, target.z, target.radius)) return;
+    // A raised Divine Aegis (its whole parry window) or an armed Flick blocks the beam instead:
+    // a blocker never takes Sunray damage while it is up
+    if (target.gkShieldUp || target.tentacleFlickArmed) return;
     this.dealDamage(sun, target, SUNRAY_TICK_DAMAGE, 'lingering', target.x, target.z, true);
   }
 
@@ -1931,7 +2037,7 @@ export class GameSimulation {
         : Math.hypot(target.x - gk.gkHandX, target.z - gk.gkHandZ) <= GODS_HAND_RADIUS + target.radius;
     let hit = false;
     if (inReach) {
-      if (this.isInvulnerable(target) || this.rollEvade(target)) {
+      if (this.isInvulnerable(target)) {
         target.dodgesCount += 1;
         this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
       } else {
@@ -2246,8 +2352,8 @@ export class GameSimulation {
 
   /**
    * Fastboy E: hold to charge for up to SOS_CHANNEL_MAX_SEC (rooted, no casting). The
-   * longer the hold, the higher the evade chance of the Speed of Sound that follows
-   * (0% at 0s -> 100% at 3s). Releasing or reaching 3s starts it.
+   * Speed of Sound that follows lasts as long as E was held. Releasing (after at least
+   * SOS_MIN_CHANNEL_SEC) or reaching the cap starts it.
    */
   private updateSosChannel(fighter: FighterState, ultHeld: boolean, dt: number, locked: boolean): void {
     if (fighter.sosChanneling) {
@@ -2266,6 +2372,7 @@ export class GameSimulation {
     ) {
       fighter.sosChanneling = true;
       fighter.sosCharge = 0;
+      fighter.sosTooShortTimer = 0;
       // Movement for this tick already ran before the channel began: take it back
       fighter.x = clamp(fighter.x - fighter.vx * dt, PLAYER_MIN_X, PLAYER_MAX_X);
       fighter.vx = 0;
@@ -2273,25 +2380,27 @@ export class GameSimulation {
   }
 
   /**
-   * Channel over (released or full): Speed of Sound starts with the evade chance reached,
-   * lasting SOS_DURATION_SEC at 0% charge up to SOS_MAX_DURATION_SEC at 100%. Its cooldown
-   * starts only when the run ends.
+   * Channel over (released or full). Let go before SOS_MIN_CHANNEL_SEC: it fizzles (no Speed
+   * of Sound, no cooldown) and a "hold at least 1 second" hint shows. Otherwise Speed of Sound
+   * starts and lasts as many seconds as E was held. Its
+   * cooldown starts only when the run ends. It costs no HP.
    */
   private endSosChannel(fighter: FighterState): void {
-    const chance = clamp(fighter.sosCharge / SOS_CHANNEL_MAX_SEC, 0, 1);
+    const held = fighter.sosCharge;
     fighter.sosChanneling = false;
     fighter.sosCharge = 0;
-    fighter.evadeChance = chance;
-    const sosPaid = Math.min(SOS_HP_COST, fighter.hp - 1);
-    fighter.hp -= sosPaid;
-    if (sosPaid > 0) this.emit({ type: 'hp_cost', team: fighter.team, x: fighter.x, z: fighter.z, amount: sosPaid, label: 'SONIC' });
-    fighter.speedOfSoundTimer = SOS_DURATION_SEC + (SOS_MAX_DURATION_SEC - SOS_DURATION_SEC) * chance;
+    if (held < SOS_MIN_CHANNEL_SEC - 1e-6) {
+      fighter.sosTooShortTimer = SOS_TOO_SHORT_HINT_SEC;
+      return;
+    }
+    fighter.speedOfSoundTimer = Math.min(held, SOS_CHANNEL_MAX_SEC);
+    // Cast: the cooldown starts now (a charge that fizzles or is interrupted costs none)
+    fighter.ultCooldown = fighter.ultMaxCooldown;
     fighter.attackInterval = SOS_Q_INTERVAL_SEC;
     fighter.attackTimer = 0;
     fighter.qCooldown = 0;
-    // The cooldown starts when the supersonic run is over, not here
     this.noteSkillCast(fighter, 'e');
-    this.emit({ type: 'speed_of_sound', team: fighter.team, x: fighter.x, z: fighter.z, evade: chance });
+    this.emit({ type: 'speed_of_sound', team: fighter.team, x: fighter.x, z: fighter.z });
   }
 
   /**
@@ -2487,6 +2596,8 @@ export class GameSimulation {
     if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.hp <= 0) return;
     witch.witchChanneling = true;
     witch.witchBrewActive = true;
+    // Cast: the cooldown starts now (turning it off never waits on it)
+    witch.ultCooldown = WITCH_RITUAL_COOLDOWN_SEC;
     this.noteSkillCast(witch, 'e');
     witch.witchTickTimer = 0;
     witch.witchRitualTime = 0;
@@ -2501,8 +2612,8 @@ export class GameSimulation {
   }
 
   /**
-   * Ritual over (turned off, drained to 1 HP, or knocked back): the cooldown starts now,
-   * and she heals a quarter HP per second it ran (halves round up: 10s -> +3 HP)
+   * Ritual over (turned off, drained to 1 HP, or knocked back). Its cooldown has been
+   * running since it was cast.
    */
   private endWitchRitual(witch: FighterState): void {
     if (!witch.witchChanneling) return;
@@ -2510,7 +2621,6 @@ export class GameSimulation {
     witch.witchBrewActive = false;
     witch.witchTickTimer = 0;
     witch.witchRitualTime = 0;
-    witch.ultCooldown = WITCH_RITUAL_COOLDOWN_SEC;
     this.emit({
       type: 'skill',
       team: witch.team,
@@ -2530,21 +2640,6 @@ export class GameSimulation {
     // No HP drain or regen: the tick timer only paces the visual pulse
     witch.witchRitualTime += dt;
     witch.witchTickTimer = (witch.witchTickTimer + dt) % WITCH_RITUAL_DRAIN_SEC;
-  }
-
-  private nextRandom(): number {
-    let x = this.rngState | 0;
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    this.rngState = x;
-    return (x >>> 0) / 4294967296;
-  }
-
-  /** Speed of Sound: an incoming attack is evaded with the chance the channel built up */
-  private rollEvade(target: FighterState): boolean {
-    if (target.speedOfSoundTimer <= 0 || target.evadeChance <= 0) return false;
-    return target.evadeChance >= 1 || this.nextRandom() < target.evadeChance;
   }
 
   private tryUseUltimate(fighter: FighterState): void {
@@ -2572,7 +2667,8 @@ export class GameSimulation {
         proj.groundTimer = (proj.groundTimer ?? 0) - dt;
         if (proj.groundTimer <= 0) continue;
       } else {
-        this.applySolarWind(proj, dt);
+        // Shrunk past the burn threshold by a Solar Wind: burned up, gone
+        if (this.applySolarWind(proj, dt)) continue;
         if (proj.homingPhase) this.steerHoming(proj, dt);
         proj.x += proj.vx * dt;
         if (proj.homingPhase) {
@@ -2661,16 +2757,7 @@ export class GameSimulation {
       }
 
       // Invulnerable / airborne fighters (e.g., Cat Leap) let balls fly straight underneath!
-      let evaded = this.isInvulnerable(target);
-      if (!evaded && target.speedOfSoundTimer > 0 && target.evadeChance > 0) {
-        // One evade roll per ball (it then flies straight through, or hits for real)
-        if (proj.dodgedBy) evaded = true;
-        else if (!proj.evadeRolled) {
-          proj.evadeRolled = true;
-          evaded = this.rollEvade(target);
-        }
-      }
-      if (evaded) {
+      if (this.isInvulnerable(target)) {
         if (!proj.dodgedBy) {
           proj.dodgedBy = true;
           target.dodgesCount += 1;

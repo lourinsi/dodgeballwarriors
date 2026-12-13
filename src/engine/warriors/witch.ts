@@ -37,7 +37,7 @@ function summonWinion(fighter: FighterState, sim: GameSimulation): boolean {
 /** E: Ritual - press to start it, press again to turn it off at once */
 function toggleRitual(fighter: FighterState, sim: GameSimulation): boolean {
   sim.toggleWitchRitual(fighter);
-  // The sim starts the cooldown itself, when the ritual ends
+  // The sim starts the cooldown itself, when the ritual begins
   return false;
 }
 
@@ -90,7 +90,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     attackType: 'buff',
     shortLabel: 'RITUAL',
     icon: '🕯️',
-    description: `Toggle a dark ritual: while it runs you crawl at ${Math.round(SELF_CAST_SPEED_MULT * 100)}% speed but can still cast Q and W, and every Q / W cast during the ritual gets 50% cooldown reduction (cooldowns already running are unchanged). Damage never interrupts it. No HP is drained or regained. Press again to turn it off. ${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starting when the ritual ends.`,
+    description: `Toggle a dark ritual: while it runs you crawl at ${Math.round(SELF_CAST_SPEED_MULT * 100)}% speed but can still cast Q and W, and every Q / W cast during the ritual gets 50% cooldown reduction (cooldowns already running are unchanged). Damage never interrupts it. No HP is drained or regained. Press again to turn it off. ${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starting when the ritual begins.`,
     maxCooldown: WITCH_RITUAL_COOLDOWN_SEC,
     kind: 'stance',
   },

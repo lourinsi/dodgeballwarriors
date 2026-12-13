@@ -76,8 +76,8 @@ function startRage(fighter: FighterState, sim: GameSimulation): boolean {
  *              cooldown starts on the shatter (auto re-armed in Standard mode). On, Boar
  *              moves at 50% speed; off (or on cooldown) at 70%, and regenerates 1 HP every 2s.
  *  E Rage      (7.0s, 5.0s): charges to the midline (immune while dashing), strafes it
- *              with a 20 HP damage shield and 2x mud, then charges home (immune) and
- *              the cooldown starts.
+ *              with a 20 HP damage shield and 2x mud, then charges home (immune). The
+ *              cooldown starts on cast.
  */
 export const BOAR_WARRIOR: WarriorDefinition = {
   id: 'boar',
@@ -113,7 +113,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
     attackType: 'buff',
     shortLabel: 'RAGE',
     icon: '🔥',
-    description: `Charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with a ${BOAR_RAGE_SHIELD} HP damage shield (when it breaks, your Rage ends and you charge home) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg, that it takes two Winions to stop. Raging shrugs off every slow (debuffs and Poop alike): they pause and come back once you are home. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown, starting when the rage ends.`,
+    description: `Charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with a ${BOAR_RAGE_SHIELD} HP damage shield (when it breaks, your Rage ends and you charge home) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg, that it takes two Winions to stop. Raging shrugs off every slow (debuffs and Poop alike): they pause and come back once you are home. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown, starting on cast.`,
     maxCooldown: BOAR_RAGE_COOLDOWN_SEC,
     kind: 'stance',
   },

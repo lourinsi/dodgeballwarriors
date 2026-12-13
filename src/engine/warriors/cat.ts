@@ -13,6 +13,7 @@ export const CAT_WARRIOR = createStandardKitWarrior({
   taunts: ["I'm a cute kitten!", 'Meow~', 'Too slow!', 'Blep!~'],
   doubleShot: true,
   leapAimsAttacks: true,
+  leapRefreshesAttacks: true,
   attackInterval: CAT_YARN_COOLDOWN_SEC,
   classicQCooldown: CAT_CLASSIC_Q_COOLDOWN_SEC,
   classicWCooldown: CAT_CLASSIC_W_COOLDOWN_SEC,
@@ -24,7 +25,7 @@ export const CAT_WARRIOR = createStandardKitWarrior({
     name: 'Cat Leap',
     shortLabel: 'LEAP',
     description:
-      'Leaps high into the air to dodge all incoming attacks. Every yarn ball thrown while airborne is aimed straight at where the enemy stands.',
+      `Leaps high into the air to dodge all incoming attacks and refreshes your throws: Q and W are ready again the moment you take off. Every yarn ball thrown while airborne is aimed straight at where the enemy stands. ${CAT_LEAP_COOLDOWN_SEC}s cooldown.`,
     maxCooldown: CAT_LEAP_COOLDOWN_SEC,
   },
 });

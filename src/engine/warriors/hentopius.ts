@@ -30,7 +30,7 @@ function castInk(fighter: FighterState, sim: GameSimulation): void {
 /**
  * W: Flick - a toggle. Armed, the first enemy attack that touches him is flicked away (the
  * sim does it): a projectile (Hellfire included) is batted straight at where the opponent
- * stands, 1.25x faster and 1.5x larger; a Sunray is shoved to the far edge; a Tentacle
+ * stands, 1.25x faster and 1.5x larger; a Sunray is knocked just off you; a Tentacle
  * Slap is parried. That spends it and starts the 5s cooldown (set by the sim), so this
  * always returns false. In Classic a fresh W press while armed switches it off again
  * (no cooldown); Standard mode arms it whenever it is ready and never switches it off.
@@ -66,6 +66,8 @@ function tentacleSlap(fighter: FighterState, sim: GameSimulation): boolean {
   fighter.tentacleLaneX = fighter.x;
   fighter.tentacleWindSkew = 0;
   fighter.tentacleWindSide = 0;
+  fighter.tentacleSizeMult = 1;
+  fighter.tentacleWindShrinkTimer = 0;
   // The far end is fixed now: a Boar who starts charging afterwards does not shorten it
   fighter.tentacleTargetZ = sim.skillTargetZ(sim.getOpponent(fighter));
   // Picked when the tip reaches the far end (toward the enemy then)
@@ -113,7 +115,7 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'FLICK',
     icon: '🌀',
-    description: `Toggle: arm a spinning tentacle that flicks the first enemy attack to touch you. A projectile (even Hellfire) is batted straight at where the opponent stands, ${n(TENTACLE_DEFLECT_SPEED_MULT)}x faster and ${n(FLICK_SIZE_MULT)}x larger; a Sunray is shoved to the far edge; a Tentacle Slap is parried. Press W again to disarm. ${n(TENTACLE_DEFLECT_COOLDOWN_SEC)}s cooldown after a flick.`,
+    description: `Toggle: arm a spinning tentacle that flicks the first enemy attack to touch you. A projectile (even Hellfire) is batted straight at where the opponent stands, ${n(TENTACLE_DEFLECT_SPEED_MULT)}x faster and ${n(FLICK_SIZE_MULT)}x larger; a Sunray is knocked just off you; a Tentacle Slap is parried. Press W again to disarm. ${n(TENTACLE_DEFLECT_COOLDOWN_SEC)}s cooldown after a flick.`,
     maxCooldown: TENTACLE_DEFLECT_COOLDOWN_SEC,
     toggle: true,
     onUse: flick,

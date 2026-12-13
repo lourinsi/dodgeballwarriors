@@ -100,7 +100,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'AEGIS',
     icon: '🛡️',
-    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry: every ball or Hellfire column that reaches you is launched diagonally across the court, away from the side you stand on, and bounces off the side walls. It also blocks a Sunray (shoving the beam to the far edge) and a Tentacle Slap. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
+    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry: every ball or Hellfire column that reaches you is launched diagonally across the court, away from the side you stand on, and bounces off the side walls. It also blocks a Sunray (knocking the beam just off you) and a Tentacle Slap. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
     maxCooldown: GK_AEGIS_COOLDOWN_SEC,
     onUse: raiseAegis,
   },
@@ -110,7 +110,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     shortLabel: 'HAND',
     icon: '✊',
     description:
-      `Raise both arms (0.45s), then launch the hand (0.3s): a giant fist strikes the enemy baseline at your x, so you can watch it coming. Center = slam (10 dmg + 2s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (10 + 5 wall slam + 2s slow), a miss whiffs.`,
+      `Raise both arms (0.45s), then launch the hand (0.3s): a giant fist strikes the enemy baseline at your x, so you can watch it coming. Center = slam (10 dmg + 2s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (10 + 5 wall slam + 2s slow), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown, starting on cast.`,
     maxCooldown: GODS_HAND_COOLDOWN_SEC,
     kind: 'skill',
   },

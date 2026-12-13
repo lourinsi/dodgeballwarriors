@@ -1,6 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
+  BackSide,
   Color,
   type Group,
   type Mesh,
@@ -11,6 +12,7 @@ import {
   FIGHTER_RADIUS,
   GK_SWORD_GROUND_SEC,
   HELLFIRE_HALF_DEPTH,
+  HOMING_ALERT_DIST,
   P1_BASELINE_Z,
   P2_BASELINE_Z,
   STANDARD_ATTACK_RADIUS,
@@ -33,11 +35,19 @@ const FLARE_HOMING = new Color('#ff9a3c');
 const FLARE_FLICK = new Color('#22d3ee');
 const FLARE_VANISH = new Color('#c4b5fd');
 const FLARE_REVEAL = new Color('#a21caf');
+/** Solar Wind: a shrinking projectile heats from orange to white-hot as it burns away */
+const FLARE_BURN = new Color('#ff6a00');
+const FLARE_BURN_HOT = new Color('#fff1a8');
+const SMOKE_LIGHT = new Color('#78716c');
+const SMOKE_DARK = new Color('#3f3a36');
 /** Stealth eyeball: shimmer length when it vanishes, flash length when it pops back */
 const VANISH_SHIMMER_SEC = 0.2;
 const REVEAL_FLASH_SEC = 0.26;
 /** Hitbox radius the Sacred Sword model is drawn for: a bigger GK_SWORD_RADIUS draws a bigger sword */
 const SWORD_MODEL_RADIUS = 0.52;
+/** Homing Ball "!" warning: height above the ball's ground point, and how fast it pops in */
+const ALERT_Y = 1.55;
+const ALERT_POP_DIST = 0.45;
 const MAX_RENDERED_PROJECTILES = 16;
 const MAX_RENDERED_IMPACTS = 12;
 const TRAIL_GHOST_COUNT = 4;
@@ -116,6 +126,7 @@ export function ProjectilesLayer({
   );
   const hazardRefs = useRef<(Mesh | null)[]>([]);
   const hazardMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
+  const alertRefs = useRef<(Group | null)[]>([]);
   const flareRefs = useRef<(Mesh | null)[]>([]);
   const flareMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   const impactMeshRefs = useRef<(Mesh | null)[]>([]);
@@ -223,7 +234,8 @@ export function ProjectilesLayer({
               ? proj.radius / HELLFIRE_HALF_DEPTH
               : sword
                 ? proj.radius / SWORD_MODEL_RADIUS
-                : 1;
+                : // Shrunk by Solar Wind (the radius-driven models above shrink with their hitbox)
+                  (proj.sizeMult ?? 1);
         elevated.scale.setScalar(
           coreScale *
           (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) *
@@ -231,13 +243,38 @@ export function ProjectilesLayer({
             (1 + revealPop * 0.45),
         );
       }
+      // Homing Ball about to cross midcourt (and surge): a "!" pops up above it
+      const alert = alertRefs.current[i];
+      if (alert) {
+        const toMid = Math.abs(proj.z);
+        const warn = proj.homingPhase === 'pre_midline' && toMid < HOMING_ALERT_DIST;
+        alert.visible = warn;
+        if (warn) {
+          const pop = Math.min(1, (HOMING_ALERT_DIST - toMid) / ALERT_POP_DIST);
+          const overshoot = pop < 1 ? pop * (1 + Math.sin(pop * Math.PI) * 0.35) : 1;
+          const pulse = lessAnim ? 1 : 1 + Math.sin(proj.age * 22) * 0.08;
+          alert.scale.setScalar(overshoot * pulse);
+          alert.position.y = ALERT_Y + (lessAnim ? 0 : Math.abs(Math.sin(proj.age * 11)) * 0.08);
+        }
+      }
+
+      // Caught and shrinking in a Solar Wind: it smoulders, hotter the smaller it gets, and
+      // its trail turns to smoke (it burns up for good past the burn threshold)
+      const burning = proj.windShrinkTimer !== undefined && (proj.sizeMult ?? 1) < 0.999;
+      const heat = burning ? Math.min(1, (1 - (proj.sizeMult ?? 1)) / 0.6) : 0;
+
       const flare = flareRefs.current[i];
       const flareMat = flareMatRefs.current[i];
       if (flare && flareMat) {
         const flickGlow = flickAge >= 0 && flickAge < 0.55;
         const shimmer = vanishAge >= 0 && vanishAge < VANISH_SHIMMER_SEC;
-        flare.visible = homing || flickGlow || shimmer || revealPop > 0;
-        if (revealPop > 0) {
+        flare.visible = homing || flickGlow || shimmer || revealPop > 0 || burning;
+        if (burning) {
+          const flicker = lessAnim ? 0 : Math.sin(proj.age * 37 + i) * 0.5 + Math.sin(proj.age * 61) * 0.5;
+          flare.scale.setScalar(1.25 + heat * 0.45 + flicker * 0.08);
+          flareMat.color.copy(FLARE_BURN).lerp(FLARE_BURN_HOT, heat * 0.7);
+          flareMat.opacity = 0.3 + heat * 0.45 + flicker * 0.08;
+        } else if (revealPop > 0) {
           // Sharp purple flash as the eyeball pops back into view right before impact
           flare.scale.setScalar(1.1 + revealPop * 1.4);
           flareMat.color.copy(FLARE_REVEAL);
@@ -320,6 +357,21 @@ export function ProjectilesLayer({
         const lagSec = (g + 1) * 0.021;
         if (lessAnim || noSpin || hidden || proj.age < lagSec * 0.65) {
           gMesh.visible = false;
+          continue;
+        }
+        if (burning) {
+          // Smoke trail: an ember right behind, then grey puffs curling up and away (the
+          // ball is crawling, so they trail further back than its speed alone would put them)
+          const back = (g + 1) * 0.16;
+          const speed = Math.max(1e-3, Math.hypot(proj.vx, proj.vz));
+          gMesh.visible = true;
+          gMesh.position.set(
+            (-proj.vx / speed) * back + Math.sin(proj.age * 7 + g * 1.9) * 0.05 * g,
+            proj.y + 0.08 + g * (0.1 + heat * 0.08),
+            (-proj.vz / speed) * back,
+          );
+          gMat.color.copy(g === 0 ? FLARE_BURN : g === 1 ? SMOKE_LIGHT : SMOKE_DARK);
+          gMesh.scale.setScalar(sizeRatio * (g === 0 ? 0.9 : 1 + g * 0.25 + heat * 0.3));
           continue;
         }
         const lagProg = Math.min(1, Math.max(0, proj.age - lagSec) / NOMINAL_FLIGHT_SEC);
@@ -423,6 +475,33 @@ export function ProjectilesLayer({
               />
             </mesh>
           ))}
+
+          {/* Homing Ball warning "!" (upright, so it reads from the elevated camera) */}
+          <group
+            ref={(el) => {
+              alertRefs.current[idx] = el;
+            }}
+            position={[0, ALERT_Y, 0]}
+            visible={false}
+          >
+            <mesh position={[0, 0.2, 0]}>
+              <cylinderGeometry args={[0.1, 0.05, 0.42, 10]} />
+              <meshBasicMaterial color="#ffd60a" toneMapped={false} />
+            </mesh>
+            <mesh position={[0, -0.12, 0]}>
+              <sphereGeometry args={[0.08, 12, 10]} />
+              <meshBasicMaterial color="#ffd60a" toneMapped={false} />
+            </mesh>
+            {/* Dark outline (back faces of a slightly bigger shell) so it reads on the bright court */}
+            <mesh position={[0, 0.2, 0]}>
+              <cylinderGeometry args={[0.14, 0.085, 0.5, 10]} />
+              <meshBasicMaterial color="#7f1d1d" side={BackSide} />
+            </mesh>
+            <mesh position={[0, -0.12, 0]}>
+              <sphereGeometry args={[0.115, 12, 10]} />
+              <meshBasicMaterial color="#7f1d1d" side={BackSide} />
+            </mesh>
+          </group>
 
           <group
             ref={(el) => {

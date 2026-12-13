@@ -1,6 +1,7 @@
 import type { RefObject } from 'react';
 import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR, getTeamPalette } from '../engine/constants';
 import type { Team } from '../engine/types';
+import type { OverheadHoldKind } from '../scene/BattleEntities';
 
 export type OverheadPlateDomRefs = [HTMLDivElement | null, HTMLDivElement | null];
 
@@ -19,6 +20,9 @@ export interface OverheadPlateFrame {
   armor: number;
   /** Boar Rage damage shield left (0 hides the bar) */
   shield: number;
+  /** Fastboy's Speed of Sound hold helper, or null */
+  hold: string | null;
+  holdKind: OverheadHoldKind | null;
 }
 
 /** What was last written to a plate, so a frame only touches the DOM when something changed */
@@ -30,6 +34,8 @@ interface PlateCache {
   caption: string | null;
   armor: number;
   shield: number;
+  hold: string | null;
+  holdKind: OverheadHoldKind | null;
 }
 
 const plateCache = new WeakMap<HTMLDivElement, PlateCache>();
@@ -41,7 +47,7 @@ const plateCache = new WeakMap<HTMLDivElement, PlateCache>();
 export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame): void {
   let cache = plateCache.get(el);
   if (!cache) {
-    cache = { text: '', pct: -1, ult: false, shown: false, caption: null, armor: -1, shield: -1 };
+    cache = { text: '', pct: -1, ult: false, shown: false, caption: null, armor: -1, shield: -1, hold: null, holdKind: null };
     plateCache.set(el, cache);
   }
   if (cache.shown !== frame.visible) {
@@ -80,6 +86,22 @@ export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame
     cache.ult = ult;
     const badge = el.querySelector<HTMLElement>('[data-plate-ult]');
     if (badge) badge.style.visibility = ult ? 'visible' : 'hidden';
+  }
+  if (frame.hold !== cache.hold || frame.holdKind !== cache.holdKind) {
+    const hold = el.querySelector<HTMLElement>('[data-plate-hold]');
+    if (hold) {
+      hold.textContent = frame.hold ?? '';
+      hold.style.display = frame.hold ? '' : 'none';
+      // Pop once when it appears or changes kind (not on every 0.1s tick of the counter)
+      if (frame.holdKind && frame.holdKind !== cache.holdKind) {
+        hold.dataset.kind = frame.holdKind;
+        hold.classList.remove('is-new');
+        void hold.offsetWidth;
+        hold.classList.add('is-new');
+      }
+    }
+    cache.hold = frame.hold;
+    cache.holdKind = frame.holdKind;
   }
   if (frame.caption !== cache.caption) {
     cache.caption = frame.caption;
@@ -149,6 +171,7 @@ export function OverheadPlates({
             className="pointer-events-none absolute left-0 top-0 z-[15] flex flex-col items-center gap-[3px]"
             style={{ opacity: 0, willChange: 'transform' }}
           >
+            <span data-plate-hold="" className="overhead-hold" style={{ display: 'none' }} />
             <span data-plate-caption="" className="overhead-caption" style={{ display: 'none' }} />
             <div
               className="relative h-[14px] w-[78px] overflow-hidden rounded-[5px] bg-slate-950/85 shadow-[0_2px_6px_rgba(0,0,0,0.55)]"

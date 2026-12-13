@@ -29,6 +29,8 @@ export interface StandardKitWarriorConfig {
   doubleShot?: boolean;
   /** Balls thrown mid-leap are aimed at the opponent (Cat Leap) */
   leapAimsAttacks?: boolean;
+  /** Taking off refreshes the Q and W throw cooldowns (Cat Leap) */
+  leapRefreshesAttacks?: boolean;
 }
 
 /**
@@ -40,6 +42,7 @@ export function createStandardKitWarrior(
   config: StandardKitWarriorConfig,
 ): WarriorDefinition {
   const doubleShot = config.doubleShot === true;
+  const leapRefreshes = config.leapRefreshesAttacks === true;
 
   return {
     id: config.id,
@@ -77,6 +80,13 @@ export function createStandardKitWarrior(
     onUseUltimate(fighter: FighterState, sim: GameSimulation): boolean {
       if (fighter.jumpTimer > 0) return false;
       sim.startJump(fighter, STANDARD_LEAP_DURATION_SEC);
+      if (leapRefreshes) {
+        // Both throws are ready again on take-off (Classic: Q and W; Standard: the next volley)
+        fighter.qCooldown = 0;
+        fighter.wCooldown = 0;
+        fighter.throwLockout = 0;
+        fighter.attackTimer = 0;
+      }
       return true;
     },
   };

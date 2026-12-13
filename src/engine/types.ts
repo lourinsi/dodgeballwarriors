@@ -111,8 +111,12 @@ export interface FighterState {
   sunrayTimer: number;
   sunrayX: number;
   sunrayTickTimer: number;
-  /** Sun: beam slapped away by Tentacle Deflect - pinned at the far edge (no steering) */
+  /** Sun: beam knocked off a blocker - no steering while this runs */
   sunrayPushTimer: number;
+  /** Sun: the blocked beam's quick slide off the blocker (time left, from / to lane x) */
+  sunraySlideTimer: number;
+  sunraySlideFromX: number;
+  sunraySlideToX: number;
   /** Ink stacks on this fighter: permanent (never expire or get used up), max 10; every hit on it deals +1 per stack */
   inkStacks: number;
   /** Hentopius Q Ink: follow-up globs of the burst still queued, and time to the next */
@@ -140,6 +144,9 @@ export interface FighterState {
   /** Tentacle Slap pushed by an enemy Solar Wind: lane offset from Hentopius, and its side (0 = not caught) */
   tentacleWindSkew: number;
   tentacleWindSide: number;
+  /** Tentacle Slap size (lane / body width) left after Solar Wind shrinks, and time toward the next shrink */
+  tentacleSizeMult: number;
+  tentacleWindShrinkTimer: number;
   /** Fastboy after Speed of Sound: cramp (85% slow) left, and how many cramps so far (rotates the caption) */
   sosCrampTimer: number;
   /** Boar Iron Hide: armor left (soaks damage while the hide is on; kept while toggled off) */
@@ -157,8 +164,8 @@ export interface FighterState {
   /** Fastboy E channel: holding (rooted, cannot cast) and seconds charged so far */
   sosChanneling: boolean;
   sosCharge: number;
-  /** Chance (0..1) that an attack is evaded while Speed of Sound runs: set by how long E was held */
-  evadeChance: number;
+  /** Fastboy let go of E before SOS_MIN_CHANNEL_SEC: seconds left on the "hold at least 1 second" hint */
+  sosTooShortTimer: number;
   /** Demzo: souls eaten (size + hitbox growth), digestion lock, and the arm-grab target */
   siphonStacks: number;
   demzoDigestTimer: number;
@@ -264,8 +271,6 @@ export interface FighterHud {
   /** Fastboy: E is being held (rooted), charge 0..1 of the 3s channel */
   sosChanneling: boolean;
   sosCharge: number;
-  /** Evade chance 0..1 while Speed of Sound runs */
-  evadeChance: number;
   /** Ultimate is hold-to-charge (Fastboy) */
   ultChannel: boolean;
   /** Ultimate is a press-on / press-off stance (Witch Doctoring) */
@@ -354,6 +359,8 @@ export interface Projectile {
   /** Solar Wind: speed when the field caught it (restored on leaving it), and the side it curves to */
   windBaseSpeed?: number;
   windSide?: -1 | 1;
+  /** Solar Wind: time spent in the blowing field toward the next shrink step */
+  windShrinkTimer?: number;
   /** God's Knight's Divine Aegis cannot deflect it (Hellfire) */
   unblockableByShield?: boolean;
   /**
@@ -376,8 +383,6 @@ export interface Projectile {
   groundTimer?: number;
   /** Set once this projectile has passed through an invulnerable (airborne) target */
   dodgedBy?: boolean;
-  /** Fastboy Speed of Sound: this ball already took its one evade roll */
-  evadeRolled?: boolean;
   /** Winion stealth eyeball: seconds in flight, hidden mid-flight, and revealed near its target (stays visible) */
   isStealthEyeball?: boolean;
   flightElapsed?: number;
@@ -527,6 +532,11 @@ export type SimEvent =
     }
   /** Sun's Solar Wind was set off by an incoming enemy ball (`team` = Sun's team) */
   | { type: 'solar_wind'; team: Team; x: number; z: number }
+  /**
+   * Solar Wind shrank something past the burn threshold: it burned up and is gone (`team` =
+   * its owner; `size` = its last hitbox radius, for the size of the flash)
+   */
+  | { type: 'wind_burn'; team: Team; x: number; z: number; size: number; kind: 'projectile' | 'tentacle' }
   /** Hentopius ink glob landed: `stacks` = target's new ink stack count */
   | { type: 'ink_stack'; target: Team; x: number; z: number; stacks: number }
   | { type: 'sunray_start'; team: Team; x: number; z: number }
@@ -555,7 +565,7 @@ export type SimEvent =
   | { type: 'sword_stuck'; team: Team; x: number; z: number }
   /** A self-buff skill went up (e.g. 'solar_wind') - cosmetic only */
   | { type: 'skill'; team: Team; warriorId: string; skillId: string; x: number; z: number }
-  | { type: 'speed_of_sound'; team: Team; x: number; z: number; evade: number }
+  | { type: 'speed_of_sound'; team: Team; x: number; z: number }
   /** Iron Hide raised (on) or dropped (off) */
   | { type: 'hide'; team: Team; warriorId: string; x: number; z: number; on: boolean }
   | { type: 'block'; team: Team; warriorId: string; x: number; z: number }
@@ -648,8 +658,6 @@ export interface NetMatchSnapshot {
   status: MatchStatus;
   winner: Team | 'draw' | null;
   nextEntityId: number;
-  /** Evade-roll RNG state, so a guest's between-snapshot prediction rolls the same dice */
-  rngState: number;
   /** Both fighters with every warrior-specific field, statuses and match stats */
   fighters: [FighterState, FighterState];
   /** Live projectiles: balls, planted swords, stealth eyeballs, homing balls, Hellfire walls */

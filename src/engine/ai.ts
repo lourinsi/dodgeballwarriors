@@ -581,7 +581,7 @@ export function computeAiInput(
         primaryThreat.timeToArrival < 0.42 + (1 - tune.leapAccuracy) * 0.1) ||
         // ...or an enemy Tentacle Slap about to land in our lane
         (slapApexIn > 0.04 && slapApexIn < 0.5) ||
-        // ...or an enemy Sunray sweeping onto us (the Aegis shoves it to the far edge)
+        // ...or an enemy Sunray sweeping onto us (the Aegis knocks it just off us)
         (inBeam && opponent.sunrayPushTimer <= 0));
   }
   const useW = aiHud.hasSecondary

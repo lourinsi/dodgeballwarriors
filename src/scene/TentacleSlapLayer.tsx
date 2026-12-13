@@ -84,7 +84,7 @@ export function TentacleSlapLayer({ simulation }: { simulation: GameSimulation }
         const seg = w.segs[i];
         if (!seg) continue;
         const s = i / (SEGMENTS - 1);
-        const r = BASE_RADIUS * (1 - s * TIP_TAPER);
+        const r = BASE_RADIUS * hen.tentacleSizeMult * (1 - s * TIP_TAPER);
         // Whipping S-curve pinned at both ends: from his body out to the tip
         const x =
           baseX +
@@ -110,7 +110,7 @@ export function TentacleSlapLayer({ simulation }: { simulation: GameSimulation }
         const seg = w.segs[k * 2 + 1];
         if (!sucker || !seg) continue;
         const s = (k * 2 + 1) / (SEGMENTS - 1);
-        const r = BASE_RADIUS * (1 - s * TIP_TAPER);
+        const r = BASE_RADIUS * hen.tentacleSizeMult * (1 - s * TIP_TAPER);
         sucker.position.set(seg.position.x, seg.position.y - r * 0.82, seg.position.z);
         sucker.scale.set(r * 0.42, r * 0.18, r * 0.42 * Math.max(1, seg.scale.z / r) * 0.6);
       }
