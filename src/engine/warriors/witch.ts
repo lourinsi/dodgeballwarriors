@@ -1,32 +1,28 @@
 import {
   WINION_EYEBALL_DAMAGE,
+  WINION_EYEBALL_REVEAL_DIST,
   WINION_EYEBALL_STEALTH_SEC,
-  WINION_MAX_PER_TEAM,
-  WITCH_CANCEL_SEC,
-  WITCH_DOCTORING_COOLDOWN_SEC,
-  WITCH_HEAL_AMOUNT,
-  WITCH_HEAL_TICK_SEC,
+  WINION_LIFESPAN_SEC,
+  WITCH_REGEN_HP,
+  WITCH_REGEN_SEC,
+  WITCH_RITUAL_COOLDOWN_SEC,
+  WITCH_RITUAL_END_HEAL_PER_SEC,
+  WITCH_RITUAL_DRAIN_HP,
+  WITCH_RITUAL_DRAIN_SEC,
   WITCH_HEX_COOLDOWN_SEC,
   WITCH_HEX_DAMAGE,
   WITCH_HEX_RADIUS,
   WITCH_HEX_SPEED,
   WITCH_WINION_COOLDOWN_SEC,
+  WITCH_WINION_HP_COST,
+  roundHalfUp,
+  SELF_CAST_SPEED_MULT,
 } from '../constants';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
 
-/** Witch Doctoring channel or its cancel wind-down: rooted, and no Q (W only while healing) */
-export function isWitchLocked(fighter: FighterState): boolean {
-  return fighter.witchChanneling || fighter.witchCancelTimer > 0;
-}
-
-function canHex(fighter: FighterState): boolean {
-  return !isWitchLocked(fighter);
-}
-
 /** Q: Hex Bolt - a straight arcane bolt */
 function castHexBolt(fighter: FighterState, sim: GameSimulation): void {
-  if (!canHex(fighter)) return;
   sim.spawnProjectile(fighter, {
     visualType: 'witch_hex',
     damage: WITCH_HEX_DAMAGE,
@@ -35,17 +31,19 @@ function castHexBolt(fighter: FighterState, sim: GameSimulation): void {
   });
 }
 
-/** W: Summon Winion - a 1 HP immobile turret in front of Witch (older ones stay: an army) */
+/**
+ * W: Summon Winion - a 1 HP immobile turret in front of Witch. Spammable: it fires
+ * whenever it is off cooldown (Standard auto-casts it), and earlier Winions stay until
+ * killed or their lifespan runs out.
+ */
 function summonWinion(fighter: FighterState, sim: GameSimulation): boolean {
-  // She can summon while healing; never during the cancel wind-down (stuns are gated by the sim)
-  if (fighter.witchCancelTimer > 0) return false;
   return sim.summonWinion(fighter);
 }
 
-/** E: Witch Doctoring - press to start channeling, press again to begin the 2s cancel */
-function toggleWitchDoctoring(fighter: FighterState, sim: GameSimulation): boolean {
-  sim.toggleWitchDoctoring(fighter);
-  // The sim starts the 2s cooldown itself, once the cancel wind-down ends
+/** E: Ritual - press to start it, press again to turn it off at once */
+function toggleRitual(fighter: FighterState, sim: GameSimulation): boolean {
+  sim.toggleWitchRitual(fighter);
+  // The sim starts the cooldown itself, when the ritual ends
   return false;
 }
 
@@ -55,51 +53,52 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
 /**
  * Witch - the hex-slinging swamp witch. (Numbers come from constants.ts.)
  *  Q Hex Bolt: a straight arcane bolt.
- *  W Summon Winion: a 1 HP Winion pops up in front of her and never moves. Older
- *    Winions stay, so she builds an army (WINION_MAX_PER_TEAM cap). Each keeps one slow
- *    stealth eyeball in the air at the opponent while it lives, and absorbs the first
- *    attack touching it (any projectile, incl. Hellfire / Sacred Sword; a Sunray is
- *    shoved away; a Tentacle Slap stops on it). God's Hand ignores it.
- *  E Witch Doctoring: channel +HP per tick (rooted, no Q; W still works). Press again to
- *    cancel: a vulnerable wind-down, then the cooldown starts.
+ *  W Summon Winion (3 HP): a 1 HP Winion pops up in front of her (beside any still standing)
+ *    and never moves; earlier ones stay, each expiring after its own lifespan. It keeps one slow stealth eyeball in
+ *    the air at the opponent while it lives, and absorbs the first basic attack touching
+ *    it (Q-type projectiles, Sacred Sword). Hellfire and the Tentacle Slap thrust: half damage
+ *    after 1 kill, stopped by the 2nd (the slap's sweep ignores Winions); Sunray: fully parried like a Flick. God's Hand ignores it.
+ *  E Ritual (toggle): while on she crawls at 15% speed but casts freely, Q / W cast
+ *    during it get half their cooldown (already-running ones are untouched), and it drains 1 HP every 2s (never below 1). While off she regenerates
+ *    1 HP every 2s. Press again to turn it off; ending it heals 0.25 HP per second it ran
+ *    (halves round up: 10s -> +3 HP) and starts the 3s cooldown.
  */
 export const WITCH_WARRIOR: WarriorDefinition = {
   id: 'witch',
   name: 'Witch',
-  maxHp: 95,
+  maxHp: 100,
   baseMoveSpeed: 8.0,
   attackInterval: WITCH_HEX_COOLDOWN_SEC,
   projectileVisual: 'witch_hex',
   extraProjectileVisuals: ['winion_eyeball'],
   taunts: ['Eye see you!', 'Hehehe!', 'Hex marks the spot!', 'Winion, fetch!'],
   innate: {
-    name: 'Winion Army',
+    name: 'Winion Guard',
     description:
-      'Her Winions stay where they were summoned until the opponent kills them, so they pile up into an army. Each one spits a stealth eyeball the moment it appears and another each time the last one lands, and absorbs the first attack that touches it - even Hellfire, the Sacred Sword, a Sunray or a Tentacle Slap.',
+      'Each Winion stands where it was summoned until the opponent kills it or it expires, so they stack up. Each one spits a stealth eyeball the moment it appears and another each time the last one lands, and absorbs the first basic attack that touches it.',
   },
   primary: {
     name: 'Hex Bolt',
     shortLabel: 'Hex',
-    description: `A straight arcane bolt: ${n(WITCH_HEX_DAMAGE)} dmg. ${n(WITCH_HEX_COOLDOWN_SEC)}s cooldown. Locked while Witch Doctoring is channeling or winding down.`,
+    description: `A straight arcane bolt: ${n(WITCH_HEX_DAMAGE)} dmg. ${n(WITCH_HEX_COOLDOWN_SEC)}s cooldown. Can be cast during the Ritual.`,
   },
   onPrimary: castHexBolt,
-  canPrimary: canHex,
   secondary: {
     name: 'Summon Winion',
     shortLabel: 'WINION',
     icon: '👁️',
-    description: `Summon a 1 HP Winion in front of you. Older Winions stay, so you build an army (new ones line up toward the net, then beside them; up to ${WINION_MAX_PER_TEAM}). A Winion cannot move: it stays on that spot as a meatshield. The moment it appears it spits a slow ${n(WINION_EYEBALL_DAMAGE)} dmg eyeball straight at where the opponent stands: visible for ${n(WINION_EYEBALL_STEALTH_SEC)}s, then invisible until it pops back into view a few units before it lands. As soon as that eyeball's flight ends it spits the next one, for as long as it lives. A Winion absorbs the first attack that touches it and dies: any ball is destroyed, a Hellfire column is snuffed out (only that one), the Sacred Sword is gone, a Sunray is shoved to the far edge like a Flick, and a Tentacle Slap stops on it and pulls back (God's Hand ignores Winions). Can be cast while Witch Doctoring heals. ${n(WITCH_WINION_COOLDOWN_SEC)}s cooldown.`,
+    description: `Pay ${n(WITCH_WINION_HP_COST)} HP (never below 1) to summon a 1 HP Winion right in front of you. Spam it: your earlier Winions stay, lining up side by side. Each cannot move and expires after ${n(WINION_LIFESPAN_SEC)}s if nobody kills it. It spits a slow ${n(WINION_EYEBALL_DAMAGE)} dmg eyeball at the spot where the opponent stands: visible for ${n(WINION_EYEBALL_STEALTH_SEC)}s, then invisible until it is ${n(WINION_EYEBALL_REVEAL_DIST)} units from them. It absorbs the first basic attack (Q-type) that touches it and dies. Hellfire, a raging Boar's boulder and a Tentacle Slap thrust deal half damage after killing one (Hellfire and the boulder also shrink to half size), and are stopped by a second (Winions cannot block the slap's sweep); a Sunray is fully parried like a Flick (God's Hand ignores Winions). ${n(WITCH_WINION_COOLDOWN_SEC)}s cooldown.`,
     maxCooldown: WITCH_WINION_COOLDOWN_SEC,
     onUse: summonWinion,
   },
   ultimate: {
-    name: 'Witch Doctoring',
-    shortLabel: 'HEAL',
-    icon: '🌿',
-    description: `Press to channel: heal +${n(WITCH_HEAL_AMOUNT)} HP every ${n(WITCH_HEAL_TICK_SEC)}s while rooted, with no Hex Bolt (Summon Winion still works). Press again to cancel: a ${n(WITCH_CANCEL_SEC)}s wind-down where you stay rooted, vulnerable and unable to cast. ${n(WITCH_DOCTORING_COOLDOWN_SEC)}s cooldown after the wind-down. A stun breaks the channel at once.`,
-    maxCooldown: WITCH_DOCTORING_COOLDOWN_SEC,
+    name: 'Ritual',
+    shortLabel: 'RITUAL',
+    icon: '🕯️',
+    description: `Toggle a dark ritual: while it runs you crawl at ${Math.round(SELF_CAST_SPEED_MULT * 100)}% speed but can still cast Q and W, and every Q / W cast during the ritual gets 50% cooldown reduction (cooldowns already running are unchanged), and it drains ${n(WITCH_RITUAL_DRAIN_HP)} HP every ${n(WITCH_RITUAL_DRAIN_SEC)}s (never below 1 HP). Damage never interrupts it. While it is off you regenerate ${n(WITCH_REGEN_HP)} HP every ${n(WITCH_REGEN_SEC)}s. Press again to turn it off: when the ritual ends you heal ${n(WITCH_RITUAL_END_HEAL_PER_SEC)} HP for every second it ran (halves round up: 10s = +${n(roundHalfUp(10 * WITCH_RITUAL_END_HEAL_PER_SEC))} HP). ${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starting when the ritual ends.`,
+    maxCooldown: WITCH_RITUAL_COOLDOWN_SEC,
     kind: 'stance',
   },
   onAutoAttackCycle: castHexBolt,
-  onUseUltimate: toggleWitchDoctoring,
+  onUseUltimate: toggleRitual,
 };

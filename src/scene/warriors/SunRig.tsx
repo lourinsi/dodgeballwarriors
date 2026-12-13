@@ -4,7 +4,7 @@ import { P1_BASELINE_Z, P2_BASELINE_Z, getTeamPalette } from '../../engine/const
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, useRigRefs, type RigAnimContext } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Cloth, Cone, Cylinder, KoEye, SquintEye, Torus, Wrap } from './rigParts';
 
 const GOLD = '#ffcf3a';
@@ -43,9 +43,14 @@ function SunStar() {
   );
 }
 
+/** E ready: the ray crown blazes white-gold, radiating solar shimmer */
+const SUN_ULT: UltSignalStyle = { glow: '#fff1a8', tint: '#fff7d6', tintMix: 0.5, glowIntensity: 1.6, ring: '#fde047', spark: '#fffbeb', motion: 'orbit', height: 1.6 };
+
 /** Radiant sun-disk warrior: spinning ray crown, spiral eye, zigzag grin, bronze sun-mail, team cloak */
+
 export function SunRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
   const refs = useRigRefs();
+  const ultParts = useUltParts();
   const cloth = getTeamPalette(team).primary;
   const raysRef = useRef<Group>(null);
   const spiralRef = useRef<Group>(null);
@@ -118,7 +123,7 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
   }, [refs]);
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate}>
+    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={SUN_ULT} ultParts={ultParts}>
       <group ref={thornsRef} position={[0, 0.62, 0]} visible={false}>
         {Array.from({ length: THORN_COUNT }).map((_, i) => {
           const a = (i / THORN_COUNT) * Math.PI * 2;
@@ -198,6 +203,7 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
       {/* Sun-disk head with spinning ray crown */}
       <group ref={refs.head} position={[0, 1.13, 0.02]}>
         <group ref={raysRef}>
+          <group ref={ultPart(ultParts, 0)}>
           {Array.from({ length: RAYS }).map((_, i) => {
             const a = (i / RAYS) * Math.PI * 2;
             const long = i % 2 === 0;
@@ -217,6 +223,7 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
               />
             );
           })}
+          </group>
         </group>
         <Blob radius={0.35} segments={30} scale={[1, 1, 0.85]} color={GOLD} emissive="#ffb000" emissiveIntensity={0.18} castShadow />
 

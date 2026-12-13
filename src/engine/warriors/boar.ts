@@ -1,57 +1,84 @@
 import {
+  BOAR_BRAWL_DAMAGE,
   BOAR_MUD_COOLDOWN_SEC,
-  BOAR_POOP_COOLDOWN_SEC,
-  BOAR_POOP_DAMAGE,
-  BOAR_POOP_FLANK_X,
-  BOAR_POOP_PINCER_X,
-  BOAR_POOP_SPEED,
-  IRON_HIDE_BREAK_COOLDOWN_SEC,
+  BOAR_RAGE_COOLDOWN_SEC,
+  BOAR_RAGE_DURATION_SEC,
+  BOAR_RAGE_MUD_DAMAGE_BONUS,
+  BOAR_RAGE_MUD_RADIUS,
+  BOAR_RAGE_SHIELD,
+  IRON_HIDE_ARMOR,
+  IRON_HIDE_BREAK_SLOW_MULT,
+  IRON_HIDE_BREAK_SLOW_SEC,
+  IRON_HIDE_COOLDOWN_SEC,
+  IRON_HIDE_DOWN_MOVE_MULT,
+  IRON_HIDE_REGEN_SEC,
+  IRON_HIDE_UP_MOVE_MULT,
+  STANDARD_ATTACK_DAMAGE,
 } from '../constants';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
 
-/** Fires the twin pincer poop balls from Boar's left and right flanks */
-function firePoop(fighter: FighterState, sim: GameSimulation): boolean {
-  const opponent = sim.getState().fighters[fighter.team === 0 ? 1 : 0];
-  for (const side of [-1, 1] as const) {
-    sim.spawnProjectile(fighter, {
-      offsetX: side * BOAR_POOP_FLANK_X,
-      // Pincer: both balls close in toward the opponent, landing either side of them
-      aimX: opponent.x + side * BOAR_POOP_PINCER_X,
-      damage: BOAR_POOP_DAMAGE,
-      speed: BOAR_POOP_SPEED,
-      effect: 'poop',
-      visualType: 'boar_poop',
-      swapHand: false,
-    });
-  }
-  return true;
+/** A speed multiplier as the percentage it slows by (0.7 -> 30) */
+const pct = (mult: number): number => Math.round((1 - mult) * 100);
+
+/** Boar is raging: dash in, midline hold or dash home */
+export function isBoarRaging(fighter: Readonly<FighterState>): boolean {
+  return fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome;
 }
 
-/** E toggle: shell up <-> off; while broken it flips whether the hide will reform. */
-function toggleIronHide(fighter: FighterState, sim: GameSimulation): boolean {
+/**
+ * Q: a mud boulder, twice the size and +5 damage while raging. The raging boulder is
+ * ultimate-class: a Winion does not stop it (the 2nd does; the 1st halves its damage and size).
+ */
+function throwMud(fighter: FighterState, sim: GameSimulation): void {
+  sim.spawnProjectile(
+    fighter,
+    isBoarRaging(fighter)
+      ? { radius: BOAR_RAGE_MUD_RADIUS, damage: STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS, isUltimate: true }
+      : {},
+  );
+}
+
+/**
+ * W: Iron Hide - a toggle, on from the start of the match. On, its 10 armor soaks damage
+ * (slows / interrupts still land; the sim does it) until it runs out and shatters; the
+ * cooldown starts on the shatter (not now), so this always returns false. In Classic a fresh W press while it is
+ * on takes it off (no cooldown); Standard mode puts it on whenever it is ready and never
+ * takes it off.
+ */
+function raiseIronHide(fighter: FighterState, sim: GameSimulation): boolean {
+  // (Classic calls this once per fresh W press: secondary.toggle)
   if (fighter.hideState === 'up') {
-    fighter.hideState = 'off';
-    fighter.hideEnabled = false;
-    sim.notifyHide(fighter, false);
-  } else if (fighter.hideState === 'off') {
-    if (fighter.ultCooldown > 0) return false;
-    fighter.hideState = 'up';
-    fighter.hideEnabled = true;
-    sim.notifyHide(fighter, true);
-  } else {
-    fighter.hideEnabled = !fighter.hideEnabled;
+    if (sim.isClassicMode()) {
+      fighter.hideState = 'off';
+      sim.notifyHide(fighter, false);
+    }
+    return false;
   }
+  fighter.hideState = 'up';
+  // Armor left over from a toggle-off is kept; a fresh hide (after a shatter) is full
+  if (fighter.hideArmor <= 0) fighter.hideArmor = IRON_HIDE_ARMOR;
+  sim.notifyHide(fighter, true);
+  return false;
+}
+
+/** E: Rage - one press starts it (off cooldown, not already raging); the sim runs the rest */
+function startRage(fighter: FighterState, sim: GameSimulation): boolean {
+  if (isBoarRaging(fighter) || fighter.ultCooldown > 0) return false;
+  sim.startBoarRage(fighter);
   return true;
 }
 
 /**
  * Boar - the tank.
- *  Q Mud Throw (1.0s): 15 dmg mud boulder (auto in Standard mode).
- *  W Poop      (5.0s): twin flank balls; each hit = permanent slow (12% each, max 45%).
- *  E Iron Hide (toggle, 7.0s break CD): 0.60x speed, blocks the first hit, then shatters
- *              (0.30x speed until it cools down) and reforms unless toggled off.
- *              Boar regenerates 1 HP per second whenever the hide is not up (off or broken).
+ *  Q Mud Throw (1.0s): 15 dmg mud boulder (auto in Standard mode); 2x size, 20 dmg while raging.
+ *  W Iron Hide (5.0s): toggle armor, on from the start: 10 armor soaks damage (not
+ *              slows or interrupts); emptied it shatters (a 2s 85% slow); the
+ *              cooldown starts on the shatter (auto re-armed in Standard mode). On, Boar
+ *              moves at 50% speed; off (or on cooldown) at 70%, and regenerates 1 HP every 2s.
+ *  E Rage      (7.0s, 5.0s): charges to the midline (immune while dashing), strafes it
+ *              with a 20 HP damage shield and 2x mud, then charges home (immune) and
+ *              the cooldown starts.
  */
 export const BOAR_WARRIOR: WarriorDefinition = {
   id: 'boar',
@@ -60,34 +87,35 @@ export const BOAR_WARRIOR: WarriorDefinition = {
   baseMoveSpeed: 8.5,
   attackInterval: BOAR_MUD_COOLDOWN_SEC,
   projectileVisual: 'boar_boulder',
-  extraProjectileVisuals: ['boar_poop'],
   taunts: ['OINK-RAWR!', 'Iron hide!', 'Come at me!', 'Oink oink!'],
   innate: {
-    name: 'Mud & Poop',
-    description: 'Auto-throws mud every 1s and twin poop balls every 5s that slow for the whole match.',
+    name: 'Mud Tank',
+    description: "Auto-throws mud every 1s. Iron Hide armor soaks damage, and Rage takes the fight to the midline.",
   },
-  primary: { name: 'Mud Throw', shortLabel: 'Mud', description: 'Hurls a mud boulder (15 dmg). 1s cooldown.' },
+  primary: {
+    name: 'Mud Throw',
+    shortLabel: 'Mud',
+    description: `Hurls a mud boulder (15 dmg). Twice the size and ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg while raging; a raging boulder also smashes through the first Winion in its way (at half damage and half size). 1s cooldown.`,
+  },
+  onPrimary: throwMud,
   secondary: {
-    name: 'Poop',
-    shortLabel: 'POOP',
-    icon: '💩',
-    description: 'Two poop balls from both flanks. Each hit slows the target 12% for the rest of the match (max 45%).',
-    maxCooldown: BOAR_POOP_COOLDOWN_SEC,
-    onUse: firePoop,
-  },
-  ultimate: {
     name: 'Iron Hide',
     shortLabel: 'HIDE',
     icon: '🛡️',
-    description:
-      'Toggle a mud-armor shell: 0.6x speed, blocks the first hit. Once broken you crawl at 0.3x for 7s, then it reforms unless toggled off. You regenerate 1 HP per second whenever it is off or broken.',
-    maxCooldown: IRON_HIDE_BREAK_COOLDOWN_SEC,
-    kind: 'toggle',
+    description: `Toggle mud armor (on from the start): ${IRON_HIDE_ARMOR} armor soaks damage before your HP. When it runs out it shatters, staggering you (${pct(IRON_HIDE_BREAK_SLOW_MULT)}% slow for ${IRON_HIDE_BREAK_SLOW_SEC}s). It soaks damage only: slows and interrupts still land. Armor left when you take it off is kept. Heavy: ${pct(IRON_HIDE_UP_MOVE_MULT)}% slower while on, ${pct(IRON_HIDE_DOWN_MOVE_MULT)}% slower while off or broken. The ${IRON_HIDE_COOLDOWN_SEC}s cooldown starts when it breaks (re-armed automatically in Standard mode). While it is not on you regenerate 1 HP every ${IRON_HIDE_REGEN_SEC}s.`,
+    maxCooldown: IRON_HIDE_COOLDOWN_SEC,
+    toggle: true,
+    onUse: raiseIronHide,
+  },
+  ultimate: {
+    name: 'Rage',
+    shortLabel: 'RAGE',
+    icon: '🔥',
+    description: `Charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with a ${BOAR_RAGE_SHIELD} HP damage shield (it slows you when it breaks) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg, that it takes two Winions to stop. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown, starting when the rage ends.`,
+    maxCooldown: BOAR_RAGE_COOLDOWN_SEC,
+    kind: 'stance',
   },
 
-  onAutoAttackCycle(fighter: FighterState, sim: GameSimulation): void {
-    sim.spawnStandardAttack(fighter);
-  },
-
-  onUseUltimate: toggleIronHide,
+  onAutoAttackCycle: throwMud,
+  onUseUltimate: startRage,
 };

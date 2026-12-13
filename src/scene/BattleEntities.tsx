@@ -1,6 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
+import { SOS_CRAMP_SEC } from '../engine/constants';
+import { isUltReady } from '../engine/ultReady';
+import { crampCaption } from '../ui/crampLines';
 import type { SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { ProjectilesLayer } from './ProjectilesLayer';
@@ -30,7 +33,13 @@ const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
   'stun',
   'wall_slam',
   'witch_heal',
+  'hp_cost',
   'winion_death',
+  'rage_shield',
+  'hide_armor',
+  'boar_brawl',
+  'interrupt',
+  'sos_cramp',
 ]);
 
 export type TauntBubbleProjectHandler = (
@@ -41,6 +50,28 @@ export type TauntBubbleProjectHandler = (
   opacity: number,
   scale: number,
 ) => void;
+
+/** Per-frame overhead HP plate update for one fighter (screen px of the point above its head) */
+export type OverheadPlateProjectHandler = (
+  team: Team,
+  px: number,
+  py: number,
+  hp: number,
+  maxHp: number,
+  ultReady: boolean,
+  visible: boolean,
+  /** Gag caption floating above the plate (Fastboy's post-Speed-of-Sound cramp), or null */
+  caption: string | null,
+  /** Iron Hide armor while it is on (0 = no bar) */
+  armor: number,
+  /** Rage damage shield left (0 = no bar) */
+  shield: number,
+) => void;
+
+/** Height above the fighter's feet where the overhead plate stack sits (world units) */
+const OVERHEAD_PLATE_Y = 2.0;
+/** Taunt bubbles float above the overhead plate stack (screen px) */
+const TAUNT_ABOVE_PLATE_PX = 40;
 
 export interface ProjectedCombatEvent {
   readonly event: SimEvent;
@@ -61,10 +92,12 @@ function SceneOverlayProjector({
   session,
   onProjectTaunt,
   onProjectWorldPoint,
+  onProjectOverhead,
 }: {
   session: GameSession;
   onProjectTaunt?: TauntBubbleProjectHandler;
   onProjectWorldPoint?: CombatPopupProjectorCallback;
+  onProjectOverhead?: OverheadPlateProjectHandler;
 }) {
   const camera = useThree((state) => state.camera);
   const size = useThree((state) => state.size);
@@ -98,9 +131,10 @@ function SceneOverlayProjector({
           ev.type === 'speed_of_sound' ||
           ev.type === 'soul_eat' ||
           ev.type === 'stun' ||
-          ev.type === 'witch_heal'
+          ev.type === 'witch_heal' ||
+          ev.type === 'hp_cost'
             ? 2.1
-            : ev.type === 'ko' || ev.type === 'thorns_reflect'
+            : ev.type === 'ko' || ev.type === 'thorns_reflect' || ev.type === 'boar_brawl'
               ? 1.8
               : 1.45;
         vec.set(ev.x, worldY, ev.z).project(cam);
@@ -116,17 +150,35 @@ function SceneOverlayProjector({
   }, [session, onProjectWorldPoint]);
 
   useFrame(({ camera: frameCam, size: frameSize }) => {
-    if (!onProjectTaunt) return;
+    if (!onProjectTaunt && !onProjectOverhead) return;
 
     const state = session.simulation.getState();
     const vec = projVecRef.current;
 
     for (const team of [0, 1] as const) {
       const fighter = state.fighters[team];
+      if (onProjectOverhead) {
+        vec.set(fighter.x, fighter.y + OVERHEAD_PLATE_Y, fighter.z).project(frameCam);
+        onProjectOverhead(
+          team,
+          (vec.x * 0.5 + 0.5) * frameSize.width,
+          (-vec.y * 0.5 + 0.5) * frameSize.height,
+          fighter.hp,
+          fighter.maxHp,
+          isUltReady(fighter),
+          vec.z < 1,
+          fighter.sosCrampTimer > 0
+            ? crampCaption(fighter.sosCrampCount, SOS_CRAMP_SEC - fighter.sosCrampTimer)
+            : null,
+          fighter.hideState === 'up' ? fighter.hideArmor : 0,
+          fighter.boarRageShield,
+        );
+      }
+      if (!onProjectTaunt) continue;
       if (fighter.tauntTimer > 0 && fighter.tauntText) {
-        vec.set(fighter.x, fighter.y + 1.9, fighter.z).project(frameCam);
+        vec.set(fighter.x, fighter.y + OVERHEAD_PLATE_Y, fighter.z).project(frameCam);
         const px = (vec.x * 0.5 + 0.5) * frameSize.width;
-        const py = (-vec.y * 0.5 + 0.5) * frameSize.height;
+        const py = (-vec.y * 0.5 + 0.5) * frameSize.height - (onProjectOverhead ? TAUNT_ABOVE_PLATE_PX : 0);
 
         const opacity = Math.min(1, fighter.tauntTimer / 0.18);
         const popIn = Math.min(1, (1.3 - fighter.tauntTimer) / 0.12);
@@ -148,10 +200,12 @@ export function BattleEntities({
   session,
   onProjectTaunt,
   onProjectWorldPoint,
+  onProjectOverhead,
 }: {
   session: GameSession;
   onProjectTaunt?: TauntBubbleProjectHandler;
   onProjectWorldPoint?: CombatPopupProjectorCallback;
+  onProjectOverhead?: OverheadPlateProjectHandler;
 }) {
   const roster = useSyncExternalStore(session.subscribeRoster, session.getRoster);
 
@@ -184,6 +238,7 @@ export function BattleEntities({
         session={session}
         onProjectTaunt={onProjectTaunt}
         onProjectWorldPoint={onProjectWorldPoint}
+        onProjectOverhead={onProjectOverhead}
       />
     </group>
   );

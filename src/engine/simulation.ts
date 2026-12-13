@@ -4,11 +4,18 @@ import {
   HOMING_MAX_STEER_SPEED,
   HOMING_SLOW_SPEED,
   HOMING_SPEED,
+  HOMING_SIDEWAYS_SPEED,
   HOMING_STEER_ACCEL,
   HOMING_WINDOW_SEC,
   GK_DEFLECT_SPEED_MULT,
+  GK_PARRY_BASE_DEG,
+  GK_PARRY_EDGE_DEG,
+  GK_PARRY_OFFSET_DEG,
+  GK_PARRY_SEC,
+  FLICK_SIZE_MULT,
   GK_SWORD_GROUND_SEC,
   GK_SWORD_STICK_Z,
+  GK_SWORD_TICK_DAMAGE,
   GK_SWORD_TICK_SEC,
   GODS_HAND_CAST_SEC,
   GODS_HAND_DAMAGE,
@@ -24,41 +31,61 @@ import {
   GODS_HAND_WALL_DAMAGE,
   GK_AEGIS_COOLDOWN_SEC,
   HELLFIRE_TICK_SEC,
+  HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_END_SPACING,
+  HELLFIRE_HALF_DEPTH,
+  HELLFIRE_START_HALF_WIDTH,
+  HELLFIRE_START_SPACING,
   POOP_MAX_SLOW,
   INK_BURST_DELAY_SEC,
   INK_GLOB_RADIUS,
   INK_GLOB_SPEED,
-  INK_HIT_FLASH_SEC,
+  INK_BASE_DAMAGE,
   INK_MAX_STACKS,
   SOS_CHANNEL_MAX_SEC,
   SOS_DURATION_SEC,
+  SOS_MAX_DURATION_SEC,
   SOS_HP_COST,
   SOS_MOVE_MULT,
   SOS_Q_INTERVAL_SEC,
+  SOS_CRAMP_SEC,
+  IRON_HIDE_BREAK_SLOW_SEC,
+  IRON_HIDE_DOWN_MOVE_MULT,
+  IRON_HIDE_UP_MOVE_MULT,
   SUN_THORNS_DAMAGE,
   SUNRAY_PUSH_LOCK_SEC,
   SUNRAY_STEER_SPEED,
   SUNRAY_TICK_DAMAGE,
   SUNRAY_TICK_SEC,
   FLICK_ANIM_SEC,
-  FLICK_BASE_DEG,
-  FLICK_EDGE_DEG,
   FLICK_MAX_BOUNCES,
-  FLICK_OFFSET_DEG,
   TENTACLE_DEFLECT_COOLDOWN_SEC,
   TENTACLE_DEFLECT_SPEED_MULT,
-  TENTACLE_INK_BONUS,
+  TENTACLE_SLAP_SLOW_SEC,
+  TENTACLE_SWEEP_DAMAGE,
+  TENTACLE_SWEEP_HALF_WIDTH,
+  TENTACLE_WINION_ABSORB,
+  TENTACLE_WINION_DAMAGE_MULT,
   TENTACLE_SLAP_DAMAGE,
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_WHIP_APEX_SEC,
   CAT_LEAP_PEAK_HEIGHT,
   CLASSIC_ATTACK_COOLDOWN,
   CLASSIC_THROW_LOCKOUT,
-  IRON_HIDE_BREAK_COOLDOWN_SEC,
-  IRON_HIDE_BROKEN_SPEED_MULT,
+  IRON_HIDE_ARMOR,
+  IRON_HIDE_COOLDOWN_SEC,
   IRON_HIDE_REGEN_HP,
   IRON_HIDE_REGEN_SEC,
-  IRON_HIDE_SPEED_MULT,
+  BOAR_RAGE_COOLDOWN_SEC,
+  BOAR_RAGE_DASH_SPEED,
+  BOAR_RAGE_DURATION_SEC,
+  BOAR_RAGE_HOLD_GAP_Z,
+  BOAR_RAGE_MID_Z,
+  BOAR_RAGE_SHIELD,
+  BOAR_RAGE_SHIELD_BREAK_SLOW_SEC,
+  BOAR_BRAWL_DAMAGE,
+  BOAR_BRAWL_GAP_Z,
+  BOAR_BRAWL_SEC,
   TENTACLE_BLOCKED_STUN_SEC,
   POOP_MAX_STACKS,
   POOP_SLOW_PER_STACK,
@@ -83,6 +110,9 @@ import {
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
   THROW_ANIM_DURATION_SEC,
+  ULT_WINION_ABSORB,
+  ULT_WINION_SHRINK_MULT,
+  WINION_LIFESPAN_SEC,
   WINION_EYEBALL_DAMAGE,
   WINION_EYEBALL_RADIUS,
   WINION_EYEBALL_REVEAL_DIST,
@@ -92,12 +122,18 @@ import {
   WINION_MAX_PER_TEAM,
   WINION_HP,
   WINION_RADIUS,
-  WITCH_CANCEL_SEC,
-  WITCH_DOCTORING_COOLDOWN_SEC,
-  WITCH_HEAL_AMOUNT,
-  WITCH_HEAL_TICK_SEC,
+  WITCH_RITUAL_CD_MULT,
+  WITCH_REGEN_HP,
+  WITCH_REGEN_SEC,
+  WITCH_RITUAL_END_HEAL_PER_SEC,
+  roundHalfUp,
+  WITCH_RITUAL_COOLDOWN_SEC,
+  WITCH_RITUAL_DRAIN_HP,
+  WITCH_RITUAL_DRAIN_SEC,
+  WITCH_WINION_HP_COST,
 } from './constants';
 import {
+  createEmptyPlayerInput,
   type DamageType,
   type FighterHud,
   type FighterState,
@@ -106,11 +142,14 @@ import {
   type GameStateSnapshot,
   type ImpactEffectState,
   type MatchPhase,
+  type NetMatchSnapshot,
+  type NetWinion,
   type OpponentChoice,
   type PlayerInput,
   type ProjectileEffect,
   type Projectile,
   type SimEvent,
+  type SnapshotPrediction,
   type Team,
   type Winion,
 } from './types';
@@ -121,9 +160,13 @@ import {
   isWarriorId,
 } from './warriors/registry';
 import { sunrayBeam, sunrayHitsBody } from './warriors/sunray';
-import { isWitchLocked } from './warriors/witch';
+import { isUltActive, isUltReady } from './ultReady';
+import { currentMoveSpeed } from './movement';
 import {
   tentacleExtendTime,
+  tentacleSweepDir,
+  tentacleSweepProgress,
+  tentacleSweepTipX,
   tentacleWhipEndZ,
   tentacleWhipReach,
   tentacleWhipStartZ,
@@ -142,6 +185,12 @@ export function resolveOpponentChoice(
   }
   const pool = PLAYABLE_WARRIOR_IDS;
   return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
+}
+
+/** Moves value toward target by at most step (lands exactly on target) */
+function approach(value: number, target: number, step: number): number {
+  if (Math.abs(target - value) <= step) return target;
+  return value + Math.sign(target - value) * step;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -180,11 +229,17 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     throwLockout: 0,
     queuedThrow: null,
     tauntCooldown: 0,
-    // Iron Hide (E toggle) starts lowered: the player raises it when they want it
-    hideState: 'off',
-    hideEnabled: false,
+    // Iron Hide (W) is a toggle that starts the match on
+    hideState: warriorId === 'boar' ? 'up' : 'off',
     poopStacks: 0,
     regenTimer: 0,
+    boarRageTimer: 0,
+    boarDashingMid: false,
+    boarDashingHome: false,
+    boarRageShield: 0,
+    boarBrawlTimer: 0,
+    boarBrawlX: 0,
+    boarBrawled: false,
     sunThornsTimer: 0,
     sunrayTimer: 0,
     sunrayX: 0,
@@ -197,10 +252,21 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     tentacleWhipDuration: 0,
     tentacleWhipResolved: true,
     tentacleWhipHit: false,
+    tentacleSweepHit: false,
     tentacleWhipBlockedAt: -1,
-    tentacleDeflectTimer: 0,
+    tentacleWinionsKilled: 0,
+    tentacleFlickArmed: false,
     tentacleFlickTimer: 0,
     tentacleFlickDir: 1,
+    tentacleLaneX: 0,
+    tentacleTargetZ: 0,
+    tentacleSweepDir: 0,
+    tentacleTipX: 0,
+    tentacleSnareTimer: 0,
+    sosCrampTimer: 0,
+    hideArmor: warriorId === 'boar' ? IRON_HIDE_ARMOR : 0,
+    hideBreakSlowTimer: 0,
+    sosCrampCount: 0,
     speedOfSoundTimer: 0,
     sosChanneling: false,
     sosCharge: 0,
@@ -213,6 +279,7 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     demzoHellfireCastTimer: 0,
     hellfireTickTimer: 0,
     gkShieldUp: false,
+    gkParryTimer: 0,
     gkCastTimer: 0,
     gkHandActive: false,
     gkHandAge: 0,
@@ -222,8 +289,11 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     gkHandResolved: false,
     gkHandHit: false,
     witchChanneling: false,
-    witchHealTimer: 0,
-    witchCancelTimer: 0,
+    witchTickTimer: 0,
+    witchRitualTime: 0,
+    witchBrewActive: false,
+    qCdMult: 1,
+    wCdMult: 1,
     knockbackTimer: 0,
     knockbackFromX: 0,
     knockbackTargetX: 0,
@@ -239,7 +309,7 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     throwAnimTimer: 0,
     statuses: {
       invulnerable: 0,
-      stunned: 0,
+      slowed: 0,
     },
     hitsLanded: 0,
     dodgesCount: 0,
@@ -272,6 +342,20 @@ function cloneFighter(fighter: FighterState): FighterState {
   };
 }
 
+function copyInputInto(target: PlayerInput, source: PlayerInput): void {
+  target.moveX = source.moveX;
+  target.ult = source.ult;
+  target.taunt = null;
+  target.q = source.q;
+  target.w = source.w;
+}
+
+function createWinionPool(): Winion[] {
+  return Array.from({ length: WINION_MAX_PER_TEAM * 2 }, (_, i) =>
+    createWinion(i < WINION_MAX_PER_TEAM ? 0 : 1),
+  );
+}
+
 /** God's Knight's single-sword rule: his sword is still flying or planted */
 function hasSwordOut(team: Team, projectiles: readonly Projectile[]): boolean {
   for (const p of projectiles) if (p.swordOf === team) return true;
@@ -300,28 +384,22 @@ function buildFighterHud(
     ultName: warrior.ultimate.name,
     ultShortLabel: warrior.ultimate.shortLabel,
     ultIcon: warrior.ultimate.icon ?? '🐾',
-    ultToggle: warrior.ultimate.kind === 'toggle',
     ultLeap: (warrior.ultimate.kind ?? 'leap') === 'leap',
     wIcon: warrior.secondary?.icon ?? '🧶',
-    ultActive:
-      (warrior.ultimate.kind ?? 'leap') === 'leap'
-        ? fighter.jumpTimer > 0 || fighter.y > 0.05
-        : warrior.ultimate.kind === 'toggle'
-          ? fighter.hideState === 'up'
-          : fighter.sunrayTimer > 0 ||
-            fighter.speedOfSoundTimer > 0 ||
-            fighter.sosChanneling ||
-            fighter.witchChanneling ||
-            fighter.gkCastTimer > 0 ||
-            fighter.demzoHellfireCastTimer > 0 ||
-            fighter.tentacleDeflectTimer > 0,
+    ultActive: isUltActive(fighter, warrior),
+    ultReady: isUltReady(fighter),
     hideState: fighter.hideState,
     poopStacks: fighter.poopStacks,
     regenerating:
-      warrior.ultimate.kind === 'toggle' &&
-      fighter.hideState !== 'up' &&
       fighter.hp > 0 &&
-      fighter.hp < fighter.maxHp,
+      fighter.hp < fighter.maxHp &&
+      ((fighter.warriorId === 'boar' && fighter.hideState !== 'up') ||
+        (fighter.warriorId === 'witch' && !fighter.witchChanneling)),
+    boarRaging: fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome,
+    boarRageLeft: fighter.boarRageTimer,
+    rageShield: fighter.boarRageShield,
+    hideArmor: fighter.hideState === 'up' ? fighter.hideArmor : 0,
+    boarBrawling: fighter.boarBrawlTimer > 0,
     sunThornsActive: fighter.sunThornsTimer > 0,
     sunrayActive: fighter.sunrayTimer > 0,
     sunrayX: fighter.sunrayX,
@@ -338,24 +416,31 @@ function buildFighterHud(
     gkCasting: fighter.gkCastTimer > 0,
     gkSwordOut: warrior.id === 'gods_knight' && hasSwordOut(fighter.team, projectiles),
     hellfireCasting: fighter.demzoHellfireCastTimer > 0,
-    tentacleDeflecting: fighter.tentacleDeflectTimer > 0,
-    witchChanneling: fighter.witchChanneling,
-    witchCanceling: fighter.witchCancelTimer > 0,
-    witchCancelProgress: clamp(fighter.witchCancelTimer / WITCH_CANCEL_SEC, 0, 1),
+    tentacleDeflecting: fighter.tentacleFlickArmed,
+    witchChannelActive: fighter.witchChanneling,
+    witchBrewActive: fighter.witchChanneling && fighter.witchBrewActive,
+    witchRitualTime: fighter.witchChanneling ? fighter.witchRitualTime : 0,
     winionActive: winionCount > 0,
     winionCount,
     tentacleOut: fighter.tentacleWhipTimer > 0,
-    stunned: fighter.statuses.stunned > 0,
+    gkParryLeft: fighter.gkShieldUp ? Math.max(0, fighter.gkParryTimer) : 0,
+    slowed:
+      fighter.statuses.slowed > 0 ||
+      fighter.tentacleSnareTimer > 0 ||
+      fighter.sosCrampTimer > 0 ||
+      fighter.hideBreakSlowTimer > 0,
     qName: warrior.primary?.shortLabel ?? 'Toss',
+    qFullName: warrior.primary?.name ?? 'Toss',
     hasSecondary: warrior.secondary !== undefined,
     wName: warrior.secondary?.name ?? 'Quick',
     wShortLabel: warrior.secondary?.shortLabel ?? 'QUICK',
-    wMaxCooldown: warrior.secondary?.maxCooldown ?? CLASSIC_ATTACK_COOLDOWN,
-    qMaxCooldown: warrior.secondary ? fighter.attackInterval : CLASSIC_ATTACK_COOLDOWN,
+    // Max = the cooldown the last cast actually got (halved if cast during the Ritual)
+    wMaxCooldown: (warrior.secondary?.maxCooldown ?? warrior.classicWCooldown ?? CLASSIC_ATTACK_COOLDOWN) * fighter.wCdMult,
+    qMaxCooldown: (warrior.secondary ? fighter.attackInterval : warrior.classicQCooldown ?? CLASSIC_ATTACK_COOLDOWN) * fighter.qCdMult,
     isAirborne: fighter.jumpTimer > 0 || fighter.y > 0.05,
     attackProgress:
       fighter.attackInterval > 0
-        ? clamp(1 - fighter.attackTimer / fighter.attackInterval, 0, 1)
+        ? clamp(1 - fighter.attackTimer / (fighter.attackInterval * fighter.qCdMult), 0, 1)
         : 0,
     tauntText: fighter.tauntText,
     tauntTimer: fighter.tauntTimer,
@@ -386,6 +471,20 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
   };
 }
 
+/** Where a raging Boar holds: just short of the center line, on his own side (team 0 owns +z) */
+function boarRageHoldZ(team: Team): number {
+  return BOAR_RAGE_MID_Z + (team === 0 ? 1 : -1) * BOAR_RAGE_HOLD_GAP_Z;
+}
+
+/**
+ * Ink amplifies every damaging hit on the fighter carrying it: +1 damage per stack, from any
+ * source (balls, Tentacle Slap, flicked / parried balls, burns, God's Hand, thorns...).
+ * HP costs a fighter pays itself never go through here.
+ */
+function inkAmplified(target: FighterState, damage: number): number {
+  return damage > 0 && target.inkStacks > 0 ? damage + target.inkStacks : damage;
+}
+
 /**
  * Pure authoritative Dodge Ball Warriors simulation engine.
  * Zero React, Three.js, or DOM imports.
@@ -397,6 +496,11 @@ export class GameSimulation {
   private events: SimEvent[] = [];
   /** Deterministic xorshift32 for evade rolls (keeps matches reproducible) */
   private rngState = 0x2545f491;
+  /** Inputs of the latest combat tick (no taunts): online snapshots carry them for extrapolation */
+  private readonly lastInputs: [PlayerInput, PlayerInput] = [
+    createEmptyPlayerInput(),
+    createEmptyPlayerInput(),
+  ];
 
   constructor(
     warriorIds: [string, string] = [DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID],
@@ -422,9 +526,7 @@ export class GameSimulation {
       fightersHud: [buildFighterHud(f0, [], []), buildFighterHud(f1, [], [])],
       projectiles: [],
       impacts: [],
-      winions: Array.from({ length: WINION_MAX_PER_TEAM * 2 }, (_, i) =>
-        createWinion(i < WINION_MAX_PER_TEAM ? 0 : 1),
-      ),
+      winions: createWinionPool(),
     };
   }
 
@@ -446,6 +548,9 @@ export class GameSimulation {
     this.state = this.createInitialState();
     this.events = [];
     this.rngState = 0x2545f491;
+    const idle = createEmptyPlayerInput();
+    copyInputInto(this.lastInputs[0], idle);
+    copyInputInto(this.lastInputs[1], idle);
     this.setPhase(phase);
   }
 
@@ -480,7 +585,146 @@ export class GameSimulation {
   }
 
   public isInvulnerable(fighter: FighterState): boolean {
-    return fighter.statuses.invulnerable > 0 || fighter.jumpTimer > 0;
+    return (
+      fighter.statuses.invulnerable > 0 ||
+      fighter.jumpTimer > 0 ||
+      // Boar Rage: immune while charging to the midline and back home
+      fighter.boarDashingMid ||
+      fighter.boarDashingHome
+    );
+  }
+
+  /**
+   * The z a skill aims at on this fighter: their baseline, or the midline once a raging
+   * Boar is already holding it. A Boar still charging in (or heading home) is aimed at on
+   * his baseline, so skills never bend to follow the charge.
+   */
+  public skillTargetZ(target: FighterState): number {
+    if (target.boarRageTimer > 0 && !target.boarDashingMid && !target.boarDashingHome) return boarRageHoldZ(target.team);
+    return target.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
+  }
+
+  /** Boar E Rage: charge to the midline with a damage shield (updateBoarRage runs it) */
+  public startBoarRage(fighter: FighterState): void {
+    fighter.boarRageTimer = BOAR_RAGE_DURATION_SEC;
+    fighter.boarDashingMid = true;
+    fighter.boarDashingHome = false;
+    fighter.boarRageShield = BOAR_RAGE_SHIELD;
+    fighter.boarBrawled = false;
+    fighter.boarBrawlTimer = 0;
+    this.emit({
+      type: 'skill',
+      team: fighter.team,
+      warriorId: fighter.warriorId,
+      skillId: 'boar_rage',
+      x: fighter.x,
+      z: fighter.z,
+    });
+  }
+
+  /**
+   * Boar vs Boar: when both are raging on the midline (neither dashing, neither has
+   * brawled this Rage) they lock up for BOAR_BRAWL_SEC, then both take BOAR_BRAWL_DAMAGE
+   * straight to HP. Their rage clocks pause meanwhile, so whoever raged first still goes
+   * home first and the other keeps attacking.
+   */
+  private updateBoarBrawl(dt: number): void {
+    const [a, b] = this.state.fighters;
+    if (a.boarBrawlTimer > 0 || b.boarBrawlTimer > 0) {
+      const left = Math.max(0, Math.max(a.boarBrawlTimer, b.boarBrawlTimer) - dt);
+      a.boarBrawlTimer = left;
+      b.boarBrawlTimer = left;
+      if (left <= 0) this.resolveBoarBrawl(a, b);
+      return;
+    }
+    const holding = (f: FighterState) =>
+      f.boarRageTimer > 0 && !f.boarDashingMid && !f.boarDashingHome && !f.boarBrawled && f.hp > 0;
+    if (!holding(a) || !holding(b)) return;
+    const x = clamp((a.x + b.x) * 0.5, PLAYER_MIN_X, PLAYER_MAX_X);
+    for (const f of [a, b]) {
+      f.boarBrawlTimer = BOAR_BRAWL_SEC;
+      f.boarBrawlX = x;
+      f.boarBrawled = true;
+      f.vx = 0;
+    }
+    this.emit({ type: 'boar_brawl', x, z: BOAR_RAGE_MID_Z });
+  }
+
+  /** End of the brawl: both take the damage at once (a double KO is a draw) */
+  private resolveBoarBrawl(a: FighterState, b: FighterState): void {
+    for (const [target, attacker] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const damage = inkAmplified(target, BOAR_BRAWL_DAMAGE);
+      const dealt = Math.min(target.hp, damage);
+      target.hp = Math.max(0, target.hp - damage);
+      attacker.damageDealt += dealt;
+      attacker.hitsLanded += 1;
+      target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
+      this.emit({
+        type: 'hit',
+        attacker: attacker.team,
+        target: target.team,
+        targetWarriorId: target.warriorId,
+        x: target.x,
+        z: target.z,
+        damage,
+        damageType: 'standard',
+        remainingHp: target.hp,
+      });
+    }
+    this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC * 2);
+    if (this.state.status !== 'playing') return;
+    if (a.hp <= 0 && b.hp <= 0) {
+      this.state.status = 'ko';
+      this.state.winner = 'draw';
+      this.emitKo('draw');
+    } else if (a.hp <= 0 || b.hp <= 0) {
+      const winner: Team = a.hp <= 0 ? b.team : a.team;
+      this.state.status = 'ko';
+      this.state.winner = winner;
+      this.emitKo(winner);
+    }
+  }
+
+  /** Rage: dash in, hold the midline (strafing is normal movement), then dash home */
+  private updateBoarRage(fighter: FighterState, dt: number): void {
+    const step = BOAR_RAGE_DASH_SPEED * dt;
+    if (fighter.boarBrawlTimer > 0) {
+      // Brawling: the rage clock pauses; square up just off the line, on his own side
+      const side = fighter.team === 0 ? 1 : -1;
+      fighter.z = approach(fighter.z, BOAR_RAGE_MID_Z + side * BOAR_BRAWL_GAP_Z, step);
+      fighter.x = approach(fighter.x, fighter.boarBrawlX, step);
+      return;
+    }
+    if (fighter.boarRageTimer > 0) {
+      fighter.boarRageTimer = Math.max(0, fighter.boarRageTimer - dt);
+      // Dash in (to just short of the line, on his own side), or step back there after a brawl
+      const holdZ = boarRageHoldZ(fighter.team);
+      fighter.z = approach(fighter.z, holdZ, step);
+      if (fighter.boarDashingMid && fighter.z === holdZ) fighter.boarDashingMid = false;
+      if (fighter.boarRageTimer > 0) return;
+      // Time's up: drop the shield, start the cooldown and charge home
+      fighter.boarDashingMid = false;
+      fighter.boarRageShield = 0;
+      fighter.boarDashingHome = true;
+      fighter.ultCooldown = BOAR_RAGE_COOLDOWN_SEC;
+      this.emit({
+        type: 'skill',
+        team: fighter.team,
+        warriorId: fighter.warriorId,
+        skillId: 'boar_rage_end',
+        x: fighter.x,
+        z: fighter.z,
+      });
+      return;
+    }
+    if (fighter.boarDashingHome) {
+      const home = fighter.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
+      fighter.z = approach(fighter.z, home, step);
+      if (fighter.z === home) fighter.boarDashingHome = false;
+    }
   }
 
   /** Starts an airborne jump with invulnerability and emits 'jump_start' */
@@ -537,9 +781,103 @@ export class GameSimulation {
     return cloneSnapshot(this.state);
   }
 
-  /** Restores authoritative match state from a serialized snapshot */
-  public applySnapshot(snapshot: GameStateSnapshot): void {
-    this.state = cloneSnapshot(snapshot);
+  /** Inputs the latest combat tick stepped with (taunts stripped) */
+  public getLastInputs(): Readonly<[Readonly<PlayerInput>, Readonly<PlayerInput>]> {
+    return this.lastInputs;
+  }
+
+  /**
+   * Serializes the authoritative match state for online sync: a deep, JSON-safe
+   * copy (live Winions only) that never aliases the running simulation.
+   */
+  public exportSnapshot(): NetMatchSnapshot {
+    const s = this.state;
+    const winions: NetWinion[] = [];
+    for (let slot = 0; slot < s.winions.length; slot++) {
+      const w = s.winions[slot];
+      if (w.active) winions.push({ ...w, slot });
+    }
+    return {
+      tick: s.tick,
+      phase: s.phase,
+      countdownTimer: s.countdownTimer,
+      hitstopTimer: s.hitstopTimer,
+      combatMode: this.gameplayMode,
+      timeRemaining: s.timeRemaining,
+      status: s.status,
+      winner: s.winner,
+      nextEntityId: s.nextEntityId,
+      rngState: this.rngState,
+      fighters: [cloneFighter(s.fighters[0]), cloneFighter(s.fighters[1])],
+      projectiles: s.projectiles.map((p) => ({ ...p })),
+      winions,
+      impacts: s.impacts.map((imp) => ({ ...imp })),
+      lastInputs: [{ ...this.lastInputs[0], taunt: null }, { ...this.lastInputs[1], taunt: null }],
+    };
+  }
+
+  /**
+   * Replaces the match state with an authoritative snapshot (online guest).
+   * With `prediction`, the predicted team keeps its locally simulated lateral
+   * position and only the real divergence from the host is blended in, so the
+   * fighter never rubber-bands back by the network latency. Returns the x
+   * correction applied to that fighter (0 if none), so the caller can shift its
+   * own prediction history by the same amount.
+   */
+  public applySnapshot(snapshot: NetMatchSnapshot, prediction?: SnapshotPrediction): number {
+    const predicted = prediction ? this.state.fighters[prediction.team] : null;
+    const localX = predicted?.x ?? 0;
+    const localVx = predicted?.vx ?? 0;
+    const wasPlaying = this.state.phase === 'playing';
+
+    const f0 = cloneFighter(snapshot.fighters[0]);
+    const f1 = cloneFighter(snapshot.fighters[1]);
+    this.warriorIds = [f0.warriorId, f1.warriorId];
+    this.gameplayMode = snapshot.combatMode;
+    this.rngState = snapshot.rngState | 0;
+    copyInputInto(this.lastInputs[0], snapshot.lastInputs[0]);
+    copyInputInto(this.lastInputs[1], snapshot.lastInputs[1]);
+
+    const winions = createWinionPool();
+    for (const w of snapshot.winions) {
+      if (!Number.isInteger(w.slot) || w.slot < 0 || w.slot >= winions.length) continue;
+      const { slot, ...winion } = w;
+      winions[slot] = winion;
+    }
+    const projectiles = snapshot.projectiles.map((p) => ({ ...p }));
+
+    this.state = {
+      tick: snapshot.tick,
+      phase: snapshot.phase,
+      gameplayMode: snapshot.combatMode,
+      countdownTimer: snapshot.countdownTimer,
+      timeRemaining: snapshot.timeRemaining,
+      status: snapshot.status,
+      winner: snapshot.winner,
+      nextEntityId: snapshot.nextEntityId,
+      hitstopTimer: snapshot.hitstopTimer,
+      fighters: [f0, f1],
+      fightersHud: [buildFighterHud(f0, projectiles, winions), buildFighterHud(f1, projectiles, winions)],
+      projectiles,
+      impacts: snapshot.impacts.map((imp) => ({ ...imp })),
+      winions,
+    };
+
+    if (!prediction || !predicted || !wasPlaying || snapshot.phase !== 'playing') return 0;
+    const fighter = this.state.fighters[prediction.team];
+    if (fighter.warriorId !== predicted.warriorId || !Number.isFinite(prediction.pastPredictedX)) return 0;
+    // Host-driven motion (God's Hand throw) is authoritative: take it as-is
+    if (fighter.knockbackTimer > 0) return fighter.x - localX;
+
+    const divergence = fighter.x - prediction.pastPredictedX;
+    const step =
+      Math.abs(divergence) > prediction.snapDistance
+        ? divergence
+        : divergence * clamp(prediction.blend, 0, 1);
+    const x = clamp(localX + step, PLAYER_MIN_X, PLAYER_MAX_X);
+    fighter.x = x;
+    fighter.vx = localVx;
+    return x - localX;
   }
 
   /** Applies or extends a timed status effect on a fighter */
@@ -556,7 +894,9 @@ export class GameSimulation {
    * (and Cat's Double Paw follow-up). Identical hitbox, speed, and damage.
    */
   public spawnStandardAttack(fighter: FighterState): Projectile {
-    return this.spawnProjectile(fighter, {});
+    // Mid-leap (Cat Leap): the ball is aimed at where the opponent stands right now
+    const leapAimed = getWarriorDefinition(fighter.warriorId).leapAimsAttacks === true && fighter.jumpTimer > 0;
+    return this.spawnProjectile(fighter, leapAimed ? { aimX: this.getOpponent(fighter).x } : {});
   }
 
   /**
@@ -576,7 +916,7 @@ export class GameSimulation {
       swapHand?: boolean;
       radius?: number;
       homing?: boolean;
-      isZeroDamageInk?: boolean;
+      isInk?: boolean;
       /** Box hitbox half-width on x (radius is then the half-depth) */
       halfWidth?: number;
       /** Fixed sideways drift (Hellfire spread); ignored when aimX is given */
@@ -586,6 +926,8 @@ export class GameSimulation {
       pierce?: boolean;
       burnShared?: boolean;
       unblockableByShield?: boolean;
+      /** Label as an ultimate-class attack (default: basic attack) */
+      isUltimate?: boolean;
       isSword?: boolean;
     },
   ): Projectile {
@@ -607,7 +949,7 @@ export class GameSimulation {
     let vx = opts.vx ?? 0;
     if (opts.aimX !== undefined) {
       const opponent = this.state.fighters[fighter.team === 0 ? 1 : 0];
-      const travelSec = Math.max(0.2, Math.abs(opponent.z - spawnZ) / speed);
+      const travelSec = Math.max(0.2, Math.abs(this.skillTargetZ(opponent) - spawnZ) / speed);
       vx = (opts.aimX - spawnX) / travelSec;
     }
 
@@ -630,7 +972,7 @@ export class GameSimulation {
       projectile.homingPhase = 'pre_midline';
       projectile.homingTimer = 0;
     }
-    if (opts.isZeroDamageInk) projectile.isZeroDamageInk = true;
+    if (opts.isInk) projectile.isInk = true;
     if (opts.halfWidth) projectile.halfWidth = opts.halfWidth;
     if (opts.stunOnHit) projectile.stunOnHit = opts.stunOnHit;
     if (opts.pierce) {
@@ -639,6 +981,7 @@ export class GameSimulation {
     }
     if (opts.burnShared) projectile.burnShared = true;
     if (opts.unblockableByShield) projectile.unblockableByShield = true;
+    if (opts.isUltimate) projectile.isUltimate = true;
     if (opts.isSword) {
       projectile.isSword = true;
       projectile.swordOf = fighter.team;
@@ -662,35 +1005,37 @@ export class GameSimulation {
     if (i >= 0) this.state.projectiles.splice(i, 1);
   }
 
+  /** Classic mode (manual Q / W) rather than Standard (auto-cast) */
+  public isClassicMode(): boolean {
+    return this.gameplayMode === 'classic';
+  }
+
   /** True while this fighter's Sacred Sword is in flight or planted (single-sword rule) */
   public hasSwordOut(fighter: FighterState): boolean {
     return hasSwordOut(fighter.team, this.state.projectiles);
   }
 
-  /** Stuns a fighter and announces it (popup / VFX) */
+  /**
+   * There are no stuns: this slows the fighter to 10% of their current speed for the given
+   * time and announces it (popup / VFX). Nothing is interrupted: a Sunray keeps channeling,
+   * Speed of Sound keeps charging, the Witch Ritual keeps going. (Only a God's Hand hit
+   * stops channels: see interruptChannels.)
+   */
   public stun(target: FighterState, durationSec: number, x: number, z: number): void {
-    this.applyStatus(target, 'stunned', durationSec);
-    target.vx = 0;
-    // A stunned Fastboy stops charging and settles for the evade chance reached so far
-    if (target.sosChanneling) this.endSosChannel(target);
-    // A stunned (or knocked-back) Witch drops Witch Doctoring at once
-    if (target.witchChanneling || target.witchCancelTimer > 0) this.endWitchDoctoring(target);
-    // A stunned Sun loses concentration: the Sunray stops at once
-    if (target.sunrayTimer > 0) {
-      target.sunrayTimer = 0;
-      target.sunrayTickTimer = 0;
-    }
+    // Boar's Rage dashes shrug off slows too
+    if (target.boarDashingMid || target.boarDashingHome) return;
+    this.applyStatus(target, 'slowed', durationSec);
     this.emit({ type: 'stun', team: target.team, x, z, duration: durationSec });
   }
 
-  /** Hentopius Ink Spit glob: 0 HP damage, adds one ink stack on hit */
+  /** Hentopius Ink glob: on hit deals 1 + the target's Ink stacks, then adds a stack */
   public spawnInkGlob(fighter: FighterState): Projectile {
     return this.spawnProjectile(fighter, {
-      damage: 0,
+      damage: INK_BASE_DAMAGE,
       speed: INK_GLOB_SPEED,
       radius: INK_GLOB_RADIUS,
       visualType: 'hentopius_ink',
-      isZeroDamageInk: true,
+      isInk: true,
     });
   }
 
@@ -743,29 +1088,30 @@ export class GameSimulation {
 
     this.state.tick += 1;
     this.state.timeRemaining = Math.max(0, this.state.timeRemaining - dt);
+    copyInputInto(this.lastInputs[0], inputs[0]);
+    copyInputInto(this.lastInputs[1], inputs[1]);
 
     // 1. Update fighter timers, jump arcs, movement, and auto-attacks, and the ultimate
     for (const team of [0, 1] as const) {
       const fighter = this.state.fighters[team];
       const input = inputs[team];
 
+      // Witch Ritual: Q / W cast while it runs get 50% CDR (see castCooldownMult)
+      fighter.witchBrewActive = fighter.witchChanneling;
       this.updateFighterTimersAndJump(fighter, dt);
       const warrior = getWarriorDefinition(fighter.warriorId);
 
-      // Skill locks: Sunray channel / Demzo digesting / God's Knight casting root the
-      // fighter; digesting also blocks Q + E, casting blocks Q + W (+ E, already on CD)
+      // Skill locks: Sunray channel / God's Knight casting root the fighter (Demzo digesting
+      // only slows him and blocks Q + E), casting blocks Q + W (+ E, already on CD)
       const channeling = fighter.sunrayTimer > 0;
       const digesting = fighter.demzoDigestTimer > 0;
       const casting = fighter.gkCastTimer > 0;
-      const stunned = fighter.statuses.stunned > 0;
-      // Witch Doctoring (channel + cancel wind-down) roots her and locks Q; she can still
-      // summon a Winion while healing, but not during the cancel wind-down
-      const witchLocked = isWitchLocked(fighter);
-      const rooted =
-        fighter.demzoHellfireCastTimer > 0 ||
-        fighter.knockbackTimer > 0 ||
-        fighter.sosChanneling ||
-        witchLocked;
+      // Witch Ritual: she crawls at 15% speed and can cast throughout (Q / W cast during it
+      // get 50% CDR); it drains her HP instead of healing (updateWitchRitual)
+      // Only the Sunray (and a knockback shove) holds a fighter in place; self-casts just slow
+      // (currentMoveSpeed)
+      // A Boar vs Boar brawl locks both in place too (updateBoarRage positions them)
+      const rooted = fighter.knockbackTimer > 0 || fighter.boarBrawlTimer > 0;
       if (channeling) {
         // moveX steers the beam lane instead of Sun (not while it is slapped away)
         fighter.vx = 0;
@@ -774,9 +1120,10 @@ export class GameSimulation {
           PLAYER_MIN_X,
           PLAYER_MAX_X,
         );
-      } else if (!stunned && !digesting && !casting && !rooted) {
+      } else if (!rooted) {
+        // Every slow stacks multiplicatively, down to the slow cap; self-casts crawl on top
         const clampedMoveX = clamp(input.moveX, -1, 1);
-        fighter.vx = clampedMoveX * fighter.moveSpeed;
+        fighter.vx = clampedMoveX * currentMoveSpeed(fighter);
         fighter.x = clamp(
           fighter.x + fighter.vx * dt,
           PLAYER_MIN_X,
@@ -786,15 +1133,16 @@ export class GameSimulation {
         fighter.vx = 0;
       }
 
-      if (!stunned && !channeling) {
+      if (!channeling) {
         // Charging Speed of Sound: no casting at all until the channel ends
+        const brawling = fighter.boarBrawlTimer > 0;
         const qBlocked =
           digesting ||
           casting ||
+          brawling ||
           fighter.sosChanneling ||
-          witchLocked ||
           (warrior.canPrimary !== undefined && !warrior.canPrimary(fighter, this));
-        const wBlocked = digesting || casting || fighter.sosChanneling || fighter.witchCancelTimer > 0;
+        const wBlocked = digesting || casting || brawling || fighter.sosChanneling;
         if (this.gameplayMode === 'classic') {
           if (fighter.queuedThrow && fighter.throwLockout <= 0) {
             const queued = fighter.queuedThrow;
@@ -802,28 +1150,23 @@ export class GameSimulation {
             if (queued === 'q' ? !qBlocked : !wBlocked) this.tryManualThrow(fighter, queued);
           }
           if (input.q && !qBlocked) this.tryManualThrow(fighter, 'q');
-          if (input.w && !wBlocked) this.tryManualThrow(fighter, 'w');
+          if (input.w && !wBlocked) {
+            // Toggles flip once per fresh press; everything else is a throw-like cast
+            if (warrior.secondary?.toggle) {
+              if (!fighter.wWasDown && fighter.wCooldown <= 0) warrior.secondary.onUse(fighter, this);
+            } else {
+              this.tryManualThrow(fighter, 'w');
+            }
+          }
         } else {
           this.tickAutoAttack(fighter, dt, qBlocked, wBlocked);
         }
-        if (warrior.ultimate.kind === 'toggle') {
-          // One flip per press (Iron Hide), never blocked by its own cooldown
-          if (input.ult && !fighter.ultWasDown && !digesting && !casting) {
-            warrior.onUseUltimate(fighter, this);
-          }
-        } else if (warrior.ultimate.kind === 'channel') {
+        if (warrior.ultimate.kind === 'channel') {
           this.updateSosChannel(fighter, input.ult, dt, digesting || casting);
         } else if (warrior.ultimate.kind === 'stance') {
           // One action per press (start / cancel); the kit owns its cooldown
           if (input.ult && !fighter.ultWasDown && !digesting && !casting) {
-            const movedVx = fighter.vx;
-            const wasChanneling = fighter.witchChanneling;
             warrior.onUseUltimate(fighter, this);
-            // Movement for this tick already ran: a channel that just began takes it back
-            if (!wasChanneling && fighter.witchChanneling && movedVx !== 0) {
-              fighter.x = clamp(fighter.x - movedVx * dt, PLAYER_MIN_X, PLAYER_MAX_X);
-              fighter.vx = 0;
-            }
           }
         } else if (input.ult && !digesting && !casting) {
           this.tryUseUltimate(fighter);
@@ -838,6 +1181,9 @@ export class GameSimulation {
       this.updateWarriorEffects(fighter, dt);
       if (this.state.status !== 'playing') break;
     }
+
+    // 1b. Boar vs Boar: two raging Boars on the midline brawl
+    if (this.state.status === 'playing') this.updateBoarBrawl(dt);
 
     // 2. Winion turrets spit, then projectiles advance & resolve collisions
     this.updateWinions(dt);
@@ -874,9 +1220,15 @@ export class GameSimulation {
     });
   }
 
+  /** Share of the normal Q / W cooldown a cast made right now gets (Witch Ritual: 50% CDR) */
+  private castCooldownMult(fighter: FighterState): number {
+    return fighter.witchChanneling ? WITCH_RITUAL_CD_MULT : 1;
+  }
+
   private updateFighterTimersAndJump(fighter: FighterState, dt: number): void {
     fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
     fighter.throwAnimTimer = Math.max(0, fighter.throwAnimTimer - dt);
+    // Cooldowns always tick at normal speed; the Ritual's CDR is applied when a skill is cast
     fighter.ultCooldown = Math.max(0, fighter.ultCooldown - dt);
     fighter.qCooldown = Math.max(0, fighter.qCooldown - dt);
     fighter.wCooldown = Math.max(0, fighter.wCooldown - dt);
@@ -889,38 +1241,28 @@ export class GameSimulation {
     fighter.tentacleFlickTimer = Math.max(0, fighter.tentacleFlickTimer - dt);
     if (fighter.knockbackTimer > 0) this.updateKnockback(fighter, dt);
 
-    // Iron Hide reforms once its E break cooldown ends (unless toggled off)
-    if (fighter.hideState === 'broken' && fighter.ultCooldown <= 0) {
-      fighter.hideState = fighter.hideEnabled ? 'up' : 'off';
-      if (fighter.hideState === 'up') this.notifyHide(fighter, true);
-    }
-    // Boar: 1 HP per second whenever Iron Hide is not up (toggled off or broken)
-    if (
-      getWarriorDefinition(fighter.warriorId).ultimate.kind === 'toggle' &&
-      fighter.hideState !== 'up' &&
-      fighter.hp > 0 &&
-      fighter.hp < fighter.maxHp
-    ) {
+    // A shattered Iron Hide is gone for good once W is ready again (W re-arms it)
+    if (fighter.hideState === 'broken' && fighter.wCooldown <= 0) fighter.hideState = 'off';
+    // Boar: 1 HP every 2s while Iron Hide is not on (broken or unused)
+    if (fighter.warriorId === 'boar' && fighter.hideState !== 'up' && fighter.hp > 0 && fighter.hp < fighter.maxHp) {
       fighter.regenTimer += dt;
       if (fighter.regenTimer >= IRON_HIDE_REGEN_SEC - 1e-6) {
         fighter.regenTimer -= IRON_HIDE_REGEN_SEC;
         fighter.hp = Math.min(fighter.maxHp, fighter.hp + IRON_HIDE_REGEN_HP);
-        this.emit({ type: 'regen', team: fighter.team, x: fighter.x, z: fighter.z, amount: IRON_HIDE_REGEN_HP });
+        this.emit({ type: 'regen', team: fighter.team, x: fighter.x, z: fighter.z, amount: IRON_HIDE_REGEN_HP, label: 'REGEN' });
       }
     } else {
       fighter.regenTimer = 0;
     }
-    // Movement speed: Iron Hide slows, a broken hide slows more, Poop stacks last all match
-    const hideMult =
-      fighter.hideState === 'up'
-        ? IRON_HIDE_SPEED_MULT
-        : fighter.hideState === 'broken'
-          ? IRON_HIDE_BROKEN_SPEED_MULT
-          : 1;
+    // Movement speed: Speed of Sound boost, Iron Hide weight (Boar), Poop stacks last all match
     fighter.moveSpeed =
       getWarriorDefinition(fighter.warriorId).baseMoveSpeed *
-      hideMult *
       (fighter.speedOfSoundTimer > 0 ? SOS_MOVE_MULT : 1) *
+      (fighter.warriorId === 'boar'
+        ? fighter.hideState === 'up'
+          ? IRON_HIDE_UP_MOVE_MULT
+          : IRON_HIDE_DOWN_MOVE_MULT
+        : 1) *
       (1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks));
     fighter.throwLockout = Math.max(0, fighter.throwLockout - dt);
     fighter.tauntCooldown = Math.max(0, fighter.tauntCooldown - dt);
@@ -936,7 +1278,10 @@ export class GameSimulation {
       0,
       fighter.statuses.invulnerable - dt,
     );
-    fighter.statuses.stunned = Math.max(0, fighter.statuses.stunned - dt);
+    fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
+    fighter.tentacleSnareTimer = Math.max(0, fighter.tentacleSnareTimer - dt);
+    fighter.sosCrampTimer = Math.max(0, fighter.sosCrampTimer - dt);
+    fighter.hideBreakSlowTimer = Math.max(0, fighter.hideBreakSlowTimer - dt);
   }
 
   /** Advances the leap arc and emits 'jump_land' on the tick jumpTimer reaches 0 */
@@ -967,7 +1312,11 @@ export class GameSimulation {
   private updateWarriorEffects(fighter: FighterState, dt: number): void {
     fighter.sunThornsTimer = Math.max(0, fighter.sunThornsTimer - dt);
 
-    if (fighter.witchChanneling || fighter.witchCancelTimer > 0) this.updateWitchDoctoring(fighter, dt);
+    if (fighter.warriorId === 'witch') this.updateWitchRitual(fighter, dt);
+
+    if (fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome) {
+      this.updateBoarRage(fighter, dt);
+    }
 
     if (fighter.gkHandActive) {
       fighter.gkHandAge += dt;
@@ -983,34 +1332,59 @@ export class GameSimulation {
     if (fighter.tentacleWhipTimer > 0) {
       fighter.tentacleWhipTimer = Math.max(0, fighter.tentacleWhipTimer - dt);
       const elapsed = fighter.tentacleWhipDuration - fighter.tentacleWhipTimer;
-      // An enemy Winion in the lane stops the tentacle before it can reach Witch
-      if (!fighter.tentacleWhipResolved) this.checkTentacleWinionBlock(fighter, elapsed);
-      if (!fighter.tentacleWhipResolved && elapsed >= TENTACLE_WHIP_APEX_SEC - 1e-6) {
-        fighter.tentacleWhipResolved = true;
-        this.resolveTentacleSlap(fighter);
-        if (this.state.status !== 'playing') return;
+      // Winding out, the tentacle shoots straight out of Hentopius: its lane slides along
+      // with him (not with the enemy) until the thrust lands - at the far end, on a target
+      // or on a Winion wall. There it locks, and the sweep runs from where it landed.
+      if (!fighter.tentacleWhipResolved && fighter.tentacleWhipBlockedAt < 0) {
+        fighter.tentacleLaneX = fighter.x;
+        fighter.tentacleTipX = fighter.x;
       }
-      // The slap cooldown only starts once the tentacle is back home
-      if (fighter.tentacleWhipTimer <= 0) {
-        fighter.attackTimer = fighter.attackInterval;
-        fighter.qCooldown = fighter.attackInterval;
+      if (!fighter.tentacleWhipResolved) {
+        // Thrust: an enemy Winion in the lane stops it first, else it reaches the target
+        this.checkTentacleWinionBlock(fighter, elapsed);
+        if (!fighter.tentacleWhipResolved) this.checkTentacleThrust(fighter, elapsed);
+        if (this.state.status !== 'playing') return;
+        if (!fighter.tentacleWhipResolved && elapsed >= TENTACLE_WHIP_APEX_SEC - 1e-6) {
+          // Full reach without contact: the tip slams the far end (miss)
+          fighter.tentacleWhipResolved = true;
+          this.emit({ type: 'tentacle_slap', team: fighter.team, x: fighter.tentacleLaneX, z: fighter.tentacleTargetZ, hit: false, damage: 0 });
+        }
+      }
+      // Sweep a fixed length toward the enemy (skipped when the tentacle was stopped)
+      if (fighter.tentacleWhipBlockedAt < 0 && elapsed >= TENTACLE_WHIP_APEX_SEC - 1e-6) {
+        this.updateTentacleSweep(fighter, elapsed);
+        if (this.state.status !== 'playing') return;
       }
     }
 
-    if (fighter.tentacleDeflectTimer > 0) {
-      fighter.tentacleDeflectTimer -= dt;
-      if (fighter.tentacleDeflectTimer <= 1e-6) this.endTentacleDeflect(fighter);
+    // Divine Aegis active parry: counts down from the first hit, then the shield drops
+    if (fighter.gkShieldUp && fighter.gkParryTimer > 0) {
+      fighter.gkParryTimer -= dt;
+      if (fighter.gkParryTimer <= 1e-6) this.endAegis(fighter);
     }
 
     if (fighter.speedOfSoundTimer > 0) {
       fighter.speedOfSoundTimer -= dt;
       if (fighter.speedOfSoundTimer <= 0) {
-        // Supersonic over: back to the normal Q rhythm, with Q ready right away
+        // Supersonic over: back to the normal Q rhythm, with Q ready right away. Speed of
+        // Sound is finished now, so its cooldown starts here (never earlier)
         fighter.speedOfSoundTimer = 0;
         fighter.evadeChance = 0;
         fighter.attackInterval = getWarriorDefinition(fighter.warriorId).attackInterval;
         fighter.attackTimer = 0;
         fighter.qCooldown = 0;
+        fighter.ultCooldown = fighter.ultMaxCooldown;
+        // ...and his legs give out: an 85% slow cramp
+        fighter.sosCrampTimer = SOS_CRAMP_SEC;
+        fighter.sosCrampCount += 1;
+        this.emit({
+          type: 'sos_cramp',
+          team: fighter.team,
+          x: fighter.x,
+          z: fighter.z,
+          duration: SOS_CRAMP_SEC,
+          count: fighter.sosCrampCount,
+        });
       }
     }
 
@@ -1039,83 +1413,160 @@ export class GameSimulation {
   }
 
   /**
-   * Hentopius Q apex: the tentacle slams the far baseline in his live lane.
-   * 15 dmg + 5 per ink stack (stacks are wiped).
+   * Tentacle Slap thrust: once the tip, winding out down the locked lane, reaches a target
+   * standing in that lane, it lands (see landTentacle).
    */
-  private resolveTentacleSlap(hen: FighterState): void {
+  private checkTentacleThrust(hen: FighterState, elapsed: number): void {
     const target = this.getOpponent(hen);
-    let hit = false;
-    let damage = 0;
-    if (Math.abs(target.x - hen.x) <= TENTACLE_SLAP_HALF_WIDTH + target.radius) {
-      if (this.isInvulnerable(target) || this.rollEvade(target)) {
-        target.dodgesCount += 1;
-        this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
-      } else if (target.gkShieldUp || target.tentacleDeflectTimer > 0) {
-        // Blocked by Divine Aegis / flicked by an enemy Hentopius: the slapper is stunned
-        this.blockTentacleSlap(hen, target);
-      } else if (target.hideState === 'up') {
-        this.breakHide(target, target.x, target.z);
-      } else {
-        hit = true;
-        damage = TENTACLE_SLAP_DAMAGE + TENTACLE_INK_BONUS * target.inkStacks;
-      }
+    if (Math.abs(target.x - hen.tentacleLaneX) > TENTACLE_SLAP_HALF_WIDTH + target.radius) return;
+    // Only a target standing where the slap was aimed (a Boar who charged off it is missed)
+    if (Math.abs(target.z - hen.tentacleTargetZ) > target.radius + 0.3) return;
+    const dir = hen.facingZ;
+    const startZ = tentacleWhipStartZ(hen.z, dir);
+    const span = Math.abs(tentacleWhipEndZ(hen.tentacleTargetZ, dir) - startZ);
+    if (span <= 1e-3) return;
+    const reach = tentacleWhipReach(Math.min(elapsed, TENTACLE_WHIP_APEX_SEC), hen.tentacleWhipDuration);
+    const targetReach = clamp(((target.z - dir * target.radius - startZ) * dir) / span, 0, 1);
+    if (reach < targetReach) return;
+    hen.tentacleWhipResolved = true;
+    this.landTentacle(hen, target, elapsed, false);
+  }
+
+  /**
+   * Tentacle Slap sweep: fully extended, the tip slides a fixed length along the far end from
+   * the lane, toward where the enemy stood as it got there (no homing). The body (Hentopius -> tip) catches a target it sweeps
+   * across: 5 dmg, a separate attack from the thrust (both can land).
+   */
+  private updateTentacleSweep(hen: FighterState, elapsed: number): void {
+    // The tip just reached the far end: the sweep heads toward where the enemy is now, once
+    // (it does not home in on them afterwards)
+    if (hen.tentacleSweepDir === 0) {
+      hen.tentacleSweepDir = tentacleSweepDir(hen.tentacleLaneX, this.getOpponent(hen).x);
     }
-    hen.tentacleWhipHit = hit;
-    this.emit({ type: 'tentacle_slap', team: hen.team, x: hen.x, z: target.z, hit, damage });
-    if (!hit) return;
-    target.inkStacks = 0;
+    const prevTip = hen.tentacleTipX;
+    const tip = tentacleSweepTipX(hen.tentacleLaneX, hen.tentacleSweepDir, tentacleSweepProgress(elapsed));
+    hen.tentacleTipX = tip;
+    // The sweep is its own attack: it can land even when the thrust already did
+    if (hen.tentacleSweepHit || tip === prevTip) return;
+    const target = this.getOpponent(hen);
+    if (Math.abs(target.z - hen.tentacleTargetZ) > target.radius + 0.3) return;
+    // Where the tentacle crosses the target's z, before and after this tick's slide
+    const dir = hen.facingZ;
+    const startZ = tentacleWhipStartZ(hen.z, dir);
+    const endZ = tentacleWhipEndZ(hen.tentacleTargetZ, dir);
+    const frac = Math.abs(endZ - startZ) < 1e-3 ? 1 : clamp((target.z - startZ) / (endZ - startZ), 0, 1);
+    const from = hen.x + (prevTip - hen.x) * frac;
+    const to = hen.x + (tip - hen.x) * frac;
+    const reach = TENTACLE_SWEEP_HALF_WIDTH + target.radius;
+    if (target.x < Math.min(from, to) - reach || target.x > Math.max(from, to) + reach) return;
+    this.landTentacle(hen, target, elapsed, true);
+  }
+
+  /**
+   * The Tentacle Slap reaches its target. Thrust: 10 dmg + 85% slow for 2s (no interrupt).
+   * Sweep: 5 dmg, a separate attack. A dodge (invulnerable / evade) spends the sweep but lets a
+   * dodged thrust sweep on; a shield or Flick parries it (Hentopius is slowed, and a
+   * parried thrust stops there - no sweep); Iron Hide soaks it.
+   */
+  private landTentacle(hen: FighterState, target: FighterState, elapsed: number, sweep: boolean): void {
+    // Thrust and sweep are two separate attacks: each resolves (hit, dodge, parry) on its own
+    if (this.isInvulnerable(target) || this.rollEvade(target)) {
+      if (sweep) hen.tentacleSweepHit = true;
+      target.dodgesCount += 1;
+      this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
+      return;
+    }
+    if (sweep) hen.tentacleSweepHit = true;
+    else hen.tentacleWhipHit = true;
+    if (target.gkShieldUp || target.tentacleFlickArmed) {
+      this.blockTentacleSlap(hen, target);
+      if (!sweep) this.retractTentacleFrom(hen, elapsed);
+      this.emit({ type: 'tentacle_slap', team: hen.team, x: target.x, z: target.z, hit: false, damage: 0 });
+      return;
+    }
+    // (Iron Hide armor soaks part of the damage in dealDamage; the snare still lands)
+    const base = sweep ? TENTACLE_SWEEP_DAMAGE : TENTACLE_SLAP_DAMAGE;
+    // A Winion the thrust plowed through halves the thrust (10 -> 5). Winions only ever
+    // stop the initial thrust: the sweep cannot be blocked or weakened by them
+    const damage = !sweep && hen.tentacleWinionsKilled > 0 ? roundHalfUp(base * TENTACLE_WINION_DAMAGE_MULT) : base;
+    this.emit({ type: 'tentacle_slap', team: hen.team, x: target.x, z: target.z, hit: true, damage });
     this.dealDamage(hen, target, damage, 'standard', target.x, target.z, true);
+    if (this.state.status !== 'playing') return;
+    // The thrust snares (it does not interrupt channels)
+    if (!sweep) {
+      target.tentacleSnareTimer = Math.max(target.tentacleSnareTimer, TENTACLE_SLAP_SLOW_SEC);
+      this.emit({ type: 'stun', team: target.team, x: target.x, z: target.z, duration: TENTACLE_SLAP_SLOW_SEC });
+    }
     this.applyThorns(hen, target, damage);
+  }
+
+  /** Stops the slap tentacle where it is now: it slithers home from there (no sweep) */
+  private retractTentacleFrom(hen: FighterState, elapsed: number): void {
+    const reach = tentacleWhipReach(Math.min(elapsed, TENTACLE_WHIP_APEX_SEC), hen.tentacleWhipDuration);
+    this.retractTentacleAtReach(hen, elapsed, reach);
+  }
+
+  private retractTentacleAtReach(hen: FighterState, elapsed: number, reach: number): void {
+    hen.tentacleWhipResolved = true;
+    hen.tentacleWhipBlockedAt = elapsed;
+    // Retract over the same time the way out to that point took
+    const back = tentacleExtendTime(reach);
+    hen.tentacleWhipTimer = back;
+    hen.tentacleWhipDuration = elapsed + back;
+    hen.throwAnimTimer = Math.min(hen.throwAnimTimer, back);
   }
 
   /**
    * Tentacle Slap vs an enemy Winion: once the tip reaches a Winion standing in the lane,
    * the slap is spent on it (the Winion dies, the target is untouched) and the tentacle
-   * slithers home from there as if the attack had finished. Q cools down once it is home.
+   * slithers home from there without sweeping.
    */
   private checkTentacleWinionBlock(hen: FighterState, elapsed: number): void {
     const target = this.getOpponent(hen);
     const dir = hen.facingZ;
     const startZ = tentacleWhipStartZ(hen.z, dir);
-    const span = Math.abs(tentacleWhipEndZ(target.z, dir) - startZ);
+    const span = Math.abs(tentacleWhipEndZ(hen.tentacleTargetZ, dir) - startZ);
     if (span <= 1e-3) return;
-    // The first enemy Winion down the lane (fraction of full reach to its near side)
-    let guard: Winion | null = null;
-    let guardReach = Infinity;
-    for (const w of this.state.winions) {
-      if (!w.active || w.ownerTeam !== target.team) continue;
-      if (Math.abs(w.x - hen.x) > TENTACLE_SLAP_HALF_WIDTH + w.radius) continue;
-      const wr = clamp(((w.z - dir * w.radius) - startZ) * dir / span, 0, 1);
-      if (wr < guardReach) {
-        guardReach = wr;
-        guard = w;
+    const reach = tentacleWhipReach(Math.min(elapsed, TENTACLE_WHIP_APEX_SEC), hen.tentacleWhipDuration);
+    // Like Hellfire: every enemy Winion the thrust reaches in its lane dies; the 1st halves
+    // the slap, the 2nd stops it right there. Several can be reached on the same tick.
+    for (;;) {
+      // The nearest live enemy Winion down the lane (fraction of full reach to its near side)
+      let guard: Winion | null = null;
+      let guardReach = Infinity;
+      for (const w of this.state.winions) {
+        if (!w.active || w.ownerTeam !== target.team) continue;
+        if (Math.abs(w.x - hen.tentacleLaneX) > TENTACLE_SLAP_HALF_WIDTH + w.radius) continue;
+        const wr = clamp(((w.z - dir * w.radius) - startZ) * dir / span, 0, 1);
+        if (wr < guardReach) {
+          guardReach = wr;
+          guard = w;
+        }
+      }
+      if (!guard || reach < guardReach) return;
+      this.killWinion(guard);
+      hen.tentacleWinionsKilled += 1;
+      if (hen.tentacleWinionsKilled >= TENTACLE_WINION_ABSORB) {
+        hen.tentacleWhipHit = true;
+        this.retractTentacleAtReach(hen, elapsed, guardReach);
+        this.emit({ type: 'tentacle_slap', team: hen.team, x: hen.tentacleLaneX, z: guard.z, hit: false, damage: 0 });
+        return;
       }
     }
-    if (!guard) return;
-    const reach = tentacleWhipReach(Math.min(elapsed, TENTACLE_WHIP_APEX_SEC), hen.tentacleWhipDuration);
-    if (reach < guardReach) return;
-    hen.tentacleWhipResolved = true;
-    hen.tentacleWhipHit = false;
-    hen.tentacleWhipBlockedAt = elapsed;
-    // Retract over the same time the way out to the Winion took
-    const back = tentacleExtendTime(guardReach);
-    hen.tentacleWhipTimer = back;
-    hen.tentacleWhipDuration = elapsed + back;
-    hen.throwAnimTimer = Math.min(hen.throwAnimTimer, back);
-    this.killWinion(guard);
-    this.emit({ type: 'tentacle_slap', team: hen.team, x: hen.x, z: guard.z, hit: false, damage: 0 });
   }
 
-  /** An enemy Divine Aegis or Flick stops the slap; the shield / stance is spent and Hentopius is stunned */
+  /**
+   * An enemy Divine Aegis or armed Flick parries the slap and Hentopius is slowed. The
+   * Aegis starts (or keeps) its active parry; the Flick is spent.
+   */
   private blockTentacleSlap(hen: FighterState, target: FighterState): void {
     if (target.gkShieldUp) {
-      target.gkShieldUp = false;
-      target.wCooldown = GK_AEGIS_COOLDOWN_SEC;
+      this.startAegisParry(target);
       this.emit({ type: 'shield_deflect', team: target.team, x: target.x, z: target.z });
     } else {
       target.tentacleFlickDir = hen.x >= target.x ? 1 : -1;
       target.tentacleFlickTimer = FLICK_ANIM_SEC;
-      this.endTentacleDeflect(target);
+      this.spendFlick(target);
       this.emit({ type: 'tentacle_deflect', team: target.team, x: target.x, z: target.z, kind: 'projectile' });
     }
     this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
@@ -1123,22 +1574,30 @@ export class GameSimulation {
   }
 
   /**
-   * Flick: bat a projectile away at a diagonal angle (not straight back). The angle
-   * depends on where Hentopius stands; the ball then ricochets off the side walls.
+   * Flick: bat a projectile straight at where the opponent stands right now, 1.25x faster
+   * and 1.5x larger. It is aimed once, not homing, so a moving opponent can still step out
+   * of its path. This spends the Flick.
    */
   private flickProjectile(proj: Projectile, hen: FighterState): void {
+    proj.radius *= FLICK_SIZE_MULT;
+    if (proj.halfWidth !== undefined) proj.halfWidth *= FLICK_SIZE_MULT;
     const speed = Math.hypot(proj.vx, proj.vz) * TENTACLE_DEFLECT_SPEED_MULT;
-    const dirZ = proj.vz >= 0 ? 1 : -1;
-    const edgeness = Math.min(1, Math.abs(hen.x) / PLAYER_MAX_X);
-    const offset = clamp(proj.x - hen.x, -1, 1);
-    const angle =
-      ((FLICK_BASE_DEG + FLICK_EDGE_DEG * edgeness + Math.abs(offset) * FLICK_OFFSET_DEG) * Math.PI) / 180;
-    // Cross the court: flick toward the side opposite the one Hentopius stands on
-    // (dead center: toward the side the ball struck)
-    const side = hen.x > 0.6 ? -1 : hen.x < -0.6 ? 1 : offset >= 0 ? 1 : -1;
+    const foe = this.getOpponent(hen);
+    let dx = foe.x - proj.x;
+    // Always send it across the net, toward the opponent's side (team 0 faces -Z)
+    let dz = this.skillTargetZ(foe) - proj.z;
+    const towardFoe = hen.team === 0 ? -1 : 1;
+    if (Math.sign(dz) !== towardFoe) dz = towardFoe * Math.max(1, Math.abs(dz));
+    const len = Math.hypot(dx, dz);
+    dx /= len;
+    dz /= len;
+    // Which way the tentacle snaps (rig animation): toward the side the ball is sent
+    const side = dx > 0.02 ? 1 : dx < -0.02 ? -1 : proj.x >= hen.x ? 1 : -1;
     proj.ownerTeam = hen.team;
-    proj.vz = -dirZ * speed * Math.cos(angle);
-    proj.vx = side * speed * Math.sin(angle);
+    proj.vx = dx * speed;
+    proj.vz = dz * speed;
+    // A flicked Hellfire column stops fanning out and keeps its current width
+    proj.spreadLane = undefined;
     proj.dodgedBy = undefined;
     proj.evadeRolled = false;
     proj.homingPhase = undefined;
@@ -1148,24 +1607,100 @@ export class GameSimulation {
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
     hen.tentacleFlickDir = side;
     hen.tentacleFlickTimer = FLICK_ANIM_SEC;
-  }
-
-  /** Tentacle Deflect stance is over (timed out or used): start its 2s cooldown */
-  private endTentacleDeflect(hen: FighterState): void {
-    hen.tentacleDeflectTimer = 0;
-    hen.ultCooldown = TENTACLE_DEFLECT_COOLDOWN_SEC;
+    this.spendFlick(hen);
   }
 
   /**
-   * An enemy Sunray that touches a Flicking Hentopius or a God's Knight with the Divine
-   * Aegis up is blocked: the beam is shoved to the far edge, away from the blocker (it
-   * never turns back on Sun), and the stance / shield is spent.
+   * Divine Aegis parry: launch the ball diagonally across the court, away from the side
+   * God's Knight stands on (dead center: away from where it struck), at GK_DEFLECT_SPEED_MULT.
+   * The further out he stands, the sharper the angle; it bounces off the side walls.
+   */
+  private aegisParryProjectile(proj: Projectile, gk: FighterState): void {
+    const speed = Math.hypot(proj.vx, proj.vz) * GK_DEFLECT_SPEED_MULT;
+    const edgeness = Math.min(1, Math.abs(gk.x) / PLAYER_MAX_X);
+    const offset = clamp(proj.x - gk.x, -1, 1);
+    const angle =
+      ((GK_PARRY_BASE_DEG + GK_PARRY_EDGE_DEG * edgeness + Math.abs(offset) * GK_PARRY_OFFSET_DEG) * Math.PI) / 180;
+    const side = gk.x > 0.6 ? -1 : gk.x < -0.6 ? 1 : offset >= 0 ? -1 : 1;
+    // Always back across the net (team 0 faces -Z)
+    const towardFoe = gk.team === 0 ? -1 : 1;
+    proj.ownerTeam = gk.team;
+    proj.vz = towardFoe * speed * Math.cos(angle);
+    proj.vx = side * speed * Math.sin(angle);
+    // A parried Hellfire column stops fanning out and keeps its current width
+    proj.spreadLane = undefined;
+    proj.dodgedBy = undefined;
+    proj.evadeRolled = false;
+    proj.homingPhase = undefined;
+    proj.homingTimer = undefined;
+    proj.flickBounces = FLICK_MAX_BOUNCES;
+    proj.flickedAt = proj.age;
+    if (proj.tickTimer !== undefined) proj.tickTimer = 0;
+  }
+
+  /** The Aegis' first hit starts its active parry window (later hits inside it change nothing) */
+  private startAegisParry(gk: FighterState): void {
+    if (gk.gkParryTimer <= 0) gk.gkParryTimer = GK_PARRY_SEC;
+    this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+  }
+
+  /** The Aegis parry window is over: the shield drops and its cooldown starts */
+  private endAegis(gk: FighterState): void {
+    gk.gkShieldUp = false;
+    gk.gkParryTimer = 0;
+    gk.wCdMult = this.castCooldownMult(gk);
+    gk.wCooldown = GK_AEGIS_COOLDOWN_SEC * gk.wCdMult;
+  }
+
+  /**
+   * Demzo Hellfire: makes a just-spawned column fan out from the cast spot. It is fully
+   * spread once its front edge reaches a fighter standing on the far baseline.
+   */
+  public startHellfireSpread(proj: Projectile, lane: number, centerX: number): void {
+    const dir = proj.vz < 0 ? -1 : 1;
+    const farBaseline = dir < 0 ? P2_BASELINE_Z : P1_BASELINE_Z;
+    proj.spreadLane = lane;
+    proj.spreadCenterX = centerX;
+    proj.spreadFromZ = proj.z;
+    proj.spreadToZ = farBaseline - dir * (HELLFIRE_HALF_DEPTH + FIGHTER_RADIUS);
+    this.updateHellfireSpread(proj);
+  }
+
+  /**
+   * Places a fanning Hellfire column for how far it has crept: spacing and width grow
+   * linearly from the packed cast shape to the final one (gaps of 1.2 fighter widths),
+   * then hold. vx mirrors the sideways drift so anything predicting x + vx * t is right.
+   */
+  private updateHellfireSpread(proj: Projectile): void {
+    const lane = proj.spreadLane ?? 0;
+    const from = proj.spreadFromZ ?? proj.z;
+    const span = (proj.spreadToZ ?? proj.z) - from;
+    const t = Math.abs(span) < 1e-6 ? 1 : clamp((proj.z - from) / span, 0, 1);
+    proj.x = (proj.spreadCenterX ?? proj.x) + lane * (HELLFIRE_START_SPACING + (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * t);
+    proj.halfWidth =
+      (HELLFIRE_START_HALF_WIDTH + (HELLFIRE_END_HALF_WIDTH - HELLFIRE_START_HALF_WIDTH) * t) * (proj.sizeMult ?? 1);
+    proj.vx =
+      t < 1 && Math.abs(span) > 1e-6
+        ? (lane * (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * Math.abs(proj.vz)) / Math.abs(span)
+        : 0;
+  }
+
+  /** The armed Flick (W) was used up on an attack: it switches off and its cooldown starts */
+  private spendFlick(hen: FighterState): void {
+    hen.tentacleFlickArmed = false;
+    hen.wCdMult = this.castCooldownMult(hen);
+    hen.wCooldown = TENTACLE_DEFLECT_COOLDOWN_SEC * hen.wCdMult;
+  }
+
+  /**
+   * An enemy Sunray that touches a Hentopius with Flick armed or a God's Knight with the
+   * Divine Aegis up is blocked: the beam is shoved to the far edge, away from the blocker
+   * (it never turns back on Sun). The Flick is spent; the Aegis starts its active parry.
    */
   private checkSunrayDeflect(sun: FighterState): void {
     const foe = this.getOpponent(sun);
-    // An enemy Winion in the beam absorbs it: it dies and the beam is shoved to the far
-    // edge away from it, exactly like a Flick
-    // (the first one along the beam, nearest Sun)
+    // An enemy Winion in the beam fully parries it, exactly like a Flick: it dies and the beam
+    // is shoved to the far edge away from it (the first one along the beam, nearest Sun)
     let guard: Winion | null = null;
     if (sun.sunrayPushTimer <= 0) {
       const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX);
@@ -1181,7 +1716,7 @@ export class GameSimulation {
       sun.sunrayPushTimer = SUNRAY_PUSH_LOCK_SEC;
       return;
     }
-    const flicking = foe.tentacleDeflectTimer > 0;
+    const flicking = foe.tentacleFlickArmed;
     if ((!flicking && !foe.gkShieldUp) || sun.sunrayPushTimer > 0) return;
     if (!sunrayHitsBody(sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX), foe.x, foe.z, foe.radius)) return;
     sun.sunrayX = foe.x >= 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
@@ -1189,17 +1724,15 @@ export class GameSimulation {
     if (flicking) {
       foe.tentacleFlickDir = sun.sunrayX >= foe.x ? 1 : -1;
       foe.tentacleFlickTimer = FLICK_ANIM_SEC;
-      this.endTentacleDeflect(foe);
+      this.spendFlick(foe);
       this.emit({ type: 'tentacle_deflect', team: foe.team, x: foe.x, z: foe.z, kind: 'sunray' });
     } else {
-      foe.gkShieldUp = false;
-      foe.wCooldown = GK_AEGIS_COOLDOWN_SEC;
-      this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+      this.startAegisParry(foe);
       this.emit({ type: 'shield_deflect', team: foe.team, x: foe.x, z: foe.z, kind: 'sunray' });
     }
   }
 
-  /** Sun Star thorns: a fixed 5 back at the attacker per damaging hit */
+  /** Sun Star thorns: a fixed 1 back at the attacker per damaging hit (+1 per Ink stack on the attacker) */
   private applyThorns(attacker: FighterState, target: FighterState, damage: number): void {
     if (damage <= 0 || target.sunThornsTimer <= 0 || this.state.status !== 'playing') return;
     this.emit({
@@ -1208,7 +1741,7 @@ export class GameSimulation {
       target: target.team,
       x: attacker.x,
       z: attacker.z,
-      damage: SUN_THORNS_DAMAGE,
+      damage: inkAmplified(attacker, SUN_THORNS_DAMAGE),
     });
     this.dealDamage(target, attacker, SUN_THORNS_DAMAGE, 'standard', attacker.x, attacker.z, false);
   }
@@ -1220,19 +1753,35 @@ export class GameSimulation {
     // The hitbox is the drawn beam itself (angled capsule, tip included)
     const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX);
     if (!sunrayHitsBody(beam, target.x, target.z, target.radius)) return;
-    if (target.hideState === 'up') {
-      this.breakHide(target, target.x, target.z);
-      return;
-    }
     this.dealDamage(sun, target, SUNRAY_TICK_DAMAGE, 'lingering', target.x, target.z, true);
   }
 
-  /** Iron Hide absorbs one hit, then shatters (reforms when its E cooldown ends) */
+  /**
+   * A projectile's non-damage effects on the fighter it struck (also through Iron Hide):
+   * Poop stack (slow), Ink stack (permanent, max 10: anyone hit by a glob is inked,
+   * Hentopius included) and its on-hit slow.
+   */
+  private applyProjectileEffects(proj: Projectile, target: FighterState): void {
+    if (this.state.status !== 'playing') return;
+    if (proj.effect === 'poop') {
+      target.poopStacks = Math.min(POOP_MAX_STACKS, target.poopStacks + 1);
+    }
+    if (proj.isInk) {
+      target.inkStacks = Math.min(INK_MAX_STACKS, target.inkStacks + 1);
+      this.emit({ type: 'ink_stack', target: target.team, x: target.x, z: target.z, stacks: target.inkStacks });
+    }
+    if (proj.stunOnHit) this.stun(target, proj.stunOnHit, target.x, target.z);
+  }
+
+  /** Iron Hide's armor ran out: it shatters (a stagger) and its W cooldown starts */
   private breakHide(target: FighterState, x: number, z: number): void {
     target.hideState = 'broken';
-    target.ultCooldown = IRON_HIDE_BREAK_COOLDOWN_SEC;
+    target.hideArmor = 0;
+    target.wCooldown = IRON_HIDE_COOLDOWN_SEC;
+    // The shatter staggers him: an 85% slow
+    target.hideBreakSlowTimer = IRON_HIDE_BREAK_SLOW_SEC;
+    this.emit({ type: 'stun', team: target.team, x, z, duration: IRON_HIDE_BREAK_SLOW_SEC });
     this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
-    this.emit({ type: 'block', team: target.team, warriorId: target.warriorId, x, z });
   }
 
   /** God's Knight E: starts the cast lock and drops the hand on the opponent's baseline */
@@ -1246,7 +1795,9 @@ export class GameSimulation {
     gk.gkHandEdge = Math.abs(targetX) < GODS_HAND_EDGE_X ? 0 : targetX < 0 ? -1 : 1;
     // Center: slam at his x. Edge: a sideways punch landing at +-3.4
     gk.gkHandX = gk.gkHandEdge === 0 ? targetX : gk.gkHandEdge * GODS_HAND_PUNCH_X;
-    gk.gkHandZ = opponent.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
+    // The hand comes down where the opponent fights from: their baseline, or the midline
+    // when a raging Boar is already holding it (not while he is still charging in)
+    gk.gkHandZ = this.skillTargetZ(opponent);
     gk.gkHandResolved = false;
     gk.gkHandHit = false;
     this.emit({
@@ -1268,15 +1819,14 @@ export class GameSimulation {
     const edge = gk.gkHandEdge;
     const inReach =
       edge !== 0
-        ? Math.abs(target.x - gk.gkHandX) <= GODS_HAND_PUNCH_HALF_WIDTH + target.radius
+        ? Math.abs(target.x - gk.gkHandX) <= GODS_HAND_PUNCH_HALF_WIDTH + target.radius &&
+          Math.abs(target.z - gk.gkHandZ) <= GODS_HAND_RADIUS + target.radius
         : Math.hypot(target.x - gk.gkHandX, target.z - gk.gkHandZ) <= GODS_HAND_RADIUS + target.radius;
     let hit = false;
     if (inReach) {
       if (this.isInvulnerable(target) || this.rollEvade(target)) {
         target.dodgesCount += 1;
         this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
-      } else if (target.hideState === 'up') {
-        this.breakHide(target, target.x, target.z);
       } else {
         hit = true;
       }
@@ -1294,11 +1844,49 @@ export class GameSimulation {
     this.dealDamage(gk, target, GODS_HAND_DAMAGE, 'standard', target.x, target.z, true);
     if (this.state.status !== 'playing') return;
     this.stun(target, GODS_HAND_STUN_SEC, target.x, target.z);
+    // Slam or edge punch alike: a God's Hand hit stops whatever the target is channeling
+    this.interruptChannels(target);
     if (edge !== 0) {
       target.knockbackFromX = target.x;
       target.knockbackTargetX = edge < 0 ? GODS_HAND_THROW_X : -GODS_HAND_THROW_X;
       target.knockbackTimer = GODS_HAND_THROW_SEC;
     }
+  }
+
+  /**
+   * God's Hand interrupt: ends every channel / cast the fighter is in. Witch's Ritual ends
+   * normally (cooldown + end heal); the Sunray beam cuts off; the Speed of Sound charge
+   * fizzles (no Speed of Sound, no HP cost, no cooldown); the Hellfire cast root ends
+   * (its flames are already out); an enemy God's Knight's own unlanded hand is cancelled.
+   */
+  private interruptChannels(target: FighterState): void {
+    let interrupted = false;
+    if (target.witchChanneling) {
+      this.endWitchRitual(target);
+      interrupted = true;
+    }
+    if (target.sunrayTimer > 0) {
+      target.sunrayTimer = 0;
+      target.sunrayTickTimer = 0;
+      interrupted = true;
+    }
+    if (target.sosChanneling) {
+      // The charge fizzles before it was unleashed: no Speed of Sound, no HP cost and no
+      // cooldown (it can be charged again right away)
+      target.sosChanneling = false;
+      target.sosCharge = 0;
+      interrupted = true;
+    }
+    if (target.demzoHellfireCastTimer > 0) {
+      target.demzoHellfireCastTimer = 0;
+      interrupted = true;
+    }
+    if (target.gkCastTimer > 0) {
+      target.gkCastTimer = 0;
+      if (target.gkHandActive && !target.gkHandResolved) target.gkHandActive = false;
+      interrupted = true;
+    }
+    if (interrupted) this.emit({ type: 'interrupt', team: target.team, x: target.x, z: target.z });
   }
 
   /** Flies a God's-Hand-punched fighter across the court; wall slam on arrival */
@@ -1330,6 +1918,45 @@ export class GameSimulation {
     z: number,
     emitHit: boolean,
   ): number {
+    // Ink: every hit on an inked fighter deals +1 per stack (whoever the attacker is)
+    damage = inkAmplified(target, damage);
+    // Boar's Iron Hide armor soaks damage first (only the damage: slows / interrupts still
+    // land); emptied, it shatters
+    if (target.hideState === 'up' && target.hideArmor > 0 && damage > 0) {
+      const absorbed = Math.min(target.hideArmor, damage);
+      target.hideArmor -= absorbed;
+      damage -= absorbed;
+      this.emit({ type: 'hide_armor', team: target.team, x, z, absorbed, remaining: target.hideArmor });
+      if (target.hideArmor <= 1e-6) this.breakHide(target, x, z);
+      if (damage <= 1e-6) {
+        target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
+        if (emitHit && damageType === 'standard') {
+          attacker.hitsLanded += 1;
+          this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+        }
+        return 0;
+      }
+    }
+    // ...then his Rage shield
+    if (target.boarRageShield > 0 && damage > 0) {
+      const absorbed = Math.min(target.boarRageShield, damage);
+      target.boarRageShield -= absorbed;
+      damage -= absorbed;
+      this.emit({ type: 'rage_shield', team: target.team, x, z, absorbed, remaining: target.boarRageShield });
+      // The shield shattering leaves Boar under the slowed debuff
+      if (target.boarRageShield <= 1e-6) {
+        target.boarRageShield = 0;
+        this.stun(target, BOAR_RAGE_SHIELD_BREAK_SLOW_SEC, x, z);
+      }
+      if (damage <= 1e-6) {
+        target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
+        if (emitHit && damageType === 'standard') {
+          attacker.hitsLanded += 1;
+          this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+        }
+        return 0;
+      }
+    }
     const dealt = Math.min(target.hp, damage);
     target.hp = Math.max(0, target.hp - damage);
     attacker.damageDealt += dealt;
@@ -1359,27 +1986,57 @@ export class GameSimulation {
     return dealt;
   }
 
-  /** Fastboy Homing Ball flight: straight -> midline surge + homing -> slow drift */
+  /**
+   * Fastboy Homing Ball flight: straight -> surge + homing at the midline -> slow drift.
+   * A raging Boar holds the midline itself: there the ball turns sideways instead and runs
+   * along the line after him until it hits him or the side wall.
+   */
   private steerHoming(proj: Projectile, dt: number): void {
     const dir = proj.vz < 0 ? -1 : 1;
+    const target = this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
+    // How far the target's line still is ahead of the ball (<= 0: already passed). A Boar
+    // still charging in is chased on his baseline: the ball never bends to the charge
+    const ahead = (this.skillTargetZ(target) - proj.z) * dir;
+    // A raging Boar already holding the midline (not while charging in or heading home)
+    const boarOnLine = target.boarRageTimer > 0 && !target.boarDashingMid && !target.boarDashingHome;
+    if (proj.homingPhase === 'sideways') {
+      // Chase him along the line while he holds it; afterwards run on to the wall
+      if (boarOnLine && Math.abs(target.x - proj.x) > 0.05) {
+        proj.vx = Math.sign(target.x - proj.x) * HOMING_SIDEWAYS_SPEED;
+      }
+      return;
+    }
     if (proj.homingPhase === 'pre_midline') {
-      const crossed = dir < 0 ? proj.z <= 0 : proj.z >= 0;
+      // A raging Boar holds just short of the midline, on his side: the ball turns on his line
+      const lineZ = boarOnLine ? this.skillTargetZ(target) : 0;
+      const crossed = dir < 0 ? proj.z <= lineZ : proj.z >= lineZ;
       if (!crossed) return;
+      if (boarOnLine) {
+        proj.homingPhase = 'sideways';
+        proj.z = lineZ;
+        proj.vz = 0;
+        const side = Math.abs(target.x - proj.x) > 0.05 ? Math.sign(target.x - proj.x) : proj.x >= 0 ? -1 : 1;
+        proj.vx = side * HOMING_SIDEWAYS_SPEED;
+        return;
+      }
       proj.homingPhase = 'homing';
       proj.homingTimer = HOMING_WINDOW_SEC;
       proj.vz = dir * HOMING_SPEED;
     }
     if (proj.homingPhase === 'homing') {
-      const target = this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
-      // Aim to arrive on the target's current x by the time the ball reaches its z
-      const timeToReach = Math.max(0.08, Math.abs(target.z - proj.z) / Math.abs(proj.vz));
-      const desiredVx = clamp(
-        (target.x - proj.x) / timeToReach,
-        -HOMING_MAX_STEER_SPEED,
-        HOMING_MAX_STEER_SPEED,
-      );
-      const maxDelta = HOMING_STEER_ACCEL * dt;
-      proj.vx += clamp(desiredVx - proj.vx, -maxDelta, maxDelta);
+      // Steer only while the target is still ahead: once the ball is past it, it flies
+      // straight on (no curling back toward a target behind it)
+      if (ahead > 0) {
+        // Aim to arrive on the target's current x by the time the ball reaches its z
+        const timeToReach = Math.max(0.08, ahead / Math.abs(proj.vz));
+        const desiredVx = clamp(
+          (target.x - proj.x) / timeToReach,
+          -HOMING_MAX_STEER_SPEED,
+          HOMING_MAX_STEER_SPEED,
+        );
+        const maxDelta = HOMING_STEER_ACCEL * dt;
+        proj.vx += clamp(desiredVx - proj.vx, -maxDelta, maxDelta);
+      }
       proj.homingTimer = (proj.homingTimer ?? 0) - dt;
       if (proj.homingTimer <= 0) {
         proj.homingPhase = 'post_homing';
@@ -1416,7 +2073,8 @@ export class GameSimulation {
       fighter.wCooldown <= 0 &&
       warrior.secondary.onUse(fighter, this)
     ) {
-      fighter.wCooldown = warrior.secondary.maxCooldown;
+      fighter.wCdMult = this.castCooldownMult(fighter);
+      fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
     }
 
     // A blocked Q holds its timer at 0 and fires the moment it unlocks
@@ -1426,7 +2084,8 @@ export class GameSimulation {
     }
     fighter.attackTimer -= dt;
     if (fighter.attackTimer <= 0) {
-      fighter.attackTimer += fighter.attackInterval;
+      fighter.qCdMult = this.castCooldownMult(fighter);
+      fighter.attackTimer += fighter.attackInterval * fighter.qCdMult;
       warrior.onAutoAttackCycle(fighter, this);
     }
   }
@@ -1442,13 +2101,25 @@ export class GameSimulation {
     const warrior = getWarriorDefinition(fighter.warriorId);
     if (slot === 'w' && warrior.secondary) {
       if (!warrior.secondary.onUse(fighter, this)) return;
-      fighter.wCooldown = warrior.secondary.maxCooldown;
+      fighter.wCdMult = this.castCooldownMult(fighter);
+      fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
     } else {
       if (warrior.onPrimary) warrior.onPrimary(fighter, this);
       else this.spawnStandardAttack(fighter);
-      const cooldown = warrior.secondary ? fighter.attackInterval : CLASSIC_ATTACK_COOLDOWN;
-      if (slot === 'q') fighter.qCooldown = cooldown;
-      else fighter.wCooldown = cooldown;
+      const mult = this.castCooldownMult(fighter);
+      // Each slot has its own cooldown: Q = the attack interval for a warrior with a W
+      // skill; a warrior without one throws plainly from either slot, each with its own
+      const base = warrior.secondary
+        ? fighter.attackInterval
+        : ((slot === 'q' ? warrior.classicQCooldown : warrior.classicWCooldown) ?? CLASSIC_ATTACK_COOLDOWN);
+      const cooldown = base * mult;
+      if (slot === 'q') {
+        fighter.qCdMult = mult;
+        fighter.qCooldown = cooldown;
+      } else {
+        fighter.wCdMult = mult;
+        fighter.wCooldown = cooldown;
+      }
     }
     fighter.throwLockout = CLASSIC_THROW_LOCKOUT;
   }
@@ -1492,37 +2163,46 @@ export class GameSimulation {
     }
   }
 
-  /** Channel over (released, full, or stunned): Speed of Sound starts with the evade chance reached */
+  /**
+   * Channel over (released or full): Speed of Sound starts with the evade chance reached,
+   * lasting SOS_DURATION_SEC at 0% charge up to SOS_MAX_DURATION_SEC at 100%. Its cooldown
+   * starts only when the run ends.
+   */
   private endSosChannel(fighter: FighterState): void {
     const chance = clamp(fighter.sosCharge / SOS_CHANNEL_MAX_SEC, 0, 1);
     fighter.sosChanneling = false;
     fighter.sosCharge = 0;
     fighter.evadeChance = chance;
-    fighter.hp = Math.max(1, fighter.hp - SOS_HP_COST);
-    fighter.speedOfSoundTimer = SOS_DURATION_SEC;
+    const sosPaid = Math.min(SOS_HP_COST, fighter.hp - 1);
+    fighter.hp -= sosPaid;
+    if (sosPaid > 0) this.emit({ type: 'hp_cost', team: fighter.team, x: fighter.x, z: fighter.z, amount: sosPaid, label: 'SONIC' });
+    fighter.speedOfSoundTimer = SOS_DURATION_SEC + (SOS_MAX_DURATION_SEC - SOS_DURATION_SEC) * chance;
     fighter.attackInterval = SOS_Q_INTERVAL_SEC;
     fighter.attackTimer = 0;
     fighter.qCooldown = 0;
-    fighter.ultCooldown = fighter.ultMaxCooldown;
+    // The cooldown starts when the supersonic run is over, not here
     this.emit({ type: 'speed_of_sound', team: fighter.team, x: fighter.x, z: fighter.z, evade: chance });
   }
 
   /**
-   * Witch W: a 1 HP Winion pops up in front of her. Older Winions stay (she builds an
-   * army); if the spot is taken it lines up further toward the net, then beside them.
-   * It never moves, and spits its first eyeball right away. Returns false at the cap.
+   * Witch W: a 1 HP Winion pops up right in front of her (or beside the ones already
+   * standing there). Earlier Winions stay: each lives until killed or its lifespan ends.
+   * It never moves and spits its first eyeball right away.
+   * Costs WITCH_WINION_HP_COST (3) HP, but never takes her below 1.
    */
   public summonWinion(witch: FighterState): boolean {
+    // Spammable: take a free slot, never replacing a live Winion (all slots full: declined,
+    // no cost - out of reach anyway, since each one expires long before 16 can stack up)
     const base = witch.team * WINION_MAX_PER_TEAM;
     let winion: Winion | null = null;
-    for (let k = 0; k < WINION_MAX_PER_TEAM; k++) {
+    for (let k = 0; k < WINION_MAX_PER_TEAM && !winion; k++) {
       const w = this.state.winions[base + k];
-      if (!w.active) {
-        winion = w;
-        break;
-      }
+      if (!w.active) winion = w;
     }
     if (!winion) return false;
+    const paid = Math.min(WITCH_WINION_HP_COST, Math.max(0, witch.hp - 1));
+    witch.hp = Math.max(1, witch.hp - WITCH_WINION_HP_COST);
+    if (paid > 0) this.emit({ type: 'hp_cost', team: witch.team, x: witch.x, z: witch.z, amount: paid, label: 'WINION' });
     // "In front" = toward the opponent (team 0 faces -Z, team 1 faces +Z)
     const [x, z] = this.findWinionSpot(witch);
     winion.id = this.state.nextEntityId++;
@@ -1574,10 +2254,10 @@ export class GameSimulation {
   }
 
   /** The Winion sacrifices its 1 HP */
-  private killWinion(winion: Winion): void {
+  private killWinion(winion: Winion, expired = false): void {
     winion.hp = 0;
     winion.active = false;
-    this.emit({ type: 'winion_death', team: winion.ownerTeam, x: winion.x, z: winion.z });
+    this.emit({ type: 'winion_death', team: winion.ownerTeam, x: winion.x, z: winion.z, expired });
   }
 
   /** Projectile overlap with a circle at (x, z) (Hellfire walls use their box) */
@@ -1602,6 +2282,10 @@ export class GameSimulation {
       if (!winion.active) continue;
       winion.age += dt;
       winion.spitTimer = Math.max(0, winion.spitTimer - dt);
+      if (winion.age >= WINION_LIFESPAN_SEC) {
+        this.killWinion(winion, true);
+        continue;
+      }
       if (!this.hasLiveEyeball(winion)) this.spitEyeball(winion);
     }
   }
@@ -1625,7 +2309,7 @@ export class GameSimulation {
     const spawnX = winion.x;
     const spawnZ = winion.z + forward * (winion.radius + WINION_EYEBALL_RADIUS + 0.05);
     let dx = opponent.x - spawnX;
-    let dz = opponent.z - spawnZ;
+    let dz = this.skillTargetZ(opponent) - spawnZ;
     // Never fire backwards (the opponent is always across the net, but stay safe)
     if (Math.sign(dz) !== forward) dz = forward * Math.max(1, Math.abs(dz));
     const len = Math.hypot(dx, dz) || 1;
@@ -1681,61 +2365,87 @@ export class GameSimulation {
   }
 
   /**
-   * Witch E. Idle: start channeling (needs the cooldown). Channeling: start the 2s
-   * cancel wind-down. Already winding down: nothing.
+   * Witch E Ritual (toggle). Off: start it (needs the cooldown). On: turn it off at once;
+   * the cooldown starts when it ends.
    */
-  public toggleWitchDoctoring(witch: FighterState): void {
-    if (witch.witchCancelTimer > 0) return;
+  public toggleWitchRitual(witch: FighterState): void {
     if (witch.witchChanneling) {
-      witch.witchCancelTimer = WITCH_CANCEL_SEC;
-      this.emit({
-        type: 'skill',
-        team: witch.team,
-        warriorId: witch.warriorId,
-        skillId: 'witch_cancel',
-        x: witch.x,
-        z: witch.z,
-      });
+      this.endWitchRitual(witch);
       return;
     }
-    if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.statuses.stunned > 0 || witch.hp <= 0) return;
+    if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.hp <= 0) return;
     witch.witchChanneling = true;
-    witch.witchHealTimer = WITCH_HEAL_TICK_SEC;
-    witch.witchCancelTimer = 0;
-    witch.vx = 0;
+    witch.witchBrewActive = true;
+    witch.witchTickTimer = 0;
+    witch.witchRitualTime = 0;
     this.emit({
       type: 'skill',
       team: witch.team,
       warriorId: witch.warriorId,
-      skillId: 'witch_doctoring',
+      skillId: 'witch_ritual',
       x: witch.x,
       z: witch.z,
     });
   }
 
-  /** Witch Doctoring over (cancel finished, or broken by a stun): the 2s cooldown starts */
-  private endWitchDoctoring(witch: FighterState): void {
+  /**
+   * Ritual over (turned off, drained to 1 HP, or knocked back): the cooldown starts now,
+   * and she heals a quarter HP per second it ran (halves round up: 10s -> +3 HP)
+   */
+  private endWitchRitual(witch: FighterState): void {
+    if (!witch.witchChanneling) return;
+    const heal = Math.min(
+      roundHalfUp(witch.witchRitualTime * WITCH_RITUAL_END_HEAL_PER_SEC),
+      witch.maxHp - witch.hp,
+    );
+    if (heal > 0 && witch.hp > 0) {
+      witch.hp += heal;
+      this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount: heal, label: 'RITUAL END' });
+    }
     witch.witchChanneling = false;
-    witch.witchCancelTimer = 0;
-    witch.witchHealTimer = 0;
-    witch.ultCooldown = WITCH_DOCTORING_COOLDOWN_SEC;
+    witch.witchBrewActive = false;
+    witch.witchTickTimer = 0;
+    witch.witchRitualTime = 0;
+    witch.ultCooldown = WITCH_RITUAL_COOLDOWN_SEC;
+    this.emit({
+      type: 'skill',
+      team: witch.team,
+      warriorId: witch.warriorId,
+      skillId: 'witch_ritual_end',
+      x: witch.x,
+      z: witch.z,
+    });
   }
 
-  /** Witch Doctoring tick: +1 HP every 0.5s while channeling; the cancel wind-down heals nothing */
-  private updateWitchDoctoring(witch: FighterState, dt: number): void {
-    if (witch.witchCancelTimer > 0) {
-      witch.witchCancelTimer -= dt;
-      if (witch.witchCancelTimer <= 1e-6) this.endWitchDoctoring(witch);
+  /**
+   * Witch every tick. Ritual on: -1 HP every 2 seconds (never below 1 HP; at 1 HP it ends
+   * itself). Ritual off: +1 HP regen every 2 seconds. Damage never interrupts the Ritual.
+   */
+  private updateWitchRitual(witch: FighterState, dt: number): void {
+    if (witch.hp <= 0) return;
+    if (witch.witchChanneling) {
+      witch.witchRitualTime += dt;
+      witch.witchTickTimer += dt;
+      if (witch.witchTickTimer < WITCH_RITUAL_DRAIN_SEC - 1e-6) return;
+      witch.witchTickTimer -= WITCH_RITUAL_DRAIN_SEC;
+      const paid = Math.min(WITCH_RITUAL_DRAIN_HP, witch.hp - 1);
+      if (paid > 0) {
+        witch.hp -= paid;
+        this.emit({ type: 'hp_cost', team: witch.team, x: witch.x, z: witch.z, amount: paid, label: 'RITUAL' });
+      }
+      if (witch.hp <= 1) this.endWitchRitual(witch);
       return;
     }
-    if (!witch.witchChanneling) return;
-    witch.witchHealTimer -= dt;
-    if (witch.witchHealTimer > 1e-6) return;
-    witch.witchHealTimer += WITCH_HEAL_TICK_SEC;
-    if (witch.hp <= 0 || witch.hp >= witch.maxHp) return;
-    const amount = Math.min(WITCH_HEAL_AMOUNT, witch.maxHp - witch.hp);
+    if (witch.hp >= witch.maxHp) {
+      witch.witchTickTimer = 0;
+      return;
+    }
+    witch.witchTickTimer += dt;
+    if (witch.witchTickTimer < WITCH_REGEN_SEC - 1e-6) return;
+    witch.witchTickTimer -= WITCH_REGEN_SEC;
+    const amount = Math.min(WITCH_REGEN_HP, witch.maxHp - witch.hp);
     witch.hp += amount;
-    this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount });
+    this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount, label: 'REGEN' });
   }
 
   private nextRandom(): number {
@@ -1754,7 +2464,6 @@ export class GameSimulation {
   }
 
   private tryUseUltimate(fighter: FighterState): void {
-    if (fighter.statuses.stunned > 0) return;
     const warrior = getWarriorDefinition(fighter.warriorId);
     if (fighter.ultCooldown > 0) return;
     if (warrior.onUseUltimate(fighter, this)) {
@@ -1782,9 +2491,15 @@ export class GameSimulation {
         proj.x += proj.vx * dt;
         if (proj.homingPhase) {
           proj.x = clamp(proj.x, -ARENA_HALF_WIDTH + proj.radius, ARENA_HALF_WIDTH - proj.radius);
+          // A Homing Ball running sideways along the midline is gone when it hits the side wall
+          if (proj.homingPhase === 'sideways' && Math.abs(proj.x) >= ARENA_HALF_WIDTH - proj.radius - 1e-6) {
+            this.emit({ type: 'wall_bounce', team: proj.ownerTeam, x: proj.x, z: proj.z });
+            continue;
+          }
         }
         proj.z += proj.vz * dt;
-        // Flicked balls ricochet off the side walls
+        if (proj.spreadLane !== undefined) this.updateHellfireSpread(proj);
+        // Flicked / Aegis-parried balls ricochet off the side walls
         if (proj.flickBounces) {
           const limit = ARENA_HALF_WIDTH - (proj.halfWidth ?? proj.radius);
           if (Math.abs(proj.x) > limit && Math.sign(proj.x) === Math.sign(proj.vx)) {
@@ -1804,6 +2519,8 @@ export class GameSimulation {
           proj.vz = 0;
           proj.isStuckSword = true;
           proj.groundTimer = GK_SWORD_GROUND_SEC;
+          // Planted: only the 5 dps hazard is left (the 10-dmg flight hit is spent)
+          proj.damage = GK_SWORD_TICK_DAMAGE;
           this.emit({ type: 'sword_stuck', team: proj.ownerTeam, x: proj.x, z: proj.z });
         }
       }
@@ -1817,16 +2534,31 @@ export class GameSimulation {
 
       if (proj.isStealthEyeball) this.updateEyeballStealth(proj, target, dt);
 
-      // An enemy Winion bodyguards its Witch: it absorbs the first attack that touches it
-      // and dies. Everything is absorbed - balls, a Hellfire column (only that one), the
-      // Sacred Sword (which frees God's Knight to throw again).
+      // An enemy Winion bodyguards its Witch: it absorbs the first BASIC attack that touches
+      // it and dies (balls, the Sacred Sword...). Ultimate-class shots (Hellfire, a raging Boar's
+      // boulder) kill each Winion they touch, halve their damage and size on the 1st kill and are
+      // absorbed by the 2nd.
       let absorbed = false;
       for (const guard of this.state.winions) {
         if (!guard.active || guard.ownerTeam !== targetTeam) continue;
         if (!this.projectileTouches(proj, guard.x, guard.z, guard.radius)) continue;
         this.killWinion(guard);
-        absorbed = true;
-        break;
+        if (!proj.isUltimate) {
+          absorbed = true;
+          break;
+        }
+        const killed = (proj.winionsDestroyed ?? 0) + 1;
+        proj.winionsDestroyed = killed;
+        if (killed >= ULT_WINION_ABSORB) {
+          absorbed = true;
+          break;
+        }
+        // Each Winion it survives halves the damage (once -> 1/2, twice -> absorbed); halves round up (5 -> 3)
+        proj.damage = roundHalfUp(proj.damage * 0.5);
+        // ...and shrinks the whole shot (width, depth and, in the render, height)
+        proj.sizeMult = (proj.sizeMult ?? 1) * ULT_WINION_SHRINK_MULT;
+        proj.radius *= ULT_WINION_SHRINK_MULT;
+        if (proj.halfWidth !== undefined) proj.halfWidth *= ULT_WINION_SHRINK_MULT;
       }
       if (absorbed) continue;
       const dx = proj.x - target.x;
@@ -1871,30 +2603,24 @@ export class GameSimulation {
       const attacker = this.state.fighters[proj.ownerTeam];
       const persistent = proj.pierce === true || proj.burnShared === true;
 
-      // Tentacle Deflect: bat any flying projectile (Hellfire included) straight back
-      if (target.tentacleDeflectTimer > 0 && !proj.isStuckSword) {
+      // Armed Flick: bat the first flying projectile (Hellfire included) at the opponent
+      if (target.tentacleFlickArmed && !proj.isStuckSword) {
         this.flickProjectile(proj, target);
         // The original caster can be burned right away
         if (proj.burnShared) attacker.hellfireTickTimer = 0;
-        this.endTentacleDeflect(target);
         this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
         this.emit({ type: 'tentacle_deflect', team: target.team, x: proj.x, z: proj.z, kind: 'projectile' });
         activeProjectiles.push(proj);
         continue;
       }
 
-      // Divine Aegis: bat the ball back (Hellfire included) at 1.25x speed in a straight line; planted swords excepted
+      // Divine Aegis: parry the ball (Hellfire included) diagonally across the court; the
+      // first hit starts a 2s window in which every ball is parried. Planted swords excepted.
       if (target.gkShieldUp && !proj.unblockableByShield && !proj.isStuckSword) {
-        proj.ownerTeam = target.team;
-        proj.vz = -proj.vz * GK_DEFLECT_SPEED_MULT;
-        proj.dodgedBy = undefined;
-        proj.evadeRolled = false;
-        if (proj.tickTimer !== undefined) proj.tickTimer = 0;
-        // A blocked Hellfire column can burn its caster right away
+        this.aegisParryProjectile(proj, target);
+        // A parried Hellfire column can burn its caster right away
         if (proj.burnShared) attacker.hellfireTickTimer = 0;
-        target.gkShieldUp = false;
-        target.wCooldown = GK_AEGIS_COOLDOWN_SEC;
-        this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+        this.startAegisParry(target);
         this.emit({ type: 'shield_deflect', team: target.team, x: proj.x, z: proj.z });
         activeProjectiles.push(proj);
         continue;
@@ -1909,36 +2635,8 @@ export class GameSimulation {
         else proj.tickTimer = GK_SWORD_TICK_SEC;
       }
 
-      // Iron Hide: negates this projectile (a persistent one rolls on), then shatters
-      if (target.hideState === 'up') {
-        this.breakHide(target, proj.x, proj.z);
-        continue;
-      }
-
-      // Ink Spit glob: no HP damage, stacks ink for Tentacle Slap
-      if (proj.isZeroDamageInk) {
-        target.inkStacks = Math.min(INK_MAX_STACKS, target.inkStacks + 1);
-        target.hitFlashTimer = Math.max(target.hitFlashTimer, INK_HIT_FLASH_SEC);
-        attacker.hitsLanded += 1;
-        this.emit({
-          type: 'ink_stack',
-          target: target.team,
-          x: target.x,
-          z: target.z,
-          stacks: target.inkStacks,
-        });
-        continue;
-      }
-
-      let damage = proj.damage;
-      // Flick cashes in the target Ink stacks: +5 each, then they are wiped
-      if (proj.flickedAt !== undefined && target.inkStacks > 0) {
-        damage += TENTACLE_INK_BONUS * target.inkStacks;
-        target.inkStacks = 0;
-      }
-      if (proj.effect === 'poop') {
-        target.poopStacks = Math.min(POOP_MAX_STACKS, target.poopStacks + 1);
-      }
+      // Ink glob: 1 dmg (+1 per Ink stack already on the target, like every hit)
+      const damage = proj.isInk ? INK_BASE_DAMAGE : proj.damage;
 
       const impact: ImpactEffectState = {
         id: this.state.nextEntityId++,
@@ -1952,12 +2650,11 @@ export class GameSimulation {
       this.state.impacts.push(impact);
 
       this.dealDamage(attacker, target, damage, proj.damageType, impact.x, impact.z, true);
+      this.applyProjectileEffects(proj, target);
+      // Sacred Sword: only its first hit deals the full GK_SWORD_HIT_DAMAGE; then it ticks for 5
+      if (proj.isSword) proj.damage = GK_SWORD_TICK_DAMAGE;
 
-      if (proj.stunOnHit && this.state.status === 'playing') {
-        this.stun(target, proj.stunOnHit, target.x, target.z);
-      }
-
-      // Sun Star thorns: every damaging enemy ball (or persistent tick) deals a fixed 5 back
+      // Sun Star thorns: every damaging enemy ball (or persistent tick) deals a fixed 1 back (Ink-amplified)
       this.applyThorns(attacker, target, damage);
     }
 

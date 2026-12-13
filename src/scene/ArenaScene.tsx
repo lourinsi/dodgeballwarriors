@@ -4,6 +4,7 @@ import type { GameSession } from '../game/session';
 import {
   BattleEntities,
   type CombatPopupProjectorCallback,
+  type OverheadPlateProjectHandler,
   type TauntBubbleProjectHandler,
 } from './BattleEntities';
 import { CameraRig } from './CameraRig';
@@ -55,6 +56,7 @@ export interface ArenaSceneProps {
   localTeam?: Team;
   onProjectTaunt?: TauntBubbleProjectHandler;
   onProjectWorldPoint?: CombatPopupProjectorCallback;
+  onProjectOverhead?: OverheadPlateProjectHandler;
 }
 
 export function ArenaScene({
@@ -62,6 +64,7 @@ export function ArenaScene({
   localTeam = 0,
   onProjectTaunt,
   onProjectWorldPoint,
+  onProjectOverhead,
 }: ArenaSceneProps) {
   return (
     <Canvas
@@ -81,6 +84,7 @@ export function ArenaScene({
         session={session}
         onProjectTaunt={onProjectTaunt}
         onProjectWorldPoint={onProjectWorldPoint}
+        onProjectOverhead={onProjectOverhead}
       />
       <VfxLayer session={session} />
       <SelectStage session={session} localTeam={localTeam} />

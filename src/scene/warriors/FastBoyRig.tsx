@@ -4,7 +4,7 @@ import { SOS_CHANNEL_MAX_SEC, getTeamPalette } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, useRigRefs, type RigAnimContext } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Chain, Cloth, Cylinder, KoEye, SquintEye, Torus, Wrap } from './rigParts';
 
 const YELLOW = '#ffe11a';
@@ -13,10 +13,17 @@ const ORANGE = '#ff8a2a';
 const SNEAKER = '#36d16b';
 const STREAKS = 10;
 const GHOSTS = 2;
+/** Sweat drops flying off his head while he cramps after Speed of Sound */
+const SWEAT = 4;
+
+/** E ready: goggles and swept crest crackle with electric cyan arcs */
+const FASTBOY_ULT: UltSignalStyle = { glow: '#22d3ee', tint: '#a5f3fc', tintMix: 0.3, glowIntensity: 1.7, ring: '#06b6d4', spark: '#e0f2fe', motion: 'crackle', height: 1.3 };
 
 /** Energetic wedge-shaped speedster: googly eyes, goggles, big green sneakers, streamlined scarf */
+
 export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
   const refs = useRigRefs();
+  const ultParts = useUltParts();
   const palette = getTeamPalette(team);
   const scarfRef = useRef<(Group | null)[]>([]);
   const bounceRef = useRef<Group>(null);
@@ -29,6 +36,9 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
   const ringRef = useRef<Mesh>(null);
   const lastDirRef = useRef(1);
   const sonicAmtRef = useRef(0);
+  const crampAmtRef = useRef(0);
+  const sweatRefs = useRef<(Mesh | null)[]>([]);
+  const sweatGroupRef = useRef<Group>(null);
 
   const animate = useCallback((ctx: RigAnimContext) => {
     const f = ctx.fighter;
@@ -53,6 +63,38 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
         : idle
           ? Math.sin(ctx.t * 4.25) * 0.05
           : 0;
+    }
+
+    // ---- After Speed of Sound: leg cramp. Hunched, wobbling, clutching a twitching leg,
+    // sweat flying off his head ----
+    const cramped = f.sosCrampTimer > 0 && !ctx.isKo;
+    crampAmtRef.current += ((cramped ? 1 : 0) - crampAmtRef.current) * Math.min(1, ctx.dt * 12);
+    const cramp = crampAmtRef.current;
+    if (sweatGroupRef.current) sweatGroupRef.current.visible = cramp > 0.05;
+    if (cramp > 0.02) {
+      const twitch = Math.sin(ctx.t * 38) * 0.12;
+      if (bounceRef.current) {
+        bounceRef.current.rotation.x = 0.32 * cramp;
+        bounceRef.current.rotation.z = Math.sin(ctx.t * 9) * 0.09 * cramp;
+        bounceRef.current.position.y = -0.06 * cramp + Math.abs(Math.sin(ctx.t * 9)) * 0.02 * cramp;
+      }
+      // The cramped leg is hiked up and twitching; the other one wobbles to keep balance
+      if (refs.footR.current) {
+        refs.footR.current.rotation.x = (-1.15 + twitch) * cramp;
+        refs.footR.current.position.y = 0.3 + 0.14 * cramp;
+      }
+      if (refs.footL.current) refs.footL.current.rotation.z = Math.sin(ctx.t * 9) * 0.12 * cramp;
+      // Both hands grab at the leg / flail for balance
+      if (refs.armR.current) refs.armR.current.rotation.set(0.75 * cramp, 0, 0.15 + Math.sin(ctx.t * 20) * 0.1 * cramp);
+      if (refs.armL.current) refs.armL.current.rotation.set(-0.3 * cramp, 0, -0.35 - (0.9 + Math.sin(ctx.t * 11) * 0.35) * cramp);
+      for (let i = 0; i < SWEAT; i++) {
+        const drop = sweatRefs.current[i];
+        if (!drop) continue;
+        const p = (ctx.t * 1.9 + i / SWEAT) % 1;
+        const side = i % 2 ? 1 : -1;
+        drop.position.set(side * (0.22 + p * 0.35), 1.35 + p * 0.25 - p * p * 0.75, 0.1 + (i % 3) * 0.05);
+        drop.scale.setScalar((1 - p * 0.6) * cramp);
+      }
     }
 
     // ---- Speed of Sound: electric streaks, afterimages, aura ----
@@ -107,7 +149,7 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
   }, []);
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate}>
+    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={FASTBOY_ULT} ultParts={ultParts}>
       {/* ---- Speed of Sound FX (hidden until supersonic) ---- */}
       <group ref={sonicRef} visible={false}>
         {Array.from({ length: STREAKS }).map((_, i) => (
@@ -160,6 +202,22 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
         </mesh>
       </group>
 
+      {/* Cramp sweat drops (hidden unless cramped) */}
+      <group ref={sweatGroupRef} visible={false}>
+        {Array.from({ length: SWEAT }).map((_, i) => (
+          <mesh
+            key={i}
+            ref={(el) => {
+              sweatRefs.current[i] = el;
+            }}
+            scale={[0, 0, 0]}
+          >
+            <sphereGeometry args={[0.045, 10, 8]} />
+            <meshStandardMaterial color="#7dd3fc" emissive="#38bdf8" emissiveIntensity={0.35} roughness={0.1} transparent opacity={0.9} />
+          </mesh>
+        ))}
+      </group>
+
       <group ref={bounceRef}>
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.14, 0.3, 0]}>
@@ -176,7 +234,10 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
       {/* One-piece leaning wedge body/head */}
       <group ref={refs.head} position={[0, 0.82, 0]}>
         <Box size={[0.62, 0.95, 0.5]} radius={0.2} rotation={[0.12, 0, 0]} color={YELLOW} roughness={0.5} castShadow />
-        <Box size={[0.5, 0.22, 0.2]} radius={0.08} position={[0, 0.33, 0.24]} rotation={[0.5, 0, 0]} color={YELLOW} roughness={0.5} />
+        {/* Swept crest: crackles when E is ready */}
+        <group ref={ultPart(ultParts, 0)}>
+          <Box size={[0.5, 0.22, 0.2]} radius={0.08} position={[0, 0.33, 0.24]} rotation={[0.5, 0, 0]} color={YELLOW} roughness={0.5} />
+        </group>
         <Blob radius={0.2} position={[0, -0.25, 0.2]} scale={[1.2, 0.8, 0.4]} color={YELLOW_DARK} />
 
         {/* Goggles on the forehead */}
@@ -186,7 +247,9 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
         {([-1, 1] as const).map((side) => (
           <group key={side} position={[side * 0.11, 0.36, 0.28]} rotation={[Math.PI / 2 - 0.4, 0, 0]}>
             <Cylinder radiusTop={0.075} height={0.05} color="#334155" metalness={0.6} roughness={0.3} />
-            <Cylinder radiusTop={0.06} height={0.055} position={[0, 0.004, 0]} color="#7dd3fc" emissive="#0ea5e9" emissiveIntensity={0.4} roughness={0.1} />
+            <group ref={ultPart(ultParts, side === -1 ? 1 : 2)}>
+              <Cylinder radiusTop={0.06} height={0.055} position={[0, 0.004, 0]} color="#7dd3fc" emissive="#0ea5e9" emissiveIntensity={0.4} roughness={0.1} />
+            </group>
           </group>
         ))}
 

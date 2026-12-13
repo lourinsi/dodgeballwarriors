@@ -307,8 +307,8 @@ export function VfxLayer({ session }: { session: GameSession }) {
               if (!lessAnim) {
                 spawnSparks(ev.x, 0.9, ev.z, 10, 2.2, 3.6, 3.2, 0.12, 0.42, ['#ffe066', '#ffb400', '#fff7cc']);
               }
-            } else if (ev.skillId === 'witch_doctoring') {
-              // Ritual circle flares as Witch starts channeling
+            } else if (ev.skillId === 'witch_ritual') {
+              // Ritual circle flares as Witch starts her Ritual
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.8, 0.4, '#4ade80');
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.015, ev.z, 0.3, 1.4, 0.34, '#a855f7');
               if (!lessAnim) spawnSparks(ev.x, 0.7, ev.z, 8, 0.8, 1.8, 2.6, 0.1, 0.5, ['#86efac', '#c084fc', '#f0abfc']);

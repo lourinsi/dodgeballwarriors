@@ -4,6 +4,8 @@ import { gameSettings } from '../game/settings';
 import type { ProjectedCombatEvent } from '../scene/BattleEntities';
 
 const POPUP_POOL_SIZE = 12;
+/** Self HP change popups (costs / regen / heals) sit this far below the head callouts */
+const SELF_HP_ROW_PX = 34;
 
 type PopupVariant =
   | 'damage'
@@ -22,7 +24,9 @@ type PopupVariant =
   | 'stun'
   | 'wall'
   | 'witchheal'
-  | 'winion';
+  | 'cost'
+  | 'winion'
+  | 'cramp';
 
 export interface CombatPopupsHandle {
   spawn: (projected: readonly ProjectedCombatEvent[]) => void;
@@ -85,7 +89,7 @@ export function CombatPopups({
           for (const { event, px, py } of projected) {
             switch (event.type) {
               case 'hit': {
-                const localHurt = matchMode === 'solo' && event.target === localTeam;
+                const localHurt = (matchMode === 'solo' || matchMode === 'online') && event.target === localTeam;
                 const jitterX = (Math.random() - 0.5) * 26;
                 show(
                   `-${Math.round(event.damage)}`,
@@ -119,7 +123,7 @@ export function CombatPopups({
               }
               case 'soul_eat': {
                 show(
-                  event.grew ? `+${event.hpGained} HP (SIZE UP!)` : `+${event.hpGained} HP`,
+                  event.grew ? `+${event.hpGained} HP SIPHON (SIZE UP!)` : `+${event.hpGained} HP SIPHON`,
                   'heal',
                   `${px.toFixed(1)}px`,
                   `${py.toFixed(1)}px`,
@@ -127,18 +131,24 @@ export function CombatPopups({
                 show('DIGESTING...', 'digest', `${px.toFixed(1)}px`, `${(py + 30).toFixed(1)}px`);
                 break;
               }
+              // Self HP changes (ability costs, regen, heals): "-5 HP SONIC" / "+1 HP REGEN" on
+              // their own row under the head, so a same-frame callout (SONIC!) never hides them
               case 'regen': {
-                show(`+${event.amount}`, 'heal', `${px.toFixed(1)}px`, `${(py - 8).toFixed(1)}px`);
+                show(`+${event.amount} HP ${event.label}`, 'heal', `${px.toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
                 break;
               }
               case 'witch_heal': {
                 // Gentle drifting +1s: jitter sideways so back-to-back ticks don't stack
                 const jitterX = (Math.random() - 0.5) * 30;
-                show(`+${event.amount} HP`, 'witchheal', `${(px + jitterX).toFixed(1)}px`, `${(py - 6).toFixed(1)}px`);
+                show(`+${event.amount} HP ${event.label}`, 'witchheal', `${(px + jitterX).toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
+                break;
+              }
+              case 'hp_cost': {
+                show(`-${event.amount} HP ${event.label}`, 'cost', `${px.toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
                 break;
               }
               case 'winion_death': {
-                show('WINION BLOCK!', 'winion', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show(event.expired ? 'WINION FADES' : 'WINION BLOCK!', 'winion', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'shield_deflect': {
@@ -149,8 +159,17 @@ export function CombatPopups({
                 show(event.kind === 'sunray' ? 'SUNRAY PUSHED!' : 'FLICKED!', 'deflect', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
+              case 'sos_cramp': {
+                // The overhead caption carries the rotating gag lines; this is the big "boing"
+                show('🦵💥 CRAMP!', 'cramp', `${px.toFixed(1)}px`, `${(py - 52).toFixed(1)}px`);
+                break;
+              }
+              case 'interrupt': {
+                show('INTERRUPTED!', 'wall', `${px.toFixed(1)}px`, `${(py - 52).toFixed(1)}px`);
+                break;
+              }
               case 'stun': {
-                show('STUNNED!', 'stun', `${px.toFixed(1)}px`, `${(py - 26).toFixed(1)}px`);
+                show('SLOWED!', 'stun', `${px.toFixed(1)}px`, `${(py - 26).toFixed(1)}px`);
                 break;
               }
               case 'wall_slam': {
@@ -159,6 +178,28 @@ export function CombatPopups({
               }
               case 'block': {
                 show('BLOCKED!', 'block', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'boar_brawl': {
+                show('BRAWL!', 'wall', `${px.toFixed(1)}px`, `${(py - 12).toFixed(1)}px`);
+                break;
+              }
+              case 'hide_armor': {
+                show(
+                  event.remaining > 0 ? `🪨 -${Math.round(event.absorbed)} ARMOR` : `🪨 -${Math.round(event.absorbed)} ARMOR BROKEN`,
+                  'block',
+                  `${px.toFixed(1)}px`,
+                  `${(py - 10).toFixed(1)}px`,
+                );
+                break;
+              }
+              case 'rage_shield': {
+                show(
+                  event.remaining > 0 ? `🛡 -${Math.round(event.absorbed)}` : `🛡 -${Math.round(event.absorbed)} SHIELD BROKEN`,
+                  'block',
+                  `${px.toFixed(1)}px`,
+                  `${(py - 10).toFixed(1)}px`,
+                );
                 break;
               }
               case 'ko': {

@@ -4,7 +4,7 @@ import { getTeamPalette } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, useRigRefs, type RigAnimContext } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
 import {
   Blob,
   Box,
@@ -59,12 +59,17 @@ function VestEdgeTrim({ phi }: { phi: number }) {
   );
 }
 
+/** E ready: ear tips and tail tip glow golden-amber, paw-sparkle motes */
+const CAT_ULT: UltSignalStyle = { glow: '#ffb020', tint: '#ffd166', tintMix: 0.45, glowIntensity: 1.4, ring: '#fbbf24', spark: '#fde68a', motion: 'orbit', height: 1.45 };
+
 /**
  * Flagship cheeky calico Cat brawler (reference: winking, tongue-out "blep",
  * ear bow, flowing scarf, gold-trim brawler vest, bandage wraps, yarn ball).
  */
+
 export function CatRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
   const refs = useRigRefs();
+  const ultParts = useUltParts();
   const palette = getTeamPalette(team);
   const cloth = palette.primary;
   const clothDark = palette.dark;
@@ -134,7 +139,7 @@ export function CatRig({ simulation, team }: { simulation: GameSimulation; team:
   );
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate}>
+    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={CAT_ULT} ultParts={ultParts}>
       {/* ===================== LEGS (hip pivots) ===================== */}
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.14, 0.33, 0]}>
@@ -262,15 +267,19 @@ export function CatRig({ simulation, team }: { simulation: GameSimulation; team:
           count={5}
           chainRef={tailChainRef}
           joint={(i) => ({ position: [0, i === 0 ? 0 : 0.105, 0], rotation: [0.32, 0, 0] })}
-          render={(i) => (
-            <Capsule
-              radius={0.062 - i * 0.003}
-              length={0.07}
-              position={[0, 0.05, 0]}
-              color={i === 4 ? WHITE : i % 2 === 0 ? ORANGE : BROWN}
-              castShadow={i < 3}
-            />
-          )}
+          render={(i) => {
+            const seg = (
+              <Capsule
+                radius={0.062 - i * 0.003}
+                length={0.07}
+                position={[0, 0.05, 0]}
+                color={i === 4 ? WHITE : i % 2 === 0 ? ORANGE : BROWN}
+                castShadow={i < 3}
+              />
+            );
+            // The white tail tip lights up when E is ready
+            return i === 4 ? <group ref={ultPart(ultParts, 2)}>{seg}</group> : seg;
+          }}
         />
       </group>
 
@@ -330,6 +339,10 @@ export function CatRig({ simulation, team }: { simulation: GameSimulation; team:
             rotation={[0, 0, -side * 0.32]}
           >
             <Cone radius={0.13} height={0.26} radialSegments={18} position={[0, 0.1, 0]} scale={[1, 1, 0.6]} color={side === -1 ? BROWN : ORANGE} castShadow />
+            {/* Ear tip: glows when E is ready */}
+            <group ref={ultPart(ultParts, side === -1 ? 0 : 1)}>
+              <Cone radius={0.055} height={0.11} radialSegments={14} position={[0, 0.185, 0.002]} scale={[1, 1, 0.62]} color={side === -1 ? BROWN : ORANGE} />
+            </group>
             <Cone radius={0.08} height={0.17} radialSegments={14} position={[0, 0.08, 0.04]} scale={[1, 1, 0.32]} color={EAR_PINK} />
             <Blob radius={0.045} position={[side * -0.02, 0.02, 0.05]} color={WHITE} />
             {side === 1 && (

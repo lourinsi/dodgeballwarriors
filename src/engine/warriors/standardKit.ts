@@ -1,5 +1,4 @@
 import {
-  AUTO_ATTACK_INTERVAL_SEC,
   TAUNT_DURATION_SEC,
   DOUBLE_PAW_DELAY_SEC,
 } from '../constants';
@@ -7,7 +6,6 @@ import type { FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 
 export const STANDARD_LEAP_DURATION_SEC = 0.85;
-export const STANDARD_LEAP_COOLDOWN_SEC = 3.5;
 /** Cosmetic taunt length (rigs keep a taunt pose for showcase / future use) */
 export const STANDARD_TAUNT_DURATION_SEC = TAUNT_DURATION_SEC;
 
@@ -20,9 +18,15 @@ export interface StandardKitWarriorConfig {
   projectileVisual: string;
   taunts: readonly string[];
   innate?: { name: string; description: string };
-  ultimate: { name: string; shortLabel: string; description?: string; maxCooldown?: number };
+  /** Each skill has its own cooldown: Q auto-throw cycle, Classic plain Q / W throws, E */
+  attackInterval: number;
+  classicQCooldown: number;
+  classicWCooldown: number;
+  ultimate: { name: string; shortLabel: string; description?: string; maxCooldown: number };
   /** Queue a second shot per cycle (Cat's Double Paw) */
   doubleShot?: boolean;
+  /** Balls thrown mid-leap are aimed at the opponent (Cat Leap) */
+  leapAimsAttacks?: boolean;
 }
 
 /**
@@ -40,7 +44,10 @@ export function createStandardKitWarrior(
     name: config.name,
     maxHp: config.maxHp ?? 100,
     baseMoveSpeed: config.baseMoveSpeed ?? 8.5,
-    attackInterval: AUTO_ATTACK_INTERVAL_SEC,
+    attackInterval: config.attackInterval,
+    classicQCooldown: config.classicQCooldown,
+    classicWCooldown: config.classicWCooldown,
+    leapAimsAttacks: config.leapAimsAttacks === true,
     projectileVisual: config.projectileVisual,
     taunts: config.taunts,
     innate: config.innate ?? {
@@ -53,7 +60,7 @@ export function createStandardKitWarrior(
       description:
         config.ultimate.description ??
         'Leaps into the air to dodge incoming attacks.',
-      maxCooldown: config.ultimate.maxCooldown ?? STANDARD_LEAP_COOLDOWN_SEC,
+      maxCooldown: config.ultimate.maxCooldown,
     },
 
     onAutoAttackCycle(fighter: FighterState, sim: GameSimulation): void {

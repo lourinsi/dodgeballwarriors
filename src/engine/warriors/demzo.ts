@@ -1,12 +1,14 @@
 import {
   DEMZO_DIGEST_SEC,
+  DEMZO_EMBER_COOLDOWN_SEC,
   DEMZO_GRAB_SEC,
   FIGHTER_RADIUS,
   HELLFIRE_CAST_SEC,
   HELLFIRE_COOLDOWN_SEC,
+  HELLFIRE_END_SPACING,
   HELLFIRE_HALF_DEPTH,
-  HELLFIRE_HALF_WIDTH,
-  HELLFIRE_LANE_SPACING,
+  HELLFIRE_START_HALF_WIDTH,
+  HELLFIRE_START_SPACING,
   HELLFIRE_SPEED,
   HELLFIRE_TICK_DAMAGE,
   SIPHON_COOLDOWN_SEC,
@@ -56,9 +58,11 @@ export function siphonScale(stacks: number): number {
   return 1 + SIPHON_GROWTH_PER_STACK * Math.min(SIPHON_MAX_STACKS, stacks);
 }
 
-/** W: Soul Siphon - stretch out, eat an enemy ball, +5 HP, grow, digest for 1s */
+/** W: Soul Siphon - stretch out, eat an enemy ball, +5 HP, grow, digest for 2s (walk at half speed) */
 function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.demzoDigestTimer > 0) return false;
+  // Never at full HP: there is nothing to heal (declined = no cooldown spent)
+  if (fighter.hp >= fighter.maxHp) return false;
   const target = findSiphonTarget(fighter, sim);
   if (!target) return false;
 
@@ -89,32 +93,36 @@ function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
 }
 
 /**
- * E: Hellfire Firestorm - Demzo roots for 1s and spews three tall, narrow flame
- * columns in straight lanes 2.8 apart (gaps between them are safe). They creep
- * very slowly down the court: 10 dmg / 0.5s of contact, unblockable by shields.
+ * E: Hellfire Firestorm - Demzo roots for 1s and spews three tall flame columns that
+ * start as one tight blaze and fan out as they creep very slowly down the court, so
+ * that by the far baseline each gap fits 1.2 fighters (the sim spreads them).
+ * 10 dmg / 0.5s of contact, unblockable by shields.
  */
 function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.demzoDigestTimer > 0 || fighter.demzoHellfireCastTimer > 0) return false;
   fighter.demzoHellfireCastTimer = HELLFIRE_CAST_SEC;
   fighter.vx = 0;
-  // Center lane follows Demzo but is kept far enough in that all three lanes fit on court
+  // The fan is centered on Demzo but kept far enough in that it still fits on court
+  // once fully spread
   const centerX = Math.max(
-    -(PLAYER_MAX_X - HELLFIRE_LANE_SPACING),
-    Math.min(PLAYER_MAX_X - HELLFIRE_LANE_SPACING, fighter.x),
+    -(PLAYER_MAX_X - HELLFIRE_END_SPACING),
+    Math.min(PLAYER_MAX_X - HELLFIRE_END_SPACING, fighter.x),
   );
   for (const lane of [0, -1, 1]) {
-    sim.spawnProjectile(fighter, {
-      offsetX: centerX + lane * HELLFIRE_LANE_SPACING - fighter.x,
+    const column = sim.spawnProjectile(fighter, {
+      offsetX: centerX + lane * HELLFIRE_START_SPACING - fighter.x,
       vx: 0,
       speed: HELLFIRE_SPEED,
       radius: HELLFIRE_HALF_DEPTH,
-      halfWidth: HELLFIRE_HALF_WIDTH,
+      halfWidth: HELLFIRE_START_HALF_WIDTH,
       damage: HELLFIRE_TICK_DAMAGE,
       damageType: 'burn',
       visualType: 'demzo_hellfire',
       burnShared: true,
+      isUltimate: true,
       swapHand: false,
     });
+    sim.startHellfireSpread(column, lane, centerX);
   }
   sim.emitEvent({ type: 'hellfire_start', team: fighter.team, x: fighter.x, z: fighter.z });
   return true;
@@ -124,30 +132,31 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
  * Demzo - the soul-eating imp.
  *  Q Ember Toss        (1.0s): 15 dmg ember.
  *  W Soul Siphon       (5.0s): eats the nearest enemy ball on his half: +5 HP, +8% size
- *                              (max 5 souls), then digests for 1s (rooted, no Q / E).
- *  E Hellfire Firestorm(7.0s): rooted 1s, spews three tall, narrow flame columns
- *                              in lanes 2.8 apart that creep very slowly down the
- *                              court, 10 dmg per 0.5s of contact. Hide in the gaps.
+ *                              (max 5 souls), then digests for 2s (can walk at half speed, no Q / E).
+ *  E Hellfire Firestorm(7.0s): rooted 1s, spews three tall flame columns that start
+ *                              as one tight blaze and fan out wider as they creep very
+ *                              slowly down the court, 10 dmg per 0.5s of contact.
+ *                              By the far baseline each gap fits 1.2 fighters: hide in one.
  *                              Shields can't stop them.
  */
 export const DEMZO_WARRIOR: WarriorDefinition = {
   id: 'demzo',
   name: 'Demzo',
-  maxHp: 110,
+  maxHp: 100,
   baseMoveSpeed: 7.8,
-  attackInterval: 1.0,
+  attackInterval: DEMZO_EMBER_COOLDOWN_SEC,
   projectileVisual: 'demzo_ember',
   extraProjectileVisuals: ['demzo_hellfire'],
   taunts: ['Feel the heat!', 'Hehehe~', 'Your soul looks tasty!', 'Burn, baby!'],
   innate: {
     name: 'Ember Toss & Soul Siphon',
     description:
-      'Auto-throws an ember every 1s. Soul Siphon eats enemy balls that cross onto his half (+5 HP, grows bigger).',
+      `Auto-throws an ember every ${DEMZO_EMBER_COOLDOWN_SEC}s. Soul Siphon eats enemy balls that cross onto his half (+5 HP, grows bigger).`,
   },
   primary: {
     name: 'Ember Toss',
     shortLabel: 'Ember',
-    description: 'Throws a burning ember (15 dmg). 1s cooldown.',
+    description: `Throws a burning ember (15 dmg). ${DEMZO_EMBER_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: fireEmber,
   secondary: {
@@ -155,7 +164,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'SOUL',
     icon: '👻',
     description:
-      'Stretchy arms eat the nearest enemy ball on your half: +5 HP and +8% size (up to 5 souls), then 1s digesting (rooted, no Q/E). Only fires if there is a ball to eat.',
+      'Stretchy arms eat the nearest enemy ball on your half: +5 HP and +8% size (up to 5 souls), then 2s digesting (you can still walk, at half speed, but no Q/E). Only fires if there is a ball to eat and you are not at full HP.',
     maxCooldown: SIPHON_COOLDOWN_SEC,
     onUse: soulSiphon,
   },
@@ -164,7 +173,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'FIRE',
     icon: '🔥',
     description:
-      'Roots Demzo for 1s as he spews three towering columns of hellfire that creep very slowly down the court in separate lanes: 10 dmg per 0.5s of contact. Shields can\'t block them; hide in the gaps or leap over.',
+      'Roots Demzo for 1s as he spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is just over a fighter wide. 10 dmg per 0.5s of contact. Shields can\'t block them; hide in a gap or leap over.',
     maxCooldown: HELLFIRE_COOLDOWN_SEC,
     kind: 'skill',
   },
