@@ -274,6 +274,38 @@ export class GameSession {
     this.notifyRoster();
   };
 
+  /**
+   * Pick the rival side's warrior: the AI's fixed pick (vs AI), or player 2's on a
+   * shared screen. Online the rival picks for themselves, so this does nothing.
+   */
+  public chooseOpponentWarrior = (warriorId: string): void => {
+    if (this.isOnline() || !isWarriorId(warriorId)) return;
+    if (this.isVsAi()) {
+      this.setOpponentChoice(warriorId);
+      return;
+    }
+    const { localTeam } = this.input.getConfig();
+    this.setWarrior(localTeam === 0 ? 1 : 0, warriorId);
+  };
+
+  /**
+   * Random for the rival side: rolls a preview now (tap again to re-roll). Vs AI it also
+   * re-rolls every match; player 2 on a shared screen keeps the rolled pick.
+   */
+  public rollRandomOpponent = (): void => {
+    if (this.isOnline()) return;
+    if (this.isVsAi()) this.setOpponentChoice('random');
+    const { localTeam } = this.input.getConfig();
+    const team: Team = localTeam === 0 ? 1 : 0;
+    const current = this.roster[team];
+    let pick = resolveOpponentChoice('random');
+    for (let tries = 0; pick === current && PLAYABLE_WARRIOR_IDS.length > 1 && tries < 8; tries++) {
+      pick = resolveOpponentChoice('random');
+    }
+    this.setWarrior(team, pick);
+    this.notifyRoster();
+  };
+
   public subscribeHud = (listener: () => void): (() => void) => {
     this.hudListeners.add(listener);
     return () => {

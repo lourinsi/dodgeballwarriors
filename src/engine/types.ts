@@ -28,6 +28,21 @@ export interface PlayerInput {
 
 export type FighterStatusType = 'invulnerable' | 'slowed';
 
+/**
+ * What a skill actually does on the court, shown on Warrior Select and used for match stats:
+ * only 'projectile' skills count as thrown projectiles; every other active cast is a Special.
+ *  projectile - flies across the court (balls, embers, swords, Hellfire columns...)
+ *  melee      - a reaching body attack (Tentacle Slap)
+ *  beam       - a steerable channelled ray (Sunray)
+ *  breath     - a slow wall of fire creeping down the court (Hellfire)
+ *  strike     - lands from above at a spot (God's Hand)
+ *  defense    - armor, parries, absorbs, thorns
+ *  summon     - puts a unit on the court (Winion)
+ *  buff       - a self power-up stance (Rage, Ritual, Speed of Sound)
+ *  mobility   - movement / evasion (Cat Leap)
+ */
+export type AttackType = 'projectile' | 'melee' | 'beam' | 'breath' | 'strike' | 'defense' | 'summon' | 'buff' | 'mobility';
+
 /** 'lingering' = damage-over-time ticks (Sunray beam) */
 /** 'lingering' = Sunray ticks, 'burn' = Hellfire ticks */
 export type DamageType = 'standard' | 'lingering' | 'burn';
@@ -195,6 +210,10 @@ export interface FighterState {
   hitsLanded: number;
   dodgesCount: number;
   damageDealt: number;
+  /** Projectiles launched (balls, globs, swords, Winion eyeballs; not Hellfire, a Special) */
+  projectilesThrown: number;
+  /** Non-projectile active casts: W / E skills whose attackType is not 'projectile' */
+  specialsUsed: number;
 }
 
 export interface FighterHud {
@@ -330,6 +349,11 @@ export interface Projectile {
    * Winions only block basic attacks; ultimates kill them without being stopped.
    */
   isUltimate?: boolean;
+  /**
+   * Not a thrown projectile, just riding the projectile system (Hellfire columns): never
+   * counted as a projectile in the match stats and never eaten by Soul Siphon
+   */
+  isSpecial?: boolean;
   /** Winions this ultimate has destroyed so far (Hellfire weakens per Winion, absorbed at 3) */
   winionsDestroyed?: number;
   /** God's Knight Sacred Sword: plants into the floor at the far baseline */
@@ -408,7 +432,7 @@ export interface WarriorDefinition {
    * Optional named Q skill. Standard mode fires `onAutoAttackCycle` every
    * `attackInterval`; Classic mode calls `onPrimary` (default: a standard throw).
    */
-  primary?: { name: string; shortLabel: string; description: string };
+  primary?: { name: string; shortLabel: string; description: string; attackType?: AttackType };
   onPrimary?: (fighter: FighterState, sim: GameSimulation) => void;
   /** Q is temporarily unavailable (e.g. God's Knight casting God's Hand); auto Q waits */
   canPrimary?: (fighter: FighterState, sim: GameSimulation) => boolean;
@@ -422,6 +446,7 @@ export interface WarriorDefinition {
     shortLabel: string;
     icon: string;
     description: string;
+    attackType: AttackType;
     maxCooldown: number;
     /**
      * A toggle (Iron Hide, Flick): in Classic onUse runs once per fresh W press (no throw
@@ -435,6 +460,7 @@ export interface WarriorDefinition {
     shortLabel: string;
     icon?: string;
     description: string;
+    attackType: AttackType;
     maxCooldown: number;
     /**
      * 'leap' (default): invulnerable jump. 'skill': any other active.

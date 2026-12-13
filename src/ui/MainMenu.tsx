@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { soundManager } from '../audio/soundManager';
 import { getTeamPalette } from '../engine/constants';
 import type { GameSession } from '../game/session';
+import { GAME_VERSION } from '../game/version';
 import type { OnlineSession } from '../net/onlineSession';
 import { ControlModeToggle, SettingsButton, blurOnClick } from './controls';
 import { TitleLogo } from './TitleLogo';
@@ -36,7 +37,10 @@ export function MainMenu({ session, online }: { session: GameSession; online: On
           'linear-gradient(180deg, rgba(14,26,22,0.78) 0%, rgba(14,26,22,0.45) 22%, rgba(14,26,22,0) 40%, rgba(7,11,20,0) 68%, rgba(7,11,20,0.45) 100%)',
       }}
     >
-      <div className="flex justify-end gap-2">
+      <div className="flex items-start justify-end gap-2">
+        <span className="mr-auto mt-1 select-none rounded-full border border-white/15 bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-slate-300/90 backdrop-blur-sm">
+          Patch {GAME_VERSION}
+        </span>
         <ControlModeToggle session={session} />
         <SettingsButton size="md" />
       </div>

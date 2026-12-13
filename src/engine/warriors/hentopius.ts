@@ -101,12 +101,14 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
   },
   primary: {
     name: 'Ink',
+    attackType: 'projectile',
     shortLabel: 'Ink',
     description: `Spits ${INK_BURST_COUNT} rapid ink globs. Each deals ${n(INK_BASE_DAMAGE)} (+1 per Ink stack the target already has, like every hit) and adds a stack (permanent, max ${INK_MAX_STACKS}: up to ${n(INK_BASE_DAMAGE + INK_MAX_STACKS)} dmg a glob). ${n(INK_SPIT_COOLDOWN_SEC)}s cooldown.`,
   },
   onPrimary: castInk,
   secondary: {
     name: 'Flick',
+    attackType: 'defense',
     shortLabel: 'FLICK',
     icon: '🌀',
     description: `Toggle: arm a spinning tentacle that flicks the first enemy attack to touch you. A projectile (even Hellfire) is batted straight at where the opponent stands, ${n(TENTACLE_DEFLECT_SPEED_MULT)}x faster and ${n(FLICK_SIZE_MULT)}x larger; a Sunray is shoved to the far edge; a Tentacle Slap is parried. Press W again to disarm. ${n(TENTACLE_DEFLECT_COOLDOWN_SEC)}s cooldown after a flick.`,
@@ -116,6 +118,7 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
   },
   ultimate: {
     name: 'Tentacle Slap',
+    attackType: 'melee',
     shortLabel: 'SLAP',
     icon: '🐙',
     description: `A giant tentacle thrusts straight down your lane to the far end (it moves with you while it winds out, and locks where it lands): ${n(TENTACLE_SLAP_DAMAGE)} dmg. There it sweeps ${n(TENTACLE_SWEEP_LENGTH)} units sideways toward where the enemy stands at that moment (it picks the side once, it does not home): ${n(TENTACLE_SWEEP_DAMAGE)} dmg, a second hit on top of the thrust if it caught them too. Like Hellfire, the thrust crushes enemy Winions in the lane: after the 1st it deals half damage, and the 2nd stops it (no sweep). Winions cannot block the sweep. ${n(TENTACLE_SLAP_COOLDOWN_SEC)}s cooldown.`,

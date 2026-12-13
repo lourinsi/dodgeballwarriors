@@ -2,7 +2,7 @@ import {
   TAUNT_DURATION_SEC,
   DOUBLE_PAW_DELAY_SEC,
 } from '../constants';
-import type { FighterState, WarriorDefinition } from '../types';
+import type { AttackType, FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 
 export const STANDARD_LEAP_DURATION_SEC = 0.85;
@@ -23,6 +23,8 @@ export interface StandardKitWarriorConfig {
   classicQCooldown: number;
   classicWCooldown: number;
   ultimate: { name: string; shortLabel: string; description?: string; maxCooldown: number };
+  /** Leap ultimates are evasion: 'mobility' unless overridden */
+  ultimateAttackType?: AttackType;
   /** Queue a second shot per cycle (Cat's Double Paw) */
   doubleShot?: boolean;
   /** Balls thrown mid-leap are aimed at the opponent (Cat Leap) */
@@ -60,6 +62,7 @@ export function createStandardKitWarrior(
       description:
         config.ultimate.description ??
         'Leaps into the air to dodge incoming attacks.',
+      attackType: config.ultimateAttackType ?? 'mobility',
       maxCooldown: config.ultimate.maxCooldown,
     },
 

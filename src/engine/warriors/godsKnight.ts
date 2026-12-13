@@ -88,6 +88,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
   },
   primary: {
     name: 'Sacred Sword',
+    attackType: 'projectile',
     shortLabel: 'Sword',
     description:
       `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. It plants at the far baseline as a 2.5s hazard (${GK_SWORD_TICK_DAMAGE} dps). Several swords can be out at once, and you keep throwing with the shield up. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
@@ -96,6 +97,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
   canPrimary: canThrowSword,
   secondary: {
     name: 'Divine Aegis',
+    attackType: 'defense',
     shortLabel: 'AEGIS',
     icon: '🛡️',
     description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry: every ball or Hellfire column that reaches you is launched diagonally across the court, away from the side you stand on, and bounces off the side walls. It also blocks a Sunray (shoving the beam to the far edge) and a Tentacle Slap. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
@@ -104,6 +106,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
   },
   ultimate: {
     name: "God's Hand",
+    attackType: 'strike',
     shortLabel: 'HAND',
     icon: '✊',
     description:

@@ -306,6 +306,8 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     hitsLanded: 0,
     dodgesCount: 0,
     damageDealt: 0,
+    projectilesThrown: 0,
+    specialsUsed: 0,
   };
 }
 
@@ -554,6 +556,16 @@ export class GameSimulation {
 
   private emit(event: SimEvent): void {
     this.events.push(event);
+  }
+
+  /**
+   * Match stats: a W / E cast that is not itself a projectile counts as a Special
+   * (projectile skills are already counted by their 'throw' events)
+   */
+  private noteSkillCast(fighter: FighterState, slot: 'w' | 'e'): void {
+    const warrior = getWarriorDefinition(fighter.warriorId);
+    const type = slot === 'w' ? warrior.secondary?.attackType : warrior.ultimate.attackType;
+    if (type && type !== 'projectile') fighter.specialsUsed += 1;
   }
 
   /** Lets warrior kits announce skill events (VFX / SFX / popups) */
@@ -909,6 +921,8 @@ export class GameSimulation {
       unblockableByShield?: boolean;
       /** Label as an ultimate-class attack (default: basic attack) */
       isUltimate?: boolean;
+      /** Not a real projectile (Hellfire columns): a Special in the stats, immune to Soul Siphon */
+      isSpecial?: boolean;
       isSword?: boolean;
     },
   ): Projectile {
@@ -963,6 +977,8 @@ export class GameSimulation {
     if (opts.burnShared) projectile.burnShared = true;
     if (opts.unblockableByShield) projectile.unblockableByShield = true;
     if (opts.isUltimate) projectile.isUltimate = true;
+    if (opts.isSpecial) projectile.isSpecial = true;
+    else fighter.projectilesThrown += 1;
     if (opts.isSword) {
       projectile.isSword = true;
       projectile.swordOf = fighter.team;
@@ -1128,7 +1144,9 @@ export class GameSimulation {
           if (input.w && !wBlocked) {
             // Toggles flip once per fresh press; everything else is a throw-like cast
             if (warrior.secondary?.toggle) {
-              if (!fighter.wWasDown && fighter.wCooldown <= 0) warrior.secondary.onUse(fighter, this);
+              if (!fighter.wWasDown && fighter.wCooldown <= 0 && warrior.secondary.onUse(fighter, this)) {
+                this.noteSkillCast(fighter, 'w');
+              }
             } else {
               this.tryManualThrow(fighter, 'w');
             }
@@ -1140,8 +1158,8 @@ export class GameSimulation {
           this.updateSosChannel(fighter, input.ult, dt, casting);
         } else if (warrior.ultimate.kind === 'stance') {
           // One action per press (start / cancel); the kit owns its cooldown
-          if (input.ult && !fighter.ultWasDown && !casting) {
-            warrior.onUseUltimate(fighter, this);
+          if (input.ult && !fighter.ultWasDown && !casting && warrior.onUseUltimate(fighter, this)) {
+            this.noteSkillCast(fighter, 'e');
           }
         } else if (input.ult && !casting) {
           this.tryUseUltimate(fighter);
@@ -2038,6 +2056,7 @@ export class GameSimulation {
       fighter.wCooldown <= 0 &&
       warrior.secondary.onUse(fighter, this)
     ) {
+      this.noteSkillCast(fighter, 'w');
       fighter.wCdMult = this.castCooldownMult(fighter);
       fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
     }
@@ -2066,6 +2085,7 @@ export class GameSimulation {
     const warrior = getWarriorDefinition(fighter.warriorId);
     if (slot === 'w' && warrior.secondary) {
       if (!warrior.secondary.onUse(fighter, this)) return;
+      this.noteSkillCast(fighter, 'w');
       fighter.wCdMult = this.castCooldownMult(fighter);
       fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
     } else {
@@ -2146,6 +2166,7 @@ export class GameSimulation {
     fighter.attackTimer = 0;
     fighter.qCooldown = 0;
     // The cooldown starts when the supersonic run is over, not here
+    this.noteSkillCast(fighter, 'e');
     this.emit({ type: 'speed_of_sound', team: fighter.team, x: fighter.x, z: fighter.z, evade: chance });
   }
 
@@ -2302,6 +2323,7 @@ export class GameSimulation {
       isInvisible: false,
     };
     this.state.projectiles.push(projectile);
+    this.state.fighters[winion.ownerTeam].projectilesThrown += 1;
     this.emit({
       type: 'throw',
       team: winion.ownerTeam,
@@ -2341,6 +2363,7 @@ export class GameSimulation {
     if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.hp <= 0) return;
     witch.witchChanneling = true;
     witch.witchBrewActive = true;
+    this.noteSkillCast(witch, 'e');
     witch.witchTickTimer = 0;
     witch.witchRitualTime = 0;
     this.emit({
@@ -2405,6 +2428,7 @@ export class GameSimulation {
     if (fighter.ultCooldown > 0) return;
     if (warrior.onUseUltimate(fighter, this)) {
       fighter.ultCooldown = fighter.ultMaxCooldown;
+      this.noteSkillCast(fighter, 'e');
     }
   }
 

@@ -93,12 +93,14 @@ export const BOAR_WARRIOR: WarriorDefinition = {
   },
   primary: {
     name: 'Mud Throw',
+    attackType: 'projectile',
     shortLabel: 'Mud',
     description: `Hurls a mud boulder (15 dmg). Twice the size and ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg while raging; a raging boulder also smashes through the first Winion in its way (at half damage and half size). 1s cooldown.`,
   },
   onPrimary: throwMud,
   secondary: {
     name: 'Iron Hide',
+    attackType: 'defense',
     shortLabel: 'HIDE',
     icon: '🛡️',
     description: `Toggle mud armor (on from the start): ${IRON_HIDE_ARMOR} armor soaks damage before your HP. When it runs out it shatters, staggering you (${pct(IRON_HIDE_BREAK_SLOW_MULT)}% slow for ${IRON_HIDE_BREAK_SLOW_SEC}s). It soaks damage only: slows and interrupts still land. Armor left when you take it off is kept. Heavy: ${pct(IRON_HIDE_UP_MOVE_MULT)}% slower while on, ${pct(IRON_HIDE_DOWN_MOVE_MULT)}% slower while broken (no penalty while merely off). The ${IRON_HIDE_COOLDOWN_SEC}s cooldown starts when it breaks (re-armed automatically in Standard mode).`,
@@ -108,6 +110,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
   },
   ultimate: {
     name: 'Rage',
+    attackType: 'buff',
     shortLabel: 'RAGE',
     icon: '🔥',
     description: `Charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with a ${BOAR_RAGE_SHIELD} HP damage shield (when it breaks, your Rage ends and you charge home) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg, that it takes two Winions to stop. Raging shrugs off every slow (debuffs and Poop alike): they pause and come back once you are home. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown, starting when the rage ends.`,

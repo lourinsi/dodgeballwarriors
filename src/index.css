@@ -828,3 +828,271 @@ body,
     animation: none;
   }
 }
+
+/* ---------------- Warrior Select (src/ui/WarriorSelect.tsx) ---------------- */
+.select-title {
+  font-family: "Arial Black", "Segoe UI Black", Impact, system-ui, sans-serif;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px #020617;
+  text-shadow: 0 3px 0 #020617;
+}
+
+/* Team-colored floor glow behind each pedestal (the 3D figurine stands in front) */
+.select-glow-left {
+  background: radial-gradient(ellipse 70% 55% at 55% 62%, color-mix(in srgb, var(--glow) 26%, transparent), transparent 72%);
+}
+
+.select-glow-right {
+  background: radial-gradient(ellipse 70% 55% at 45% 62%, color-mix(in srgb, var(--glow) 26%, transparent), transparent 72%);
+}
+
+.vs-bolt {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 84px;
+  height: 84px;
+}
+
+.vs-bolt-flash {
+  position: absolute;
+  font-size: 74px;
+  line-height: 1;
+  filter: drop-shadow(0 0 14px rgba(251, 146, 60, 0.95));
+  animation: vs-flicker 1.8s ease-in-out infinite;
+}
+
+.vs-bolt-text {
+  position: relative;
+  font-family: "Arial Black", "Segoe UI Black", Impact, system-ui, sans-serif;
+  font-style: italic;
+  font-size: 40px;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  background: linear-gradient(180deg, #fff7c2 0%, #fcd34d 45%, #f97316 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 2px #7c2d12;
+  filter: drop-shadow(0 3px 0 #431407) drop-shadow(0 0 10px rgba(251, 146, 60, 0.7));
+}
+
+@keyframes vs-flicker {
+  0%, 100% { opacity: 0.9; transform: scale(1) rotate(-6deg); }
+  45% { opacity: 1; transform: scale(1.08) rotate(-2deg); }
+  50% { opacity: 0.65; }
+  55% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vs-bolt-flash { animation: none; }
+}
+
+/* ---------------- Match end screen (src/ui/MatchEndScreen.tsx) ---------------- */
+@keyframes end-screen-in {
+  0% { opacity: 0; transform: scale(0.9) translateY(14px); }
+  70% { transform: scale(1.02); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* Let the K.O.! slam land before the celebration pops in */
+.end-screen-in {
+  animation: end-screen-in 320ms cubic-bezier(0.2, 0.9, 0.3, 1.2) 900ms both;
+}
+
+.end-chip {
+  border-radius: 999px;
+  border: 2px solid #fde68a;
+  background: linear-gradient(180deg, #fcd34d 0%, #d97706 100%);
+  padding: 2px 14px;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #451a03;
+  box-shadow: 0 3px 0 #92400e, 0 0 16px rgba(251, 191, 36, 0.45);
+}
+
+.end-ribbon {
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.5));
+}
+
+.end-ribbon-face {
+  position: relative;
+  z-index: 1;
+  margin: 0 22px;
+  border-radius: 10px;
+  border: 3px solid #fcd34d;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ribbon) 80%, white) 0%, var(--ribbon) 45%, var(--ribbon-dark) 100%);
+  padding: 6px 10px 8px;
+  text-align: center;
+}
+
+.end-ribbon-tail {
+  position: absolute;
+  top: 14px;
+  width: 44px;
+  height: calc(100% - 10px);
+  background: var(--ribbon-dark);
+  border: 3px solid #b45309;
+}
+
+.end-ribbon-tail-left {
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 30% 50%);
+}
+
+.end-ribbon-tail-right {
+  right: 0;
+  clip-path: polygon(0 0, 100% 0, 70% 50%, 100% 100%, 0 100%);
+}
+
+.end-headline {
+  font-family: "Arial Black", "Segoe UI Black", Impact, system-ui, sans-serif;
+  font-weight: 900;
+  line-height: 1;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #fffbe6 0%, #fde047 45%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 1.5px #7c2d12;
+  filter: drop-shadow(0 3px 0 #431407);
+}
+
+.end-headline-defeat {
+  background: linear-gradient(180deg, #f8fafc 0%, #cbd5e1 50%, #94a3b8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-stroke: 1.5px #0f172a;
+}
+
+.end-rays {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 280px;
+  height: 280px;
+  margin: -140px 0 0 -140px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, color-mix(in srgb, #fde68a 55%, transparent) 0%, transparent 55%),
+    repeating-conic-gradient(color-mix(in srgb, var(--ray) 30%, transparent) 0deg 9deg, transparent 9deg 22deg);
+  mask-image: radial-gradient(circle, black 30%, transparent 70%);
+  -webkit-mask-image: radial-gradient(circle, black 30%, transparent 70%);
+}
+
+.end-rays-spin {
+  animation: end-rays-spin 18s linear infinite;
+}
+
+@keyframes end-rays-spin {
+  to { transform: rotate(360deg); }
+}
+
+.end-crown {
+  font-size: 34px;
+  line-height: 1;
+  margin-bottom: -12px;
+  position: relative;
+  z-index: 1;
+  transform: rotate(-8deg);
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+}
+
+.end-winner-bob {
+  animation: end-winner-bob 1.6s ease-in-out infinite;
+}
+
+@keyframes end-winner-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+.end-podium {
+  margin-top: -6px;
+  width: 132px;
+  height: 22px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #fde68a 0%, #d97706 60%, #92400e 100%);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.5), 0 0 22px rgba(251, 191, 36, 0.45);
+}
+
+.end-gg-sign {
+  transform: rotate(-10deg);
+  border-radius: 4px;
+  border: 2px solid #78350f;
+  background: #fef3c7;
+  padding: 0 7px;
+  font-family: "Arial Black", "Segoe UI Black", Impact, system-ui, sans-serif;
+  font-size: 15px;
+  color: #451a03;
+  box-shadow: 0 3px 0 #78350f;
+}
+
+.end-card {
+  margin-top: 26px;
+  border-radius: 22px;
+  border: 3px solid #fbbf24;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.97) 0%, rgba(2, 6, 23, 0.97) 100%);
+  padding: 10px 10px 8px;
+  box-shadow: 0 0 0 2px #78350f, 0 14px 30px rgba(0, 0, 0, 0.55), 0 0 26px rgba(251, 191, 36, 0.25);
+}
+
+.end-pennant {
+  clip-path: polygon(0 0, 100% 0, 100% 82%, 50% 100%, 0 82%);
+  border-top: 3px solid #fde68a;
+}
+
+.end-btn {
+  border-radius: 16px;
+  padding: 11px 10px;
+  font-size: 16px;
+  font-weight: 900;
+  color: #f8fafc;
+  transition: transform 80ms ease-out, filter 120ms;
+}
+
+.end-btn:active {
+  transform: translateY(3px);
+}
+
+.end-btn-menu {
+  background: linear-gradient(180deg, #475569 0%, #1e293b 100%);
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 4px 0 #020617;
+}
+
+.end-btn-rematch {
+  font-size: 18px;
+  letter-spacing: 0.04em;
+  background: linear-gradient(180deg, #38bdf8 0%, #2563eb 100%);
+  border: 3px solid #fbbf24;
+  box-shadow: 0 4px 0 #1e3a8a, 0 0 18px rgba(56, 189, 248, 0.45);
+}
+
+.end-btn-voted {
+  background: linear-gradient(180deg, #34d399 0%, #059669 100%);
+  box-shadow: 0 4px 0 #064e3b;
+}
+
+.end-confetti {
+  position: absolute;
+  top: -20px;
+  border-radius: 2px;
+  opacity: 0;
+  animation-name: end-confetti-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes end-confetti-fall {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg); }
+  90% { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(var(--drift), 105vh, 0) rotate(var(--spin)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .end-confetti { display: none; }
+  .end-rays-spin, .end-winner-bob { animation: none; }
+}

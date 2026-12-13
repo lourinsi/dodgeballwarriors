@@ -47,12 +47,14 @@ export const SUN_WARRIOR: WarriorDefinition = {
   },
   primary: {
     name: 'Solar Orb',
+    attackType: 'projectile',
     shortLabel: 'Orb',
     description: 'Throws a blazing orb (15 dmg). 1s cooldown.',
   },
   onPrimary: fireSolarOrb,
   secondary: {
     name: 'Sun Star',
+    attackType: 'defense',
     shortLabel: 'STAR',
     icon: '🌟',
     description: `Thorns for 2.2s: every enemy ball that hits you deals ${SUN_THORNS_DAMAGE} damage back to the thrower (+1 per Ink stack on them). 7s cooldown.`,
@@ -61,6 +63,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
   },
   ultimate: {
     name: 'Sunray',
+    attackType: 'beam',
     shortLabel: 'RAY',
     icon: '☀️',
     description: 'Root yourself and fire a beam for 1.5s (5 dmg / 0.25s). Move to steer it. The beam is a little shorter than the court diagonal, so from mid-court it cannot reach the far left or right edge: hide there. 9s cooldown.',

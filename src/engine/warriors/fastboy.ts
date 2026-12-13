@@ -65,12 +65,14 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
   },
   primary: {
     name: 'Dash Ball',
+    attackType: 'projectile',
     shortLabel: 'Dash',
     description: `Throws a speed ball (${STANDARD_ATTACK_DAMAGE} dmg). ${FASTBOY_DASH_BALL_COOLDOWN_SEC}s cooldown. During Speed of Sound: 0.22s cooldown, 2x speed, ${SOS_Q_DAMAGE} dmg each, and each one is aimed at where the enemy stands.`,
   },
   onPrimary: fireDashBall,
   secondary: {
     name: 'Homing Ball',
+    attackType: 'projectile',
     shortLabel: 'HOME',
     icon: '🎯',
     description: `A slow ball that surges to 4x speed past midcourt and curves at the enemy for 0.5s. Against a raging Boar holding the midline it turns sideways there and chases him along the line until it hits him or the wall. 15 dmg + 2s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow.`,
@@ -79,6 +81,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
   },
   ultimate: {
     name: 'Speed of Sound',
+    attackType: 'buff',
     shortLabel: 'SONIC',
     icon: '⚡',
     description: `HOLD to charge (up to ${SOS_CHANNEL_MAX_SEC}s): you crawl at ${Math.round(SELF_CAST_SPEED_MULT * 100)}% speed and cannot cast, and your evade chance climbs from 0% to 100%. Release to go supersonic for ${SOS_DURATION_SEC}s at no charge, scaling up to ${SOS_MAX_DURATION_SEC}s at full charge: 1.85x speed, no Q cooldown, 2x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy, and that evade chance against every attack. Costs ${SOS_HP_COST} HP. When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower for ${SOS_CRAMP_SEC}s. The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts when the supersonic run ends; a charge that gets interrupted costs no cooldown.`,

@@ -35,13 +35,14 @@ function fireEmber(fighter: FighterState, sim: GameSimulation): void {
 
 /**
  * Soul Siphon target: the nearest enemy projectile that has crossed onto
- * Demzo's half (z > 0 for team 0, z < 0 for team 1). Planted swords don't count.
+ * Demzo's half (z > 0 for team 0, z < 0 for team 1). Planted swords and Hellfire don't count.
  */
 export function findSiphonTarget(fighter: FighterState, sim: GameSimulation): Projectile | null {
   let best: Projectile | null = null;
   let bestDist = Infinity;
   for (const proj of sim.getState().projectiles) {
-    if (proj.ownerTeam === fighter.team || proj.isStuckSword) continue;
+    // Only real projectiles: planted swords and Hellfire columns (a Special) can't be eaten
+    if (proj.ownerTeam === fighter.team || proj.isStuckSword || proj.isSpecial) continue;
     const onMySide = fighter.team === 0 ? proj.z > 0 : proj.z < 0;
     if (!onMySide) continue;
     const d = Math.hypot(proj.x - fighter.x, proj.z - fighter.z);
@@ -119,6 +120,7 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
       visualType: 'demzo_hellfire',
       burnShared: true,
       isUltimate: true,
+      isSpecial: true,
       swapHand: false,
     });
     sim.startHellfireSpread(column, lane, centerX);
@@ -150,25 +152,28 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
   innate: {
     name: 'Ember Toss & Soul Siphon',
     description:
-      `Auto-throws an ember every ${DEMZO_EMBER_COOLDOWN_SEC}s. Soul Siphon eats enemy balls that cross onto his half (+5 HP, grows bigger).`,
+      `Auto-throws an ember every ${DEMZO_EMBER_COOLDOWN_SEC}s. Soul Siphon eats enemy projectiles that cross onto his half (+5 HP, grows bigger).`,
   },
   primary: {
     name: 'Ember Toss',
+    attackType: 'projectile',
     shortLabel: 'Ember',
     description: `Throws a burning ember (15 dmg). ${DEMZO_EMBER_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: fireEmber,
   secondary: {
     name: 'Soul Siphon',
+    attackType: 'defense',
     shortLabel: 'SOUL',
     icon: '👻',
     description:
-      `Stretchy arms eat the nearest enemy ball on your half: +${SIPHON_HEAL} HP and +${Math.round(SIPHON_GROWTH_PER_STACK * 100)}% size (up to ${SIPHON_MAX_STACKS} souls), then ${DEMZO_DIGEST_SEC}s digesting (you move and cast normally; only Soul Siphon waits). Only fires if there is a ball to eat and you are not at full HP.`,
+      `Stretchy arms eat the nearest enemy projectile on your half (not Hellfire, slaps, beams or other specials): +${SIPHON_HEAL} HP and +${Math.round(SIPHON_GROWTH_PER_STACK * 100)}% size (up to ${SIPHON_MAX_STACKS} souls), then ${DEMZO_DIGEST_SEC}s digesting (you move and cast normally; only Soul Siphon waits). Only fires if there is a projectile to eat and you are not at full HP.`,
     maxCooldown: SIPHON_COOLDOWN_SEC,
     onUse: soulSiphon,
   },
   ultimate: {
     name: 'Hellfire Firestorm',
+    attackType: 'breath',
     shortLabel: 'FIRE',
     icon: '🔥',
     description:
