@@ -3,6 +3,7 @@ import {
   GK_PARRY_SEC,
   GK_SWORD_COOLDOWN_SEC,
   GK_SWORD_RADIUS,
+  GK_SWORD_HIT_DAMAGE,
   GK_SWORD_SPEED,
   GK_SWORD_TICK_DAMAGE,
   GODS_HAND_COOLDOWN_SEC,
@@ -20,14 +21,14 @@ function canThrowSword(fighter: FighterState, sim: GameSimulation): boolean {
   return !sim.hasSwordOut(fighter);
 }
 
-/** Q: Sacred Sword - pierces (5 dmg / 1s contact), then plants at the far baseline for 2.5s */
+/** Q: Sacred Sword - pierces (10 dmg on its first hit, then 5 dmg / 1s contact), then plants at the far baseline for 2.5s */
 function throwSword(fighter: FighterState, sim: GameSimulation): void {
   if (!canThrowSword(fighter, sim)) return;
   sim.spawnProjectile(fighter, {
     visualType: 'gk_sword',
     speed: GK_SWORD_SPEED,
     radius: GK_SWORD_RADIUS,
-    damage: GK_SWORD_TICK_DAMAGE,
+    damage: GK_SWORD_HIT_DAMAGE,
     pierce: true,
     isSword: true,
   });
@@ -63,7 +64,7 @@ function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
 
 /**
  * God's Knight - the holy paladin.
- *  Q Sacred Sword (1.8s): piercing sword that plants at the far baseline (2.5s hazard).
+ *  Q Sacred Sword (1.8s): piercing sword (10 dmg first hit, then 5 dps) that plants at the far baseline (2.5s hazard, 5 dps).
  *                          Only one sword at a time: Q stays locked until it despawns.
  *  W Divine Aegis (7.0s): shield up until the first hit, then a 2s active parry: every ball
  *                          is launched diagonally (away from his side) and bounces off the walls.
@@ -89,7 +90,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     name: 'Sacred Sword',
     shortLabel: 'Sword',
     description:
-      'Piercing sword (5 dmg, 5 dps while in contact) that plants at the far baseline as a 2.5s hazard. One sword at a time: locked while it flies or stays planted, and while the shield is up. 1.8s cooldown.',
+      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. It plants at the far baseline as a 2.5s hazard (${GK_SWORD_TICK_DAMAGE} dps). One sword at a time: locked while it flies or stays planted, and while the shield is up. 1.8s cooldown.`,
   },
   onPrimary: throwSword,
   canPrimary: canThrowSword,

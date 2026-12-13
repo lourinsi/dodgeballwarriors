@@ -15,6 +15,7 @@ import {
   FLICK_SIZE_MULT,
   GK_SWORD_GROUND_SEC,
   GK_SWORD_STICK_Z,
+  GK_SWORD_TICK_DAMAGE,
   GK_SWORD_TICK_SEC,
   GODS_HAND_CAST_SEC,
   GODS_HAND_DAMAGE,
@@ -109,7 +110,8 @@ import {
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
   THROW_ANIM_DURATION_SEC,
-  HELLFIRE_WINION_ABSORB,
+  ULT_WINION_ABSORB,
+  ULT_WINION_SHRINK_MULT,
   WINION_LIFESPAN_SEC,
   WINION_EYEBALL_DAMAGE,
   WINION_EYEBALL_RADIUS,
@@ -1482,7 +1484,7 @@ export class GameSimulation {
       this.emit({ type: 'tentacle_slap', team: hen.team, x: target.x, z: target.z, hit: false, damage: 0 });
       return;
     }
-    // (Iron Hide armor soaks part of the damage in dealDamage; the snare and interrupt land)
+    // (Iron Hide armor soaks part of the damage in dealDamage; the snare still lands)
     const base = sweep ? TENTACLE_SWEEP_DAMAGE : TENTACLE_SLAP_DAMAGE;
     // A Winion the thrust plowed through halves the thrust (10 -> 5). Winions only ever
     // stop the initial thrust: the sweep cannot be blocked or weakened by them
@@ -1675,7 +1677,8 @@ export class GameSimulation {
     const span = (proj.spreadToZ ?? proj.z) - from;
     const t = Math.abs(span) < 1e-6 ? 1 : clamp((proj.z - from) / span, 0, 1);
     proj.x = (proj.spreadCenterX ?? proj.x) + lane * (HELLFIRE_START_SPACING + (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * t);
-    proj.halfWidth = HELLFIRE_START_HALF_WIDTH + (HELLFIRE_END_HALF_WIDTH - HELLFIRE_START_HALF_WIDTH) * t;
+    proj.halfWidth =
+      (HELLFIRE_START_HALF_WIDTH + (HELLFIRE_END_HALF_WIDTH - HELLFIRE_START_HALF_WIDTH) * t) * (proj.sizeMult ?? 1);
     proj.vx =
       t < 1 && Math.abs(span) > 1e-6
         ? (lane * (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * Math.abs(proj.vz)) / Math.abs(span)
@@ -2516,6 +2519,8 @@ export class GameSimulation {
           proj.vz = 0;
           proj.isStuckSword = true;
           proj.groundTimer = GK_SWORD_GROUND_SEC;
+          // Planted: only the 5 dps hazard is left (the 10-dmg flight hit is spent)
+          proj.damage = GK_SWORD_TICK_DAMAGE;
           this.emit({ type: 'sword_stuck', team: proj.ownerTeam, x: proj.x, z: proj.z });
         }
       }
@@ -2530,8 +2535,9 @@ export class GameSimulation {
       if (proj.isStealthEyeball) this.updateEyeballStealth(proj, target, dt);
 
       // An enemy Winion bodyguards its Witch: it absorbs the first BASIC attack that touches
-      // it and dies (balls, the Sacred Sword...). Hellfire is an ultimate: it kills each Winion
-      // it touches and halves its damage on the 1st kill and is absorbed by the 2nd.
+      // it and dies (balls, the Sacred Sword...). Ultimate-class shots (Hellfire, a raging Boar's
+      // boulder) kill each Winion they touch, halve their damage and size on the 1st kill and are
+      // absorbed by the 2nd.
       let absorbed = false;
       for (const guard of this.state.winions) {
         if (!guard.active || guard.ownerTeam !== targetTeam) continue;
@@ -2543,12 +2549,16 @@ export class GameSimulation {
         }
         const killed = (proj.winionsDestroyed ?? 0) + 1;
         proj.winionsDestroyed = killed;
-        if (killed >= HELLFIRE_WINION_ABSORB) {
+        if (killed >= ULT_WINION_ABSORB) {
           absorbed = true;
           break;
         }
         // Each Winion it survives halves the damage (once -> 1/2, twice -> absorbed); halves round up (5 -> 3)
         proj.damage = roundHalfUp(proj.damage * 0.5);
+        // ...and shrinks the whole shot (width, depth and, in the render, height)
+        proj.sizeMult = (proj.sizeMult ?? 1) * ULT_WINION_SHRINK_MULT;
+        proj.radius *= ULT_WINION_SHRINK_MULT;
+        if (proj.halfWidth !== undefined) proj.halfWidth *= ULT_WINION_SHRINK_MULT;
       }
       if (absorbed) continue;
       const dx = proj.x - target.x;
@@ -2641,6 +2651,8 @@ export class GameSimulation {
 
       this.dealDamage(attacker, target, damage, proj.damageType, impact.x, impact.z, true);
       this.applyProjectileEffects(proj, target);
+      // Sacred Sword: only its first hit deals the full GK_SWORD_HIT_DAMAGE; then it ticks for 5
+      if (proj.isSword) proj.damage = GK_SWORD_TICK_DAMAGE;
 
       // Sun Star thorns: every damaging enemy ball (or persistent tick) deals a fixed 1 back (Ink-amplified)
       this.applyThorns(attacker, target, damage);

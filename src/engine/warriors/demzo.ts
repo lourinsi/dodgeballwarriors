@@ -61,6 +61,8 @@ export function siphonScale(stacks: number): number {
 /** W: Soul Siphon - stretch out, eat an enemy ball, +5 HP, grow, digest for 2s (walk at half speed) */
 function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.demzoDigestTimer > 0) return false;
+  // Never at full HP: there is nothing to heal (declined = no cooldown spent)
+  if (fighter.hp >= fighter.maxHp) return false;
   const target = findSiphonTarget(fighter, sim);
   if (!target) return false;
 
@@ -162,7 +164,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'SOUL',
     icon: '👻',
     description:
-      'Stretchy arms eat the nearest enemy ball on your half: +5 HP and +8% size (up to 5 souls), then 2s digesting (you can still walk, at half speed, but no Q/E). Only fires if there is a ball to eat.',
+      'Stretchy arms eat the nearest enemy ball on your half: +5 HP and +8% size (up to 5 souls), then 2s digesting (you can still walk, at half speed, but no Q/E). Only fires if there is a ball to eat and you are not at full HP.',
     maxCooldown: SIPHON_COOLDOWN_SEC,
     onUse: soulSiphon,
   },

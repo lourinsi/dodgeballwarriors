@@ -317,6 +317,8 @@ export interface Projectile {
   spreadCenterX?: number;
   spreadFromZ?: number;
   spreadToZ?: number;
+  /** Hellfire size multiplier on the fan-out width (shrunk by each Winion it burns through) */
+  sizeMult?: number;
   /** Stun applied on hit (Fastboy Homing Ball) */
   stunOnHit?: number;
   /** Passes through the target, dealing `damage` once per tick interval of contact */

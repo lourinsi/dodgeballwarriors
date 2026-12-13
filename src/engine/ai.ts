@@ -13,6 +13,7 @@ import {
   TENTACLE_SWEEP_HALF_WIDTH,
   TENTACLE_SWEEP_LENGTH,
   TENTACLE_SWEEP_SEC,
+  ULT_WINION_ABSORB,
 } from './constants';
 import { currentMoveSpeed } from './movement';
 import {
@@ -138,16 +139,17 @@ export function computeAiInput(
   }
 
   // Our own Winion (Witch): a stationary bodyguard that eats the first enemy shot through it
+  // (an ultimate-class shot - Hellfire, a raging boulder - takes ULT_WINION_ABSORB of them)
   const myWinions = state.winions.filter((w) => w.active && w.ownerTeam === aiTeam);
   const winionGuards = (proj: Projectile): boolean =>
-    myWinions.some((w) => {
+    myWinions.filter((w) => {
       // Still in front of the Winion, and its lane runs through it
       const ahead = (w.z - proj.z) * Math.sign(proj.vz) > -0.1;
       if (!ahead) return false;
       const t = (w.z - proj.z) / proj.vz;
       const xAt = proj.x + proj.vx * Math.max(0, t);
       return Math.abs(xAt - w.x) < w.radius + (proj.halfWidth ?? proj.radius) - 0.08;
-    });
+    }).length >= (proj.isUltimate ? ULT_WINION_ABSORB - (proj.winionsDestroyed ?? 0) : 1);
   // The Winion nearest our lane (cover to heal behind)
   let coverWinion: (typeof myWinions)[number] | null = null;
   for (const w of myWinions) {
@@ -556,11 +558,12 @@ export function computeAiInput(
     // Homing Ball finds its own way once past midcourt
     secondaryW = canThrow && wReady && skillRoll(23);
   } else if (warriorId === 'demzo') {
-    // Soul Siphon: eat a ball that has crossed onto our half (W does nothing without one)
+    // Soul Siphon: eat a ball that has crossed onto our half (W does nothing without one,
+    // or at full HP)
     const onMyHalf = state.projectiles.some(
       (p) => p.ownerTeam !== aiTeam && !p.isStuckSword && (aiTeam === 0 ? p.z > 0 : p.z < 0),
     );
-    secondaryW = wReady && ai.demzoDigestTimer <= 0 && onMyHalf;
+    secondaryW = wReady && ai.demzoDigestTimer <= 0 && ai.hp < ai.maxHp && onMyHalf;
   } else if (warriorId === 'witch') {
     // Summon Winion: spammable (earlier ones stay) and its HP cost never kills (it stops at
     // 1 HP), so cast it whenever it is up

@@ -26,12 +26,15 @@ export function isBoarRaging(fighter: Readonly<FighterState>): boolean {
   return fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome;
 }
 
-/** Q: a mud boulder, twice the size and +5 damage while raging */
+/**
+ * Q: a mud boulder, twice the size and +5 damage while raging. The raging boulder is
+ * ultimate-class: a Winion does not stop it (the 2nd does; the 1st halves its damage and size).
+ */
 function throwMud(fighter: FighterState, sim: GameSimulation): void {
   sim.spawnProjectile(
     fighter,
     isBoarRaging(fighter)
-      ? { radius: BOAR_RAGE_MUD_RADIUS, damage: STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS }
+      ? { radius: BOAR_RAGE_MUD_RADIUS, damage: STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS, isUltimate: true }
       : {},
   );
 }
@@ -92,7 +95,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
   primary: {
     name: 'Mud Throw',
     shortLabel: 'Mud',
-    description: `Hurls a mud boulder (15 dmg). Twice the size and ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg while raging. 1s cooldown.`,
+    description: `Hurls a mud boulder (15 dmg). Twice the size and ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg while raging; a raging boulder also smashes through the first Winion in its way (at half damage and half size). 1s cooldown.`,
   },
   onPrimary: throwMud,
   secondary: {
@@ -108,7 +111,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
     name: 'Rage',
     shortLabel: 'RAGE',
     icon: '🔥',
-    description: `Charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with a ${BOAR_RAGE_SHIELD} HP damage shield (it slows you when it breaks) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown, starting when the rage ends.`,
+    description: `Charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with a ${BOAR_RAGE_SHIELD} HP damage shield (it slows you when it breaks) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg, that it takes two Winions to stop. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown, starting when the rage ends.`,
     maxCooldown: BOAR_RAGE_COOLDOWN_SEC,
     kind: 'stance',
   },

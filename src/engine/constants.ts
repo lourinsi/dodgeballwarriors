@@ -281,8 +281,13 @@ export const FLICK_MAX_BOUNCES = 4;
 export const FLICK_ANIM_SEC = 0.34;
 /** A slapped-away Sunray stays pinned at the far edge this long */
 export const SUNRAY_PUSH_LOCK_SEC = 0.45;
-/** Hellfire loses half its damage on the 1st Winion it destroys, and is absorbed by the 2nd */
-export const HELLFIRE_WINION_ABSORB = 2;
+/**
+ * Ultimate-class shots (Hellfire columns, Boar's raging mud boulder) are not stopped by the
+ * 1st Winion they destroy: they lose half their damage and are absorbed by the 2nd
+ */
+export const ULT_WINION_ABSORB = 2;
+/** ...and shrink to this share of their size (width, depth, height) for each Winion they get through */
+export const ULT_WINION_SHRINK_MULT = 0.5;
 /** Hentopius is slowed (the slowed debuff) this long when his Tentacle Slap is parried by a Flick or blocked by a shield */
 export const TENTACLE_BLOCKED_STUN_SEC = 2.0;
 
@@ -337,15 +342,16 @@ export const SIPHON_COOLDOWN_SEC = 5.0;
 export const SIPHON_HEAL = 5;
 export const SIPHON_MAX_STACKS = 10;
 /** +8% size and hitbox per soul (5 stacks = 1.40x) */
-export const SIPHON_GROWTH_PER_STACK = 0.20;
+export const SIPHON_GROWTH_PER_STACK = 0.15;
 export const DEMZO_DIGEST_SEC = 2.0;
 /** Demzo can walk while digesting, at this fraction of his speed */
 export const DEMZO_DIGEST_MOVE_MULT = 0.5;
 export const DEMZO_GRAB_SEC = 0.25;
-export const HELLFIRE_COOLDOWN_SEC = 7.0;
+
 /** Demzo Q Ember Toss */
 export const DEMZO_EMBER_COOLDOWN_SEC = 1.0;
 /** Very slow creep: ~4.5s to cross the court */
+export const HELLFIRE_COOLDOWN_SEC = 5.0;
 export const HELLFIRE_SPEED = 2.0;
 /**
  * Three deep flame columns (box hitbox; fighter radius is added on top) that fan out as
@@ -363,7 +369,7 @@ export const HELLFIRE_END_GAP_FIGHTERS = 2.2;
 export const HELLFIRE_END_SPACING =
   2 * HELLFIRE_END_HALF_WIDTH + HELLFIRE_END_GAP_FIGHTERS * 2 * FIGHTER_RADIUS;
 /** Demzo is rooted while he spews the firestorm */
-export const HELLFIRE_CAST_SEC = 1.0;
+export const HELLFIRE_CAST_SEC = 1.5;
 export const HELLFIRE_TICK_DAMAGE = 5;
 export const HELLFIRE_TICK_SEC = 0.25;
 
@@ -371,7 +377,9 @@ export const HELLFIRE_TICK_SEC = 0.25;
 export const GK_SWORD_SPEED = 10.5;
 export const GK_SWORD_COOLDOWN_SEC = 1.8;
 export const GK_SWORD_RADIUS = 0.52;
-/** Sacred Sword: 5 damage, at most once per second of contact (5 dps), in flight and planted */
+/** Sacred Sword: its first hit in flight deals this */
+export const GK_SWORD_HIT_DAMAGE = 10;
+/** ...after that (and once planted) 5 damage, at most once per second of contact (5 dps) */
 export const GK_SWORD_TICK_DAMAGE = 5;
 export const GK_SWORD_TICK_SEC = 1.0;
 /** Sword plants upright once |z| reaches this (just behind the target baseline) */
