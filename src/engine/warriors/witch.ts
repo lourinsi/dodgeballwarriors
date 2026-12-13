@@ -71,12 +71,14 @@ export const WITCH_WARRIOR: WarriorDefinition = {
   },
   primary: {
     name: 'Hex Bolt',
+    attackType: 'projectile',
     shortLabel: 'Hex',
     description: `A straight arcane bolt: ${n(WITCH_HEX_DAMAGE)} dmg. ${n(WITCH_HEX_COOLDOWN_SEC)}s cooldown. Can be cast during the Ritual.`,
   },
   onPrimary: castHexBolt,
   secondary: {
     name: 'Summon Winion',
+    attackType: 'summon',
     shortLabel: 'WINION',
     icon: '👁️',
     description: `Pay ${n(WITCH_WINION_HP_COST)} HP (never below 1) to summon a 1 HP Winion right in front of you. Spam it: your earlier Winions stay, lining up side by side. Each cannot move and expires after ${n(WINION_LIFESPAN_SEC)}s if nobody kills it. It spits a slow ${n(WINION_EYEBALL_DAMAGE)} dmg eyeball at the spot where the opponent stands: visible for ${n(WINION_EYEBALL_STEALTH_SEC)}s, then invisible until it is ${n(WINION_EYEBALL_REVEAL_DIST)} units from them. It absorbs the first basic attack (Q-type) that touches it and dies. Hellfire, a raging Boar's boulder and a Tentacle Slap thrust deal half damage after killing one (Hellfire and the boulder also shrink to half size), and are stopped by a second (Winions cannot block the slap's sweep); a Sunray is fully parried like a Flick (God's Hand ignores Winions). ${n(WITCH_WINION_COOLDOWN_SEC)}s cooldown.`,
@@ -85,6 +87,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
   },
   ultimate: {
     name: 'Ritual',
+    attackType: 'buff',
     shortLabel: 'RITUAL',
     icon: '🕯️',
     description: `Toggle a dark ritual: while it runs you crawl at ${Math.round(SELF_CAST_SPEED_MULT * 100)}% speed but can still cast Q and W, and every Q / W cast during the ritual gets 50% cooldown reduction (cooldowns already running are unchanged). Damage never interrupts it. No HP is drained or regained. Press again to turn it off. ${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starting when the ritual ends.`,

@@ -154,12 +154,14 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
   },
   primary: {
     name: 'Ember Toss',
+    attackType: 'projectile',
     shortLabel: 'Ember',
     description: `Throws a burning ember (15 dmg). ${DEMZO_EMBER_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: fireEmber,
   secondary: {
     name: 'Soul Siphon',
+    attackType: 'defense',
     shortLabel: 'SOUL',
     icon: '👻',
     description:
@@ -169,6 +171,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
   },
   ultimate: {
     name: 'Hellfire Firestorm',
+    attackType: 'projectile',
     shortLabel: 'FIRE',
     icon: '🔥',
     description:

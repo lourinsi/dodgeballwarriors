@@ -5,6 +5,7 @@ import { Vector3, type PerspectiveCamera as PerspectiveCameraImpl } from 'three'
 import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
+import { STAGE_CAM_DISTANCE, STAGE_CAM_HEIGHT, STAGE_LOOK_Y, STAGE_Z } from './turntable';
 
 const REFERENCE_PORTRAIT_ASPECT = 9 / 16;
 const HORIZONTAL_TELEPHOTO_FOV_DEG = 34;
@@ -21,7 +22,7 @@ export interface CameraRigProps {
 /**
  * Persistent camera director for every screen:
  * - menu: slow cinematic orbit above the sunlit court
- * - select: close-up hero shot of the local warrior on its pedestal
+ * - select: versus shot of both warriors on their pedestals
  * - countdown / playing / ended: Clash-style tabletop view with trauma shake
  *   and a gentle KO zoom
  * Glides between framings inside useFrame (zero React re-renders).
@@ -123,7 +124,6 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
     }
 
     const { phase } = session.getFlow();
-    const state = session.simulation.getState();
     const mirrorZ = localTeam === 0 ? 1 : -1;
     const targetPos = targetPosRef.current;
     const targetLook = targetLookRef.current;
@@ -136,11 +136,9 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
       targetLook.set(0, 0.4, 0);
       glideRate = 1.6;
     } else if (phase === 'select') {
-      // Hero shot in front of the local warrior (team 0 faces -Z, team 1 faces +Z)
-      const f = state.fighters[localTeam];
-      const facing = localTeam === 0 ? -1 : 1;
-      targetPos.set(f.x + 0.7, 1.6, f.z + facing * 3.6);
-      targetLook.set(f.x, 0.62, f.z);
+      // Versus shot: both pedestals side by side, seen from behind the local half
+      targetPos.set(0, STAGE_CAM_HEIGHT, (STAGE_Z + STAGE_CAM_DISTANCE) * mirrorZ);
+      targetLook.set(0, STAGE_LOOK_Y, STAGE_Z * mirrorZ);
       glideRate = 2.8;
     } else {
       const koBlendTarget = !lessAnim && phase === 'ended' ? 1 : 0;

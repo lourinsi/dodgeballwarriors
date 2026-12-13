@@ -8,11 +8,10 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR, MATCH_DURATION_SEC, getTeamPalette } from '../engine/constants';
+import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR, getTeamPalette } from '../engine/constants';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import {
   type FighterHud,
-  type GameStateSnapshot,
   type Team,
 } from '../engine/types';
 import type { GameSession } from '../game/session';
@@ -20,6 +19,7 @@ import { gameSettings } from '../game/settings';
 import { getWarriorMeta } from '../game/warriorMeta';
 import type { OnlineSession } from '../net/onlineSession';
 import { SettingsButton, blurOnClick } from './controls';
+import { MatchEndScreen } from './MatchEndScreen';
 import { PingBadge } from './onlineWidgets';
 import { OverheadPlates, type OverheadPlateDomRefs } from './OverheadPlates';
 
@@ -643,25 +643,6 @@ function MovementPad({ onMoveX }: { onMoveX: (screenMoveX: number) => void }) {
    Modals
    ========================================================================== */
 
-function formatDuration(totalSec: number): string {
-  const clamped = Math.max(0, Math.round(totalSec));
-  return `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, '0')}`;
-}
-
-function StatRow({ label, mine, theirs }: { label: string; mine: number; theirs: number }) {
-  return (
-    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-xl bg-white/5 px-3 py-1.5">
-      <span className={`text-right font-mono text-base font-black tabular-nums ${mine >= theirs ? 'text-amber-300' : 'text-white'}`}>
-        {mine}
-      </span>
-      <span className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-300/80">{label}</span>
-      <span className={`font-mono text-base font-black tabular-nums ${theirs > mine ? 'text-amber-300' : 'text-white/80'}`}>
-        {theirs}
-      </span>
-    </div>
-  );
-}
-
 function ModalShell({ children, delayed = false }: { children: ReactNode; delayed?: boolean }) {
   return (
     <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-slate-950/45 px-5 backdrop-blur-[2px]">
@@ -713,107 +694,6 @@ function PauseModal({ session }: { session: GameSession }) {
           🐾 Warrior Select
         </button>
       </div>
-    </ModalShell>
-  );
-}
-
-/** Online post-match buttons: Rematch vote (both must agree) + Leave Lobby */
-function OnlineEndActions({ online }: { online: OnlineSession }) {
-  const { localRematch, opponentRematch } = useSyncExternalStore(online.subscribe, online.getView);
-  const votes = (localRematch ? 1 : 0) + (opponentRematch ? 1 : 0);
-  return (
-    <div className="flex w-full flex-col gap-2 pt-1">
-      {opponentRematch && !localRematch && (
-        <p className="animate-pulse rounded-xl bg-emerald-900/70 px-2 py-1 text-xs font-black text-emerald-100">
-          Opponent wants a rematch!
-        </p>
-      )}
-      <div className="flex w-full gap-2">
-        <button type="button" onClick={blurOnClick(() => online.leaveToMenu())} className="menu-btn flex-1">
-          Leave Lobby
-        </button>
-        <button
-          type="button"
-          aria-pressed={localRematch}
-          onClick={blurOnClick(online.voteRematch)}
-          className={`menu-btn menu-btn-primary flex-[1.6] ${localRematch ? '!bg-none !bg-emerald-600' : ''}`}
-        >
-          {localRematch ? `✓ Rematch (${votes}/2)` : votes > 0 ? `Rematch (${votes}/2)` : 'Rematch'}
-        </button>
-      </div>
-      {localRematch && !opponentRematch && (
-        <p className="text-[10px] font-bold text-slate-400">Waiting for your opponent… tap again to cancel</p>
-      )}
-    </div>
-  );
-}
-
-function MatchEndModal({
-  session,
-  online,
-  snapshot,
-  localTeam,
-  solo,
-  spectate,
-}: {
-  session: GameSession;
-  online: OnlineSession | null;
-  snapshot: GameStateSnapshot;
-  localTeam: Team;
-  solo: boolean;
-  spectate: boolean;
-}) {
-  const opponentTeam: Team = localTeam === 0 ? 1 : 0;
-  const me = snapshot.fighters[localTeam];
-  const them = snapshot.fighters[opponentTeam];
-  const draw = snapshot.winner === 'draw' || snapshot.winner === null;
-  const won = !draw && snapshot.winner === localTeam;
-
-  let headline = 'Draw!';
-  let tone = 'text-sky-200';
-  if (!draw) {
-    if (solo) {
-      headline = won ? 'Victory!' : 'Defeat!';
-      tone = won ? 'text-amber-300' : 'text-rose-300';
-    } else {
-      const w = snapshot.winner as Team;
-      headline = `${getTeamPalette(w).shortLabel} ${snapshot.fightersHud[w].warriorName} Wins!`;
-      tone = w === 0 ? 'text-sky-300' : 'text-rose-300';
-    }
-  }
-
-  return (
-    <ModalShell delayed>
-      <span className="text-[10px] font-black uppercase tracking-[0.25em] text-amber-300/90">
-        {snapshot.status === 'ko' ? 'Knockout' : 'Time Up'} · {formatDuration(MATCH_DURATION_SEC - snapshot.timeRemaining)}
-      </span>
-      <h2 className={`end-title text-4xl font-black italic tracking-tight ${tone}`}>{headline}</h2>
-
-      <div className="w-full">
-        <div className="mb-1 grid grid-cols-[1fr_auto_1fr] gap-3 px-3 text-[10px] font-black uppercase tracking-wider text-slate-400">
-          <span className="text-right">{solo ? 'You' : spectate ? getTeamPalette(localTeam).shortLabel : 'P1'}</span>
-          <span className="opacity-0">vs</span>
-          <span className="text-left">{solo ? 'Rival' : spectate ? getTeamPalette(opponentTeam).shortLabel : 'P2'}</span>
-        </div>
-        <div className="flex flex-col gap-1">
-          <StatRow label="Hits" mine={me.hitsLanded} theirs={them.hitsLanded} />
-          <StatRow label="Dodges" mine={me.dodgesCount} theirs={them.dodgesCount} />
-          <StatRow label="Damage" mine={me.damageDealt} theirs={them.damageDealt} />
-        </div>
-      </div>
-
-      {online ? (
-        <OnlineEndActions online={online} />
-      ) : (
-        <div className="flex w-full gap-2 pt-1">
-          <button type="button" onClick={blurOnClick(session.goToMenu)} className="menu-btn flex-1">
-            Menu
-          </button>
-          <button type="button" onClick={blurOnClick(session.rematch)} className="menu-btn menu-btn-primary flex-[1.6]">
-            Rematch
-          </button>
-        </div>
-      )}
     </ModalShell>
   );
 }
@@ -941,13 +821,12 @@ export function GameHud({
 
       {flow.paused && (onlineLink ? <OnlinePauseModal session={session} online={onlineLink} /> : <PauseModal session={session} />)}
       {flow.phase === 'ended' && (
-        <MatchEndModal
+        <MatchEndScreen
           session={session}
           online={onlineLink}
           snapshot={snapshot}
           localTeam={localTeam}
           solo={soloLike}
-          spectate={spectate}
         />
       )}
 

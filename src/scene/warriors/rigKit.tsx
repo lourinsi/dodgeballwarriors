@@ -25,7 +25,7 @@ import type { FighterState, Team } from '../../engine/types';
 import { isSlowed } from '../../engine/movement';
 import { isUltReady } from '../../engine/ultReady';
 import { STANDARD_TAUNT_DURATION_SEC } from '../../engine/warriors/standardKit';
-import { turntable } from '../turntable';
+import { STAGE_SCALE, STAGE_TOP_Y, stagePose, turntable } from '../turntable';
 
 /**
  * Animated joints every warrior rig exposes to the shared WarriorShell.
@@ -350,7 +350,19 @@ export function WarriorShell({
     const root = rootRef.current;
     if (!root) return;
 
-    root.position.set(fighter.x, 0, fighter.z);
+    // Warrior Select: glide onto the showcase pedestal (presentation only)
+    const stageBlend = turntable.blend;
+    let stageYaw = 0;
+    if (stageBlend > 0.001) {
+      const pose = stagePose(team, turntable.localTeam);
+      const k = stageBlend * stageBlend * (3 - 2 * stageBlend);
+      root.position.set(fighter.x + (pose.x - fighter.x) * k, STAGE_TOP_Y * k, fighter.z + (pose.z - fighter.z) * k);
+      root.scale.setScalar(1 + (STAGE_SCALE - 1) * k);
+      stageYaw = pose.yawOffset * k;
+    } else {
+      root.position.set(fighter.x, 0, fighter.z);
+      root.scale.setScalar(1);
+    }
 
     const airborne = fighter.jumpTimer > 0 || fighter.y > 0.02;
     if (wasAirborneRef.current && !airborne) {
@@ -445,7 +457,7 @@ export function WarriorShell({
           sy = 1 - throwPunch * 0.06;
         }
 
-        const showcaseYaw = turntable.team === team ? turntable.yaw : 0;
+        const showcaseYaw = stageYaw + turntable.yaw[team];
         body.position.y = 0;
         body.rotation.set(
           throwPunch * 0.28 + jumpPitch + hitWobble,
