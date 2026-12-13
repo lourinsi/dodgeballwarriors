@@ -211,7 +211,7 @@ export const IRON_HIDE_DOWN_MOVE_MULT = 0.7;
 export const IRON_HIDE_BREAK_SLOW_SEC = 2.0;
 export const IRON_HIDE_BREAK_SLOW_MULT = 0.15;
 
-/** E Rage: the cooldown starts when the Rage ends (time up or shield broken) */
+/** E Rage: the cooldown starts on cast */
 export const BOAR_RAGE_COOLDOWN_SEC = 5.0;
 /** Rage lasts this long from the press (the dash in counts), then Boar charges home */
 export const BOAR_RAGE_DURATION_SEC = 5.0;
@@ -271,13 +271,26 @@ export const SOLAR_WIND_MAX_TURN_DEG = 60;
  * a dead-on slap can still land on a Sun who stands still.
  */
 export const SOLAR_WIND_SLAP_SKEW_SPEED = 4.5;
+/**
+ * Everything caught in the blowing wind (balls, Hellfire columns, a Tentacle Slap) shrinks
+ * every SOLAR_WIND_SHRINK_SEC it spends inside: hitbox and model x SOLAR_WIND_SHRINK_MULT per
+ * step. It stays that small afterwards.
+ */
+export const SOLAR_WIND_SHRINK_SEC = 0.25;
+export const SOLAR_WIND_SHRINK_MULT = 0.85;
+/**
+ * Burn threshold: a shrink that leaves something thinner than this (its smallest hitbox
+ * half-size, in court units) burns it up on the spot and it is gone. A Winion eyeball
+ * burns on its very first shrink; a standard ball after 5 (1.25s in the wind).
+ */
+export const SOLAR_WIND_BURN_SIZE = 0.22;
 
 /** E Sunray: a steerable beam */
 export const SUNRAY_COOLDOWN_SEC = 9.0;
 export const SUNRAY_DURATION_SEC = 2.5;
 export const SUNRAY_TICK_SEC = 0.25;
 export const SUNRAY_TICK_DAMAGE = 5;
-export const SUNRAY_STEER_SPEED = 8.5;
+export const SUNRAY_STEER_SPEED = 8.0;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */
 export const SUNRAY_HALF_WIDTH = 0.75;
 /** How far in front of Sun's center the beam starts (his hands) */
@@ -289,9 +302,16 @@ export const SUNRAY_MUZZLE_OFFSET = 0.42;
  * own x on the far baseline: the far edges are out of range and a warrior there
  * can hide. Steering is unchanged (the lane still sweeps the whole width).
  */
-export const SUNRAY_LENGTH = 12.0;
-/** A Sunray slapped away by a Flick stays pinned at the far edge this long */
+export const SUNRAY_LENGTH = 12.2;
+/**
+ * A blocked Sunray (Divine Aegis, Flick, Winion) is knocked just off the blocker - its lane
+ * slides away until the beam clears their body by SUNRAY_BLOCK_CLEARANCE - in a quick
+ * SUNRAY_BLOCK_SLIDE_SEC slide (no damage while it slides). It cannot be steered for
+ * SUNRAY_PUSH_LOCK_SEC from the block.
+ */
 export const SUNRAY_PUSH_LOCK_SEC = 0.45;
+export const SUNRAY_BLOCK_SLIDE_SEC = 0.14;
+export const SUNRAY_BLOCK_CLEARANCE = 1.0;
 
 // =====================================================================================
 // Hentopius — passive Permanent Ink · Q Ink · W Flick · E Tentacle Slap
@@ -387,11 +407,11 @@ export const HOMING_SIDEWAYS_SPEED = 14;
 /** A Homing Ball this close to the midline (before it surges) shows a "!" warning above it */
 export const HOMING_ALERT_DIST = 2.5;
 
-/** E Speed of Sound: the cooldown starts only once the supersonic run is over (an interrupted charge costs no cooldown) */
+/** E Speed of Sound: the cooldown starts when it fires (a charge that fizzles or is interrupted costs none) */
 export const FASTBOY_SOS_COOLDOWN_SEC = 5.0;
 /**
- * Hold E up to this long (it fires by itself at the cap): the evade chance climbs linearly
- * 0% -> 100%, and Speed of Sound lasts as many seconds as E was held
+ * Hold E up to this long (it fires by itself at the cap): Speed of Sound lasts as many
+ * seconds as E was held
  */
 export const SOS_CHANNEL_MAX_SEC = 3.0;
 /** Let go before this and nothing happens (no cooldown): a "hold at least 1 second" hint shows */
@@ -564,7 +584,7 @@ export const WINION_EYEBALL_RADIUS = 0.15;
 export const WINION_EYEBALL_STEALTH_SEC = 1.0;
 export const WINION_EYEBALL_REVEAL_DIST = 1.8;
 
-/** E Ritual (toggle): the cooldown starts when the Ritual is turned off. No HP drain or regen */
+/** E Ritual (toggle): the cooldown starts when the Ritual is turned on. No HP drain or regen */
 export const WITCH_RITUAL_COOLDOWN_SEC = 3.0;
 /**
  * 50% CDR: a Q / W cast while the Ritual runs gets this share of its normal cooldown.

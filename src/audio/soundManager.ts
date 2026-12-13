@@ -313,6 +313,13 @@ export class SoundManager {
           break;
         }
 
+        case 'wind_burn': {
+          // Something shrank to nothing in the Solar Wind and burned up
+          this.playCue('burn_tick');
+          this.vibrate(10);
+          break;
+        }
+
         case 'ink_stack': {
           this.playCue('ink_splat');
           break;

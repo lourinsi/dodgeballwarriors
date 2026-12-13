@@ -35,6 +35,11 @@ const FLARE_HOMING = new Color('#ff9a3c');
 const FLARE_FLICK = new Color('#22d3ee');
 const FLARE_VANISH = new Color('#c4b5fd');
 const FLARE_REVEAL = new Color('#a21caf');
+/** Solar Wind: a shrinking projectile heats from orange to white-hot as it burns away */
+const FLARE_BURN = new Color('#ff6a00');
+const FLARE_BURN_HOT = new Color('#fff1a8');
+const SMOKE_LIGHT = new Color('#78716c');
+const SMOKE_DARK = new Color('#3f3a36');
 /** Stealth eyeball: shimmer length when it vanishes, flash length when it pops back */
 const VANISH_SHIMMER_SEC = 0.2;
 const REVEAL_FLASH_SEC = 0.26;
@@ -229,7 +234,8 @@ export function ProjectilesLayer({
               ? proj.radius / HELLFIRE_HALF_DEPTH
               : sword
                 ? proj.radius / SWORD_MODEL_RADIUS
-                : 1;
+                : // Shrunk by Solar Wind (the radius-driven models above shrink with their hitbox)
+                  (proj.sizeMult ?? 1);
         elevated.scale.setScalar(
           coreScale *
           (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) *
@@ -252,13 +258,23 @@ export function ProjectilesLayer({
         }
       }
 
+      // Caught and shrinking in a Solar Wind: it smoulders, hotter the smaller it gets, and
+      // its trail turns to smoke (it burns up for good past the burn threshold)
+      const burning = proj.windShrinkTimer !== undefined && (proj.sizeMult ?? 1) < 0.999;
+      const heat = burning ? Math.min(1, (1 - (proj.sizeMult ?? 1)) / 0.6) : 0;
+
       const flare = flareRefs.current[i];
       const flareMat = flareMatRefs.current[i];
       if (flare && flareMat) {
         const flickGlow = flickAge >= 0 && flickAge < 0.55;
         const shimmer = vanishAge >= 0 && vanishAge < VANISH_SHIMMER_SEC;
-        flare.visible = homing || flickGlow || shimmer || revealPop > 0;
-        if (revealPop > 0) {
+        flare.visible = homing || flickGlow || shimmer || revealPop > 0 || burning;
+        if (burning) {
+          const flicker = lessAnim ? 0 : Math.sin(proj.age * 37 + i) * 0.5 + Math.sin(proj.age * 61) * 0.5;
+          flare.scale.setScalar(1.25 + heat * 0.45 + flicker * 0.08);
+          flareMat.color.copy(FLARE_BURN).lerp(FLARE_BURN_HOT, heat * 0.7);
+          flareMat.opacity = 0.3 + heat * 0.45 + flicker * 0.08;
+        } else if (revealPop > 0) {
           // Sharp purple flash as the eyeball pops back into view right before impact
           flare.scale.setScalar(1.1 + revealPop * 1.4);
           flareMat.color.copy(FLARE_REVEAL);
@@ -341,6 +357,21 @@ export function ProjectilesLayer({
         const lagSec = (g + 1) * 0.021;
         if (lessAnim || noSpin || hidden || proj.age < lagSec * 0.65) {
           gMesh.visible = false;
+          continue;
+        }
+        if (burning) {
+          // Smoke trail: an ember right behind, then grey puffs curling up and away (the
+          // ball is crawling, so they trail further back than its speed alone would put them)
+          const back = (g + 1) * 0.16;
+          const speed = Math.max(1e-3, Math.hypot(proj.vx, proj.vz));
+          gMesh.visible = true;
+          gMesh.position.set(
+            (-proj.vx / speed) * back + Math.sin(proj.age * 7 + g * 1.9) * 0.05 * g,
+            proj.y + 0.08 + g * (0.1 + heat * 0.08),
+            (-proj.vz / speed) * back,
+          );
+          gMat.color.copy(g === 0 ? FLARE_BURN : g === 1 ? SMOKE_LIGHT : SMOKE_DARK);
+          gMesh.scale.setScalar(sizeRatio * (g === 0 ? 0.9 : 1 + g * 0.25 + heat * 0.3));
           continue;
         }
         const lagProg = Math.min(1, Math.max(0, proj.age - lagSec) / NOMINAL_FLIGHT_SEC);

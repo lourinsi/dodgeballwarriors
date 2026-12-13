@@ -82,7 +82,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     attackType: 'buff',
     shortLabel: 'SONIC',
     icon: '⚡',
-    description: `HOLD to charge for at least ${SOS_MIN_CHANNEL_SEC}s (up to ${SOS_CHANNEL_MAX_SEC}s, when it fires by itself): you crawl at ${Math.round(SELF_CAST_SPEED_MULT * 100)}% speed and cannot cast, and your evade chance climbs from 0% to 100%. Release to go supersonic for as many seconds as you held: 1.85x speed, no Q cooldown, 2x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy, and that evade chance against every attack. Let go before ${SOS_MIN_CHANNEL_SEC}s and nothing happens (no cooldown). When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower for ${SOS_CRAMP_SEC}s. The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts when the supersonic run ends; a charge that gets interrupted costs no cooldown.`,
+    description: `HOLD to charge for at least ${SOS_MIN_CHANNEL_SEC}s (up to ${SOS_CHANNEL_MAX_SEC}s, when it fires by itself): you crawl at ${Math.round(SELF_CAST_SPEED_MULT * 100)}% speed and cannot cast. Release to go supersonic for as many seconds as you held: 1.85x speed, no Q cooldown, and 2x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy. Let go before ${SOS_MIN_CHANNEL_SEC}s and nothing happens (no cooldown). When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower for ${SOS_CRAMP_SEC}s. The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts the moment you go supersonic; a charge that fizzles or gets interrupted costs no cooldown.`,
     maxCooldown: FASTBOY_SOS_COOLDOWN_SEC,
     kind: 'channel',
   },

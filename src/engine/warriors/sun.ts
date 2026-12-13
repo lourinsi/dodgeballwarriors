@@ -3,8 +3,10 @@ import {
   SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_DURATION_SEC,
   SOLAR_WIND_RADIUS,
+  SOLAR_WIND_SHRINK_SEC,
   SUNRAY_COOLDOWN_SEC,
   SUNRAY_DURATION_SEC,
+  SUNRAY_TICK_DAMAGE,
   SUNRAY_TICK_SEC,
 } from '../constants';
 import type { FighterState, WarriorDefinition } from '../types';
@@ -30,12 +32,14 @@ function armSolarWind(fighter: FighterState, sim: GameSimulation): boolean {
   return false;
 }
 
-/** E: Sunray - rooted 1.5s beam, steered with move input; its length leaves the far edges out of range */
+/** E: Sunray - rooted beam (cooldown starts on cast), steered with move input; its length leaves the far edges out of range */
 function castSunray(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.sunrayTimer > 0 || fighter.jumpTimer > 0) return false;
   fighter.sunrayTimer = SUNRAY_DURATION_SEC;
   fighter.sunrayX = fighter.x;
   fighter.sunrayTickTimer = SUNRAY_TICK_SEC;
+  fighter.sunrayPushTimer = 0;
+  fighter.sunraySlideTimer = 0;
   fighter.vx = 0;
   sim.emitEvent({ type: 'sunray_start', team: fighter.team, x: fighter.x, z: fighter.z });
   return true;
@@ -65,7 +69,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'WIND',
     icon: '🌬️',
-    description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball inside it flies 85% slower and curves out toward the sidelines. A ball thrown straight at you still lands if you stand still, but you get far more time to step aside. Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
+    description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball, Hellfire column or Tentacle Slap inside it is slowed 85% and bent out toward the sidelines, and shrinks every ${SOLAR_WIND_SHRINK_SEC}s it stays in. Anything that shrinks too small burns up and is gone (a Winion eyeball burns at the first shrink). Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
     maxCooldown: SOLAR_WIND_COOLDOWN_SEC,
     castWhileChanneling: true,
     onUse: armSolarWind,
@@ -75,7 +79,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     attackType: 'beam',
     shortLabel: 'RAY',
     icon: '☀️',
-    description: 'Root yourself and fire a beam for 1.5s (5 dmg / 0.25s). Move to steer it. The beam is a little shorter than the court diagonal, so from mid-court it cannot reach the far left or right edge: hide there. 9s cooldown.',
+    description: `Root yourself and fire a beam for ${SUNRAY_DURATION_SEC}s (${SUNRAY_TICK_DAMAGE} dmg / ${SUNRAY_TICK_SEC}s). Move to steer it. The beam is a little shorter than the court diagonal, so from mid-court it cannot reach the far left or right edge: hide there. ${SUNRAY_COOLDOWN_SEC}s cooldown, starting on cast.`,
     maxCooldown: SUNRAY_COOLDOWN_SEC,
     kind: 'skill',
   },

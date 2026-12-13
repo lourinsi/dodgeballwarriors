@@ -25,6 +25,7 @@ const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
   'ko',
   'ink_stack',
   'solar_wind',
+  'wind_burn',
   'speed_of_sound',
   'soul_eat',
   'shield_deflect',

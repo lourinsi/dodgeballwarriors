@@ -117,8 +117,12 @@ export function CombatPopups({
                 show('SOLAR WIND!', 'wind', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
+              case 'wind_burn': {
+                show('BURNED!', 'burn', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
               case 'speed_of_sound': {
-                show(event.evade > 0 ? `SONIC! ${Math.round(event.evade * 100)}% EVADE` : 'SONIC!', 'sonic', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show('SONIC!', 'sonic', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'soul_eat': {

@@ -411,6 +411,24 @@ export function VfxLayer({ session }: { session: GameSession }) {
             break;
           }
 
+          case 'wind_burn': {
+            // Shrunk to nothing by the Solar Wind: it flashes, flares up and crumbles to
+            // embers and ash that drift up and away (bigger things burn bigger)
+            const big = ev.kind === 'tentacle' ? 1.6 : Math.min(2, 0.7 + ev.size * 3);
+            const y = ev.kind === 'tentacle' ? 0.35 : 0.65;
+            spawnRing('hit', ev.x, y, ev.z, 0.15, 0.9 * big, 0.18, '#fff7cc');
+            spawnRing('hit', ev.x, y, ev.z, 0.2, 1.3 * big, 0.32, '#ff7a1a');
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.2, 0.9 * big, 0.36, '#3f1d0b');
+            if (!lessAnim) {
+              const n = Math.round(8 * big);
+              // Embers flare up...
+              spawnSparks(ev.x, y, ev.z, n, 0.6, 1.8, 3.4, 0.08, 0.55, ['#fff1a8', '#ffb020', '#ff6a00', '#e63b0a']);
+              // ...and the ash drifts off slower
+              spawnSparks(ev.x, y, ev.z, Math.max(3, Math.round(n * 0.6)), 0.3, 1.0, 1.6, 0.07, 0.75, ['#3a2a22', '#57534e', '#1c1917']);
+            }
+            break;
+          }
+
           case 'winion_death': {
             // Took the hit for Witch: poof (the purple smoke column is drawn by WinionLayer)
             spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.25, 1.4, 0.24, '#a855f7');

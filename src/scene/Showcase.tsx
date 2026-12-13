@@ -57,7 +57,6 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.speedOfSoundTimer = 0;
       f.sosChanneling = false;
       f.sosCharge = 0;
-      f.evadeChance = 0;
       f.wCooldown = 0;
       f.ultCooldown = 0;
       f.demzoDigestTimer = 0;
@@ -154,11 +153,10 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           // Boar Rage: the shield drains 20 -> 0 across the pose (no dash on the turntable)
           f.boarRageTimer = Math.max(0.01, half - since);
           f.boarRageShield = BOAR_RAGE_SHIELD * Math.max(0, 1 - since / half);
-          // Fastboy: hold to charge for the first half of the pose, then supersonic with that evade
+          // Fastboy: hold to charge for the first half of the pose, then supersonic
           const charging = since < half * 0.55;
           f.sosChanneling = charging;
           f.sosCharge = charging ? (since / (half * 0.55)) * SOS_CHANNEL_MAX_SEC : 0;
-          f.evadeChance = 0.7;
           f.speedOfSoundTimer = charging ? 0 : half - since;
           if (since > half * 0.5) f.vx = f.moveSpeed * (team === 0 ? -1 : 1);
         }
