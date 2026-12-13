@@ -489,7 +489,7 @@ export const HELLFIRE_END_SPACING =
 // =====================================================================================
 
 /** Q Sacred Sword */
-export const GK_SWORD_COOLDOWN_SEC = 3.5;
+export const GK_SWORD_COOLDOWN_SEC = 2.0;
 /** Its first hit in flight deals this... */
 export const GK_SWORD_HIT_DAMAGE = 10;
 /** ...after that (and once planted) 5 damage, at most once per second of contact (5 dps) */
@@ -501,10 +501,10 @@ export const GK_SWORD_RADIUS = 0.5;
 /** Sword plants upright once |z| reaches this (just behind the target baseline)... */
 export const GK_SWORD_STICK_Z = 6.5;
 /** ...and stays planted this long */
-export const GK_SWORD_GROUND_SEC = 2.5;
+export const GK_SWORD_GROUND_SEC = 1.5;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
-export const GK_AEGIS_COOLDOWN_SEC = 7.0;
+export const GK_AEGIS_COOLDOWN_SEC = 5.0;
 /**
  * Active parry: the shield stays up until the first hit, then keeps parrying everything
  * for this long (from that first hit).
