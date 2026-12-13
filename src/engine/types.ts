@@ -157,6 +157,8 @@ export interface FighterState {
   /** Fastboy E channel: holding (rooted, cannot cast) and seconds charged so far */
   sosChanneling: boolean;
   sosCharge: number;
+  /** Fastboy let go of E before SOS_MIN_CHANNEL_SEC: seconds left on the "hold at least 1 second" hint */
+  sosTooShortTimer: number;
   /** Chance (0..1) that an attack is evaded while Speed of Sound runs: set by how long E was held */
   evadeChance: number;
   /** Demzo: souls eaten (size + hitbox growth), digestion lock, and the arm-grab target */

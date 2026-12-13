@@ -1,6 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
+  BackSide,
   Color,
   type Group,
   type Mesh,
@@ -11,6 +12,7 @@ import {
   FIGHTER_RADIUS,
   GK_SWORD_GROUND_SEC,
   HELLFIRE_HALF_DEPTH,
+  HOMING_ALERT_DIST,
   P1_BASELINE_Z,
   P2_BASELINE_Z,
   STANDARD_ATTACK_RADIUS,
@@ -38,6 +40,9 @@ const VANISH_SHIMMER_SEC = 0.2;
 const REVEAL_FLASH_SEC = 0.26;
 /** Hitbox radius the Sacred Sword model is drawn for: a bigger GK_SWORD_RADIUS draws a bigger sword */
 const SWORD_MODEL_RADIUS = 0.52;
+/** Homing Ball "!" warning: height above the ball's ground point, and how fast it pops in */
+const ALERT_Y = 1.55;
+const ALERT_POP_DIST = 0.45;
 const MAX_RENDERED_PROJECTILES = 16;
 const MAX_RENDERED_IMPACTS = 12;
 const TRAIL_GHOST_COUNT = 4;
@@ -116,6 +121,7 @@ export function ProjectilesLayer({
   );
   const hazardRefs = useRef<(Mesh | null)[]>([]);
   const hazardMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
+  const alertRefs = useRef<(Group | null)[]>([]);
   const flareRefs = useRef<(Mesh | null)[]>([]);
   const flareMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   const impactMeshRefs = useRef<(Mesh | null)[]>([]);
@@ -231,6 +237,21 @@ export function ProjectilesLayer({
             (1 + revealPop * 0.45),
         );
       }
+      // Homing Ball about to cross midcourt (and surge): a "!" pops up above it
+      const alert = alertRefs.current[i];
+      if (alert) {
+        const toMid = Math.abs(proj.z);
+        const warn = proj.homingPhase === 'pre_midline' && toMid < HOMING_ALERT_DIST;
+        alert.visible = warn;
+        if (warn) {
+          const pop = Math.min(1, (HOMING_ALERT_DIST - toMid) / ALERT_POP_DIST);
+          const overshoot = pop < 1 ? pop * (1 + Math.sin(pop * Math.PI) * 0.35) : 1;
+          const pulse = lessAnim ? 1 : 1 + Math.sin(proj.age * 22) * 0.08;
+          alert.scale.setScalar(overshoot * pulse);
+          alert.position.y = ALERT_Y + (lessAnim ? 0 : Math.abs(Math.sin(proj.age * 11)) * 0.08);
+        }
+      }
+
       const flare = flareRefs.current[i];
       const flareMat = flareMatRefs.current[i];
       if (flare && flareMat) {
@@ -423,6 +444,33 @@ export function ProjectilesLayer({
               />
             </mesh>
           ))}
+
+          {/* Homing Ball warning "!" (upright, so it reads from the elevated camera) */}
+          <group
+            ref={(el) => {
+              alertRefs.current[idx] = el;
+            }}
+            position={[0, ALERT_Y, 0]}
+            visible={false}
+          >
+            <mesh position={[0, 0.2, 0]}>
+              <cylinderGeometry args={[0.1, 0.05, 0.42, 10]} />
+              <meshBasicMaterial color="#ffd60a" toneMapped={false} />
+            </mesh>
+            <mesh position={[0, -0.12, 0]}>
+              <sphereGeometry args={[0.08, 12, 10]} />
+              <meshBasicMaterial color="#ffd60a" toneMapped={false} />
+            </mesh>
+            {/* Dark outline (back faces of a slightly bigger shell) so it reads on the bright court */}
+            <mesh position={[0, 0.2, 0]}>
+              <cylinderGeometry args={[0.14, 0.085, 0.5, 10]} />
+              <meshBasicMaterial color="#7f1d1d" side={BackSide} />
+            </mesh>
+            <mesh position={[0, -0.12, 0]}>
+              <sphereGeometry args={[0.115, 12, 10]} />
+              <meshBasicMaterial color="#7f1d1d" side={BackSide} />
+            </mesh>
+          </group>
 
           <group
             ref={(el) => {

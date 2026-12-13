@@ -43,9 +43,8 @@ import {
   INK_BASE_DAMAGE,
   INK_MAX_STACKS,
   SOS_CHANNEL_MAX_SEC,
-  SOS_DURATION_SEC,
-  SOS_MAX_DURATION_SEC,
-  SOS_HP_COST,
+  SOS_MIN_CHANNEL_SEC,
+  SOS_TOO_SHORT_HINT_SEC,
   SOS_MOVE_MULT,
   SOS_Q_INTERVAL_SEC,
   SOS_CRAMP_SEC,
@@ -271,6 +270,7 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     speedOfSoundTimer: 0,
     sosChanneling: false,
     sosCharge: 0,
+    sosTooShortTimer: 0,
     evadeChance: 0,
     siphonStacks: 0,
     demzoDigestTimer: 0,
@@ -1277,6 +1277,7 @@ export class GameSimulation {
       0,
       fighter.statuses.invulnerable - dt,
     );
+    fighter.sosTooShortTimer = Math.max(0, fighter.sosTooShortTimer - dt);
     // Rage pauses every slow on Boar: the time left comes back once he is home
     if (!raging) {
       fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
@@ -2266,6 +2267,7 @@ export class GameSimulation {
     ) {
       fighter.sosChanneling = true;
       fighter.sosCharge = 0;
+      fighter.sosTooShortTimer = 0;
       // Movement for this tick already ran before the channel began: take it back
       fighter.x = clamp(fighter.x - fighter.vx * dt, PLAYER_MIN_X, PLAYER_MAX_X);
       fighter.vx = 0;
@@ -2273,19 +2275,22 @@ export class GameSimulation {
   }
 
   /**
-   * Channel over (released or full): Speed of Sound starts with the evade chance reached,
-   * lasting SOS_DURATION_SEC at 0% charge up to SOS_MAX_DURATION_SEC at 100%. Its cooldown
-   * starts only when the run ends.
+   * Channel over (released or full). Let go before SOS_MIN_CHANNEL_SEC: it fizzles (no Speed
+   * of Sound, no cooldown) and a "hold at least 1 second" hint shows. Otherwise Speed of Sound
+   * starts with the evade chance reached and lasts as many seconds as E was held. Its
+   * cooldown starts only when the run ends. It costs no HP.
    */
   private endSosChannel(fighter: FighterState): void {
-    const chance = clamp(fighter.sosCharge / SOS_CHANNEL_MAX_SEC, 0, 1);
+    const held = fighter.sosCharge;
     fighter.sosChanneling = false;
     fighter.sosCharge = 0;
+    if (held < SOS_MIN_CHANNEL_SEC - 1e-6) {
+      fighter.sosTooShortTimer = SOS_TOO_SHORT_HINT_SEC;
+      return;
+    }
+    const chance = clamp(held / SOS_CHANNEL_MAX_SEC, 0, 1);
     fighter.evadeChance = chance;
-    const sosPaid = Math.min(SOS_HP_COST, fighter.hp - 1);
-    fighter.hp -= sosPaid;
-    if (sosPaid > 0) this.emit({ type: 'hp_cost', team: fighter.team, x: fighter.x, z: fighter.z, amount: sosPaid, label: 'SONIC' });
-    fighter.speedOfSoundTimer = SOS_DURATION_SEC + (SOS_MAX_DURATION_SEC - SOS_DURATION_SEC) * chance;
+    fighter.speedOfSoundTimer = Math.min(held, SOS_CHANNEL_MAX_SEC);
     fighter.attackInterval = SOS_Q_INTERVAL_SEC;
     fighter.attackTimer = 0;
     fighter.qCooldown = 0;

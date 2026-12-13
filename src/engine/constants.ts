@@ -384,15 +384,20 @@ export const HOMING_SLOW_SPEED = 7;
  * the line at this speed, chasing him, until it hits him or the side wall
  */
 export const HOMING_SIDEWAYS_SPEED = 14;
+/** A Homing Ball this close to the midline (before it surges) shows a "!" warning above it */
+export const HOMING_ALERT_DIST = 2.5;
 
 /** E Speed of Sound: the cooldown starts only once the supersonic run is over (an interrupted charge costs no cooldown) */
 export const FASTBOY_SOS_COOLDOWN_SEC = 5.0;
-/** Hold E up to this long: the evade chance climbs linearly 0% -> 100% */
-export const SOS_CHANNEL_MAX_SEC = 2.5;
-/** Lasts SOS_DURATION_SEC at 0% charge, scaling linearly up to SOS_MAX_DURATION_SEC at 100% */
-export const SOS_DURATION_SEC = 1.0;
-export const SOS_MAX_DURATION_SEC = 2.5;
-export const SOS_HP_COST = 5;
+/**
+ * Hold E up to this long (it fires by itself at the cap): the evade chance climbs linearly
+ * 0% -> 100%, and Speed of Sound lasts as many seconds as E was held
+ */
+export const SOS_CHANNEL_MAX_SEC = 3.0;
+/** Let go before this and nothing happens (no cooldown): a "hold at least 1 second" hint shows */
+export const SOS_MIN_CHANNEL_SEC = 1.0;
+/** How long that hint stays up */
+export const SOS_TOO_SHORT_HINT_SEC = 1.6;
 export const SOS_MOVE_MULT = 1.85;
 /** Dash Balls during Speed of Sound: thrown this often, this fast, for this much (Ink still adds on top) */
 export const SOS_Q_INTERVAL_SEC = 0.22;
@@ -414,8 +419,8 @@ export const DOUBLE_PAW_DELAY_SEC = 0.18;
 export const CAT_CLASSIC_Q_COOLDOWN_SEC = 0.85;
 export const CAT_CLASSIC_W_COOLDOWN_SEC = 0.85;
 
-/** E Cat Leap */
-export const CAT_LEAP_COOLDOWN_SEC = 2.0;
+/** E Cat Leap: refreshes the Q and W throw cooldowns on take-off */
+export const CAT_LEAP_COOLDOWN_SEC = 3.0;
 export const CAT_LEAP_PEAK_HEIGHT = 3.2;
 
 // =====================================================================================
@@ -430,7 +435,7 @@ export const SIPHON_COOLDOWN_SEC = 5.0;
 export const SIPHON_HEAL = 5;
 export const SIPHON_MAX_STACKS = 10;
 /** +5% size and hitbox per soul (10 souls = 1.50x) */
-export const SIPHON_GROWTH_PER_STACK = 0.05;
+export const SIPHON_GROWTH_PER_STACK = 0.15;
 export const DEMZO_GRAB_SEC = 0.25;
 /** Digesting: only Soul Siphon itself waits it out */
 export const DEMZO_DIGEST_SEC = 2.0;

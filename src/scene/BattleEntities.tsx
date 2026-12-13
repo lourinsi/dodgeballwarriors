@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
-import { SOS_CRAMP_SEC } from '../engine/constants';
+import { SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC } from '../engine/constants';
 import { isUltReady } from '../engine/ultReady';
 import { crampCaption } from '../ui/crampLines';
 import type { SimEvent, Team } from '../engine/types';
@@ -66,7 +66,13 @@ export type OverheadPlateProjectHandler = (
   armor: number,
   /** Rage damage shield left (0 = no bar) */
   shield: number,
+  /** Fastboy's Speed of Sound helper ("HOLD 1.2s" / "HOLD AT LEAST 1 SECOND"), or null */
+  hold: string | null,
+  /** 'charge' = still under the minimum hold, 'ready' = past it, 'warn' = let go too early */
+  holdKind: OverheadHoldKind | null,
 ) => void;
+
+export type OverheadHoldKind = 'charge' | 'ready' | 'warn';
 
 /** Height above the fighter's feet where the overhead plate stack sits (world units) */
 const OVERHEAD_PLATE_Y = 2.0;
@@ -172,6 +178,18 @@ function SceneOverlayProjector({
             : null,
           fighter.hideState === 'up' ? fighter.hideArmor : 0,
           fighter.boarRageShield,
+          fighter.sosChanneling
+            ? `HOLD ${fighter.sosCharge.toFixed(1)}s`
+            : fighter.sosTooShortTimer > 0
+              ? `HOLD AT LEAST ${SOS_MIN_CHANNEL_SEC} SECOND`
+              : null,
+          fighter.sosChanneling
+            ? fighter.sosCharge >= SOS_MIN_CHANNEL_SEC
+              ? 'ready'
+              : 'charge'
+            : fighter.sosTooShortTimer > 0
+              ? 'warn'
+              : null,
         );
       }
       if (!onProjectTaunt) continue;
