@@ -135,6 +135,8 @@ export class SoundManager {
   private readonly settingsStore: GameSettingsStore;
 
   private ctx: AudioContext | null = null;
+  /** When the Witch heal shimmer last played (performance.now ms), to thin out fast regen */
+  private lastWitchHealCueAt = -Infinity;
   private busGains: Record<AudioBus, GainNode> | null = null;
 
   private readonly buffers = new Map<string, AudioBuffer>();
@@ -245,7 +247,12 @@ export class SoundManager {
         }
 
         case 'witch_heal': {
-          this.playCue('witch_heal_tick');
+          // Low-blood Ritual heals 4x a second: one shimmer per ~0.45s is plenty
+          const now = performance.now();
+          if (now - this.lastWitchHealCueAt >= 450) {
+            this.lastWitchHealCueAt = now;
+            this.playCue('witch_heal_tick');
+          }
           break;
         }
 
