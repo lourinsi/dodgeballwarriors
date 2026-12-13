@@ -152,7 +152,7 @@ export function CombatPopups({
                 break;
               }
               case 'winion_death': {
-                show(event.expired ? 'WINION FADES' : 'WINION BLOCK!', 'winion', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show(event.expired ? 'MR. EYEBALL FADES' : 'MR. EYEBALL BLOCK!', 'winion', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'shield_deflect': {

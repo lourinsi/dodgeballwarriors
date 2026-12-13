@@ -195,6 +195,8 @@ export interface FighterState {
   witchTickTimer: number;
   /** Seconds the current Ritual has been running */
   witchRitualTime: number;
+  /** Witch Ritual: time toward the next +1 HP regen tick */
+  witchRegenTimer: number;
   /** The Ritual's cooldown cut applies to casts made now (same as witchChanneling) */
   witchBrewActive: boolean;
   /** Share of the normal cooldown the last Q / W cast got (Ritual: 0.5) - sizes the HUD rings */

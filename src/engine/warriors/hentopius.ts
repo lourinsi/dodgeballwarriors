@@ -125,7 +125,7 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
     attackType: 'melee',
     shortLabel: 'SLAP',
     icon: '🐙',
-    description: `A giant tentacle thrusts straight down your lane to the far end (it moves with you while it winds out, and locks where it lands): ${n(TENTACLE_SLAP_DAMAGE)} dmg. There it sweeps ${n(TENTACLE_SWEEP_LENGTH)} units sideways toward where the enemy stands at that moment (it picks the side once, it does not home): ${n(TENTACLE_SWEEP_DAMAGE)} dmg, a second hit on top of the thrust if it caught them too. Like Hellfire, the thrust crushes enemy Winions in the lane: after the 1st it deals half damage, and the 2nd stops it (no sweep). Winions cannot block the sweep. ${n(TENTACLE_SLAP_COOLDOWN_SEC)}s cooldown.`,
+    description: `A giant tentacle thrusts straight down your lane to the far end (it moves with you while it winds out, and locks where it lands): ${n(TENTACLE_SLAP_DAMAGE)} dmg. There it sweeps ${n(TENTACLE_SWEEP_LENGTH)} units sideways toward where the enemy stands at that moment (it picks the side once, it does not home): ${n(TENTACLE_SWEEP_DAMAGE)} dmg, a second hit on top of the thrust if it caught them too. Like Hellfire, the thrust crushes enemy Mr. Eyeballs in the lane: after the 1st it deals half damage, and the 2nd stops it (no sweep). Mr. Eyeballs cannot block the sweep. ${n(TENTACLE_SLAP_COOLDOWN_SEC)}s cooldown.`,
     maxCooldown: TENTACLE_SLAP_COOLDOWN_SEC,
     kind: 'skill',
   },

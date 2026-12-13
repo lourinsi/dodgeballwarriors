@@ -29,3 +29,11 @@ export function isUltReady(fighter: Readonly<FighterState>): boolean {
   const warrior = getWarriorDefinition(fighter.warriorId);
   return !isUltActive(fighter, warrior);
 }
+
+/**
+ * Worth announcing as "ULT READY" (overhead badge, rig glow): ready, and it has a cooldown
+ * to come back from. A free toggle (the Witch's Ritual) is always available, so it never flashes.
+ */
+export function showsUltReady(fighter: Readonly<FighterState>): boolean {
+  return fighter.ultMaxCooldown > 0 && isUltReady(fighter);
+}

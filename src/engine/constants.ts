@@ -557,15 +557,15 @@ export const WITCH_HEX_SPEED = 14;
 export const WITCH_HEX_RADIUS = 0.45;
 
 /** W Summon Winion */
-export const WITCH_WINION_COOLDOWN_SEC = 5.0;
+export const WITCH_WINION_COOLDOWN_SEC = 3.0;
 /** Summoning a Winion costs Witch this much HP (refused if it would leave her at 0) */
-export const WITCH_WINION_HP_COST = 1;
+export const WITCH_WINION_HP_COST = 0;
 /** Winion: a 1 HP immobile turret summoned this far in front of Witch */
 export const WINION_HP = 1;
 export const WINION_RADIUS = 0.46;
 export const WINION_FORWARD_OFFSET = 1.15;
 /** A Winion that is never killed expires after this long */
-export const WINION_LIFESPAN_SEC = 10.0;
+export const WINION_LIFESPAN_SEC = 7.0;
 /**
  * Winions are never replaced: each lives out its lifespan, so W can be spammed. Pre-allocated
  * slots per team (far more than can be alive at once); at the cap a summon is simply declined.
@@ -584,7 +584,10 @@ export const WINION_EYEBALL_RADIUS = 0.15;
 export const WINION_EYEBALL_STEALTH_SEC = 1.0;
 export const WINION_EYEBALL_REVEAL_DIST = 1.8;
 
-/** E Ritual (toggle): the cooldown starts when the Ritual is turned on. No HP drain or regen */
+/**
+ * E Ritual: a full toggle like Iron Hide - on / off at will; turning it off (or having it
+ * interrupted) starts this cooldown before it can go back on. No HP drain or regen
+ */
 export const WITCH_RITUAL_COOLDOWN_SEC = 3.0;
 /**
  * 50% CDR: a Q / W cast while the Ritual runs gets this share of its normal cooldown.
@@ -592,5 +595,14 @@ export const WITCH_RITUAL_COOLDOWN_SEC = 3.0;
  * it starts or ends.
  */
 export const WITCH_RITUAL_CD_MULT = 0.5;
+/** During the Ritual every Q / W cast costs Witch this much HP (blood for the magic) */
+export const WITCH_RITUAL_CAST_HP_COST = 2;
 /** Visual only: the Ritual's pulse beat (the rig and the showcase pace their glow on it) */
 export const WITCH_RITUAL_DRAIN_SEC = 2.0;
+/**
+ * During the Ritual, under this much HP she has "not enough blood": she cannot cast anything
+ * (Q or W; E can still end the Ritual), the 50% cooldown cut is off, and she regenerates
+ * 1 HP every WITCH_RITUAL_LOW_REGEN_SEC (no regen at all at or above it)
+ */
+export const WITCH_RITUAL_LOW_HP = 25;
+export const WITCH_RITUAL_LOW_REGEN_SEC = 0.25;

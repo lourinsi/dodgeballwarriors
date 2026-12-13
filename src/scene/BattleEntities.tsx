@@ -1,9 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
-import { SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC } from '../engine/constants';
-import { isUltReady } from '../engine/ultReady';
-import { crampCaption } from '../ui/crampLines';
+import { SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC, WITCH_RITUAL_LOW_HP } from '../engine/constants';
+import { showsUltReady } from '../engine/ultReady';
+import { crampCaption, witchBledDryCaption, witchLowBloodCaption } from '../ui/crampLines';
 import type { SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { ProjectilesLayer } from './ProjectilesLayer';
@@ -156,7 +156,7 @@ function SceneOverlayProjector({
     });
   }, [session, onProjectWorldPoint]);
 
-  useFrame(({ camera: frameCam, size: frameSize }) => {
+  useFrame(({ camera: frameCam, size: frameSize, clock }) => {
     if (!onProjectTaunt && !onProjectOverhead) return;
 
     const state = session.simulation.getState();
@@ -172,11 +172,15 @@ function SceneOverlayProjector({
           (-vec.y * 0.5 + 0.5) * frameSize.height,
           fighter.hp,
           fighter.maxHp,
-          isUltReady(fighter),
+          showsUltReady(fighter),
           vec.z < 1,
           fighter.sosCrampTimer > 0
             ? crampCaption(fighter.sosCrampCount, SOS_CRAMP_SEC - fighter.sosCrampTimer)
-            : null,
+            : fighter.warriorId === 'witch' && fighter.hp > 0 && fighter.hp < WITCH_RITUAL_LOW_HP
+              ? fighter.witchChanneling
+                ? witchLowBloodCaption(fighter.witchRitualTime)
+                : witchBledDryCaption(clock.elapsedTime)
+              : null,
           fighter.hideState === 'up' ? fighter.hideArmor : 0,
           fighter.boarRageShield,
           fighter.sosChanneling

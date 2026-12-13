@@ -23,7 +23,7 @@ import {
 import type { GameSimulation } from '../../engine/simulation';
 import type { FighterState, Team } from '../../engine/types';
 import { isSlowed } from '../../engine/movement';
-import { isUltReady } from '../../engine/ultReady';
+import { showsUltReady } from '../../engine/ultReady';
 import { STANDARD_TAUNT_DURATION_SEC } from '../../engine/warriors/standardKit';
 import { STAGE_SCALE, STAGE_TOP_Y, stagePose, turntable } from '../turntable';
 
@@ -596,7 +596,7 @@ export function WarriorShell({
     // ---- Ultimate ready: glowing parts, floor ring + rune ring, motes, halo ----
     if (ultSignal) {
       const live = state.phase === 'playing' || state.phase === 'countdown';
-      const ready = live && !isKo && isUltReady(fighter);
+      const ready = live && !isKo && showsUltReady(fighter);
       ultAmtRef.current += ((ready ? 1 : 0) - ultAmtRef.current) * Math.min(1, delta * 6);
       const amt = ultAmtRef.current < 0.01 && !ready ? 0 : ultAmtRef.current;
       const pulse = 0.5 + Math.sin(t * 4.2) * 0.5;

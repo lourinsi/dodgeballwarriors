@@ -69,7 +69,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'WIND',
     icon: '🌬️',
-    description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball, Hellfire column or Tentacle Slap inside it is slowed 85% and bent out toward the sidelines, and shrinks every ${SOLAR_WIND_SHRINK_SEC}s it stays in. Anything that shrinks too small burns up and is gone (a Winion eyeball burns at the first shrink). Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
+    description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball, Hellfire column or Tentacle Slap inside it is slowed 85% and bent out toward the sidelines, and shrinks every ${SOLAR_WIND_SHRINK_SEC}s it stays in. Anything that shrinks too small burns up and is gone (Mr. Eyeball's eyeballs burn at the first shrink). Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
     maxCooldown: SOLAR_WIND_COOLDOWN_SEC,
     castWhileChanneling: true,
     onUse: armSolarWind,

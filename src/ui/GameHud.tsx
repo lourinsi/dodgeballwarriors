@@ -78,7 +78,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
       <Badge key="brew" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-emerald-300/70" title="Ritual: -1 HP every 2s, Q & W cast now get 50% CDR; ending it heals 0.25 HP per second it ran">🕯️ RITUAL {fighter.witchRitualTime.toFixed(1)}s</Badge>,
     );
   }
-  if (fighter.winionActive) items.push(<Badge key="winion" className="bg-violet-700/85 text-violet-50" title="Winion on guard: blocks one basic attack">👁 WINION{fighter.winionCount > 1 ? ` x${fighter.winionCount}` : ''}</Badge>);
+  if (fighter.winionActive) items.push(<Badge key="winion" className="bg-violet-700/85 text-violet-50" title="Mr. Eyeball on guard: blocks one basic attack">👁 MR. EYEBALL{fighter.winionCount > 1 ? ` x${fighter.winionCount}` : ''}</Badge>);
   if (fighter.sosChanneling) items.push(<Badge key="sosc" className="bg-cyan-600/90 text-cyan-50">⚡ {Math.round(fighter.sosCharge * 100)}%</Badge>);
   if (fighter.speedOfSoundActive) items.push(<Badge key="sos" className="bg-cyan-700/85 text-cyan-50">⚡ SONIC</Badge>);
   if (fighter.isAirborne) items.push(<Badge key="air" className="bg-amber-500/85 text-amber-950">AIR</Badge>);

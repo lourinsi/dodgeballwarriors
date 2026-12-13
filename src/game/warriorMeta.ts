@@ -118,7 +118,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     emoji: '🧙',
     qIcon: '🔮',
     color: '#8b5cf6',
-    tagline: 'Hexes, healing & a loyal Winion',
+    tagline: 'Hexes, healing & a loyal Mr. Eyeball',
     role: ROLE_SUMMONER,
     blurbs: {
       q: 'A no-nonsense arcane zap, straight down the lane.',

@@ -1,5 +1,7 @@
 import {
   CLASSIC_ATTACK_COOLDOWN,
+  WITCH_RITUAL_LOW_HP,
+  HELLFIRE_END_HALF_WIDTH,
   DOUBLE_PAW_DELAY_SEC,
   GODS_HAND_EDGE_X,
   GODS_HAND_PUNCH_HALF_WIDTH,
@@ -32,6 +34,8 @@ import { sunrayBeam, sunrayHitsBody } from './warriors/sunray';
 interface IncomingThreat {
   proj: Projectile;
   timeToArrival: number;
+  /** Where on our baseline it will cross (angled shots - aimed Hex Bolts, mid-leap balls - drift) */
+  arrivalX: number;
 }
 
 interface AiTuning {
@@ -55,6 +59,19 @@ interface AiTuning {
   abilityRate: number;
   /** How tightly a channeled Sunray tracks the target (0..1) */
   trackSkill: number;
+  /** How well angled shots are read (0 = dodges where the ball is now, 1 = where it will land) */
+  angleRead: number;
+  /** Human error: seconds a ball must be in view before the AI reacts to it */
+  noticeDelay: number;
+  /** Human error: chance a ball is not noticed at all (stealth eyeballs: x2.5; never Hellfire) */
+  blindChance: number;
+  /** Human error: how far off (units) the AI may misjudge where a ball will land */
+  misjudge: number;
+  /** Human error: chance (per ~0.5s) to waste a skill into a bad moment, e.g. a Sunray into a raging Boar */
+  badTiming: number;
+  /** God's Hand: chance to read the telegraph at all, and how late (s) a read reaction starts */
+  handRead: number;
+  handReactSec: number;
 }
 
 const AI_TUNING: Readonly<Record<AiDifficulty, AiTuning>> = {
@@ -68,7 +85,14 @@ const AI_TUNING: Readonly<Record<AiDifficulty, AiTuning>> = {
     comboRate: 0.2,
     moveScale: 0.72,
     abilityRate: 0.35,
-    trackSkill: 0.5,
+    trackSkill: 0.35,
+    angleRead: 0.3,
+    noticeDelay: 0.3,
+    blindChance: 0.25,
+    misjudge: 0.6,
+    badTiming: 0.8,
+    handRead: 0.2,
+    handReactSec: 0.5,
   },
   normal: {
     reactionWindow: 0.92,
@@ -80,7 +104,14 @@ const AI_TUNING: Readonly<Record<AiDifficulty, AiTuning>> = {
     comboRate: 0.66,
     moveScale: 1,
     abilityRate: 0.75,
-    trackSkill: 0.85,
+    trackSkill: 0.55,
+    angleRead: 0.6,
+    noticeDelay: 0.18,
+    blindChance: 0.12,
+    misjudge: 0.35,
+    badTiming: 0.4,
+    handRead: 0.4,
+    handReactSec: 0.38,
   },
   sweaty: {
     reactionWindow: 1.15,
@@ -92,9 +123,45 @@ const AI_TUNING: Readonly<Record<AiDifficulty, AiTuning>> = {
     comboRate: 1,
     moveScale: 1,
     abilityRate: 1,
-    trackSkill: 1,
+    trackSkill: 0.9,
+    angleRead: 0.75,
+    noticeDelay: 0.05,
+    blindChance: 0.02,
+    misjudge: 0.06,
+    badTiming: 0.08,
+    handRead: 0.8,
+    handReactSec: 0.15,
   },
 };
+
+/**
+ * Lanes (x intervals) on our baseline that incoming balls will sweep, merged where they
+ * overlap, for balls landing within `horizon` seconds. Hellfire columns use their full
+ * end width (they keep widening on the way).
+ */
+function blockedLanes(
+  threats: readonly IncomingThreat[],
+  bodyRadius: number,
+  margin: number,
+  horizon: number,
+): Array<[number, number]> {
+  const raw: Array<[number, number]> = [];
+  for (const t of threats) {
+    if (t.timeToArrival > horizon) continue;
+    const hw =
+      t.proj.halfWidth !== undefined ? Math.max(t.proj.halfWidth, t.proj.burnShared ? HELLFIRE_END_HALF_WIDTH : 0) : 0;
+    const half = bodyRadius + t.proj.radius * (t.proj.halfWidth !== undefined ? 0 : 1) + hw + 0.12 + margin * 0.25;
+    raw.push([t.arrivalX - half, t.arrivalX + half]);
+  }
+  raw.sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const r of raw) {
+    const last = merged[merged.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else merged.push([r[0], r[1]]);
+  }
+  return merged;
+}
 
 /** Deterministic 0..1 pseudo-random value from the tick (keeps replays stable) */
 function tickNoise(tick: number, salt: number): number {
@@ -132,8 +199,10 @@ export function computeAiInput(
 
   // Sun channeling Sunray: rooted, so moveX steers the beam onto the target's predicted lane
   if (ai.sunrayTimer > 0) {
-    const lead = opponent.x + opponent.vx * 0.15;
-    const wobble = (1 - tune.trackSkill) * Math.sin(state.tick * 0.13) * 1.6;
+    // Human error: weaker AIs lag behind a moving target and wobble around it
+    const lead = opponent.x + opponent.vx * (0.15 * tune.trackSkill - (1 - tune.trackSkill) * 0.25);
+    const wobble =
+      (1 - tune.trackSkill) * (Math.sin(state.tick * 0.13) * 1.6 + Math.sin(state.tick * 0.051 + aiTeam) * 0.9);
     const steer = Math.max(-1, Math.min(1, (lead + wobble - ai.sunrayX) * 2.4));
     // Solar Wind can be armed mid-beam (it waits for a ball, so arm it whenever it is ready)
     const armWind = ai.wCooldown <= 0 && !ai.sunWindArmed;
@@ -152,6 +221,10 @@ export function computeAiInput(
       const xAt = proj.x + proj.vx * Math.max(0, t);
       return Math.abs(xAt - w.x) < w.radius + (proj.halfWidth ?? proj.radius) - 0.08;
     }).length >= (proj.isUltimate ? ULT_WINION_ABSORB - (proj.winionsDestroyed ?? 0) : 1);
+  // Enemy Witch's Winions: 1 HP guards that each eat one basic attack. Never shy away from
+  // them: they are free to pop, and the Witch behind them is a crawling target in her Ritual.
+  const enemyWinions = state.winions.filter((w) => w.active && w.ownerTeam === opponentTeam);
+  const huntWitch = opponent.warriorId === 'witch' && (enemyWinions.length > 0 || opponent.witchChanneling);
   // The Winion nearest our lane (cover to heal behind)
   let coverWinion: (typeof myWinions)[number] | null = null;
   for (const w of myWinions) {
@@ -164,11 +237,24 @@ export function computeAiInput(
   for (const proj of state.projectiles) {
     if (proj.ownerTeam === aiTeam || proj.vz === 0 || proj.isInvisible) continue;
     if (winionGuards(proj)) continue;
+    // Human error: a ball is only reacted to once it has been in view for a moment (a stealth
+    // eyeball from when it pops back into view), and some are missed outright - sneaky
+    // eyeballs more often. Wide Hellfire walls are never missed.
+    const seenFor =
+      proj.revealedAt !== undefined && proj.flightElapsed !== undefined ? proj.flightElapsed - proj.revealedAt : proj.age;
+    if (seenFor < tune.noticeDelay) continue;
+    const sneaky = proj.visualType === 'winion_eyeball';
+    if (proj.halfWidth === undefined && tickNoise(proj.id, 71) < tune.blindChance * (sneaky ? 2.5 : 1)) continue;
     // Deep Hellfire columns arrive when their front edge does
     const tta =
       (ai.z - proj.z) / proj.vz - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
-    if (tta > -0.05 && tta < tune.reactionWindow) {
-      threats.push({ proj, timeToArrival: tta });
+    // A Hellfire column keeps burning until its back edge has passed, not just its front
+    const passedBy = proj.halfWidth !== undefined ? -(2 * proj.radius) / Math.abs(proj.vz) : -0.05;
+    if (tta > passedBy && tta < tune.reactionWindow) {
+      // ...and where it lands is misjudged a little (fixed per ball)
+      const misjudge = (tickNoise(proj.id, 89) - 0.5) * 2 * tune.misjudge;
+      const arrivalX = (proj.homingPhase ? proj.x : proj.x + proj.vx * Math.max(0, tta) * tune.angleRead) + misjudge;
+      threats.push({ proj, timeToArrival: tta, arrivalX });
     }
   }
   threats.sort((a, b) => a.timeToArrival - b.timeToArrival);
@@ -176,7 +262,7 @@ export function computeAiInput(
   const dodgeCorridor = ai.radius + 0.45 + tune.dodgeMargin;
   // Wide Hellfire walls count their half-width too
   const primaryThreat =
-    threats.find((t) => Math.abs(t.proj.x - ai.x) < dodgeCorridor + (t.proj.halfWidth ?? 0)) ?? null;
+    threats.find((t) => Math.abs(t.arrivalX - ai.x) < dodgeCorridor + (t.proj.halfWidth ?? 0)) ?? null;
   const deflecting = ai.tentacleFlickArmed;
 
   // Enemy Hentopius Tentacle Slap (E): the thrust hits its lane at the far end, then the
@@ -238,6 +324,51 @@ export function computeAiInput(
   /** Hentopius E aim: thrust straight at them (a dodge toward center runs into the sweep coming back) */
   const hentopiusSlapX = opponent.x;
 
+  // Enemy God's Hand: the fist is telegraphed (arms raised, then launched) before it lands
+  // on our baseline at gkHandX - step out of it. Human error (heavy below sweaty): the tell is
+  // often missed outright, a read comes late in the 0.75s telegraph, and a panicked dodge
+  // can go the long way.
+  let handEscapeX: number | null = null;
+  if (opponent.warriorId === 'gods_knight' && opponent.gkHandActive && !opponent.gkHandResolved) {
+    const castTick = state.tick - Math.round(opponent.gkHandAge * 60);
+    const noticed = opponent.gkHandAge >= tune.handReactSec && tickNoise(castTick, 97) < tune.handRead;
+    const half =
+      (opponent.gkHandEdge === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH) + ai.radius + 0.15 + tune.dodgeMargin * 0.2;
+    if (noticed && Math.abs(ai.x - opponent.gkHandX) < half) {
+      const options = [opponent.gkHandX - half - 0.05, opponent.gkHandX + half + 0.05].filter(
+        (x) => x >= PLAYER_MIN_X + 0.2 && x <= PLAYER_MAX_X - 0.2,
+      );
+      if (options.length > 0) {
+        const nearest = options.reduce((best, x) => (Math.abs(x - ai.x) < Math.abs(best - ai.x) ? x : best));
+        const panicked = options.length > 1 && tickNoise(castTick, 101) < (1 - tune.handRead) * 0.5;
+        handEscapeX = panicked ? options.find((x) => x !== nearest) ?? nearest : nearest;
+      }
+    }
+  }
+
+  // God's Knight trap: plant a sword at one wall, then punch the OTHER edge with God's Hand -
+  // the punch hurls them into the far wall, right onto the planted sword (10 + 5 wall slam,
+  // slowed on a 5 dps sword). The sword also herds them toward the punch side.
+  let gkPlantX: number | null = null;
+  let gkPunchX: number | null = null;
+  if (warriorId === 'gods_knight' && ai.ultCooldown <= 1.2) {
+    let swordX: number | null = null;
+    for (const p of state.projectiles) {
+      if (p.ownerTeam === aiTeam && p.isSword && Math.abs(p.x) >= 1.8) swordX = p.x;
+    }
+    if (swordX !== null) {
+      const side = swordX < 0 ? 1 : -1;
+      // Only worth it while they are on the punch side (the sword keeps them there)
+      if (opponent.x * side > 0.4) gkPunchX = side * 3.1;
+    } else {
+      const swordSoon =
+        state.gameplayMode === 'classic' ? ai.qCooldown <= 2.0 : ai.attackTimer <= 2.0;
+      // Only from the wall he is already near (no sprinting across the court for it)
+      const plant = (opponent.x >= 0 ? -1 : 1) * 3.0;
+      if (swordSoon && Math.abs(ai.x - plant) < 1.8 && Math.abs(opponent.x) > 0.6) gkPlantX = plant;
+    }
+  }
+
   let moveX = 0;
   let useUlt = false;
 
@@ -280,51 +411,74 @@ export function computeAiInput(
     // Divine Aegis / Tentacle Deflect is up: step into the ball to bat it back
     const deltaX = primaryThreat.proj.x - ai.x;
     moveX = Math.abs(deltaX) > 0.12 ? Math.max(-1, Math.min(1, deltaX * 3)) : 0;
+  } else if (handEscapeX !== null && !ai.gkShieldUp) {
+    const deltaX = handEscapeX - ai.x;
+    moveX = Math.abs(deltaX) > 0.08 ? Math.sign(deltaX) : 0;
   } else if (slapEscapeX !== null && !primaryThreat) {
     const deltaX = slapEscapeX - ai.x;
     moveX = Math.abs(deltaX) > 0.08 ? Math.sign(deltaX) : 0;
   } else if (primaryThreat) {
-    const { proj, timeToArrival } = primaryThreat;
-    const lateralGap = Math.abs(proj.x - ai.x);
+    const { proj, timeToArrival, arrivalX } = primaryThreat;
+    const lateralGap = Math.abs(arrivalX - ai.x);
     const hitDangerWidth = ai.radius + proj.radius + 0.16;
 
     // Reactive leap (Ult) over very close / unavoidable shots or multi-ball traps
     const multiBallPinch =
       threats.length >= 2 &&
-      Math.abs(threats[0].proj.x - threats[1].proj.x) > 0.65 &&
+      Math.abs(threats[0].arrivalX - threats[1].arrivalX) > 0.65 &&
       timeToArrival < 0.36;
 
     const wantsLeap =
       (timeToArrival > 0 && timeToArrival < tune.leapWindow && lateralGap < hitDangerWidth) ||
       multiBallPinch;
     // Decide once per projectile so chill AI doesn't re-roll every tick
-    const takesLeap = tickNoise(proj.id, 3) < tune.leapAccuracy;
+    // (human error: below sweaty, a fair share of these are fumbled)
+    const takesLeap = tickNoise(proj.id, 3) < tune.leapAccuracy ** 2;
 
     if (ai.ultCooldown <= 0 && ai.jumpTimer <= 0 && wantsLeap && takesLeap) {
       useUlt = true;
     }
 
-    // Steer toward the side with more court room when pinched, or away from the ball
-    const roomLeft = ai.x - PLAYER_MIN_X;
-    const roomRight = PLAYER_MAX_X - ai.x;
-
-    if (Math.abs(ai.x - proj.x) > 0.22) {
-      // Step away from the ball; only when the wall is right behind us (nowhere to go) do we
-      // commit to slipping past it on the open side. (A "near a wall, run to the other side"
-      // rule here used to flip direction every tick against a wall.)
-      const away = ai.x > proj.x ? 1 : -1;
-      const roomAway = away === 1 ? roomRight : roomLeft;
-      // Pinned against the wall: hold still if the ball will miss, slip across only if it won't
-      moveX = roomAway > 0.45 ? away : lateralGap < hitDangerWidth ? -away : 0;
+    // Dodge to the nearest SAFE spot, not just "away": step only as far as clears every ball
+    // landing around the same time, and prefer a spot that leaves room to dodge the next one.
+    // (Always running away from every ball walked the AI into a wall, where an aimed shot can
+    // no longer be dodged.) Gaps between Hellfire columns count as safe spots too.
+    const speed = Math.max(0.5, currentMoveSpeed(ai));
+    const lo = PLAYER_MIN_X + 0.25;
+    const hi = PLAYER_MAX_X - 0.25;
+    const blocked = blockedLanes(threats, ai.radius, tune.dodgeMargin, timeToArrival + 0.7);
+    const isBlocked = (x: number) => blocked.some(([a, b]) => x > a && x < b);
+    if (!isBlocked(ai.x) && lateralGap >= ai.radius + proj.radius + (proj.halfWidth ?? 0)) {
+      // Already clear of it: hold (never drift on toward the wall)
+      moveX = 0;
     } else {
-      moveX = roomRight >= roomLeft ? 1 : -1;
+      const candidates: number[] = [];
+      for (const [a, b] of blocked) candidates.push(a - 0.02, b + 0.02);
+      let bestX: number | null = null;
+      let bestScore = -Infinity;
+      for (const x of candidates) {
+        if (x < lo || x > hi || isBlocked(x)) continue;
+        const dist = Math.abs(x - ai.x);
+        const inTime = dist / speed < Math.max(0, timeToArrival) + 0.05;
+        // Room left on that side to dodge the next ball (a wall right behind it is a trap)
+        const roomAfter = Math.min(2.2, x >= ai.x ? hi - x : x - lo);
+        const score = (inTime ? 10 : 0) - dist * 2.2 + roomAfter * 1.4;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = x;
+        }
+      }
+      moveX = bestX === null ? 0 : Math.max(-1, Math.min(1, (bestX - ai.x) * 4));
     }
   } else {
     // Smooth natural strafing toward the opponent's X with organic imperfection
     const organicOffset =
       Math.sin(state.tick * 0.041 + aiTeam * 1.9) * 1.08 +
       Math.cos(state.tick * 0.019) * 0.42;
-    let desiredX = opponent.x * 0.82 + organicOffset;
+    // A slow side-to-side patrol across the whole court (period ~9s), so the AI never just
+    // mirrors the opponent into one side / corner and keeps crossing the middle
+    const patrol = Math.sin(state.tick * 0.011 + aiTeam * 2.3) * 2.4;
+    let desiredX = opponent.x * 0.3 + patrol * 0.95 + organicOffset * 0.6;
     if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun') {
       // Enemy Sunray can't reach the far edges: hide on the side away from Sun
       desiredX = opponent.x >= 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
@@ -344,22 +498,41 @@ export function computeAiInput(
       // Line up the 3-glob Ink burst (it hurts more with every stack)
       const lead = opponent.vx * 0.16;
       desiredX = opponent.x + lead + Math.sin(state.tick * 0.05) * 0.15;
+    } else if (huntWitch && !(warriorId === 'witch' && coverWinion)) {
+      // Go through her guard: stand right in her lane (a Winion in the way just eats one
+      // ball, and the next one gets through); a crawling Witch cannot step out of it
+      desiredX = opponent.x + opponent.vx * 0.2;
     } else if (warriorId === 'witch' && coverWinion && (ai.ultCooldown <= 0 || ai.witchChanneling)) {
       // Ritual up or running (she crawls in it): sit behind the nearest Winion's lane (it tanks the next shot)
       desiredX = coverWinion.x;
+    } else if (gkPunchX !== null) {
+      // Trap set: wait at the punch edge for them
+      desiredX = gkPunchX;
+    } else if (gkPlantX !== null) {
+      // Trap: go plant the sword at the wall away from them
+      desiredX = gkPlantX;
     } else if ((warriorId === 'sun' || warriorId === 'gods_knight') && ai.ultCooldown <= 0) {
-      // Line up the Sunray / God's Hand (lining up near an edge turns it into the wall punch)
-      desiredX = opponent.x;
+      // Line up the Sunray / God's Hand (lining up near an edge turns it into the wall punch);
+      // the fist lands late, so God's Knight leads them
+      desiredX = warriorId === 'gods_knight' ? opponent.x + opponent.vx * 0.5 : opponent.x;
     }
-    let targetX = Math.max(PLAYER_MIN_X + 0.35, Math.min(PLAYER_MAX_X - 0.35, desiredX));
+    // Keep off the walls (cornered = no dodge room) unless hiding from a Sunray on purpose
+    const wallPad = opponent.sunrayTimer > 0 ? 0.35 : 1.0;
+    let targetX = Math.max(PLAYER_MIN_X + wallPad, Math.min(PLAYER_MAX_X - wallPad, desiredX));
     // Never wander back into the lane of a ball we just sidestepped (that is what made the
-    // AI jitter): park just outside every incoming lane instead, on the side we are already on
-    for (const t of threats) {
-      const half = dodgeCorridor + (t.proj.halfWidth ?? 0) + 0.1;
-      if (Math.abs(targetX - t.proj.x) < half) {
-        const side = ai.x >= t.proj.x ? 1 : -1;
-        const edge = t.proj.x + side * half;
-        // No room on that side: stay put instead of crossing the lane
+    // AI jitter): if the spot we want is in an incoming lane, hold where we are while that is
+    // clear (a Hellfire gap included), else park just outside the lane on our side
+    const lanes = blockedLanes(threats, ai.radius, tune.dodgeMargin, Infinity);
+    const laneAt = (x: number) => lanes.find(([a, b]) => x > a && x < b);
+    const wanted = laneAt(targetX);
+    if (wanted) {
+      const here = laneAt(ai.x);
+      if (!here) {
+        // Crossing a lane to get there: wait on this side of it
+        const between = lanes.some(([a, b]) => Math.min(ai.x, targetX) < b && Math.max(ai.x, targetX) > a);
+        if (between) targetX = ai.x;
+      } else {
+        const edge = ai.x >= (here[0] + here[1]) / 2 ? here[1] + 0.05 : here[0] - 0.05;
         targetX = edge < PLAYER_MIN_X + 0.35 || edge > PLAYER_MAX_X - 0.35 ? ai.x : edge;
       }
     }
@@ -381,6 +554,7 @@ export function computeAiInput(
       (primaryThreat !== null && primaryThreat.timeToArrival < 0.45) ||
       inBeam ||
       slapIncoming ||
+      handEscapeX !== null ||
       swordHazardX !== null;
     moveX = current + (moveX - current) * (urgent ? 0.55 : 0.12);
     if (Math.abs(moveX) < 0.05) moveX = 0;
@@ -400,8 +574,12 @@ export function computeAiInput(
           (w) => w.active && w.ownerTeam === opponentTeam && Math.abs(w.x - opponent.x) < 0.9,
         );
         const crawling = isSlowed(opponent);
+        // A raging Boar soaks the beam with his Rage shield while flinging 2x mud: the smart
+        // play is to wait it out. Human error: weaker AIs beam into the Rage anyway.
+        const rageWait = state.fightersHud[opponentTeam].boarRaging && tickNoise(state.tick >> 5, 67) >= tune.badTiming;
         useUlt =
           ready &&
+          !rageWait &&
           !imminentHit &&
           !opponentAirborne &&
           !winionParry &&
@@ -430,12 +608,14 @@ export function computeAiInput(
         break;
       }
       case 'demzo':
-        // Hellfire: three slow walls - fire whenever free (not mid-digest), unless the target is airborne
+        // Hellfire: three slow walls - fire whenever ready, unless the target is airborne
         useUlt = ready && !opponentAirborne && !imminentHit && skillRoll(31);
         break;
       case 'gods_knight': {
         // God's Hand: aligned for the slam, or at an edge while they hug that edge (2-unit punch)
-        const slamLined = Math.abs(ai.x) < GODS_HAND_EDGE_X && dxToOpponent < GODS_HAND_RADIUS + opponent.radius * 0.5;
+        // The fist lands ~0.75s after the cast: line it up on where they are heading
+        const slamAt = opponent.x + opponent.vx * 0.5;
+        const slamLined = Math.abs(ai.x) < GODS_HAND_EDGE_X && Math.abs(ai.x - slamAt) < GODS_HAND_RADIUS + opponent.radius * 0.3;
         const punchX = ai.x < 0 ? -GODS_HAND_PUNCH_X : GODS_HAND_PUNCH_X;
         const predictedX = opponent.x + opponent.vx * 0.3;
         const edgePunch =
@@ -444,7 +624,20 @@ export function computeAiInput(
           Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6;
         // A slowed target cannot sidestep the fist: slam a bit more loosely
         const crawling = isSlowed(opponent) && Math.abs(ai.x) < GODS_HAND_EDGE_X && dxToOpponent < GODS_HAND_RADIUS + opponent.radius;
-        useUlt = ready && (slamLined || edgePunch || crawling) && !imminentHit && !opponentAirborne && skillRoll(37);
+        // Trap set (sword planted at the far wall): punch once they are in the edge zone
+        const trapPunch =
+          gkPunchX !== null &&
+          Math.abs(ai.x) >= GODS_HAND_EDGE_X &&
+          Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.8;
+        useUlt =
+          ready &&
+          // Casting roots him for ~1s: not with a ball on the way (human error: sometimes anyway)
+          (threats.length === 0 || tickNoise(state.tick >> 5, 79) < tune.badTiming * 0.5) &&
+          // Setting the trap: save the hand for the edge punch (a slowed target is still fair game)
+          (gkPlantX !== null || gkPunchX !== null ? trapPunch || crawling : slamLined || edgePunch || crawling) &&
+          !imminentHit &&
+          !opponentAirborne &&
+          skillRoll(37);
         break;
       }
       case 'witch': {
@@ -479,7 +672,10 @@ export function computeAiInput(
         // On whenever it is ready, unless she would be caught crawling: an area attack, a
         // lethal ball about to land, or a lane skill cast at her right now
         const laneSkillCasting = laneSkillReady && (opponent.tentacleWhipTimer > 0 || opponent.gkCastTimer > 0);
-        useUlt = ready && !unblockable && !lethalInbound && !laneSkillCasting;
+        // Start it from behind a Winion covering her lane (she crawls once it is on), or to heal
+        // when low; once on, she keeps it on
+        const covered = myWinions.some((w) => Math.abs(w.x - ai.x) < w.radius + 0.35);
+        useUlt = ready && !unblockable && !lethalInbound && !laneSkillCasting && (covered || ai.hp < WITCH_RITUAL_LOW_HP);
         break;
       }
       case 'boar':
@@ -509,7 +705,8 @@ export function computeAiInput(
       primaryThreat !== null &&
       primaryThreat.timeToArrival > STANDARD_LEAP_DURATION_SEC - 0.1 &&
       primaryThreat.timeToArrival < STANDARD_LEAP_DURATION_SEC + 0.35;
-    useUlt = throwSoon && !landsIntoBall && (desperate || tickNoise(state.tick >> 6, 59) < 0.55 + tune.leapAccuracy * 0.45);
+    // Human error: weaker AIs miss many of these offensive leap windows
+    useUlt = throwSoon && !landsIntoBall && (desperate || tickNoise(state.tick >> 6, 59) < tune.leapAccuracy ** 3);
   }
 
   // Personality: cheeky taunt after landing a hit or leaping a shot
@@ -527,15 +724,26 @@ export function computeAiInput(
   }
 
   // Classic mode: manual Q (+ W per warrior)
-  const aligned = dxToOpponent < tune.aimTolerance;
+  // vs Witch: a Winion in our lane is worth a ball too (it breaks her guard)
+  const winionInLane = enemyWinions.some((w) => Math.abs(w.x - ai.x) < w.radius + 0.35);
+  const aligned = dxToOpponent < tune.aimTolerance || (huntWitch && winionInLane);
   const pressureTick = state.tick % tune.pressureEvery === 0;
   const canThrow = !opponentAirborne && ai.throwLockout <= 0 && state.tick > 24;
   const supersonic = ai.speedOfSoundTimer > 0;
   const shieldUp = ai.gkShieldUp;
+  // In her Ritual the Witch's Hex Bolts fly at the enemy's spot (no need to line up), but each
+  // costs blood: only spend it on a target that cannot just sidestep (slowed or pinned on a wall)
+  const pinned = opponent.x < PLAYER_MIN_X + 0.6 || opponent.x > PLAYER_MAX_X - 0.6;
+  const ritualShot = ai.witchChanneling && (isSlowed(opponent) || pinned);
   const useQ =
     canThrow &&
     ai.qCooldown <= 0 &&
-    (aligned || pressureTick || supersonic || airAimed || warriorId === 'gods_knight');
+    (warriorId === 'gods_knight'
+      ? // Sacred Sword (3.5s cooldown): aim it where they are heading, not just anywhere
+        Math.abs(opponent.x + opponent.vx * 0.35 - ai.x) < tune.aimTolerance * 0.75 || pressureTick || gkPlantX !== null
+      : aligned || pressureTick || supersonic || airAimed || ritualShot) &&
+    // God's Knight trap: hold the sword until he is at the plant spot
+    (gkPlantX === null || Math.abs(ai.x - gkPlantX) < 0.45);
   const sinceQ = CLASSIC_ATTACK_COOLDOWN - ai.qCooldown;
   const wReady = ai.wCooldown <= 0 && state.tick > 24;
   let secondaryW = canThrow && wReady && aligned;
