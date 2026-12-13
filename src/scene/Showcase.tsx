@@ -70,7 +70,6 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.tentacleFlickArmed = false;
       f.gkParryTimer = 0;
       f.tentacleFlickTimer = 0;
-      f.tentacleSnareTimer = 0;
       f.sosCrampTimer = 0;
       f.hideBreakSlowTimer = 0;
       f.statuses.slowed = 0;

@@ -111,7 +111,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
     name: 'Rage',
     shortLabel: 'RAGE',
     icon: '🔥',
-    description: `Charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with a ${BOAR_RAGE_SHIELD} HP damage shield (it slows you when it breaks) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg, that it takes two Winions to stop. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown, starting when the rage ends.`,
+    description: `Charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with a ${BOAR_RAGE_SHIELD} HP damage shield (it slows you when it breaks) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg, that it takes two Winions to stop. Raging shrugs off every slow (debuffs and Poop alike): they pause and come back once you are home. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown, starting when the rage ends.`,
     maxCooldown: BOAR_RAGE_COOLDOWN_SEC,
     kind: 'stance',
   },

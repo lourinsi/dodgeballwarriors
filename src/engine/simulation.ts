@@ -61,7 +61,6 @@ import {
   FLICK_MAX_BOUNCES,
   TENTACLE_DEFLECT_COOLDOWN_SEC,
   TENTACLE_DEFLECT_SPEED_MULT,
-  TENTACLE_SLAP_SLOW_SEC,
   TENTACLE_SWEEP_DAMAGE,
   TENTACLE_SWEEP_HALF_WIDTH,
   TENTACLE_WINION_ABSORB,
@@ -161,7 +160,8 @@ import {
 } from './warriors/registry';
 import { sunrayBeam, sunrayHitsBody } from './warriors/sunray';
 import { isUltActive, isUltReady } from './ultReady';
-import { currentMoveSpeed } from './movement';
+import { currentMoveSpeed, isSlowed } from './movement';
+import { isBoarRaging } from './warriors/boar';
 import {
   tentacleExtendTime,
   tentacleSweepDir,
@@ -262,7 +262,6 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     tentacleTargetZ: 0,
     tentacleSweepDir: 0,
     tentacleTipX: 0,
-    tentacleSnareTimer: 0,
     sosCrampTimer: 0,
     hideArmor: warriorId === 'boar' ? IRON_HIDE_ARMOR : 0,
     hideBreakSlowTimer: 0,
@@ -424,11 +423,7 @@ function buildFighterHud(
     winionCount,
     tentacleOut: fighter.tentacleWhipTimer > 0,
     gkParryLeft: fighter.gkShieldUp ? Math.max(0, fighter.gkParryTimer) : 0,
-    slowed:
-      fighter.statuses.slowed > 0 ||
-      fighter.tentacleSnareTimer > 0 ||
-      fighter.sosCrampTimer > 0 ||
-      fighter.hideBreakSlowTimer > 0,
+    slowed: isSlowed(fighter),
     qName: warrior.primary?.shortLabel ?? 'Toss',
     qFullName: warrior.primary?.name ?? 'Toss',
     hasSecondary: warrior.secondary !== undefined,
@@ -1255,6 +1250,8 @@ export class GameSimulation {
       fighter.regenTimer = 0;
     }
     // Movement speed: Speed of Sound boost, Iron Hide weight (Boar), Poop stacks last all match
+    // (a raging Boar ignores Poop until the Rage ends)
+    const raging = isBoarRaging(fighter);
     fighter.moveSpeed =
       getWarriorDefinition(fighter.warriorId).baseMoveSpeed *
       (fighter.speedOfSoundTimer > 0 ? SOS_MOVE_MULT : 1) *
@@ -1263,7 +1260,7 @@ export class GameSimulation {
           ? IRON_HIDE_UP_MOVE_MULT
           : IRON_HIDE_DOWN_MOVE_MULT
         : 1) *
-      (1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks));
+      (raging ? 1 : 1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks));
     fighter.throwLockout = Math.max(0, fighter.throwLockout - dt);
     fighter.tauntCooldown = Math.max(0, fighter.tauntCooldown - dt);
 
@@ -1278,10 +1275,12 @@ export class GameSimulation {
       0,
       fighter.statuses.invulnerable - dt,
     );
-    fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
-    fighter.tentacleSnareTimer = Math.max(0, fighter.tentacleSnareTimer - dt);
-    fighter.sosCrampTimer = Math.max(0, fighter.sosCrampTimer - dt);
-    fighter.hideBreakSlowTimer = Math.max(0, fighter.hideBreakSlowTimer - dt);
+    // Rage pauses every slow on Boar: the time left comes back once he is home
+    if (!raging) {
+      fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
+      fighter.sosCrampTimer = Math.max(0, fighter.sosCrampTimer - dt);
+      fighter.hideBreakSlowTimer = Math.max(0, fighter.hideBreakSlowTimer - dt);
+    }
   }
 
   /** Advances the leap arc and emits 'jump_land' on the tick jumpTimer reaches 0 */
@@ -1492,11 +1491,6 @@ export class GameSimulation {
     this.emit({ type: 'tentacle_slap', team: hen.team, x: target.x, z: target.z, hit: true, damage });
     this.dealDamage(hen, target, damage, 'standard', target.x, target.z, true);
     if (this.state.status !== 'playing') return;
-    // The thrust snares (it does not interrupt channels)
-    if (!sweep) {
-      target.tentacleSnareTimer = Math.max(target.tentacleSnareTimer, TENTACLE_SLAP_SLOW_SEC);
-      this.emit({ type: 'stun', team: target.team, x: target.x, z: target.z, duration: TENTACLE_SLAP_SLOW_SEC });
-    }
     this.applyThorns(hen, target, damage);
   }
 

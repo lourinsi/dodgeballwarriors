@@ -118,8 +118,6 @@ export interface FighterState {
   /** Tentacle Slap sweep direction (+1 / -1), picked as the tip reaches the far end; 0 until then */
   tentacleSweepDir: number;
   tentacleTipX: number;
-  /** Hit by a Tentacle Slap thrust: 85% slow left (stacks with the other slows) */
-  tentacleSnareTimer: number;
   /** Fastboy after Speed of Sound: cramp (85% slow) left, and how many cramps so far (rotates the caption) */
   sosCrampTimer: number;
   /** Boar Iron Hide: armor left (soaks damage while the hide is on; kept while toggled off) */
@@ -266,7 +264,7 @@ export interface FighterHud {
   tentacleOut: boolean;
   /** God's Knight: seconds left on the Divine Aegis active parry (0 = shield waiting for its first hit) */
   gkParryLeft: number;
-  /** Under a slow: the slowed debuff, Tentacle snare, SoS cramp or Iron Hide stagger (85% each) */
+  /** Under a slow: the slowed debuff, SoS cramp or Iron Hide stagger (85% each); never while Boar rages */
   slowed: boolean;
   /** Q skill display name ("Solar Orb", "Mud", "Toss"...) */
   qName: string;
