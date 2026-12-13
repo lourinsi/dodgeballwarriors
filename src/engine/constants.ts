@@ -242,17 +242,35 @@ export const BOAR_BRAWL_DAMAGE = 20;
 export const BOAR_BRAWL_GAP_Z = 0.55;
 
 // =====================================================================================
-// Sun — Q Solar Orb · W Sun Star · E Sunray
+// Sun — Q Solar Orb · W Solar Wind · E Sunray
 // =====================================================================================
 
 /** Q Solar Orb */
 export const SUN_ORB_COOLDOWN_SEC = 1.0;
 
-/** W Sun Star: thorns */
-export const SUN_STAR_COOLDOWN_SEC = 7.0;
-export const SUN_THORNS_DURATION_SEC = 2.2;
-/** Fixed damage bounced back per damaging hit while thorns are up (Ink on the attacker amplifies it) */
-export const SUN_THORNS_DAMAGE = 1;
+/**
+ * W Solar Wind: armed like the Divine Aegis. The first enemy ball to enter the field sets it
+ * off for SOLAR_WIND_DURATION_SEC; the cooldown starts when the wind dies down.
+ */
+export const SOLAR_WIND_COOLDOWN_SEC = 3.0;
+export const SOLAR_WIND_DURATION_SEC = 3.0;
+/** Field radius around Sun's center */
+export const SOLAR_WIND_RADIUS = 3.0;
+/** Enemy balls inside the field fly at this share of their speed (85% slower) */
+export const SOLAR_WIND_SPEED_MULT = 0.15;
+/**
+ * ...and curve outward toward the sideline at this rate, up to SOLAR_WIND_MAX_TURN_DEG off
+ * their line. A ball thrown dead-on still lands on a Sun who stands still (it just takes
+ * ~0.7s to get there); one even 0.4 off-center curves past him.
+ */
+export const SOLAR_WIND_TURN_DEG_PER_SEC = 30;
+export const SOLAR_WIND_MAX_TURN_DEG = 60;
+/**
+ * A Tentacle Slap thrust whose tip is inside the field is skewed outward: its landing lane
+ * slides toward the sideline at this speed (the tentacle slants away from Sun). Like a ball,
+ * a dead-on slap can still land on a Sun who stands still.
+ */
+export const SOLAR_WIND_SLAP_SKEW_SPEED = 4.5;
 
 /** E Sunray: a steerable beam */
 export const SUNRAY_COOLDOWN_SEC = 9.0;
@@ -370,9 +388,9 @@ export const HOMING_SIDEWAYS_SPEED = 14;
 /** E Speed of Sound: the cooldown starts only once the supersonic run is over (an interrupted charge costs no cooldown) */
 export const FASTBOY_SOS_COOLDOWN_SEC = 5.0;
 /** Hold E up to this long: the evade chance climbs linearly 0% -> 100% */
-export const SOS_CHANNEL_MAX_SEC = 3.5;
+export const SOS_CHANNEL_MAX_SEC = 2.5;
 /** Lasts SOS_DURATION_SEC at 0% charge, scaling linearly up to SOS_MAX_DURATION_SEC at 100% */
-export const SOS_DURATION_SEC = 1.5;
+export const SOS_DURATION_SEC = 1.0;
 export const SOS_MAX_DURATION_SEC = 2.5;
 export const SOS_HP_COST = 5;
 export const SOS_MOVE_MULT = 1.85;
@@ -418,7 +436,7 @@ export const DEMZO_GRAB_SEC = 0.25;
 export const DEMZO_DIGEST_SEC = 2.0;
 
 /** E Hellfire Firestorm */
-export const HELLFIRE_COOLDOWN_SEC = 5.0;
+export const HELLFIRE_COOLDOWN_SEC = 7.0;
 /** Demzo spews the firestorm this long (no slow: he moves and casts Q / W freely) */
 export const HELLFIRE_CAST_SEC = 1.5;
 export const HELLFIRE_TICK_DAMAGE = 5;

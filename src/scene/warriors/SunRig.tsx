@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
-import { AdditiveBlending, type Group } from 'three';
-import { P1_BASELINE_Z, P2_BASELINE_Z, getTeamPalette } from '../../engine/constants';
+import { AdditiveBlending, type Group, type MeshBasicMaterial } from 'three';
+import { P1_BASELINE_Z, P2_BASELINE_Z, SOLAR_WIND_RADIUS, getTeamPalette } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
@@ -13,35 +13,17 @@ const BRONZE = '#c4692b';
 const BRONZE_DARK = '#8a431a';
 const INK = '#5a2a06';
 const RAYS = 14;
-const THORN_COUNT = 8;
-const THORN_RADIUS = 0.62;
-
-/** One glowing spiked Sun Star thorn */
-function SunStar() {
-  return (
-    <group>
-      <Blob radius={0.07} color="#fff3b0" emissive="#ffb000" emissiveIntensity={1.4} />
-      {Array.from({ length: 6 }).map((_, i) => {
-        const a = (i / 6) * Math.PI * 2;
-        return (
-          <Cone
-            key={i}
-            radius={0.035}
-            height={0.13}
-            radialSegments={4}
-            position={[Math.cos(a) * 0.1, Math.sin(a) * 0.1, 0]}
-            rotation={[0, 0, a - Math.PI / 2]}
-            color={GOLD}
-            emissive="#ff9d00"
-            emissiveIntensity={1.2}
-            metalness={0.4}
-          />
-        );
-      })}
-      <Cone radius={0.03} height={0.12} radialSegments={4} position={[0, 0, 0.09]} rotation={[Math.PI / 2, 0, 0]} color={GOLD} emissive="#ff9d00" emissiveIntensity={1.2} />
-    </group>
-  );
-}
+/** Solar Wind streaks: [radius as a share of the field, height, arc length (rad)] */
+const WIND_STREAKS: readonly (readonly [number, number, number])[] = [
+  [0.38, 0.95, 1.5],
+  [0.52, 0.3, 1.2],
+  [0.66, 0.7, 1.35],
+  [0.8, 0.18, 1.0],
+  [0.9, 0.5, 1.15],
+  [0.97, 0.85, 0.8],
+];
+/** While armed (waiting for a ball) the swirl hugs Sun at this share of the field */
+const WIND_ARMED_SCALE = 0.3;
 
 /** E ready: the ray crown blazes white-gold, radiating solar shimmer */
 const SUN_ULT: UltSignalStyle = { glow: '#fff1a8', tint: '#fff7d6', tintMix: 0.5, glowIntensity: 1.6, ring: '#fde047', spark: '#fffbeb', motion: 'orbit', height: 1.6 };
@@ -56,8 +38,11 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
   const spiralRef = useRef<Group>(null);
   const cloakRef = useRef<Group>(null);
   const aimRef = useRef<Group>(null);
-  const thornsRef = useRef<Group>(null);
-  const thornScaleRef = useRef(0);
+  const windRef = useRef<Group>(null);
+  const windSwirlRef = useRef<Group>(null);
+  const windEdgeRef = useRef<Group>(null);
+  const windEdgeMatRef = useRef<MeshBasicMaterial>(null);
+  const windScaleRef = useRef(0);
   const miniOrbRef = useRef<Group>(null);
   const handGlowRef = useRef<Group>(null);
 
@@ -98,17 +83,21 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
       if (channeling) handGlowRef.current.scale.setScalar(0.85 + Math.sin(ctx.t * 34) * 0.15);
     }
 
-    // ---- Sun Star thorns orbit the torso while active ----
-    const thornsOn = f.sunThornsTimer > 0 && !ctx.isKo;
-    thornScaleRef.current += ((thornsOn ? 1 : 0) - thornScaleRef.current) * Math.min(1, ctx.dt * 12);
-    const ts = thornScaleRef.current;
-    if (thornsRef.current) {
-      thornsRef.current.visible = ts > 0.02;
-      thornsRef.current.rotation.y += ctx.dt * 3.2;
-      thornsRef.current.scale.setScalar(ts * (1 + Math.sin(ctx.t * 9) * 0.05));
-      // Flicker as the thorns run out
-      if (thornsOn && f.sunThornsTimer < 0.45) thornsRef.current.visible = Math.sin(ctx.t * 50) > -0.3;
+    // ---- Solar Wind: a small swirl while armed, the full field while it blows ----
+    const windArmed = f.sunWindArmed && !ctx.isKo;
+    const blowing = windArmed && f.sunWindTimer > 0;
+    const windTarget = blowing ? 1 : windArmed ? WIND_ARMED_SCALE : 0;
+    windScaleRef.current += (windTarget - windScaleRef.current) * Math.min(1, ctx.dt * (blowing ? 14 : 8));
+    const ws = windScaleRef.current;
+    if (windRef.current) {
+      windRef.current.visible = ws > 0.02;
+      windRef.current.scale.set(ws, 1, ws);
+      // Flicker as the wind runs out
+      if (blowing && f.sunWindTimer < 0.4) windRef.current.visible = Math.sin(ctx.t * 50) > -0.3;
     }
+    if (windSwirlRef.current) windSwirlRef.current.rotation.y += ctx.dt * (blowing ? 7 : 2.4);
+    if (windEdgeRef.current) windEdgeRef.current.visible = blowing || ws > WIND_ARMED_SCALE + 0.05;
+    if (windEdgeMatRef.current) windEdgeMatRef.current.opacity = 0.35 + Math.sin(ctx.t * 10) * 0.12;
 
     // ---- Floating mini sun orb bobbing over the shoulder ----
     if (miniOrbRef.current) {
@@ -124,19 +113,26 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
 
   return (
     <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={SUN_ULT} ultParts={ultParts}>
-      <group ref={thornsRef} position={[0, 0.62, 0]} visible={false}>
-        {Array.from({ length: THORN_COUNT }).map((_, i) => {
-          const a = (i / THORN_COUNT) * Math.PI * 2;
-          return (
-            <group key={i} position={[Math.cos(a) * THORN_RADIUS, Math.sin(i * 1.7) * 0.12, Math.sin(a) * THORN_RADIUS]} rotation={[0, -a, 0]}>
-              <SunStar />
-            </group>
-          );
-        })}
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[THORN_RADIUS, 0.018, 6, 48]} />
-          <meshBasicMaterial color="#ffd23f" transparent opacity={0.55} blending={AdditiveBlending} depthWrite={false} />
-        </mesh>
+      {/* Solar Wind: swirling streaks (scaled on x/z only, so their heights stay put) */}
+      <group ref={windRef} visible={false}>
+        <group ref={windSwirlRef}>
+          {WIND_STREAKS.map(([share, y, arc], i) => (
+            <mesh key={i} position={[0, y, 0]} rotation={[Math.PI / 2, 0, (i / WIND_STREAKS.length) * Math.PI * 2]}>
+              <torusGeometry args={[share * SOLAR_WIND_RADIUS, 0.03, 4, 28, arc]} />
+              <meshBasicMaterial color={i % 2 ? '#fff7d6' : '#ffe08a'} transparent opacity={0.6} blending={AdditiveBlending} depthWrite={false} />
+            </mesh>
+          ))}
+        </group>
+        <group ref={windEdgeRef}>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.04, 0]}>
+            <ringGeometry args={[SOLAR_WIND_RADIUS - 0.07, SOLAR_WIND_RADIUS, 64]} />
+            <meshBasicMaterial ref={windEdgeMatRef} color="#fff1b8" transparent opacity={0.4} blending={AdditiveBlending} depthWrite={false} />
+          </mesh>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.035, 0]}>
+            <circleGeometry args={[SOLAR_WIND_RADIUS, 48]} />
+            <meshBasicMaterial color="#ffe9a3" transparent opacity={0.06} blending={AdditiveBlending} depthWrite={false} />
+          </mesh>
+        </group>
       </group>
 
       <group ref={miniOrbRef} position={[0.5, 1.25, -0.1]} scale={0.26}>

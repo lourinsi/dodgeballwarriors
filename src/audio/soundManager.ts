@@ -218,7 +218,7 @@ export class SoundManager {
         }
 
         case 'skill': {
-          if (ev.skillId === 'sun_star') this.playCue('sun_star');
+          if (ev.skillId === 'solar_wind') this.playCue('solar_wind_arm');
           else if (ev.skillId === 'divine_aegis') this.playCue('gk_aegis_up');
           else if (ev.skillId === 'boar_rage') {
             this.playCue('boar_taunt');
@@ -307,9 +307,9 @@ export class SoundManager {
           break;
         }
 
-        case 'thorns_reflect': {
-          this.playCue('thorns');
-          this.vibrate(18);
+        case 'solar_wind': {
+          this.playCue('solar_wind');
+          this.vibrate(12);
           break;
         }
 

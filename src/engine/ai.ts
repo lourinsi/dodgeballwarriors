@@ -135,7 +135,9 @@ export function computeAiInput(
     const lead = opponent.x + opponent.vx * 0.15;
     const wobble = (1 - tune.trackSkill) * Math.sin(state.tick * 0.13) * 1.6;
     const steer = Math.max(-1, Math.min(1, (lead + wobble - ai.sunrayX) * 2.4));
-    return { moveX: steer * (0.55 + tune.trackSkill * 0.45), ult: false, taunt: null, q: false, w: false };
+    // Solar Wind can be armed mid-beam (it waits for a ball, so arm it whenever it is ready)
+    const armWind = ai.wCooldown <= 0 && !ai.sunWindArmed;
+    return { moveX: steer * (0.55 + tune.trackSkill * 0.45), ult: false, taunt: null, q: false, w: armWind };
   }
 
   // Our own Winion (Witch): a stationary bodyguard that eats the first enemy shot through it
@@ -538,8 +540,8 @@ export function computeAiInput(
   const wReady = ai.wCooldown <= 0 && state.tick > 24;
   let secondaryW = canThrow && wReady && aligned;
   if (warriorId === 'sun') {
-    // Sun Star: raise thorns when a ball is inbound (or occasionally to bait throws)
-    secondaryW = wReady && (threats.length > 0 || (aligned && skillRoll(19)));
+    // Solar Wind: it waits for the first ball, so arm it whenever it is ready
+    secondaryW = wReady && !ai.sunWindArmed;
   } else if (warriorId === 'hentopius') {
     // Flick (toggle): arm it as a projectile closes in, a Tentacle Slap thrust nears our lane
     // or a Sunray sweeps onto us. Never pressed while armed (that would switch it off).

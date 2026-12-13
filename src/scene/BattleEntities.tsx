@@ -24,7 +24,7 @@ const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
   'block',
   'ko',
   'ink_stack',
-  'thorns_reflect',
+  'solar_wind',
   'speed_of_sound',
   'soul_eat',
   'shield_deflect',
@@ -134,7 +134,7 @@ function SceneOverlayProjector({
           ev.type === 'witch_heal' ||
           ev.type === 'hp_cost'
             ? 2.1
-            : ev.type === 'ko' || ev.type === 'thorns_reflect' || ev.type === 'boar_brawl'
+            : ev.type === 'ko' || ev.type === 'solar_wind' || ev.type === 'boar_brawl'
               ? 1.8
               : 1.45;
         vec.set(ev.x, worldY, ev.z).project(cam);

@@ -16,7 +16,7 @@ type PopupVariant =
   | 'block'
   | 'ko'
   | 'ink'
-  | 'thorns'
+  | 'wind'
   | 'sonic'
   | 'heal'
   | 'digest'
@@ -113,8 +113,8 @@ export function CombatPopups({
                 show(`INK x${event.stacks}`, 'ink', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
-              case 'thorns_reflect': {
-                show(`-${event.damage} THORNS`, 'thorns', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+              case 'solar_wind': {
+                show('SOLAR WIND!', 'wind', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'speed_of_sound': {

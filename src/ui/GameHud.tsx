@@ -69,7 +69,9 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
     ? <Badge key="aegis" className="bg-yellow-500/95 text-yellow-950 ring-1 ring-yellow-200/80" title="Divine Aegis active parry: every ball is launched diagonally">🛡 PARRY {fighter.gkParryLeft.toFixed(1)}s</Badge>
     : <Badge key="aegis" className="bg-yellow-600/85 text-yellow-50" title="Divine Aegis: the first hit starts a 2s active parry">🛡 AEGIS</Badge>);
   if (fighter.tentacleDeflecting) items.push(<Badge key="flick" className="bg-cyan-700/85 text-cyan-50" title="Flick armed: the first attack that touches him is flicked back 1.25x faster and 1.5x larger">🌀 FLICK ARMED</Badge>);
-  if (fighter.sunThornsActive) items.push(<Badge key="thorns" className="bg-amber-600/85 text-amber-50">🌟 THORNS</Badge>);
+  if (fighter.sunWindArmed) items.push(fighter.sunWindLeft > 0
+    ? <Badge key="wind" className="bg-amber-200/95 text-amber-950 ring-1 ring-amber-50/80" title="Solar Wind: incoming balls are slowed and curved toward the sidelines">🌬 WIND {fighter.sunWindLeft.toFixed(1)}s</Badge>
+    : <Badge key="wind" className="bg-amber-200/70 text-amber-950">🌬 WIND ARMED</Badge>);
   if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀ SUNRAY</Badge>);
   if (fighter.witchChannelActive) {
     items.push(
@@ -395,12 +397,16 @@ function buildSkills(f: FighterHud, classic: boolean): { q: SkillState; w: Skill
     icon: f.wIcon,
     slot: 'W',
     label: f.wShortLabel || f.wName,
-    remaining: f.gkShieldUp ? 0 : f.wCooldown,
+    remaining: f.gkShieldUp || f.sunWindArmed ? 0 : f.wCooldown,
     max: f.wMaxCooldown,
     activeText: f.gkShieldUp
       ? f.gkParryLeft > 0
         ? `PARRY ${f.gkParryLeft.toFixed(1)}s`
         : 'RAISED'
+      : f.sunWindArmed
+        ? f.sunWindLeft > 0
+          ? `WIND ${f.sunWindLeft.toFixed(1)}s`
+          : 'ARMED'
       : f.tentacleDeflecting
         ? 'ARMED'
         : f.warriorId === 'boar' && f.hideState === 'up'

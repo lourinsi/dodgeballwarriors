@@ -36,7 +36,7 @@ export type FighterStatusType = 'invulnerable' | 'slowed';
  *  beam       - a steerable channelled ray (Sunray)
  *  breath     - a slow wall of fire creeping down the court (Hellfire)
  *  strike     - lands from above at a spot (God's Hand)
- *  defense    - armor, parries, absorbs, thorns
+ *  defense    - armor, parries, absorbs, deflecting fields
  *  summon     - puts a unit on the court (Winion)
  *  buff       - a self power-up stance (Rage, Ritual, Speed of Sound)
  *  mobility   - movement / evasion (Cat Leap)
@@ -101,8 +101,12 @@ export interface FighterState {
   boarBrawlTimer: number;
   boarBrawlX: number;
   boarBrawled: boolean;
-  /** Sun: Sun Star thorns remaining (every damaging hit on Sun deals 1 back, Ink-amplified) */
-  sunThornsTimer: number;
+  /**
+   * Sun: Solar Wind armed (waiting for an enemy ball to enter the field), and seconds left
+   * on the active wind (0 = armed and waiting). The cooldown starts when the wind ends.
+   */
+  sunWindArmed: boolean;
+  sunWindTimer: number;
   /** Sun: Sunray channel remaining, beam lane x, and time to the next damage tick */
   sunrayTimer: number;
   sunrayX: number;
@@ -133,6 +137,9 @@ export interface FighterState {
   /** Tentacle Slap sweep direction (+1 / -1), picked as the tip reaches the far end; 0 until then */
   tentacleSweepDir: number;
   tentacleTipX: number;
+  /** Tentacle Slap pushed by an enemy Solar Wind: lane offset from Hentopius, and its side (0 = not caught) */
+  tentacleWindSkew: number;
+  tentacleWindSide: number;
   /** Fastboy after Speed of Sound: cramp (85% slow) left, and how many cramps so far (rotates the caption) */
   sosCrampTimer: number;
   /** Boar Iron Hide: armor left (soaks damage while the hide is on; kept while toggled off) */
@@ -247,7 +254,9 @@ export interface FighterHud {
   hideArmor: number;
   /** Locked in a Boar vs Boar midline brawl */
   boarBrawling: boolean;
-  sunThornsActive: boolean;
+  /** Sun: Solar Wind armed, and seconds left on the active field (0 = waiting for a ball) */
+  sunWindArmed: boolean;
+  sunWindLeft: number;
   sunrayActive: boolean;
   sunrayX: number;
   inkStacks: number;
@@ -342,6 +351,9 @@ export interface Projectile {
   tickTimer?: number;
   /** Uses the target's shared Hellfire tick instead of its own */
   burnShared?: boolean;
+  /** Solar Wind: speed when the field caught it (restored on leaving it), and the side it curves to */
+  windBaseSpeed?: number;
+  windSide?: -1 | 1;
   /** God's Knight's Divine Aegis cannot deflect it (Hellfire) */
   unblockableByShield?: boolean;
   /**
@@ -453,6 +465,8 @@ export interface WarriorDefinition {
      * lockout or queue), so one tap flips it; Standard mode calls it whenever W is ready
      */
     toggle?: boolean;
+    /** Can be used while channeling the Sunray (Solar Wind); every other W is locked then */
+    castWhileChanneling?: boolean;
     onUse: (fighter: FighterState, sim: GameSimulation) => boolean;
   };
   ultimate: {
@@ -511,8 +525,8 @@ export type SimEvent =
       damageType: DamageType;
       remainingHp: number;
     }
-  /** Sun Star thorns bounced damage back at the attacker */
-  | { type: 'thorns_reflect'; attacker: Team; target: Team; x: number; z: number; damage: number }
+  /** Sun's Solar Wind was set off by an incoming enemy ball (`team` = Sun's team) */
+  | { type: 'solar_wind'; team: Team; x: number; z: number }
   /** Hentopius ink glob landed: `stacks` = target's new ink stack count */
   | { type: 'ink_stack'; target: Team; x: number; z: number; stacks: number }
   | { type: 'sunray_start'; team: Team; x: number; z: number }
@@ -539,7 +553,7 @@ export type SimEvent =
   | { type: 'wall_slam'; team: Team; x: number; z: number; damage: number }
   | { type: 'stun'; team: Team; x: number; z: number; duration: number }
   | { type: 'sword_stuck'; team: Team; x: number; z: number }
-  /** A self-buff skill went up (e.g. 'sun_star') - cosmetic only */
+  /** A self-buff skill went up (e.g. 'solar_wind') - cosmetic only */
   | { type: 'skill'; team: Team; warriorId: string; skillId: string; x: number; z: number }
   | { type: 'speed_of_sound'; team: Team; x: number; z: number; evade: number }
   /** Iron Hide raised (on) or dropped (off) */

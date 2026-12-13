@@ -64,6 +64,8 @@ function tentacleSlap(fighter: FighterState, sim: GameSimulation): boolean {
   fighter.tentacleWinionsKilled = 0;
   fighter.tentacleWhipBlockedAt = -1;
   fighter.tentacleLaneX = fighter.x;
+  fighter.tentacleWindSkew = 0;
+  fighter.tentacleWindSide = 0;
   // The far end is fixed now: a Boar who starts charging afterwards does not shorten it
   fighter.tentacleTargetZ = sim.skillTargetZ(sim.getOpponent(fighter));
   // Picked when the tip reaches the far end (toward the enemy then)
