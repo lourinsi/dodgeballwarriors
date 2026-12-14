@@ -220,8 +220,15 @@ export interface FighterState {
   witchRitualTime: number;
   /** Witch Ritual: time toward the next +1 HP regen tick */
   witchRegenTimer: number;
-  /** The Ritual's cooldown cut applies to casts made now (same as witchChanneling) */
+  /** The Ritual's cooldown cut applies to casts made now (Ritual on, not out of blood) */
   witchBrewActive: boolean;
+  /**
+   * Ritual "not enough blood": set when she drops under WITCH_RITUAL_LOW_HP (that ends a running
+   * Ritual) or starts one under it; a Ritual on while it is set heals (no Q / W, no cooldown cut,
+   * regen). Cleared once refilled to WITCH_RITUAL_RECOVER_HP, or by
+   * ending the Ritual at WITCH_RITUAL_LOW_HP or more
+   */
+  witchLowBlood: boolean;
   /** Share of the normal cooldown the last Q / W cast got (Ritual: 0.5) - sizes the HUD rings */
   qCdMult: number;
   wCdMult: number;
@@ -315,6 +322,8 @@ export interface FighterHud {
   /** Witch: the Ritual is running (and its cooldown boost applies) */
   witchChannelActive: boolean;
   witchBrewActive: boolean;
+  /** Witch: the Ritual is running but she is out of blood (refilling, no casting) */
+  witchLowBlood: boolean;
   /** Seconds the current Ritual has been running */
   witchRitualTime: number;
   /** E can be used right now (off cooldown, not already running, alive) */
@@ -410,7 +419,12 @@ export interface Projectile {
    * counted as a projectile in the match stats and never eaten by Soul Siphon
    */
   isSpecial?: boolean;
-  /** Winions this ultimate has destroyed so far (Hellfire weakens per Winion, absorbed at 3) */
+  /**
+   * Not an ultimate, but Winions treat it like one (God's Knight's Sacred Sword, Fastboy's
+   * Homing Ball): the 1st it kills halves it, the 2nd stops it (ULT_WINION_ABSORB)
+   */
+  winionTough?: boolean;
+  /** Winions this ultimate (or Winion-tough shot) has destroyed so far: halved by the 1st, absorbed by the 2nd */
   winionsDestroyed?: number;
   /** God's Knight Sacred Sword: plants into the floor at the far baseline */
   isSword?: boolean;

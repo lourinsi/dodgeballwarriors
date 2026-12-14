@@ -79,6 +79,7 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.statuses.slowed = 0;
       f.witchChanneling = false;
       f.witchBrewActive = false;
+      f.witchLowBlood = false;
       f.boarRageTimer = 0;
       f.boarDashingMid = false;
       f.boarDashingHome = false;

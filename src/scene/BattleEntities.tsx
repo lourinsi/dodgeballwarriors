@@ -203,10 +203,10 @@ function SceneOverlayProjector({
               ? sunrayEndCaption(fighter.sunrayEndCount)
             : fighter.boarSwellTimer > 0 && fighter.hp > 0
               ? boarSwellCaption(fighter.boarSwellCount)
-            : fighter.warriorId === 'witch' && fighter.hp > 0 && fighter.hp < WITCH_RITUAL_LOW_HP
-              ? fighter.witchChanneling
-                ? witchLowBloodCaption(fighter.witchRitualTime)
-                : witchBledDryCaption(clock.elapsedTime)
+            : fighter.warriorId === 'witch' && fighter.hp > 0 && fighter.witchChanneling && fighter.witchLowBlood
+              ? witchLowBloodCaption(fighter.witchRitualTime)
+            : fighter.warriorId === 'witch' && fighter.hp > 0 && !fighter.witchChanneling && fighter.hp < WITCH_RITUAL_LOW_HP
+              ? witchBledDryCaption(clock.elapsedTime)
               : null,
           fighter.hideState === 'up' ? fighter.hideArmor : 0,
           fighter.boarRageShield,

@@ -171,7 +171,7 @@ export const SLOW_SPEED_MULT = 0.15;
  * at most.
  */
 export const MIN_MOVE_SPEED_MULT = 0.03;
-/** Self-casts that crawl instead of rooting (God's Hand cast, SoS charge, Witch Ritual) keep this share (85% slow) */
+/** Self-casts that crawl instead of rooting (SoS charge) keep this share (85% slow) */
 export const SELF_CAST_SPEED_MULT = 0.15;
 /**
  * Poop stacks: a permanent slow per stack (25% each), total capped at 75%. Still wired into
@@ -186,8 +186,9 @@ export const POOP_MAX_SLOW = 0.75;
 // =====================================================================================
 
 /**
- * Ultimate-class shots (Hellfire columns, Boar's raging mud boulder) are not stopped by the
- * 1st Winion they destroy: they lose half their damage and are absorbed by the 2nd...
+ * Ultimate-class shots (Hellfire columns, Boar's raging mud boulder) and the Winion-tough ones
+ * (God's Knight's Sacred Sword, Fastboy's Homing Ball) are not stopped by the 1st Winion they
+ * destroy: they lose half their damage and are absorbed by the 2nd...
  */
 export const ULT_WINION_ABSORB = 2;
 /** ...and shrink to this share of their size (width, depth, height) for each Winion they get through */
@@ -627,7 +628,7 @@ export const WINION_EYEBALL_REVEAL_DIST = 1.8;
  * E Ritual: a full toggle like Iron Hide - on / off at will; turning it off (or having it
  * interrupted) starts this cooldown before it can go back on. No HP drain or regen
  */
-export const WITCH_RITUAL_COOLDOWN_SEC = 3.0;
+export const WITCH_RITUAL_COOLDOWN_SEC = 2.0;
 /**
  * 50% CDR: a Q / W cast while the Ritual runs gets this share of its normal cooldown.
  * Only casts made during the Ritual: cooldowns already running are not touched when
@@ -636,12 +637,23 @@ export const WITCH_RITUAL_COOLDOWN_SEC = 3.0;
 export const WITCH_RITUAL_CD_MULT = 0.5;
 /** During the Ritual every Q / W cast costs Witch this much HP (blood for the magic) */
 export const WITCH_RITUAL_CAST_HP_COST = 2;
+/** While the Ritual runs (casting or healing) Witch keeps this share of her speed (60% slow) */
+export const WITCH_RITUAL_SPEED_MULT = 0.4;
 /** Visual only: the Ritual's pulse beat (the rig and the showcase pace their glow on it) */
 export const WITCH_RITUAL_DRAIN_SEC = 2.0;
 /**
- * During the Ritual, under this much HP she has "not enough blood": she cannot cast anything
- * (Q or W; E can still end the Ritual), the 50% cooldown cut is off, and she regenerates
- * 1 HP every WITCH_RITUAL_LOW_REGEN_SEC (no regen at all at or above it)
+ * Blood line: dropping under this much HP while the Ritual runs ends it on the spot (its
+ * cooldown starts) and leaves her with "not enough blood". A Ritual started under it is a
+ * healing one: she cannot cast anything (Q or W; E can still end it), the 50% cooldown cut is
+ * off, and she regenerates WITCH_RITUAL_LOW_REGEN_HP every WITCH_RITUAL_LOW_REGEN_SEC (no
+ * regen otherwise; still slowed by the Ritual)...
  */
 export const WITCH_RITUAL_LOW_HP = 25;
 export const WITCH_RITUAL_LOW_REGEN_SEC = 0.25;
+export const WITCH_RITUAL_LOW_REGEN_HP = 1;
+/**
+ * ...until it has refilled her to this much HP, where it turns back into the casting Ritual
+ * (cooldown cut on). Ending the healing Ritual at WITCH_RITUAL_LOW_HP or more also clears it
+ * (a fresh Ritual starts with casting); damage taken while healing does not end it.
+ */
+export const WITCH_RITUAL_RECOVER_HP = 35;

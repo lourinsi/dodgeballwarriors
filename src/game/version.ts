@@ -9,11 +9,11 @@
  * - Z (Patch): Constant balance tweaks, minor AI adjustments, and bug fixes
  */
 export const VERSION_MAJOR = 1;
-export const VERSION_REWORK = 6;
+export const VERSION_REWORK = 7;
 export const VERSION_PATCH = 0;
 
 /** Updated on X or Y releases; displayed in patch notes / title tooltip */
-export const PATCH_TITLE = 'Boar Major Rework';
+export const PATCH_TITLE = 'Witch Rework';
 
 /** Compact badge string for the corner HUD (e.g., "v1.5.0") */
 export const GAME_VERSION = `v${VERSION_MAJOR}.${VERSION_REWORK}.${VERSION_PATCH}` as const;
