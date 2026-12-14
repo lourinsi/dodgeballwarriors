@@ -344,6 +344,16 @@ export function VfxLayer({ session }: { session: GameSession }) {
             break;
           }
 
+          case 'sunray_end': {
+            // Imploding golden ring + sunset sparks at Sun's mouth as the beam shrinks back in
+            const mouthZ = ev.z + (ev.team === 0 ? -0.35 : 0.35);
+            spawnRing('hit', ev.x, 1.0, mouthZ, 0.75, 0.12, 0.26, '#ffd23f');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 1.0, mouthZ, 7, 0.8, 2.2, 2.2, 0.08, 0.32, ['#fff6c4', '#ffd23f', '#ff9d1c']);
+            }
+            break;
+          }
+
           case 'speed_of_sound': {
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 2.6, 0.34, '#22d3ee');
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.015, ev.z, 0.3, 1.9, 0.28, '#fde047');

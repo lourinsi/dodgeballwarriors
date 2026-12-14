@@ -277,13 +277,13 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
 /**
  * Demzo - the soul-eating imp.
  *  Q Ember Toss        (1.0s): 15 dmg ember.
- *  W Soul Siphon       (5.0s): eats the nearest enemy ball within 4 units (Standard auto:
- *                              2 units; his own half only) (+5 HP, +10% size, max 20
+ *  W Soul Siphon       (3.0s after 2s digest): eats the nearest enemy ball within 3 units (Standard auto:
+ *                              2.5 units; his own half only) (+5 HP, +10% size, max 20
  *                              souls = 3.0x), or physically grabs an active Sunray
  *                              within that reach and puts it in his mouth (roots Demzo until
  *                              the beam ends or he is interrupted, 0 beam damage, +2 HP &
- *                              +1 Soul per tick), then digests for 2s.
- *  E Hellfire Firestorm(7.0s): spews three tall flame columns that start
+ *                              +1 Soul per tick), then digests for 2s before the cooldown starts.
+ *  E Hellfire Firestorm(5.5s after 1.5s cast): spews three tall flame columns that start
  *                              as one tight blaze and fan out wider as they creep very
  *                              slowly down the court, 5 dmg per 0.25s of contact.
  *                              By the far baseline each gap fits 1.8 fighters: hide in one.
@@ -317,8 +317,9 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'SOUL',
     icon: '👻',
     description:
-      `Stretchy arms eat the nearest enemy projectile within ${SIPHON_RANGE} units of you on your half (Standard: fires by itself within ${SIPHON_AUTO_RANGE} units) (+${SIPHON_HEAL} HP and +${Math.round(SIPHON_GROWTH_PER_STACK * 100)}% size, up to ${SIPHON_MAX_STACKS} souls), or physically grab an active Sunray within that reach and put it in your mouth—rooting Demzo until the beam ends or he is interrupted while granting 1 Soul and ${SIPHON_BEAM_HEAL} HP per ${SUNRAY_TICK_SEC}s tick (0 beam damage), then ${DEMZO_DIGEST_SEC}s digesting (you move and cast normally; only Soul Siphon waits).`,
+      `Stretchy arms eat the nearest enemy projectile within ${SIPHON_RANGE} units of you on your half (Standard: fires by itself within ${SIPHON_AUTO_RANGE} units) (+${SIPHON_HEAL} HP and +${Math.round(SIPHON_GROWTH_PER_STACK * 100)}% size, up to ${SIPHON_MAX_STACKS} souls), or physically grab an active Sunray within that reach and put it in your mouth—rooting Demzo until the beam ends or he is interrupted while granting 1 Soul and ${SIPHON_BEAM_HEAL} HP per ${SUNRAY_TICK_SEC}s tick (0 beam damage), then ${DEMZO_DIGEST_SEC}s digesting (you move and cast normally; only Soul Siphon waits). ${SIPHON_COOLDOWN_SEC}s cooldown once digestion ends.`,
     maxCooldown: SIPHON_COOLDOWN_SEC,
+    cooldownOnEnd: true,
     castGate: siphonGate,
     onUse: soulSiphon,
   },
@@ -328,8 +329,9 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'FIRE',
     icon: '🔥',
     description:
-      `Demzo spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is ${HELLFIRE_END_GAP_FIGHTERS} fighter widths across. 10 dmg per 0.5s of contact. Shields can't block them; hide in a gap or leap over. ${HELLFIRE_COOLDOWN_SEC}s cooldown, starting on cast.`,
+      `Demzo spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is ${HELLFIRE_END_GAP_FIGHTERS} fighter widths across. 10 dmg per 0.5s of contact. Shields can't block them; hide in a gap or leap over. ${HELLFIRE_COOLDOWN_SEC}s cooldown once the cast finishes.`,
     maxCooldown: HELLFIRE_COOLDOWN_SEC,
+    cooldownOnEnd: true,
     kind: 'skill',
   },
   onAutoAttackCycle: fireEmber,

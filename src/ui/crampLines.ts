@@ -61,6 +61,21 @@ export function witchBledDryCaption(seconds: number): string {
   return WITCH_BLED_DRY_LINES[step % WITCH_BLED_DRY_LINES.length];
 }
 
+/** Sun's overhead sunset lines when Sunray ends or is cancelled */
+export const SUNRAY_END_LINES: readonly string[] = [
+  '🌅 THE SUN SETS',
+  '🌇 DUSK FALLS...',
+  '☀️ LIGHTS OUT!',
+  '🌆 DAYLIGHT SAVED',
+  '🌙 GOODNIGHT!',
+  '🌅 SUNSET TIME',
+];
+
+/** Overhead sunset label for Sun's `count`-th Sunray end/cancel */
+export function sunrayEndCaption(count: number): string {
+  return SUNRAY_END_LINES[Math.max(0, count - 1) % SUNRAY_END_LINES.length];
+}
+
 /**
  * Classic: what a warrior says when a gated skill is pressed before it can be used (by
  * warrior, then the gate's reason key). Unlisted warriors / reasons fall back to the

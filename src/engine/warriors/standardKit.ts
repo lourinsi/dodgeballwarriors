@@ -67,6 +67,7 @@ export function createStandardKitWarrior(
         'Leaps into the air to dodge incoming attacks.',
       attackType: config.ultimateAttackType ?? 'mobility',
       maxCooldown: config.ultimate.maxCooldown,
+      cooldownOnEnd: true,
     },
 
     onAutoAttackCycle(fighter: FighterState, sim: GameSimulation): void {

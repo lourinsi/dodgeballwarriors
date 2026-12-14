@@ -335,7 +335,7 @@ function UltButton({
         type="button"
         tabIndex={-1}
         disabled={!interactive}
-        aria-label={`E: ${fighter.ultName}${ready ? ' ready' : cooling ? ` ${formatCooldown(fighter.ultCooldown)}` : ''}`}
+        aria-label={`Space/E: ${fighter.ultName}${ready ? ' ready' : cooling ? ` ${formatCooldown(fighter.ultCooldown)}` : ''}`}
         onPointerDown={(e) => {
           if (!interactive) return;
           e.preventDefault();
@@ -374,7 +374,7 @@ function UltButton({
         </span>
       </button>
       <span className="whitespace-nowrap rounded-full bg-gradient-to-r from-violet-900/90 via-slate-950/90 to-violet-900/90 px-2 text-[9px] font-black uppercase leading-[14px] tracking-wider text-amber-200 ring-1 ring-amber-300/50">
-        E • {channel ? 'Tap to end' : 'Ultimate'}
+        Space/E • {channel ? 'Tap to end' : fighter.sunrayCanCancel ? 'Tap to cancel' : 'Ultimate'}
       </span>
     </div>
   );
@@ -396,12 +396,14 @@ function buildSkills(f: FighterHud, classic: boolean): { q: SkillState; w: Skill
     icon: f.wIcon,
     slot: 'W',
     label: f.wShortLabel || f.wName,
-    remaining: f.gkShieldUp || f.sunWindArmed || f.gulpingSunray ? 0 : f.wCooldown,
+    remaining: f.gkShieldUp || f.sunWindArmed || f.gulpingSunray || f.digesting ? 0 : f.wCooldown,
     max: f.wMaxCooldown,
     // Classic: a gated skill (Soul Siphon) is disabled until its target is in reach
     lockedText: classic && !f.gulpingSunray && f.wCooldown <= 0 && f.wGateReason !== null ? skillGateTag(f.wGateReason) : undefined,
     activeText: f.gulpingSunray
       ? 'GULPING!'
+      : f.digesting
+        ? 'DIGESTING'
       : f.gkShieldUp
       ? f.gkParryLeft > 0
         ? `PARRY ${f.gkParryLeft.toFixed(1)}s ×${f.gkParryHitsLeft}`
@@ -744,13 +746,15 @@ export function GameHud({
 
   const keyHint = classic
     ? soloLike
-      ? `A/D or ←/→ move • Q/W skills • E ${localFighter.ultName} • R taunt`
-      : 'P1: A/D + QWER • P2: ←/→ + Num1-4 / UIOP'
+      ? `A/D or ←/→ move • Q/W skills • Space/E ${localFighter.ultName} • R taunt`
+      : 'P1: A/D + Q W Space/E R • P2: ←/→ + Num1-4 / UIOP'
     : soloLike
       ? localFighter.sunrayActive
-        ? 'Sunray: A/D or ←/→ steers the beam'
+        ? localFighter.sunrayCanCancel
+          ? 'Sunray: A/D or ←/→ steers • Space/E cancels'
+          : 'Sunray: A/D or ←/→ steers the beam'
         : 'A/D or ←/→ move • Q & W auto-cast • Space/E ultimate • R taunt'
-      : 'P1: A/D + Space • P2: ←/→ + Enter';
+      : 'P1: A/D + Space/E • P2: ←/→ + Enter';
 
   return (
     <div

@@ -1,5 +1,8 @@
 import {
+  BOAR_RAGE_MUD_SEEK_SPEED,
   CLASSIC_ATTACK_COOLDOWN,
+  DEMZO_DIGEST_SEC,
+  SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_TICK_SEC,
   SUNRAY_TICK_DAMAGE,
   SOS_MIN_CHANNEL_SEC,
@@ -15,7 +18,9 @@ import {
   PLAYER_MAX_X,
   PLAYER_MIN_X,
   SIPHON_AUTO_RANGE,
+  SIPHON_BEAM_HEAL,
   SIPHON_COOLDOWN_SEC,
+  SIPHON_MAX_STACKS,
   SIPHON_STANDARD_MAX_HP,
   SUNRAY_DURATION_SEC,
   TENTACLE_SLAP_HALF_WIDTH,
@@ -39,13 +44,18 @@ import {
 import { getWarriorDefinition } from './warriors/registry';
 import { findSiphonTarget, findSunrayGulpTarget, siphonRangeFor } from './warriors/demzo';
 import { STANDARD_LEAP_DURATION_SEC } from './warriors/standardKit';
-import { fighterSunrayBeam, sunrayHitsBody } from './warriors/sunray';
+import { fighterSunrayBeam, sunrayBeam, sunrayHitsBody } from './warriors/sunray';
+
+/** Sun vs a gulping Demzo: souls fed (one per beam tick) before the Sunray is cancelled */
+const SUN_FEED_TICKS = 2;
 
 interface IncomingThreat {
   proj: Projectile;
   timeToArrival: number;
   /** Where on our baseline it will cross (angled shots - aimed Hex Bolts, mid-leap balls - drift) */
   arrivalX: number;
+  /** How far it can still bend after us before it lands (raging Boar mud follows its target) */
+  reach: number;
 }
 
 interface AiTuning {
@@ -162,7 +172,7 @@ function blockedLanes(
     if (t.timeToArrival > horizon) continue;
     const hw =
       t.proj.halfWidth !== undefined ? Math.max(t.proj.halfWidth, t.proj.burnShared ? HELLFIRE_END_HALF_WIDTH : 0) : 0;
-    let half = bodyRadius + t.proj.radius * (t.proj.halfWidth !== undefined ? 0 : 1) + hw + 0.12 + margin * 0.25;
+    let half = bodyRadius + t.proj.radius * (t.proj.halfWidth !== undefined ? 0 : 1) + hw + t.reach + 0.12 + margin * 0.25;
     if (!t.proj.isSpecial && !t.proj.isStuckSword) half = Math.max(half, edibleBerth);
     raw.push([t.arrivalX - half, t.arrivalX + half]);
   }
@@ -224,7 +234,42 @@ export function computeAiInput(
     const steer = Math.max(-1, Math.min(1, (lead + wobble - ai.sunrayX) * 2.4));
     // Solar Wind can be armed mid-beam (it waits for a ball, so arm it whenever it is ready)
     const armWind = ai.wCooldown <= 0 && !ai.sunWindArmed;
-    return { moveX: steer * (0.55 + tune.trackSkill * 0.45), ult: false, taunt: null, q: false, w: armWind };
+    // Cancelling (E again, once SUNRAY_CANCEL_DELAY_SEC in) ends the beam early and starts its
+    // cooldown right away: cut a beam that can't do anything to get the next one sooner, or to
+    // get out of the way of a ball (he is rooted while beaming). Human error: weaker AIs see the
+    // reason late, or ride the beam out anyway.
+    const canCancel = SUNRAY_DURATION_SEC - ai.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6 && !ai.ultWasDown;
+    let cancelRay = false;
+    if (canCancel && tickNoise(state.tick >> 4, 157) < tune.trackSkill) {
+      if (opponent.demzoGulpingSunray) {
+        // Demzo gulping it: feed him a soul or two (every soul makes him bigger, an easier
+        // target) and cut it before he heals up. At full HP the souls cost nothing, so let him
+        // get fat; once he is maxed out there is nothing left to feed him.
+        const swallowed = Math.floor(opponent.demzoGulpTime / SUNRAY_TICK_SEC + 1e-6);
+        const freeFood = opponent.hp >= opponent.maxHp - SIPHON_BEAM_HEAL;
+        cancelRay = opponent.siphonStacks >= SIPHON_MAX_STACKS || (!freeFood && swallowed >= SUN_FEED_TICKS);
+      } else {
+        // Nothing the beam can do: out of its reach even aimed straight at them, or a raging
+        // Boar soaking it. (An Aegis, Flick or Winion only knocks the beam aside for a moment:
+        // steer it back in instead.)
+        const reachable = sunrayHitsBody(
+          sunrayBeam(ai.x, ai.z, ai.facingZ, Math.max(PLAYER_MIN_X, Math.min(PLAYER_MAX_X, opponent.x))),
+          opponent.x,
+          opponent.z,
+          opponent.radius,
+        );
+        const shielded = state.fightersHud[opponentTeam].boarRaging;
+        // A ball about to hit him while the beam is missing anyway (or he is low): drop it and dodge
+        const onTarget = sunrayHitsBody(fighterSunrayBeam(ai, opponent), opponent.x, opponent.z, opponent.radius);
+        const ballIncoming = state.projectiles.some((p) => {
+          if (p.ownerTeam === aiTeam || p.isStuckSword || p.vz === 0) return false;
+          const tta = (ai.z - p.z) / p.vz;
+          return tta > 0 && tta < 0.45 && Math.abs(p.x + p.vx * tta - ai.x) < ai.radius + (p.halfWidth ?? p.radius) + 0.1;
+        });
+        cancelRay = !reachable || shielded || (ballIncoming && (!onTarget || ai.hp < ai.maxHp * 0.3));
+      }
+    }
+    return { moveX: steer * (0.55 + tune.trackSkill * 0.45), ult: cancelRay, taunt: null, q: false, w: armWind };
   }
 
   // Our own Winion (Witch): a stationary bodyguard that eats the first enemy shot through it
@@ -276,7 +321,9 @@ export function computeAiInput(
       // ...and where it lands is misjudged a little (fixed per ball)
       const misjudge = (tickNoise(proj.id, 89) - 0.5) * 2 * tune.misjudge;
       const arrivalX = (proj.homingPhase ? proj.x : proj.x + proj.vx * Math.max(0, tta) * tune.angleRead) + misjudge;
-      threats.push({ proj, timeToArrival: tta, arrivalX });
+      // Raging mud keeps bending toward us: give it room for that (weaker AIs underrate it)
+      const reach = proj.seeking ? BOAR_RAGE_MUD_SEEK_SPEED * Math.max(0, tta) * tune.angleRead : 0;
+      threats.push({ proj, timeToArrival: tta, arrivalX, reach });
     }
   }
   threats.sort((a, b) => a.timeToArrival - b.timeToArrival);
@@ -290,7 +337,7 @@ export function computeAiInput(
     siphonReady &&
     opponent.warriorId === 'sun' &&
     opponent.sunrayTimer <= 0 &&
-    opponent.ultCooldown < SIPHON_COOLDOWN_SEC + 1 &&
+    opponent.ultCooldown < DEMZO_DIGEST_SEC + SIPHON_COOLDOWN_SEC + 1 &&
     tickNoise(state.tick >> 6, 141) >= tune.badTiming;
   // Standard: Siphon fires by itself on any ball within SIPHON_AUTO_RANGE (at 95 HP or less),
   // so saving it means passing balls with a wider berth than a plain dodge would
@@ -303,7 +350,7 @@ export function computeAiInput(
     threats.find(
       (t) =>
         Math.abs(t.arrivalX - ai.x) <
-        Math.max(dodgeCorridor + (t.proj.halfWidth ?? 0), t.proj.isSpecial || t.proj.isStuckSword ? 0 : siphonBerth),
+        Math.max(dodgeCorridor + (t.proj.halfWidth ?? 0) + t.reach, t.proj.isSpecial || t.proj.isStuckSword ? 0 : siphonBerth),
     ) ?? null;
   const deflecting = ai.tentacleFlickArmed;
 
@@ -393,7 +440,7 @@ export function computeAiInput(
   // slowed on a 5 dps sword). The sword also herds them toward the punch side.
   let gkPlantX: number | null = null;
   let gkPunchX: number | null = null;
-  if (warriorId === 'gods_knight' && ai.ultCooldown <= 1.2) {
+  if (warriorId === 'gods_knight' && ai.ultCooldown <= 1.2 && ai.gkCastTimer <= 0) {
     let swordX: number | null = null;
     for (const p of state.projectiles) {
       if (p.ownerTeam === aiTeam && p.isSword && Math.abs(p.x) >= 1.8) swordX = p.x;
@@ -524,7 +571,7 @@ export function computeAiInput(
       moveX = 0;
     } else if (wideSpot !== null && wideSpot.inTime) {
       moveX = Math.max(-1, Math.min(1, (wideSpot.x - ai.x) * 4));
-    } else if (!isIn(blocked, ai.x) && lateralGap >= ai.radius + proj.radius + (proj.halfWidth ?? 0)) {
+    } else if (!isIn(blocked, ai.x) && lateralGap >= ai.radius + proj.radius + (proj.halfWidth ?? 0) + primaryThreat.reach) {
       // Already clear of it: hold (never drift on toward the wall)
       moveX = 0;
     } else {
@@ -585,14 +632,14 @@ export function computeAiInput(
     } else if (gkPlantX !== null) {
       // Trap: go plant the sword at the wall away from them
       desiredX = gkPlantX;
-    } else if (warriorId === 'demzo' && ai.ultCooldown <= 0.5) {
+    } else if (warriorId === 'demzo' && ai.ultCooldown <= 0.5 && ai.demzoHellfireCastTimer <= 0) {
       // Hellfire fans out into three lanes ~HELLFIRE_END_SPACING apart (center one on his x):
       // line a column up on them, so they have to run for a gap
       const lanes = [opponent.x, opponent.x - HELLFIRE_END_SPACING, opponent.x + HELLFIRE_END_SPACING].filter(
         (x) => x > PLAYER_MIN_X + 1 && x < PLAYER_MAX_X - 1,
       );
       desiredX = lanes.reduce((best, x) => (Math.abs(x - ai.x) < Math.abs(best - ai.x) ? x : best), opponent.x);
-    } else if ((warriorId === 'sun' || warriorId === 'gods_knight') && ai.ultCooldown <= 0) {
+    } else if ((warriorId === 'sun' || warriorId === 'gods_knight') && ai.ultCooldown <= 0 && ai.gkCastTimer <= 0) {
       // Line up the Sunray / God's Hand (lining up near an edge turns it into the wall punch);
       // the fist lands late, so God's Knight leads them
       desiredX = warriorId === 'gods_knight' ? opponent.x + opponent.vx * GODS_HAND_TELEGRAPH_SEC * 0.7 : opponent.x;
@@ -658,17 +705,12 @@ export function computeAiInput(
         // A raging Boar soaks the beam with his Rage shield while flinging 2x mud: the smart
         // play is to wait it out. Human error: weaker AIs beam into the Rage anyway.
         const rageWait = state.fightersHud[opponentTeam].boarRaging && tickNoise(state.tick >> 5, 67) >= tune.badTiming;
-        // Demzo's Soul Siphon gulps the whole beam (heals him, feeds him souls): wait until he
-        // has spent it on a ball. Human error: weaker AIs beam into a ready Siphon anyway.
-        const siphonWait =
-          opponent.warriorId === 'demzo' &&
-          opponent.wCooldown <= 1.5 &&
-          opponent.demzoDigestTimer <= 1.5 &&
-          tickNoise(state.tick >> 7, 149) >= tune.badTiming;
+        // A ready Soul Siphon is no reason to wait: the beam is bait. Demzo gulps it, Sun cancels
+        // after a soul or two (see the Sunray channel above) and Demzo walks off bigger, with
+        // his Siphon spent.
         useUlt =
           ready &&
           !rageWait &&
-          !siphonWait &&
           !imminentHit &&
           !opponentAirborne &&
           !winionParry &&
@@ -737,7 +779,13 @@ export function computeAiInput(
           (k) => Math.abs(ai.x + k * HELLFIRE_END_SPACING - opponent.x) < HELLFIRE_END_HALF_WIDTH + opponent.radius * 0.5,
         );
         const sloppy = tickNoise(state.tick >> 5, 103) < tune.badTiming * 0.6;
-        useUlt = ready && !opponentAirborne && !imminentHit && (laneOn || sloppy || desperate) && skillRoll(31);
+        useUlt =
+          ready &&
+          ai.demzoHellfireCastTimer <= 0 &&
+          !opponentAirborne &&
+          !imminentHit &&
+          (laneOn || sloppy || desperate) &&
+          skillRoll(31);
         break;
       }
       case 'gods_knight': {
@@ -760,6 +808,7 @@ export function computeAiInput(
           Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.8;
         useUlt =
           ready &&
+          ai.gkCastTimer <= 0 &&
           // Casting roots him for ~1s: not with a ball on the way (human error: sometimes anyway)
           (threats.length === 0 || tickNoise(state.tick >> 5, 79) < tune.badTiming * 0.5) &&
           // Setting the trap: save the hand for the edge punch (a slowed target is still fair game)

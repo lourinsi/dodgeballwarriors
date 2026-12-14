@@ -27,7 +27,10 @@ export interface InputConfigSnapshot {
   readonly ultPressed: boolean;
 }
 
+/** Standard (Q / W cast themselves): any of these fires the Ultimate */
 const SOLO_ULT_CODES = ['Space', 'KeyE', 'KeyW', 'ArrowUp'] as const;
+/** Classic, and P1 in local 2P: E or Space is the Ultimate (Q / W are their own keys) */
+const ULT_CODES = ['KeyE', 'Space'] as const;
 
 const PREVENT_DEFAULT_CODES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space']);
 
@@ -227,10 +230,10 @@ export class GameInputController {
       const localInput: PlayerInput = {
         moveX: clampUnit((keyMoveX !== 0 ? keyMoveX : this.touchMoveX) * mirrorFactor),
         ult: classic
-          ? this.isCodeActive('KeyE') || this.isTouchUltActive()
+          ? ULT_CODES.some((c) => this.isCodeActive(c)) || this.isTouchUltActive()
           : SOLO_ULT_CODES.some((c) => this.isCodeActive(c)) || this.isTouchUltActive(),
         taunt: keyTaunt('KeyR', 'KeyT') ?? touchTaunt,
-        q: classic && (this.isCodeActive('KeyQ') || this.isCodeActive('Space') || this.touchQ),
+        q: classic && (this.isCodeActive('KeyQ') || this.touchQ),
         w: classic && (this.isCodeActive('KeyW') || this.touchW),
       };
       const idle = createEmptyPlayerInput();
@@ -262,9 +265,7 @@ export class GameInputController {
 
       const p1Input: PlayerInput = {
         moveX: p1MoveScreen * mirrorFactor,
-        ult: classic
-          ? this.isCodeActive('KeyE')
-          : this.isCodeActive('Space') || (localTeam === 0 && this.isTouchUltActive()),
+        ult: ULT_CODES.some((c) => this.isCodeActive(c)) || (localTeam === 0 && this.isTouchUltActive()),
         taunt: keyTaunt('KeyR') ?? (localTeam === 0 ? touchTaunt : null),
         q: classic && this.isCodeActive('KeyQ'),
         w: classic && this.isCodeActive('KeyW'),
@@ -294,10 +295,10 @@ export class GameInputController {
       const localInput: PlayerInput = {
         moveX: screenMoveX * mirrorFactor,
         ult: classic
-          ? this.isCodeActive('KeyE') || this.isTouchUltActive()
+          ? ULT_CODES.some((c) => this.isCodeActive(c)) || this.isTouchUltActive()
           : SOLO_ULT_CODES.some((c) => this.isCodeActive(c)) || this.isTouchUltActive(),
         taunt: keyTaunt('KeyR', 'KeyT') ?? touchTaunt,
-        q: classic && (this.isCodeActive('KeyQ') || this.isCodeActive('Space') || this.touchQ),
+        q: classic && (this.isCodeActive('KeyQ') || this.touchQ),
         w: classic && (this.isCodeActive('KeyW') || this.touchW),
       };
 
@@ -377,13 +378,9 @@ export class GameInputController {
       ? classic
         ? ['Numpad3', 'KeyO']
         : ['Enter', 'NumpadEnter', 'Numpad0']
-      : matchMode === 'local2p'
-        ? classic
-          ? ['KeyE']
-          : ['Space']
-        : classic
-          ? ['KeyE']
-          : SOLO_ULT_CODES;
+      : matchMode === 'local2p' || classic
+        ? ULT_CODES
+        : SOLO_ULT_CODES;
 
     const next = this.touchUltHeld || keys.some((c) => this.pressedCodes.has(c));
     if (this.config.ultPressed === next) return;

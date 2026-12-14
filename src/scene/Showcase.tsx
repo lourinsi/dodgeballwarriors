@@ -54,6 +54,8 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.sunWindArmed = false;
       f.sunWindTimer = 0;
       f.sunrayTimer = 0;
+      f.sunrayEndTimer = 0;
+      f.sunrayEndCaptionTimer = 0;
       f.speedOfSoundTimer = 0;
       f.sosChanneling = false;
       f.sosCharge = 0;

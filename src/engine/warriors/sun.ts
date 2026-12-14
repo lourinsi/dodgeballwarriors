@@ -4,6 +4,7 @@ import {
   SOLAR_WIND_DURATION_SEC,
   SOLAR_WIND_RADIUS,
   SOLAR_WIND_SHRINK_SEC,
+  SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_COOLDOWN_SEC,
   SUNRAY_DURATION_SEC,
   SUNRAY_TICK_DAMAGE,
@@ -32,7 +33,7 @@ function armSolarWind(fighter: FighterState, sim: GameSimulation): boolean {
   return false;
 }
 
-/** E: Sunray - rooted beam (cooldown starts on cast), steered with move input; its length leaves the far edges out of range */
+/** E: Sunray - rooted beam (cooldown starts when it ends; cancellable after 0.5s), steered with move input */
 function castSunray(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.sunrayTimer > 0 || fighter.jumpTimer > 0) return false;
   fighter.sunrayTimer = SUNRAY_DURATION_SEC;
@@ -40,6 +41,8 @@ function castSunray(fighter: FighterState, sim: GameSimulation): boolean {
   fighter.sunrayTickTimer = SUNRAY_TICK_SEC;
   fighter.sunrayPushTimer = 0;
   fighter.sunraySlideTimer = 0;
+  fighter.sunrayEndTimer = 0;
+  fighter.sunrayEndCaptionTimer = 0;
   fighter.vx = 0;
   sim.emitEvent({ type: 'sunray_start', team: fighter.team, x: fighter.x, z: fighter.z });
   return true;
@@ -79,8 +82,9 @@ export const SUN_WARRIOR: WarriorDefinition = {
     attackType: 'beam',
     shortLabel: 'RAY',
     icon: '☀️',
-    description: `Root yourself and fire a beam for ${SUNRAY_DURATION_SEC}s (${SUNRAY_TICK_DAMAGE} dmg / ${SUNRAY_TICK_SEC}s). Move to steer it. The beam is a little shorter than the court diagonal, so from mid-court it cannot reach the far left or right edge: hide there. ${SUNRAY_COOLDOWN_SEC}s cooldown, starting on cast.`,
+    description: `Root yourself and fire a beam for ${SUNRAY_DURATION_SEC}s (${SUNRAY_TICK_DAMAGE} dmg / ${SUNRAY_TICK_SEC}s). Move to steer it. Press again after ${SUNRAY_CANCEL_DELAY_SEC}s to cancel early. The beam is a little shorter than the court diagonal, so from mid-court it cannot reach the far left or right edge: hide there. ${SUNRAY_COOLDOWN_SEC}s cooldown once the beam ends.`,
     maxCooldown: SUNRAY_COOLDOWN_SEC,
+    cooldownOnEnd: true,
     kind: 'skill',
   },
   onAutoAttackCycle: fireSolarOrb,

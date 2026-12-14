@@ -73,7 +73,7 @@ function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
  *                          is launched diagonally (away from his side) and bounces off the walls.
  *                          Independent of Q (he keeps throwing behind it); the cooldown
  *                          starts when it drops.
- *  E God's Hand   (5.0s): fist strikes the enemy baseline at your x. Center = slam
+ *  E God's Hand   (4.3s after cast): fist strikes the enemy baseline at your x. Center = slam
  *                          (10 + 2s 85% slow); near an edge = a 2-unit punch at that edge
  *                          that hurls a target into the far wall (+5), or whiffs.
  */
@@ -114,8 +114,9 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     shortLabel: 'HAND',
     icon: '✊',
     description:
-      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the enemy baseline at your x. You keep moving at full speed while you cast. Center = slam (10 dmg + 2s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (10 + 5 wall slam + 2s slow), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown, starting on cast.`,
+      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the enemy baseline at your x. You keep moving at full speed while you cast. Center = slam (10 dmg + 2s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (10 + 5 wall slam + 2s slow), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown once the cast finishes.`,
     maxCooldown: GODS_HAND_COOLDOWN_SEC,
+    cooldownOnEnd: true,
     kind: 'skill',
   },
   onAutoAttackCycle: throwSword,

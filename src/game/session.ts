@@ -125,7 +125,8 @@ function fighterEventSignature(
   team: 0 | 1,
 ): string {
   const f = snap.fighters[team];
-  return `${f.hp}|${f.jumpTimer > 0 ? 1 : 0}|${f.tauntText ?? ''}|${f.ultCooldown <= 0 ? 1 : 0}`;
+  const hud = snap.fightersHud[team];
+  return `${f.hp}|${f.jumpTimer > 0 ? 1 : 0}|${f.tauntText ?? ''}|${hud.ultReady ? 1 : 0}|${hud.ultActive ? 1 : 0}|${hud.sunrayCanCancel ? 1 : 0}`;
 }
 
 export interface FlowState {

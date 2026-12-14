@@ -111,6 +111,10 @@ export interface FighterState {
   sunrayTimer: number;
   sunrayX: number;
   sunrayTickTimer: number;
+  /** Sun: cosmetic beam shrink-to-mouth timer after Sunray ends, overhead caption timer, and end counter */
+  sunrayEndTimer: number;
+  sunrayEndCaptionTimer: number;
+  sunrayEndCount: number;
   /** Sun: beam knocked off a blocker - no steering while this runs */
   sunrayPushTimer: number;
   /** Sun: the blocked beam's quick slide off the blocker (time left, from / to lane x) */
@@ -283,6 +287,8 @@ export interface FighterHud {
   sunWindArmed: boolean;
   sunWindLeft: number;
   sunrayActive: boolean;
+  /** Sun: Sunray has been active long enough (>= SUNRAY_CANCEL_DELAY_SEC) to cancel with E */
+  sunrayCanCancel: boolean;
   sunrayX: number;
   inkStacks: number;
   speedOfSoundActive: boolean;
@@ -357,6 +363,8 @@ export interface Projectile {
   /** Homing Ball flight; 'sideways' = running along the midline after a raging Boar */
   homingPhase?: 'pre_midline' | 'homing' | 'post_homing' | 'sideways';
   homingTimer?: number;
+  /** Boar's raging mud: bends toward the target's current x while the target is still ahead */
+  seeking?: boolean;
   /** Hentopius Ink glob: deals 1 + the target's Ink stacks, then adds a stack */
   isInk?: boolean;
   /** Flicked by Hentopius: side-wall bounces left, and the projectile age it was flicked at */
@@ -509,6 +517,8 @@ export interface WarriorDefinition {
       projectiles: readonly Projectile[],
       opponent: Readonly<FighterState>,
     ) => string | null;
+    /** Cooldown starts when the skill ends (e.g. after digestion), not on cast */
+    cooldownOnEnd?: boolean;
     onUse: (fighter: FighterState, sim: GameSimulation) => boolean;
   };
   ultimate: {
@@ -518,6 +528,8 @@ export interface WarriorDefinition {
     description: string;
     attackType: AttackType;
     maxCooldown: number;
+    /** Cooldown starts when the skill ends (channel / cast / active duration finishes), not on cast */
+    cooldownOnEnd?: boolean;
     /**
      * 'leap' (default): invulnerable jump. 'skill': any other active.
      * 'channel' (Fastboy): hold to charge; the sim runs the hold (onUseUltimate is unused).
@@ -579,6 +591,8 @@ export type SimEvent =
   /** Hentopius ink glob landed: `stacks` = target's new ink stack count */
   | { type: 'ink_stack'; target: Team; x: number; z: number; stacks: number }
   | { type: 'sunray_start'; team: Team; x: number; z: number }
+  /** Sun's Sunray ended (naturally, cancelled early, or interrupted) */
+  | { type: 'sunray_end'; team: Team; x: number; z: number; cancelled: boolean }
   /** Demzo ate an enemy ball (arms stretched to grabX/grabZ) */
   | { type: 'soul_eat'; team: Team; x: number; z: number; grabX: number; grabZ: number; hpGained: number; stacks: number; grew: boolean }
   /** Demzo grabbed an active enemy Sunray and pulled it into his mouth */

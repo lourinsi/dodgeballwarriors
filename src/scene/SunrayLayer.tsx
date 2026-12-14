@@ -12,6 +12,8 @@ import {
   P1_BASELINE_Z,
   P2_BASELINE_Z,
   SUNRAY_DURATION_SEC,
+  SUNRAY_END_ANIM_SEC,
+  SUNRAY_MUZZLE_OFFSET,
 } from '../engine/constants';
 import { siphonScale } from '../engine/warriors/demzo';
 import { fighterSunrayBeam, sunrayHitsBody } from '../engine/warriors/sunray';
@@ -20,12 +22,24 @@ import { gameSettings } from '../game/settings';
 
 const TEAMS = [0, 1] as const;
 const BEAM_Y = 0.95;
+/** Sun's mouth height and forward offset (where the ending beam shrinks back into) */
+const SUN_MOUTH_Y = 1.0;
+const SUN_MOUTH_Z_OFFSET = 0.33;
 const RAMP_IN_SEC = 0.12;
-const RAMP_OUT_SEC = 0.16;
 /** Duration over which Demzo visually yanks the snatched beam from the grab point into his jaws */
 const GULP_PULL_SEC = 0.18;
 /** Height subdivisions along each beam cylinder so it bends smoothly into Demzo's jaws */
 const BEND_SEGMENTS = 18;
+
+interface RetractSnapshot {
+  hasLast: boolean;
+  ctrlWorldX: number;
+  ctrlWorldY: number;
+  ctrlWorldZ: number;
+  endWorldX: number;
+  endWorldY: number;
+  endWorldZ: number;
+}
 
 interface BeamRefs {
   root: Group | null;
@@ -84,6 +98,7 @@ function deformBeamMesh(
   endZ: number,
   baseWidth: number,
   pullK: number,
+  retractK: number,
   t: number,
   calm: boolean,
 ): void {
@@ -143,6 +158,19 @@ function deformBeamMesh(
         radiusMult *= 1 + Math.sin(v * 15 - t * 24) * 0.13 * pullK;
       }
     }
+    if (retractK > 0) {
+      // Funnel the near end (v -> 0) into Sun's mouth as the beam shrinks back in
+      if (v < 0.32) {
+        const near = 1 - v / 0.32;
+        const smoothN = near * near * (3 - 2 * near);
+        radiusMult *= 1 - 0.68 * smoothN * retractK;
+      }
+      // Also taper the trailing far tip slightly as it zips home
+      if (v > 0.72) {
+        const tail = (v - 0.72) / 0.28;
+        radiusMult *= 1 - 0.45 * tail * retractK;
+      }
+    }
 
     const ox = rx0 * radiusMult;
     const oz = rz0 * radiusMult;
@@ -170,6 +198,11 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
     { active: false, x: 0, y: BEAM_Y, z: 0 },
     { active: false, x: 0, y: BEAM_Y, z: 0 },
   ]);
+  /** Latest active beam world endpoints per team so the shrink-to-mouth anim starts seamlessly */
+  const retractRef = useRef<RetractSnapshot[]>([
+    { hasLast: false, ctrlWorldX: 0, ctrlWorldY: BEAM_Y, ctrlWorldZ: 0, endWorldX: 0, endWorldY: BEAM_Y, endWorldZ: 0 },
+    { hasLast: false, ctrlWorldX: 0, ctrlWorldY: BEAM_Y, ctrlWorldZ: 0, endWorldX: 0, endWorldY: BEAM_Y, endWorldZ: 0 },
+  ]);
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -182,11 +215,89 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
       if (!b.root) continue;
       const sun = state.fighters[team];
       const foe = state.fighters[team === 0 ? 1 : 0];
+      const snap = retractRef.current[team];
 
+      // ---- Ending / cancelled Sunray: beam shrinks rapidly back into Sun's mouth ----
       if (sun.sunrayTimer <= 0) {
-        b.root.visible = false;
-        if (b.lane) b.lane.visible = false;
         smoothMouthRef.current[team].active = false;
+        if (sun.sunrayEndTimer <= 0 || sun.hp <= 0) {
+          b.root.visible = false;
+          if (b.lane) b.lane.visible = false;
+          snap.hasLast = false;
+          continue;
+        }
+        const u = Math.min(1, Math.max(0, 1 - sun.sunrayEndTimer / SUNRAY_END_ANIM_SEC));
+        // Pull the origin smoothly from Sun's hands into his mouth while tracking his live position
+        const pullIn = Math.min(1, u / 0.35);
+        const easePull = 1 - (1 - pullIn) * (1 - pullIn);
+        const originX = sun.x;
+        const originY = sun.y + BEAM_Y + (SUN_MOUTH_Y - BEAM_Y) * easePull;
+        const originZ =
+          sun.z + sun.facingZ * (SUNRAY_MUZZLE_OFFSET + (SUN_MOUTH_Z_OFFSET - SUNRAY_MUZZLE_OFFSET) * easePull);
+
+        if (!snap.hasLast) {
+          const fallback = fighterSunrayBeam(sun);
+          snap.hasLast = true;
+          snap.endWorldX = fallback.startX + fallback.dirX * fallback.length;
+          snap.endWorldY = BEAM_Y;
+          snap.endWorldZ = fallback.startZ + fallback.dirZ * fallback.length;
+          snap.ctrlWorldX = (fallback.startX + snap.endWorldX) * 0.5;
+          snap.ctrlWorldY = BEAM_Y;
+          snap.ctrlWorldZ = (fallback.startZ + snap.endWorldZ) * 0.5;
+        }
+
+        // Far tip whips back to (0, 0, 0) at Sun's mouth
+        const retract = Math.pow(1 - u, 1.45);
+        const endX = (snap.endWorldX - originX) * retract;
+        const endY = (snap.endWorldY - originY) * retract;
+        const endZ = (snap.endWorldZ - originZ) * retract;
+        const ctrlX = (snap.ctrlWorldX - originX) * retract;
+        const ctrlY = (snap.ctrlWorldY - originY) * retract;
+        const ctrlZ = (snap.ctrlWorldZ - originZ) * retract;
+
+        b.root.visible = true;
+        b.root.position.set(originX, originY, originZ);
+        const widthScale = Math.max(0.06, 1 - u * 0.85);
+        const retractK = Math.min(1, u * 1.4);
+
+        for (const [mesh, width] of [
+          [b.core, 1],
+          [b.inner, 1],
+          [b.outer, 1.05],
+        ] as const) {
+          if (!mesh) continue;
+          deformBeamMesh(
+            mesh,
+            ctrlX,
+            ctrlY,
+            ctrlZ,
+            endX,
+            endY,
+            endZ,
+            widthScale * width,
+            0,
+            retractK,
+            t,
+            calm,
+          );
+        }
+
+        if (b.outerMat) b.outerMat.opacity = 0.32 * (1 - u);
+        if (b.origin) {
+          // Mouth glow swells briefly as it swallows the beam, then snaps shut
+          const mouthPulse = (0.65 + Math.sin(u * Math.PI) * 0.55) * (1 - u * u);
+          b.origin.scale.setScalar(Math.max(0.01, mouthPulse));
+        }
+        if (b.flare) {
+          b.flare.position.set(endX, endY, endZ);
+          b.flare.rotation.set(0, Math.atan2(endX - ctrlX, endZ - ctrlZ), 0);
+          b.flare.scale.setScalar(Math.max(0.02, (1 - u * 0.78) * 0.95));
+        }
+        if (b.flareRing) b.flareRing.rotation.z = t * 16;
+        if (b.lane && b.laneMat) {
+          b.lane.visible = u < 0.55;
+          b.laneMat.opacity = 0.45 * (1 - u) * (1 - u);
+        }
         continue;
       }
 
@@ -195,7 +306,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
       if (b.lane) b.lane.visible = !gulped;
 
       const elapsed = SUNRAY_DURATION_SEC - sun.sunrayTimer;
-      const ramp = Math.min(1, elapsed / RAMP_IN_SEC, sun.sunrayTimer / RAMP_OUT_SEC);
+      const ramp = Math.min(1, elapsed / RAMP_IN_SEC);
       const pulse = calm ? 1 : 1 + Math.sin(t * 38) * 0.14 + Math.sin(t * 17) * 0.06;
 
       // Exactly the beam the engine hit-tests (truncated at Demzo's mouth while gulped)
@@ -256,6 +367,14 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
         ctrlZ = endZ * 0.5;
       }
 
+      snap.hasLast = true;
+      snap.ctrlWorldX = beam.startX + ctrlX;
+      snap.ctrlWorldY = BEAM_Y + ctrlY;
+      snap.ctrlWorldZ = beam.startZ + ctrlZ;
+      snap.endWorldX = beam.startX + endX;
+      snap.endWorldY = BEAM_Y + endY;
+      snap.endWorldZ = beam.startZ + endZ;
+
       for (const [mesh, width] of [
         [b.core, 1],
         [b.inner, 1],
@@ -272,6 +391,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
           endZ,
           ramp * pulse * width,
           pullK,
+          0,
           t,
           calm,
         );
