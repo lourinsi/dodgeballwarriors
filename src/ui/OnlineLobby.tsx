@@ -127,7 +127,9 @@ export function OnlineLobby({ online }: { online: OnlineSession }) {
         </button>
         <div className="min-w-0 flex-1">
           <h2 className="text-2xl font-black italic tracking-tight text-white drop-shadow">🌐 Online PvP</h2>
-          <p className="text-[11px] font-bold text-slate-300/80">Live 1v1 · all 8 warriors</p>
+          <p className="text-[11px] font-bold text-slate-300/80">
+            Live 1v1{view.onlineCount !== null ? ` · ${view.onlineCount} online` : ''}
+          </p>
         </div>
         <SettingsButton size="md" />
       </header>
@@ -154,17 +156,17 @@ export function OnlineLobby({ online }: { online: OnlineSession }) {
 
       <div className="pointer-events-auto mx-auto flex w-full max-w-[340px] flex-col items-stretch gap-3">
         {view.status === 'searching' && (
-          <WaitingCard title="Searching for rival" subtitle="You'll be paired with the next player in the queue" onCancel={online.cancel} />
+          <WaitingCard title="Searching" onCancel={online.cancel} />
         )}
 
         {view.status === 'connecting' && <WaitingCard title="Opening room" onCancel={online.cancel} />}
 
         {view.status === 'joining' && (
-          <WaitingCard title={`Joining room ${view.roomCode ?? ''}`} onCancel={online.cancel} />
+          <WaitingCard title={`Joining ${view.roomCode ?? ''}`} onCancel={online.cancel} />
         )}
 
         {view.status === 'hosting' && view.roomCode && (
-          <WaitingCard title="Waiting for Player 2" subtitle="Share this code with your rival" onCancel={online.cancel}>
+          <WaitingCard title="Waiting for P2" subtitle="Share code" onCancel={online.cancel}>
             <span className="text-[10px] font-black uppercase tracking-[0.25em] text-amber-300/90">Room code</span>
             <div className="flex items-center gap-2">
               <span
@@ -238,9 +240,6 @@ export function OnlineLobby({ online }: { online: OnlineSession }) {
           </div>
         )}
 
-        <button type="button" onClick={blurOnClick(() => online.leaveToMenu())} className="menu-btn w-full">
-          Back to Menu
-        </button>
       </div>
     </div>
   );

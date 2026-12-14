@@ -35,6 +35,7 @@ export function App() {
 
   useEffect(() => session.input.attach(), [session]);
   useEffect(() => attachNativeBackButton(session, online), [session, online]);
+  useEffect(() => online.startGlobalPresence(), [online]);
 
   // Web Audio: unlock on first gesture, route SimEvents to SFX / voice / haptics
   useEffect(() => {

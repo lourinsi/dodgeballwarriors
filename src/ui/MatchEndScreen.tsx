@@ -103,10 +103,16 @@ function StatRow({ icon, label, left, right, colors }: {
   );
 }
 
-/** Online post-match buttons: Rematch vote (both must agree) + Leave Lobby */
+/** Online post-match buttons: Rematch & Change Warriors votes (both must agree) + Leave */
 function OnlineEndActions({ online }: { online: OnlineSession }) {
-  const { localRematch, opponentRematch } = useSyncExternalStore(online.subscribe, online.getView);
-  const votes = (localRematch ? 1 : 0) + (opponentRematch ? 1 : 0);
+  const { localRematch, opponentRematch, localReturnSelect, opponentReturnSelect } = useSyncExternalStore(
+    online.subscribe,
+    online.getView,
+  );
+  const rematchVotes = (localRematch ? 1 : 0) + (opponentRematch ? 1 : 0);
+  const selectVotes = (localReturnSelect ? 1 : 0) + (opponentReturnSelect ? 1 : 0);
+  const waiting = (localRematch && !opponentRematch) || (localReturnSelect && !opponentReturnSelect);
+
   return (
     <div className="flex w-full flex-col gap-2">
       {opponentRematch && !localRematch && (
@@ -114,22 +120,39 @@ function OnlineEndActions({ online }: { online: OnlineSession }) {
           Opponent wants a rematch!
         </p>
       )}
+      {opponentReturnSelect && !localReturnSelect && (
+        <p className="animate-pulse rounded-xl bg-sky-900/80 px-2 py-1 text-center text-xs font-black text-sky-100">
+          Opponent wants to change warriors!
+        </p>
+      )}
       <div className="flex w-full gap-2">
-        <button type="button" onClick={blurOnClick(() => online.leaveToMenu())} className="end-btn end-btn-menu flex-1">
-          🏠 Leave
+        <button
+          type="button"
+          aria-pressed={localReturnSelect}
+          onClick={blurOnClick(online.voteReturnSelect)}
+          className={`end-btn end-btn-menu flex-1 !text-[14px] ${localReturnSelect ? 'end-btn-voted' : ''}`}
+        >
+          {localReturnSelect ? `✓ Warriors (${selectVotes}/2)` : selectVotes > 0 ? `🐾 Warriors (${selectVotes}/2)` : '🐾 Warriors'}
         </button>
         <button
           type="button"
           aria-pressed={localRematch}
           onClick={blurOnClick(online.voteRematch)}
-          className={`end-btn end-btn-rematch flex-[1.5] ${localRematch ? 'end-btn-voted' : ''}`}
+          className={`end-btn end-btn-rematch flex-[1.2] !text-[15px] ${localRematch ? 'end-btn-voted' : ''}`}
         >
-          {localRematch ? `✓ Rematch (${votes}/2)` : votes > 0 ? `🔁 Rematch (${votes}/2)` : '🔁 REMATCH'}
+          {localRematch ? `✓ Rematch (${rematchVotes}/2)` : rematchVotes > 0 ? `🔁 Rematch (${rematchVotes}/2)` : '🔁 REMATCH'}
         </button>
       </div>
-      {localRematch && !opponentRematch && (
-        <p className="text-center text-[10px] font-bold text-slate-300">Waiting for your opponent… tap again to cancel</p>
+      {waiting && (
+        <p className="text-center text-[10px] font-bold text-slate-300">Waiting for opponent… tap again to cancel</p>
       )}
+      <button
+        type="button"
+        onClick={blurOnClick(() => online.leaveToMenu())}
+        className="w-full rounded-xl border border-white/15 bg-slate-900/80 py-1.5 text-xs font-extrabold text-slate-300 transition hover:bg-slate-800/90 hover:text-white active:scale-95"
+      >
+        🏠 Leave Room
+      </button>
     </div>
   );
 }
@@ -243,12 +266,9 @@ export function MatchEndScreen({
           <div className="flex flex-col gap-1.5">
             <StatRow icon="🎯" label="Hits" left={left.hitsLanded} right={right.hitsLanded} colors={statColors} />
             <StatRow icon="💥" label="Damage" left={left.damageDealt} right={right.damageDealt} colors={statColors} />
-            <StatRow icon="☄️" label="Projectiles" left={left.projectilesThrown} right={right.projectilesThrown} colors={statColors} />
-            <StatRow icon="✨" label="Specials" left={left.specialsUsed} right={right.specialsUsed} colors={statColors} />
+            <StatRow icon="☄️" label="Throws" left={left.projectilesThrown} right={right.projectilesThrown} colors={statColors} />
+            <StatRow icon="✨" label="Skills" left={left.specialsUsed} right={right.specialsUsed} colors={statColors} />
           </div>
-          <p className="mt-1.5 text-center text-[9px] font-semibold leading-tight text-slate-400">
-            Projectiles = anything thrown · Specials = non-projectile skills (slaps, beams, hellfire, shields…)
-          </p>
         </div>
 
         {/* Actions */}
@@ -256,13 +276,24 @@ export function MatchEndScreen({
           {online ? (
             <OnlineEndActions online={online} />
           ) : (
-            <div className="flex w-full gap-2">
-              <button type="button" onClick={blurOnClick(session.goToMenu)} className="end-btn end-btn-menu flex-1">
-                🏠 Menu
-              </button>
-              <button type="button" onClick={blurOnClick(session.rematch)} className="end-btn end-btn-rematch flex-[1.5]">
-                🔁 REMATCH
-              </button>
+            <div className="flex w-full flex-col gap-2">
+              <div className="flex w-full gap-2">
+                <button type="button" onClick={blurOnClick(session.goToMenu)} className="end-btn end-btn-menu flex-1">
+                  🏠 Menu
+                </button>
+                <button type="button" onClick={blurOnClick(session.rematch)} className="end-btn end-btn-rematch flex-[1.5]">
+                  🔁 REMATCH
+                </button>
+              </div>
+              {session.hasRandomPick() && (
+                <button
+                  type="button"
+                  onClick={blurOnClick(session.rerollMatch)}
+                  className="w-full rounded-xl border border-white/15 bg-slate-900/80 py-1.5 text-xs font-extrabold text-slate-200 transition hover:bg-slate-800/90 hover:text-white active:scale-95"
+                >
+                  🎲 New Matchup
+                </button>
+              )}
             </div>
           )}
         </div>

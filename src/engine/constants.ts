@@ -302,7 +302,7 @@ export const SOLAR_WIND_BURN_SIZE = 0.22;
 
 /** E Sunray: a steerable beam; cooldown starts when Sunray ends (2.0s channel + 6.0s CD = 8.0s cycle) */
 export const SUNRAY_COOLDOWN_SEC = 6.0;
-export const SUNRAY_DURATION_SEC = 2.0;
+export const SUNRAY_DURATION_SEC = 2.5;
 /** Earliest time (s) after casting Sunray that pressing E again can cancel it */
 export const SUNRAY_CANCEL_DELAY_SEC = 0.5;
 /** Cosmetic: how long the beam takes to shrink back into Sun's mouth when Sunray ends */
@@ -458,14 +458,14 @@ export const SOS_CRAMP_SLOW_MULT = 0.15;
 /** Q Yarn Ball (auto-throw cycle; each cycle is a 2-ball Double Paw volley) */
 export const CAT_YARN_COOLDOWN_SEC = 1.0;
 /** Double Paw follow-up spacing */
-export const DOUBLE_PAW_DELAY_SEC = 0.18;
+export const DOUBLE_PAW_DELAY_SEC = 0.2;
 /** Classic mode: Cat has no W skill, so Q and W are both plain yarn throws */
-export const CAT_CLASSIC_Q_COOLDOWN_SEC = 0.85;
-export const CAT_CLASSIC_W_COOLDOWN_SEC = 0.85;
+export const CAT_CLASSIC_Q_COOLDOWN_SEC = 1.0;
+export const CAT_CLASSIC_W_COOLDOWN_SEC = 1.0;
 
 /** E Cat Leap: refreshes the Q and W throw cooldowns on take-off; cooldown starts on landing (0.85s leap + 3.15s CD = 4.0s cycle) */
-export const CAT_LEAP_COOLDOWN_SEC = 3.15;
-export const CAT_LEAP_PEAK_HEIGHT = 3.2;
+export const CAT_LEAP_COOLDOWN_SEC = 3.0;
+export const CAT_LEAP_PEAK_HEIGHT = 3.0;
 
 // =====================================================================================
 // Demzo — Q Ember Toss · W Soul Siphon · E Hellfire Firestorm

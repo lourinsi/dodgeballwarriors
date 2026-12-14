@@ -32,6 +32,14 @@ export interface CombatPopupsHandle {
   spawn: (projected: readonly ProjectedCombatEvent[]) => void;
 }
 
+/** Crisp broken-shield icon (Unicode has no broken-shield emoji) */
+const BROKEN_SHIELD_SVG =
+  '<svg viewBox="0 0 24 24" width="22" height="22" style="display:inline-block;vertical-align:-4px;margin-left:3px;filter:drop-shadow(0 2px 2px rgba(0,0,0,0.85))" aria-hidden="true">' +
+  '<path d="M11 2L4 5v6c0 5.1 3 9.7 7 11l1-4.5-2-3 2-3.5-1.5-3L11 2z" fill="#93c5fd" stroke="#1e293b" stroke-width="1.6" stroke-linejoin="round"/>' +
+  '<path d="M13 2l7 3v6c0 5.1-3 9.7-7 11l1-4.5-2-3 2-3.5-1.5-3L13 2z" fill="#60a5fa" stroke="#1e293b" stroke-width="1.6" stroke-linejoin="round" transform="translate(1.4,0.8) rotate(8 16 12)"/>' +
+  '<path d="M12 2l-1.5 5 2 3.5-2 3.5 1.5 5" fill="none" stroke="#fde047" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '</svg>';
+
 /**
  * Pooled, CSS-animated floating combat callouts ("-15", "DODGED!", "K.O.!").
  * Spawning mutates pre-rendered DOM nodes and restarts their keyframe
@@ -55,6 +63,7 @@ export function CombatPopups({
         variant: PopupVariant,
         left: string,
         top: string,
+        brokenShield = false,
       ) => {
         const idx = cursorRef.current % POPUP_POOL_SIZE;
         cursorRef.current += 1;
@@ -62,6 +71,9 @@ export function CombatPopups({
         if (!el) return;
 
         el.textContent = text;
+        if (brokenShield) {
+          el.insertAdjacentHTML('beforeend', BROKEN_SHIELD_SVG);
+        }
         el.dataset.variant = variant;
         el.dataset.calm = gameSettings.getSnapshot().lessAnimation ? '1' : '0';
         el.style.left = left;
@@ -106,37 +118,37 @@ export function CombatPopups({
                 break;
               }
               case 'dodge': {
-                show('DODGED!', 'dodge', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show('💨 DODGE!', 'dodge', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'ink_stack': {
-                show(`INK x${event.stacks}`, 'ink', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show(`🖋️ x${event.stacks}`, 'ink', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'solar_wind': {
-                show('SOLAR WIND!', 'wind', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show('🌬️ WIND!', 'wind', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'wind_burn': {
-                show('BURNED!', 'burn', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show('🔥 BURN!', 'burn', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'speed_of_sound': {
-                show('SONIC!', 'sonic', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show('⚡ SONIC!', 'sonic', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'soul_eat': {
                 show(
-                  event.grew ? `+${event.hpGained} HP SIPHON (SIZE UP!)` : `+${event.hpGained} HP SIPHON`,
+                  event.grew ? `+${event.hpGained} HP ⬆️` : `+${event.hpGained} HP`,
                   'heal',
                   `${px.toFixed(1)}px`,
                   `${py.toFixed(1)}px`,
                 );
-                show('DIGESTING...', 'digest', `${px.toFixed(1)}px`, `${(py + 30).toFixed(1)}px`);
+                show('😋 DIGEST', 'digest', `${px.toFixed(1)}px`, `${(py + 30).toFixed(1)}px`);
                 break;
               }
               case 'sunray_gulp_start': {
-                show('☀ SUNRAY GULP!', 'heal', `${px.toFixed(1)}px`, `${(py - 18).toFixed(1)}px`);
+                show('☀️ GULP!', 'heal', `${px.toFixed(1)}px`, `${(py - 18).toFixed(1)}px`);
                 break;
               }
               case 'sunray_gulp_tick': {
@@ -144,10 +156,10 @@ export function CombatPopups({
                 const label =
                   event.hpGained > 0
                     ? event.grew
-                      ? `+${event.hpGained} HP GULP (SIZE UP!)`
-                      : `+${event.hpGained} HP GULP`
+                      ? `+${event.hpGained} HP ⬆️`
+                      : `+${event.hpGained} HP`
                     : event.grew
-                      ? `SOUL x${event.stacks} (SIZE UP!)`
+                      ? `😈 x${event.stacks} ⬆️`
                       : null;
                 if (label) {
                   show(label, 'heal', `${(px + jitterX).toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
@@ -155,35 +167,35 @@ export function CombatPopups({
                 break;
               }
               case 'sunray_gulp_end': {
-                show('DIGESTING...', 'digest', `${px.toFixed(1)}px`, `${(py + 30).toFixed(1)}px`);
+                show('😋 DIGEST', 'digest', `${px.toFixed(1)}px`, `${(py + 30).toFixed(1)}px`);
                 break;
               }
-              // Self HP changes (ability costs, regen, heals): "-5 HP SONIC" / "+1 HP REGEN" on
-              // their own row under the head, so a same-frame callout (SONIC!) never hides them
+              // Self HP changes (ability costs, regen, heals) on their own row under the head,
+              // so a same-frame callout (SONIC!) never hides them
               case 'regen': {
-                show(`+${event.amount} HP ${event.label}`, 'heal', `${px.toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
+                show(`+${event.amount} HP`, 'heal', `${px.toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
                 break;
               }
               case 'witch_heal': {
                 // Gentle drifting +1s: jitter sideways so back-to-back ticks don't stack
                 const jitterX = (Math.random() - 0.5) * 30;
-                show(`+${event.amount} HP ${event.label}`, 'witchheal', `${(px + jitterX).toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
+                show(`🩸 +${event.amount} HP`, 'witchheal', `${(px + jitterX).toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
                 break;
               }
               case 'hp_cost': {
-                show(`-${event.amount} HP ${event.label}`, 'cost', `${px.toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
+                show(`🩸 -${event.amount} HP`, 'cost', `${px.toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
                 break;
               }
               case 'winion_death': {
-                show(event.expired ? 'MR. EYEBALL FADES' : 'MR. EYEBALL BLOCK!', 'winion', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show(event.expired ? '👁️ POOF' : '👁️ BLOCK!', 'winion', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'shield_deflect': {
-                show(event.kind === 'sunray' ? 'SUNRAY BLOCKED!' : 'DEFLECTED!', 'deflect', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show(event.kind === 'sunray' ? '🛡️ BLOCK!' : '🛡️ PARRY!', 'deflect', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'tentacle_deflect': {
-                show(event.kind === 'sunray' ? 'SUNRAY PUSHED!' : 'FLICKED!', 'deflect', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show(event.kind === 'sunray' ? '🌀 PUSH!' : '🌀 FLICK!', 'deflect', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'sos_cramp': {
@@ -192,40 +204,34 @@ export function CombatPopups({
                 break;
               }
               case 'interrupt': {
-                show('INTERRUPTED!', 'wall', `${px.toFixed(1)}px`, `${(py - 52).toFixed(1)}px`);
+                show('💥 CANCEL!', 'wall', `${px.toFixed(1)}px`, `${(py - 52).toFixed(1)}px`);
                 break;
               }
               case 'stun': {
-                show('SLOWED!', 'stun', `${px.toFixed(1)}px`, `${(py - 26).toFixed(1)}px`);
+                show('🐌 SLOW!', 'stun', `${px.toFixed(1)}px`, `${(py - 26).toFixed(1)}px`);
                 break;
               }
               case 'wall_slam': {
-                show(`WALL SLAM! -${event.damage}`, 'wall', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show(`💥 SLAM -${event.damage}`, 'wall', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'block': {
-                show('BLOCKED!', 'block', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show('🛡️ BLOCK!', 'block', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'boar_brawl': {
-                show('BRAWL!', 'wall', `${px.toFixed(1)}px`, `${(py - 12).toFixed(1)}px`);
+                show('🐗💥 BRAWL!', 'wall', `${px.toFixed(1)}px`, `${(py - 12).toFixed(1)}px`);
                 break;
               }
-              case 'hide_armor': {
-                show(
-                  event.remaining > 0 ? `🪨 -${Math.round(event.absorbed)} ARMOR` : `🪨 -${Math.round(event.absorbed)} ARMOR BROKEN`,
-                  'block',
-                  `${px.toFixed(1)}px`,
-                  `${(py - 10).toFixed(1)}px`,
-                );
-                break;
-              }
+              case 'hide_armor':
               case 'rage_shield': {
+                const broken = event.remaining <= 0;
                 show(
-                  event.remaining > 0 ? `🛡 -${Math.round(event.absorbed)}` : `🛡 -${Math.round(event.absorbed)} SHIELD BROKEN`,
+                  broken ? `-${Math.round(event.absorbed)}` : `-${Math.round(event.absorbed)} 🛡️`,
                   'block',
                   `${px.toFixed(1)}px`,
                   `${(py - 10).toFixed(1)}px`,
+                  broken,
                 );
                 break;
               }

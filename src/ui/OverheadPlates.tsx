@@ -187,14 +187,14 @@ export function OverheadPlates({
                 className="absolute inset-0 flex items-center justify-center font-mono text-[9.5px] font-black tabular-nums leading-none text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]"
               />
             </div>
-            <SubBar kind="armor" icon="🪨" fill="bg-gradient-to-r from-slate-500 via-slate-300 to-stone-100" ring="ring-slate-300/60" text="text-slate-100" />
-            <SubBar kind="shield" icon="🛡" fill="bg-gradient-to-r from-orange-500 via-amber-300 to-yellow-100" ring="ring-amber-300/60" text="text-amber-100" />
+            <SubBar kind="armor" icon="🛡️" fill="bg-gradient-to-r from-slate-500 via-slate-300 to-stone-100" ring="ring-slate-300/60" text="text-slate-100" />
+            <SubBar kind="shield" icon="🛡️" fill="bg-gradient-to-r from-orange-500 via-amber-300 to-yellow-100" ring="ring-amber-300/60" text="text-amber-100" />
             <span
               data-plate-ult=""
               className="overhead-ult-badge whitespace-nowrap rounded-full px-2 text-[9px] font-black leading-[15px] tracking-wider text-amber-50"
               style={{ visibility: 'hidden' }}
             >
-              ★ ULT READY ★
+              ⚡ ULT!
             </span>
           </div>
         );

@@ -53,14 +53,6 @@ export function OpponentDisconnectedModal({ online, phase }: { online: OnlineSes
   const midMatch = phase === 'countdown' || phase === 'playing';
   const title =
     opponentLeft === 'forfeit' ? 'Opponent Forfeited' : opponentLeft === 'timeout' ? 'Opponent Disconnected' : 'Opponent Left';
-  const detail =
-    opponentLeft === 'timeout'
-      ? 'Lost connection to your rival.'
-      : phase === 'ended'
-        ? 'Your rival left the lobby.'
-        : phase === 'select'
-          ? 'Your rival left Warrior Select.'
-          : 'Your rival left the match.';
 
   return (
     <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-slate-950/60 px-5 backdrop-blur-[2px]">
@@ -71,12 +63,9 @@ export function OpponentDisconnectedModal({ online, phase }: { online: OnlineSes
       >
         <span aria-hidden="true" className="text-3xl">{opponentLeft === 'forfeit' ? '🏳️' : '🔌'}</span>
         <h2 className="text-2xl font-black italic tracking-tight text-rose-200">{title}</h2>
-        <p className="text-xs font-semibold text-slate-300">
-          {detail}
-          {midMatch && opponentLeft !== 'timeout' && (
-            <span className="mt-1 block font-black text-amber-300">You win by forfeit!</span>
-          )}
-        </p>
+        {midMatch && opponentLeft !== 'timeout' && (
+          <p className="-mt-1 text-xs font-black text-amber-300">🏆 You win by forfeit!</p>
+        )}
         <div className="flex w-full flex-col gap-2 pt-1">
           <button type="button" onClick={blurOnClick(online.leaveToLobby)} className="menu-btn menu-btn-primary">
             🌐 Find a New Match

@@ -137,7 +137,7 @@ export function SettingsButton({ size = 'sm' }: { size?: 'sm' | 'md' }) {
     };
   }, [open]);
 
-  const dim = size === 'md' ? 'h-10 w-10 text-lg' : 'h-7 w-7 text-sm';
+  const dim = size === 'md' ? 'h-10 w-10 text-lg' : 'h-9 w-9 text-base';
   return (
     <div ref={anchorRef} className="relative">
       <button
@@ -168,18 +168,13 @@ export function SettingsButton({ size = 'sm' }: { size?: 'sm' | 'md' }) {
 
 /** 🖥️ PC / 📱 Mobile control scheme toggle */
 export function ControlModeToggle({ session, showLabel = true }: { session: GameSession; showLabel?: boolean }) {
-  const { controlMode, matchMode } = useSyncExternalStore(session.input.subscribe, session.input.getConfig);
+  const { controlMode } = useSyncExternalStore(session.input.subscribe, session.input.getConfig);
   return (
     <button
       type="button"
       tabIndex={-1}
       title="Switch between PC Keyboard (QWER) and Mobile Touch controls"
-      onClick={blurOnClick(() => {
-        if (controlMode === 'pc' && matchMode === 'local2p') {
-          session.input.setMatchMode('solo');
-        }
-        session.input.toggleControlMode();
-      })}
+      onClick={blurOnClick(session.input.toggleControlMode)}
       className="pointer-events-auto flex h-10 items-center gap-1.5 rounded-full border border-cyan-300/40 bg-slate-950/85 px-3 text-xs font-extrabold text-cyan-100 backdrop-blur-md shadow-md transition hover:border-cyan-200/75 active:scale-95"
     >
       <span aria-hidden="true">{controlMode === 'pc' ? '🖥️' : '📱'}</span>

@@ -262,6 +262,8 @@ export function WarriorShell({
   const baseRef = useRef(new Map<Object3D, BaseTransform>());
   const flashRef = useRef<FlashEntry[]>([]);
   const flashingRef = useRef(false);
+  const hoverBlendRef = useRef(0);
+  const hoverBallBaseRef = useRef<{ x: number; y: number; z: number } | null>(null);
   // Per-team phase offset so mirror-match idles don't move in lockstep
   const elapsedRef = useRef(team * 1.7);
   const wasAirborneRef = useRef(false);
@@ -353,14 +355,20 @@ export function WarriorShell({
 
     // Warrior Select: glide onto the showcase pedestal (presentation only)
     const stageBlend = turntable.blend;
+    const hideForRandom = stageBlend > 0.001 && turntable.random[team];
+    root.visible = !hideForRandom;
+    const selectHovered = stageBlend > 0.5 && turntable.hovered[team] && !hideForRandom;
     let stageYaw = 0;
     if (stageBlend > 0.001) {
+      const targetHover = turntable.hovered[team] ? 1 : turntable.activeTeam === team ? 0.28 : 0;
+      hoverBlendRef.current += (targetHover - hoverBlendRef.current) * Math.min(1, delta * 10);
       const pose = stagePose(team, turntable.localTeam);
       const k = stageBlend * stageBlend * (3 - 2 * stageBlend);
       root.position.set(fighter.x + (pose.x - fighter.x) * k, STAGE_TOP_Y * k, fighter.z + (pose.z - fighter.z) * k);
-      root.scale.setScalar(1 + (STAGE_SCALE - 1) * k);
+      root.scale.setScalar((1 + (STAGE_SCALE - 1) * k) * (1 + hoverBlendRef.current * 0.1));
       stageYaw = pose.yawOffset * k;
     } else {
+      hoverBlendRef.current = 0;
       root.position.set(fighter.x, 0, fighter.z);
       root.scale.setScalar(1);
     }
@@ -402,10 +410,12 @@ export function WarriorShell({
     const speedNorm = fighter.moveSpeed > 0 ? Math.min(1, Math.abs(fighter.vx) / fighter.moveSpeed) : 0;
     // Rig faces +Z locally; team 0 is rotated by PI so its local +X is world -X
     const strafe = fighter.moveSpeed > 0 ? (fighter.vx / fighter.moveSpeed) * (team === 0 ? -1 : 1) : 0;
-    const taunting = fighter.tauntTimer > 0 && !isKo;
-    const tauntProgress = taunting
-      ? Math.min(1, Math.max(0, 1 - fighter.tauntTimer / STANDARD_TAUNT_DURATION_SEC))
-      : 0;
+    const taunting = (fighter.tauntTimer > 0 || selectHovered) && !isKo;
+    const tauntProgress = selectHovered
+      ? (t * 0.85) % 1
+      : taunting
+        ? Math.min(1, Math.max(0, 1 - fighter.tauntTimer / STANDARD_TAUNT_DURATION_SEC))
+        : 0;
     const hurt = fighter.hitFlashTimer > 0 && !isKo;
     const throwProg =
       fighter.throwAnimTimer > 0 ? fighter.throwAnimTimer / THROW_ANIM_DURATION_SEC : 0;
@@ -566,11 +576,27 @@ export function WarriorShell({
       );
     }
 
-    // ---- Held ball when a throw is ready ----
+    // ---- Held ball when a throw is ready (or juggled/hovered on Warrior Select) ----
     const held = refs.heldBall.current;
     if (held) {
-      const ready = fighter.throwAnimTimer <= 0.02;
-      held.visible = !isKo && state.status === 'playing' && ready;
+      if (!hoverBallBaseRef.current) {
+        hoverBallBaseRef.current = { x: held.position.x, y: held.position.y, z: held.position.z };
+      }
+      const basePos = hoverBallBaseRef.current;
+      if (selectHovered) {
+        held.visible = true;
+        held.position.set(
+          basePos.x + Math.sin(t * 7) * 0.06,
+          basePos.y + Math.abs(Math.sin(t * 9)) * 0.18 + 0.06,
+          basePos.z + Math.cos(t * 7) * 0.06,
+        );
+        held.rotation.y = t * 6;
+      } else {
+        held.position.set(basePos.x, basePos.y, basePos.z);
+        held.rotation.y = 0;
+        const ready = fighter.throwAnimTimer <= 0.02;
+        held.visible = !isKo && state.status === 'playing' && ready;
+      }
     }
 
     // ---- Expression swaps ----

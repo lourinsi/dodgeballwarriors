@@ -1,4 +1,3 @@
-import { SIPHON_AUTO_RANGE, SIPHON_BEAM_HEAL, SIPHON_MAX_STACKS, SIPHON_RANGE } from '../engine/constants';
 import type { AttackType } from '../engine/types';
 import { PLAYABLE_WARRIOR_IDS } from '../engine/warriors/registry';
 
@@ -39,8 +38,8 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_BRAWLER,
     blurbs: {
       q: 'Two yarn balls per paw-flick. Smug about it.',
-      w: 'Classic: one more yarn ball. Standard: too busy grooming.',
-      e: 'Leaps sky-high, untouchable. Mid-air yarn never misses its mark.',
+      w: 'Classic: bonus yarn. Standard: busy grooming.',
+      e: 'Leaps sky-high. Mid-air yarn never misses.',
     },
   },
   demzo: {
@@ -51,7 +50,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_ZONER,
     blurbs: {
       q: 'Flicks a red-hot coal at your face. Rude.',
-      w: `Eats enemy balls to heal & grow (up to ${SIPHON_MAX_STACKS} souls), or physically grabs an active Sunray within ${SIPHON_RANGE} units (${SIPHON_AUTO_RANGE} in Standard) and puts it in his mouth—rooting Demzo until the beam ends or he is interrupted while granting 1 Soul and ${SIPHON_BEAM_HEAL} HP per tick.`,
+      w: 'Eats your balls to heal & grow. Slurps lasers too.',
       e: 'Breathes out 3 levels of hell.',
     },
   },
@@ -62,9 +61,9 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     tagline: 'Ink-stacking tentacle brawler',
     role: ROLE_CONTROL,
     blurbs: {
-      q: 'Three gross ink globs. The stains never wash out.',
-      w: 'Tentacle reflexes: bats your attack right back at you.',
-      e: 'A giant tentacle slaps down the lane, then sweeps for seconds.',
+      q: 'Three gross ink globs. Stains never wash out.',
+      w: 'Tentacle reflexes. Return to sender.',
+      e: 'Giant tentacle slaps, then sweeps for seconds.',
     },
   },
   boar: {
@@ -74,9 +73,9 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     tagline: 'Poop-slinging iron-hide tank',
     role: ROLE_TANK,
     blurbs: {
-      q: 'Lobs a boulder of "mud". Don\'t ask what\'s in it.',
-      w: 'Crusty mud armor. Heavy, smelly, surprisingly effective.',
-      e: 'Snorts, charges the midline and refuses to leave.',
+      q: 'Lobs a "mud" boulder. Don\'t ask.',
+      w: 'Crusty mud armor. Heavy, smelly, effective.',
+      e: 'Snorts, charges mid, and refuses to leave.',
     },
   },
   sun: {
@@ -87,8 +86,8 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_ZONER,
     blurbs: {
       q: 'Throws a tiny sun. Hot to the touch.',
-      w: 'Hot air rises. So do your throws, right past him.',
-      e: 'Plants his feet and lasers the court. Wiggle to steer the burn.',
+      w: 'Hot air rises. So do your throws.',
+      e: 'Lasers the whole court. Wiggle to steer.',
     },
   },
   fastboy: {
@@ -98,7 +97,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     tagline: 'Supersonic homing speedster',
     role: ROLE_SKIRMISH,
     blurbs: {
-      q: 'A ball thrown faster than you can blink.',
+      q: 'Thrown faster than you can blink.',
       w: 'Dawdles to midcourt, then remembers where you live.',
       e: 'Wind up, go supersonic. Leg cramps sold separately.',
     },
@@ -110,9 +109,9 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     tagline: 'Sword, shield & the hand of god',
     role: ROLE_CONTROL,
     blurbs: {
-      q: 'Hurls a holy sword that sticks in the floor. Don\'t step on it.',
-      w: 'Golden shield that swats everything back across the court.',
-      e: 'Calls in a favor from upstairs. A giant fist answers.',
+      q: 'Throws a holy sword. Don\'t step on it.',
+      w: 'Golden shield swats everything right back.',
+      e: 'Calls upstairs. A giant fist answers.',
     },
   },
   witch: {
@@ -122,9 +121,9 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     tagline: 'Hexes, healing & a loyal Mr. Eyeball',
     role: ROLE_SUMMONER,
     blurbs: {
-      q: 'A no-nonsense arcane zap, straight down the lane.',
-      w: 'Trades a sliver of life for a loyal, sneaky eyeball-spitter.',
-      e: 'Sinks into a spooky trance and casts twice as fast.',
+      q: 'Straight-up arcane zap. Zero nonsense.',
+      w: 'Summons a sneaky eyeball buddy to spit & block.',
+      e: 'Spooky trance. Casts way too fast.',
     },
   },
 };

@@ -46,6 +46,7 @@ export const JOIN_RETRY_MS = 600;
 // ------------------------------------------------------------------ channels
 
 export const QUICKMATCH_TOPIC = 'dbw:quickmatch';
+export const ONLINE_PRESENCE_TOPIC = 'dbw:online';
 
 export function roomTopic(roomId: string): string {
   return `dbw:room:${roomId}`;
@@ -86,7 +87,7 @@ export function generatePeerId(): string {
 
 // ------------------------------------------------------------------ presence
 
-export type PresenceStatus = 'searching' | 'matched' | 'host' | 'guest';
+export type PresenceStatus = 'online' | 'searching' | 'matched' | 'host' | 'guest';
 
 export interface PresenceMeta {
   peerId: string;
@@ -145,6 +146,8 @@ export type NetMessage =
   | { type: 'ping'; from: string; t: number }
   | { type: 'pong'; from: string; t: number }
   | { type: 'rematch_vote'; from: string; ready: boolean }
+  | { type: 'select_vote'; from: string; ready: boolean }
+  | { type: 'return_select'; from: string }
   | { type: 'leave'; from: string; reason: LeaveReason };
 
 // ------------------------------------------------------------------ encoding
