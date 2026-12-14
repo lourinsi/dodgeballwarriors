@@ -93,6 +93,8 @@ import {
   BOAR_RAGE_DURATION_SEC,
   BOAR_RAGE_HOLD_GAP_Z,
   BOAR_RAGE_MID_Z,
+  BOAR_RAGE_SIZE_MULT,
+  BOAR_RAGE_SWELL_AFTER_SEC,
   BOAR_RAGE_MUD_SEEK_ACCEL,
   BOAR_RAGE_MUD_SEEK_SPEED,
   BOAR_RAGE_SHIELD,
@@ -185,7 +187,7 @@ import {
 } from './warriors/demzo';
 import { isUltActive, isUltReady } from './ultReady';
 import { currentMoveSpeed, isSlowed } from './movement';
-import { isBoarRaging } from './warriors/boar';
+import { boarSizeMult, isBoarRaging } from './warriors/boar';
 import {
   tentacleExtendTime,
   tentacleSweepDir,
@@ -264,6 +266,8 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     boarBrawlTimer: 0,
     boarBrawlX: 0,
     boarBrawled: false,
+    boarSwellTimer: 0,
+    boarSwellCount: 0,
     sunWindArmed: false,
     sunWindTimer: 0,
     sunrayTimer: 0,
@@ -515,9 +519,9 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
   };
 }
 
-/** Where a raging Boar holds: just short of the center line, on his own side (team 0 owns +z) */
+/** Where a raging Boar holds: short of the center line, on his own side (team 0 owns +z) */
 function boarRageHoldZ(team: Team): number {
-  return BOAR_RAGE_MID_Z + (team === 0 ? 1 : -1) * BOAR_RAGE_HOLD_GAP_Z;
+  return (team === 0 ? 1 : -1) * (BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z);
 }
 
 /**
@@ -667,6 +671,7 @@ export class GameSimulation {
     fighter.boarRageShield = BOAR_RAGE_SHIELD;
     fighter.boarBrawled = false;
     fighter.boarBrawlTimer = 0;
+    fighter.boarSwellTimer = 0;
     this.emit({
       type: 'skill',
       team: fighter.team,
@@ -702,7 +707,7 @@ export class GameSimulation {
       f.boarBrawled = true;
       f.vx = 0;
     }
-    this.emit({ type: 'boar_brawl', x, z: BOAR_RAGE_MID_Z });
+    this.emit({ type: 'boar_brawl', x, z: 0 });
   }
 
   /** End of the brawl: both take the damage at once (a double KO is a draw) */
@@ -747,9 +752,10 @@ export class GameSimulation {
   private updateBoarRage(fighter: FighterState, dt: number): void {
     const step = BOAR_RAGE_DASH_SPEED * dt;
     if (fighter.boarBrawlTimer > 0) {
-      // Brawling: the rage clock pauses; square up just off the line, on his own side
+      // Brawling: the rage clock pauses; both charge the center line and lock up there, each
+      // on his own side (the gap scales with their swollen bodies)
       const side = fighter.team === 0 ? 1 : -1;
-      fighter.z = approach(fighter.z, BOAR_RAGE_MID_Z + side * BOAR_BRAWL_GAP_Z, step);
+      fighter.z = approach(fighter.z, side * BOAR_BRAWL_GAP_Z * BOAR_RAGE_SIZE_MULT, step);
       fighter.x = approach(fighter.x, fighter.boarBrawlX, step);
       return;
     }
@@ -780,6 +786,9 @@ export class GameSimulation {
       if (fighter.z === home) {
         fighter.boarDashingHome = false;
         fighter.ultCooldown = fighter.ultMaxCooldown;
+        // Home, but still swollen for a moment: a huge target with no shield
+        fighter.boarSwellTimer = BOAR_RAGE_SWELL_AFTER_SEC;
+        fighter.boarSwellCount += 1;
       }
     }
   }
@@ -1443,6 +1452,7 @@ export class GameSimulation {
     fighter.sunrayPushTimer = Math.max(0, fighter.sunrayPushTimer - dt);
     fighter.sunrayEndTimer = Math.max(0, fighter.sunrayEndTimer - dt);
     fighter.sunrayEndCaptionTimer = Math.max(0, fighter.sunrayEndCaptionTimer - dt);
+    fighter.boarSwellTimer = Math.max(0, fighter.boarSwellTimer - dt);
     fighter.tentacleFlickTimer = Math.max(0, fighter.tentacleFlickTimer - dt);
     if (fighter.knockbackTimer > 0) this.updateKnockback(fighter, dt);
 
@@ -1528,6 +1538,9 @@ export class GameSimulation {
     if (fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome) {
       this.updateBoarRage(fighter, dt);
     }
+    // Raging Boar is BOAR_RAGE_SIZE_MULT times bigger (body and hitbox) until he has been home
+    // for BOAR_RAGE_SWELL_AFTER_SEC
+    if (fighter.warriorId === 'boar') fighter.radius = FIGHTER_RADIUS * boarSizeMult(fighter);
 
     if (fighter.gkHandActive) {
       fighter.gkHandAge += dt;

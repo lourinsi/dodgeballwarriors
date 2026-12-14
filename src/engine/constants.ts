@@ -212,7 +212,7 @@ export const IRON_HIDE_BREAK_SLOW_SEC = 2.0;
 export const IRON_HIDE_BREAK_SLOW_MULT = 0.15;
 
 /** E Rage: the cooldown starts when Rage ends (after Boar returns home; 5.0s duration + 3.0s CD) */
-export const BOAR_RAGE_COOLDOWN_SEC = 3.0;
+export const BOAR_RAGE_COOLDOWN_SEC = 7.0;
 /** Rage lasts this long from the press (the dash in counts), then Boar charges home */
 export const BOAR_RAGE_DURATION_SEC = 5.0;
 /**
@@ -220,12 +220,19 @@ export const BOAR_RAGE_DURATION_SEC = 5.0;
  * Breaking it ends the Rage at once: Boar charges home. While raging he ignores every
  * slow (they pause and come back when he is home).
  */
-export const BOAR_RAGE_SHIELD = 25;
+export const BOAR_RAGE_SHIELD = 20;
+/** Raging Boar swells up: body and hitbox this many times larger (dash in, hold, dash home) */
+export const BOAR_RAGE_SIZE_MULT = 3;
+/** ...and stays that big this long once he is home again (no shield, no immunity: punish him) */
+export const BOAR_RAGE_SWELL_AFTER_SEC = 2.0;
 /** Dash speed to the midline and back (immune to damage, slows and knockbacks while dashing) */
 export const BOAR_RAGE_DASH_SPEED = 16;
-/** The center line Boar charges to when raging */
-export const BOAR_RAGE_MID_Z = 0;
-/** ...he stops just short of it, this far back on his own side (two raging Boars can trade mud) */
+/**
+ * The line Boar charges to when raging: this far back from the center line (z = 0), on his
+ * own side (mirrored for each team, so a swollen Boar never pokes into enemy territory)
+ */
+export const BOAR_RAGE_MID_Z = 1;
+/** ...he stops just short of it, this far further back (two raging Boars can trade mud) */
 export const BOAR_RAGE_HOLD_GAP_Z = 1.0;
 /** Mud ball radius while raging (2x the standard 0.45) */
 export const BOAR_RAGE_MUD_RADIUS = 0.9;

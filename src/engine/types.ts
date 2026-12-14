@@ -101,6 +101,9 @@ export interface FighterState {
   boarBrawlTimer: number;
   boarBrawlX: number;
   boarBrawled: boolean;
+  /** After Rage: seconds he stays swollen once home (overhead gag line; count picks the line) */
+  boarSwellTimer: number;
+  boarSwellCount: number;
   /**
    * Sun: Solar Wind armed (waiting for an enemy ball to enter the field), and seconds left
    * on the active wind (0 = armed and waiting). The cooldown starts when the wind ends.

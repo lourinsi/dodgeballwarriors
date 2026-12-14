@@ -83,6 +83,7 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.boarDashingMid = false;
       f.boarDashingHome = false;
       f.boarRageShield = 0;
+      f.boarSwellTimer = 0;
       const winion = e.sim.getState().winions[team * WINION_MAX_PER_TEAM];
       winion.active = false;
       if (e.id === 'boar') {

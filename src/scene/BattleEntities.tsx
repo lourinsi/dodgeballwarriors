@@ -3,8 +3,16 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
 import { SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC, WITCH_RITUAL_LOW_HP } from '../engine/constants';
 import { showsUltReady } from '../engine/ultReady';
+import { boarSizeMult } from '../engine/warriors/boar';
 import { siphonScale } from '../engine/warriors/demzo';
-import { crampCaption, skillDeniedCaption, sunrayEndCaption, witchBledDryCaption, witchLowBloodCaption } from '../ui/crampLines';
+import {
+  boarSwellCaption,
+  crampCaption,
+  skillDeniedCaption,
+  sunrayEndCaption,
+  witchBledDryCaption,
+  witchLowBloodCaption,
+} from '../ui/crampLines';
 import type { SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { ProjectilesLayer } from './ProjectilesLayer';
@@ -174,7 +182,9 @@ function SceneOverlayProjector({
       const plateY =
         fighter.warriorId === 'demzo'
           ? OVERHEAD_PLATE_Y * (1 + (siphonScale(fighter.siphonStacks) - 1) * 0.78)
-          : OVERHEAD_PLATE_Y;
+          : fighter.warriorId === 'boar'
+            ? OVERHEAD_PLATE_Y * (1 + (boarSizeMult(fighter) - 1) * 0.78)
+            : OVERHEAD_PLATE_Y;
       if (onProjectOverhead) {
         vec.set(fighter.x, fighter.y + plateY, fighter.z).project(frameCam);
         onProjectOverhead(
@@ -191,6 +201,8 @@ function SceneOverlayProjector({
               ? skillDeniedCaption(fighter.warriorId, fighter.skillDeniedReason)
             : fighter.sunrayEndCaptionTimer > 0 && fighter.hp > 0
               ? sunrayEndCaption(fighter.sunrayEndCount)
+            : fighter.boarSwellTimer > 0 && fighter.hp > 0
+              ? boarSwellCaption(fighter.boarSwellCount)
             : fighter.warriorId === 'witch' && fighter.hp > 0 && fighter.hp < WITCH_RITUAL_LOW_HP
               ? fighter.witchChanneling
                 ? witchLowBloodCaption(fighter.witchRitualTime)

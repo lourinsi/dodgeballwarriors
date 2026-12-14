@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { AdditiveBlending, DoubleSide, type Group, type Mesh, type MeshBasicMaterial, type MeshStandardMaterial } from 'three';
 import { BOAR_RAGE_SHIELD, getTeamPalette } from '../../engine/constants';
+import { boarSizeMult } from '../../engine/warriors/boar';
 import type { GameSimulation } from '../../engine/simulation';
 import type { HideState, Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
@@ -82,6 +83,9 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
   const dustRefs = useRef<(Mesh | null)[]>([]);
   const starRefs = useRef<(Mesh | null)[]>([]);
   const brawlAmt = useRef(0);
+  /** Rage swell: the whole body eases toward BOAR_RAGE_SIZE_MULT while raging */
+  const growRef = useRef<Group>(null);
+  const growScale = useRef(1);
 
   const animateRage = useCallback(
     (ctx: RigAnimContext) => {
@@ -93,6 +97,8 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
       shieldAmt.current += (shieldTarget - shieldAmt.current) * Math.min(1, ctx.dt * 10);
       const r = rageAmt.current;
       const sh = shieldAmt.current;
+      growScale.current += ((ctx.isKo ? 1 : boarSizeMult(fighter)) - growScale.current) * Math.min(1, ctx.dt * 7);
+      growRef.current?.scale.setScalar(growScale.current);
 
       const group = rageRef.current;
       if (group) {
@@ -296,6 +302,7 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
 
   return (
     <WarriorShell simulation={simulation} team={team} refs={refs} shadowRadius={0.62} animate={animate} ultSignal={BOAR_ULT} ultParts={ultParts}>
+      <group ref={growRef}>
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.17, 0.32, 0]}>
           <Capsule radius={0.12} length={0.08} position={[0, -0.09, 0]} color={FUR} castShadow />
@@ -508,6 +515,7 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
           <KoEye position={[-0.15, 0.09, 0.34]} size={0.06} />
           <KoEye position={[0.15, 0.09, 0.34]} size={0.06} />
         </group>
+      </group>
       </group>
     </WarriorShell>
   );
