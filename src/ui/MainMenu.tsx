@@ -15,13 +15,10 @@ export function MainMenu({ session, online }: { session: GameSession; online: On
     session.input.subscribe,
     session.input.getConfig,
   );
+  const { onlineCount } = useSyncExternalStore(online.subscribe, online.getView);
   const sidePalette = getTeamPalette(localTeam);
 
   const pickMode = (mode: 'solo' | 'local2p' | 'aivai') => {
-    if (mode === 'local2p' && controlMode === 'mobile') {
-      // Shared-keyboard 2P needs the PC control scheme
-      session.input.setControlMode('pc');
-    }
     session.input.setMatchMode(mode);
   };
 
@@ -38,9 +35,20 @@ export function MainMenu({ session, online }: { session: GameSession; online: On
       }}
     >
       <div className="flex items-start justify-end gap-2">
-        <span className="mr-auto mt-1 select-none rounded-full border border-white/15 bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-slate-300/90 backdrop-blur-sm">
-          Patch {GAME_VERSION}
-        </span>
+        <div className="mr-auto mt-1 flex flex-wrap items-center gap-1.5 select-none">
+          <span className="rounded-full border border-white/15 bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-slate-300/90 backdrop-blur-sm">
+            Patch {GAME_VERSION}
+          </span>
+          {onlineCount !== null && (
+            <span
+              className="flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-950/70 px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide text-emerald-200 backdrop-blur-sm"
+              aria-label={`${onlineCount} players online`}
+            >
+              <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
+              {onlineCount} online
+            </span>
+          )}
+        </div>
         <ControlModeToggle session={session} />
         <SettingsButton size="md" />
       </div>
@@ -97,8 +105,8 @@ export function MainMenu({ session, online }: { session: GameSession; online: On
         <div role="radiogroup" aria-label="Gameplay style" className="flex w-full gap-1 rounded-xl border border-white/15 bg-slate-950/75 p-1 backdrop-blur-md">
           {(
             [
-              { id: 'standard', label: 'Standard', hint: 'Auto-attack + Ult' },
-              { id: 'classic', label: 'Classic', hint: 'Manual Q W E R' },
+              { id: 'standard', label: 'Standard', hint: 'Auto + Ult' },
+              { id: 'classic', label: 'Classic', hint: controlMode === 'mobile' ? 'Tap skills' : 'Manual Q W E R' },
             ] as const
           ).map((g) => (
             <button
@@ -135,17 +143,21 @@ export function MainMenu({ session, online }: { session: GameSession; online: On
           <button
             type="button"
             tabIndex={-1}
-            title="Preview online camera & input mirroring from either side"
+            title="Switch camera side"
             onClick={blurOnClick(session.input.toggleLocalTeam)}
             className="rounded-full bg-slate-950/50 px-2 py-0.5 transition hover:text-white"
           >
-            ⇄ Side: <span style={{ color: sidePalette.light }}>{sidePalette.shortLabel}</span>
+            ⇄ <span style={{ color: sidePalette.light }}>{sidePalette.shortLabel}</span>
           </button>
-          <span>{matchMode === 'aivai'
-            ? 'Spectate · pick both fighters'
-            : gameplayMode === 'classic'
-              ? controlMode === 'pc' ? 'A/D move · Q W skills · Space/E ultimate' : 'Slide to move · tap skills'
-              : controlMode === 'pc' ? 'A/D move · Space/E ultimate · auto-attacks' : 'Slide to move · tap Ult · auto-attacks'}</span>
+          {controlMode === 'pc' && (
+            <span>
+              {matchMode === 'aivai'
+                ? 'Spectate · AI vs AI'
+                : gameplayMode === 'classic'
+                  ? 'A/D move · Q W skills · Space/E Ult'
+                  : 'A/D move · Space/E Ult'}
+            </span>
+          )}
         </div>
       </div>
     </div>

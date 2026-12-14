@@ -147,7 +147,9 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
       koZoomBlendRef.current += (koBlendTarget - koZoomBlendRef.current) * Math.min(1, delta * 3.5);
       const zoom = 1 - koZoomBlendRef.current * 0.085;
       targetPos.set(0, TABLE_HEIGHT * zoom, TABLE_DISTANCE * mirrorZ * zoom);
-      targetLook.set(0, 0, -0.4 * mirrorZ * (1 - koZoomBlendRef.current * 0.5));
+      // Shift look target toward the local side (+mirrorZ) so the court sits higher on screen,
+      // clearing the bottom HUD and skill buttons on mobile portrait viewports.
+      targetLook.set(0, 0, 0.95 * mirrorZ * (1 - koZoomBlendRef.current * 0.65));
       glideRate = 2.6;
     }
     if (phase !== 'ended') {

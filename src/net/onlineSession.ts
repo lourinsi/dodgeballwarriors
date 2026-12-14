@@ -19,6 +19,7 @@ import {
   JOIN_RETRY_MS,
   JOIN_TIMEOUT_MS,
   NET_PROTOCOL_VERSION,
+  ONLINE_PRESENCE_TOPIC,
   PING_INTERVAL_MS,
   PREDICTION_STALL_MS,
   PRESENCE_GRACE_MS,
@@ -84,6 +85,10 @@ export interface OnlineView {
   readonly stalled: boolean;
   readonly localRematch: boolean;
   readonly opponentRematch: boolean;
+  readonly localReturnSelect: boolean;
+  readonly opponentReturnSelect: boolean;
+  /** Number of peers currently connected to the global presence channel, or null if unknown */
+  readonly onlineCount: number | null;
   /** Set once the rival left / forfeited / dropped: the match is over */
   readonly opponentLeft: OpponentLeftReason | null;
 }
@@ -105,6 +110,9 @@ function baseView(): OnlineView {
     stalled: false,
     localRematch: false,
     opponentRematch: false,
+    localReturnSelect: false,
+    opponentReturnSelect: false,
+    onlineCount: null,
     opponentLeft: null,
   };
 }
@@ -179,6 +187,8 @@ export class OnlineSession implements MatchNetLink {
 
   private roomChannel: NetChannel | null = null;
   private lobbyChannel: NetChannel | null = null;
+  private presenceChannel: NetChannel | null = null;
+  private presenceDisposed = false;
   private opponentId: string | null = null;
   /** Host: accepting a join request (private room open / Quick Match handshake) */
   private hostOpen = false;
@@ -234,7 +244,10 @@ export class OnlineSession implements MatchNetLink {
     session.subscribeRoster(this.onRosterChange);
     if (typeof window !== 'undefined') {
       // Closing / reloading the tab tells the rival right away
-      window.addEventListener('pagehide', () => this.teardown());
+      window.addEventListener('pagehide', () => {
+        this.teardown();
+        this.stopGlobalPresence();
+      });
       document.addEventListener('visibilitychange', this.onVisibilityChange);
     }
   }
@@ -264,8 +277,45 @@ export class OnlineSession implements MatchNetLink {
   }
 
   private resetView(patch: Partial<OnlineView> = {}): void {
-    this.view = { ...baseView(), ...patch };
+    this.view = { ...baseView(), onlineCount: this.view.onlineCount, ...patch };
     for (const listener of this.listeners) listener();
+  }
+
+  /** Connects to the lightweight global presence channel to track total players online */
+  public startGlobalPresence(): () => void {
+    this.presenceDisposed = false;
+    void this.joinGlobalPresence();
+    return () => this.stopGlobalPresence();
+  }
+
+  private async joinGlobalPresence(): Promise<void> {
+    if (this.presenceChannel || this.presenceDisposed) return;
+    try {
+      const transport = await getTransport();
+      if (this.presenceDisposed || this.presenceChannel) return;
+      const channel = await transport.join(ONLINE_PRESENCE_TOPIC, this.peerId, {
+        onMessage: () => {},
+        onPresence: (peers) => {
+          if (!this.presenceDisposed) {
+            this.update({ onlineCount: Math.max(1, peers.length) });
+          }
+        },
+      });
+      if (this.presenceDisposed) {
+        channel.close();
+        return;
+      }
+      this.presenceChannel = channel;
+      channel.track(this.presence('online'));
+    } catch {
+      // Ignore silent presence failures (offline / blocked storage / no BroadcastChannel)
+    }
+  }
+
+  private stopGlobalPresence(): void {
+    this.presenceDisposed = true;
+    this.presenceChannel?.close();
+    this.presenceChannel = null;
   }
 
   // ================================================================ lobby actions
@@ -414,9 +464,28 @@ export class OnlineSession implements MatchNetLink {
   public voteRematch = (): void => {
     if (!this.isLive() || this.session.getFlow().phase !== 'ended') return;
     const ready = !this.view.localRematch;
-    this.update({ localRematch: ready });
+    if (ready && this.view.localReturnSelect) {
+      this.update({ localRematch: true, localReturnSelect: false });
+      this.send({ type: 'select_vote', from: this.peerId, ready: false });
+    } else {
+      this.update({ localRematch: ready });
+    }
     this.send({ type: 'rematch_vote', from: this.peerId, ready });
     this.maybeRematch();
+  };
+
+  /** Post-match: toggle this player's vote to return to Warrior Select together */
+  public voteReturnSelect = (): void => {
+    if (!this.isLive() || this.session.getFlow().phase !== 'ended') return;
+    const ready = !this.view.localReturnSelect;
+    if (ready && this.view.localRematch) {
+      this.update({ localReturnSelect: true, localRematch: false });
+      this.send({ type: 'rematch_vote', from: this.peerId, ready: false });
+    } else {
+      this.update({ localReturnSelect: ready });
+    }
+    this.send({ type: 'select_vote', from: this.peerId, ready });
+    this.maybeReturnToSelect();
   };
 
   // ================================================================ MatchNetLink
@@ -778,6 +847,8 @@ export class OnlineSession implements MatchNetLink {
       stalled: false,
       localRematch: false,
       opponentRematch: false,
+      localReturnSelect: false,
+      opponentReturnSelect: false,
       opponentLeft: null,
     });
     this.session.goToSelect();
@@ -855,6 +926,14 @@ export class OnlineSession implements MatchNetLink {
       case 'rematch_vote':
         this.update({ opponentRematch: message.ready === true });
         this.maybeRematch();
+        break;
+      case 'select_vote':
+        this.update({ opponentReturnSelect: message.ready === true });
+        this.maybeReturnToSelect();
+        break;
+      case 'return_select':
+        if (this.view.role !== 'guest') return;
+        this.applyReturnToSelect();
         break;
       case 'leave':
         this.markOpponentLeft(message.reason === 'forfeit' ? 'forfeit' : 'left');
@@ -965,6 +1044,30 @@ export class OnlineSession implements MatchNetLink {
     this.hostStartMatch(this.session.getRoster());
   }
 
+  /** Host: both players voted Return to Select -> both pick new warriors in the same room */
+  private maybeReturnToSelect(): void {
+    if (this.view.role !== 'host' || !this.isLive()) return;
+    if (!this.view.localReturnSelect || !this.view.opponentReturnSelect) return;
+    if (this.session.getFlow().phase !== 'ended') return;
+    this.send({ type: 'return_select', from: this.peerId });
+    this.applyReturnToSelect();
+  }
+
+  private applyReturnToSelect(): void {
+    this.resetMatchStreams();
+    this.update({
+      localReady: false,
+      opponentReady: false,
+      localRematch: false,
+      opponentRematch: false,
+      localReturnSelect: false,
+      opponentReturnSelect: false,
+      stalled: false,
+    });
+    this.session.goToSelect();
+    this.sendSelectUpdate();
+  }
+
   private hostStartMatch(roster: WarriorRoster): void {
     const matchNo = this.matchNo + 1;
     const combatMode = this.view.combatMode;
@@ -987,6 +1090,8 @@ export class OnlineSession implements MatchNetLink {
       opponentReady: false,
       localRematch: false,
       opponentRematch: false,
+      localReturnSelect: false,
+      opponentReturnSelect: false,
       combatMode,
       stalled: false,
     });

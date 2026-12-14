@@ -17,6 +17,12 @@ export const turntable = {
   blend: 0,
   /** Team shown on the left pedestal (the local side) */
   localTeam: 0 as Team,
+  /** Which team's pedestal/header is currently hovered in Warrior Select */
+  hovered: [false, false] as [boolean, boolean],
+  /** Which team currently has Random selected (hides the 3D figurine in favor of ?) */
+  random: [false, false] as [boolean, boolean],
+  /** Which team is currently being picked for (null in Online mode) */
+  activeTeam: null as Team | null,
 };
 
 /** Pedestals: distance from the court centre line along the local half, and half the gap between them */

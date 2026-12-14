@@ -229,9 +229,8 @@ export class GameSession {
 
   /** True when the non-local team is driven by the AI (same rule as input sampling) */
   public isVsAi = (): boolean => {
-    const { matchMode, controlMode } = this.input.getConfig();
-    if (matchMode === 'online') return false;
-    return matchMode === 'solo' || matchMode === 'aivai' || controlMode === 'mobile';
+    const { matchMode } = this.input.getConfig();
+    return matchMode === 'solo' || matchMode === 'aivai';
   };
 
   /** True while an online room is open (the rival is a remote player) */
@@ -413,18 +412,29 @@ export class GameSession {
     }
   };
 
-  /** Fresh match with the current roster, starting at the 3-2-1 countdown */
-  public startMatch = (): void => {
-    this.restart('countdown');
+  /** True when at least one side is set to Random (offline) */
+  public hasRandomPick = (): boolean => {
+    return !this.isOnline() && (this.playerRandom || (this.isVsAi() && this.opponentChoice === 'random'));
   };
 
+  /** Fresh match with the current roster, starting at the 3-2-1 countdown */
+  public startMatch = (): void => {
+    this.restart('countdown', true);
+  };
+
+  /** Rematch / Restart with the exact same warriors currently on the battlefield */
   public rematch = (): void => {
-    this.restart('countdown');
+    this.restart('countdown', false);
+  };
+
+  /** Re-roll any Random picks and start a fresh match */
+  public rerollMatch = (): void => {
+    this.restart('countdown', true);
   };
 
   /** Back-compat alias used by older HUD code */
   public resetMatch = (): void => {
-    this.restart('countdown');
+    this.restart('countdown', false);
   };
 
   /** Online, the pause menu is only an overlay: the live match keeps running */
@@ -446,7 +456,7 @@ export class GameSession {
     this.roster = team === 0 ? [warriorId, this.roster[1]] : [this.roster[0], warriorId];
     if (!this.isOnline()) saveRoster(this.roster);
     const phase = this.flow.phase;
-    this.restart(phase === 'menu' || phase === 'lobby' || phase === 'select' ? phase : 'countdown');
+    this.restart(phase === 'menu' || phase === 'lobby' || phase === 'select' ? phase : 'countdown', false);
     this.notifyRoster();
   };
 
@@ -474,8 +484,8 @@ export class GameSession {
     this.notifyRoster();
   }
 
-  private restart(phase: MatchPhase): void {
-    if (phase === 'countdown') this.resolveRandomPicks();
+  private restart(phase: MatchPhase, rerollRandom: boolean = false): void {
+    if (phase === 'countdown' && rerollRandom) this.resolveRandomPicks();
     this.simulation.reset(
       [this.roster[0], this.roster[1]],
       phase,

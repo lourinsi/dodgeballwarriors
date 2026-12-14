@@ -66,32 +66,32 @@ function Badge({ className, title, children }: { className: string; title?: stri
 
 function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' | 'end' }) {
   const items: ReactNode[] = [];
-  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed (85% each from God's Hand / Homing Ball, cramps and shatters; they stack, up to 97%)">🐌 SLOWED</Badge>);
-  if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max 10): every hit you take deals +${fighter.inkStacks} damage`}>INK x{fighter.inkStacks}</Badge>);
-  if (fighter.siphonStacks > 0) items.push(<Badge key="souls" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/60" title={`Souls eaten (max ${SIPHON_MAX_STACKS}): +${Math.round(fighter.siphonStacks * SIPHON_GROWTH_PER_STACK * 100)}% size`}>SOULS x{fighter.siphonStacks}</Badge>);
-  if (fighter.gulpingSunray) items.push(<Badge key="gulp" className="bg-amber-500/95 text-amber-950 ring-1 ring-rose-300/80" title="Sunray Gulp: rooted while drinking the enemy Sunray (+1 Soul & +2 HP per tick)">😋 GULPING RAY</Badge>);
+  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed (85% each from God's Hand / Homing Ball, cramps and shatters; they stack, up to 97%)">🐌 SLOW</Badge>);
+  if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max 10): every hit you take deals +${fighter.inkStacks} damage`}>🖋️ x{fighter.inkStacks}</Badge>);
+  if (fighter.siphonStacks > 0) items.push(<Badge key="souls" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/60" title={`Souls eaten (max ${SIPHON_MAX_STACKS}): +${Math.round(fighter.siphonStacks * SIPHON_GROWTH_PER_STACK * 100)}% size`}>😈 x{fighter.siphonStacks}</Badge>);
+  if (fighter.gulpingSunray) items.push(<Badge key="gulp" className="bg-amber-500/95 text-amber-950 ring-1 ring-rose-300/80" title="Sunray Gulp: rooted while drinking the enemy Sunray (+1 Soul & +2 HP per tick)">😋 GULP</Badge>);
   if (fighter.poopStacks > 0) items.push(<Badge key="poop" className="bg-lime-700/85 text-lime-50 ring-1 ring-lime-300/50" title="Poop slow">💩 x{fighter.poopStacks}</Badge>);
-  if (fighter.digesting) items.push(<Badge key="digest" className="bg-red-800/85 text-red-50">DIGESTING</Badge>);
-  if (fighter.regenerating) items.push(<Badge key="regen" className="bg-emerald-700/85 text-emerald-50" title="Regenerating: +1 HP every 2s">✚ REGEN</Badge>);
+  if (fighter.digesting) items.push(<Badge key="digest" className="bg-red-800/85 text-red-50">😋 DIGEST</Badge>);
+  if (fighter.regenerating) items.push(<Badge key="regen" className="bg-emerald-700/85 text-emerald-50" title="Regenerating: +1 HP every 2s">💚 REGEN</Badge>);
   if (fighter.boarBrawling) items.push(<Badge key="brawl" className="bg-amber-600/95 text-amber-50 ring-1 ring-red-400/80" title="Boar vs Boar brawl: both take 20 damage">🐗💥 BRAWL!</Badge>);
   if (fighter.boarRaging) items.push(<Badge key="rage" className="bg-red-700/90 text-orange-50 ring-1 ring-orange-300/70" title={`Rage: midline hold, ${BOAR_RAGE_SHIELD} HP shield, 2x mud`}>🔥 RAGE{fighter.boarRageLeft > 0 ? ` ${fighter.boarRageLeft.toFixed(1)}s` : ''}</Badge>);
-  if (fighter.hideState === 'up') items.push(<Badge key="hide" className="bg-slate-500/85 text-white" title="Iron Hide: armor soaks damage until it shatters (slows and interrupts still land). 50% slower while on">🛡 IRON HIDE</Badge>);
+  if (fighter.hideState === 'up') items.push(<Badge key="hide" className="bg-slate-500/85 text-white" title="Iron Hide: armor soaks damage until it shatters (slows and interrupts still land). 50% slower while on">🛡️ HIDE</Badge>);
   if (fighter.gkShieldUp) items.push(fighter.gkParryLeft > 0
-    ? <Badge key="aegis" className="bg-yellow-500/95 text-yellow-950 ring-1 ring-yellow-200/80" title="Divine Aegis active parry: every ball is launched diagonally">🛡 PARRY {fighter.gkParryLeft.toFixed(1)}s</Badge>
-    : <Badge key="aegis" className="bg-yellow-600/85 text-yellow-50" title="Divine Aegis: the first hit starts a 2s active parry">🛡 AEGIS</Badge>);
-  if (fighter.tentacleDeflecting) items.push(<Badge key="flick" className="bg-cyan-700/85 text-cyan-50" title="Flick armed: the first attack that touches him is flicked back 1.25x faster and 1.5x larger">🌀 FLICK ARMED</Badge>);
+    ? <Badge key="aegis" className="bg-yellow-500/95 text-yellow-950 ring-1 ring-yellow-200/80" title="Divine Aegis active parry: every ball is launched diagonally">🛡️ PARRY {fighter.gkParryLeft.toFixed(1)}s</Badge>
+    : <Badge key="aegis" className="bg-yellow-600/85 text-yellow-50" title="Divine Aegis: the first hit starts a 2s active parry">🛡️ AEGIS</Badge>);
+  if (fighter.tentacleDeflecting) items.push(<Badge key="flick" className="bg-cyan-700/85 text-cyan-50" title="Flick armed: the first attack that touches him is flicked back 1.25x faster and 1.5x larger">🌀 FLICK</Badge>);
   if (fighter.sunWindArmed) items.push(fighter.sunWindLeft > 0
-    ? <Badge key="wind" className="bg-amber-200/95 text-amber-950 ring-1 ring-amber-50/80" title="Solar Wind: incoming balls are slowed and curved toward the sidelines">🌬 WIND {fighter.sunWindLeft.toFixed(1)}s</Badge>
-    : <Badge key="wind" className="bg-amber-200/70 text-amber-950">🌬 WIND ARMED</Badge>);
-  if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀ SUNRAY</Badge>);
+    ? <Badge key="wind" className="bg-amber-200/95 text-amber-950 ring-1 ring-amber-50/80" title="Solar Wind: incoming balls are slowed and curved toward the sidelines">🌬️ {fighter.sunWindLeft.toFixed(1)}s</Badge>
+    : <Badge key="wind" className="bg-amber-200/70 text-amber-950">🌬️ WIND</Badge>);
+  if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀️ RAY</Badge>);
   if (fighter.witchChannelActive) {
     items.push(
       fighter.witchLowBlood
-        ? <Badge key="brew" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/70" title={`Not enough blood: no Q / W and no cooldown cut, regenerating until ${WITCH_RITUAL_RECOVER_HP} HP (or end the Ritual at ${WITCH_RITUAL_LOW_HP}+ HP)`}>🩸 REFILL {Math.ceil(fighter.hp)}/{WITCH_RITUAL_RECOVER_HP}</Badge>
-        : <Badge key="brew" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-emerald-300/70" title={`Ritual: Q & W cost ${WITCH_RITUAL_CAST_HP_COST} HP and get 50% CDR`}>🕯️ RITUAL {fighter.witchRitualTime.toFixed(1)}s</Badge>,
+        ? <Badge key="brew" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/70" title={`Not enough blood: no Q / W and no cooldown cut, regenerating until ${WITCH_RITUAL_RECOVER_HP} HP (or end the Ritual at ${WITCH_RITUAL_LOW_HP}+ HP)`}>🩸 {Math.ceil(fighter.hp)}/{WITCH_RITUAL_RECOVER_HP}</Badge>
+        : <Badge key="brew" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-emerald-300/70" title={`Ritual: Q & W cost ${WITCH_RITUAL_CAST_HP_COST} HP and get 50% CDR`}>🕯️ {fighter.witchRitualTime.toFixed(1)}s</Badge>,
     );
   }
-  if (fighter.winionActive) items.push(<Badge key="winion" className="bg-violet-700/85 text-violet-50" title="Mr. Eyeball on guard: blocks one basic attack">👁 MR. EYEBALL{fighter.winionCount > 1 ? ` x${fighter.winionCount}` : ''}</Badge>);
+  if (fighter.winionActive) items.push(<Badge key="winion" className="bg-violet-700/85 text-violet-50" title="Mr. Eyeball on guard: blocks one basic attack">👁️{fighter.winionCount > 1 ? ` x${fighter.winionCount}` : ''}</Badge>);
   if (fighter.sosChanneling) items.push(<Badge key="sosc" className="bg-cyan-600/90 text-cyan-50">⚡ {Math.round(fighter.sosCharge * 100)}%</Badge>);
   if (fighter.speedOfSoundActive) items.push(<Badge key="sos" className="bg-cyan-700/85 text-cyan-50">⚡ SONIC</Badge>);
   if (fighter.isAirborne) items.push(<Badge key="air" className="bg-amber-500/85 text-amber-950">AIR</Badge>);
@@ -182,7 +182,7 @@ function FighterCard({
           </div>
           {fighter.hideArmor > 0 && (
             <div className="mt-1 flex items-center gap-1.5" title="Iron Hide armor: soaks damage before HP, shatters when emptied">
-              <span className="text-[8px] font-black uppercase tracking-wider text-slate-200">🪨 Armor</span>
+              <span className="text-[10px] leading-none" aria-label="Armor">🛡️</span>
               <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-900 ring-1 ring-slate-300/50">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-slate-500 via-slate-300 to-stone-100 shadow-[0_0_6px_rgba(226,232,240,0.6)] transition-[width] duration-150"
@@ -194,7 +194,7 @@ function FighterCard({
           )}
           {fighter.rageShield > 0 && (
             <div className="mt-1 flex items-center gap-1.5" title="Rage shield: soaks damage before HP">
-              <span className="text-[8px] font-black uppercase tracking-wider text-amber-200">🛡 Shield</span>
+              <span className="text-[10px] leading-none" aria-label="Shield">🛡️</span>
               <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-900 ring-1 ring-amber-300/50">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-orange-500 via-amber-300 to-yellow-100 shadow-[0_0_8px_rgba(251,191,36,0.8)] transition-[width] duration-150"
@@ -237,17 +237,20 @@ interface SkillState {
 function SkillBadge({
   skill,
   auto,
+  mobile = false,
   interactive,
   onPress,
 }: {
   skill: SkillState;
   auto: boolean;
+  mobile?: boolean;
   interactive: boolean;
   onPress?: (pressed: boolean) => void;
 }) {
   const cooling = skill.remaining > 0.01 && !skill.lockedText;
   const ratio = cooling && skill.max > 0 ? Math.min(1, skill.remaining / skill.max) : 0;
   const ready = !cooling && !skill.lockedText;
+  const compact = auto;
   const ring = skill.lockedText
     ? 'border-slate-500/80'
     : skill.activeText
@@ -272,29 +275,38 @@ function SkillBadge({
         onPointerUp={() => onPress?.(false)}
         onPointerCancel={() => onPress?.(false)}
         onLostPointerCapture={() => onPress?.(false)}
-        className={`relative flex h-[54px] w-[54px] touch-none items-center justify-center overflow-hidden rounded-full border-[3px] bg-gradient-to-b from-slate-700/95 to-slate-950/95 transition-transform duration-75 select-none ${ring} ${
+        className={`relative flex touch-none items-center justify-center overflow-hidden rounded-full bg-gradient-to-b from-slate-700/95 to-slate-950/95 transition-transform duration-75 select-none ${
+          compact ? 'h-[42px] w-[42px] border-2' : 'h-[54px] w-[54px] border-[3px]'
+        } ${ring} ${
           interactive ? 'pointer-events-auto active:scale-90' : 'pointer-events-none'
         }`}
       >
-        <span aria-hidden="true" className={`text-[24px] leading-none ${skill.lockedText ? 'opacity-40 grayscale' : ''}`}>
+        <span
+          aria-hidden="true"
+          className={`leading-none ${compact ? 'text-[19px]' : 'text-[24px]'} ${skill.lockedText ? 'opacity-40 grayscale' : ''}`}
+        >
           {skill.icon}
         </span>
         {cooling && (
           <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center rounded-full" style={sweepStyle(ratio)}>
-            <span className="font-mono text-[17px] font-black tabular-nums text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+            <span
+              className={`font-mono font-black tabular-nums text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)] ${
+                compact ? 'text-[13px]' : 'text-[17px]'
+              }`}
+            >
               {formatCooldown(skill.remaining)}
             </span>
           </span>
         )}
         {skill.lockedText && (
-          <span className="absolute inset-x-0 bottom-1.5 text-center text-[8px] font-black tracking-wider text-slate-200">{skill.lockedText}</span>
+          <span className="absolute inset-x-0 bottom-1 text-center text-[7.5px] font-black tracking-wider text-slate-200">{skill.lockedText}</span>
         )}
         {auto && !skill.lockedText && (
-          <span className="absolute right-0.5 top-0.5 rounded-full bg-sky-500 px-1 text-[7px] font-black leading-[11px] text-white">A</span>
+          <span className="absolute right-0.5 top-0.5 rounded-full bg-sky-500 px-1 text-[6.5px] font-black leading-[10px] text-white">A</span>
         )}
       </button>
-      <span className="whitespace-nowrap rounded-full bg-slate-950/75 px-1.5 text-[8px] font-black uppercase leading-[13px] tracking-wider text-slate-100">
-        {skill.slot} • {skill.activeText ?? skill.label}
+      <span className="whitespace-nowrap rounded-full bg-slate-950/75 px-1.5 text-[7.5px] font-black uppercase leading-[12px] tracking-wider text-slate-100">
+        {mobile ? (skill.activeText ?? skill.label) : `${skill.slot} • ${skill.activeText ?? skill.label}`}
       </span>
     </div>
   );
@@ -318,12 +330,16 @@ function UltButton({
   fighter,
   pressed,
   interactive,
+  mobile = false,
+  keyLabel = 'Space/E',
   lessAnimation,
   onPressChange,
 }: {
   fighter: FighterHud;
   pressed: boolean;
   interactive: boolean;
+  mobile?: boolean;
+  keyLabel?: string;
   lessAnimation: boolean;
   onPressChange: (pressed: boolean) => void;
 }) {
@@ -379,19 +395,20 @@ function UltButton({
         </span>
       </button>
       <span className="whitespace-nowrap rounded-full bg-gradient-to-r from-violet-900/90 via-slate-950/90 to-violet-900/90 px-2 text-[9px] font-black uppercase leading-[14px] tracking-wider text-amber-200 ring-1 ring-amber-300/50">
-        Space/E • {channel ? 'Tap to end' : fighter.sunrayCanCancel ? 'Tap to cancel' : 'Ultimate'}
+        {mobile ? '' : `${keyLabel} • `}
+        {channel ? 'Tap to end' : fighter.sunrayCanCancel ? 'Tap to cancel' : 'Ultimate'}
       </span>
     </div>
   );
 }
 
 /** Q / W displays from the HUD: Classic shows the manual cooldowns, Standard the live auto-cast timers */
-function buildSkills(f: FighterHud, classic: boolean): { q: SkillState; w: SkillState | null } {
+function buildSkills(f: FighterHud, classic: boolean, mobile: boolean): { q: SkillState; w: SkillState | null } {
   const meta = getWarriorMeta(f.warriorId);
   const q: SkillState = {
     icon: meta.qIcon,
     slot: 'Q',
-    label: f.qFullName,
+    label: mobile ? f.qName : f.qFullName,
     remaining: classic ? f.qCooldown : (1 - Math.min(1, f.attackProgress)) * f.qMaxCooldown,
     max: f.qMaxCooldown,
     lockedText: f.gulpingSunray ? 'GULPING' : undefined,
@@ -430,34 +447,42 @@ function buildSkills(f: FighterHud, classic: boolean): { q: SkillState; w: Skill
 
 function SkillCluster({
   fighter,
+  team,
   session,
   classic,
+  mobile,
+  ultKeyLabel,
   interactive,
   ultPressed,
   lessAnimation,
 }: {
   fighter: FighterHud;
+  team: Team;
   session: GameSession;
   classic: boolean;
+  mobile: boolean;
+  ultKeyLabel?: string;
   interactive: boolean;
   ultPressed: boolean;
   lessAnimation: boolean;
 }) {
-  const { q, w } = buildSkills(fighter, classic);
+  const { q, w } = buildSkills(fighter, classic, mobile);
   const input = session.input;
   const tappable = interactive && classic;
   return (
     <div className="flex shrink-0 items-end gap-1.5">
       <div className="flex flex-col items-center gap-1">
-        {w && <SkillBadge skill={w} auto={!classic} interactive={tappable} onPress={(p) => input.setTouchAttack('w', p)} />}
-        <SkillBadge skill={q} auto={!classic} interactive={tappable} onPress={(p) => input.setTouchAttack('q', p)} />
+        {w && <SkillBadge skill={w} auto={!classic} mobile={mobile} interactive={tappable} onPress={(p) => input.setTouchAttack('w', p, team)} />}
+        <SkillBadge skill={q} auto={!classic} mobile={mobile} interactive={tappable} onPress={(p) => input.setTouchAttack('q', p, team)} />
       </div>
       <UltButton
         fighter={fighter}
         pressed={ultPressed}
         interactive={interactive}
+        mobile={mobile}
+        keyLabel={ultKeyLabel}
         lessAnimation={lessAnimation}
-        onPressChange={input.setTouchUlt}
+        onPressChange={(p) => input.setTouchUlt(p, team)}
       />
     </div>
   );
@@ -468,7 +493,17 @@ function SkillCluster({
    ========================================================================== */
 
 /** ⋯ button + popover listing every taunt for the local warrior */
-function TauntMenu({ session, fighter }: { session: GameSession; fighter: FighterHud }) {
+function TauntMenu({
+  session,
+  fighter,
+  team,
+  dropUp = false,
+}: {
+  session: GameSession;
+  fighter: FighterHud;
+  team: Team;
+  dropUp?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const taunts = getWarriorDefinition(fighter.warriorId).taunts;
@@ -492,7 +527,7 @@ function TauntMenu({ session, fighter }: { session: GameSession; fighter: Fighte
         aria-label="Taunts"
         aria-expanded={open}
         onClick={blurOnClick(() => setOpen((v) => !v))}
-        className={`flex h-8 w-8 items-center justify-center rounded-full border text-sm font-black leading-none text-white backdrop-blur-md shadow-md transition active:scale-90 ${
+        className={`flex h-9 w-9 items-center justify-center rounded-full border text-sm font-black leading-none text-white backdrop-blur-md shadow-md transition active:scale-90 ${
           open ? 'border-pink-300 bg-pink-600/80' : 'border-white/25 bg-slate-950/85 hover:border-white/45'
         }`}
       >
@@ -506,7 +541,9 @@ function TauntMenu({ session, fighter }: { session: GameSession; fighter: Fighte
         <div
           role="menu"
           aria-label="Taunts"
-          className="settings-pop-in absolute right-0 top-10 z-40 flex w-44 flex-col gap-1 rounded-2xl border border-white/15 bg-slate-950/92 p-1.5 shadow-2xl backdrop-blur-md"
+          className={`settings-pop-in absolute z-40 flex w-44 flex-col gap-1 rounded-2xl border border-white/15 bg-slate-950/92 p-1.5 shadow-2xl backdrop-blur-md ${
+            dropUp ? 'bottom-11 left-0' : 'right-0 top-11'
+          }`}
         >
           <span className="px-1.5 pt-0.5 text-[9px] font-black uppercase tracking-widest text-pink-300/90">
             Taunts {cooling ? `· ${fighter.tauntCooldown.toFixed(1)}s` : ''}
@@ -519,7 +556,7 @@ function TauntMenu({ session, fighter }: { session: GameSession; fighter: Fighte
               tabIndex={-1}
               disabled={cooling}
               onClick={blurOnClick(() => {
-                session.input.requestTaunt(i);
+                session.input.requestTaunt(i, team);
                 setOpen(false);
               })}
               className="rounded-xl bg-white/8 px-2.5 py-1.5 text-left text-xs font-extrabold text-white transition hover:bg-pink-500/30 active:scale-95 disabled:opacity-40"
@@ -547,7 +584,7 @@ const PAD_SNAP_TRANSITION = 'transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1)';
  * control, or tap / hold either end zone for full speed. All visuals update
  * imperatively via refs: dragging never re-renders React.
  */
-function MovementPad({ onMoveX }: { onMoveX: (screenMoveX: number) => void }) {
+function MovementPad({ onMoveX, flipped = false }: { onMoveX: (screenMoveX: number) => void; flipped?: boolean }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
   const leftZoneRef = useRef<HTMLSpanElement>(null);
@@ -577,7 +614,8 @@ function MovementPad({ onMoveX }: { onMoveX: (screenMoveX: number) => void }) {
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const half = rect.width * 0.5;
-    const rel = (clientX - (rect.left + half)) / half; // -1..1 across the pad
+    const rawRel = (clientX - (rect.left + half)) / half; // -1..1 across the physical screen
+    const rel = flipped ? -rawRel : rawRel;
     const value = Math.abs(rel) < PAD_DEAD_ZONE ? 0 : Math.max(-1, Math.min(1, rel / PAD_FULL_AT));
     paint(value, false);
     onMoveX(value);
@@ -680,14 +718,14 @@ function OnlinePauseModal({ session, online }: { session: GameSession; online: O
       <span className="text-[10px] font-black uppercase tracking-[0.25em] text-rose-300">● Live match</span>
       <h2 className="text-2xl font-black italic tracking-tight text-white">Menu</h2>
       <p className="-mt-1 text-xs font-semibold text-slate-300">
-        Online matches can&apos;t be paused: the fight continues in real time while this menu is open.
+        Live match — fight keeps going!
       </p>
       <div className="flex w-full flex-col gap-2 pt-1">
         <button type="button" onClick={blurOnClick(() => session.setPaused(false))} className="menu-btn menu-btn-primary">
           ▶ Resume
         </button>
         <button type="button" onClick={blurOnClick(() => online.leaveToMenu('forfeit'))} className="menu-btn !border-rose-300/40 !bg-rose-900/90">
-          🏳️ Leave Match (forfeit)
+          🏳️ Forfeit
         </button>
       </div>
     </ModalShell>
@@ -695,6 +733,7 @@ function OnlinePauseModal({ session, online }: { session: GameSession; online: O
 }
 
 function PauseModal({ session }: { session: GameSession }) {
+  const hasRandom = session.hasRandomPick();
   return (
     <ModalShell>
       <span className="text-[10px] font-black uppercase tracking-[0.25em] text-sky-300">Paused</span>
@@ -706,6 +745,11 @@ function PauseModal({ session }: { session: GameSession }) {
         <button type="button" onClick={blurOnClick(session.rematch)} className="menu-btn">
           ↻ Restart Match
         </button>
+        {hasRandom && (
+          <button type="button" onClick={blurOnClick(session.rerollMatch)} className="menu-btn">
+            🎲 New Matchup
+          </button>
+        )}
         <button type="button" onClick={blurOnClick(session.goToSelect)} className="menu-btn">
           🐾 Warrior Select
         </button>
@@ -730,7 +774,7 @@ export function GameHud({
   const settings = useSyncExternalStore(gameSettings.subscribe, gameSettings.getSnapshot);
   const flow = useSyncExternalStore(session.subscribeFlow, session.getFlow);
 
-  const { controlMode, matchMode, localTeam, ultPressed, gameplayMode } = inputConfig;
+  const { controlMode, matchMode, localTeam, ultPressedByTeam, gameplayMode } = inputConfig;
   const classic = gameplayMode === 'classic';
   const { lessAnimation } = settings;
   const opponentTeam: Team = localTeam === 0 ? 1 : 0;
@@ -743,6 +787,7 @@ export function GameHud({
 
   const spectate = matchMode === 'aivai';
   const mobile = controlMode !== 'pc';
+  const mobileLocal2p = mobile && matchMode === 'local2p';
   const onlineLink = matchMode === 'online' && online ? online : null;
   /** You vs one rival (AI or online): keyboard scheme, Victory / Defeat wording */
   const soloLike = matchMode === 'solo' || onlineLink !== null;
@@ -752,14 +797,14 @@ export function GameHud({
   const keyHint = classic
     ? soloLike
       ? `A/D or ←/→ move • Q/W skills • Space/E ${localFighter.ultName} • R taunt`
-      : 'P1: A/D + Q W Space/E R • P2: ←/→ + Num1-4 / UIOP'
+      : 'P1: A/D + Q W E (R taunt) • P2: ←/→ + I O P (U taunt)'
     : soloLike
       ? localFighter.sunrayActive
         ? localFighter.sunrayCanCancel
           ? 'Sunray: A/D or ←/→ steers • Space/E cancels'
           : 'Sunray: A/D or ←/→ steers the beam'
         : 'A/D or ←/→ move • Q & W auto-cast • Space/E ultimate • R taunt'
-      : 'P1: A/D + Space/E • P2: ←/→ + Enter';
+      : 'P1: A/D + E • P2: ←/→ + P';
 
   return (
     <div
@@ -800,42 +845,95 @@ export function GameHud({
         );
       })}
 
-      {/* TOP BAR: opponent card (left) · timer + pause + settings (right) */}
-      <header className="relative flex items-start justify-between gap-2">
-        <FighterCard fighter={opponentFighter} tag={opponentTag} placement="top" />
+      {/* TOP BAR: flipped P2 touch HUD in mobile Local 2P, or opponent card + utilities */}
+      {mobileLocal2p ? (
+        <>
+          <header className="flex rotate-180 flex-col gap-1.5">
+            <div className="flex items-end justify-between gap-2">
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <div className="flex items-center gap-1.5">
+                  <FighterCard fighter={opponentFighter} tag={opponentTag} placement="bottom" />
+                  <TauntMenu session={session} fighter={opponentFighter} team={opponentTeam} dropUp />
+                </div>
+                <MovementPad flipped onMoveX={(x) => session.input.setTouchMoveX(x, opponentTeam)} />
+              </div>
+              <SkillCluster
+                fighter={opponentFighter}
+                team={opponentTeam}
+                session={session}
+                classic={classic}
+                mobile={mobile}
+                interactive
+                ultPressed={ultPressedByTeam[opponentTeam]}
+                lessAnimation={lessAnimation}
+              />
+            </div>
+          </header>
 
-        <div className="flex shrink-0 flex-col items-end gap-1.5">
-          <div className="flex items-center gap-1.5">
+          {/* Midline utility controls (timer + pause + settings) out of both players' thumb zones */}
+          <div className="pointer-events-none absolute right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col items-end gap-1.5">
             <div
-              className={`flex h-8 items-center gap-1.5 rounded-full border px-3 shadow-md backdrop-blur-md ${
+              className={`flex h-7 items-center gap-1.5 rounded-full border px-2.5 shadow-md backdrop-blur-md ${
                 lowTime ? 'border-red-400/70 bg-red-950/85 text-red-100' : 'border-amber-300/40 bg-slate-950/85 text-white'
               }`}
               aria-label="Match time"
             >
               <span className={`h-1.5 w-1.5 rounded-full ${lowTime ? 'animate-ping bg-red-400' : 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'}`} />
-              <span className="font-mono text-sm font-black tracking-tight tabular-nums">{formatMatchClock(snapshot.timeRemaining)}</span>
+              <span className="font-mono text-xs font-black tracking-tight tabular-nums">{formatMatchClock(snapshot.timeRemaining)}</span>
             </div>
-            <button
-              type="button"
-              tabIndex={-1}
-              title={onlineLink ? 'Menu (Esc) · the match keeps running' : 'Pause (Esc)'}
-              aria-label={onlineLink ? 'Menu' : 'Pause'}
-              disabled={!canPause}
-              onClick={blurOnClick(session.togglePause)}
-              className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full border border-white/25 bg-slate-950/85 text-xs font-black text-white shadow-md backdrop-blur-md transition hover:border-white/45 active:scale-90 disabled:opacity-40"
-            >
-              ⏸
-            </button>
-            <SettingsButton />
-          </div>
-          {(onlineLink || !spectate) && (
             <div className="flex items-center gap-1.5">
-              {onlineLink && <PingBadge online={onlineLink} />}
-              {!spectate && <TauntMenu session={session} fighter={localFighter} />}
+              <button
+                type="button"
+                tabIndex={-1}
+                title="Pause (Esc)"
+                aria-label="Pause"
+                disabled={!canPause}
+                onClick={blurOnClick(session.togglePause)}
+                className="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-slate-950/85 text-sm font-black text-white shadow-md backdrop-blur-md transition hover:border-white/45 active:scale-90 disabled:opacity-40"
+              >
+                ⏸
+              </button>
+              <SettingsButton />
             </div>
-          )}
-        </div>
-      </header>
+          </div>
+        </>
+      ) : (
+        <header className="relative flex items-start justify-between gap-2">
+          <FighterCard fighter={opponentFighter} tag={opponentTag} placement="top" />
+
+          <div className="flex shrink-0 flex-col items-end gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <div
+                className={`flex h-9 items-center gap-1.5 rounded-full border px-3 shadow-md backdrop-blur-md ${
+                  lowTime ? 'border-red-400/70 bg-red-950/85 text-red-100' : 'border-amber-300/40 bg-slate-950/85 text-white'
+                }`}
+                aria-label="Match time"
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${lowTime ? 'animate-ping bg-red-400' : 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'}`} />
+                <span className="font-mono text-sm font-black tracking-tight tabular-nums">{formatMatchClock(snapshot.timeRemaining)}</span>
+              </div>
+              <button
+                type="button"
+                tabIndex={-1}
+                title={onlineLink ? 'Menu (Esc) · the match keeps running' : 'Pause (Esc)'}
+                aria-label={onlineLink ? 'Menu' : 'Pause'}
+                disabled={!canPause}
+                onClick={blurOnClick(session.togglePause)}
+                className="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-slate-950/85 text-sm font-black text-white shadow-md backdrop-blur-md transition hover:border-white/45 active:scale-90 disabled:opacity-40"
+              >
+                ⏸
+              </button>
+              <SettingsButton />
+            </div>
+            {(onlineLink || !spectate) && (
+              <div className="flex items-center gap-1.5">
+                {onlineLink && <PingBadge online={onlineLink} />}
+                {!spectate && <TauntMenu session={session} fighter={localFighter} team={localTeam} />}
+              </div>
+            )}
+          </div>
+        </header>
+      )}
 
       {flow.paused && (onlineLink ? <OnlinePauseModal session={session} online={onlineLink} /> : <PauseModal session={session} />)}
       {flow.phase === 'ended' && (
@@ -853,14 +951,17 @@ export function GameHud({
         <div className="flex items-end justify-between gap-2">
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <FighterCard fighter={localFighter} tag={localTag} placement="bottom" />
-            {mobile && !spectate && <MovementPad onMoveX={session.input.setTouchMoveX} />}
+            {mobile && !spectate && <MovementPad onMoveX={(x) => session.input.setTouchMoveX(x, localTeam)} />}
           </div>
           <SkillCluster
             fighter={localFighter}
+            team={localTeam}
             session={session}
             classic={classic}
+            mobile={mobile}
+            ultKeyLabel={matchMode === 'local2p' ? 'E' : 'Space/E'}
             interactive={!spectate}
-            ultPressed={ultPressed}
+            ultPressed={ultPressedByTeam[localTeam]}
             lessAnimation={lessAnimation}
           />
         </div>

@@ -41,6 +41,7 @@ export function SelectStage({ session, localTeam }: { session: GameSession; loca
         }
       } else {
         turntable.dragging[team] = false;
+        turntable.hovered[team] = false;
         turntable.velocity[team] = 0;
         turntable.yaw[team] = wrapAngle(turntable.yaw[team]);
         turntable.yaw[team] += (0 - turntable.yaw[team]) * Math.min(1, delta * 6);
@@ -63,7 +64,9 @@ function Pedestal({ team, localTeam }: { team: Team; localTeam: Team }) {
   const groupRef = useRef<Group>(null);
   const ringRef = useRef<Mesh>(null);
   const outerRingRef = useRef<Mesh>(null);
+  const outerMatRef = useRef<MeshStandardMaterial>(null);
   const beamMatRef = useRef<MeshStandardMaterial>(null);
+  const highlightRef = useRef(0);
 
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1);
@@ -73,17 +76,29 @@ function Pedestal({ team, localTeam }: { team: Team; localTeam: Team }) {
     group.visible = reveal > 0.01;
     if (!group.visible) return;
 
+    const hovered = turntable.hovered[team];
+    const active = turntable.activeTeam === team;
+    const targetHighlight = hovered ? 1 : active ? 0.45 : 0;
+    highlightRef.current += (targetHighlight - highlightRef.current) * Math.min(1, delta * 10);
+    const hi = highlightRef.current;
+
     const pose = stagePose(team, localTeam);
     group.position.set(pose.x, 0, pose.z);
-    group.scale.setScalar((0.6 + reveal * 0.4) * STAGE_SCALE);
+    group.scale.setScalar((0.6 + reveal * 0.4) * STAGE_SCALE * (1 + hi * 0.08));
 
     const lessAnim = gameSettings.getSnapshot().lessAnimation;
-    if (ringRef.current) ringRef.current.rotation.z += delta * (team === 0 ? 0.6 : -0.6);
+    if (ringRef.current) ringRef.current.rotation.z += delta * (team === 0 ? 0.6 : -0.6) * (1 + hi * 1.2);
     if (outerRingRef.current) {
-      const pulse = lessAnim ? 1 : 1 + Math.sin(performance.now() / 1000 * 2.4 + team) * 0.04;
+      const pulse = lessAnim ? 1 : 1 + Math.sin(performance.now() / 1000 * 2.4 + team) * (0.04 + hi * 0.03);
       outerRingRef.current.scale.set(pulse, pulse, 1);
     }
-    if (beamMatRef.current) beamMatRef.current.opacity = 0.14 * reveal;
+    if (outerMatRef.current) {
+      outerMatRef.current.emissiveIntensity = 2.2 + hi * 1.8;
+    }
+    if (beamMatRef.current) {
+      beamMatRef.current.opacity = (0.14 + hi * 0.22) * reveal;
+      beamMatRef.current.emissiveIntensity = 0.8 + hi * 1.1;
+    }
   });
 
   return (
@@ -103,7 +118,7 @@ function Pedestal({ team, localTeam }: { team: Team; localTeam: Team }) {
       </mesh>
       <mesh ref={outerRingRef} position={[0, 0.062, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.93, 1.0, 64]} />
-        <meshStandardMaterial color={palette.light} emissive={palette.glow} emissiveIntensity={2.2} />
+        <meshStandardMaterial ref={outerMatRef} color={palette.light} emissive={palette.glow} emissiveIntensity={2.2} />
       </mesh>
       {/* Soft team-colored light beam */}
       <mesh position={[0, 1.4, 0]}>

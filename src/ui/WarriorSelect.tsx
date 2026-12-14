@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
 import { soundManager } from '../audio/soundManager';
 import { getTeamPalette } from '../engine/constants';
 import type { AiDifficulty, AttackType, GameplayMode, Team, WarriorDefinition } from '../engine/types';
@@ -73,14 +73,10 @@ function SkillCards({ warrior, classic, align }: { warrior: WarriorDefinition; c
             } ${align === 'right' ? 'text-right' : ''}`}
           >
             <p className="truncate text-[11px] font-black leading-tight text-white">
+              {type && <span aria-hidden="true" className="mr-1">{type.icon}</span>}
               <span className={c.key === 'E' ? 'text-amber-300' : 'text-sky-300'}>{c.key}</span> · {c.name}
             </p>
-            {type && (
-              <span className={`mt-0.5 inline-block rounded border px-1 text-[8px] font-black uppercase leading-[13px] tracking-wide ${type.className}`}>
-                {type.icon} {type.label}
-              </span>
-            )}
-            <p className="mt-0.5 text-[9px] font-semibold leading-[1.2] text-slate-300/90">{c.blurb}</p>
+            <p className="mt-0.5 text-[10px] font-semibold leading-[1.25] text-slate-300/90">{c.blurb}</p>
           </div>
         );
       })}
@@ -99,7 +95,17 @@ interface SideInfo {
 }
 
 /** Player badge + name + tagline + stat chips for one half of the versus header */
-function SideHeader({ info, active, onSelect }: { info: SideInfo; active: boolean; onSelect?: () => void }) {
+function SideHeader({
+  info,
+  active,
+  onSelect,
+  onHover,
+}: {
+  info: SideInfo;
+  active: boolean;
+  onSelect?: () => void;
+  onHover?: (hovered: boolean) => void;
+}) {
   const palette = getTeamPalette(info.team);
   const warrior = info.warriorId ? getWarriorDefinition(info.warriorId) : null;
   const meta = info.warriorId ? getWarriorMeta(info.warriorId) : null;
@@ -110,9 +116,13 @@ function SideHeader({ info, active, onSelect }: { info: SideInfo; active: boolea
       tabIndex={-1}
       disabled={!onSelect}
       onClick={onSelect ? blurOnClick(onSelect) : undefined}
+      onPointerEnter={() => onHover?.(true)}
+      onPointerLeave={() => onHover?.(false)}
       aria-pressed={active}
       aria-label={`${info.label}: ${name}`}
-      className={`flex min-w-0 flex-1 flex-col items-center px-1 text-center transition ${onSelect ? 'active:scale-[0.98]' : ''}`}
+      className={`flex min-w-0 flex-1 flex-col items-center rounded-2xl px-1 py-0.5 text-center transition ${
+        onSelect ? 'cursor-pointer hover:bg-white/5 active:scale-[0.98]' : ''
+      }`}
     >
       <span
         className={`flex items-center gap-1.5 rounded-full border-2 py-0.5 pl-0.5 pr-3 text-[11px] font-black uppercase tracking-wider transition ${
@@ -157,12 +167,29 @@ function SideHeader({ info, active, onSelect }: { info: SideInfo; active: boolea
 }
 
 /** One pedestal's drag-to-spin zone (a tap without dragging picks that side) */
-function SpinZone({ team, side, onTap, label }: { team: Team; side: Side; onTap?: () => void; label: string }) {
+function SpinZone({
+  team,
+  side,
+  active = false,
+  random = false,
+  onTap,
+  onHover,
+  label,
+}: {
+  team: Team;
+  side: Side;
+  active?: boolean;
+  random?: boolean;
+  onTap?: () => void;
+  onHover?: (hovered: boolean) => void;
+  label: string;
+}) {
   const dragRef = useRef<{ id: number; x: number; t: number; moved: number } | null>(null);
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
     dragRef.current = { id: e.pointerId, x: e.clientX, t: performance.now(), moved: 0 };
     turntable.dragging[team] = true;
     turntable.velocity[team] = 0;
+    onHover?.(true);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onMove = (e: PointerEvent<HTMLDivElement>) => {
@@ -181,20 +208,45 @@ function SpinZone({ team, side, onTap, label }: { team: Team; side: Side; onTap?
     turntable.dragging[team] = false;
     // Keep flick inertia, but cap it so the model can't spin wildly
     turntable.velocity[team] = Math.max(-9, Math.min(9, turntable.velocity[team]));
-    if (e.type === 'pointerup' && d.moved < 6) onTap?.();
+    if (e.type === 'pointerup' && d.moved < 12) onTap?.();
+    if (e.pointerType !== 'mouse') onHover?.(false);
   };
   return (
     <div
       aria-label={label}
-      className={`pointer-events-auto relative flex flex-1 touch-none select-none items-end justify-center pb-1 ${side === 'p1' ? 'select-glow-left' : 'select-glow-right'}`}
+      className={`pointer-events-auto relative -mt-2 flex flex-1 touch-none select-none items-end justify-center rounded-2xl pb-1 pt-2 transition-colors ${
+        onTap ? 'cursor-pointer hover:bg-white/[0.04]' : ''
+      } ${active ? 'ring-1 ring-inset ring-white/15' : ''} ${side === 'p1' ? 'select-glow-left' : 'select-glow-right'}`}
       style={{ ['--glow' as string]: getTeamPalette(team).glow }}
+      onPointerEnter={() => onHover?.(true)}
+      onPointerLeave={() => onHover?.(false)}
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onEnd}
-      onPointerCancel={onEnd}
+      onPointerCancel={(e) => {
+        onEnd(e);
+        onHover?.(false);
+      }}
       onLostPointerCapture={onEnd}
     >
-      <span className="rounded-full bg-slate-950/55 px-2.5 py-0.5 text-[10px] font-bold text-slate-200/80">⟲ drag to rotate</span>
+      {random && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center pb-5"
+        >
+          <span
+            className="select-title text-[84px] font-black leading-none text-white/90 transition-transform"
+            style={{
+              textShadow: `0 0 28px ${getTeamPalette(team).glow}, 0 6px 18px rgba(0,0,0,0.85)`,
+            }}
+          >
+            ?
+          </span>
+        </div>
+      )}
+      <span className="rounded-full bg-slate-950/55 px-2.5 py-0.5 text-[10px] font-bold text-slate-200/80">
+        {random ? '🎲 random pick' : '⟲ drag to rotate'}
+      </span>
     </div>
   );
 }
@@ -207,7 +259,7 @@ function OnlineModePicker({ online, view }: { online: OnlineSession; view: Onlin
         <span className="rounded bg-sky-500 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-slate-950">
           {view.combatMode === 'classic' ? 'Classic' : 'Standard'}
         </span>{' '}
-        mode · set by the host
+        (Host)
       </p>
     );
   }
@@ -272,7 +324,7 @@ function ReadyButton({ team, ready, disabled, onToggle, caption }: {
  */
 export function WarriorSelect({ session, online }: { session: GameSession; online?: OnlineSession }) {
   const roster = useSyncExternalStore(session.subscribeRoster, session.getRoster);
-  const { localTeam, matchMode, controlMode, aiDifficulty, gameplayMode } = useSyncExternalStore(
+  const { localTeam, matchMode, aiDifficulty, gameplayMode } = useSyncExternalStore(
     session.input.subscribe,
     session.input.getConfig,
   );
@@ -283,7 +335,7 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
   const opponentTeam: Team = localTeam === 0 ? 1 : 0;
   const spectate = matchMode === 'aivai';
   const isOnline = matchMode === 'online' && online !== undefined && onlineView !== null;
-  const vsAi = !isOnline && (matchMode === 'solo' || matchMode === 'aivai' || controlMode === 'mobile');
+  const vsAi = !isOnline && (matchMode === 'solo' || matchMode === 'aivai');
   const classic = gameplayMode === 'classic';
 
   const [active, setActive] = useState<Side>('p1');
@@ -362,6 +414,26 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
         : 'Local VS';
 
   const activeColor = getTeamPalette(activeInfo.team);
+  const setHover = (team: Team, hovered: boolean) => {
+    turntable.hovered[team] = hovered;
+  };
+
+  useEffect(() => {
+    turntable.activeTeam = isOnline ? null : activeInfo.team;
+  }, [isOnline, activeInfo.team]);
+
+  useEffect(() => {
+    turntable.random =
+      localTeam === 0 ? [p1.random, p2.random] : [p2.random, p1.random];
+  }, [localTeam, p1.random, p2.random]);
+
+  useEffect(() => {
+    return () => {
+      turntable.activeTeam = null;
+      turntable.hovered = [false, false];
+      turntable.random = [false, false];
+    };
+  }, []);
 
   return (
     <div
@@ -401,15 +473,41 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
 
       {/* ---------------- Versus header ---------------- */}
       <div className="pointer-events-auto mt-1 flex items-start">
-        <SideHeader info={p1} active={!isOnline && activeSide === 'p1'} onSelect={isOnline ? undefined : () => pickSide('p1')} />
+        <SideHeader
+          info={p1}
+          active={!isOnline && activeSide === 'p1'}
+          onSelect={isOnline ? undefined : () => pickSide('p1')}
+          onHover={(h) => setHover(localTeam, h)}
+        />
         <div aria-hidden="true" className="mt-9 h-16 w-px shrink-0 bg-gradient-to-b from-transparent via-white/25 to-transparent" />
-        <SideHeader info={p2} active={!isOnline && activeSide === 'p2'} onSelect={isOnline ? undefined : () => pickSide('p2')} />
+        <SideHeader
+          info={p2}
+          active={!isOnline && activeSide === 'p2'}
+          onSelect={isOnline ? undefined : () => pickSide('p2')}
+          onHover={(h) => setHover(opponentTeam, h)}
+        />
       </div>
 
       {/* ---------------- Pedestals (3D behind) + VS bolt ---------------- */}
       <div className="relative flex min-h-0 flex-1">
-        <SpinZone team={localTeam} side="p1" label={`Drag to spin ${p1.label}'s warrior`} onTap={isOnline ? undefined : () => pickSide('p1')} />
-        <SpinZone team={opponentTeam} side="p2" label={`Drag to spin ${p2.label}'s warrior`} onTap={isOnline ? undefined : () => pickSide('p2')} />
+        <SpinZone
+          team={localTeam}
+          side="p1"
+          active={!isOnline && activeSide === 'p1'}
+          random={p1.random}
+          label={`Drag to spin ${p1.label}'s warrior`}
+          onTap={isOnline ? undefined : () => pickSide('p1')}
+          onHover={(h) => setHover(localTeam, h)}
+        />
+        <SpinZone
+          team={opponentTeam}
+          side="p2"
+          active={!isOnline && activeSide === 'p2'}
+          random={p2.random}
+          label={`Drag to spin ${p2.label}'s warrior`}
+          onTap={isOnline ? undefined : () => pickSide('p2')}
+          onHover={(h) => setHover(opponentTeam, h)}
+        />
         <div aria-hidden="true" className="vs-bolt pointer-events-none absolute left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2">
           <span className="vs-bolt-flash">⚡</span>
           <span className="vs-bolt-text">VS</span>
@@ -423,7 +521,14 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
 
       {/* ---------------- Kits · roster · kits ---------------- */}
       <div className="pointer-events-auto grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1fr)] gap-1.5">
-        <SkillCards warrior={getWarriorDefinition(p1Id)} classic={classic} align="left" />
+        {p1.random ? (
+          <div className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/12 bg-slate-950/80 px-2 py-3 text-center backdrop-blur-md">
+            <span className="text-3xl leading-none">❓</span>
+            <p className="text-[11px] font-black text-white">Random Pick</p>
+          </div>
+        ) : (
+          <SkillCards warrior={getWarriorDefinition(p1Id)} classic={classic} align="left" />
+        )}
 
         <div className="flex min-w-0 flex-col gap-1.5">
           <p className="text-center text-[9px] font-black uppercase tracking-widest" style={{ color: activeColor.light }}>
@@ -458,6 +563,8 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
                   selectColor={activeColor.light}
                   p1={isP1 ? getTeamPalette(p1.team).primary : null}
                   p2={isP2 ? getTeamPalette(p2.team).primary : null}
+                  onPickP1={isOnline ? undefined : () => pickSide('p1')}
+                  onPickP2={isOnline ? undefined : () => pickSide('p2')}
                   onClick={() => pickWarrior(w.id)}
                 />
               );
@@ -470,6 +577,8 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
               selectColor={activeColor.light}
               p1={p1.random ? getTeamPalette(p1.team).primary : null}
               p2={p2.random ? getTeamPalette(p2.team).primary : null}
+              onPickP1={isOnline ? undefined : () => pickSide('p1')}
+              onPickP2={isOnline ? undefined : () => pickSide('p2')}
               onClick={pickRandom}
             />
           </div>
@@ -485,7 +594,7 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
                     tabIndex={-1}
                     aria-pressed={aiDifficulty === d.id}
                     onClick={blurOnClick(() => session.input.setAiDifficulty(d.id))}
-                    className={`flex min-w-0 flex-1 flex-col items-center rounded-xl px-0.5 py-0.5 font-black transition active:scale-95 ${
+                    className={`flex min-w-0 flex-1 flex-col items-center rounded-xl px-0.5 py-1 font-black transition active:scale-95 ${
                       aiDifficulty === d.id
                         ? 'bg-white text-slate-950 shadow'
                         : 'border border-white/15 bg-slate-950/75 text-slate-200/85'
@@ -501,7 +610,12 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
           {isOnline && <OnlineModePicker online={online} view={onlineView} />}
         </div>
 
-        {p2Id ? (
+        {p2.random ? (
+          <div className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/12 bg-slate-950/80 px-2 py-3 text-center backdrop-blur-md">
+            <span className="text-3xl leading-none">❓</span>
+            <p className="text-[11px] font-black text-white">Random Pick</p>
+          </div>
+        ) : p2Id ? (
           <SkillCards warrior={getWarriorDefinition(p2Id)} classic={classic} align="right" />
         ) : (
           <div className="flex items-center justify-center rounded-xl border border-white/10 bg-slate-950/70 text-[10px] font-bold text-slate-400">
@@ -552,6 +666,8 @@ function RosterTile({
   selectColor,
   p1,
   p2,
+  onPickP1,
+  onPickP2,
   onClick,
 }: {
   label: string;
@@ -563,46 +679,70 @@ function RosterTile({
   /** Team color of the P1 / P2 badge on this tile (null = not picked by that side) */
   p1: string | null;
   p2: string | null;
+  onPickP1?: () => void;
+  onPickP2?: () => void;
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      role="option"
-      aria-selected={selected}
-      tabIndex={-1}
-      onClick={blurOnClick(onClick)}
-      className={`relative flex min-w-0 flex-col items-center rounded-xl border-2 px-0.5 pb-0.5 pt-1 transition active:scale-95 ${
-        selected ? 'bg-slate-800/95' : 'border-white/10 bg-slate-950/85'
-      }`}
-      style={selected ? { borderColor: selectColor, boxShadow: `0 0 12px ${selectColor}88` } : undefined}
-    >
-      <span
-        aria-hidden="true"
-        className={`flex h-7 w-7 items-center justify-center rounded-full text-[17px] ${locked ? 'opacity-70 grayscale-[0.6]' : ''}`}
-        style={{ background: `radial-gradient(circle at 35% 30%, ${glyphColor}, #0f172a 85%)` }}
+    <div className="relative flex min-w-0">
+      <button
+        type="button"
+        role="option"
+        aria-selected={selected}
+        tabIndex={-1}
+        onClick={blurOnClick(onClick)}
+        className={`flex min-w-0 flex-1 flex-col items-center rounded-xl border-2 px-0.5 pb-0.5 pt-1 transition active:scale-95 ${
+          selected ? 'bg-slate-800/95' : 'border-white/10 bg-slate-950/85'
+        }`}
+        style={selected ? { borderColor: selectColor, boxShadow: `0 0 12px ${selectColor}88` } : undefined}
       >
-        {glyph}
-      </span>
-      <span className="mt-0.5 w-full truncate text-center text-[8.5px] font-black leading-tight text-white">
-        {locked ? '🔒 ' : ''}
-        {label}
-      </span>
+        <span
+          aria-hidden="true"
+          className={`flex h-7 w-7 items-center justify-center rounded-full text-[17px] ${locked ? 'opacity-70 grayscale-[0.6]' : ''}`}
+          style={{ background: `radial-gradient(circle at 35% 30%, ${glyphColor}, #0f172a 85%)` }}
+        >
+          {glyph}
+        </span>
+        <span className="mt-0.5 w-full truncate text-center text-[8.5px] font-black leading-tight text-white">
+          {locked ? '🔒 ' : ''}
+          {label}
+        </span>
+      </button>
       {(p1 || p2) && (
-        <span className="absolute -right-1 -top-1.5 flex gap-px">
+        <span className="absolute -right-1 -top-1.5 z-10 flex gap-0.5">
           {p1 && (
-            <span className="rounded px-0.5 text-[7px] font-black leading-[11px] text-white" style={{ background: p1 }}>
+            <button
+              type="button"
+              tabIndex={-1}
+              disabled={!onPickP1}
+              aria-label="Switch to P1"
+              onClick={onPickP1 ? blurOnClick(onPickP1) : undefined}
+              className={`relative rounded-full px-1.5 py-px text-[8px] font-black leading-[13px] text-white shadow ring-1 ring-white/40 transition before:absolute before:-inset-1.5 before:content-[''] ${
+                onPickP1 ? 'cursor-pointer hover:scale-110 active:scale-95' : ''
+              }`}
+              style={{ background: p1 }}
+            >
               P1
-            </span>
+            </button>
           )}
           {p2 && (
-            <span className="rounded px-0.5 text-[7px] font-black leading-[11px] text-white" style={{ background: p2 }}>
+            <button
+              type="button"
+              tabIndex={-1}
+              disabled={!onPickP2}
+              aria-label="Switch to P2"
+              onClick={onPickP2 ? blurOnClick(onPickP2) : undefined}
+              className={`relative rounded-full px-1.5 py-px text-[8px] font-black leading-[13px] text-white shadow ring-1 ring-white/40 transition before:absolute before:-inset-1.5 before:content-[''] ${
+                onPickP2 ? 'cursor-pointer hover:scale-110 active:scale-95' : ''
+              }`}
+              style={{ background: p2 }}
+            >
               P2
-            </span>
+            </button>
           )}
         </span>
       )}
-    </button>
+    </div>
   );
 }
 
