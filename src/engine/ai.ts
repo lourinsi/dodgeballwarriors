@@ -2,10 +2,15 @@ import {
   BOAR_RAGE_DASH_SPEED,
   BOAR_RAGE_HOLD_GAP_Z,
   BOAR_RAGE_MID_Z,
+  BOAR_RAGE_MUD_RADIUS,
   BOAR_RAGE_MUD_SEEK_SPEED,
   BOAR_RAGE_SHIELD,
   CLASSIC_ATTACK_COOLDOWN,
   FIGHTER_RADIUS,
+  ARENA_HALF_WIDTH,
+  GK_PARRY_BASE_DEG,
+  GK_PARRY_EDGE_DEG,
+  GK_PARRY_OFFSET_DEG,
   DEMZO_DIGEST_SEC,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_TICK_SEC,
@@ -66,12 +71,41 @@ const RAGE_MELT_DPS: Readonly<Record<string, number>> = {
   fastboy: 12,
   witch: 12,
 };
-/** God's Knight's parried mud, for the same "still worth it?" check (he does not chase) */
-const GK_PARRY_DPS = 8;
+/**
+ * God's Knight's parried mud, for the same "still worth it?" check (he does not chase): an
+ * aimed parry carries the boulder's own damage back, enough to break the shield by itself
+ */
+const GK_PARRY_DPS = 16;
 /** On top of the melt time: getting into position and the first shot's flight */
 const RAGE_MELT_MARGIN_SEC = 0.5;
 /** Sun beams a raging Boar only with this much Rage to spare past the melt (cast, aim, steering) */
 const SUN_RAGE_BEAM_MARGIN_SEC = 0.8;
+
+/**
+ * Divine Aegis parry (mirrors the sim's aegisParryProjectile): where a ball struck on God's
+ * Knight's shield at `hitX` (shield at depth `fromZ`) crosses depth `targetZ` - launched
+ * diagonally away from the side he stands on, folded off the side walls - and the cosine of
+ * its angle (for a closest-approach check)
+ */
+function predictAegisParryX(
+  gkX: number,
+  hitX: number,
+  fromZ: number,
+  targetZ: number,
+  ballRadius: number,
+): { x: number; cos: number } {
+  const edgeness = Math.min(1, Math.abs(gkX) / PLAYER_MAX_X);
+  const offset = Math.max(-1, Math.min(1, hitX - gkX));
+  const angle =
+    ((GK_PARRY_BASE_DEG + GK_PARRY_EDGE_DEG * edgeness + Math.abs(offset) * GK_PARRY_OFFSET_DEG) * Math.PI) / 180;
+  const side = gkX > 0.6 ? -1 : gkX < -0.6 ? 1 : offset >= 0 ? -1 : 1;
+  const unfolded = hitX + side * Math.abs(targetZ - fromZ) * Math.tan(angle);
+  const limit = ARENA_HALF_WIDTH - ballRadius;
+  const span = 4 * limit;
+  let y = (((unfolded + limit) % span) + span) % span;
+  if (y > 2 * limit) y = span - y;
+  return { x: y - limit, cos: Math.cos(angle) };
+}
 
 /** Seconds until a raging Boar is hittable again: the rest of his dash in, or Rage + dash home */
 function boarRageTimes(boar: {
@@ -327,7 +361,8 @@ export function computeAiInput(
   }
 
   // Our own Winion (Witch): a stationary bodyguard that eats the first enemy shot through it
-  // (an ultimate-class shot - Hellfire, a raging boulder - takes ULT_WINION_ABSORB of them)
+  // (an ultimate-class shot - Hellfire, a raging boulder - or a Winion-tough one - the Sacred
+  // Sword, the Homing Ball - takes ULT_WINION_ABSORB of them)
   const myWinions = state.winions.filter((w) => w.active && w.ownerTeam === aiTeam);
   const winionGuards = (proj: Projectile): boolean =>
     myWinions.filter((w) => {
@@ -337,7 +372,7 @@ export function computeAiInput(
       const t = (w.z - proj.z) / proj.vz;
       const xAt = proj.x + proj.vx * Math.max(0, t);
       return Math.abs(xAt - w.x) < w.radius + (proj.halfWidth ?? proj.radius) - 0.08;
-    }).length >= (proj.isUltimate ? ULT_WINION_ABSORB - (proj.winionsDestroyed ?? 0) : 1);
+    }).length >= (proj.isUltimate || proj.winionTough ? ULT_WINION_ABSORB - (proj.winionsDestroyed ?? 0) : 1);
   // Enemy Witch's Winions: 1 HP guards that each eat one basic attack. Never shy away from
   // them: they are free to pop, and the Witch behind them is a crawling target in her Ritual.
   const enemyWinions = state.winions.filter((w) => w.active && w.ownerTeam === opponentTeam);
@@ -379,6 +414,46 @@ export function computeAiInput(
     meltDps !== undefined &&
     (warriorId === 'sun' ? sunBeamsRage : rageMeltable(meltDps, RAGE_MELT_MARGIN_SEC)) &&
     tickNoise(state.tick >> 6, 161) >= tune.badTiming * 0.5;
+  // God's Knight vs Boar: the Aegis is saved for the Rage (parrying the big seeking mud back
+  // into him); his plain mud is dodged, not parried. A parry already running (its first hit
+  // taken) is fair game: it only lasts its window anyway.
+  const gkSavesAegis =
+    warriorId === 'gods_knight' && opponent.warriorId === 'boar' && !enemyRaging && ai.gkParryTimer <= 0;
+  // God's Knight vs a raging Boar: a parried boulder carries its damage back (enough to break
+  // his Rage shield). Stand where the parry comes down on his huge body: the boulder seeks us,
+  // so it strikes the shield dead center and the angle is down to where we stand. Human error:
+  // weaker AIs misjudge the spot.
+  let gkParrySpotX: number | null = null;
+  if (
+    warriorId === 'gods_knight' &&
+    enemyRaging &&
+    !opponent.boarDashingHome &&
+    (ai.gkShieldUp || ai.wCooldown <= 0)
+  ) {
+    const boarZ = (opponent.team === 0 ? 1 : -1) * (BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z);
+    const shieldZ = ai.z + Math.sign(boarZ - ai.z) * (ai.radius + BOAR_RAGE_MUD_RADIUS);
+    const boarX = opponent.x + opponent.vx * 0.35;
+    const reach = opponent.radius + BOAR_RAGE_MUD_RADIUS - 0.25;
+    let bestScore = Infinity;
+    for (let x = PLAYER_MIN_X + 0.2; x <= PLAYER_MAX_X - 0.2 + 1e-6; x += 0.1) {
+      // Right in the middle the launch side depends on where it strikes: not reliable
+      if (Math.abs(x) <= 0.7) continue;
+      const parry = predictAegisParryX(x, x, shieldZ, boarZ, BOAR_RAGE_MUD_RADIUS);
+      const miss = Math.abs(parry.x - boarX) * parry.cos;
+      // Any spot that lands it will do: take the nearest; failing that, the closest call
+      const score = (miss < reach ? 0 : 50 + miss * 10) + miss * 0.3 + Math.abs(x - ai.x) * 0.6;
+      if (score < bestScore) {
+        bestScore = score;
+        gkParrySpotX = x;
+      }
+    }
+    if (gkParrySpotX !== null) {
+      gkParrySpotX = Math.max(
+        PLAYER_MIN_X + 0.2,
+        Math.min(PLAYER_MAX_X - 0.2, gkParrySpotX + (tickNoise(state.tick >> 6, 167) - 0.5) * 3 * tune.misjudge),
+      );
+    }
+  }
   /** God's Knight: parrying his mud back is still worth standing in his lane for */
   const gkParriesRage =
     warriorId === 'gods_knight' && rageMeltable(GK_PARRY_DPS, RAGE_MELT_MARGIN_SEC) && (ai.gkShieldUp || ai.wCooldown <= 0);
@@ -588,9 +663,20 @@ export function computeAiInput(
     }
   } else if (
     primaryThreat &&
-    ((ai.gkShieldUp && !primaryThreat.proj.unblockableByShield) || deflecting)
+    ai.gkShieldUp &&
+    gkParrySpotX !== null &&
+    primaryThreat.proj.seeking === true &&
+    !primaryThreat.proj.unblockableByShield
   ) {
-    // Divine Aegis / Tentacle Deflect is up: step into the ball to bat it back
+    // Aegis up vs a raging Boar's boulder: it seeks us onto the shield - hold the parry spot
+    const deltaX = gkParrySpotX - ai.x;
+    moveX = Math.abs(deltaX) > 0.08 ? Math.max(-1, Math.min(1, deltaX * 3)) : 0;
+  } else if (
+    primaryThreat &&
+    ((ai.gkShieldUp && !primaryThreat.proj.unblockableByShield && !gkSavesAegis) || deflecting)
+  ) {
+    // Divine Aegis / Tentacle Deflect is up: step into the ball to bat it back (God's Knight vs
+    // a Boar not raging: dodge it instead, keeping the Aegis up for his Rage)
     const deltaX = primaryThreat.proj.x - ai.x;
     moveX = Math.abs(deltaX) > 0.12 ? Math.max(-1, Math.min(1, deltaX * 3)) : 0;
   } else if (handEscapeX !== null && !ai.gkShieldUp) {
@@ -712,9 +798,9 @@ export function computeAiInput(
         const spot = opponent.x + side * offset;
         desiredX = spot < PLAYER_MIN_X + 0.6 || spot > PLAYER_MAX_X - 0.6 ? opponent.x - side * offset : spot;
       } else if (gkParriesRage) {
-        // Aegis up or ready (and time left for it to matter): stand in his lane and parry his
-        // mud back into him
-        desiredX = opponent.x;
+        // Aegis up or ready (and time left for it to matter): stand where his mud, parried,
+        // comes down on him
+        desiredX = gkParrySpotX ?? opponent.x;
       } else {
         // Raging Boar: stay off his lane - take the side away from him (not the wall)
         const away = opponent.x >= ai.x ? -1 : 1;
@@ -941,7 +1027,7 @@ export function computeAiInput(
         break;
       }
       case 'witch': {
-        // Ritual (toggle, edge-triggered): while on she crawls at 15% speed, every Q / W she
+        // Ritual (toggle, edge-triggered): while on she moves at 40% speed, every Q / W she
         // casts gets half its cooldown (no HP drain or end heal any more).
         // She abuses it: on the moment
         // it is ready, and kept on for as long as it lasts, only dropped to escape an attack she
@@ -1089,13 +1175,16 @@ export function computeAiInput(
     // Iron Hide: put the armor on whenever it is off and W is ready
     secondaryW = wReady && ai.hideState !== 'up';
   } else if (warriorId === 'gods_knight') {
-    // Divine Aegis: raise it just before a deflectable ball arrives
+    // Divine Aegis: raise it just before a deflectable ball arrives (vs Boar: never for his
+    // plain mud - dodge that - but as soon as he rages: it waits up for his first boulder)
     secondaryW =
       wReady &&
       !shieldUp &&
-      ((primaryThreat !== null &&
-        !primaryThreat.proj.unblockableByShield &&
-        primaryThreat.timeToArrival < 0.42 + (1 - tune.leapAccuracy) * 0.1) ||
+      ((enemyRaging && !opponent.boarDashingHome) ||
+        (primaryThreat !== null &&
+          !gkSavesAegis &&
+          !primaryThreat.proj.unblockableByShield &&
+          primaryThreat.timeToArrival < 0.42 + (1 - tune.leapAccuracy) * 0.1) ||
         // ...or an enemy Tentacle Slap about to land in our lane
         (slapApexIn > 0.04 && slapApexIn < 0.5) ||
         // ...or an enemy Sunray sweeping onto us (the Aegis knocks it just off us)

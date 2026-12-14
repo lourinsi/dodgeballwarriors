@@ -148,7 +148,9 @@ import {
   WITCH_RITUAL_DRAIN_SEC,
   WITCH_RITUAL_CAST_HP_COST,
   WITCH_RITUAL_LOW_HP,
+  WITCH_RITUAL_LOW_REGEN_HP,
   WITCH_RITUAL_LOW_REGEN_SEC,
+  WITCH_RITUAL_RECOVER_HP,
   WITCH_WINION_HP_COST,
 } from './constants';
 import {
@@ -339,6 +341,7 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     witchRitualTime: 0,
     witchRegenTimer: 0,
     witchBrewActive: false,
+    witchLowBlood: false,
     qCdMult: 1,
     wCdMult: 1,
     knockbackTimer: 0,
@@ -469,6 +472,7 @@ function buildFighterHud(
     tentacleDeflecting: fighter.tentacleFlickArmed,
     witchChannelActive: fighter.witchChanneling,
     witchBrewActive: fighter.witchChanneling && fighter.witchBrewActive,
+    witchLowBlood: fighter.witchChanneling && fighter.witchLowBlood,
     witchRitualTime: fighter.witchChanneling ? fighter.witchRitualTime : 0,
     winionActive: winionCount > 0,
     winionCount,
@@ -1080,6 +1084,8 @@ export class GameSimulation {
       unblockableByShield?: boolean;
       /** Label as an ultimate-class attack (default: basic attack) */
       isUltimate?: boolean;
+      /** A basic attack Winions treat like an ultimate (it takes two of them to stop) */
+      winionTough?: boolean;
       /** Not a real projectile (Hellfire columns): a Special in the stats, immune to Soul Siphon */
       isSpecial?: boolean;
       isSword?: boolean;
@@ -1137,6 +1143,7 @@ export class GameSimulation {
     if (opts.burnShared) projectile.burnShared = true;
     if (opts.unblockableByShield) projectile.unblockableByShield = true;
     if (opts.isUltimate) projectile.isUltimate = true;
+    if (opts.winionTough) projectile.winionTough = true;
     if (opts.isSpecial) projectile.isSpecial = true;
     else fighter.projectilesThrown += 1;
     if (opts.isSword) {
@@ -1250,8 +1257,8 @@ export class GameSimulation {
       const input = inputs[team];
 
       // Witch Ritual: Q / W cast while it runs get 50% CDR (see castCooldownMult)
-      // (Under WITCH_RITUAL_LOW_HP the cut is off: "not enough blood")
-      fighter.witchBrewActive = fighter.witchChanneling && fighter.hp >= WITCH_RITUAL_LOW_HP;
+      // (Out of blood the cut is off and she cannot cast: see syncWitchBlood)
+      this.syncWitchBlood(fighter);
       this.updateFighterTimersAndJump(fighter, dt);
       const warrior = getWarriorDefinition(fighter.warriorId);
 
@@ -1259,7 +1266,7 @@ export class GameSimulation {
       // Q + W (+ E, already on CD) but he keeps moving
       const channeling = fighter.sunrayTimer > 0;
       const casting = fighter.gkCastTimer > 0;
-      // Witch Ritual: she crawls at 15% speed and can cast throughout (Q / W cast during it
+      // Witch Ritual: she moves at 40% speed (60% slow) and can cast throughout (Q / W cast during it
       // get 50% CDR); it drains her HP instead of healing (updateWitchRitual)
       // Only the Sunray (and a knockback shove) holds a fighter in place; self-casts just slow
       // (currentMoveSpeed)
@@ -1298,8 +1305,8 @@ export class GameSimulation {
         // Charging Speed of Sound or gulping Sunray: no casting at all until the channel ends
         const brawling = fighter.boarBrawlTimer > 0;
         const gulping = fighter.demzoGulpingSunray;
-        // Witch's Ritual under WITCH_RITUAL_LOW_HP ("not enough blood"): no casting at all until she is back up
-        const lowBlood = fighter.witchChanneling && fighter.hp < WITCH_RITUAL_LOW_HP;
+        // Witch's Ritual out of blood: no casting at all until it has refilled her
+        const lowBlood = fighter.witchChanneling && fighter.witchLowBlood;
         const qBlocked =
           casting ||
           brawling ||
@@ -1415,7 +1422,7 @@ export class GameSimulation {
 
   /** Share of the normal Q / W cooldown a cast made right now gets (Witch Ritual: 50% CDR) */
   private castCooldownMult(fighter: FighterState): number {
-    return fighter.witchChanneling && fighter.hp >= WITCH_RITUAL_LOW_HP ? WITCH_RITUAL_CD_MULT : 1;
+    return fighter.witchChanneling && !fighter.witchLowBlood ? WITCH_RITUAL_CD_MULT : 1;
   }
 
   private updateFighterTimersAndJump(fighter: FighterState, dt: number): void {
@@ -2922,8 +2929,10 @@ export class GameSimulation {
     }
     if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.hp <= 0) return;
     witch.witchChanneling = true;
-    witch.witchBrewActive = witch.hp >= WITCH_RITUAL_LOW_HP;
     witch.witchRegenTimer = 0;
+    // Started under the blood line (or still out of blood from the last one): a healing Ritual
+    if (witch.hp < WITCH_RITUAL_LOW_HP) witch.witchLowBlood = true;
+    this.syncWitchBlood(witch);
     this.noteSkillCast(witch, 'e');
     witch.witchTickTimer = 0;
     witch.witchRitualTime = 0;
@@ -2939,7 +2948,7 @@ export class GameSimulation {
 
   /**
    * Ritual blood price: each Q / W cast while it runs costs WITCH_RITUAL_CAST_HP_COST HP
-   * (never below 1 - she cannot cast under WITCH_RITUAL_LOW_HP anyway).
+   * (never below 1 - she cannot cast once out of blood anyway).
    */
   public payWitchRitualCast(witch: FighterState): void {
     if (!witch.witchChanneling || witch.hp <= 0) return;
@@ -2947,6 +2956,27 @@ export class GameSimulation {
     if (paid <= 0) return;
     witch.hp -= paid;
     this.emit({ type: 'hp_cost', team: witch.team, x: witch.x, z: witch.z, amount: paid, label: 'RITUAL' });
+    this.syncWitchBlood(witch);
+  }
+
+  /**
+   * Ritual blood line: the casting Ritual dropping under WITCH_RITUAL_LOW_HP ends at once (its
+   * cooldown starts) and leaves her out of blood. A Ritual on while she is out of blood heals
+   * (no Q / W, no cooldown cut) until it has refilled her to WITCH_RITUAL_RECOVER_HP, where it
+   * turns back into the casting Ritual; damage taken while healing does not end it.
+   */
+  private syncWitchBlood(witch: FighterState): void {
+    if (!witch.witchChanneling) {
+      witch.witchBrewActive = false;
+      return;
+    }
+    if (!witch.witchLowBlood && witch.hp < WITCH_RITUAL_LOW_HP && witch.hp > 0) {
+      witch.witchLowBlood = true;
+      this.endWitchRitual(witch);
+      return;
+    }
+    if (witch.witchLowBlood && witch.hp >= WITCH_RITUAL_RECOVER_HP) witch.witchLowBlood = false;
+    witch.witchBrewActive = !witch.witchLowBlood;
   }
 
   /**
@@ -2957,6 +2987,8 @@ export class GameSimulation {
     if (!witch.witchChanneling) return;
     witch.witchChanneling = false;
     witch.witchBrewActive = false;
+    // Ended above the line: the next Ritual starts fresh. Ended under it: still out of blood.
+    if (witch.hp >= WITCH_RITUAL_LOW_HP) witch.witchLowBlood = false;
     witch.witchTickTimer = 0;
     witch.witchRitualTime = 0;
     witch.ultCooldown = WITCH_RITUAL_COOLDOWN_SEC;
@@ -2971,31 +3003,32 @@ export class GameSimulation {
   }
 
   /**
-   * Witch every tick while the Ritual runs. No regen while healthy; under WITCH_RITUAL_LOW_HP she has
-   * "not enough blood": she cannot cast (Q / W), the 50% cooldown cut is off, and she regenerates
-   * 1 HP every WITCH_RITUAL_LOW_REGEN_SEC until she is back at the line (the Ritual keeps running; casting
-   * and the cooldown cut come back).
-   * Damage never interrupts the Ritual.
+   * Witch every tick while the Ritual runs. No regen in the casting Ritual (dropping under
+   * WITCH_RITUAL_LOW_HP ends it, see syncWitchBlood); a healing Ritual (started out of blood)
+   * regenerates WITCH_RITUAL_LOW_REGEN_HP every WITCH_RITUAL_LOW_REGEN_SEC until it has refilled
+   * her to WITCH_RITUAL_RECOVER_HP, then carries on as the casting Ritual.
    */
   private updateWitchRitual(witch: FighterState, dt: number): void {
     if (witch.hp <= 0 || !witch.witchChanneling) return;
     // The tick timer only paces the visual pulse
     witch.witchRitualTime += dt;
     witch.witchTickTimer = (witch.witchTickTimer + dt) % WITCH_RITUAL_DRAIN_SEC;
-    // Regen only under WITCH_RITUAL_LOW_HP ("not enough blood": no casting, no cooldown cut)
-    const low = witch.hp < WITCH_RITUAL_LOW_HP;
-    witch.witchBrewActive = !low;
-    if (!low) {
+    // Regen only in a healing Ritual (out of blood: no casting, no cooldown cut), up to
+    // WITCH_RITUAL_RECOVER_HP (the casting Ritual dropping under the line just ended instead)
+    this.syncWitchBlood(witch);
+    if (!witch.witchChanneling || !witch.witchLowBlood) {
       witch.witchRegenTimer = 0;
       return;
     }
     witch.witchRegenTimer += dt;
     if (witch.witchRegenTimer >= WITCH_RITUAL_LOW_REGEN_SEC - 1e-6) {
       witch.witchRegenTimer = 0;
-      if (witch.hp < witch.maxHp) {
-        witch.hp = Math.min(witch.maxHp, witch.hp + 1);
-        this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount: 1, label: 'RITUAL' });
+      const healed = Math.min(WITCH_RITUAL_LOW_REGEN_HP, witch.maxHp - witch.hp);
+      if (healed > 0) {
+        witch.hp += healed;
+        this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount: healed, label: 'RITUAL' });
       }
+      this.syncWitchBlood(witch);
     }
   }
 
@@ -3077,15 +3110,15 @@ export class GameSimulation {
       if (proj.isStealthEyeball) this.updateEyeballStealth(proj, target, dt);
 
       // An enemy Winion bodyguards its Witch: it absorbs the first BASIC attack that touches
-      // it and dies (balls, the Sacred Sword...). Ultimate-class shots (Hellfire, a raging Boar's
-      // boulder) kill each Winion they touch, halve their damage and size on the 1st kill and are
-      // absorbed by the 2nd.
+      // it and dies (balls, Hex Bolts...). Ultimate-class shots (Hellfire, a raging Boar's
+      // boulder) and Winion-tough ones (the Sacred Sword, the Homing Ball) kill each Winion they
+      // touch, halve their damage and size on the 1st kill and are absorbed by the 2nd.
       let absorbed = false;
       for (const guard of this.state.winions) {
         if (!guard.active || guard.ownerTeam !== targetTeam) continue;
         if (!this.projectileTouches(proj, guard.x, guard.z, guard.radius)) continue;
         this.killWinion(guard);
-        if (!proj.isUltimate) {
+        if (!proj.isUltimate && !proj.winionTough) {
           absorbed = true;
           break;
         }

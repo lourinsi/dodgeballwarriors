@@ -14,6 +14,9 @@ import {
   IRON_HIDE_ARMOR,
   SIPHON_GROWTH_PER_STACK,
   SIPHON_MAX_STACKS,
+  WITCH_RITUAL_CAST_HP_COST,
+  WITCH_RITUAL_LOW_HP,
+  WITCH_RITUAL_RECOVER_HP,
   getTeamPalette,
 } from '../engine/constants';
 import { getWarriorDefinition } from '../engine/warriors/registry';
@@ -83,7 +86,9 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀ SUNRAY</Badge>);
   if (fighter.witchChannelActive) {
     items.push(
-      <Badge key="brew" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-emerald-300/70" title="Ritual: -1 HP every 2s, Q & W cast now get 50% CDR; ending it heals 0.25 HP per second it ran">🕯️ RITUAL {fighter.witchRitualTime.toFixed(1)}s</Badge>,
+      fighter.witchLowBlood
+        ? <Badge key="brew" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/70" title={`Not enough blood: no Q / W and no cooldown cut, regenerating until ${WITCH_RITUAL_RECOVER_HP} HP (or end the Ritual at ${WITCH_RITUAL_LOW_HP}+ HP)`}>🩸 REFILL {Math.ceil(fighter.hp)}/{WITCH_RITUAL_RECOVER_HP}</Badge>
+        : <Badge key="brew" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-emerald-300/70" title={`Ritual: Q & W cost ${WITCH_RITUAL_CAST_HP_COST} HP and get 50% CDR`}>🕯️ RITUAL {fighter.witchRitualTime.toFixed(1)}s</Badge>,
     );
   }
   if (fighter.winionActive) items.push(<Badge key="winion" className="bg-violet-700/85 text-violet-50" title="Mr. Eyeball on guard: blocks one basic attack">👁 MR. EYEBALL{fighter.winionCount > 1 ? ` x${fighter.winionCount}` : ''}</Badge>);
@@ -299,7 +304,7 @@ function ultStateText(f: FighterHud): string | null {
   if (!f.ultActive) return null;
   if (f.boarBrawling) return 'BRAWL!';
   if (f.boarRaging) return f.boarRageLeft > 0 ? `RAGE ${f.boarRageLeft.toFixed(1)}s` : 'RETURN';
-  if (f.witchChannelActive) return `RITUAL ${f.witchRitualTime.toFixed(0)}s`;
+  if (f.witchChannelActive) return f.witchLowBlood ? `REFILL ${Math.ceil(f.hp)}/${WITCH_RITUAL_RECOVER_HP}` : `RITUAL ${f.witchRitualTime.toFixed(0)}s`;
   if (f.sosChanneling) return `${Math.round(f.sosCharge * 100)}%`;
   if (f.ultLeap) return 'AIRBORNE';
   if (f.sunrayActive) return 'BEAM';

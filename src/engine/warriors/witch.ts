@@ -7,13 +7,15 @@ import {
   WITCH_RITUAL_CAST_HP_COST,
   WITCH_RITUAL_COOLDOWN_SEC,
   WITCH_RITUAL_LOW_HP,
+  WITCH_RITUAL_LOW_REGEN_HP,
   WITCH_RITUAL_LOW_REGEN_SEC,
+  WITCH_RITUAL_RECOVER_HP,
   WITCH_HEX_DAMAGE,
   WITCH_HEX_RADIUS,
   WITCH_HEX_SPEED,
   WITCH_WINION_COOLDOWN_SEC,
   WITCH_WINION_HP_COST,
-  SELF_CAST_SPEED_MULT,
+  WITCH_RITUAL_SPEED_MULT,
 } from '../constants';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
@@ -61,10 +63,14 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
  *  W Summon Winion (3 HP): a 1 HP Winion pops up in front of her (beside any still standing)
  *    and never moves; earlier ones stay, each expiring after its own lifespan. It keeps one slow stealth eyeball in
  *    the air at the opponent while it lives, and absorbs the first basic attack touching
- *    it (Q-type projectiles, Sacred Sword). Hellfire and the Tentacle Slap thrust: half damage
- *    after 1 kill, stopped by the 2nd (the slap's sweep ignores Winions); Sunray: fully parried like a Flick. God's Hand ignores it.
- *  E Ritual (toggle): while on she crawls at 15% speed but casts freely, Q / W cast
- *    during it cost 2 HP each and get half their cooldown; Hex Bolts fly at the enemy's spot. Under 25 HP: no casting, fast regen. Press again to turn it off, which starts the 3s cooldown.
+ *    it (Q-type projectiles). Hellfire, a raging boulder, the Sacred Sword, the Homing Ball and the Tentacle Slap
+ *    thrust: half damage after 1 kill, stopped by the 2nd (the slap's sweep ignores Winions); Sunray: fully parried
+ *    like a Flick. God's Hand ignores it.
+ *  E Ritual (toggle): while on she moves at 40% speed but casts freely, Q / W cast
+ *    during it cost 2 HP each and get half their cooldown; Hex Bolts fly at the enemy's spot. Dropping under 25 HP
+ *    ends it (cooldown starts); a Ritual started under 25 HP heals instead: no casting, no cooldown cut, 1 HP every
+ *    0.25s until it refills her to 35 HP, then it carries on as the casting one (or she ends it at 25+ and starts a
+ *    fresh one). Press again to turn it off, which starts the 2s cooldown.
  */
 export const WITCH_WARRIOR: WarriorDefinition = {
   id: 'witch',
@@ -92,7 +98,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     attackType: 'summon',
     shortLabel: 'EYEBALL',
     icon: '👁️',
-    description: `Pay ${n(WITCH_WINION_HP_COST)} HP (never below 1) to summon a 1 HP Mr. Eyeball right in front of you. Spam it: your earlier Mr. Eyeballs stay, lining up side by side. Each cannot move and expires after ${n(WINION_LIFESPAN_SEC)}s if nobody kills it. It spits a slow ${n(WINION_EYEBALL_DAMAGE)} dmg eyeball at the spot where the opponent stands: visible for ${n(WINION_EYEBALL_STEALTH_SEC)}s, then invisible until it is ${n(WINION_EYEBALL_REVEAL_DIST)} units from them. It absorbs the first basic attack (Q-type) that touches it and dies. Hellfire, a raging Boar's boulder and a Tentacle Slap thrust deal half damage after killing one (Hellfire and the boulder also shrink to half size), and are stopped by a second (Mr. Eyeballs cannot block the slap's sweep); a Sunray is fully parried like a Flick (God's Hand ignores Mr. Eyeballs). ${n(WITCH_WINION_COOLDOWN_SEC)}s cooldown.`,
+    description: `Pay ${n(WITCH_WINION_HP_COST)} HP (never below 1) to summon a 1 HP Mr. Eyeball right in front of you. Spam it: your earlier Mr. Eyeballs stay, lining up side by side. Each cannot move and expires after ${n(WINION_LIFESPAN_SEC)}s if nobody kills it. It spits a slow ${n(WINION_EYEBALL_DAMAGE)} dmg eyeball at the spot where the opponent stands: visible for ${n(WINION_EYEBALL_STEALTH_SEC)}s, then invisible until it is ${n(WINION_EYEBALL_REVEAL_DIST)} units from them. It absorbs the first basic attack (Q-type) that touches it and dies. Hellfire, a raging Boar's boulder, a Sacred Sword, a Homing Ball and a Tentacle Slap thrust deal half damage after killing one (all but the slap also shrink to half size), and are stopped by a second (Mr. Eyeballs cannot block the slap's sweep); a Sunray is fully parried like a Flick (God's Hand ignores Mr. Eyeballs). ${n(WITCH_WINION_COOLDOWN_SEC)}s cooldown.`,
     maxCooldown: WITCH_WINION_COOLDOWN_SEC,
     onUse: summonWinion,
   },
@@ -101,7 +107,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     attackType: 'buff',
     shortLabel: 'RITUAL',
     icon: '🕯️',
-    description: `Toggle a dark ritual: while it runs you crawl at ${Math.round(SELF_CAST_SPEED_MULT * 100)}% speed but can still cast Q and W: every Q / W cast during the ritual costs ${n(WITCH_RITUAL_CAST_HP_COST)} HP and gets 50% cooldown reduction (cooldowns already running are unchanged), and your Hex Bolts fly at the spot the opponent stands on. Under ${n(WITCH_RITUAL_LOW_HP)} HP you have not enough blood: you cannot cast anything (not even Q) and the cooldown cut switches off, but you regenerate 1 HP every ${n(WITCH_RITUAL_LOW_REGEN_SEC)}s until you are back at ${n(WITCH_RITUAL_LOW_HP)} HP, where the ritual carries on with casting and the cooldown cut restored. Damage never interrupts it. A full toggle: press again to turn it off at any time. Turning it off starts a ${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown before it can go back on.`,
+    description: `Toggle a dark ritual: while it runs you move at ${Math.round(WITCH_RITUAL_SPEED_MULT * 100)}% speed but can still cast Q and W: every Q / W cast during the ritual costs ${n(WITCH_RITUAL_CAST_HP_COST)} HP and gets 50% cooldown reduction (cooldowns already running are unchanged), and your Hex Bolts fly at the spot the opponent stands on. Drop under ${n(WITCH_RITUAL_LOW_HP)} HP and you run out of blood: the ritual ends at once and its cooldown starts. Start it again while under ${n(WITCH_RITUAL_LOW_HP)} HP for a healing ritual: you are still slowed and cannot cast anything (not even Q), and the cooldown cut is off, but you regenerate ${n(WITCH_RITUAL_LOW_REGEN_HP)} HP every ${n(WITCH_RITUAL_LOW_REGEN_SEC)}s until it has refilled you to ${n(WITCH_RITUAL_RECOVER_HP)} HP, where it carries on as the casting ritual. Or end the healing ritual at ${n(WITCH_RITUAL_LOW_HP)} HP or more: the next ritual starts fresh. Damage never interrupts a healing ritual. A full toggle: press again to turn it off at any time. Turning it off starts a ${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown before it can go back on.`,
     maxCooldown: WITCH_RITUAL_COOLDOWN_SEC,
     kind: 'stance',
   },

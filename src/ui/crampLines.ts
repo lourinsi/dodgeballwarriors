@@ -1,4 +1,4 @@
-import { WITCH_RITUAL_LOW_HP } from '../engine/constants';
+import { WITCH_RITUAL_RECOVER_HP } from '../engine/constants';
 
 /**
  * Fastboy's post-Speed-of-Sound cramp gags. The overhead caption rotates through these
@@ -32,8 +32,11 @@ export function crampCaption(count: number, elapsed: number): string {
   return CRAMP_LINES[(start + step) % CRAMP_LINES.length];
 }
 
-/** Witch in her Ritual under WITCH_RITUAL_LOW_HP ("not enough blood": no casting, faster regen) */
-export const WITCH_LOW_BLOOD_LINES: readonly string[] = ['🩸 NOT ENOUGH BLOOD!', `🩸 ${WITCH_RITUAL_LOW_HP} HP IS MY LIMIT!`];
+/** Witch in her Ritual out of blood (no casting, fast regen until WITCH_RITUAL_RECOVER_HP) */
+export const WITCH_LOW_BLOOD_LINES: readonly string[] = [
+  '🩸 NOT ENOUGH BLOOD!',
+  `🩸 REFILLING TO ${WITCH_RITUAL_RECOVER_HP} HP...`,
+];
 
 /** Seconds each low-blood line stays up */
 export const WITCH_LOW_BLOOD_LINE_SEC = 1.2;

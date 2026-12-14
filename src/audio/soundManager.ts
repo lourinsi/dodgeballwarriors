@@ -28,6 +28,12 @@ const IMA_STEP_TABLE = [
 const LONG_ONE_SHOT_SEC = 1.5;
 
 /**
+ * A character never starts a voice line within this long of their last one (barks, grunts
+ * and summon chatter queue up behind each other instead of stacking into a wall of voices)
+ */
+const VOICE_GAP_SEC = 0.9;
+
+/**
  * Decodes 4-bit IMA ADPCM WAV files (format tag 0x0011, used by the BGM WAVs
  * in public/sfx/) into a native Web Audio AudioBuffer when decodeAudioData
  * does not support ADPCM natively.
@@ -142,6 +148,10 @@ export class SoundManager {
   private readonly buffers = new Map<string, AudioBuffer>();
   private readonly inflightLoads = new Map<string, Promise<AudioBuffer | null>>();
   private readonly lastPlayedClip = new Map<string, string>();
+  /** When each cue last played per player (`cueId|team`, seconds), for SoundCueConfig.minGapSec */
+  private readonly lastCueAt = new Map<string, number>();
+  /** When each player's last voice line started (seconds), for VOICE_GAP_SEC */
+  private readonly lastVoiceAt = new Map<string, number>();
 
   private readonly longOneShots = new Set<{ source: AudioBufferSourceNode; gain: GainNode }>();
   private bgmSource: AudioBufferSourceNode | null = null;
@@ -209,12 +219,12 @@ export class SoundManager {
             // Twin poop balls share one battle cry per volley
             if (!poopCried) {
               poopCried = true;
-              this.playCue('boar_poop');
+              this.playCue('boar_poop', undefined, ev.team);
             }
           } else if (THROW_CUE_BY_VISUAL[ev.visualType]) {
-            this.playCue(THROW_CUE_BY_VISUAL[ev.visualType]);
+            this.playCue(THROW_CUE_BY_VISUAL[ev.visualType], undefined, ev.team);
           } else {
-            this.playCue('throw', ev.warriorId);
+            this.playCue('throw', ev.warriorId, ev.team);
           }
           break;
         }
@@ -226,28 +236,35 @@ export class SoundManager {
         }
 
         case 'skill': {
-          if (ev.skillId === 'solar_wind') this.playCue('solar_wind_arm');
-          else if (ev.skillId === 'divine_aegis') this.playCue('gk_aegis_up');
+          if (ev.skillId === 'solar_wind') this.playCue('solar_wind_arm', undefined, ev.team);
+          else if (ev.skillId === 'divine_aegis') this.playCue('gk_aegis_up', undefined, ev.team);
           else if (ev.skillId === 'boar_rage') {
-            this.playCue('boar_taunt');
+            // Rage is rare and big: its roar always plays
+            this.playCue('boar_taunt', undefined, ev.team, true);
             this.vibrate(25);
           }
           else if (ev.skillId === 'witch_ritual') {
-            this.playCue('witch_regen_start');
-            this.playCue('witch_regen_voice');
-          } else if (ev.skillId === 'witch_ritual_end') this.playCue('witch_regen_stop');
+            this.playCue('witch_regen_start', undefined, ev.team);
+            this.playCue('witch_regen_voice', undefined, ev.team);
+          } else if (ev.skillId === 'witch_ritual_end') this.playCue('witch_regen_stop', undefined, ev.team);
           break;
         }
 
         case 'winion_summon': {
-          this.playCue('winion_summon');
-          this.playCue('winion_summon_voice');
+          this.playCue('winion_summon', undefined, ev.team);
+          this.playCue('winion_summon_voice', undefined, ev.team);
           break;
         }
 
         case 'winion_death': {
-          this.playCue('winion_death');
-          this.playCue('winion_death_voice');
+          // Every Mr. Eyeball times out on its own: that gets a faint crack, not the full
+          // death sound and voice line (those are for one that took a ball for the Witch)
+          if (ev.expired) {
+            this.playCue('winion_expire', undefined, ev.team);
+            break;
+          }
+          this.playCue('winion_death', undefined, ev.team);
+          this.playCue('winion_death_voice', undefined, ev.team);
           this.vibrate(20);
           break;
         }
@@ -280,31 +297,31 @@ export class SoundManager {
         }
 
         case 'hellfire_start': {
-          this.playCue('hellfire');
+          this.playCue('hellfire', undefined, ev.team);
           this.vibrate(25);
           break;
         }
 
         case 'shield_deflect':
         case 'tentacle_deflect': {
-          this.playCue('shield_deflect');
+          this.playCue('shield_deflect', undefined, ev.team);
           this.vibrate(30);
           break;
         }
 
         case 'tentacle_whip': {
-          this.playCue('tentacle_launch');
+          this.playCue('tentacle_launch', undefined, ev.team);
           break;
         }
 
         case 'sword_stuck': {
-          this.playCue('gk_sword_stuck');
+          this.playCue('gk_sword_stuck', undefined, ev.team);
           break;
         }
 
         case 'gods_hand_start': {
-          this.playCue('gods_hand_call');
-          this.playCue('gods_hand_warning');
+          this.playCue('gods_hand_call', undefined, ev.team);
+          this.playCue('gods_hand_warning', undefined, ev.team);
           break;
         }
 
@@ -321,60 +338,60 @@ export class SoundManager {
         }
 
         case 'stun': {
-          this.playCue('stun');
+          this.playCue('stun', undefined, ev.team);
           break;
         }
 
         case 'sunray_start': {
-          this.playCue('sun_ray');
+          this.playCue('sun_ray', undefined, ev.team);
           this.vibrate(20);
           break;
         }
 
         case 'solar_wind': {
-          this.playCue('solar_wind');
+          this.playCue('solar_wind', undefined, ev.team);
           this.vibrate(12);
           break;
         }
 
         case 'wind_burn': {
           // Something shrank to nothing in the Solar Wind and burned up
-          this.playCue('burn_tick');
+          this.playCue('burn_tick', undefined, ev.team);
           this.vibrate(10);
           break;
         }
 
         case 'ink_stack': {
-          this.playCue('ink_splat');
+          this.playCue('ink_splat', undefined, ev.target);
           break;
         }
 
         case 'speed_of_sound': {
-          this.playCue('sonic_boom');
+          this.playCue('sonic_boom', undefined, ev.team);
           this.vibrate(15);
           break;
         }
 
         case 'hide': {
-          this.playCue(ev.on ? 'hide_on' : 'hide_off');
+          this.playCue(ev.on ? 'hide_on' : 'hide_off', undefined, ev.team);
           break;
         }
 
         case 'hide_armor':
         case 'rage_shield': {
-          this.playCue('block');
+          this.playCue('block', undefined, ev.team);
           break;
         }
 
         case 'boar_brawl': {
-          this.playCue('boar_taunt');
+          this.playCue('boar_taunt', undefined, null, true);
           this.playCue('wall_slam');
           this.vibrate(40);
           break;
         }
 
         case 'block': {
-          this.playCue('block');
+          this.playCue('block', undefined, ev.team);
           this.vibrate(30);
           break;
         }
@@ -389,42 +406,45 @@ export class SoundManager {
           if (ev.damageType === 'burn') {
             if (!burnTicked) {
               burnTicked = true;
-              this.playCue('burn_tick');
+              this.playCue('burn_tick', undefined, ev.target);
               const burnVoice = WARRIOR_VOICE[ev.targetWarriorId];
-              if (burnVoice) this.playCue(burnVoice.hurt);
+              if (burnVoice) this.playCue(burnVoice.hurt, undefined, ev.target);
             }
             this.vibrate(15);
             break;
           }
-          this.playCue('hit', ev.targetWarriorId);
+          this.playCue('hit', ev.targetWarriorId, ev.target);
           const voice = WARRIOR_VOICE[ev.targetWarriorId];
-          if (voice) this.playCue(voice.hurt);
+          if (voice) this.playCue(voice.hurt, undefined, ev.target);
           this.vibrate(25);
           break;
         }
 
         case 'dodge': {
-          this.playCue('dodge', ev.warriorId);
+          this.playCue('dodge', ev.warriorId, ev.team);
           this.vibrate(12);
           break;
         }
 
         case 'jump_start': {
-          this.playCue('jump_start', ev.warriorId);
+          this.playCue('jump_start', ev.warriorId, ev.team);
           if (ev.warriorId === 'cat') {
-            this.playCue('cat_jump');
+            this.playCue('cat_jump', undefined, ev.team);
           }
           break;
         }
 
         case 'jump_land': {
-          this.playCue('jump_land', ev.warriorId);
+          this.playCue('jump_land', ev.warriorId, ev.team);
           break;
         }
 
         case 'taunt': {
           const voice = WARRIOR_VOICE[ev.warriorId];
-          if (voice) this.playCue(voice.taunt);
+          // The local player's own taunt always plays; the AI (which taunts after every
+          // good hit or dodge) and online opponents go through the spam guard
+          const own = perspectiveTeam === null || ev.team === perspectiveTeam;
+          if (voice) this.playCue(voice.taunt, undefined, ev.team, own);
           break;
         }
 
@@ -451,7 +471,17 @@ export class SoundManager {
     }
   }
 
-  public playCue(cueId: SoundCueId, warriorId?: string): void {
+  /**
+   * @param team Whose sound this is, so spam guards (SoundCueConfig.minGapSec / chance and
+   *   VOICE_GAP_SEC) thin out each player's sounds without swallowing the opponent's
+   * @param force Skip the spam guards (taunts and other one-off moments)
+   */
+  public playCue(
+    cueId: SoundCueId,
+    warriorId?: string,
+    team: Team | null = null,
+    force = false,
+  ): void {
     // Never create/schedule on a locked context: sources queued at
     // currentTime 0 on a suspended context would all fire at once on unlock.
     if (!this.unlocked || document.hidden) return;
@@ -461,6 +491,7 @@ export class SoundManager {
 
     const ctx = this.ctx;
     if (!ctx || !this.busGains || ctx.state === 'closed') return;
+    if (!this.passesSpamGuard(cueId, team, force)) return;
     if (ctx.state === 'suspended') {
       void ctx.resume();
     }
@@ -487,6 +518,29 @@ export class SoundManager {
       this.playSynthFallback(ctx, cueId, cue.bus);
     }
     void this.loadAudioBuffer(ctx, clipUrl);
+  }
+
+  /**
+   * Thins out repeated sounds: a cue never replays inside its minGapSec for the same player,
+   * a voice line never starts inside VOICE_GAP_SEC of that player's last one, and routine
+   * barks only play `chance` of the time. Records the play when it lets the cue through.
+   */
+  private passesSpamGuard(cueId: SoundCueId, team: Team | null, force: boolean): boolean {
+    const cue = SFX_MANIFEST[cueId];
+    const now = performance.now() / 1000;
+    const who = team === null ? 'any' : String(team);
+    const cueKey = `${cueId}|${who}`;
+    const isVoice = cue.bus === 'voice';
+    if (!force) {
+      if (cue.minGapSec && now - (this.lastCueAt.get(cueKey) ?? -Infinity) < cue.minGapSec) {
+        return false;
+      }
+      if (isVoice && now - (this.lastVoiceAt.get(who) ?? -Infinity) < VOICE_GAP_SEC) return false;
+      if (cue.chance !== undefined && Math.random() >= cue.chance) return false;
+    }
+    this.lastCueAt.set(cueKey, now);
+    if (isVoice) this.lastVoiceAt.set(who, now);
+    return true;
   }
 
   private unlockAndStart(): void {

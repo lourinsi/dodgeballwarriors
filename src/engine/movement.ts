@@ -4,14 +4,20 @@ import {
   SELF_CAST_SPEED_MULT,
   SLOW_SPEED_MULT,
   SOS_CRAMP_SLOW_MULT,
+  WITCH_RITUAL_SPEED_MULT,
 } from './constants';
 import type { FighterState } from './types';
 import { isBoarRaging } from './warriors/boar';
 import { getWarriorDefinition } from './warriors/registry';
 
-/** Casting something that makes the caster crawl (SoS charge, Witch Ritual; God's Hand no longer does) */
-export function isSelfCastSlowed(fighter: Readonly<FighterState>): boolean {
-  return fighter.sosChanneling || fighter.witchChanneling;
+/**
+ * Share of speed kept while casting something that slows the caster: the SoS charge (85%
+ * slow) or the Witch Ritual, casting or healing (60% slow). God's Hand no longer does.
+ */
+export function selfCastSpeedMult(fighter: Readonly<FighterState>): number {
+  if (fighter.sosChanneling) return SELF_CAST_SPEED_MULT;
+  if (fighter.witchChanneling) return WITCH_RITUAL_SPEED_MULT;
+  return 1;
 }
 
 /**
@@ -39,7 +45,7 @@ export function currentMoveSpeed(fighter: Readonly<FighterState>): number {
     (debuffed && fighter.statuses.slowed > 0 ? SLOW_SPEED_MULT : 1) *
     (debuffed && fighter.sosCrampTimer > 0 ? SOS_CRAMP_SLOW_MULT : 1) *
     (debuffed && fighter.hideBreakSlowTimer > 0 ? IRON_HIDE_BREAK_SLOW_MULT : 1) *
-    (isSelfCastSlowed(fighter) ? SELF_CAST_SPEED_MULT : 1);
+    selfCastSpeedMult(fighter);
   const floor = getWarriorDefinition(fighter.warriorId).baseMoveSpeed * MIN_MOVE_SPEED_MULT;
   return Math.max(slowed, floor);
 }

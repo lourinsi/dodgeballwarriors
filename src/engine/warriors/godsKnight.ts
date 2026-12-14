@@ -33,6 +33,8 @@ function throwSword(fighter: FighterState, sim: GameSimulation): void {
     damage: GK_SWORD_HIT_DAMAGE,
     pierce: true,
     isSword: true,
+    // Mr. Eyeballs: the 1st one it kills halves it, the 2nd stops it
+    winionTough: true,
   });
 }
 
@@ -95,7 +97,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     attackType: 'projectile',
     shortLabel: 'Sword',
     description:
-      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. It plants at the far baseline as a 2.5s hazard (${GK_SWORD_TICK_DAMAGE} dps). Several swords can be out at once, and you keep throwing with the shield up. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
+      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. It plants at the far baseline as a 2.5s hazard (${GK_SWORD_TICK_DAMAGE} dps). It cuts through one Mr. Eyeball (halving its damage and size) and is stopped by a second. Several swords can be out at once, and you keep throwing with the shield up. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: throwSword,
   canPrimary: canThrowSword,

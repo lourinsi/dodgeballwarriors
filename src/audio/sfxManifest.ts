@@ -2,6 +2,9 @@ export type AudioBus = 'sfx' | 'voice' | 'bgm';
 
 export type SoundCueId =
   | 'throw'
+  | 'cat_yarn'
+  | 'fastboy_bolt'
+  | 'witch_hex'
   | 'hit'
   | 'dodge'
   | 'jump_start'
@@ -60,6 +63,7 @@ export type SoundCueId =
   | 'winion_eyeball'
   | 'winion_death'
   | 'winion_death_voice'
+  | 'winion_expire'
   | 'witch_regen_start'
   | 'witch_regen_voice'
   | 'witch_heal_tick'
@@ -75,6 +79,17 @@ export interface SoundCueConfig {
   /** Random playbackRate jitter around 1.0 (e.g. 0.04 => 0.96..1.04) */
   readonly pitchJitter?: number;
   readonly loop?: boolean;
+  /**
+   * Spam guard: never replays within this many seconds of its last play for the same player
+   * (bursts of balls, stacks of Mr. Eyeballs and the like play one sound, not a wall of them)
+   */
+  readonly minGapSec?: number;
+  /**
+   * Routine barks (a voice line on a skill used over and over): plays only this share of the
+   * times it comes up. Voice lines also never talk over the same character's last one (see
+   * VOICE_GAP_SEC in the sound manager).
+   */
+  readonly chance?: number;
 }
 
 /**
@@ -88,8 +103,39 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: [
       '/sfx/RegularAttack.wav', // RegularAttack / whoosh
     ],
-    volume: 0.72,
+    volume: 0.6,
     pitchJitter: 0.04,
+    minGapSec: 0.3,
+  },
+
+  /** Cat's yarn comes in ~0.2s bursts: one whoosh per burst */
+  cat_yarn: {
+    id: 'cat_yarn',
+    bus: 'sfx',
+    clips: ['/sfx/RegularAttack.wav'],
+    volume: 0.6,
+    pitchJitter: 0.05,
+    minGapSec: 0.45,
+  },
+
+  /** Fastboy's bolts come in ~0.25s bursts: one whoosh per burst */
+  fastboy_bolt: {
+    id: 'fastboy_bolt',
+    bus: 'sfx',
+    clips: ['/sfx/RegularAttack.wav'],
+    volume: 0.6,
+    pitchJitter: 0.05,
+    minGapSec: 0.45,
+  },
+
+  /** Witch's hex flies every ~0.55s: whoosh on about every other one, a little softer */
+  witch_hex: {
+    id: 'witch_hex',
+    bus: 'sfx',
+    clips: ['/sfx/RegularAttack.wav'],
+    volume: 0.45,
+    pitchJitter: 0.05,
+    minGapSec: 1,
   },
 
   hit: {
@@ -100,6 +146,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.85,
     pitchJitter: 0.04,
+    minGapSec: 0.08,
   },
 
   dodge: {
@@ -110,6 +157,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.78,
     pitchJitter: 0.03,
+    minGapSec: 0.5,
   },
 
   jump_start: {
@@ -194,7 +242,8 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
       '/sfx/CatVoice Intro.wav', // CatVoice Intro ("I'm a cute kitten!")
       '/sfx/Cat meow.wav', // Cat meow
     ],
-    volume: 0.92,
+    volume: 0.75,
+    minGapSec: 6,
   },
 
   cat_hurt: {
@@ -211,6 +260,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.88,
     pitchJitter: 0.02,
+    minGapSec: 0.6,
   },
 
   cat_jump: {
@@ -221,6 +271,8 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
       '/sfx/CatVoice Hide1.wav', // CatVoice Hide1
     ],
     volume: 0.82,
+    chance: 0.5,
+    minGapSec: 3,
   },
 
   block: {
@@ -229,6 +281,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Boar_MetalSkin.wav'], // Iron Hide / shield absorbs a hit
     volume: 0.85,
     pitchJitter: 0.04,
+    minGapSec: 0.15,
   },
 
   /** Iron Hide armor locking on */
@@ -238,6 +291,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Boar_MetalSkin.wav'],
     volume: 0.55,
     pitchJitter: 0.03,
+    minGapSec: 0.5,
   },
 
   /** Iron Hide dropped: soft mud thump */
@@ -247,6 +301,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Boar_Flummery.wav', '/sfx/Boar_Flummery1.wav'],
     volume: 0.5,
     pitchJitter: 0.04,
+    minGapSec: 0.5,
   },
 
   boar_hurt: {
@@ -261,6 +316,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.88,
     pitchJitter: 0.02,
+    minGapSec: 0.6,
   },
 
   boar_taunt: {
@@ -268,6 +324,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'voice',
     clips: ['/sfx/BoarVoice Intro.wav', '/sfx/Boar_Raw.wav', '/sfx/Boar_Raw (2).wav'],
     volume: 0.9,
+    minGapSec: 6,
   },
 
   /** Boar's Poop volley battle cry */
@@ -277,6 +334,8 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Boar_Raw.wav', '/sfx/Boar_Raw (2).wav'],
     volume: 0.8,
     pitchJitter: 0.04,
+    chance: 0.6,
+    minGapSec: 3,
   },
 
   sun_hurt: {
@@ -290,6 +349,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.88,
     pitchJitter: 0.02,
+    minGapSec: 0.6,
   },
 
   sun_taunt: {
@@ -297,6 +357,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'voice',
     clips: ['/sfx/SunVoice Intro.wav'],
     volume: 0.9,
+    minGapSec: 6,
   },
 
   /** Solar Wind armed */
@@ -306,6 +367,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Sunmail.wav'],
     volume: 0.8,
     pitchJitter: 0.03,
+    minGapSec: 1,
   },
 
   /** Sunray beam ignition (+ Sun's ult shout on the voice bus) */
@@ -323,6 +385,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/FastBoy_Dodging.wav'],
     volume: 0.65,
     pitchJitter: 0.05,
+    minGapSec: 0.5,
   },
 
   hentopius_hurt: {
@@ -336,6 +399,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.88,
     pitchJitter: 0.02,
+    minGapSec: 0.6,
   },
 
   hentopius_taunt: {
@@ -343,6 +407,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'voice',
     clips: ['/sfx/HentopiusVoice Intro.wav'],
     volume: 0.9,
+    minGapSec: 6,
   },
 
   /** Each Ink Spit glob leaving the mouth */
@@ -352,6 +417,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Hentopius_Squirt.wav'],
     volume: 0.55,
     pitchJitter: 0.08,
+    minGapSec: 0.12,
   },
 
   /** Ink glob lands (stack applied) */
@@ -361,6 +427,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Hentopius_Flicked.wav'],
     volume: 0.75,
     pitchJitter: 0.06,
+    minGapSec: 0.2,
   },
 
   tentacle_launch: {
@@ -381,6 +448,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.88,
     pitchJitter: 0.02,
+    minGapSec: 0.6,
   },
 
   fastboy_taunt: {
@@ -388,6 +456,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'voice',
     clips: ['/sfx/FastboyVoice Dodged1.wav', '/sfx/FastboyVoice Dodged2.wav'],
     volume: 0.9,
+    minGapSec: 6,
   },
 
   /** Speed of Sound kicks in */
@@ -405,6 +474,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/FastBoy_BallBoost.wav'],
     volume: 0.7,
     pitchJitter: 0.03,
+    minGapSec: 0.5,
   },
 
   /** Fastboy Homing Ball / God's Hand stun */
@@ -414,6 +484,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Hentopius_Flicked.wav'],
     volume: 0.55,
     pitchJitter: 0.08,
+    minGapSec: 0.3,
   },
 
   demzo_hurt: {
@@ -427,6 +498,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.88,
     pitchJitter: 0.02,
+    minGapSec: 0.6,
   },
 
   demzo_taunt: {
@@ -434,6 +506,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'voice',
     clips: ['/sfx/DemonVoice Intro.wav'],
     volume: 0.9,
+    minGapSec: 6,
   },
 
   /** Ember Toss */
@@ -443,6 +516,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Demon_Fireball.wav'],
     volume: 0.6,
     pitchJitter: 0.05,
+    minGapSec: 0.3,
   },
 
   /** Soul Siphon gulp (+ a voiced chomp) */
@@ -469,6 +543,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Fire_Demon.wav'],
     volume: 0.4,
     pitchJitter: 0.08,
+    minGapSec: 0.25,
   },
 
   gk_hurt: {
@@ -483,6 +558,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.88,
     pitchJitter: 0.02,
+    minGapSec: 0.6,
   },
 
   gk_taunt: {
@@ -490,6 +566,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'voice',
     clips: ['/sfx/God\'sKnightVoice Intro.wav'],
     volume: 0.9,
+    minGapSec: 6,
   },
 
   gk_sword_throw: {
@@ -498,14 +575,16 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/God\'sKnight_SwordThrow.wav', '/sfx/God\'sKnight_SwordThrow2.wav'],
     volume: 0.6,
     pitchJitter: 0.04,
+    minGapSec: 0.3,
   },
 
   gk_sword_stuck: {
     id: 'gk_sword_stuck',
     bus: 'sfx',
     clips: ['/sfx/God\'sKnight_SwordStuck.wav'],
-    volume: 0.7,
+    volume: 0.55,
     pitchJitter: 0.05,
+    minGapSec: 0.4,
   },
 
   /** Divine Aegis raised */
@@ -514,6 +593,8 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'voice',
     clips: ['/sfx/God\'sKnightVoice Blocked.wav'],
     volume: 0.7,
+    chance: 0.5,
+    minGapSec: 5,
   },
 
   shield_deflect: {
@@ -526,6 +607,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.9,
     pitchJitter: 0.03,
+    minGapSec: 0.15,
   },
 
   /** God's Hand: the prayer + voiced call */
@@ -564,6 +646,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/WitchVoice Damaged.wav', '/sfx/WitchVoice Damaged1.wav', '/sfx/WitchVoice Damaged2.wav'],
     volume: 0.85,
     pitchJitter: 0.02,
+    minGapSec: 0.6,
   },
 
   witch_taunt: {
@@ -571,6 +654,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'voice',
     clips: ['/sfx/WitchVoice Intro.wav', '/sfx/WitchVoice Deny.wav'],
     volume: 0.9,
+    minGapSec: 6,
   },
 
   /** Winion pops out of its bottle */
@@ -578,15 +662,18 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     id: 'winion_summon',
     bus: 'sfx',
     clips: ['/sfx/Witch_AtkSummon.wav', '/sfx/Witch_AtkSummon2.wav'],
-    volume: 0.8,
+    volume: 0.45,
     pitchJitter: 0.04,
+    minGapSec: 2,
   },
 
   winion_summon_voice: {
     id: 'winion_summon_voice',
     bus: 'voice',
     clips: ['/sfx/WitchVoice Summon.wav', '/sfx/WitchVoice Summon2.wav', '/sfx/WitchVoice Atk_Summon.wav'],
-    volume: 0.85,
+    volume: 0.55,
+    chance: 0.3,
+    minGapSec: 5,
   },
 
   /** Winion spits a stealth eyeball */
@@ -594,8 +681,9 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     id: 'winion_eyeball',
     bus: 'sfx',
     clips: ['/sfx/Witch_SummonEyeBall.wav'],
-    volume: 0.7,
+    volume: 0.45,
     pitchJitter: 0.06,
+    minGapSec: 0.5,
   },
 
   /** Winion tanks a shot for Witch and cracks apart */
@@ -603,15 +691,28 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     id: 'winion_death',
     bus: 'sfx',
     clips: ['/sfx/WitchSmn_Crack.wav', '/sfx/Witch_DefSummon.wav'],
-    volume: 0.85,
+    volume: 0.5,
     pitchJitter: 0.04,
+    minGapSec: 0.2,
   },
 
   winion_death_voice: {
     id: 'winion_death_voice',
     bus: 'voice',
     clips: ['/sfx/WitchVoice Def_YouSavedMe.wav', '/sfx/WitchVoice Def_WhyMaster.wav', '/sfx/WitchVoice Def_Summon.wav'],
-    volume: 0.85,
+    volume: 0.6,
+    chance: 0.4,
+    minGapSec: 5,
+  },
+
+  /** A Mr. Eyeball that simply ran out its lifespan: a faint crack, no voice */
+  winion_expire: {
+    id: 'winion_expire',
+    bus: 'sfx',
+    clips: ['/sfx/WitchSmn_Crack.wav'],
+    volume: 0.3,
+    pitchJitter: 0.06,
+    minGapSec: 0.6,
   },
 
   /** Witch's Ritual starts */
@@ -620,13 +721,16 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'sfx',
     clips: ['/sfx/Witch_Regen.wav'],
     volume: 0.75,
+    minGapSec: 3,
   },
 
   witch_regen_voice: {
     id: 'witch_regen_voice',
     bus: 'voice',
     clips: ['/sfx/WitchVoice Regen.wav', '/sfx/WitchVoice Regen1.wav'],
-    volume: 0.85,
+    volume: 0.65,
+    chance: 0.5,
+    minGapSec: 6,
   },
 
   /** Soft shimmer per +1 HP tick */
@@ -644,6 +748,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'sfx',
     clips: ['/sfx/Witch_RegenStop.wav'],
     volume: 0.75,
+    minGapSec: 3,
   },
 
   bgm_battle: {
@@ -716,6 +821,7 @@ export const PRELOAD_COMBAT_CUE_IDS: readonly SoundCueId[] = [
   'winion_eyeball',
   'winion_death',
   'winion_death_voice',
+  'winion_expire',
   'witch_regen_start',
   'witch_regen_voice',
   'witch_heal_tick',
@@ -741,6 +847,9 @@ export const THROW_CUE_BY_VISUAL: Readonly<Record<string, SoundCueId>> = {
   demzo_ember: 'demzo_ember',
   gk_sword: 'gk_sword_throw',
   winion_eyeball: 'winion_eyeball',
+  cat_yarn: 'cat_yarn',
+  fastboy_bolt: 'fastboy_bolt',
+  witch_hex: 'witch_hex',
 };
 
 /**
