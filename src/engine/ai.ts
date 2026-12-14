@@ -1,10 +1,17 @@
 import {
+  BOAR_RAGE_DASH_SPEED,
+  BOAR_RAGE_HOLD_GAP_Z,
+  BOAR_RAGE_MID_Z,
   BOAR_RAGE_MUD_SEEK_SPEED,
+  BOAR_RAGE_SHIELD,
   CLASSIC_ATTACK_COOLDOWN,
+  FIGHTER_RADIUS,
   DEMZO_DIGEST_SEC,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_TICK_SEC,
   SUNRAY_TICK_DAMAGE,
+  P1_BASELINE_Z,
+  P2_BASELINE_Z,
   SOS_MIN_CHANNEL_SEC,
   GODS_HAND_TELEGRAPH_SEC,
   WITCH_RITUAL_LOW_HP,
@@ -45,6 +52,44 @@ import { getWarriorDefinition } from './warriors/registry';
 import { findSiphonTarget, findSunrayGulpTarget, siphonRangeFor } from './warriors/demzo';
 import { STANDARD_LEAP_DURATION_SEC } from './warriors/standardKit';
 import { fighterSunrayBeam, sunrayBeam, sunrayHitsBody } from './warriors/sunray';
+
+/**
+ * Warriors whose burst melts a raging Boar's shield fast (and a broken shield ends his Rage),
+ * with a rough estimate of the shield damage per second they land on him: Sunray, Hellfire +
+ * embers, Double Paw / aimed leap throws, Dash Ball spam, Hex Bolts. They go after him while
+ * there is still time to break it; the rest keep out of his lane (God's Knight parries).
+ */
+const RAGE_MELT_DPS: Readonly<Record<string, number>> = {
+  sun: SUNRAY_TICK_DAMAGE / SUNRAY_TICK_SEC,
+  cat: 16,
+  demzo: 13,
+  fastboy: 12,
+  witch: 12,
+};
+/** God's Knight's parried mud, for the same "still worth it?" check (he does not chase) */
+const GK_PARRY_DPS = 8;
+/** On top of the melt time: getting into position and the first shot's flight */
+const RAGE_MELT_MARGIN_SEC = 0.5;
+/** Sun beams a raging Boar only with this much Rage to spare past the melt (cast, aim, steering) */
+const SUN_RAGE_BEAM_MARGIN_SEC = 0.8;
+
+/** Seconds until a raging Boar is hittable again: the rest of his dash in, or Rage + dash home */
+function boarRageTimes(boar: {
+  team: Team;
+  z: number;
+  boarRageTimer: number;
+  boarDashingMid: boolean;
+  boarDashingHome: boolean;
+}): { untilHolding: number; untilHome: number } {
+  const side = boar.team === 0 ? 1 : -1;
+  const holdZ = side * (BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z);
+  const homeZ = boar.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
+  const untilHolding = boar.boarDashingMid ? Math.abs(boar.z - holdZ) / BOAR_RAGE_DASH_SPEED : 0;
+  const untilHome = boar.boarDashingHome
+    ? Math.abs(boar.z - homeZ) / BOAR_RAGE_DASH_SPEED
+    : boar.boarRageTimer + Math.abs(holdZ - homeZ) / BOAR_RAGE_DASH_SPEED;
+  return { untilHolding, untilHome };
+}
 
 /** Sun vs a gulping Demzo: souls fed (one per beam tick) before the Sunray is cancelled */
 const SUN_FEED_TICKS = 2;
@@ -250,15 +295,24 @@ export function computeAiInput(
         cancelRay = opponent.siphonStacks >= SIPHON_MAX_STACKS || (!freeFood && swallowed >= SUN_FEED_TICKS);
       } else {
         // Nothing the beam can do: out of its reach even aimed straight at them, or a raging
-        // Boar soaking it. (An Aegis, Flick or Winion only knocks the beam aside for a moment:
-        // steer it back in instead.)
+        // Boar it can no longer break (his shield drops by itself when the Rage runs out) and
+        // that it would not outlast either, to catch him swollen at home with no shield.
+        // (An Aegis, Flick or Winion only knocks the beam aside for a moment: steer it back in.)
         const reachable = sunrayHitsBody(
           sunrayBeam(ai.x, ai.z, ai.facingZ, Math.max(PLAYER_MIN_X, Math.min(PLAYER_MAX_X, opponent.x))),
           opponent.x,
           opponent.z,
           opponent.radius,
         );
-        const shielded = state.fightersHud[opponentTeam].boarRaging;
+        let shielded = false;
+        if (opponent.warriorId === 'boar' && state.fightersHud[opponentTeam].boarRaging) {
+          const { untilHolding, untilHome } = boarRageTimes(opponent);
+          const meltIn = untilHolding + opponent.boarRageShield / RAGE_MELT_DPS.sun;
+          const breaksIt =
+            !opponent.boarDashingHome && meltIn <= Math.min(opponent.boarRageTimer, ai.sunrayTimer) - 0.05;
+          const catchesSwell = ai.sunrayTimer > untilHome + 0.4;
+          shielded = !breaksIt && !catchesSwell;
+        }
         // A ball about to hit him while the beam is missing anyway (or he is low): drop it and dodge
         const onTarget = sunrayHitsBody(fighterSunrayBeam(ai, opponent), opponent.x, opponent.z, opponent.radius);
         const ballIncoming = state.projectiles.some((p) => {
@@ -297,6 +351,39 @@ export function computeAiInput(
   // Enemy Boar raging on the center line: his 2x mud arrives in half the time, so watch for
   // it earlier and keep well out of his lane
   const enemyRaging = opponent.warriorId === 'boar' && state.fightersHud[opponentTeam].boarRaging;
+  /** Raging Boar on the midline (not dashing in or home: immune then) */
+  const boarHolding = enemyRaging && !opponent.boarDashingMid && !opponent.boarDashingHome;
+  // A raging Boar is huge and his Rage ends when its shield breaks: melters go after it instead
+  // of running, as long as there is time left to break it (late in the Rage the shield drops by
+  // itself anyway: back off and punish him once he is home, swollen with no shield). Human
+  // error: weaker AIs misjudge the time left, and still panic and back off now and then.
+  const rageTimes = enemyRaging ? boarRageTimes(opponent) : { untilHolding: 0, untilHome: 0 };
+  const rageLeft =
+    opponent.boarDashingHome ? 0 : opponent.boarRageTimer + (tickNoise(state.tick >> 6, 163) - 0.5) * 3 * tune.misjudge;
+  /** Is there still time to melt the rest of the shield at this rate? */
+  const rageMeltable = (dps: number, margin: number) =>
+    enemyRaging &&
+    !opponent.boarDashingHome &&
+    rageLeft >= rageTimes.untilHolding + opponent.boarRageShield / dps + margin;
+  // Sun: only with Solar Wind up to cover him while he stands rooted (it slows, bends and
+  // shrinks the mud), and with plenty of Rage left; otherwise he waits the Rage out
+  const sunWindCovers =
+    ai.sunWindArmed && (ai.sunWindTimer <= 0 || ai.sunWindTimer >= opponent.boarRageShield / RAGE_MELT_DPS.sun);
+  const sunBeamsRage =
+    warriorId === 'sun' &&
+    (ai.sunrayTimer > 0 ||
+      (ai.ultCooldown <= 0 && sunWindCovers && rageMeltable(RAGE_MELT_DPS.sun, SUN_RAGE_BEAM_MARGIN_SEC)));
+  const meltDps = RAGE_MELT_DPS[warriorId];
+  const meltsRage =
+    enemyRaging &&
+    meltDps !== undefined &&
+    (warriorId === 'sun' ? sunBeamsRage : rageMeltable(meltDps, RAGE_MELT_MARGIN_SEC)) &&
+    tickNoise(state.tick >> 6, 161) >= tune.badTiming * 0.5;
+  /** God's Knight: parrying his mud back is still worth standing in his lane for */
+  const gkParriesRage =
+    warriorId === 'gods_knight' && rageMeltable(GK_PARRY_DPS, RAGE_MELT_MARGIN_SEC) && (ai.gkShieldUp || ai.wCooldown <= 0);
+  /** How much wider than a normal fighter the target is (a raging Boar, a fat Demzo): easier to aim at */
+  const targetHalf = Math.max(0, opponent.radius - FIGHTER_RADIUS);
 
   // 1. Scan incoming opponent projectiles heading toward aiTeam's baseline
   //    (a stealthed eyeball cannot be seen; one our Winion will eat is no threat)
@@ -599,8 +686,11 @@ export function computeAiInput(
           ? PLAYER_MIN_X
           : PLAYER_MAX_X;
     } else if (warriorId === 'fastboy' && ai.speedOfSoundTimer > 0) {
-      // Supersonic: sweep the whole baseline to flood every lane with Dash Balls
-      desiredX = Math.sin(state.tick * 0.085 + aiTeam) * 3.7;
+      // Supersonic: sweep the whole baseline to flood every lane with Dash Balls (a raging
+      // Boar: sweep across his huge body instead, to melt his shield)
+      desiredX = meltsRage
+        ? opponent.x + Math.sin(state.tick * 0.085 + aiTeam) * opponent.radius * 0.7
+        : Math.sin(state.tick * 0.085 + aiTeam) * 3.7;
     } else if (warriorId === 'hentopius' && ai.tentacleWhipTimer > 0 && !ai.tentacleWhipResolved && ai.tentacleWhipBlockedAt < 0) {
       // Tentacle Slap winding out: its lane follows us, so steer it onto them
       desiredX = opponent.x + opponent.vx * 0.12;
@@ -615,10 +705,22 @@ export function computeAiInput(
       const lead = opponent.vx * 0.16;
       desiredX = opponent.x + lead + Math.sin(state.tick * 0.05) * 0.15;
     } else if (enemyRaging && warriorId !== 'boar') {
-      // Raging Boar: stay off his lane - take the side away from him (not the wall)
-      const away = opponent.x >= ai.x ? -1 : 1;
-      const far = opponent.x + away * 2.6;
-      desiredX = far < PLAYER_MIN_X + 1 || far > PLAYER_MAX_X - 1 ? opponent.x - away * 2.6 : far;
+      if (meltsRage) {
+        // Melt his shield: stand where our shots land on his (huge) body, a little off his center
+        const side = ai.x >= opponent.x ? 1 : -1;
+        const offset = Math.max(0.5, opponent.radius * 0.8);
+        const spot = opponent.x + side * offset;
+        desiredX = spot < PLAYER_MIN_X + 0.6 || spot > PLAYER_MAX_X - 0.6 ? opponent.x - side * offset : spot;
+      } else if (gkParriesRage) {
+        // Aegis up or ready (and time left for it to matter): stand in his lane and parry his
+        // mud back into him
+        desiredX = opponent.x;
+      } else {
+        // Raging Boar: stay off his lane - take the side away from him (not the wall)
+        const away = opponent.x >= ai.x ? -1 : 1;
+        const far = opponent.x + away * 2.6;
+        desiredX = far < PLAYER_MIN_X + 1 || far > PLAYER_MAX_X - 1 ? opponent.x - away * 2.6 : far;
+      }
     } else if (huntWitch && !(warriorId === 'witch' && coverWinion)) {
       // Go through her guard: stand right in her lane (a Winion in the way just eats one
       // ball, and the next one gets through); a crawling Witch cannot step out of it
@@ -702,9 +804,10 @@ export function computeAiInput(
           (w) => w.active && w.ownerTeam === opponentTeam && Math.abs(w.x - opponent.x) < 0.9,
         );
         const crawling = isSlowed(opponent);
-        // A raging Boar soaks the beam with his Rage shield while flinging 2x mud: the smart
-        // play is to wait it out. Human error: weaker AIs beam into the Rage anyway.
-        const rageWait = state.fightersHud[opponentTeam].boarRaging && tickNoise(state.tick >> 5, 67) >= tune.badTiming;
+        // A raging Boar: beam him only once he holds the midline (immune while dashing), with
+        // Solar Wind up and plenty of Rage left to melt his shield (a broken shield ends the
+        // Rage). Otherwise wait it out and beam him once he is home, swollen with no shield.
+        const rageWait = enemyRaging && (!boarHolding || !meltsRage);
         // A ready Soul Siphon is no reason to wait: the beam is bait. Demzo gulps it, Sun cancels
         // after a soul or two (see the Sunray channel above) and Demzo walks off bigger, with
         // his Siphon spent.
@@ -714,7 +817,9 @@ export function computeAiInput(
           !imminentHit &&
           !opponentAirborne &&
           !winionParry &&
-          (dxToOpponent < tune.aimTolerance || (healthy && dxToOpponent < 2.6) || (crawling && dxToOpponent < 3.2)) &&
+          (dxToOpponent < tune.aimTolerance + targetHalf ||
+            (healthy && dxToOpponent < 2.6 + targetHalf) ||
+            (crawling && dxToOpponent < 3.2)) &&
           skillRoll(11);
         break;
       }
@@ -768,7 +873,10 @@ export function computeAiInput(
             opponent.warriorId === 'sun' &&
             (opponent.sunrayTimer > 0 || (opponent.ultCooldown <= 0.5 && dxToOpponent < 2.8));
           const careless = tickNoise(state.tick >> 5, 119) < tune.badTiming;
-          useUlt = ready && ai.speedOfSoundTimer <= 0 && calm && (!sunrayRisk || careless) && skillRoll(17);
+          // A raging Boar too late in his Rage to break: save the run for when he is home
+          const rageWasted = enemyRaging && !meltsRage;
+          useUlt =
+            ready && ai.speedOfSoundTimer <= 0 && calm && (!sunrayRisk || careless) && !rageWasted && skillRoll(17);
         }
         break;
       }
@@ -779,8 +887,12 @@ export function computeAiInput(
           (k) => Math.abs(ai.x + k * HELLFIRE_END_SPACING - opponent.x) < HELLFIRE_END_HALF_WIDTH + opponent.radius * 0.5,
         );
         const sloppy = tickNoise(state.tick >> 5, 103) < tune.badTiming * 0.6;
+        // A raging Boar: only while he holds the line with time left to break his shield;
+        // otherwise save it for when he is home, swollen with no shield
+        const rageWasted = enemyRaging && (!boarHolding || !meltsRage);
         useUlt =
           ready &&
+          !rageWasted &&
           ai.demzoHellfireCastTimer <= 0 &&
           !opponentAirborne &&
           !imminentHit &&
@@ -806,8 +918,18 @@ export function computeAiInput(
           gkPunchX !== null &&
           Math.abs(ai.x) >= GODS_HAND_EDGE_X &&
           Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.8;
+        // A raging Boar: the hand barely dents his Rage shield - parry his mud back into him
+        // instead, and only follow up with the hand once a parried ball has cracked the shield,
+        // while he holds the line and the fist still lands before the Rage runs out (after that
+        // he dashes home immune: save it for him swollen at home)
+        const rageHold =
+          enemyRaging &&
+          (opponent.boarRageShield >= BOAR_RAGE_SHIELD - 1e-6 ||
+            !boarHolding ||
+            rageLeft < GODS_HAND_TELEGRAPH_SEC + 0.15);
         useUlt =
           ready &&
+          !rageHold &&
           ai.gkCastTimer <= 0 &&
           // Casting roots him for ~1s: not with a ball on the way (human error: sometimes anyway)
           (threats.length === 0 || tickNoise(state.tick >> 5, 79) < tune.badTiming * 0.5) &&
@@ -904,7 +1026,7 @@ export function computeAiInput(
   // Classic mode: manual Q (+ W per warrior)
   // vs Witch: a Winion in our lane is worth a ball too (it breaks her guard)
   const winionInLane = enemyWinions.some((w) => Math.abs(w.x - ai.x) < w.radius + 0.35);
-  const aligned = dxToOpponent < tune.aimTolerance || (huntWitch && winionInLane);
+  const aligned = dxToOpponent < tune.aimTolerance + targetHalf || (huntWitch && winionInLane);
   const pressureTick = state.tick % tune.pressureEvery === 0;
   const canThrow = !opponentAirborne && ai.throwLockout <= 0 && state.tick > 24;
   const supersonic = ai.speedOfSoundTimer > 0;

@@ -76,6 +76,21 @@ export function sunrayEndCaption(count: number): string {
   return SUNRAY_END_LINES[Math.max(0, count - 1) % SUNRAY_END_LINES.length];
 }
 
+/** Boar's overhead lines while he is still swollen after Rage (one per Rage, in turn) */
+export const BOAR_SWELL_LINES: readonly string[] = [
+  '🎈 DEFLATING...',
+  '😤 *HUFF* *PUFF*',
+  '🐗 STILL HUGE!',
+  '🥵 RAGE HANGOVER',
+  '💨 LETTING OFF STEAM',
+  '🐷 TOO BIG TO DODGE',
+];
+
+/** Overhead label for Boar's `count`-th post-Rage swell */
+export function boarSwellCaption(count: number): string {
+  return BOAR_SWELL_LINES[Math.max(0, count - 1) % BOAR_SWELL_LINES.length];
+}
+
 /**
  * Classic: what a warrior says when a gated skill is pressed before it can be used (by
  * warrior, then the gate's reason key). Unlisted warriors / reasons fall back to the

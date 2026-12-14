@@ -7,6 +7,8 @@ import {
   BOAR_RAGE_MUD_RADIUS,
   BOAR_RAGE_MUD_SEEK_SPEED,
   BOAR_RAGE_SHIELD,
+  BOAR_RAGE_SIZE_MULT,
+  BOAR_RAGE_SWELL_AFTER_SEC,
   IRON_HIDE_ARMOR,
   IRON_HIDE_BREAK_SLOW_MULT,
   IRON_HIDE_BREAK_SLOW_SEC,
@@ -24,6 +26,11 @@ const pct = (mult: number): number => Math.round((1 - mult) * 100);
 /** Boar is raging: dash in, midline hold or dash home */
 export function isBoarRaging(fighter: Readonly<FighterState>): boolean {
   return fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome;
+}
+
+/** Boar's body / hitbox scale: BOAR_RAGE_SIZE_MULT while raging and the swell after it, else 1 */
+export function boarSizeMult(fighter: Readonly<FighterState>): number {
+  return isBoarRaging(fighter) || fighter.boarSwellTimer > 0 ? BOAR_RAGE_SIZE_MULT : 1;
 }
 
 /**
@@ -83,9 +90,9 @@ function startRage(fighter: FighterState, sim: GameSimulation): boolean {
  *              slows or interrupts); emptied it shatters (a 2s 85% slow); the
  *              cooldown starts on the shatter (auto re-armed in Standard mode). On, Boar
  *              moves at 50% speed; off (or on cooldown) at 70%, and regenerates 1 HP every 2s.
- *  E Rage      (3.0s after, 5.0s): charges to the midline (immune while dashing), strafes it
- *              with a 25 HP damage shield and 2x mud, then charges home (immune). The
- *              cooldown starts when Rage ends.
+ *  E Rage      (after, 5.0s): swells to 3x size, charges to the midline (immune while
+ *              dashing), strafes it with a 25 HP damage shield and 2x mud that follows the
+ *              enemy, then charges home (immune). The cooldown starts when Rage ends.
  */
 export const BOAR_WARRIOR: WarriorDefinition = {
   id: 'boar',
@@ -121,7 +128,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
     attackType: 'buff',
     shortLabel: 'RAGE',
     icon: '🔥',
-    description: `Charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with a ${BOAR_RAGE_SHIELD} HP damage shield (when it breaks, your Rage ends and you charge home) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg, that follow the enemy and take two Mr. Eyeballs to stop. Raging shrugs off every slow (debuffs and Poop alike): they pause and come back once you are home. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown once Rage ends.`,
+    description: `Swell to ${BOAR_RAGE_SIZE_MULT}x your size (a much bigger target) and charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with a ${BOAR_RAGE_SHIELD} HP damage shield (when it breaks, your Rage ends and you charge home) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg, that follow the enemy and take two Mr. Eyeballs to stop. Raging shrugs off every slow (debuffs and Poop alike): they pause and come back once you are home. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune), still swollen for ${BOAR_RAGE_SWELL_AFTER_SEC}s once there (no shield). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown once Rage ends.`,
     maxCooldown: BOAR_RAGE_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'stance',
