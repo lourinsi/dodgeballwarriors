@@ -9,11 +9,9 @@ import type { FighterState } from './types';
 import { isBoarRaging } from './warriors/boar';
 import { getWarriorDefinition } from './warriors/registry';
 
-/** Casting something that makes the caster crawl (God's Knight, Hellfire, SoS charge, Witch Ritual) */
+/** Casting something that makes the caster crawl (SoS charge, Witch Ritual; God's Hand no longer does) */
 export function isSelfCastSlowed(fighter: Readonly<FighterState>): boolean {
-  return (
-    fighter.gkCastTimer > 0 || fighter.sosChanneling || fighter.witchChanneling
-  );
+  return fighter.sosChanneling || fighter.witchChanneling;
 }
 
 /**

@@ -60,3 +60,41 @@ export function witchBledDryCaption(seconds: number): string {
   const step = Math.max(0, Math.floor(seconds / WITCH_BLED_DRY_LINE_SEC));
   return WITCH_BLED_DRY_LINES[step % WITCH_BLED_DRY_LINES.length];
 }
+
+/**
+ * Classic: what a warrior says when a gated skill is pressed before it can be used (by
+ * warrior, then the gate's reason key). Unlisted warriors / reasons fall back to the
+ * generic lines below.
+ */
+const SKILL_DENIED_LINES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  demzo: {
+    too_far: '👅 TOO FAR FOR MY TONGUE!',
+    full: '😋 TOO FULL TO EAT!',
+    digesting: '🤢 STILL DIGESTING...',
+  },
+};
+
+const GENERIC_DENIED_LINES: Readonly<Record<string, string>> = {
+  too_far: '❌ OUT OF REACH!',
+  full: '❌ ALREADY FULL!',
+  digesting: '❌ NOT YET!',
+};
+
+/** Overhead line for a denied skill press */
+export function skillDeniedCaption(warriorId: string, reason: string): string {
+  return SKILL_DENIED_LINES[warriorId]?.[reason] ?? GENERIC_DENIED_LINES[reason] ?? '❌ CAN\'T DO THAT YET!';
+}
+
+/** Short tag on the disabled W button in the Classic HUD */
+export function skillGateTag(reason: string): string {
+  switch (reason) {
+    case 'too_far':
+      return 'TOO FAR';
+    case 'full':
+      return 'FULL HP';
+    case 'digesting':
+      return 'DIGEST';
+    default:
+      return 'LOCKED';
+  }
+}

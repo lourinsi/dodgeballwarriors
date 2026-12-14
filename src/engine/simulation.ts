@@ -11,6 +11,7 @@ import {
   GK_PARRY_BASE_DEG,
   GK_PARRY_EDGE_DEG,
   GK_PARRY_OFFSET_DEG,
+  GK_PARRY_MAX_HITS,
   GK_PARRY_SEC,
   FLICK_SIZE_MULT,
   GK_SWORD_GROUND_SEC,
@@ -45,6 +46,7 @@ import {
   SOS_CHANNEL_MAX_SEC,
   SOS_MIN_CHANNEL_SEC,
   SOS_TOO_SHORT_HINT_SEC,
+  SKILL_DENIED_HINT_SEC,
   SOS_MOVE_MULT,
   SOS_Q_INTERVAL_SEC,
   SOS_CRAMP_SEC,
@@ -283,6 +285,8 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     sosChanneling: false,
     sosCharge: 0,
     sosTooShortTimer: 0,
+    skillDeniedTimer: 0,
+    skillDeniedReason: '',
     siphonStacks: 0,
     demzoDigestTimer: 0,
     demzoGrabTimer: 0,
@@ -292,6 +296,7 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     hellfireTickTimer: 0,
     gkShieldUp: false,
     gkParryTimer: 0,
+    gkParryHits: 0,
     gkCastTimer: 0,
     gkHandActive: false,
     gkHandAge: 0,
@@ -373,7 +378,7 @@ function createWinionPool(): Winion[] {
 
 function buildFighterHud(
   fighter: FighterState,
-  _projectiles: readonly Projectile[],
+  projectiles: readonly Projectile[],
   winions: readonly Winion[],
 ): FighterHud {
   const warrior = getWarriorDefinition(fighter.warriorId);
@@ -432,10 +437,12 @@ function buildFighterHud(
     winionCount,
     tentacleOut: fighter.tentacleWhipTimer > 0,
     gkParryLeft: fighter.gkShieldUp ? Math.max(0, fighter.gkParryTimer) : 0,
+    gkParryHitsLeft: fighter.gkShieldUp ? Math.max(0, GK_PARRY_MAX_HITS - fighter.gkParryHits) : 0,
     slowed: isSlowed(fighter),
     qName: warrior.primary?.shortLabel ?? 'Toss',
     qFullName: warrior.primary?.name ?? 'Toss',
     hasSecondary: warrior.secondary !== undefined,
+    wGateReason: warrior.secondary?.castGate ? warrior.secondary.castGate(fighter, projectiles) : null,
     wName: warrior.secondary?.name ?? 'Quick',
     wShortLabel: warrior.secondary?.shortLabel ?? 'QUICK',
     // Max = the cooldown the last cast actually got (halved if cast during the Ritual)
@@ -1112,8 +1119,8 @@ export class GameSimulation {
       this.updateFighterTimersAndJump(fighter, dt);
       const warrior = getWarriorDefinition(fighter.warriorId);
 
-      // Skill locks: Sunray channel / God's Knight casting root the fighter (Demzo digesting
-      // only slows him and blocks Q + E), casting blocks Q + W (+ E, already on CD)
+      // Skill locks: the Sunray channel roots Sun; God's Knight casting God's Hand blocks his
+      // Q + W (+ E, already on CD) but he keeps moving
       const channeling = fighter.sunrayTimer > 0;
       const casting = fighter.gkCastTimer > 0;
       // Witch Ritual: she crawls at 15% speed and can cast throughout (Q / W cast during it
@@ -1162,7 +1169,15 @@ export class GameSimulation {
             if (queued === 'q' ? !qBlocked : !wBlocked) this.tryManualThrow(fighter, queued);
           }
           if (input.q && !qBlocked) this.tryManualThrow(fighter, 'q');
-          if (input.w && !wBlocked) {
+          // A gated W (e.g. Soul Siphon with nothing in reach) is disabled: a fresh press only
+          // gets the warrior's "can't" line and the denied sound
+          const wGate =
+            input.w && !wBlocked && fighter.wCooldown <= 0 && warrior.secondary?.castGate
+              ? warrior.secondary.castGate(fighter, this.state.projectiles)
+              : null;
+          if (wGate !== null) {
+            if (!fighter.wWasDown) this.denySkill(fighter, 'w', wGate);
+          } else if (input.w && !wBlocked) {
             // Toggles flip once per fresh press; everything else is a throw-like cast
             if (warrior.secondary?.toggle) {
               if (!fighter.wWasDown && fighter.wCooldown <= 0 && warrior.secondary.onUse(fighter, this)) {
@@ -1289,6 +1304,7 @@ export class GameSimulation {
       fighter.statuses.invulnerable - dt,
     );
     fighter.sosTooShortTimer = Math.max(0, fighter.sosTooShortTimer - dt);
+    fighter.skillDeniedTimer = Math.max(0, fighter.skillDeniedTimer - dt);
     // Rage pauses every slow on Boar: the time left comes back once he is home
     if (!raging) {
       fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
@@ -1658,9 +1674,10 @@ export class GameSimulation {
   }
 
   /**
-   * The Aegis' first hit starts its active parry window (later hits inside it change nothing).
-   * `hitstop` false skips the impact freeze (a Sunray pressed onto the shield re-blocks every
-   * few frames: only the block that opens the window freezes)
+   * The Aegis blocked a hit (the hit itself is already parried / blocked by the caller). The
+   * first hit starts its active parry window; every hit counts, and the GK_PARRY_MAX_HITS-th
+   * breaks the shield early (cooldown starts). `hitstop` false skips the impact freeze (a
+   * Sunray steered back onto the shield re-blocks: only the block that opens the window freezes)
    */
   private startAegisParry(gk: FighterState, hitstop = true): void {
     if (gk.gkParryTimer <= 0) {
@@ -1668,12 +1685,15 @@ export class GameSimulation {
       hitstop = true;
     }
     if (hitstop) this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+    gk.gkParryHits += 1;
+    if (gk.gkParryHits >= GK_PARRY_MAX_HITS) this.endAegis(gk);
   }
 
   /** The Aegis parry window is over: the shield drops and its cooldown starts */
   private endAegis(gk: FighterState): void {
     gk.gkShieldUp = false;
     gk.gkParryTimer = 0;
+    gk.gkParryHits = 0;
     gk.wCdMult = this.castCooldownMult(gk);
     gk.wCooldown = GK_AEGIS_COOLDOWN_SEC * gk.wCdMult;
   }
@@ -2009,8 +2029,8 @@ export class GameSimulation {
   public startGodsHand(gk: FighterState): void {
     const opponent = this.getOpponent(gk);
     const targetX = gk.x;
+    // No slow: he keeps moving at full speed (only his Q / W wait out the cast)
     gk.gkCastTimer = GODS_HAND_CAST_SEC;
-    gk.vx = 0;
     gk.gkHandActive = true;
     gk.gkHandAge = 0;
     gk.gkHandEdge = Math.abs(targetX) < GODS_HAND_EDGE_X ? 0 : targetX < 0 ? -1 : 1;
@@ -2345,6 +2365,21 @@ export class GameSimulation {
       }
     }
     fighter.throwLockout = CLASSIC_THROW_LOCKOUT;
+  }
+
+  /** Classic: a gated skill was pressed while its gate says no - overhead line + denied sound */
+  private denySkill(fighter: FighterState, slot: 'w', reason: string): void {
+    fighter.skillDeniedTimer = SKILL_DENIED_HINT_SEC;
+    fighter.skillDeniedReason = reason;
+    this.emit({
+      type: 'skill_denied',
+      team: fighter.team,
+      warriorId: fighter.warriorId,
+      slot,
+      reason,
+      x: fighter.x,
+      z: fighter.z,
+    });
   }
 
   /** Cosmetic taunt (index, or TAUNT_CYCLE for next). Never interrupts anything. */

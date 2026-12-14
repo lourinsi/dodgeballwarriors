@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
 import { SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC, WITCH_RITUAL_LOW_HP } from '../engine/constants';
 import { showsUltReady } from '../engine/ultReady';
-import { crampCaption, witchBledDryCaption, witchLowBloodCaption } from '../ui/crampLines';
+import { crampCaption, skillDeniedCaption, witchBledDryCaption, witchLowBloodCaption } from '../ui/crampLines';
 import type { SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { ProjectilesLayer } from './ProjectilesLayer';
@@ -176,6 +176,8 @@ function SceneOverlayProjector({
           vec.z < 1,
           fighter.sosCrampTimer > 0
             ? crampCaption(fighter.sosCrampCount, SOS_CRAMP_SEC - fighter.sosCrampTimer)
+            : fighter.skillDeniedTimer > 0
+              ? skillDeniedCaption(fighter.warriorId, fighter.skillDeniedReason)
             : fighter.warriorId === 'witch' && fighter.hp > 0 && fighter.hp < WITCH_RITUAL_LOW_HP
               ? fighter.witchChanneling
                 ? witchLowBloodCaption(fighter.witchRitualTime)

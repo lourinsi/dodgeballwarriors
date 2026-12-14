@@ -418,6 +418,8 @@ export const SOS_CHANNEL_MAX_SEC = 3.0;
 export const SOS_MIN_CHANNEL_SEC = 1.0;
 /** How long that hint stays up */
 export const SOS_TOO_SHORT_HINT_SEC = 1.6;
+/** Classic: seconds a "can't use that right now" line stays over a fighter who pressed a gated skill */
+export const SKILL_DENIED_HINT_SEC = 1.4;
 export const SOS_MOVE_MULT = 1.85;
 /** Dash Balls during Speed of Sound: thrown this often, this fast, for this much (Ink still adds on top) */
 export const SOS_Q_INTERVAL_SEC = 0.22;
@@ -440,7 +442,7 @@ export const CAT_CLASSIC_Q_COOLDOWN_SEC = 0.85;
 export const CAT_CLASSIC_W_COOLDOWN_SEC = 0.85;
 
 /** E Cat Leap: refreshes the Q and W throw cooldowns on take-off */
-export const CAT_LEAP_COOLDOWN_SEC = 3.0;
+export const CAT_LEAP_COOLDOWN_SEC = 4.0;
 export const CAT_LEAP_PEAK_HEIGHT = 3.2;
 
 // =====================================================================================
@@ -454,8 +456,10 @@ export const DEMZO_EMBER_COOLDOWN_SEC = 1.0;
 export const SIPHON_COOLDOWN_SEC = 5.0;
 export const SIPHON_HEAL = 5;
 export const SIPHON_MAX_STACKS = 10;
-/** +5% size and hitbox per soul (10 souls = 1.50x) */
-export const SIPHON_GROWTH_PER_STACK = 0.15;
+/** +10% size and hitbox per soul (10 souls = 2.0x) */
+export const SIPHON_GROWTH_PER_STACK = 0.1;
+/** Soul Siphon only reaches an enemy ball within this distance of Demzo (his tongue's reach) */
+export const SIPHON_RANGE = 3.0;
 export const DEMZO_GRAB_SEC = 0.25;
 /** Digesting: only Soul Siphon itself waits it out */
 export const DEMZO_DIGEST_SEC = 2.0;
@@ -479,7 +483,7 @@ export const HELLFIRE_HALF_DEPTH = 1.4;
 export const HELLFIRE_START_HALF_WIDTH = 0.3;
 export const HELLFIRE_START_SPACING = 0.75;
 export const HELLFIRE_END_HALF_WIDTH = 0.7;
-export const HELLFIRE_END_GAP_FIGHTERS = 2.2;
+export const HELLFIRE_END_GAP_FIGHTERS = 1.8;
 /** Lane spacing once fully spread: column width + a gap of 2.2 fighter widths (~3.8) */
 export const HELLFIRE_END_SPACING =
   2 * HELLFIRE_END_HALF_WIDTH + HELLFIRE_END_GAP_FIGHTERS * 2 * FIGHTER_RADIUS;
@@ -507,9 +511,14 @@ export const GK_SWORD_GROUND_SEC = 1.5;
 export const GK_AEGIS_COOLDOWN_SEC = 5.0;
 /**
  * Active parry: the shield stays up until the first hit, then keeps parrying everything
- * for this long (from that first hit).
+ * for this long (from that first hit)...
  */
 export const GK_PARRY_SEC = 2.0;
+/**
+ * ...or until it has blocked this many hits, whichever comes first (the opening hit counts;
+ * every parried ball / Hellfire column, blocked Tentacle Slap or Sunray block is one hit)
+ */
+export const GK_PARRY_MAX_HITS = 3;
 export const GK_DEFLECT_SPEED_MULT = 1.0;
 /**
  * A parried ball is launched diagonally across the court, away from the side GK stands on
@@ -529,10 +538,10 @@ export const GODS_HAND_STUN_SEC = 2.0;
 /**
  * Timeline: GK raises both arms (RAISE, the fist charges in the sky and the rune builds on
  * the enemy baseline), then launches the hand (LAUNCH). The hand lands TELEGRAPH_SEC after
- * the cast starts; GK crawls a beat longer (CAST).
+ * the cast starts; his Q / W wait a beat longer (CAST). He keeps moving at full speed.
  */
-export const GODS_HAND_RAISE_SEC = 0.45;
-export const GODS_HAND_LAUNCH_SEC = 0.3;
+export const GODS_HAND_RAISE_SEC = 0.25;
+export const GODS_HAND_LAUNCH_SEC = 0.2;
 export const GODS_HAND_TELEGRAPH_SEC = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC;
 export const GODS_HAND_CAST_SEC = GODS_HAND_TELEGRAPH_SEC + 0.25;
 /** How long the hand lingers (visual) after it lands */

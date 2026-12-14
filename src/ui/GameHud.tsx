@@ -1,3 +1,4 @@
+import { skillGateTag } from './crampLines';
 import {
   useEffect,
   useRef,
@@ -389,9 +390,11 @@ function buildSkills(f: FighterHud, classic: boolean): { q: SkillState; w: Skill
     label: f.wShortLabel || f.wName,
     remaining: f.gkShieldUp || f.sunWindArmed ? 0 : f.wCooldown,
     max: f.wMaxCooldown,
+    // Classic: a gated skill (Soul Siphon) is disabled until its target is in reach
+    lockedText: classic && f.wCooldown <= 0 && f.wGateReason !== null ? skillGateTag(f.wGateReason) : undefined,
     activeText: f.gkShieldUp
       ? f.gkParryLeft > 0
-        ? `PARRY ${f.gkParryLeft.toFixed(1)}s`
+        ? `PARRY ${f.gkParryLeft.toFixed(1)}s ×${f.gkParryHitsLeft}`
         : 'RAISED'
       : f.sunWindArmed
         ? f.sunWindLeft > 0

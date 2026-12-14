@@ -1,7 +1,9 @@
 import {
   CLASSIC_ATTACK_COOLDOWN,
+  GODS_HAND_TELEGRAPH_SEC,
   WITCH_RITUAL_LOW_HP,
   HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_END_SPACING,
   DOUBLE_PAW_DELAY_SEC,
   GODS_HAND_EDGE_X,
   GODS_HAND_PUNCH_HALF_WIDTH,
@@ -231,6 +233,10 @@ export function computeAiInput(
     if (!coverWinion || Math.abs(w.x - ai.x) < Math.abs(coverWinion.x - ai.x)) coverWinion = w;
   }
 
+  // Enemy Boar raging on the center line: his 2x mud arrives in half the time, so watch for
+  // it earlier and keep well out of his lane
+  const enemyRaging = opponent.warriorId === 'boar' && state.fightersHud[opponentTeam].boarRaging;
+
   // 1. Scan incoming opponent projectiles heading toward aiTeam's baseline
   //    (a stealthed eyeball cannot be seen; one our Winion will eat is no threat)
   const threats: IncomingThreat[] = [];
@@ -250,7 +256,7 @@ export function computeAiInput(
       (ai.z - proj.z) / proj.vz - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
     // A Hellfire column keeps burning until its back edge has passed, not just its front
     const passedBy = proj.halfWidth !== undefined ? -(2 * proj.radius) / Math.abs(proj.vz) : -0.05;
-    if (tta > passedBy && tta < tune.reactionWindow) {
+    if (tta > passedBy && tta < tune.reactionWindow + (enemyRaging ? 0.3 : 0)) {
       // ...and where it lands is misjudged a little (fixed per ball)
       const misjudge = (tickNoise(proj.id, 89) - 0.5) * 2 * tune.misjudge;
       const arrivalX = (proj.homingPhase ? proj.x : proj.x + proj.vx * Math.max(0, tta) * tune.angleRead) + misjudge;
@@ -498,6 +504,11 @@ export function computeAiInput(
       // Line up the 3-glob Ink burst (it hurts more with every stack)
       const lead = opponent.vx * 0.16;
       desiredX = opponent.x + lead + Math.sin(state.tick * 0.05) * 0.15;
+    } else if (enemyRaging && warriorId !== 'boar') {
+      // Raging Boar: stay off his lane - take the side away from him (not the wall)
+      const away = opponent.x >= ai.x ? -1 : 1;
+      const far = opponent.x + away * 2.6;
+      desiredX = far < PLAYER_MIN_X + 1 || far > PLAYER_MAX_X - 1 ? opponent.x - away * 2.6 : far;
     } else if (huntWitch && !(warriorId === 'witch' && coverWinion)) {
       // Go through her guard: stand right in her lane (a Winion in the way just eats one
       // ball, and the next one gets through); a crawling Witch cannot step out of it
@@ -511,10 +522,17 @@ export function computeAiInput(
     } else if (gkPlantX !== null) {
       // Trap: go plant the sword at the wall away from them
       desiredX = gkPlantX;
+    } else if (warriorId === 'demzo' && ai.ultCooldown <= 0.5) {
+      // Hellfire fans out into three lanes ~HELLFIRE_END_SPACING apart (center one on his x):
+      // line a column up on them, so they have to run for a gap
+      const lanes = [opponent.x, opponent.x - HELLFIRE_END_SPACING, opponent.x + HELLFIRE_END_SPACING].filter(
+        (x) => x > PLAYER_MIN_X + 1 && x < PLAYER_MAX_X - 1,
+      );
+      desiredX = lanes.reduce((best, x) => (Math.abs(x - ai.x) < Math.abs(best - ai.x) ? x : best), opponent.x);
     } else if ((warriorId === 'sun' || warriorId === 'gods_knight') && ai.ultCooldown <= 0) {
       // Line up the Sunray / God's Hand (lining up near an edge turns it into the wall punch);
       // the fist lands late, so God's Knight leads them
-      desiredX = warriorId === 'gods_knight' ? opponent.x + opponent.vx * 0.5 : opponent.x;
+      desiredX = warriorId === 'gods_knight' ? opponent.x + opponent.vx * GODS_HAND_TELEGRAPH_SEC * 0.7 : opponent.x;
     }
     // Keep off the walls (cornered = no dodge room) unless hiding from a Sunray on purpose
     const wallPad = opponent.sunrayTimer > 0 ? 0.35 : 1.0;
@@ -607,14 +625,20 @@ export function computeAiInput(
         }
         break;
       }
-      case 'demzo':
-        // Hellfire: three slow walls - fire whenever ready, unless the target is airborne
-        useUlt = ready && !opponentAirborne && !imminentHit && skillRoll(31);
+      case 'demzo': {
+        // Hellfire: three slow walls - fire once a column is lined up on them (human error:
+        // weaker AIs fire it whenever, lined up or not)
+        const laneOn = [0, -1, 1].some(
+          (k) => Math.abs(ai.x + k * HELLFIRE_END_SPACING - opponent.x) < HELLFIRE_END_HALF_WIDTH + opponent.radius * 0.5,
+        );
+        const sloppy = tickNoise(state.tick >> 5, 103) < tune.badTiming * 0.6;
+        useUlt = ready && !opponentAirborne && !imminentHit && (laneOn || sloppy || desperate) && skillRoll(31);
         break;
+      }
       case 'gods_knight': {
         // God's Hand: aligned for the slam, or at an edge while they hug that edge (2-unit punch)
-        // The fist lands ~0.75s after the cast: line it up on where they are heading
-        const slamAt = opponent.x + opponent.vx * 0.5;
+        // The fist lands GODS_HAND_TELEGRAPH_SEC after the cast: line it up on where they are heading
+        const slamAt = opponent.x + opponent.vx * GODS_HAND_TELEGRAPH_SEC * 0.7;
         const slamLined = Math.abs(ai.x) < GODS_HAND_EDGE_X && Math.abs(ai.x - slamAt) < GODS_HAND_RADIUS + opponent.radius * 0.3;
         const punchX = ai.x < 0 ? -GODS_HAND_PUNCH_X : GODS_HAND_PUNCH_X;
         const predictedX = opponent.x + opponent.vx * 0.3;
@@ -771,7 +795,17 @@ export function computeAiInput(
     const onMyHalf = state.projectiles.some(
       (p) => p.ownerTeam !== aiTeam && !p.isStuckSword && (aiTeam === 0 ? p.z > 0 : p.z < 0),
     );
-    secondaryW = wReady && ai.demzoDigestTimer <= 0 && ai.hp < ai.maxHp && onMyHalf;
+    // Every soul makes him bigger (an easier target), so past the first few souls only eat a
+    // ball that would actually hit him, unless he is low
+    const nearestOnHalf = state.projectiles
+      .filter((p) => p.ownerTeam !== aiTeam && !p.isStuckSword && p.vz !== 0 && (aiTeam === 0 ? p.z > 0 : p.z < 0))
+      .sort((a, b) => Math.abs(a.z - ai.z) - Math.abs(b.z - ai.z))[0];
+    const wouldHit =
+      nearestOnHalf !== undefined &&
+      Math.abs(nearestOnHalf.x + nearestOnHalf.vx * Math.max(0, (ai.z - nearestOnHalf.z) / nearestOnHalf.vz) - ai.x) <
+        ai.radius + nearestOnHalf.radius + 0.2;
+    const worthIt = wouldHit || ai.siphonStacks < 3 || ai.hp < ai.maxHp * 0.4;
+    secondaryW = wReady && ai.demzoDigestTimer <= 0 && ai.hp < ai.maxHp && onMyHalf && worthIt;
   } else if (warriorId === 'witch') {
     // Summon Winion: spammable (earlier ones stay) and its HP cost never kills (it stops at
     // 1 HP), so cast it whenever it is up
@@ -792,8 +826,10 @@ export function computeAiInput(
         // ...or an enemy Sunray sweeping onto us (the Aegis knocks it just off us)
         (inBeam && opponent.sunrayPushTimer <= 0));
   }
+  // A gated W (Classic: e.g. Soul Siphon with nothing in reach) is never pressed
+  const wGated = aiHud.wGateReason !== null;
   const useW = aiHud.hasSecondary
-    ? secondaryW
+    ? secondaryW && !wGated
     : canThrow &&
     !useQ &&
     ai.wCooldown <= 0 &&

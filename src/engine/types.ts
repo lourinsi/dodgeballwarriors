@@ -166,6 +166,12 @@ export interface FighterState {
   sosCharge: number;
   /** Fastboy let go of E before SOS_MIN_CHANNEL_SEC: seconds left on the "hold at least 1 second" hint */
   sosTooShortTimer: number;
+  /**
+   * Classic: pressed a skill whose cast gate said no (e.g. Soul Siphon with nothing in reach):
+   * seconds left on the overhead line, and the gate's reason ('too_far', 'full', ...)
+   */
+  skillDeniedTimer: number;
+  skillDeniedReason: string;
   /** Demzo: souls eaten (size + hitbox growth), digestion lock, and the arm-grab target */
   siphonStacks: number;
   demzoDigestTimer: number;
@@ -180,6 +186,8 @@ export interface FighterState {
   gkShieldUp: boolean;
   /** Divine Aegis active parry left: starts at the first hit, the shield drops when it runs out (0 = waiting for a hit) */
   gkParryTimer: number;
+  /** Divine Aegis: hits blocked since the shield went up (it breaks at GK_PARRY_MAX_HITS) */
+  gkParryHits: number;
   gkCastTimer: number;
   /** God's Hand in flight: target spot, 0 = vertical slam / -1 or +1 = sideways punch from that edge */
   gkHandActive: boolean;
@@ -297,6 +305,8 @@ export interface FighterHud {
   tentacleOut: boolean;
   /** God's Knight: seconds left on the Divine Aegis active parry (0 = shield waiting for its first hit) */
   gkParryLeft: number;
+  /** God's Knight: hits the raised Aegis can still block before it breaks */
+  gkParryHitsLeft: number;
   /** Under a slow: the slowed debuff, SoS cramp or Iron Hide stagger (85% each); never while Boar rages */
   slowed: boolean;
   /** Q skill display name ("Solar Orb", "Mud", "Toss"...) */
@@ -304,6 +314,8 @@ export interface FighterHud {
   /** Full Q skill name for the HUD skill badge ("Hex Bolt", "Sacred Sword"...) */
   qFullName: string;
   hasSecondary: boolean;
+  /** W's cast gate says no right now (reason key), or null; only enforced in Classic */
+  wGateReason: string | null;
   wName: string;
   wShortLabel: string;
   wMaxCooldown: number;
@@ -474,6 +486,13 @@ export interface WarriorDefinition {
     toggle?: boolean;
     /** Can be used while channeling the Sunray (Solar Wind); every other W is locked then */
     castWhileChanneling?: boolean;
+    /**
+     * Classic: the skill is disabled until this returns null (e.g. Soul Siphon until an enemy
+     * ball is within reach). A non-null result is a reason key: pressing W then only shows
+     * that warrior's line for it and plays the "denied" sound. Timing skills (Aegis, Solar
+     * Wind, Flick) have no gate: they can be cast any time they are off cooldown.
+     */
+    castGate?: (fighter: Readonly<FighterState>, projectiles: readonly Projectile[]) => string | null;
     onUse: (fighter: FighterState, sim: GameSimulation) => boolean;
   };
   ultimate: {
@@ -532,6 +551,8 @@ export type SimEvent =
       damageType: DamageType;
       remainingHp: number;
     }
+  /** Classic: W was pressed while its cast gate said no (`reason` = the gate's key) */
+  | { type: 'skill_denied'; team: Team; warriorId: string; slot: 'w'; reason: string; x: number; z: number }
   /** Sun's Solar Wind was set off by an incoming enemy ball (`team` = Sun's team) */
   | { type: 'solar_wind'; team: Team; x: number; z: number }
   /**
