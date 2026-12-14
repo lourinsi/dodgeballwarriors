@@ -1,5 +1,8 @@
 import {
   CLASSIC_ATTACK_COOLDOWN,
+  SUNRAY_TICK_SEC,
+  SUNRAY_TICK_DAMAGE,
+  SOS_MIN_CHANNEL_SEC,
   GODS_HAND_TELEGRAPH_SEC,
   WITCH_RITUAL_LOW_HP,
   HELLFIRE_END_HALF_WIDTH,
@@ -613,15 +616,49 @@ export function computeAiInput(
         break;
       }
       case 'fastboy': {
-        // Speed of Sound is hold-to-charge: hold E for a while (smarter AIs hold longer), then release
+        // Speed of Sound is hold-to-charge: he crawls while charging, and the run lasts as long
+        // as E was held (at least SOS_MIN_CHANNEL_SEC, or it fizzles). The cramp after it is
+        // the same either way, so a short run is only worth it to get out of trouble.
+        const hitSoon = primaryThreat !== null && primaryThreat.timeToArrival < 0.6;
+        // Danger right now: a Sunray on him, a ball about to land, a slap / God's Hand coming
+        const danger = inBeam || hitSoon || slapIncoming || handEscapeX !== null;
+        // Low enough that death is close: a short run is all it takes to get away
+        const lowCap = Math.max(25, ai.maxHp * 0.3);
+        const lowHp = ai.hp <= lowCap;
+        // Trouble worth cutting the charge short for: the big hits, or a ball that would put
+        // him in (or deeper into) the danger zone. A plain ball at healthy HP is tanked.
+        const hurts =
+          inBeam ||
+          slapIncoming ||
+          handEscapeX !== null ||
+          (hitSoon && primaryThreat !== null && ai.hp - primaryThreat.proj.damage <= lowCap);
         if (ai.sosChanneling) {
-          const holdFor = 1.2 + tune.leapAccuracy * 1.8;
-          useUlt = ai.sosCharge < holdFor;
+          // Each charge picks its own length (weaker AIs settle for shorter runs on average)
+          const chargeStart = state.tick - Math.round(ai.sosCharge * 60);
+          const roll = tickNoise(chargeStart, 113);
+          let holdFor = 1.1 + roll * (0.9 + tune.leapAccuracy * 1.0);
+          if (lowHp) holdFor = SOS_MIN_CHANNEL_SEC + 0.05 + roll * 0.3;
+          // In trouble: go the moment the charge counts (human error: weaker AIs notice late)
+          const noticed = tickNoise(state.tick >> 3, 117) < 0.35 + tune.leapAccuracy * 0.65;
+          if (hurts && noticed && ai.sosCharge >= SOS_MIN_CHANNEL_SEC) holdFor = 0;
+          // About to die before the charge even counts: drop it (it fizzles, no cooldown) and
+          // dodge on foot instead
+          const untilMin = Math.max(0, SOS_MIN_CHANNEL_SEC - ai.sosCharge);
+          const incoming =
+            (inBeam ? (SUNRAY_TICK_DAMAGE / SUNRAY_TICK_SEC) * untilMin : 0) +
+            (primaryThreat !== null && primaryThreat.timeToArrival < untilMin ? primaryThreat.proj.damage : 0);
+          const bail = untilMin > 0 && incoming >= ai.hp && noticed;
+          useUlt = !bail && ai.sosCharge < holdFor;
         } else {
-          // Rooted while charging: only start when no ball is about to arrive
-          const calm = primaryThreat === null || primaryThreat.timeToArrival > 1.1;
-          // HP costs never kill (they stop at 1 HP), so low HP is no reason to hold back
-          useUlt = ready && ai.speedOfSoundTimer <= 0 && calm && skillRoll(17);
+          // Crawling while charging: only start when nothing is about to hit him, and not in
+          // reach of a Sunray that is up (human error: weaker AIs start anyway)
+          const calm =
+            (primaryThreat === null || primaryThreat.timeToArrival > 1.1) && !danger;
+          const sunrayRisk =
+            opponent.warriorId === 'sun' &&
+            (opponent.sunrayTimer > 0 || (opponent.ultCooldown <= 0.5 && dxToOpponent < 2.8));
+          const careless = tickNoise(state.tick >> 5, 119) < tune.badTiming;
+          useUlt = ready && ai.speedOfSoundTimer <= 0 && calm && (!sunrayRisk || careless) && skillRoll(17);
         }
         break;
       }

@@ -302,7 +302,7 @@ export const SUNRAY_MUZZLE_OFFSET = 0.42;
  * own x on the far baseline: the far edges are out of range and a warrior there
  * can hide. Steering is unchanged (the lane still sweeps the whole width).
  */
-export const SUNRAY_LENGTH = 12.2;
+export const SUNRAY_LENGTH = 12.0;
 /**
  * A blocked Sunray (Divine Aegis, Flick, Winion) is knocked just off the blocker - its lane
  * slides away until the beam clears their body by SUNRAY_BLOCK_CLEARANCE - in a quick
