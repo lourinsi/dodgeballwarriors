@@ -166,7 +166,103 @@ export function SettingsButton({ size = 'sm' }: { size?: 'sm' | 'md' }) {
   );
 }
 
-/** 🖥️ PC / 📱 Mobile control scheme toggle */
+/**
+ * AUTO (Standard) medallion icon: blue ring, glossy red dodgeball, golden crosshair & play triangle
+ */
+export function AutoModeIcon({ className = 'h-7 w-7' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true" className={className}>
+      <defs>
+        <linearGradient id="gm-auto-ring" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#60a5fa" />
+          <stop offset="1" stopColor="#1d4ed8" />
+        </linearGradient>
+        <radialGradient id="gm-ball" cx="0.35" cy="0.3" r="0.7">
+          <stop offset="0" stopColor="#ff8a80" />
+          <stop offset="0.55" stopColor="#ef4444" />
+          <stop offset="1" stopColor="#b91c1c" />
+        </radialGradient>
+      </defs>
+      <circle cx="32" cy="32" r="29" fill="url(#gm-auto-ring)" stroke="#1e3a8a" strokeWidth="3" />
+      <circle cx="32" cy="32" r="23" fill="#2563eb" />
+      <circle cx="32" cy="32" r="18" fill="url(#gm-ball)" stroke="#7f1d1d" strokeWidth="1.5" />
+      <ellipse cx="26" cy="22" rx="5.5" ry="2.8" fill="#ffffff" opacity="0.45" transform="rotate(-25 26 22)" />
+      {/* Golden crosshair */}
+      <g stroke="#fde047" strokeWidth="3" strokeLinecap="round" fill="none">
+        <circle cx="32" cy="32" r="10.5" />
+        <line x1="32" y1="18" x2="32" y2="23" />
+        <line x1="32" y1="41" x2="32" y2="46" />
+        <line x1="18" y1="32" x2="23" y2="32" />
+        <line x1="41" y1="32" x2="46" y2="32" />
+      </g>
+      {/* White play triangle with green rim */}
+      <path d="M29,26.5 L38,32 L29,37.5 Z" fill="#ffffff" stroke="#16a34a" strokeWidth="2.2" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/**
+ * CLASSIC medallion icon: orange-red ring, red dodgeball & yellow arcade joystick
+ */
+export function ClassicModeIcon({ className = 'h-7 w-7' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true" className={className}>
+      <defs>
+        <linearGradient id="gm-classic-ring" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fb923c" />
+          <stop offset="1" stopColor="#c2410c" />
+        </linearGradient>
+        <radialGradient id="gm-classic-ball" cx="0.35" cy="0.3" r="0.7">
+          <stop offset="0" stopColor="#ff8a80" />
+          <stop offset="0.55" stopColor="#ef4444" />
+          <stop offset="1" stopColor="#b91c1c" />
+        </radialGradient>
+        <linearGradient id="gm-stick-base" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fef08a" />
+          <stop offset="1" stopColor="#eab308" />
+        </linearGradient>
+      </defs>
+      <circle cx="32" cy="32" r="29" fill="url(#gm-classic-ring)" stroke="#7c2d12" strokeWidth="3" />
+      <circle cx="32" cy="32" r="23" fill="#ea580c" />
+      <circle cx="32" cy="29" r="16.5" fill="url(#gm-classic-ball)" stroke="#7f1d1d" strokeWidth="1.5" />
+      <ellipse cx="26" cy="20" rx="5" ry="2.5" fill="#ffffff" opacity="0.4" transform="rotate(-25 26 20)" />
+      {/* Arcade joystick base */}
+      <rect x="20" y="42" width="24" height="11" rx="4" fill="url(#gm-stick-base)" stroke="#854d0e" strokeWidth="2" />
+      <ellipse cx="32" cy="43" rx="6" ry="2.6" fill="#dc2626" stroke="#7f1d1d" strokeWidth="1.2" />
+      {/* Shaft */}
+      <rect x="29.8" y="32" width="4.4" height="11" rx="1.5" fill="#e2e8f0" stroke="#475569" strokeWidth="1.2" />
+      {/* Red ball top */}
+      <circle cx="32" cy="29" r="6.5" fill="url(#gm-classic-ball)" stroke="#7f1d1d" strokeWidth="1.6" />
+      <circle cx="29.8" cy="26.5" r="2" fill="#ffffff" opacity="0.55" />
+    </svg>
+  );
+}
+
+/** Auto (Standard) / Classic gameplay mode toggle */
+export function GameplayModeToggle({ session }: { session: GameSession }) {
+  const { gameplayMode } = useSyncExternalStore(session.input.subscribe, session.input.getConfig);
+  const isAuto = gameplayMode === 'standard';
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      title={isAuto ? 'Auto mode (auto-attack + Ult) · tap for Classic' : 'Classic mode (manual skills) · tap for Auto'}
+      aria-label={`Gameplay mode: ${isAuto ? 'Auto' : 'Classic'}`}
+      onClick={blurOnClick(() => session.input.setGameplayMode(isAuto ? 'classic' : 'standard'))}
+      className={`pointer-events-auto flex h-10 items-center gap-1.5 rounded-full border pl-1.5 pr-3 text-xs font-black uppercase tracking-wider text-white shadow-md backdrop-blur-md transition active:scale-95 ${
+        isAuto
+          ? 'border-sky-300/60 bg-gradient-to-b from-blue-500/90 to-blue-700/90 hover:brightness-110'
+          : 'border-orange-300/60 bg-gradient-to-b from-orange-500/90 to-red-600/90 hover:brightness-110'
+      }`}
+    >
+      {isAuto ? <AutoModeIcon className="h-7 w-7 shrink-0" /> : <ClassicModeIcon className="h-7 w-7 shrink-0" />}
+      <span>{isAuto ? 'AUTO' : 'CLASSIC'}</span>
+    </button>
+  );
+}
+
+/*
+// PC / Mobile manual override toggle (disabled for now — auto-detected from screen/device)
 export function ControlModeToggle({ session, showLabel = true }: { session: GameSession; showLabel?: boolean }) {
   const { controlMode } = useSyncExternalStore(session.input.subscribe, session.input.getConfig);
   return (
@@ -182,3 +278,4 @@ export function ControlModeToggle({ session, showLabel = true }: { session: Game
     </button>
   );
 }
+*/

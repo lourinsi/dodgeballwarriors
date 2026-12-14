@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
 import { soundManager } from '../audio/soundManager';
-import { getTeamPalette } from '../engine/constants';
+import { CLASSIC_ATTACK_COOLDOWN, getTeamPalette } from '../engine/constants';
 import type { AiDifficulty, AttackType, GameplayMode, Team, WarriorDefinition } from '../engine/types';
 import { WARRIOR_ROSTER, getWarriorDefinition } from '../engine/warriors/registry';
 import type { GameSession } from '../game/session';
@@ -17,69 +17,214 @@ const DIFFICULTIES: readonly { id: AiDifficulty; label: string; icon: string }[]
 ];
 
 const COMBAT_MODES: readonly { id: GameplayMode; label: string; hint: string }[] = [
-  { id: 'standard', label: 'Standard', hint: 'Auto + Ult' },
+  { id: 'standard', label: 'Auto', hint: 'Auto + Ult' },
   { id: 'classic', label: 'Classic', hint: 'Manual QWE' },
 ];
 
 type Side = 'p1' | 'p2';
 
-function speedLabel(speed: number): string {
-  if (speed >= 9.5) return 'Very Fast';
-  if (speed >= 8) return 'Fast';
-  if (speed >= 6.5) return 'Medium';
-  return 'Slow';
-}
-
 interface KitCard {
   key: 'Q' | 'W' | 'E';
   name: string;
-  attackType: AttackType | null;
+  shortName: string;
+  icon: string;
+  cdLabel: string;
+  tags: readonly AttackType[];
+  toggle?: boolean;
   blurb: string;
 }
 
-/** Q / W / E cards: name, attack type and a short flavor blurb (the numbers live in the kit) */
+function mobileSkillTitle(name: string): string {
+  if (name === 'Hellfire Firestorm') return 'Hellfire';
+  if (name === 'Summon Mr. Eyeball') return 'Mr. Eyeball';
+  return name;
+}
+
+function formatCd(sec: number): string {
+  return `${Number.isInteger(sec) ? sec.toFixed(1) : Number(sec.toFixed(2))}s`;
+}
+
+/** Q / W / E rows: icon, name, cooldown + type chips and short flavor blurb */
 function kitCards(warrior: WarriorDefinition, classic: boolean): KitCard[] {
   const meta = getWarriorMeta(warrior.id);
   const w = warrior.secondary;
+  const qCd = classic ? (warrior.classicQCooldown ?? CLASSIC_ATTACK_COOLDOWN) : warrior.attackInterval;
+  const wCd = w ? w.maxCooldown : (warrior.classicWCooldown ?? CLASSIC_ATTACK_COOLDOWN);
+  const qName = warrior.primary?.name ?? warrior.innate.name;
+  const wFallback = warrior.classicSecondary?.name ?? 'Quick Toss';
+
   return [
     {
       key: 'Q',
-      name: warrior.primary?.name ?? warrior.innate.name,
-      attackType: warrior.primary?.attackType ?? 'projectile',
+      name: qName,
+      shortName: mobileSkillTitle(qName),
+      icon: meta.qIcon,
+      cdLabel: formatCd(qCd),
+      tags: [warrior.primary?.attackType ?? 'projectile', ...(warrior.primary?.extraTags ?? [])],
       blurb: meta.blurbs.q,
     },
     w
-      ? { key: 'W', name: w.name, attackType: w.attackType, blurb: meta.blurbs.w }
+      ? {
+          key: 'W',
+          name: w.name,
+          shortName: mobileSkillTitle(w.name),
+          icon: w.icon,
+          cdLabel: formatCd(wCd),
+          tags: [w.attackType, ...(w.extraTags ?? [])],
+          toggle: w.toggle === true,
+          blurb: meta.blurbs.w,
+        }
       : {
           key: 'W',
-          name: classic ? 'Quick Toss' : 'No W skill',
-          attackType: classic ? 'projectile' : null,
+          name: wFallback,
+          shortName: mobileSkillTitle(wFallback),
+          icon: '🧶',
+          cdLabel: classic ? formatCd(wCd) : 'Classic',
+          tags: ['projectile'],
           blurb: meta.blurbs.w,
         },
-    { key: 'E', name: warrior.ultimate.name, attackType: warrior.ultimate.attackType, blurb: meta.blurbs.e },
+    {
+      key: 'E',
+      name: warrior.ultimate.name,
+      shortName: mobileSkillTitle(warrior.ultimate.name),
+      icon: warrior.ultimate.icon ?? '🐾',
+      cdLabel: formatCd(warrior.ultimate.maxCooldown),
+      tags: [warrior.ultimate.attackType, ...(warrior.ultimate.extraTags ?? [])],
+      toggle: warrior.ultimate.toggle === true,
+      blurb: meta.blurbs.e,
+    },
   ];
 }
 
-function SkillCards({ warrior, classic, align }: { warrior: WarriorDefinition; classic: boolean; align: 'left' | 'right' }) {
+/** Team-tinted side-by-side Skills Panel for one fighter (or Random / Waiting state) */
+function SkillsPanel({
+  team,
+  warriorId,
+  random,
+  classic,
+}: {
+  team: Team;
+  warriorId: string | null;
+  random: boolean;
+  classic: boolean;
+}) {
+  const palette = getTeamPalette(team);
+
+  if (random || !warriorId) {
+    return (
+      <div
+        className="flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-4 text-center backdrop-blur-md"
+        style={{
+          borderColor: `${palette.primary}66`,
+          background: `linear-gradient(180deg, ${palette.primary}1f 0%, rgba(7,11,20,0.92) 45%, rgba(2,6,23,0.96) 100%)`,
+          boxShadow: `inset 0 1px 0 ${palette.light}33, 0 8px 20px rgba(0,0,0,0.45)`,
+        }}
+      >
+        <span
+          aria-hidden="true"
+          className="flex h-12 w-12 items-center justify-center rounded-2xl border text-2xl"
+          style={{
+            borderColor: `${palette.light}66`,
+            background: `radial-gradient(circle at 35% 30%, ${palette.primary}55, rgba(15,23,42,0.95) 80%)`,
+            boxShadow: `0 0 18px ${palette.glow}55`,
+          }}
+        >
+          {random ? '❓' : '⏳'}
+        </span>
+        <p className="text-xs font-black uppercase tracking-wider" style={{ color: palette.light }}>
+          {random ? 'Random Skills' : 'Waiting for Rival…'}
+        </p>
+        <p className="text-[10px] font-semibold leading-snug text-slate-300/85">
+          {random ? 'Surprise warrior rolled when the fight starts!' : 'Opponent is still connecting…'}
+        </p>
+      </div>
+    );
+  }
+
+  const warrior = getWarriorDefinition(warriorId);
+  const cards = kitCards(warrior, classic);
+
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      {kitCards(warrior, classic).map((c) => {
-        const type = c.attackType ? ATTACK_TYPE_META[c.attackType] : null;
-        return (
-          <div
-            key={c.key}
-            className={`min-w-0 rounded-xl border px-1.5 py-1 backdrop-blur-md ${
-              c.key === 'E' ? 'border-amber-300/35 bg-slate-950/85' : 'border-white/12 bg-slate-950/80'
-            } ${align === 'right' ? 'text-right' : ''}`}
-          >
-            <p className="truncate text-[11px] font-black leading-tight text-white">
-              {type && <span aria-hidden="true" className="mr-1">{type.icon}</span>}
-              <span className={c.key === 'E' ? 'text-amber-300' : 'text-sky-300'}>{c.key}</span> · {c.name}
-            </p>
-            <p className="mt-0.5 text-[10px] font-semibold leading-[1.25] text-slate-300/90">{c.blurb}</p>
-          </div>
-        );
-      })}
+    <div
+      className="flex min-w-0 flex-col rounded-2xl border px-2 py-1 backdrop-blur-md sm:px-2.5 sm:py-1.5"
+      style={{
+        borderColor: `${palette.primary}70`,
+        background: `linear-gradient(180deg, ${palette.primary}24 0%, rgba(10,16,30,0.93) 34%, rgba(4,8,18,0.96) 100%)`,
+        boxShadow: `inset 0 1px 0 ${palette.light}38, 0 8px 20px rgba(0,0,0,0.45)`,
+      }}
+    >
+      {/* Panel header */}
+      <div className="mb-1 border-b border-white/10 pb-0.5 text-center">
+        <h3
+          className="truncate text-[11px] font-black uppercase leading-tight tracking-wide sm:text-[12.5px]"
+          style={{ color: palette.light, textShadow: `0 0 12px ${palette.glow}66` }}
+        >
+          {warrior.name} Skills
+        </h3>
+      </div>
+
+      {/* Q / W / E rows */}
+      <div className="flex flex-col gap-1">
+        {cards.map((c) => {
+          const isUlt = c.key === 'E';
+          return (
+            <div key={c.key} className="flex min-w-0 items-start gap-1.5">
+              {/* Glowing rounded-square skill icon */}
+              <span
+                aria-hidden="true"
+                className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-[15px] sm:h-8 sm:w-8 sm:rounded-xl sm:text-[17px]"
+                style={
+                  isUlt
+                    ? {
+                        borderColor: 'rgba(253, 224, 71, 0.75)',
+                        background: 'radial-gradient(circle at 35% 28%, rgba(251,191,36,0.38), rgba(15,23,42,0.95) 80%)',
+                        boxShadow: '0 0 10px rgba(251, 191, 36, 0.4), inset 0 1px 0 rgba(255,255,255,0.35)',
+                      }
+                    : {
+                        borderColor: `${palette.light}66`,
+                        background: `radial-gradient(circle at 35% 28%, ${palette.primary}4d, rgba(15,23,42,0.95) 82%)`,
+                        boxShadow: `0 0 8px ${palette.glow}33, inset 0 1px 0 rgba(255,255,255,0.22)`,
+                      }
+                }
+              >
+                {c.icon}
+              </span>
+
+              <div className="min-w-0 flex-1">
+                {/* [Q] SKILL NAME */}
+                <p className="truncate text-[10px] font-black uppercase leading-tight text-white sm:text-[11px]">
+                  <span style={{ color: isUlt ? '#fde047' : palette.light }}>[{c.key}]</span>{' '}
+                  <span className="sm:hidden">{c.shortName}</span>
+                  <span className="hidden sm:inline">{c.name}</span>
+                </p>
+
+                {/* Stat / type / toggle pills */}
+                <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                  <span className="rounded border border-white/12 bg-slate-950/80 px-1 py-px text-[7.5px] font-extrabold leading-none text-slate-200/90">
+                    {c.cdLabel}
+                  </span>
+                  {c.tags.map((tag) => {
+                    const type = ATTACK_TYPE_META[tag];
+                    return (
+                      <span key={tag} className={`rounded border px-1 py-px text-[7.5px] font-extrabold leading-none ${type.className}`}>
+                        {type.icon} {type.label}
+                      </span>
+                    );
+                  })}
+                  {c.toggle && (
+                    <span className="rounded border border-cyan-300/45 bg-cyan-400/15 px-1 py-px text-[7.5px] font-extrabold leading-none text-cyan-200">
+                      🔄 Toggle
+                    </span>
+                  )}
+                </div>
+
+                {/* Short funny blurb */}
+                <p className="mt-0.5 text-[9px] font-semibold leading-[1.18] text-slate-300/92 sm:text-[9.5px]">{c.blurb}</p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -125,14 +270,14 @@ function SideHeader({
       }`}
     >
       <span
-        className={`flex items-center gap-1.5 rounded-full border-2 py-0.5 pl-0.5 pr-3 text-[11px] font-black uppercase tracking-wider transition ${
+        className={`flex items-center gap-1.5 rounded-full border-2 py-0.5 pl-0.5 pr-3 text-[10.5px] font-black uppercase tracking-wider transition ${
           active ? 'shadow-[0_0_16px_var(--glow)]' : 'opacity-80'
         }`}
         style={{ borderColor: palette.primary, background: `${palette.primary}2e`, color: palette.light, ['--glow' as string]: palette.glow }}
       >
         <span
           aria-hidden="true"
-          className="flex h-6 w-6 items-center justify-center rounded-full text-sm"
+          className="flex h-5 w-5 items-center justify-center rounded-full text-xs"
           style={{ background: `radial-gradient(circle at 35% 30%, ${palette.light}, ${palette.primary} 70%)` }}
         >
           {info.avatar}
@@ -140,25 +285,24 @@ function SideHeader({
         {info.label}
       </span>
       <h2
-        className={`select-title mt-1 w-full truncate font-black uppercase leading-none text-white ${
-          name.length > 10 ? 'text-[19px]' : name.length > 7 ? 'text-[24px]' : 'text-[30px]'
+        className={`select-title mt-0.5 w-full truncate font-black uppercase leading-none text-white ${
+          name.length > 10 ? 'text-[18px] sm:text-[21px]' : name.length > 7 ? 'text-[22px] sm:text-[25px]' : 'text-[26px] sm:text-[28px]'
         }`}
       >
         {name}
       </h2>
-      <p className="mt-0.5 w-full truncate text-[10px] font-semibold text-slate-300/85">
-        {info.random ? 'Re-rolls every match' : (meta?.tagline ?? ' ')}
+      <p className="mt-0.5 w-full truncate text-[9.5px] font-semibold text-slate-300/85">
+        {info.random ? 'Random every match' : (meta?.tagline ?? ' ')}
       </p>
       {warrior && meta && !info.random ? (
-        <div className="mt-1 flex flex-wrap justify-center gap-1">
-          <span className="stat-badge">❤️ {warrior.maxHp} HP</span>
-          <span className="stat-badge">⚡ {speedLabel(warrior.baseMoveSpeed)}</span>
+        <div className="mt-0.5 flex flex-wrap justify-center gap-1">
+          <span className="stat-badge">⚡ {meta.speedLabel}</span>
           <span className="stat-badge">
             {meta.role.icon} {meta.role.label}
           </span>
         </div>
       ) : (
-        <div className="mt-1 flex justify-center">
+        <div className="mt-0.5 flex justify-center">
           <span className="stat-badge">🎲 Any warrior</span>
         </div>
       )}
@@ -206,7 +350,6 @@ function SpinZone({
     if (d?.id !== e.pointerId) return;
     dragRef.current = null;
     turntable.dragging[team] = false;
-    // Keep flick inertia, but cap it so the model can't spin wildly
     turntable.velocity[team] = Math.max(-9, Math.min(9, turntable.velocity[team]));
     if (e.type === 'pointerup' && d.moved < 12) onTap?.();
     if (e.pointerType !== 'mouse') onHover?.(false);
@@ -214,7 +357,7 @@ function SpinZone({
   return (
     <div
       aria-label={label}
-      className={`pointer-events-auto relative -mt-2 flex flex-1 touch-none select-none items-end justify-center rounded-2xl pb-1 pt-2 transition-colors ${
+      className={`pointer-events-auto relative -mt-1 flex flex-1 touch-none select-none items-end justify-center rounded-2xl pb-1 pt-1 transition-colors ${
         onTap ? 'cursor-pointer hover:bg-white/[0.04]' : ''
       } ${active ? 'ring-1 ring-inset ring-white/15' : ''} ${side === 'p1' ? 'select-glow-left' : 'select-glow-right'}`}
       style={{ ['--glow' as string]: getTeamPalette(team).glow }}
@@ -235,7 +378,7 @@ function SpinZone({
           className="pointer-events-none absolute inset-0 flex items-center justify-center pb-5"
         >
           <span
-            className="select-title text-[84px] font-black leading-none text-white/90 transition-transform"
+            className="select-title text-[72px] font-black leading-none text-white/90 transition-transform"
             style={{
               textShadow: `0 0 28px ${getTeamPalette(team).glow}, 0 6px 18px rgba(0,0,0,0.85)`,
             }}
@@ -244,49 +387,62 @@ function SpinZone({
           </span>
         </div>
       )}
-      <span className="rounded-full bg-slate-950/55 px-2.5 py-0.5 text-[10px] font-bold text-slate-200/80">
-        {random ? '🎲 random pick' : '⟲ drag to rotate'}
+      <span className="rounded-full border border-white/10 bg-slate-950/65 px-2.5 py-0.5 text-[9.5px] font-bold text-slate-200/85">
+        {random ? '🎲 random' : '⟲ drag to spin'}
       </span>
     </div>
   );
 }
 
-/** Online: the (host-chosen) Standard / Classic mode */
+/** Online: the (host-chosen) Auto / Classic mode in a slim inline bar */
 function OnlineModePicker({ online, view }: { online: OnlineSession; view: OnlineView }) {
   if (view.role !== 'host') {
     return (
-      <p className="text-center text-[10px] font-bold text-slate-300/85">
-        <span className="rounded bg-sky-500 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-slate-950">
-          {view.combatMode === 'classic' ? 'Classic' : 'Standard'}
-        </span>{' '}
-        (Host)
-      </p>
+      <div className="flex items-center justify-center gap-2 pt-0.5">
+        <span className="text-[9.5px] font-black uppercase tracking-widest text-slate-400">Combat Mode</span>
+        <span className="rounded-full bg-sky-500 px-2.5 py-0.5 text-[9.5px] font-black uppercase tracking-wider text-slate-950">
+          {view.combatMode === 'classic' ? 'Classic' : 'Auto'} (Host)
+        </span>
+      </div>
     );
   }
   return (
-    <div role="radiogroup" aria-label="Combat mode (you are the host)" className="flex gap-1 rounded-xl bg-slate-950/80 p-1">
-      {COMBAT_MODES.map((g) => (
-        <button
-          key={g.id}
-          type="button"
-          role="radio"
-          aria-checked={view.combatMode === g.id}
-          tabIndex={-1}
-          onClick={blurOnClick(() => online.setCombatMode(g.id))}
-          className={`flex flex-1 flex-col items-center rounded-lg px-1 py-0.5 transition active:scale-95 ${
-            view.combatMode === g.id ? 'bg-gradient-to-b from-sky-300 to-sky-500 text-slate-950' : 'text-slate-200/80'
-          }`}
-        >
-          <span className="text-[11px] font-black leading-tight">{g.label}</span>
-          <span className="text-[8px] font-bold leading-tight opacity-75">{g.hint}</span>
-        </button>
-      ))}
+    <div className="flex items-center gap-2">
+      <span className="shrink-0 text-[9.5px] font-black uppercase tracking-wider text-slate-400">Combat Mode</span>
+      <div
+        role="radiogroup"
+        aria-label="Combat mode (you are the host)"
+        className="flex flex-1 gap-1 rounded-full border border-white/12 bg-slate-950/85 p-0.5"
+      >
+        {COMBAT_MODES.map((g) => (
+          <button
+            key={g.id}
+            type="button"
+            role="radio"
+            aria-checked={view.combatMode === g.id}
+            tabIndex={-1}
+            onClick={blurOnClick(() => online.setCombatMode(g.id))}
+            className={`flex flex-1 items-center justify-center gap-1 rounded-full py-0.5 text-[10px] font-black transition active:scale-95 ${
+              view.combatMode === g.id ? 'bg-white text-slate-950 shadow' : 'text-slate-200/85 hover:text-white'
+            }`}
+          >
+            <span>{g.label}</span>
+            <span className="text-[8.5px] font-bold opacity-70">· {g.hint}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
 
-/** READY / LOCKED IN toggle under each side's skill cards */
-function ReadyButton({ team, ready, disabled, onToggle, caption }: {
+/** Team-tinted READY / LOCKED IN toggle button at the bottom corners */
+function ReadyButton({
+  team,
+  ready,
+  disabled,
+  onToggle,
+  caption,
+}: {
   team: Team;
   ready: boolean;
   disabled?: boolean;
@@ -301,15 +457,21 @@ function ReadyButton({ team, ready, disabled, onToggle, caption }: {
       disabled={disabled || !onToggle}
       aria-pressed={ready}
       onClick={onToggle ? blurOnClick(onToggle) : undefined}
-      className="ready-btn flex min-w-0 flex-col items-center justify-center rounded-2xl border-2 py-1.5 transition active:translate-y-0.5"
+      className="ready-btn flex min-w-0 flex-col items-center justify-center rounded-2xl border-2 py-1.5 transition hover:brightness-110 active:translate-y-0.5"
       style={{
-        borderColor: ready ? palette.light : 'rgba(255,255,255,0.18)',
-        background: ready ? `linear-gradient(180deg, ${palette.light} 0%, ${palette.primary} 100%)` : 'rgba(15,23,42,0.88)',
-        boxShadow: ready ? `0 4px 0 ${palette.primary}88, 0 0 18px ${palette.glow}88` : '0 4px 0 rgba(2,6,23,0.9)',
+        borderColor: ready ? palette.light : `${palette.light}66`,
+        background: ready
+          ? `linear-gradient(180deg, ${palette.light} 0%, ${palette.primary} 100%)`
+          : `linear-gradient(180deg, ${palette.primary}cc 0%, ${palette.dark}ee 100%)`,
+        boxShadow: ready
+          ? `0 4px 0 ${palette.dark}, 0 0 18px ${palette.glow}99`
+          : `0 4px 0 rgba(2,6,23,0.92), inset 0 1px 0 ${palette.light}44`,
       }}
     >
-      <span className="text-lg font-black italic leading-none tracking-wide text-white">{ready ? 'READY' : 'READY?'}</span>
-      <span className={`mt-0.5 text-[9px] font-black uppercase tracking-widest ${ready ? 'text-white/85' : 'text-slate-400'}`}>
+      <span className="text-[17px] font-black italic leading-none tracking-wide text-white drop-shadow">
+        {ready ? 'READY' : 'READY?'}
+      </span>
+      <span className={`mt-0.5 text-[8.5px] font-black uppercase tracking-widest ${ready ? 'text-white/90' : 'text-white/75'}`}>
         {caption ?? (ready ? 'Locked in' : 'Tap to lock')}
       </span>
     </button>
@@ -317,10 +479,12 @@ function ReadyButton({ team, ready, disabled, onToggle, caption }: {
 }
 
 /**
- * 1v1 Warrior Select over the persistent 3D arena: both warriors stand on pedestals
- * (local pick left, rival right) with their Q / W / E kits underneath, one shared roster
- * in the middle (tap a side to choose who you are picking for), READY toggles per side
- * and FIGHT. Online, the right side mirrors the rival's live pick and Ready state.
+ * 1v1 Warrior Select over the persistent 3D arena:
+ * - Top: Title + Versus Header (left pick vs right pick)
+ * - Upper-Middle: 3D pedestals with drag-to-spin & hover taunt
+ * - Lower-Middle: 2-column side-by-side Skills Panels (full Q / W / E comparison)
+ * - Bottom Tray: Tabbed "CHOOSE WARRIOR" dock with 5x2 roster grid + inline AI Difficulty
+ * - Footer: Team-tinted READY? · FIGHT! / WATCH! · READY?
  */
 export function WarriorSelect({ session, online }: { session: GameSession; online?: OnlineSession }) {
   const roster = useSyncExternalStore(session.subscribeRoster, session.getRoster);
@@ -388,7 +552,6 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
     soundManager.playUiClick();
     const next = { ...locks, [side]: !locks[side] };
     setLocks(next);
-    // Locking one side hands the roster to the other (if it still has to pick)
     if (next[side]) {
       const other: Side = side === 'p1' ? 'p2' : 'p1';
       if (!next[other]) setActive(other);
@@ -399,7 +562,6 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
 
   const startFight = () => {
     if (!p1Unlocked) return;
-    // Opponent must also be a finished kit (AI / P2 default to Cat)
     if (!isWarriorUnlocked(roster[opponentTeam])) session.setWarrior(opponentTeam, 'cat');
     soundManager.playUiClick();
     session.startMatch();
@@ -439,30 +601,57 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
     <div
       className="screen-fade-in pointer-events-none absolute inset-0 z-20 flex flex-col"
       style={{
-        paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
-        paddingBottom: 'max(0.6rem, env(safe-area-inset-bottom))',
-        paddingLeft: 'max(0.6rem, env(safe-area-inset-left))',
-        paddingRight: 'max(0.6rem, env(safe-area-inset-right))',
+        paddingTop: 'max(0.45rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(0.55rem, env(safe-area-inset-left))',
+        paddingRight: 'max(0.55rem, env(safe-area-inset-right))',
         background:
-          'linear-gradient(180deg, rgba(7,11,20,0.92) 0%, rgba(7,11,20,0.55) 24%, rgba(7,11,20,0) 38%, rgba(7,11,20,0) 56%, rgba(7,11,20,0.9) 66%, rgba(7,11,20,0.97) 100%)',
+          'linear-gradient(180deg, rgba(7,11,20,0.92) 0%, rgba(7,11,20,0.45) 18%, rgba(7,11,20,0) 26%, rgba(7,11,20,0) 45%, rgba(7,11,20,0.72) 53%, rgba(7,11,20,0.95) 100%)',
       }}
     >
       {/* ---------------- Title bar ---------------- */}
-      <header className="pointer-events-auto relative flex items-center justify-center pb-1">
+      <header className="pointer-events-auto relative flex items-center justify-center">
         <button
           type="button"
           tabIndex={-1}
           aria-label="Back"
           onClick={blurOnClick(isOnline ? online.leaveToLobby : session.goToMenu)}
-          className="absolute left-0 top-0 flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-slate-950/85 text-lg font-black text-white shadow-md transition active:scale-90"
+          className="absolute left-0 top-0 flex h-8 w-8 items-center justify-center rounded-xl border border-white/20 bg-slate-950/85 text-base font-black text-white shadow-md transition active:scale-90"
         >
           ←
         </button>
         <div className="flex flex-col items-center">
-          <h1 className="select-title text-[22px] font-black uppercase leading-none tracking-tight text-white">1v1 Warrior Select</h1>
-          <span className="mt-1 rounded-full border border-white/20 bg-slate-950/70 px-3 py-0.5 text-[9px] font-black uppercase tracking-[0.18em] text-slate-300">
-            {modeLabel}
-          </span>
+          <h1 className="select-title text-[20px] font-black uppercase leading-none tracking-tight text-white sm:text-[22px]">
+            Warrior Select
+          </h1>
+          {vsAi ? (
+            <div role="radiogroup" aria-label="Solo mode" className="mt-1 flex gap-0.5 rounded-full border border-white/20 bg-slate-950/80 p-0.5">
+              {(
+                [
+                  { id: 'solo', label: '🤖 Player vs AI' },
+                  { id: 'aivai', label: '🍿 AI vs AI' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={matchMode === m.id}
+                  tabIndex={-1}
+                  onClick={blurOnClick(() => session.input.setMatchMode(m.id))}
+                  className={`rounded-full px-2.5 py-0.5 text-[8.5px] font-black uppercase tracking-wider transition active:scale-95 ${
+                    matchMode === m.id ? 'bg-amber-400 text-slate-950 shadow' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span className="mt-1 rounded-full border border-white/20 bg-slate-950/70 px-3 py-0.5 text-[8.5px] font-black uppercase tracking-[0.18em] text-slate-300">
+              {modeLabel}
+            </span>
+          )}
         </div>
         {isOnline && (
           <div className="absolute right-0 top-0">
@@ -472,14 +661,14 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
       </header>
 
       {/* ---------------- Versus header ---------------- */}
-      <div className="pointer-events-auto mt-1 flex items-start">
+      <div className="pointer-events-auto mt-0.5 flex items-start">
         <SideHeader
           info={p1}
           active={!isOnline && activeSide === 'p1'}
           onSelect={isOnline ? undefined : () => pickSide('p1')}
           onHover={(h) => setHover(localTeam, h)}
         />
-        <div aria-hidden="true" className="mt-9 h-16 w-px shrink-0 bg-gradient-to-b from-transparent via-white/25 to-transparent" />
+        <div aria-hidden="true" className="mt-7 h-12 w-px shrink-0 bg-gradient-to-b from-transparent via-white/25 to-transparent" />
         <SideHeader
           info={p2}
           active={!isOnline && activeSide === 'p2'}
@@ -489,7 +678,7 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
       </div>
 
       {/* ---------------- Pedestals (3D behind) + VS bolt ---------------- */}
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-[96px] flex-1">
         <SpinZone
           team={localTeam}
           side="p1"
@@ -508,43 +697,49 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
           onTap={isOnline ? undefined : () => pickSide('p2')}
           onHover={(h) => setHover(opponentTeam, h)}
         />
-        <div aria-hidden="true" className="vs-bolt pointer-events-none absolute left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2">
+        <div aria-hidden="true" className="vs-bolt pointer-events-none absolute left-1/2 top-[44%] -translate-x-1/2 -translate-y-1/2">
           <span className="vs-bolt-flash">⚡</span>
           <span className="vs-bolt-text">VS</span>
         </div>
         {!p1Unlocked && (
-          <div className="absolute left-1/4 top-2 -translate-x-1/2 whitespace-nowrap rounded-full border border-fuchsia-300/50 bg-fuchsia-950/80 px-3 py-1 text-[10px] font-black text-fuchsia-100 shadow-lg">
+          <div className="absolute left-1/4 top-1 -translate-x-1/2 whitespace-nowrap rounded-full border border-fuchsia-300/50 bg-fuchsia-950/80 px-3 py-0.5 text-[10px] font-black text-fuchsia-100 shadow-lg">
             🔒 Preview only
           </div>
         )}
       </div>
 
-      {/* ---------------- Kits · roster · kits ---------------- */}
-      <div className="pointer-events-auto grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1fr)] gap-1.5">
-        {p1.random ? (
-          <div className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/12 bg-slate-950/80 px-2 py-3 text-center backdrop-blur-md">
-            <span className="text-3xl leading-none">❓</span>
-            <p className="text-[11px] font-black text-white">Random Pick</p>
-          </div>
-        ) : (
-          <SkillCards warrior={getWarriorDefinition(p1Id)} classic={classic} align="left" />
-        )}
+      {/* ---------------- Side-by-side Skills Panels ---------------- */}
+      <div className="pointer-events-auto mt-1 grid grid-cols-2 gap-1.5">
+        <SkillsPanel team={p1.team} warriorId={p1Id} random={p1.random} classic={classic} />
+        <SkillsPanel team={p2.team} warriorId={p2Id} random={p2.random} classic={classic} />
+      </div>
 
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <p className="text-center text-[9px] font-black uppercase tracking-widest" style={{ color: activeColor.light }}>
-            {isOnline
-              ? onlineView.localReady
-                ? 'Locked in'
-                : 'Pick your warrior'
-              : activeLocked
-                ? `${activeInfo.label} locked in`
-                : `Picking for ${activeInfo.label}`}
-          </p>
+      {/* ---------------- Tabbed Roster Dock (5x2 grid + inline AI Difficulty) ---------------- */}
+      <div className="pointer-events-auto mt-1.5 flex flex-col">
+        {/* Top cockpit tab */}
+        <div
+          className="mx-auto flex items-center gap-1 rounded-t-xl border-x border-t border-white/20 bg-gradient-to-b from-slate-800/95 to-slate-950/95 px-3.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-slate-200 shadow"
+          style={{ boxShadow: `inset 0 1px 0 ${activeColor.light}44` }}
+        >
+          {isOnline ? (
+            <span>{onlineView.localReady ? 'Locked In' : 'Choose Warrior'}</span>
+          ) : activeLocked ? (
+            <span style={{ color: activeColor.light }}>{activeInfo.label} Locked</span>
+          ) : (
+            <>
+              <span className="text-slate-300">Picking:</span>
+              <span style={{ color: activeColor.light }}>{activeInfo.label}</span>
+            </>
+          )}
+        </div>
+
+        {/* Tray body */}
+        <div className="flex flex-col gap-1 rounded-2xl border border-white/15 bg-slate-950/88 p-1 shadow-xl backdrop-blur-md sm:p-1.5">
           <div
             role="listbox"
             aria-label="Warrior roster"
             aria-disabled={activeLocked || !activeInfo.editable}
-            className={`grid grid-cols-3 gap-1 transition-opacity ${activeLocked || !activeInfo.editable ? 'opacity-50' : ''}`}
+            className={`grid grid-cols-5 gap-1 transition-opacity sm:gap-1.5 ${activeLocked || !activeInfo.editable ? 'opacity-50' : ''}`}
           >
             {WARRIOR_ROSTER.map((w) => {
               const m = getWarriorMeta(w.id);
@@ -581,78 +776,77 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
               onPickP2={isOnline ? undefined : () => pickSide('p2')}
               onClick={pickRandom}
             />
+            {/* 10th slot placeholder matching the 5x2 tray aesthetic */}
+            <div
+              aria-hidden="true"
+              className="flex min-w-0 flex-col items-center justify-center rounded-xl border border-dashed border-white/12 bg-slate-900/45 px-0.5 py-0.5 opacity-65 select-none"
+            >
+              <span className="flex h-5 w-5 items-center justify-center text-[12px] text-slate-400 sm:h-6 sm:w-6">🔒</span>
+              <span className="mt-0.5 text-[7.5px] font-black uppercase tracking-wider text-slate-400">More</span>
+            </div>
           </div>
 
-          {vsAi && (
-            <div className="flex flex-col items-center gap-0.5">
-              <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">AI Difficulty</span>
-              <div className="flex w-full gap-1">
-                {DIFFICULTIES.map((d) => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    tabIndex={-1}
-                    aria-pressed={aiDifficulty === d.id}
-                    onClick={blurOnClick(() => session.input.setAiDifficulty(d.id))}
-                    className={`flex min-w-0 flex-1 flex-col items-center rounded-xl px-0.5 py-1 font-black transition active:scale-95 ${
-                      aiDifficulty === d.id
-                        ? 'bg-white text-slate-950 shadow'
-                        : 'border border-white/15 bg-slate-950/75 text-slate-200/85'
-                    }`}
-                  >
-                    <span aria-hidden="true" className="text-[13px] leading-none">{d.icon}</span>
-                    <span className="text-[8.5px] leading-tight">{d.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
           {isOnline && <OnlineModePicker online={online} view={onlineView} />}
         </div>
-
-        {p2.random ? (
-          <div className="flex flex-col items-center justify-center gap-1 rounded-xl border border-white/12 bg-slate-950/80 px-2 py-3 text-center backdrop-blur-md">
-            <span className="text-3xl leading-none">❓</span>
-            <p className="text-[11px] font-black text-white">Random Pick</p>
-          </div>
-        ) : p2Id ? (
-          <SkillCards warrior={getWarriorDefinition(p2Id)} classic={classic} align="right" />
-        ) : (
-          <div className="flex items-center justify-center rounded-xl border border-white/10 bg-slate-950/70 text-[10px] font-bold text-slate-400">
-            Waiting for rival…
-          </div>
-        )}
       </div>
 
-      {/* ---------------- READY · FIGHT · READY ---------------- */}
-      <div className="pointer-events-auto mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1fr)] items-stretch gap-1.5">
-        {isOnline ? (
-          <>
-            <ReadyButton
-              team={localTeam}
-              ready={onlineView.localReady}
-              disabled={!p1Unlocked}
-              onToggle={() => {
-                soundManager.playUiClick();
-                online.setReady(!onlineView.localReady);
-              }}
-              caption={onlineView.localReady ? 'Tap to cancel' : 'Tap to lock'}
-            />
-            <div className="fight-btn play-btn flex flex-col items-center justify-center !py-1 !text-[17px] leading-tight" aria-live="polite">
-              {onlineView.localReady && onlineView.opponentReady ? 'STARTING!' : onlineView.localReady ? 'WAITING…' : 'LOCK IN!'}
+      {/* ---------------- Footer: Solo (AI Difficulty + FIGHT!) or PvP (READY · FIGHT · READY) ---------------- */}
+      {vsAi ? (
+        <div className="pointer-events-auto mt-1.5 flex items-stretch gap-1.5">
+          <div className="flex min-w-0 flex-[1.35] flex-col justify-center gap-0.5 rounded-2xl border border-white/15 bg-slate-950/90 px-1.5 py-1">
+            <span className="text-center text-[8px] font-black uppercase tracking-widest text-slate-400">AI Level</span>
+            <div className="flex gap-1">
+              {DIFFICULTIES.map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  tabIndex={-1}
+                  aria-pressed={aiDifficulty === d.id}
+                  onClick={blurOnClick(() => session.input.setAiDifficulty(d.id))}
+                  className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 rounded-xl py-1 text-[9.5px] font-black transition active:scale-95 ${
+                    aiDifficulty === d.id ? 'bg-white text-slate-950 shadow' : 'bg-white/5 text-slate-200/85 hover:bg-white/10'
+                  }`}
+                >
+                  <span aria-hidden="true" className="text-[11px] leading-none">{d.icon}</span>
+                  <span className="truncate">{d.label}</span>
+                </button>
+              ))}
             </div>
-            <ReadyButton team={opponentTeam} ready={onlineView.opponentReady} caption={onlineView.opponentReady ? 'Locked in' : 'Choosing…'} />
-          </>
-        ) : (
-          <>
-            <ReadyButton team={localTeam} ready={locks.p1} onToggle={() => toggleLock('p1')} />
-            <button type="button" disabled={!p1Unlocked} onClick={startFight} className="play-btn fight-btn !text-[24px]">
-              {!p1Unlocked ? '🔒' : spectate ? 'WATCH!' : 'FIGHT!'}
-            </button>
-            <ReadyButton team={opponentTeam} ready={locks.p2} onToggle={() => toggleLock('p2')} />
-          </>
-        )}
-      </div>
+          </div>
+          <button type="button" disabled={!p1Unlocked} onClick={startFight} className="play-btn fight-btn min-w-0 flex-1 !py-1.5 !text-[21px]">
+            {!p1Unlocked ? '🔒' : spectate ? 'WATCH!' : 'FIGHT!'}
+          </button>
+        </div>
+      ) : (
+        <div className="pointer-events-auto mt-1.5 grid grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1fr)] items-stretch gap-1.5">
+          {isOnline ? (
+            <>
+              <ReadyButton
+                team={localTeam}
+                ready={onlineView.localReady}
+                disabled={!p1Unlocked}
+                onToggle={() => {
+                  soundManager.playUiClick();
+                  online.setReady(!onlineView.localReady);
+                }}
+                caption={onlineView.localReady ? 'Tap to cancel' : 'Tap to lock'}
+              />
+              <div className="fight-btn play-btn flex flex-col items-center justify-center !py-1 !text-[17px] leading-tight" aria-live="polite">
+                {onlineView.localReady && onlineView.opponentReady ? 'STARTING!' : onlineView.localReady ? 'WAITING…' : 'LOCK IN!'}
+              </div>
+              <ReadyButton team={opponentTeam} ready={onlineView.opponentReady} caption={onlineView.opponentReady ? 'Locked in' : 'Choosing…'} />
+            </>
+          ) : (
+            <>
+              <ReadyButton team={localTeam} ready={locks.p1} onToggle={() => toggleLock('p1')} />
+              <button type="button" disabled={!p1Unlocked} onClick={startFight} className="play-btn fight-btn !py-1.5 !text-[21px]">
+                {!p1Unlocked ? '🔒' : 'FIGHT!'}
+              </button>
+              <ReadyButton team={opponentTeam} ready={locks.p2} onToggle={() => toggleLock('p2')} />
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -691,19 +885,19 @@ function RosterTile({
         aria-selected={selected}
         tabIndex={-1}
         onClick={blurOnClick(onClick)}
-        className={`flex min-w-0 flex-1 flex-col items-center rounded-xl border-2 px-0.5 pb-0.5 pt-1 transition active:scale-95 ${
-          selected ? 'bg-slate-800/95' : 'border-white/10 bg-slate-950/85'
+        className={`flex min-w-0 flex-1 flex-col items-center rounded-xl border-2 px-0.5 py-0.5 transition hover:bg-slate-800/70 active:scale-95 ${
+          selected ? 'bg-slate-800/95' : 'border-white/10 bg-slate-900/80'
         }`}
         style={selected ? { borderColor: selectColor, boxShadow: `0 0 12px ${selectColor}88` } : undefined}
       >
         <span
           aria-hidden="true"
-          className={`flex h-7 w-7 items-center justify-center rounded-full text-[17px] ${locked ? 'opacity-70 grayscale-[0.6]' : ''}`}
+          className={`flex h-5 w-5 items-center justify-center rounded-full text-[13px] sm:h-6 sm:w-6 sm:text-[15px] ${locked ? 'opacity-70 grayscale-[0.6]' : ''}`}
           style={{ background: `radial-gradient(circle at 35% 30%, ${glyphColor}, #0f172a 85%)` }}
         >
           {glyph}
         </span>
-        <span className="mt-0.5 w-full truncate text-center text-[8.5px] font-black leading-tight text-white">
+        <span className="mt-0.5 w-full truncate text-center text-[8px] font-black leading-tight text-white sm:text-[8.5px]">
           {locked ? '🔒 ' : ''}
           {label}
         </span>

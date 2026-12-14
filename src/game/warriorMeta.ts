@@ -17,6 +17,7 @@ export interface WarriorMeta {
   qIcon: string;
   color: string;
   tagline: string;
+  speedLabel: 'Slow' | 'Medium' | 'Fast' | 'Very Fast';
   role: WarriorRole;
   /** Short Warrior Select card text per slot (the full rules live in the kit descriptions) */
   blurbs: { q: string; w: string; e: string };
@@ -35,11 +36,12 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🐾',
     color: '#f59e0b',
     tagline: 'Cheeky calico brawler',
+    speedLabel: 'Fast',
     role: ROLE_BRAWLER,
     blurbs: {
-      q: 'Two yarn balls per paw-flick. Smug about it.',
-      w: 'Classic: bonus yarn. Standard: busy grooming.',
-      e: 'Leaps sky-high. Mid-air yarn never misses.',
+      q: 'Hurls a hairball straight at your face.',
+      w: 'Flicks a yarn ball. Double trouble.',
+      e: 'Leaps sky-high. Mid-air throws never miss.',
     },
   },
   demzo: {
@@ -47,6 +49,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🔥',
     color: '#ef4444',
     tagline: 'Soul-eating hellfire imp',
+    speedLabel: 'Medium',
     role: ROLE_ZONER,
     blurbs: {
       q: 'Flicks a red-hot coal at your face. Rude.',
@@ -59,6 +62,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🖋️',
     color: '#22c55e',
     tagline: 'Ink-stacking tentacle brawler',
+    speedLabel: 'Fast',
     role: ROLE_CONTROL,
     blurbs: {
       q: 'Three gross ink globs. Stains never wash out.',
@@ -71,6 +75,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🟤',
     color: '#b45309',
     tagline: 'Poop-slinging iron-hide tank',
+    speedLabel: 'Slow',
     role: ROLE_TANK,
     blurbs: {
       q: 'Lobs a "mud" boulder. Don\'t ask.',
@@ -83,6 +88,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🔆',
     color: '#facc15',
     tagline: 'Wind-warded solar beam caster',
+    speedLabel: 'Medium',
     role: ROLE_ZONER,
     blurbs: {
       q: 'Throws a tiny sun. Hot to the touch.',
@@ -95,6 +101,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '💨',
     color: '#22d3ee',
     tagline: 'Supersonic homing speedster',
+    speedLabel: 'Very Fast',
     role: ROLE_SKIRMISH,
     blurbs: {
       q: 'Thrown faster than you can blink.',
@@ -107,6 +114,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🗡️',
     color: '#eab308',
     tagline: 'Sword, shield & the hand of god',
+    speedLabel: 'Medium',
     role: ROLE_CONTROL,
     blurbs: {
       q: 'Throws a holy sword. Don\'t step on it.',
@@ -119,6 +127,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🔮',
     color: '#8b5cf6',
     tagline: 'Hexes, healing & a loyal Mr. Eyeball',
+    speedLabel: 'Medium',
     role: ROLE_SUMMONER,
     blurbs: {
       q: 'Straight-up arcane zap. Zero nonsense.',
@@ -130,15 +139,15 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
 
 /** Attack-type chips on skill cards (see AttackType in engine/types) */
 export const ATTACK_TYPE_META: Readonly<Record<AttackType, { label: string; icon: string; className: string }>> = {
-  projectile: { label: 'Projectile', icon: '🎯', className: 'bg-sky-400/15 text-sky-200 border-sky-300/30' },
-  melee: { label: 'Melee', icon: '👊', className: 'bg-orange-400/15 text-orange-200 border-orange-300/30' },
-  breath: { label: 'Breath', icon: '🔥', className: 'bg-red-500/15 text-red-200 border-red-400/35' },
-  beam: { label: 'Beam', icon: '🔆', className: 'bg-yellow-300/15 text-yellow-100 border-yellow-200/30' },
+  projectile: { label: 'Throw', icon: '🎯', className: 'bg-sky-400/15 text-sky-200 border-sky-300/30' },
   strike: { label: 'Strike', icon: '⚡', className: 'bg-amber-400/15 text-amber-200 border-amber-300/30' },
   defense: { label: 'Defense', icon: '🛡️', className: 'bg-emerald-400/15 text-emerald-200 border-emerald-300/30' },
   summon: { label: 'Summon', icon: '✨', className: 'bg-violet-400/15 text-violet-200 border-violet-300/30' },
   buff: { label: 'Buff', icon: '💪', className: 'bg-rose-400/15 text-rose-200 border-rose-300/30' },
-  mobility: { label: 'Mobility', icon: '🦘', className: 'bg-teal-400/15 text-teal-200 border-teal-300/30' },
+  mobility: { label: 'Move', icon: '💨', className: 'bg-teal-400/15 text-teal-200 border-teal-300/30' },
+  channeling: { label: 'Channel', icon: '⏳', className: 'bg-indigo-400/15 text-indigo-200 border-indigo-300/30' },
+  regen: { label: 'Regen', icon: '💚', className: 'bg-lime-400/15 text-lime-200 border-lime-300/30' },
+  dps: { label: 'DPS', icon: '🔥', className: 'bg-orange-500/15 text-orange-200 border-orange-400/35' },
 };
 
 /** Warriors with finished kits; the rest preview in 3D but arrive in Phase 5 */

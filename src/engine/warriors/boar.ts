@@ -125,7 +125,8 @@ export const BOAR_WARRIOR: WarriorDefinition = {
   },
   ultimate: {
     name: 'Rage',
-    attackType: 'buff',
+    attackType: 'mobility',
+    extraTags: ['buff'],
     shortLabel: 'RAGE',
     icon: '🔥',
     description: `Swell to ${BOAR_RAGE_SIZE_MULT}x your size (a much bigger target) and charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with a ${BOAR_RAGE_SHIELD} HP damage shield (when it breaks, your Rage ends and you charge home) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg, that follow the enemy and take two Mr. Eyeballs to stop. Raging shrugs off every slow (debuffs and Poop alike): they pause and come back once you are home. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune), still swollen for ${BOAR_RAGE_SWELL_AFTER_SEC}s once there (no shield). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown once Rage ends.`,

@@ -21,6 +21,16 @@ export const CAT_WARRIOR = createStandardKitWarrior({
     name: 'Double Paw',
     description: `Automatically launches 2 yarn balls every ${CAT_YARN_COOLDOWN_SEC}s.`,
   },
+  primary: {
+    name: 'Hairball',
+    shortLabel: 'Hair',
+    description: 'Hurls a hairball straight at your face.',
+    attackType: 'projectile',
+  },
+  classicSecondary: {
+    name: 'Yarnball',
+    shortLabel: 'Yarn',
+  },
   ultimate: {
     name: 'Cat Leap',
     shortLabel: 'LEAP',

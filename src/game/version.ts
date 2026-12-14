@@ -10,10 +10,10 @@
  */
 export const VERSION_MAJOR = 1;
 export const VERSION_REWORK = 7;
-export const VERSION_PATCH = 1;
+export const VERSION_PATCH = 2;
 
 /** Updated on X or Y releases; displayed in patch notes / title tooltip */
-export const PATCH_TITLE = 'Less wordy more playey';
+export const PATCH_TITLE = 'Better Menu';
 
 /** Compact badge string for the corner HUD (e.g., "v1.5.0") */
 export const GAME_VERSION = `v${VERSION_MAJOR}.${VERSION_REWORK}.${VERSION_PATCH}` as const;

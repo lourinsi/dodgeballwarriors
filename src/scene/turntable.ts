@@ -32,10 +32,10 @@ export const STAGE_HALF_GAP = 1.12;
 export const STAGE_SCALE = 1.22;
 /** Height of the pedestal top the figurines stand on */
 export const STAGE_TOP_Y = 0.09 * STAGE_SCALE;
-/** Camera: distance back from the pedestals, height, and look-at height */
-export const STAGE_CAM_DISTANCE = 7.9;
-export const STAGE_CAM_HEIGHT = 1.75;
-export const STAGE_LOOK_Y = 0.55;
+/** Camera: distance back from the pedestals, height, and look-at height (places pedestals in upper-middle window) */
+export const STAGE_CAM_DISTANCE = 8.4;
+export const STAGE_CAM_HEIGHT = 1.6;
+export const STAGE_LOOK_Y = -0.38;
 /** Each figurine turns a little toward the other */
 const INWARD_YAW = 0.38;
 

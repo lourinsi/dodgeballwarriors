@@ -105,10 +105,12 @@ export const WITCH_WARRIOR: WarriorDefinition = {
   ultimate: {
     name: 'Ritual',
     attackType: 'buff',
+    extraTags: ['regen'],
     shortLabel: 'RITUAL',
     icon: '🕯️',
     description: `Toggle a dark ritual: while it runs you move at ${Math.round(WITCH_RITUAL_SPEED_MULT * 100)}% speed but can still cast Q and W: every Q / W cast during the ritual costs ${n(WITCH_RITUAL_CAST_HP_COST)} HP and gets 50% cooldown reduction (cooldowns already running are unchanged), and your Hex Bolts fly at the spot the opponent stands on. Drop under ${n(WITCH_RITUAL_LOW_HP)} HP and you run out of blood: the ritual ends at once and its cooldown starts. Start it again while under ${n(WITCH_RITUAL_LOW_HP)} HP for a healing ritual: you are still slowed and cannot cast anything (not even Q), and the cooldown cut is off, but you regenerate ${n(WITCH_RITUAL_LOW_REGEN_HP)} HP every ${n(WITCH_RITUAL_LOW_REGEN_SEC)}s until it has refilled you to ${n(WITCH_RITUAL_RECOVER_HP)} HP, where it carries on as the casting ritual. Or end the healing ritual at ${n(WITCH_RITUAL_LOW_HP)} HP or more: the next ritual starts fresh. Damage never interrupts a healing ritual. A full toggle: press again to turn it off at any time. Turning it off starts a ${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown before it can go back on.`,
     maxCooldown: WITCH_RITUAL_COOLDOWN_SEC,
+    toggle: true,
     kind: 'stance',
   },
   onAutoAttackCycle: castHexBolt,
