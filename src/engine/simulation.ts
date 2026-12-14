@@ -11,6 +11,7 @@ import {
   GK_PARRY_BASE_DEG,
   GK_PARRY_EDGE_DEG,
   GK_PARRY_OFFSET_DEG,
+  GK_PARRY_MAX_HITS,
   GK_PARRY_SEC,
   FLICK_SIZE_MULT,
   GK_SWORD_GROUND_SEC,
@@ -45,6 +46,7 @@ import {
   SOS_CHANNEL_MAX_SEC,
   SOS_MIN_CHANNEL_SEC,
   SOS_TOO_SHORT_HINT_SEC,
+  SKILL_DENIED_HINT_SEC,
   SOS_MOVE_MULT,
   SOS_Q_INTERVAL_SEC,
   SOS_CRAMP_SEC,
@@ -61,6 +63,10 @@ import {
   SOLAR_WIND_SHRINK_SEC,
   SOLAR_WIND_SPEED_MULT,
   SOLAR_WIND_TURN_DEG_PER_SEC,
+  SUNRAY_CANCEL_DELAY_SEC,
+  SUNRAY_DURATION_SEC,
+  SUNRAY_END_ANIM_SEC,
+  SUNRAY_END_CAPTION_SEC,
   SUNRAY_PUSH_LOCK_SEC,
   SUNRAY_BLOCK_SLIDE_SEC,
   SUNRAY_BLOCK_CLEARANCE,
@@ -87,6 +93,8 @@ import {
   BOAR_RAGE_DURATION_SEC,
   BOAR_RAGE_HOLD_GAP_Z,
   BOAR_RAGE_MID_Z,
+  BOAR_RAGE_MUD_SEEK_ACCEL,
+  BOAR_RAGE_MUD_SEEK_SPEED,
   BOAR_RAGE_SHIELD,
   BOAR_BRAWL_DAMAGE,
   BOAR_BRAWL_GAP_Z,
@@ -98,6 +106,7 @@ import {
   TAUNT_COOLDOWN_SEC,
   TAUNT_DURATION_SEC,
   COUNTDOWN_SEC,
+  DEMZO_DIGEST_SEC,
   FIRST_ATTACK_DELAY_SEC,
   FIGHTER_RADIUS,
   HIT_FLASH_DURATION_SEC,
@@ -111,9 +120,13 @@ import {
   PLAYER_MIN_X,
   PROJECTILE_SPAWN_Y,
   SIMULATION_STEP_SEC,
+  SIPHON_BEAM_HEAL,
+  SIPHON_COOLDOWN_SEC,
+  SIPHON_MAX_STACKS,
   STANDARD_ATTACK_DAMAGE,
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
+  SUNRAY_MUZZLE_OFFSET,
   THROW_ANIM_DURATION_SEC,
   ULT_WINION_ABSORB,
   ULT_WINION_SHRINK_MULT,
@@ -163,7 +176,13 @@ import {
   getWarriorDefinition,
   isWarriorId,
 } from './warriors/registry';
-import { sunrayBeam, sunrayHitsBody } from './warriors/sunray';
+import { fighterSunrayBeam, sunrayBeam, sunrayHitsBody } from './warriors/sunray';
+import {
+  computeDemzoMouth,
+  DEMZO_MOUTH_LOCAL_Y,
+  DEMZO_MOUTH_LOCAL_Z,
+  siphonScale,
+} from './warriors/demzo';
 import { isUltActive, isUltReady } from './ultReady';
 import { currentMoveSpeed, isSlowed } from './movement';
 import { isBoarRaging } from './warriors/boar';
@@ -250,6 +269,9 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     sunrayTimer: 0,
     sunrayX: 0,
     sunrayTickTimer: 0,
+    sunrayEndTimer: 0,
+    sunrayEndCaptionTimer: 0,
+    sunrayEndCount: 0,
     sunrayPushTimer: 0,
     sunraySlideTimer: 0,
     sunraySlideFromX: 0,
@@ -283,15 +305,23 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     sosChanneling: false,
     sosCharge: 0,
     sosTooShortTimer: 0,
+    skillDeniedTimer: 0,
+    skillDeniedReason: '',
     siphonStacks: 0,
     demzoDigestTimer: 0,
     demzoGrabTimer: 0,
     demzoGrabX: 0,
     demzoGrabZ: 0,
+    demzoGulpingSunray: false,
+    demzoGulpTime: 0,
+    demzoMouthX: 0,
+    demzoMouthY: DEMZO_MOUTH_LOCAL_Y,
+    demzoMouthZ: (isTeam0 ? P1_BASELINE_Z : P2_BASELINE_Z) + (isTeam0 ? -1 : 1) * DEMZO_MOUTH_LOCAL_Z,
     demzoHellfireCastTimer: 0,
     hellfireTickTimer: 0,
     gkShieldUp: false,
     gkParryTimer: 0,
+    gkParryHits: 0,
     gkCastTimer: 0,
     gkHandActive: false,
     gkHandAge: 0,
@@ -373,7 +403,8 @@ function createWinionPool(): Winion[] {
 
 function buildFighterHud(
   fighter: FighterState,
-  _projectiles: readonly Projectile[],
+  opponent: Readonly<FighterState>,
+  projectiles: readonly Projectile[],
   winions: readonly Winion[],
 ): FighterHud {
   const warrior = getWarriorDefinition(fighter.warriorId);
@@ -412,6 +443,9 @@ function buildFighterHud(
     sunWindArmed: fighter.sunWindArmed,
     sunWindLeft: fighter.sunWindArmed ? Math.max(0, fighter.sunWindTimer) : 0,
     sunrayActive: fighter.sunrayTimer > 0,
+    sunrayCanCancel:
+      fighter.sunrayTimer > 0 &&
+      SUNRAY_DURATION_SEC - fighter.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6,
     sunrayX: fighter.sunrayX,
     inkStacks: fighter.inkStacks,
     speedOfSoundActive: fighter.speedOfSoundTimer > 0,
@@ -421,6 +455,10 @@ function buildFighterHud(
     ultStance: warrior.ultimate.kind === 'stance',
     siphonStacks: fighter.siphonStacks,
     digesting: fighter.demzoDigestTimer > 0,
+    gulpingSunray: fighter.demzoGulpingSunray,
+    demzoMouthX: fighter.demzoMouthX,
+    demzoMouthY: fighter.demzoMouthY,
+    demzoMouthZ: fighter.demzoMouthZ,
     gkShieldUp: fighter.gkShieldUp,
     gkCasting: fighter.gkCastTimer > 0,
     hellfireCasting: fighter.demzoHellfireCastTimer > 0,
@@ -432,10 +470,12 @@ function buildFighterHud(
     winionCount,
     tentacleOut: fighter.tentacleWhipTimer > 0,
     gkParryLeft: fighter.gkShieldUp ? Math.max(0, fighter.gkParryTimer) : 0,
+    gkParryHitsLeft: fighter.gkShieldUp ? Math.max(0, GK_PARRY_MAX_HITS - fighter.gkParryHits) : 0,
     slowed: isSlowed(fighter),
     qName: warrior.primary?.shortLabel ?? 'Toss',
     qFullName: warrior.primary?.name ?? 'Toss',
     hasSecondary: warrior.secondary !== undefined,
+    wGateReason: warrior.secondary?.castGate ? warrior.secondary.castGate(fighter, projectiles, opponent) : null,
     wName: warrior.secondary?.name ?? 'Quick',
     wShortLabel: warrior.secondary?.shortLabel ?? 'QUICK',
     // Max = the cooldown the last cast actually got (halved if cast during the Ritual)
@@ -466,8 +506,8 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
     hitstopTimer: source.hitstopTimer,
     fighters: [f0, f1],
     fightersHud: [
-      buildFighterHud(f0, source.projectiles, source.winions),
-      buildFighterHud(f1, source.projectiles, source.winions),
+      buildFighterHud(f0, f1, source.projectiles, source.winions),
+      buildFighterHud(f1, f0, source.projectiles, source.winions),
     ],
     projectiles: source.projectiles.map((p) => ({ ...p })),
     impacts: source.impacts.map((imp) => ({ ...imp })),
@@ -498,6 +538,8 @@ export class GameSimulation {
   private gameplayMode: GameplayMode = 'standard';
   private state: GameStateSnapshot;
   private events: SimEvent[] = [];
+  /** Prevents double-decrementing W / digest timers on the same tick a Sunray Gulp ends */
+  private readonly gulpEndedAtTick: [number, number] = [-1, -1];
   /** Inputs of the latest combat tick (no taunts): online snapshots carry them for extrapolation */
   private readonly lastInputs: [PlayerInput, PlayerInput] = [
     createEmptyPlayerInput(),
@@ -525,7 +567,7 @@ export class GameSimulation {
       nextEntityId: 1,
       hitstopTimer: 0,
       fighters: [f0, f1],
-      fightersHud: [buildFighterHud(f0, [], []), buildFighterHud(f1, [], [])],
+      fightersHud: [buildFighterHud(f0, f1, [], []), buildFighterHud(f1, f0, [], [])],
       projectiles: [],
       impacts: [],
       winions: createWinionPool(),
@@ -549,6 +591,8 @@ export class GameSimulation {
     }
     this.state = this.createInitialState();
     this.events = [];
+    this.gulpEndedAtTick[0] = -1;
+    this.gulpEndedAtTick[1] = -1;
     const idle = createEmptyPlayerInput();
     copyInputInto(this.lastInputs[0], idle);
     copyInputInto(this.lastInputs[1], idle);
@@ -615,10 +659,8 @@ export class GameSimulation {
     return target.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
   }
 
-  /** Boar E Rage: charge to the midline with a damage shield (updateBoarRage runs it) */
+  /** Boar E Rage: charge to the midline with a damage shield (cooldown starts once Rage ends) */
   public startBoarRage(fighter: FighterState): void {
-    // Cast: the cooldown starts now
-    fighter.ultCooldown = fighter.ultMaxCooldown;
     fighter.boarRageTimer = BOAR_RAGE_DURATION_SEC;
     fighter.boarDashingMid = true;
     fighter.boarDashingHome = false;
@@ -718,7 +760,7 @@ export class GameSimulation {
       fighter.z = approach(fighter.z, holdZ, step);
       if (fighter.boarDashingMid && fighter.z === holdZ) fighter.boarDashingMid = false;
       if (fighter.boarRageTimer > 0) return;
-      // Time's up: drop the shield and charge home (the cooldown has run since the cast)
+      // Time's up: drop the shield and charge home (cooldown starts once he is back home)
       fighter.boarDashingMid = false;
       fighter.boarRageShield = 0;
       fighter.boarDashingHome = true;
@@ -735,7 +777,10 @@ export class GameSimulation {
     if (fighter.boarDashingHome) {
       const home = fighter.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
       fighter.z = approach(fighter.z, home, step);
-      if (fighter.z === home) fighter.boarDashingHome = false;
+      if (fighter.z === home) {
+        fighter.boarDashingHome = false;
+        fighter.ultCooldown = fighter.ultMaxCooldown;
+      }
     }
   }
 
@@ -867,7 +912,7 @@ export class GameSimulation {
       nextEntityId: snapshot.nextEntityId,
       hitstopTimer: snapshot.hitstopTimer,
       fighters: [f0, f1],
-      fightersHud: [buildFighterHud(f0, projectiles, winions), buildFighterHud(f1, projectiles, winions)],
+      fightersHud: [buildFighterHud(f0, f1, projectiles, winions), buildFighterHud(f1, f0, projectiles, winions)],
       projectiles,
       impacts: snapshot.impacts.map((imp) => ({ ...imp })),
       winions,
@@ -876,8 +921,8 @@ export class GameSimulation {
     if (!prediction || !predicted || !wasPlaying || snapshot.phase !== 'playing') return 0;
     const fighter = this.state.fighters[prediction.team];
     if (fighter.warriorId !== predicted.warriorId || !Number.isFinite(prediction.pastPredictedX)) return 0;
-    // Host-driven motion (God's Hand throw) is authoritative: take it as-is
-    if (fighter.knockbackTimer > 0) return fighter.x - localX;
+    // Host-driven motion / locks (God's Hand throw, Sunray Gulp) are authoritative: take them as-is
+    if (fighter.knockbackTimer > 0 || fighter.demzoGulpingSunray) return fighter.x - localX;
 
     const divergence = fighter.x - prediction.pastPredictedX;
     const step =
@@ -897,6 +942,92 @@ export class GameSimulation {
     durationSec: number,
   ): void {
     fighter.statuses[status] = Math.max(fighter.statuses[status], durationSec);
+    if (status === 'slowed' && durationSec > 0 && fighter.demzoGulpingSunray) {
+      this.endSunrayGulp(fighter, true);
+    }
+  }
+
+  /**
+   * Demzo W vs active enemy Sunray: physically grabs the beam at `(grabX, grabZ)` and pulls
+   * it straight into Demzo's mouth, locking Demzo in place and pausing Soul Siphon's cooldown
+   * and digest timer until the beam ends or Demzo is interrupted.
+   */
+  public startSunrayGulp(demzo: FighterState, sun: FighterState, grabX: number, grabZ: number): void {
+    demzo.demzoGulpingSunray = true;
+    demzo.demzoGulpTime = 0;
+    demzo.demzoGrabX = grabX;
+    demzo.demzoGrabZ = grabZ;
+    demzo.demzoGrabTimer = 0;
+    if (demzo.demzoHellfireCastTimer > 0) {
+      demzo.demzoHellfireCastTimer = 0;
+      demzo.ultCooldown = demzo.ultMaxCooldown;
+    }
+    demzo.vx = 0;
+    demzo.moveSpeed = 0;
+    demzo.queuedThrow = null;
+    this.syncGrabbedSunray(sun, demzo);
+    this.noteSkillCast(demzo, 'w');
+    this.emit({
+      type: 'sunray_gulp_start',
+      team: demzo.team,
+      x: demzo.x,
+      z: demzo.z,
+      grabX,
+      grabZ,
+    });
+  }
+
+  /** Updates Demzo's mouth world coordinates and locks Sun's beam aim straight into his jaws */
+  private syncGrabbedSunray(sun: FighterState, demzo: FighterState): void {
+    const mouth = computeDemzoMouth(demzo, sun);
+    demzo.demzoMouthX = mouth.x;
+    demzo.demzoMouthY = mouth.y;
+    demzo.demzoMouthZ = mouth.z;
+    const startX = sun.x;
+    const startZ = sun.z + sun.facingZ * SUNRAY_MUZZLE_OFFSET;
+    const targetZ = sun.facingZ * Math.abs(P1_BASELINE_Z);
+    const dz = mouth.z - startZ;
+    const aimX =
+      Math.abs(dz) > 1e-6
+        ? startX + ((mouth.x - startX) * (targetZ - startZ)) / dz
+        : mouth.x;
+    sun.sunrayX = clamp(aimX, PLAYER_MIN_X, PLAYER_MAX_X);
+    sun.sunraySlideTimer = 0;
+    sun.sunrayPushTimer = 0;
+  }
+
+  /**
+   * Releases a grabbed Sunray (beam ended or Demzo was interrupted), restores Demzo's base
+   * move speed (any interrupting slow debuff still applies), and starts Demzo's digestion
+   * timer (2.0s); Soul Siphon's cooldown (3.0s) starts once digestion finishes.
+   */
+  private endSunrayGulp(demzo: FighterState, emitInterrupt: boolean): void {
+    if (!demzo.demzoGulpingSunray) return;
+    demzo.demzoGulpingSunray = false;
+    demzo.demzoGulpTime = 0;
+    const raging = isBoarRaging(demzo);
+    demzo.moveSpeed =
+      getWarriorDefinition(demzo.warriorId).baseMoveSpeed *
+      (demzo.speedOfSoundTimer > 0 ? SOS_MOVE_MULT : 1) *
+      (raging ? 1 : 1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * demzo.poopStacks));
+    demzo.demzoDigestTimer = DEMZO_DIGEST_SEC;
+    this.gulpEndedAtTick[demzo.team] = this.state.tick;
+    const mouth = computeDemzoMouth(demzo, null);
+    demzo.demzoMouthX = mouth.x;
+    demzo.demzoMouthY = mouth.y;
+    demzo.demzoMouthZ = mouth.z;
+    const foe = this.getOpponent(demzo);
+    const interrupted = emitInterrupt || foe.sunrayTimer > 0;
+    this.emit({
+      type: 'sunray_gulp_end',
+      team: demzo.team,
+      x: demzo.x,
+      z: demzo.z,
+      interrupted,
+    });
+    if (emitInterrupt) {
+      this.emit({ type: 'interrupt', team: demzo.team, x: demzo.x, z: demzo.z });
+    }
   }
 
   /**
@@ -926,6 +1057,8 @@ export class GameSimulation {
       swapHand?: boolean;
       radius?: number;
       homing?: boolean;
+      /** Bends toward the target's current x while the target is still ahead (raging mud) */
+      seeking?: boolean;
       isInk?: boolean;
       /** Box hitbox half-width on x (radius is then the half-depth) */
       halfWidth?: number;
@@ -984,6 +1117,7 @@ export class GameSimulation {
       projectile.homingPhase = 'pre_midline';
       projectile.homingTimer = 0;
     }
+    if (opts.seeking) projectile.seeking = true;
     if (opts.isInk) projectile.isInk = true;
     if (opts.halfWidth) projectile.halfWidth = opts.halfWidth;
     if (opts.stunOnHit) projectile.stunOnHit = opts.stunOnHit;
@@ -1112,20 +1246,21 @@ export class GameSimulation {
       this.updateFighterTimersAndJump(fighter, dt);
       const warrior = getWarriorDefinition(fighter.warriorId);
 
-      // Skill locks: Sunray channel / God's Knight casting root the fighter (Demzo digesting
-      // only slows him and blocks Q + E), casting blocks Q + W (+ E, already on CD)
+      // Skill locks: the Sunray channel roots Sun; God's Knight casting God's Hand blocks his
+      // Q + W (+ E, already on CD) but he keeps moving
       const channeling = fighter.sunrayTimer > 0;
       const casting = fighter.gkCastTimer > 0;
       // Witch Ritual: she crawls at 15% speed and can cast throughout (Q / W cast during it
       // get 50% CDR); it drains her HP instead of healing (updateWitchRitual)
       // Only the Sunray (and a knockback shove) holds a fighter in place; self-casts just slow
       // (currentMoveSpeed)
-      // A Boar vs Boar brawl locks both in place too (updateBoarRage positions them)
-      const rooted = fighter.knockbackTimer > 0 || fighter.boarBrawlTimer > 0;
+      // A Boar vs Boar brawl or Sunray Gulp locks the fighter in place
+      const rooted = fighter.knockbackTimer > 0 || fighter.boarBrawlTimer > 0 || fighter.demzoGulpingSunray;
       if (channeling) {
-        // moveX steers the beam lane instead of Sun (not while it is slapped away)
+        // moveX steers the beam lane instead of Sun (not while slapped away or grabbed by Demzo)
+        const foe = this.getOpponent(fighter);
         fighter.vx = 0;
-        if (fighter.sunrayPushTimer <= 0) fighter.sunrayX = clamp(
+        if (fighter.sunrayPushTimer <= 0 && !foe.demzoGulpingSunray) fighter.sunrayX = clamp(
           fighter.sunrayX + clamp(input.moveX, -1, 1) * SUNRAY_STEER_SPEED * dt,
           PLAYER_MIN_X,
           PLAYER_MAX_X,
@@ -1143,18 +1278,27 @@ export class GameSimulation {
         fighter.vx = 0;
       }
 
+      if (fighter.warriorId === 'demzo' && !fighter.demzoGulpingSunray) {
+        const mouth = computeDemzoMouth(fighter, null);
+        fighter.demzoMouthX = mouth.x;
+        fighter.demzoMouthY = mouth.y;
+        fighter.demzoMouthZ = mouth.z;
+      }
+
       if (!channeling) {
-        // Charging Speed of Sound: no casting at all until the channel ends
+        // Charging Speed of Sound or gulping Sunray: no casting at all until the channel ends
         const brawling = fighter.boarBrawlTimer > 0;
+        const gulping = fighter.demzoGulpingSunray;
         // Witch's Ritual under WITCH_RITUAL_LOW_HP ("not enough blood"): no casting at all until she is back up
         const lowBlood = fighter.witchChanneling && fighter.hp < WITCH_RITUAL_LOW_HP;
         const qBlocked =
           casting ||
           brawling ||
+          gulping ||
           lowBlood ||
           fighter.sosChanneling ||
           (warrior.canPrimary !== undefined && !warrior.canPrimary(fighter, this));
-        const wBlocked = casting || brawling || lowBlood || fighter.sosChanneling;
+        const wBlocked = casting || brawling || gulping || lowBlood || fighter.sosChanneling;
         if (this.gameplayMode === 'classic') {
           if (fighter.queuedThrow && fighter.throwLockout <= 0) {
             const queued = fighter.queuedThrow;
@@ -1162,7 +1306,15 @@ export class GameSimulation {
             if (queued === 'q' ? !qBlocked : !wBlocked) this.tryManualThrow(fighter, queued);
           }
           if (input.q && !qBlocked) this.tryManualThrow(fighter, 'q');
-          if (input.w && !wBlocked) {
+          // A gated W (e.g. Soul Siphon with nothing in reach) is disabled: a fresh press only
+          // gets the warrior's "can't" line and the denied sound
+          const wGate =
+            input.w && !wBlocked && fighter.wCooldown <= 0 && warrior.secondary?.castGate
+              ? warrior.secondary.castGate(fighter, this.state.projectiles, this.getOpponent(fighter))
+              : null;
+          if (wGate !== null) {
+            if (!fighter.wWasDown) this.denySkill(fighter, 'w', wGate);
+          } else if (input.w && !wBlocked) {
             // Toggles flip once per fresh press; everything else is a throw-like cast
             if (warrior.secondary?.toggle) {
               if (!fighter.wWasDown && fighter.wCooldown <= 0 && warrior.secondary.onUse(fighter, this)) {
@@ -1176,18 +1328,33 @@ export class GameSimulation {
           this.tickAutoAttack(fighter, dt, qBlocked, wBlocked);
         }
         if (warrior.ultimate.kind === 'channel') {
-          this.updateSosChannel(fighter, input.ult, dt, casting);
+          this.updateSosChannel(fighter, input.ult, dt, casting || gulping);
         } else if (warrior.ultimate.kind === 'stance') {
           // One action per press (start / cancel); the kit owns its cooldown
-          if (input.ult && !fighter.ultWasDown && !casting && warrior.onUseUltimate(fighter, this)) {
+          if (input.ult && !fighter.ultWasDown && !casting && !gulping && warrior.onUseUltimate(fighter, this)) {
             this.noteSkillCast(fighter, 'e');
           }
-        } else if (input.ult && !casting) {
+        } else if (input.ult && !casting && !gulping) {
           this.tryUseUltimate(fighter);
         }
-      } else if (warrior.secondary?.castWhileChanneling && fighter.wCooldown <= 0 && (this.gameplayMode !== 'classic' || input.w)) {
-        // Solar Wind can be armed mid-Sunray (it only arms; its cooldown starts when it ends)
-        warrior.secondary.onUse(fighter, this);
+      } else {
+        // Sunray can be cancelled by pressing E again once SUNRAY_CANCEL_DELAY_SEC has elapsed
+        if (
+          input.ult &&
+          !fighter.ultWasDown &&
+          SUNRAY_DURATION_SEC - fighter.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6
+        ) {
+          this.endSunray(fighter, true);
+        }
+        if (
+          fighter.sunrayTimer > 0 &&
+          warrior.secondary?.castWhileChanneling &&
+          fighter.wCooldown <= 0 &&
+          (this.gameplayMode !== 'classic' || input.w)
+        ) {
+          // Solar Wind can be armed mid-Sunray (it only arms; its cooldown starts when it ends)
+          warrior.secondary.onUse(fighter, this);
+        }
       }
       fighter.wWasDown = input.w;
       fighter.ultWasDown = input.ult;
@@ -1248,13 +1415,34 @@ export class GameSimulation {
     // Cooldowns always tick at normal speed; the Ritual's CDR is applied when a skill is cast
     fighter.ultCooldown = Math.max(0, fighter.ultCooldown - dt);
     fighter.qCooldown = Math.max(0, fighter.qCooldown - dt);
-    fighter.wCooldown = Math.max(0, fighter.wCooldown - dt);
-    fighter.demzoDigestTimer = Math.max(0, fighter.demzoDigestTimer - dt);
+    // While gulping Sunray, Soul Siphon's cooldown and digest timer stay paused until the gulp ends
+    if (!fighter.demzoGulpingSunray && this.gulpEndedAtTick[fighter.team] !== this.state.tick) {
+      fighter.wCooldown = Math.max(0, fighter.wCooldown - dt);
+      if (fighter.demzoDigestTimer > 0) {
+        fighter.demzoDigestTimer = Math.max(0, fighter.demzoDigestTimer - dt);
+        if (fighter.demzoDigestTimer <= 0) {
+          fighter.wCdMult = this.castCooldownMult(fighter);
+          fighter.wCooldown = SIPHON_COOLDOWN_SEC * fighter.wCdMult;
+        }
+      }
+    }
     fighter.demzoGrabTimer = Math.max(0, fighter.demzoGrabTimer - dt);
     fighter.hellfireTickTimer = Math.max(0, fighter.hellfireTickTimer - dt);
-    fighter.gkCastTimer = Math.max(0, fighter.gkCastTimer - dt);
-    fighter.demzoHellfireCastTimer = Math.max(0, fighter.demzoHellfireCastTimer - dt);
+    if (fighter.gkCastTimer > 0) {
+      fighter.gkCastTimer = Math.max(0, fighter.gkCastTimer - dt);
+      if (fighter.gkCastTimer <= 0) {
+        fighter.ultCooldown = fighter.ultMaxCooldown;
+      }
+    }
+    if (fighter.demzoHellfireCastTimer > 0) {
+      fighter.demzoHellfireCastTimer = Math.max(0, fighter.demzoHellfireCastTimer - dt);
+      if (fighter.demzoHellfireCastTimer <= 0) {
+        fighter.ultCooldown = fighter.ultMaxCooldown;
+      }
+    }
     fighter.sunrayPushTimer = Math.max(0, fighter.sunrayPushTimer - dt);
+    fighter.sunrayEndTimer = Math.max(0, fighter.sunrayEndTimer - dt);
+    fighter.sunrayEndCaptionTimer = Math.max(0, fighter.sunrayEndCaptionTimer - dt);
     fighter.tentacleFlickTimer = Math.max(0, fighter.tentacleFlickTimer - dt);
     if (fighter.knockbackTimer > 0) this.updateKnockback(fighter, dt);
 
@@ -1263,17 +1451,18 @@ export class GameSimulation {
     // Movement speed: Speed of Sound boost, Iron Hide weight (Boar), Poop stacks last all match
     // (a raging Boar ignores Poop until the Rage ends)
     const raging = isBoarRaging(fighter);
-    fighter.moveSpeed =
-      getWarriorDefinition(fighter.warriorId).baseMoveSpeed *
-      (fighter.speedOfSoundTimer > 0 ? SOS_MOVE_MULT : 1) *
-      (fighter.warriorId === 'boar'
-        ? fighter.hideState === 'up'
-          ? IRON_HIDE_UP_MOVE_MULT
-          : fighter.hideState === 'broken'
-            ? IRON_HIDE_DOWN_MOVE_MULT
-            : 1
-        : 1) *
-      (raging ? 1 : 1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks));
+    fighter.moveSpeed = fighter.demzoGulpingSunray
+      ? 0
+      : getWarriorDefinition(fighter.warriorId).baseMoveSpeed *
+        (fighter.speedOfSoundTimer > 0 ? SOS_MOVE_MULT : 1) *
+        (fighter.warriorId === 'boar'
+          ? fighter.hideState === 'up'
+            ? IRON_HIDE_UP_MOVE_MULT
+            : fighter.hideState === 'broken'
+              ? IRON_HIDE_DOWN_MOVE_MULT
+              : 1
+          : 1) *
+        (raging ? 1 : 1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks));
     fighter.throwLockout = Math.max(0, fighter.throwLockout - dt);
     fighter.tauntCooldown = Math.max(0, fighter.tauntCooldown - dt);
 
@@ -1289,6 +1478,7 @@ export class GameSimulation {
       fighter.statuses.invulnerable - dt,
     );
     fighter.sosTooShortTimer = Math.max(0, fighter.sosTooShortTimer - dt);
+    fighter.skillDeniedTimer = Math.max(0, fighter.skillDeniedTimer - dt);
     // Rage pauses every slow on Boar: the time left comes back once he is home
     if (!raging) {
       fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
@@ -1306,6 +1496,10 @@ export class GameSimulation {
       return;
     }
     if (fighter.jumpDuration > 0) {
+      const warrior = getWarriorDefinition(fighter.warriorId);
+      if ((warrior.ultimate.kind ?? 'leap') === 'leap' && warrior.ultimate.cooldownOnEnd) {
+        fighter.ultCooldown = fighter.ultMaxCooldown;
+      }
       this.emit({
         type: 'jump_land',
         team: fighter.team,
@@ -1369,10 +1563,13 @@ export class GameSimulation {
           this.emit({ type: 'tentacle_slap', team: fighter.team, x: fighter.tentacleLaneX, z: fighter.tentacleTargetZ, hit: false, damage: 0 });
         }
       }
-      // Sweep a fixed length toward the enemy (skipped when the tentacle was stopped)
-      if (fighter.tentacleWhipBlockedAt < 0 && elapsed >= TENTACLE_WHIP_APEX_SEC - 1e-6) {
+      // Sweep a fixed length toward the enemy (skipped when the tentacle was stopped or burned)
+      if (fighter.tentacleWhipTimer > 0 && fighter.tentacleWhipBlockedAt < 0 && elapsed >= TENTACLE_WHIP_APEX_SEC - 1e-6) {
         this.updateTentacleSweep(fighter, elapsed, dt);
         if (this.state.status !== 'playing') return;
+      }
+      if (fighter.tentacleWhipTimer <= 0) {
+        fighter.ultCooldown = fighter.ultMaxCooldown;
       }
     }
 
@@ -1385,9 +1582,9 @@ export class GameSimulation {
     if (fighter.speedOfSoundTimer > 0) {
       fighter.speedOfSoundTimer -= dt;
       if (fighter.speedOfSoundTimer <= 0) {
-        // Supersonic over: back to the normal Q rhythm, with Q ready right away (the
-        // cooldown has run since it was cast)
+        // Supersonic over: back to the normal Q rhythm, with Q ready right away; cooldown starts now
         fighter.speedOfSoundTimer = 0;
+        fighter.ultCooldown = fighter.ultMaxCooldown;
         fighter.attackInterval = getWarriorDefinition(fighter.warriorId).attackInterval;
         fighter.attackTimer = 0;
         fighter.qCooldown = 0;
@@ -1414,15 +1611,30 @@ export class GameSimulation {
       }
     }
 
-    if (fighter.sunrayTimer > 0) {
-      // A blocked beam slides quickly off the blocker (ease-out)
-      if (fighter.sunraySlideTimer > 0) {
-        fighter.sunraySlideTimer = Math.max(0, fighter.sunraySlideTimer - dt);
-        const p = 1 - fighter.sunraySlideTimer / SUNRAY_BLOCK_SLIDE_SEC;
-        const ease = 1 - (1 - p) * (1 - p) * (1 - p);
-        fighter.sunrayX = fighter.sunraySlideFromX + (fighter.sunraySlideToX - fighter.sunraySlideFromX) * ease;
+    if (fighter.demzoGulpingSunray) {
+      const foe = this.getOpponent(fighter);
+      if (foe.sunrayTimer <= 0 || foe.hp <= 0 || fighter.hp <= 0) {
+        this.endSunrayGulp(fighter, false);
+      } else {
+        fighter.demzoGulpTime += dt;
+        this.syncGrabbedSunray(foe, fighter);
       }
-      this.checkSunrayDeflect(fighter);
+    }
+
+    if (fighter.sunrayTimer > 0) {
+      const foe = this.getOpponent(fighter);
+      if (foe.demzoGulpingSunray) {
+        this.syncGrabbedSunray(fighter, foe);
+      } else {
+        // A blocked beam slides quickly off the blocker (ease-out)
+        if (fighter.sunraySlideTimer > 0) {
+          fighter.sunraySlideTimer = Math.max(0, fighter.sunraySlideTimer - dt);
+          const p = 1 - fighter.sunraySlideTimer / SUNRAY_BLOCK_SLIDE_SEC;
+          const ease = 1 - (1 - p) * (1 - p) * (1 - p);
+          fighter.sunrayX = fighter.sunraySlideFromX + (fighter.sunraySlideToX - fighter.sunraySlideFromX) * ease;
+        }
+        this.checkSunrayDeflect(fighter);
+      }
       fighter.sunrayTimer -= dt;
       fighter.sunrayTickTimer -= dt;
       if (fighter.sunrayTickTimer <= 1e-6) {
@@ -1430,9 +1642,32 @@ export class GameSimulation {
         this.sunrayTick(fighter);
       }
       if (fighter.sunrayTimer <= 1e-6) {
-        fighter.sunrayTimer = 0;
-        fighter.sunrayTickTimer = 0;
+        this.endSunray(fighter, false);
       }
+    }
+  }
+
+  /** Sunray over (natural finish, manual cancel, or interrupt): clears the beam, plays shrink-to-mouth anim + caption, and starts cooldown */
+  private endSunray(fighter: FighterState, cancelled = false): void {
+    if (fighter.sunrayTimer <= 0) return;
+    fighter.sunrayTimer = 0;
+    fighter.sunrayTickTimer = 0;
+    fighter.sunrayPushTimer = 0;
+    fighter.sunraySlideTimer = 0;
+    fighter.sunrayEndTimer = SUNRAY_END_ANIM_SEC;
+    fighter.sunrayEndCaptionTimer = SUNRAY_END_CAPTION_SEC;
+    fighter.sunrayEndCount += 1;
+    fighter.ultCooldown = fighter.ultMaxCooldown;
+    this.emit({
+      type: 'sunray_end',
+      team: fighter.team,
+      x: fighter.x,
+      z: fighter.z,
+      cancelled,
+    });
+    const foe = this.getOpponent(fighter);
+    if (foe.demzoGulpingSunray) {
+      this.endSunrayGulp(foe, false);
     }
   }
 
@@ -1622,6 +1857,7 @@ export class GameSimulation {
     proj.dodgedBy = undefined;
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
+    proj.seeking = undefined;
     proj.flickBounces = FLICK_MAX_BOUNCES;
     proj.flickedAt = proj.age;
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
@@ -1652,15 +1888,17 @@ export class GameSimulation {
     proj.dodgedBy = undefined;
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
+    proj.seeking = undefined;
     proj.flickBounces = FLICK_MAX_BOUNCES;
     proj.flickedAt = proj.age;
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
   }
 
   /**
-   * The Aegis' first hit starts its active parry window (later hits inside it change nothing).
-   * `hitstop` false skips the impact freeze (a Sunray pressed onto the shield re-blocks every
-   * few frames: only the block that opens the window freezes)
+   * The Aegis blocked a hit (the hit itself is already parried / blocked by the caller). The
+   * first hit starts its active parry window; every hit counts, and the GK_PARRY_MAX_HITS-th
+   * breaks the shield early (cooldown starts). `hitstop` false skips the impact freeze (a
+   * Sunray steered back onto the shield re-blocks: only the block that opens the window freezes)
    */
   private startAegisParry(gk: FighterState, hitstop = true): void {
     if (gk.gkParryTimer <= 0) {
@@ -1668,12 +1906,15 @@ export class GameSimulation {
       hitstop = true;
     }
     if (hitstop) this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+    gk.gkParryHits += 1;
+    if (gk.gkParryHits >= GK_PARRY_MAX_HITS) this.endAegis(gk);
   }
 
   /** The Aegis parry window is over: the shield drops and its cooldown starts */
   private endAegis(gk: FighterState): void {
     gk.gkShieldUp = false;
     gk.gkParryTimer = 0;
+    gk.gkParryHits = 0;
     gk.wCdMult = this.castCooldownMult(gk);
     gk.wCooldown = GK_AEGIS_COOLDOWN_SEC * gk.wCdMult;
   }
@@ -1944,10 +2185,11 @@ export class GameSimulation {
       // Out toward the sideline on the ball's side of Sun (dead-on: the roomier side)
       proj.windSide =
         Math.abs(dx) > 0.05 ? (dx > 0 ? 1 : -1) : Math.abs(proj.vx) > 0.05 ? (proj.vx > 0 ? 1 : -1) : sun.x >= 0 ? -1 : 1;
-      // The wind takes over the ball's flight: a Homing Ball stops chasing, a Hellfire
-      // column stops fanning out (it keeps its current width)
+      // The wind takes over the ball's flight: a Homing Ball (or raging mud) stops chasing,
+      // a Hellfire column stops fanning out (it keeps its current width)
       proj.homingPhase = undefined;
       proj.homingTimer = undefined;
+      proj.seeking = undefined;
       proj.spreadLane = undefined;
     }
     const side = proj.windSide ?? 1;
@@ -1962,14 +2204,34 @@ export class GameSimulation {
     return this.shrinkProjectileInWind(proj, dt);
   }
 
-  /** One Sunray damage tick down the beam lane (full court length) */
+  /** One Sunray damage tick down the beam lane (or gulp heal + stack tick while grabbed by Demzo) */
   private sunrayTick(sun: FighterState): void {
+    const target = this.getOpponent(sun);
+    if (target.demzoGulpingSunray) {
+      const prevHp = target.hp;
+      target.hp = Math.min(target.maxHp, target.hp + SIPHON_BEAM_HEAL);
+      const hpGained = target.hp - prevHp;
+      const prevStacks = target.siphonStacks;
+      target.siphonStacks = Math.min(SIPHON_MAX_STACKS, target.siphonStacks + 1);
+      const grew = target.siphonStacks > prevStacks;
+      target.radius = FIGHTER_RADIUS * siphonScale(target.siphonStacks);
+      this.syncGrabbedSunray(sun, target);
+      this.emit({
+        type: 'sunray_gulp_tick',
+        team: target.team,
+        x: target.x,
+        z: target.z,
+        hpGained,
+        stacks: target.siphonStacks,
+        grew,
+      });
+      return;
+    }
     // Sliding off a blocker: no damage until it has cleared them
     if (sun.sunraySlideTimer > 0) return;
-    const target = this.getOpponent(sun);
     if (this.isInvulnerable(target)) return;
     // The hitbox is the drawn beam itself (angled capsule, tip included)
-    const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX);
+    const beam = fighterSunrayBeam(sun, target);
     if (!sunrayHitsBody(beam, target.x, target.z, target.radius)) return;
     // A raised Divine Aegis (its whole parry window) or an armed Flick blocks the beam instead:
     // a blocker never takes Sunray damage while it is up
@@ -2009,8 +2271,8 @@ export class GameSimulation {
   public startGodsHand(gk: FighterState): void {
     const opponent = this.getOpponent(gk);
     const targetX = gk.x;
+    // No slow: he keeps moving at full speed (only his Q / W wait out the cast)
     gk.gkCastTimer = GODS_HAND_CAST_SEC;
-    gk.vx = 0;
     gk.gkHandActive = true;
     gk.gkHandAge = 0;
     gk.gkHandEdge = Math.abs(targetX) < GODS_HAND_EDGE_X ? 0 : targetX < 0 ? -1 : 1;
@@ -2086,9 +2348,12 @@ export class GameSimulation {
       this.endWitchRitual(target);
       interrupted = true;
     }
+    if (target.demzoGulpingSunray) {
+      this.endSunrayGulp(target, false);
+      interrupted = true;
+    }
     if (target.sunrayTimer > 0) {
-      target.sunrayTimer = 0;
-      target.sunrayTickTimer = 0;
+      this.endSunray(target, false);
       interrupted = true;
     }
     if (target.sosChanneling) {
@@ -2100,10 +2365,12 @@ export class GameSimulation {
     }
     if (target.demzoHellfireCastTimer > 0) {
       target.demzoHellfireCastTimer = 0;
+      target.ultCooldown = target.ultMaxCooldown;
       interrupted = true;
     }
     if (target.gkCastTimer > 0) {
       target.gkCastTimer = 0;
+      target.ultCooldown = target.ultMaxCooldown;
       if (target.gkHandActive && !target.gkHandResolved) target.gkHandActive = false;
       interrupted = true;
     }
@@ -2200,11 +2467,32 @@ export class GameSimulation {
       });
     }
     if (target.hp <= 0 && this.state.status === 'playing') {
+      if (target.demzoGulpingSunray) this.endSunrayGulp(target, false);
+      if (attacker.demzoGulpingSunray && target.sunrayTimer > 0) {
+        target.sunrayTimer = 0;
+        this.endSunrayGulp(attacker, false);
+      }
       this.state.status = 'ko';
       this.state.winner = attacker.team;
       this.emitKo(attacker.team);
     }
     return dealt;
+  }
+
+  /**
+   * Boar's raging mud follows the enemy: while they are still ahead of it, it bends its
+   * sideways speed toward arriving on their current x, capped at BOAR_RAGE_MUD_SEEK_SPEED
+   * and turning at most BOAR_RAGE_MUD_SEEK_ACCEL. Once past them it flies straight on.
+   */
+  private steerSeeking(proj: Projectile, dt: number): void {
+    const dir = proj.vz < 0 ? -1 : 1;
+    const target = this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
+    const ahead = (this.skillTargetZ(target) - proj.z) * dir;
+    if (ahead <= 0) return;
+    const timeToReach = Math.max(0.08, ahead / Math.max(0.5, Math.abs(proj.vz)));
+    const desiredVx = clamp((target.x - proj.x) / timeToReach, -BOAR_RAGE_MUD_SEEK_SPEED, BOAR_RAGE_MUD_SEEK_SPEED);
+    const maxDelta = BOAR_RAGE_MUD_SEEK_ACCEL * dt;
+    proj.vx += clamp(desiredVx - proj.vx, -maxDelta, maxDelta);
   }
 
   /**
@@ -2295,8 +2583,10 @@ export class GameSimulation {
       warrior.secondary.onUse(fighter, this)
     ) {
       this.noteSkillCast(fighter, 'w');
-      fighter.wCdMult = this.castCooldownMult(fighter);
-      fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
+      if (!warrior.secondary.cooldownOnEnd) {
+        fighter.wCdMult = this.castCooldownMult(fighter);
+        fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
+      }
     }
 
     // A blocked Q holds its timer at 0 and fires the moment it unlocks
@@ -2324,8 +2614,10 @@ export class GameSimulation {
     if (slot === 'w' && warrior.secondary) {
       if (!warrior.secondary.onUse(fighter, this)) return;
       this.noteSkillCast(fighter, 'w');
-      fighter.wCdMult = this.castCooldownMult(fighter);
-      fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
+      if (!warrior.secondary.cooldownOnEnd) {
+        fighter.wCdMult = this.castCooldownMult(fighter);
+        fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
+      }
     } else {
       if (warrior.onPrimary) warrior.onPrimary(fighter, this);
       else this.spawnStandardAttack(fighter);
@@ -2345,6 +2637,21 @@ export class GameSimulation {
       }
     }
     fighter.throwLockout = CLASSIC_THROW_LOCKOUT;
+  }
+
+  /** Classic: a gated skill was pressed while its gate says no - overhead line + denied sound */
+  private denySkill(fighter: FighterState, slot: 'w', reason: string): void {
+    fighter.skillDeniedTimer = SKILL_DENIED_HINT_SEC;
+    fighter.skillDeniedReason = reason;
+    this.emit({
+      type: 'skill_denied',
+      team: fighter.team,
+      warriorId: fighter.warriorId,
+      slot,
+      reason,
+      x: fighter.x,
+      z: fighter.z,
+    });
   }
 
   /** Cosmetic taunt (index, or TAUNT_CYCLE for next). Never interrupts anything. */
@@ -2402,8 +2709,7 @@ export class GameSimulation {
       return;
     }
     fighter.speedOfSoundTimer = Math.min(held, SOS_CHANNEL_MAX_SEC);
-    // Cast: the cooldown starts now (a charge that fizzles or is interrupted costs none)
-    fighter.ultCooldown = fighter.ultMaxCooldown;
+    // Cooldown starts when the supersonic run ends (a charge that fizzles or is interrupted costs none)
     fighter.attackInterval = SOS_Q_INTERVAL_SEC;
     fighter.attackTimer = 0;
     fighter.qCooldown = 0;
@@ -2682,9 +2988,11 @@ export class GameSimulation {
 
   private tryUseUltimate(fighter: FighterState): void {
     const warrior = getWarriorDefinition(fighter.warriorId);
-    if (fighter.ultCooldown > 0) return;
+    if (fighter.ultCooldown > 0 || fighter.demzoGulpingSunray || isUltActive(fighter, warrior)) return;
     if (warrior.onUseUltimate(fighter, this)) {
-      fighter.ultCooldown = fighter.ultMaxCooldown;
+      if (!warrior.ultimate.cooldownOnEnd) {
+        fighter.ultCooldown = fighter.ultMaxCooldown;
+      }
       this.noteSkillCast(fighter, 'e');
     }
   }
@@ -2708,6 +3016,7 @@ export class GameSimulation {
         // Shrunk past the burn threshold by a Solar Wind: burned up, gone
         if (this.applySolarWind(proj, dt)) continue;
         if (proj.homingPhase) this.steerHoming(proj, dt);
+        else if (proj.seeking) this.steerSeeking(proj, dt);
         proj.x += proj.vx * dt;
         if (proj.homingPhase) {
           proj.x = clamp(proj.x, -ARENA_HALF_WIDTH + proj.radius, ARENA_HALF_WIDTH - proj.radius);
@@ -2884,8 +3193,8 @@ export class GameSimulation {
 
   private syncHudSummary(): void {
     this.state.fightersHud = [
-      buildFighterHud(this.state.fighters[0], this.state.projectiles, this.state.winions),
-      buildFighterHud(this.state.fighters[1], this.state.projectiles, this.state.winions),
+      buildFighterHud(this.state.fighters[0], this.state.fighters[1], this.state.projectiles, this.state.winions),
+      buildFighterHud(this.state.fighters[1], this.state.fighters[0], this.state.projectiles, this.state.winions),
     ];
   }
 }

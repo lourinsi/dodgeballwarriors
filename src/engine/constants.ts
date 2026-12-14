@@ -211,8 +211,8 @@ export const IRON_HIDE_DOWN_MOVE_MULT = 0.7;
 export const IRON_HIDE_BREAK_SLOW_SEC = 2.0;
 export const IRON_HIDE_BREAK_SLOW_MULT = 0.15;
 
-/** E Rage: the cooldown starts on cast */
-export const BOAR_RAGE_COOLDOWN_SEC = 8.0;
+/** E Rage: the cooldown starts when Rage ends (after Boar returns home; 5.0s duration + 3.0s CD) */
+export const BOAR_RAGE_COOLDOWN_SEC = 3.0;
 /** Rage lasts this long from the press (the dash in counts), then Boar charges home */
 export const BOAR_RAGE_DURATION_SEC = 5.0;
 /**
@@ -231,6 +231,13 @@ export const BOAR_RAGE_HOLD_GAP_Z = 1.0;
 export const BOAR_RAGE_MUD_RADIUS = 0.9;
 /** ...and hits this much harder (15 -> 20) */
 export const BOAR_RAGE_MUD_DAMAGE_BONUS = 5;
+/**
+ * ...and follows the enemy: while they are still ahead of it, a raging boulder bends its
+ * sideways speed toward where they stand now, up to this fast (slower than anyone runs,
+ * so a sidestep in time still beats it), turning at most this quickly
+ */
+export const BOAR_RAGE_MUD_SEEK_SPEED = 5;
+export const BOAR_RAGE_MUD_SEEK_ACCEL = 30;
 /**
  * Boar vs Boar: two raging Boars holding the midline lock up and brawl like wild bears
  * (once per Rage each). Both rage clocks pause; at the end each takes this much damage
@@ -252,7 +259,7 @@ export const SUN_ORB_COOLDOWN_SEC = 1.0;
  * W Solar Wind: armed like the Divine Aegis. The first enemy ball to enter the field sets it
  * off for SOLAR_WIND_DURATION_SEC; the cooldown starts when the wind dies down.
  */
-export const SOLAR_WIND_COOLDOWN_SEC = 3.0;
+export const SOLAR_WIND_COOLDOWN_SEC = 4.0;
 export const SOLAR_WIND_DURATION_SEC = 3.0;
 /** Field radius around Sun's center */
 export const SOLAR_WIND_RADIUS = 3.0;
@@ -285,12 +292,18 @@ export const SOLAR_WIND_SHRINK_MULT = 0.85;
  */
 export const SOLAR_WIND_BURN_SIZE = 0.22;
 
-/** E Sunray: a steerable beam */
-export const SUNRAY_COOLDOWN_SEC = 9.0;
-export const SUNRAY_DURATION_SEC = 2.5;
+/** E Sunray: a steerable beam; cooldown starts when Sunray ends (2.0s channel + 6.0s CD = 8.0s cycle) */
+export const SUNRAY_COOLDOWN_SEC = 6.0;
+export const SUNRAY_DURATION_SEC = 2.0;
+/** Earliest time (s) after casting Sunray that pressing E again can cancel it */
+export const SUNRAY_CANCEL_DELAY_SEC = 0.5;
+/** Cosmetic: how long the beam takes to shrink back into Sun's mouth when Sunray ends */
+export const SUNRAY_END_ANIM_SEC = 0.28;
+/** Cosmetic: how long Sun's overhead label ("THE SUN SETS" etc.) stays up after Sunray ends */
+export const SUNRAY_END_CAPTION_SEC = 1.5;
 export const SUNRAY_TICK_SEC = 0.25;
 export const SUNRAY_TICK_DAMAGE = 5;
-export const SUNRAY_STEER_SPEED = 8.0;
+export const SUNRAY_STEER_SPEED = 7.0;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */
 export const SUNRAY_HALF_WIDTH = 0.75;
 /** How far in front of Sun's center the beam starts (his hands) */
@@ -302,7 +315,7 @@ export const SUNRAY_MUZZLE_OFFSET = 0.42;
  * own x on the far baseline: the far edges are out of range and a warrior there
  * can hide. Steering is unchanged (the lane still sweeps the whole width).
  */
-export const SUNRAY_LENGTH = 12.2;
+export const SUNRAY_LENGTH = 12.0;
 /**
  * A blocked Sunray (Divine Aegis, Flick, Winion) is knocked just off the blocker - its lane
  * slides away until the beam clears their body by SUNRAY_BLOCK_CLEARANCE - in a quick
@@ -352,8 +365,9 @@ export const FLICK_ANIM_SEC = 0.34;
  * E Tentacle Slap: the tentacle thrusts straight down his lane (it follows him until it
  * lands) to the far end, then sweeps a fixed length toward where the enemy stands at that
  * moment (picked once: no homing), then slithers home. No slow, no interrupt.
+ * The cooldown starts when the tentacle finishes (2.15s whip + 4.85s CD = 7.0s cycle).
  */
-export const TENTACLE_SLAP_COOLDOWN_SEC = 7.0;
+export const TENTACLE_SLAP_COOLDOWN_SEC = 4.85;
 /** Thrust contact damage */
 export const TENTACLE_SLAP_DAMAGE = 10;
 /** The sweep is a second attack: it hits for this even when the thrust already landed */
@@ -407,8 +421,8 @@ export const HOMING_SIDEWAYS_SPEED = 14;
 /** A Homing Ball this close to the midline (before it surges) shows a "!" warning above it */
 export const HOMING_ALERT_DIST = 2.5;
 
-/** E Speed of Sound: the cooldown starts when it fires (a charge that fizzles or is interrupted costs none) */
-export const FASTBOY_SOS_COOLDOWN_SEC = 5.0;
+/** E Speed of Sound: the cooldown starts when the supersonic run ends (a charge that fizzles or is interrupted costs none) */
+export const FASTBOY_SOS_COOLDOWN_SEC = 3.0;
 /**
  * Hold E up to this long (it fires by itself at the cap): Speed of Sound lasts as many
  * seconds as E was held
@@ -418,6 +432,8 @@ export const SOS_CHANNEL_MAX_SEC = 3.0;
 export const SOS_MIN_CHANNEL_SEC = 1.0;
 /** How long that hint stays up */
 export const SOS_TOO_SHORT_HINT_SEC = 1.6;
+/** Classic: seconds a "can't use that right now" line stays over a fighter who pressed a gated skill */
+export const SKILL_DENIED_HINT_SEC = 1.4;
 export const SOS_MOVE_MULT = 1.85;
 /** Dash Balls during Speed of Sound: thrown this often, this fast, for this much (Ink still adds on top) */
 export const SOS_Q_INTERVAL_SEC = 0.22;
@@ -439,8 +455,8 @@ export const DOUBLE_PAW_DELAY_SEC = 0.18;
 export const CAT_CLASSIC_Q_COOLDOWN_SEC = 0.85;
 export const CAT_CLASSIC_W_COOLDOWN_SEC = 0.85;
 
-/** E Cat Leap: refreshes the Q and W throw cooldowns on take-off */
-export const CAT_LEAP_COOLDOWN_SEC = 3.0;
+/** E Cat Leap: refreshes the Q and W throw cooldowns on take-off; cooldown starts on landing (0.85s leap + 3.15s CD = 4.0s cycle) */
+export const CAT_LEAP_COOLDOWN_SEC = 3.15;
 export const CAT_LEAP_PEAK_HEIGHT = 3.2;
 
 // =====================================================================================
@@ -450,18 +466,29 @@ export const CAT_LEAP_PEAK_HEIGHT = 3.2;
 /** Q Ember Toss */
 export const DEMZO_EMBER_COOLDOWN_SEC = 1.0;
 
-/** W Soul Siphon: eat an enemy ball on your half, heal, grow, then digest (no slow, no skill lockout) */
-export const SIPHON_COOLDOWN_SEC = 5.0;
+/** W Soul Siphon: eat an enemy ball on your half, heal, grow, then digest; cooldown starts after digestion (2.0s digest + 3.0s CD = 5.0s cycle) */
+export const SIPHON_COOLDOWN_SEC = 3.0;
 export const SIPHON_HEAL = 5;
-export const SIPHON_MAX_STACKS = 10;
-/** +5% size and hitbox per soul (10 souls = 1.50x) */
-export const SIPHON_GROWTH_PER_STACK = 0.15;
+export const SIPHON_BEAM_HEAL = 2;
+/** Standard mode: Soul Siphon only auto-casts when Demzo's HP is at or below this value */
+export const SIPHON_STANDARD_MAX_HP = 95;
+export const SIPHON_MAX_STACKS = 20;
+/** +10% size and hitbox per soul (20 souls = 3.0x) */
+export const SIPHON_GROWTH_PER_STACK = 0.1;
+/**
+ * Soul Siphon's reach: an enemy ball (or the edge of an active Sunray) within this distance
+ * of Demzo, and only on his own half (never past the middle line).
+ * Classic (W pressed by hand) reaches SIPHON_RANGE; Standard's automatic Siphon only
+ * fires on something within SIPHON_AUTO_RANGE.
+ */
+export const SIPHON_RANGE = 3.0;
+export const SIPHON_AUTO_RANGE = 2.5;
 export const DEMZO_GRAB_SEC = 0.25;
 /** Digesting: only Soul Siphon itself waits it out */
 export const DEMZO_DIGEST_SEC = 2.0;
 
-/** E Hellfire Firestorm */
-export const HELLFIRE_COOLDOWN_SEC = 7.0;
+/** E Hellfire Firestorm: cooldown starts when the cast finishes (1.5s cast + 5.5s CD = 7.0s cycle) */
+export const HELLFIRE_COOLDOWN_SEC = 5.5;
 /** Demzo spews the firestorm this long (no slow: he moves and casts Q / W freely) */
 export const HELLFIRE_CAST_SEC = 1.5;
 export const HELLFIRE_TICK_DAMAGE = 5;
@@ -479,7 +506,7 @@ export const HELLFIRE_HALF_DEPTH = 1.4;
 export const HELLFIRE_START_HALF_WIDTH = 0.3;
 export const HELLFIRE_START_SPACING = 0.75;
 export const HELLFIRE_END_HALF_WIDTH = 0.7;
-export const HELLFIRE_END_GAP_FIGHTERS = 2.2;
+export const HELLFIRE_END_GAP_FIGHTERS = 1.8;
 /** Lane spacing once fully spread: column width + a gap of 2.2 fighter widths (~3.8) */
 export const HELLFIRE_END_SPACING =
   2 * HELLFIRE_END_HALF_WIDTH + HELLFIRE_END_GAP_FIGHTERS * 2 * FIGHTER_RADIUS;
@@ -507,9 +534,14 @@ export const GK_SWORD_GROUND_SEC = 1.5;
 export const GK_AEGIS_COOLDOWN_SEC = 5.0;
 /**
  * Active parry: the shield stays up until the first hit, then keeps parrying everything
- * for this long (from that first hit).
+ * for this long (from that first hit)...
  */
 export const GK_PARRY_SEC = 2.0;
+/**
+ * ...or until it has blocked this many hits, whichever comes first (the opening hit counts;
+ * every parried ball / Hellfire column, blocked Tentacle Slap or Sunray block is one hit)
+ */
+export const GK_PARRY_MAX_HITS = 3;
 export const GK_DEFLECT_SPEED_MULT = 1.0;
 /**
  * A parried ball is launched diagonally across the court, away from the side GK stands on
@@ -521,18 +553,18 @@ export const GK_PARRY_BASE_DEG = 22;
 export const GK_PARRY_EDGE_DEG = 28;
 export const GK_PARRY_OFFSET_DEG = 8;
 
-/** E God's Hand */
-export const GODS_HAND_COOLDOWN_SEC = 5.0;
+/** E God's Hand: cooldown starts when the cast finishes (0.7s cast + 4.3s CD = 5.0s cycle) */
+export const GODS_HAND_COOLDOWN_SEC = 4.3;
 export const GODS_HAND_DAMAGE = 10;
 /** On hit: the slowed debuff for this long (and it interrupts channels) */
 export const GODS_HAND_STUN_SEC = 2.0;
 /**
  * Timeline: GK raises both arms (RAISE, the fist charges in the sky and the rune builds on
  * the enemy baseline), then launches the hand (LAUNCH). The hand lands TELEGRAPH_SEC after
- * the cast starts; GK crawls a beat longer (CAST).
+ * the cast starts; his Q / W wait a beat longer (CAST). He keeps moving at full speed.
  */
-export const GODS_HAND_RAISE_SEC = 0.45;
-export const GODS_HAND_LAUNCH_SEC = 0.3;
+export const GODS_HAND_RAISE_SEC = 0.25;
+export const GODS_HAND_LAUNCH_SEC = 0.2;
 export const GODS_HAND_TELEGRAPH_SEC = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC;
 export const GODS_HAND_CAST_SEC = GODS_HAND_TELEGRAPH_SEC + 0.25;
 /** How long the hand lingers (visual) after it lands */

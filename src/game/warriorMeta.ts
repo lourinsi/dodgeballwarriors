@@ -1,3 +1,4 @@
+import { SIPHON_AUTO_RANGE, SIPHON_BEAM_HEAL, SIPHON_MAX_STACKS, SIPHON_RANGE } from '../engine/constants';
 import type { AttackType } from '../engine/types';
 import { PLAYABLE_WARRIOR_IDS } from '../engine/warriors/registry';
 
@@ -50,7 +51,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_ZONER,
     blurbs: {
       q: 'Flicks a red-hot coal at your face. Rude.',
-      w: 'Eats enemy projectiles on his half to heal and grow.',
+      w: `Eats enemy balls to heal & grow (up to ${SIPHON_MAX_STACKS} souls), or physically grabs an active Sunray within ${SIPHON_RANGE} units (${SIPHON_AUTO_RANGE} in Standard) and puts it in his mouth—rooting Demzo until the beam ends or he is interrupted while granting 1 Soul and ${SIPHON_BEAM_HEAL} HP per tick.`,
       e: 'Breathes out 3 levels of hell.',
     },
   },

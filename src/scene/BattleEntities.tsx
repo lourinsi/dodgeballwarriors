@@ -3,7 +3,8 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
 import { SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC, WITCH_RITUAL_LOW_HP } from '../engine/constants';
 import { showsUltReady } from '../engine/ultReady';
-import { crampCaption, witchBledDryCaption, witchLowBloodCaption } from '../ui/crampLines';
+import { siphonScale } from '../engine/warriors/demzo';
+import { crampCaption, skillDeniedCaption, sunrayEndCaption, witchBledDryCaption, witchLowBloodCaption } from '../ui/crampLines';
 import type { SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { ProjectilesLayer } from './ProjectilesLayer';
@@ -28,6 +29,9 @@ const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
   'wind_burn',
   'speed_of_sound',
   'soul_eat',
+  'sunray_gulp_start',
+  'sunray_gulp_tick',
+  'sunray_gulp_end',
   'shield_deflect',
   'tentacle_deflect',
   'regen',
@@ -137,6 +141,9 @@ function SceneOverlayProjector({
           ev.type === 'ink_stack' ||
           ev.type === 'speed_of_sound' ||
           ev.type === 'soul_eat' ||
+          ev.type === 'sunray_gulp_start' ||
+          ev.type === 'sunray_gulp_tick' ||
+          ev.type === 'sunray_gulp_end' ||
           ev.type === 'stun' ||
           ev.type === 'witch_heal' ||
           ev.type === 'hp_cost'
@@ -164,8 +171,12 @@ function SceneOverlayProjector({
 
     for (const team of [0, 1] as const) {
       const fighter = state.fighters[team];
+      const plateY =
+        fighter.warriorId === 'demzo'
+          ? OVERHEAD_PLATE_Y * (1 + (siphonScale(fighter.siphonStacks) - 1) * 0.78)
+          : OVERHEAD_PLATE_Y;
       if (onProjectOverhead) {
-        vec.set(fighter.x, fighter.y + OVERHEAD_PLATE_Y, fighter.z).project(frameCam);
+        vec.set(fighter.x, fighter.y + plateY, fighter.z).project(frameCam);
         onProjectOverhead(
           team,
           (vec.x * 0.5 + 0.5) * frameSize.width,
@@ -176,6 +187,10 @@ function SceneOverlayProjector({
           vec.z < 1,
           fighter.sosCrampTimer > 0
             ? crampCaption(fighter.sosCrampCount, SOS_CRAMP_SEC - fighter.sosCrampTimer)
+            : fighter.skillDeniedTimer > 0
+              ? skillDeniedCaption(fighter.warriorId, fighter.skillDeniedReason)
+            : fighter.sunrayEndCaptionTimer > 0 && fighter.hp > 0
+              ? sunrayEndCaption(fighter.sunrayEndCount)
             : fighter.warriorId === 'witch' && fighter.hp > 0 && fighter.hp < WITCH_RITUAL_LOW_HP
               ? fighter.witchChanneling
                 ? witchLowBloodCaption(fighter.witchRitualTime)
@@ -199,7 +214,7 @@ function SceneOverlayProjector({
       }
       if (!onProjectTaunt) continue;
       if (fighter.tauntTimer > 0 && fighter.tauntText) {
-        vec.set(fighter.x, fighter.y + OVERHEAD_PLATE_Y, fighter.z).project(frameCam);
+        vec.set(fighter.x, fighter.y + plateY, fighter.z).project(frameCam);
         const px = (vec.x * 0.5 + 0.5) * frameSize.width;
         const py = (-vec.y * 0.5 + 0.5) * frameSize.height - (onProjectOverhead ? TAUNT_ABOVE_PLATE_PX : 0);
 

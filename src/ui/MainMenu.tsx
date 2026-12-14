@@ -144,8 +144,8 @@ export function MainMenu({ session, online }: { session: GameSession; online: On
           <span>{matchMode === 'aivai'
             ? 'Spectate · pick both fighters'
             : gameplayMode === 'classic'
-              ? controlMode === 'pc' ? 'A/D move · Q W E R skills' : 'Slide to move · tap skills'
-              : controlMode === 'pc' ? 'A/D move · Space ultimate · auto-attacks' : 'Slide to move · tap Ult · auto-attacks'}</span>
+              ? controlMode === 'pc' ? 'A/D move · Q W skills · Space/E ultimate' : 'Slide to move · tap skills'
+              : controlMode === 'pc' ? 'A/D move · Space/E ultimate · auto-attacks' : 'Slide to move · tap Ult · auto-attacks'}</span>
         </div>
       </div>
     </div>

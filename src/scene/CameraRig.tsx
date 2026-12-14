@@ -74,8 +74,10 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
           addShake(ev.hit ? 0.42 : 0.26);
         } else if (ev.type === 'wall_slam') {
           addShake(0.36, Math.sign(ev.x) || undefined);
-        } else if (ev.type === 'soul_eat') {
-          addShake(0.06);
+        } else if (ev.type === 'soul_eat' || ev.type === 'sunray_gulp_start') {
+          addShake(0.08);
+        } else if (ev.type === 'sunray_gulp_tick') {
+          addShake(0.035);
         } else if (ev.type === 'sunray_start') {
           addShake(0.12);
         } else if (ev.type === 'solar_wind') {

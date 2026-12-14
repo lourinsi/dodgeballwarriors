@@ -111,6 +111,10 @@ export interface FighterState {
   sunrayTimer: number;
   sunrayX: number;
   sunrayTickTimer: number;
+  /** Sun: cosmetic beam shrink-to-mouth timer after Sunray ends, overhead caption timer, and end counter */
+  sunrayEndTimer: number;
+  sunrayEndCaptionTimer: number;
+  sunrayEndCount: number;
   /** Sun: beam knocked off a blocker - no steering while this runs */
   sunrayPushTimer: number;
   /** Sun: the blocked beam's quick slide off the blocker (time left, from / to lane x) */
@@ -166,12 +170,26 @@ export interface FighterState {
   sosCharge: number;
   /** Fastboy let go of E before SOS_MIN_CHANNEL_SEC: seconds left on the "hold at least 1 second" hint */
   sosTooShortTimer: number;
+  /**
+   * Classic: pressed a skill whose cast gate said no (e.g. Soul Siphon with nothing in reach):
+   * seconds left on the overhead line, and the gate's reason ('too_far', 'full', ...)
+   */
+  skillDeniedTimer: number;
+  skillDeniedReason: string;
   /** Demzo: souls eaten (size + hitbox growth), digestion lock, and the arm-grab target */
   siphonStacks: number;
   demzoDigestTimer: number;
   demzoGrabTimer: number;
   demzoGrabX: number;
   demzoGrabZ: number;
+  /** Demzo W vs Sunray: channeling the enemy beam directly into his mouth */
+  demzoGulpingSunray: boolean;
+  /** Seconds spent in the current Sunray Gulp channel (0 when not gulping) */
+  demzoGulpTime: number;
+  /** World-space mouth anchor coordinates (x, y, z) where a grabbed Sunray terminates */
+  demzoMouthX: number;
+  demzoMouthY: number;
+  demzoMouthZ: number;
   /** Demzo E: rooted while spewing the Hellfire Firestorm */
   demzoHellfireCastTimer: number;
   /** Shared Hellfire burn tick on this fighter (one 10-dmg tick per 0.5s across a volley) */
@@ -180,6 +198,8 @@ export interface FighterState {
   gkShieldUp: boolean;
   /** Divine Aegis active parry left: starts at the first hit, the shield drops when it runs out (0 = waiting for a hit) */
   gkParryTimer: number;
+  /** Divine Aegis: hits blocked since the shield went up (it breaks at GK_PARRY_MAX_HITS) */
+  gkParryHits: number;
   gkCastTimer: number;
   /** God's Hand in flight: target spot, 0 = vertical slam / -1 or +1 = sideways punch from that edge */
   gkHandActive: boolean;
@@ -267,6 +287,8 @@ export interface FighterHud {
   sunWindArmed: boolean;
   sunWindLeft: number;
   sunrayActive: boolean;
+  /** Sun: Sunray has been active long enough (>= SUNRAY_CANCEL_DELAY_SEC) to cancel with E */
+  sunrayCanCancel: boolean;
   sunrayX: number;
   inkStacks: number;
   speedOfSoundActive: boolean;
@@ -279,6 +301,10 @@ export interface FighterHud {
   ultStance: boolean;
   siphonStacks: number;
   digesting: boolean;
+  gulpingSunray: boolean;
+  demzoMouthX: number;
+  demzoMouthY: number;
+  demzoMouthZ: number;
   gkShieldUp: boolean;
   gkCasting: boolean;
   hellfireCasting: boolean;
@@ -297,6 +323,8 @@ export interface FighterHud {
   tentacleOut: boolean;
   /** God's Knight: seconds left on the Divine Aegis active parry (0 = shield waiting for its first hit) */
   gkParryLeft: number;
+  /** God's Knight: hits the raised Aegis can still block before it breaks */
+  gkParryHitsLeft: number;
   /** Under a slow: the slowed debuff, SoS cramp or Iron Hide stagger (85% each); never while Boar rages */
   slowed: boolean;
   /** Q skill display name ("Solar Orb", "Mud", "Toss"...) */
@@ -304,6 +332,8 @@ export interface FighterHud {
   /** Full Q skill name for the HUD skill badge ("Hex Bolt", "Sacred Sword"...) */
   qFullName: string;
   hasSecondary: boolean;
+  /** W's cast gate says no right now (reason key), or null; only enforced in Classic */
+  wGateReason: string | null;
   wName: string;
   wShortLabel: string;
   wMaxCooldown: number;
@@ -333,6 +363,8 @@ export interface Projectile {
   /** Homing Ball flight; 'sideways' = running along the midline after a raging Boar */
   homingPhase?: 'pre_midline' | 'homing' | 'post_homing' | 'sideways';
   homingTimer?: number;
+  /** Boar's raging mud: bends toward the target's current x while the target is still ahead */
+  seeking?: boolean;
   /** Hentopius Ink glob: deals 1 + the target's Ink stacks, then adds a stack */
   isInk?: boolean;
   /** Flicked by Hentopius: side-wall bounces left, and the projectile age it was flicked at */
@@ -474,6 +506,19 @@ export interface WarriorDefinition {
     toggle?: boolean;
     /** Can be used while channeling the Sunray (Solar Wind); every other W is locked then */
     castWhileChanneling?: boolean;
+    /**
+     * Classic: the skill is disabled until this returns null (e.g. Soul Siphon until an enemy
+     * ball is within reach). A non-null result is a reason key: pressing W then only shows
+     * that warrior's line for it and plays the "denied" sound. Timing skills (Aegis, Solar
+     * Wind, Flick) have no gate: they can be cast any time they are off cooldown.
+     */
+    castGate?: (
+      fighter: Readonly<FighterState>,
+      projectiles: readonly Projectile[],
+      opponent: Readonly<FighterState>,
+    ) => string | null;
+    /** Cooldown starts when the skill ends (e.g. after digestion), not on cast */
+    cooldownOnEnd?: boolean;
     onUse: (fighter: FighterState, sim: GameSimulation) => boolean;
   };
   ultimate: {
@@ -483,6 +528,8 @@ export interface WarriorDefinition {
     description: string;
     attackType: AttackType;
     maxCooldown: number;
+    /** Cooldown starts when the skill ends (channel / cast / active duration finishes), not on cast */
+    cooldownOnEnd?: boolean;
     /**
      * 'leap' (default): invulnerable jump. 'skill': any other active.
      * 'channel' (Fastboy): hold to charge; the sim runs the hold (onUseUltimate is unused).
@@ -532,6 +579,8 @@ export type SimEvent =
       damageType: DamageType;
       remainingHp: number;
     }
+  /** Classic: W was pressed while its cast gate said no (`reason` = the gate's key) */
+  | { type: 'skill_denied'; team: Team; warriorId: string; slot: 'w'; reason: string; x: number; z: number }
   /** Sun's Solar Wind was set off by an incoming enemy ball (`team` = Sun's team) */
   | { type: 'solar_wind'; team: Team; x: number; z: number }
   /**
@@ -542,8 +591,16 @@ export type SimEvent =
   /** Hentopius ink glob landed: `stacks` = target's new ink stack count */
   | { type: 'ink_stack'; target: Team; x: number; z: number; stacks: number }
   | { type: 'sunray_start'; team: Team; x: number; z: number }
+  /** Sun's Sunray ended (naturally, cancelled early, or interrupted) */
+  | { type: 'sunray_end'; team: Team; x: number; z: number; cancelled: boolean }
   /** Demzo ate an enemy ball (arms stretched to grabX/grabZ) */
   | { type: 'soul_eat'; team: Team; x: number; z: number; grabX: number; grabZ: number; hpGained: number; stacks: number; grew: boolean }
+  /** Demzo grabbed an active enemy Sunray and pulled it into his mouth */
+  | { type: 'sunray_gulp_start'; team: Team; x: number; z: number; grabX: number; grabZ: number }
+  /** One tick of Demzo gulping an enemy Sunray (+2 HP, +1 Soul stack) */
+  | { type: 'sunray_gulp_tick'; team: Team; x: number; z: number; hpGained: number; stacks: number; grew: boolean }
+  /** Demzo released the grabbed Sunray (beam ended or Demzo was interrupted) */
+  | { type: 'sunray_gulp_end'; team: Team; x: number; z: number; interrupted: boolean }
   | { type: 'hellfire_start'; team: Team; x: number; z: number }
   /** Hentopius E: the giant tentacle starts its thrust down the lane at x */
   | { type: 'tentacle_whip'; team: Team; x: number; z: number }

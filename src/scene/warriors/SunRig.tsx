@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { AdditiveBlending, type Group, type MeshBasicMaterial } from 'three';
-import { P1_BASELINE_Z, P2_BASELINE_Z, SOLAR_WIND_RADIUS, getTeamPalette } from '../../engine/constants';
+import { P1_BASELINE_Z, P2_BASELINE_Z, SOLAR_WIND_RADIUS, SUNRAY_END_ANIM_SEC, getTeamPalette } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
@@ -45,13 +45,17 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
   const windScaleRef = useRef(0);
   const miniOrbRef = useRef<Group>(null);
   const handGlowRef = useRef<Group>(null);
+  const mouthGlowRef = useRef<Group>(null);
 
   const animate = useCallback((ctx: RigAnimContext) => {
     const f = ctx.fighter;
     const channeling = f.sunrayTimer > 0 && !ctx.isKo;
-    const spin = channeling ? 9 : ctx.taunting ? 6 : 0.6 + ctx.speedNorm * 1.5;
+    const retracting = !channeling && f.sunrayEndTimer > 0 && !ctx.isKo;
+    const retractU = retracting ? Math.min(1, Math.max(0, 1 - f.sunrayEndTimer / SUNRAY_END_ANIM_SEC)) : 0;
+    const swallow = retracting ? Math.sin(retractU * Math.PI) : 0;
+    const spin = channeling ? 9 : retracting ? 2 + (1 - retractU) * 7 : ctx.taunting ? 6 : 0.6 + ctx.speedNorm * 1.5;
     if (raysRef.current) raysRef.current.rotation.z += ctx.dt * spin;
-    if (spiralRef.current) spiralRef.current.rotation.z -= ctx.dt * (channeling ? 9 : 3);
+    if (spiralRef.current) spiralRef.current.rotation.z -= ctx.dt * (channeling ? 9 : retracting ? 3 + (1 - retractU) * 6 : 3);
     if (cloakRef.current) {
       cloakRef.current.rotation.x =
         0.18 + ctx.speedNorm * 0.35 + (ctx.airborne ? 0.5 : 0) + (channeling ? 0.55 + Math.sin(ctx.t * 22) * 0.12 : Math.sin(ctx.t * 6) * 0.05);
@@ -77,10 +81,19 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
       }
       if (refs.head.current) refs.head.current.rotation.x = -0.12;
       if (refs.heldBall.current) refs.heldBall.current.visible = false;
+    } else if (retracting) {
+      // Head tilts slightly back as Sun slurps the shrinking ray back into his mouth
+      if (refs.head.current) refs.head.current.rotation.x = -0.22 * swallow;
     }
     if (handGlowRef.current) {
       handGlowRef.current.visible = channeling;
       if (channeling) handGlowRef.current.scale.setScalar(0.85 + Math.sin(ctx.t * 34) * 0.15);
+    }
+    if (mouthGlowRef.current) {
+      mouthGlowRef.current.visible = retracting;
+      if (retracting) {
+        mouthGlowRef.current.scale.setScalar(0.35 + swallow * 0.95);
+      }
     }
 
     // ---- Solar Wind: a small swirl while armed, the full field while it blows ----
@@ -250,6 +263,17 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
         <group ref={refs.faceKo} visible={false}>
           <KoEye position={[-0.13, 0.06, 0.32]} />
           <KoEye position={[0.13, 0.06, 0.32]} />
+        </group>
+        {/* Mouth glow while slurping Sunray back in */}
+        <group ref={mouthGlowRef} position={[0, -0.13, 0.325]} visible={false}>
+          <mesh>
+            <sphereGeometry args={[0.11, 14, 10]} />
+            <meshBasicMaterial color="#fffbe8" transparent opacity={0.95} blending={AdditiveBlending} depthWrite={false} toneMapped={false} />
+          </mesh>
+          <mesh>
+            <sphereGeometry args={[0.18, 14, 10]} />
+            <meshBasicMaterial color="#ffb400" transparent opacity={0.55} blending={AdditiveBlending} depthWrite={false} toneMapped={false} />
+          </mesh>
         </group>
         {([-1, 1] as const).map((side) => (
           <Blob key={side} radius={0.05} position={[side * 0.22, -0.07, 0.25]} scale={[1.2, 0.8, 0.4]} color="#ff9a8a" roughness={0.7} />

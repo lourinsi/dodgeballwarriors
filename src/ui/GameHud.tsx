@@ -1,3 +1,4 @@
+import { skillGateTag } from './crampLines';
 import {
   useEffect,
   useRef,
@@ -8,7 +9,13 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR, getTeamPalette } from '../engine/constants';
+import {
+  BOAR_RAGE_SHIELD,
+  IRON_HIDE_ARMOR,
+  SIPHON_GROWTH_PER_STACK,
+  SIPHON_MAX_STACKS,
+  getTeamPalette,
+} from '../engine/constants';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import {
   type FighterHud,
@@ -58,7 +65,8 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   const items: ReactNode[] = [];
   if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed (85% each from God's Hand / Homing Ball, cramps and shatters; they stack, up to 97%)">🐌 SLOWED</Badge>);
   if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max 10): every hit you take deals +${fighter.inkStacks} damage`}>INK x{fighter.inkStacks}</Badge>);
-  if (fighter.siphonStacks > 0) items.push(<Badge key="souls" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/60" title={`Souls eaten: +${fighter.siphonStacks * 8}% size`}>SOULS x{fighter.siphonStacks}</Badge>);
+  if (fighter.siphonStacks > 0) items.push(<Badge key="souls" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/60" title={`Souls eaten (max ${SIPHON_MAX_STACKS}): +${Math.round(fighter.siphonStacks * SIPHON_GROWTH_PER_STACK * 100)}% size`}>SOULS x{fighter.siphonStacks}</Badge>);
+  if (fighter.gulpingSunray) items.push(<Badge key="gulp" className="bg-amber-500/95 text-amber-950 ring-1 ring-rose-300/80" title="Sunray Gulp: rooted while drinking the enemy Sunray (+1 Soul & +2 HP per tick)">😋 GULPING RAY</Badge>);
   if (fighter.poopStacks > 0) items.push(<Badge key="poop" className="bg-lime-700/85 text-lime-50 ring-1 ring-lime-300/50" title="Poop slow">💩 x{fighter.poopStacks}</Badge>);
   if (fighter.digesting) items.push(<Badge key="digest" className="bg-red-800/85 text-red-50">DIGESTING</Badge>);
   if (fighter.regenerating) items.push(<Badge key="regen" className="bg-emerald-700/85 text-emerald-50" title="Regenerating: +1 HP every 2s">✚ REGEN</Badge>);
@@ -327,7 +335,7 @@ function UltButton({
         type="button"
         tabIndex={-1}
         disabled={!interactive}
-        aria-label={`E: ${fighter.ultName}${ready ? ' ready' : cooling ? ` ${formatCooldown(fighter.ultCooldown)}` : ''}`}
+        aria-label={`Space/E: ${fighter.ultName}${ready ? ' ready' : cooling ? ` ${formatCooldown(fighter.ultCooldown)}` : ''}`}
         onPointerDown={(e) => {
           if (!interactive) return;
           e.preventDefault();
@@ -366,7 +374,7 @@ function UltButton({
         </span>
       </button>
       <span className="whitespace-nowrap rounded-full bg-gradient-to-r from-violet-900/90 via-slate-950/90 to-violet-900/90 px-2 text-[9px] font-black uppercase leading-[14px] tracking-wider text-amber-200 ring-1 ring-amber-300/50">
-        E • {channel ? 'Tap to end' : 'Ultimate'}
+        Space/E • {channel ? 'Tap to end' : fighter.sunrayCanCancel ? 'Tap to cancel' : 'Ultimate'}
       </span>
     </div>
   );
@@ -381,17 +389,24 @@ function buildSkills(f: FighterHud, classic: boolean): { q: SkillState; w: Skill
     label: f.qFullName,
     remaining: classic ? f.qCooldown : (1 - Math.min(1, f.attackProgress)) * f.qMaxCooldown,
     max: f.qMaxCooldown,
+    lockedText: f.gulpingSunray ? 'GULPING' : undefined,
   };
   if (!classic && !f.hasSecondary) return { q, w: null };
   const w: SkillState = {
     icon: f.wIcon,
     slot: 'W',
     label: f.wShortLabel || f.wName,
-    remaining: f.gkShieldUp || f.sunWindArmed ? 0 : f.wCooldown,
+    remaining: f.gkShieldUp || f.sunWindArmed || f.gulpingSunray || f.digesting ? 0 : f.wCooldown,
     max: f.wMaxCooldown,
-    activeText: f.gkShieldUp
+    // Classic: a gated skill (Soul Siphon) is disabled until its target is in reach
+    lockedText: classic && !f.gulpingSunray && f.wCooldown <= 0 && f.wGateReason !== null ? skillGateTag(f.wGateReason) : undefined,
+    activeText: f.gulpingSunray
+      ? 'GULPING!'
+      : f.digesting
+        ? 'DIGESTING'
+      : f.gkShieldUp
       ? f.gkParryLeft > 0
-        ? `PARRY ${f.gkParryLeft.toFixed(1)}s`
+        ? `PARRY ${f.gkParryLeft.toFixed(1)}s ×${f.gkParryHitsLeft}`
         : 'RAISED'
       : f.sunWindArmed
         ? f.sunWindLeft > 0
@@ -731,13 +746,15 @@ export function GameHud({
 
   const keyHint = classic
     ? soloLike
-      ? `A/D or ←/→ move • Q/W skills • E ${localFighter.ultName} • R taunt`
-      : 'P1: A/D + QWER • P2: ←/→ + Num1-4 / UIOP'
+      ? `A/D or ←/→ move • Q/W skills • Space/E ${localFighter.ultName} • R taunt`
+      : 'P1: A/D + Q W Space/E R • P2: ←/→ + Num1-4 / UIOP'
     : soloLike
       ? localFighter.sunrayActive
-        ? 'Sunray: A/D or ←/→ steers the beam'
+        ? localFighter.sunrayCanCancel
+          ? 'Sunray: A/D or ←/→ steers • Space/E cancels'
+          : 'Sunray: A/D or ←/→ steers the beam'
         : 'A/D or ←/→ move • Q & W auto-cast • Space/E ultimate • R taunt'
-      : 'P1: A/D + Space • P2: ←/→ + Enter';
+      : 'P1: A/D + Space/E • P2: ←/→ + Enter';
 
   return (
     <div

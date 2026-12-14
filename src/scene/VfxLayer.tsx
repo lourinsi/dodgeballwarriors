@@ -344,6 +344,16 @@ export function VfxLayer({ session }: { session: GameSession }) {
             break;
           }
 
+          case 'sunray_end': {
+            // Imploding golden ring + sunset sparks at Sun's mouth as the beam shrinks back in
+            const mouthZ = ev.z + (ev.team === 0 ? -0.35 : 0.35);
+            spawnRing('hit', ev.x, 1.0, mouthZ, 0.75, 0.12, 0.26, '#ffd23f');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 1.0, mouthZ, 7, 0.8, 2.2, 2.2, 0.08, 0.32, ['#fff6c4', '#ffd23f', '#ff9d1c']);
+            }
+            break;
+          }
+
           case 'speed_of_sound': {
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 2.6, 0.34, '#22d3ee');
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.015, ev.z, 0.3, 1.9, 0.28, '#fde047');
@@ -361,6 +371,23 @@ export function VfxLayer({ session }: { session: GameSession }) {
             if (!lessAnim) {
               spawnSparks(ev.grabX, HIT_FLASH_Y, ev.grabZ, 8, 1.4, 2.8, 2.2, 0.12, 0.36, ['#fb7185', '#a78bfa', '#ffffff']);
               spawnSparks(ev.x, 1.3, ev.z, 6, 0.8, 1.8, 3.0, 0.1, 0.5, ['#c4b5fd', '#fda4af']);
+            }
+            break;
+          }
+
+          case 'sunray_gulp_start': {
+            spawnRing('hit', ev.grabX, HIT_FLASH_Y, ev.grabZ, 0.25, 1.45, 0.24, '#ffd23f');
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 2.1, 0.36, '#f59e0b');
+            if (!lessAnim) {
+              spawnSparks(ev.grabX, HIT_FLASH_Y, ev.grabZ, 10, 1.8, 3.6, 2.8, 0.12, 0.38, ['#fff1a8', '#fb7185', '#ffd23f']);
+            }
+            break;
+          }
+
+          case 'sunray_gulp_tick': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.45, ev.grew ? 2.1 : 1.5, 0.3, '#f59e0b');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 1.25, ev.z, 5, 0.9, 2.0, 3.0, 0.1, 0.42, ['#fde047', '#fb7185', '#fffbeb']);
             }
             break;
           }

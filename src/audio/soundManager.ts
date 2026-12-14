@@ -219,6 +219,12 @@ export class SoundManager {
           break;
         }
 
+        case 'skill_denied': {
+          // Only for the player who pressed it (not an online opponent's misses)
+          if (perspectiveTeam === null || ev.team === perspectiveTeam) this.playCue('skill_denied');
+          break;
+        }
+
         case 'skill': {
           if (ev.skillId === 'solar_wind') this.playCue('solar_wind_arm');
           else if (ev.skillId === 'divine_aegis') this.playCue('gk_aegis_up');
@@ -256,9 +262,20 @@ export class SoundManager {
           break;
         }
 
-        case 'soul_eat': {
+        case 'soul_eat':
+        case 'sunray_gulp_start': {
           this.playCue('soul_eat');
           this.vibrate(15);
+          break;
+        }
+
+        case 'sunray_gulp_tick': {
+          const now = performance.now();
+          if (now - this.lastWitchHealCueAt >= 220) {
+            this.lastWitchHealCueAt = now;
+            this.playCue('witch_heal_tick');
+          }
+          this.vibrate(8);
           break;
         }
 
@@ -789,6 +806,14 @@ export class SoundManager {
         endFreq = 95;
         duration = 0.45;
         peakGain = 0.26;
+        break;
+      case 'skill_denied':
+        // Two-step low buzz: "nuh-uh"
+        wave = 'square';
+        startFreq = 230;
+        endFreq = 150;
+        duration = 0.16;
+        peakGain = 0.08;
         break;
       case 'ui_click':
         wave = 'sine';

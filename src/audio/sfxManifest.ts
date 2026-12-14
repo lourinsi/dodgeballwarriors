@@ -12,6 +12,7 @@ export type SoundCueId =
   | 'countdown_tick'
   | 'countdown_go'
   | 'ui_click'
+  | 'skill_denied'
   | 'cat_taunt'
   | 'cat_hurt'
   | 'cat_jump'
@@ -175,6 +176,15 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
       '/sfx/finger snap.wav', // Finger snap
     ],
     volume: 0.6,
+  },
+
+  // Classic: pressed a gated skill that can't be used yet (Soul Siphon out of reach). No clip:
+  // the synth plays a short low "nope" buzz
+  skill_denied: {
+    id: 'skill_denied',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.7,
   },
 
   cat_taunt: {
