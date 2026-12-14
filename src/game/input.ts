@@ -47,8 +47,11 @@ function loadGameplayMode(): GameplayMode {
 }
 
 function detectDefaultControlMode(): ControlMode {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    return window.matchMedia('(pointer: coarse)').matches ? 'mobile' : 'pc';
+  if (typeof window !== 'undefined') {
+    const coarse =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+    if (coarse || window.innerWidth < 640) return 'mobile';
   }
   return 'pc';
 }

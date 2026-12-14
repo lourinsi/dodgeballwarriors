@@ -18,6 +18,8 @@ export interface StandardKitWarriorConfig {
   projectileVisual: string;
   taunts: readonly string[];
   innate?: { name: string; description: string };
+  primary?: { name: string; shortLabel: string; description: string; attackType?: AttackType };
+  classicSecondary?: { name: string; shortLabel: string };
   /** Each skill has its own cooldown: Q auto-throw cycle, Classic plain Q / W throws, E */
   attackInterval: number;
   classicQCooldown: number;
@@ -59,6 +61,8 @@ export function createStandardKitWarrior(
       name: 'Steady Toss',
       description: 'Automatically throws a ball every second.',
     },
+    primary: config.primary,
+    classicSecondary: config.classicSecondary,
     ultimate: {
       name: config.ultimate.name,
       shortLabel: config.ultimate.shortLabel,

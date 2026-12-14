@@ -314,6 +314,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
   secondary: {
     name: 'Soul Siphon',
     attackType: 'defense',
+    extraTags: ['regen'],
     shortLabel: 'SOUL',
     icon: '👻',
     description:
@@ -325,7 +326,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
   },
   ultimate: {
     name: 'Hellfire Firestorm',
-    attackType: 'breath',
+    attackType: 'dps',
     shortLabel: 'FIRE',
     icon: '🔥',
     description:

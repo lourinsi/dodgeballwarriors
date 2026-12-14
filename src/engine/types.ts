@@ -41,7 +41,16 @@ export type FighterStatusType = 'invulnerable' | 'slowed';
  *  buff       - a self power-up stance (Rage, Ritual, Speed of Sound)
  *  mobility   - movement / evasion (Cat Leap)
  */
-export type AttackType = 'projectile' | 'melee' | 'beam' | 'breath' | 'strike' | 'defense' | 'summon' | 'buff' | 'mobility';
+export type AttackType =
+  | 'projectile'
+  | 'strike'
+  | 'defense'
+  | 'summon'
+  | 'buff'
+  | 'mobility'
+  | 'channeling'
+  | 'regen'
+  | 'dps';
 
 /** 'lingering' = damage-over-time ticks (Sunray beam) */
 /** 'lingering' = Sunray ticks, 'burn' = Hellfire ticks */
@@ -500,7 +509,7 @@ export interface WarriorDefinition {
    * Optional named Q skill. Standard mode fires `onAutoAttackCycle` every
    * `attackInterval`; Classic mode calls `onPrimary` (default: a standard throw).
    */
-  primary?: { name: string; shortLabel: string; description: string; attackType?: AttackType };
+  primary?: { name: string; shortLabel: string; description: string; attackType?: AttackType; extraTags?: readonly AttackType[] };
   onPrimary?: (fighter: FighterState, sim: GameSimulation) => void;
   /** Q is temporarily unavailable (e.g. God's Knight casting God's Hand); auto Q waits */
   canPrimary?: (fighter: FighterState, sim: GameSimulation) => boolean;
@@ -509,12 +518,15 @@ export interface WarriorDefinition {
    * whenever its cooldown is ready; Classic mode fires it on W. `onUse` returns
    * false to skip without starting the cooldown (no target, already up...).
    */
+  /** Classic W display name when `secondary` is absent (e.g. Cat's Yarnball) */
+  classicSecondary?: { name: string; shortLabel: string };
   secondary?: {
     name: string;
     shortLabel: string;
     icon: string;
     description: string;
     attackType: AttackType;
+    extraTags?: readonly AttackType[];
     maxCooldown: number;
     /**
      * A toggle (Iron Hide, Flick): in Classic onUse runs once per fresh W press (no throw
@@ -544,7 +556,10 @@ export interface WarriorDefinition {
     icon?: string;
     description: string;
     attackType: AttackType;
+    extraTags?: readonly AttackType[];
     maxCooldown: number;
+    /** True when pressing E toggles an ongoing stance on/off (e.g. Witch's Ritual) */
+    toggle?: boolean;
     /** Cooldown starts when the skill ends (channel / cast / active duration finishes), not on cast */
     cooldownOnEnd?: boolean;
     /**

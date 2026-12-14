@@ -484,8 +484,8 @@ function buildFighterHud(
     qFullName: warrior.primary?.name ?? 'Toss',
     hasSecondary: warrior.secondary !== undefined,
     wGateReason: warrior.secondary?.castGate ? warrior.secondary.castGate(fighter, projectiles, opponent) : null,
-    wName: warrior.secondary?.name ?? 'Quick',
-    wShortLabel: warrior.secondary?.shortLabel ?? 'QUICK',
+    wName: warrior.secondary?.name ?? warrior.classicSecondary?.name ?? 'Quick',
+    wShortLabel: warrior.secondary?.shortLabel ?? warrior.classicSecondary?.shortLabel ?? 'QUICK',
     // Max = the cooldown the last cast actually got (halved if cast during the Ritual)
     wMaxCooldown: (warrior.secondary?.maxCooldown ?? warrior.classicWCooldown ?? CLASSIC_ATTACK_COOLDOWN) * fighter.wCdMult,
     qMaxCooldown: (warrior.secondary ? fighter.attackInterval : warrior.classicQCooldown ?? CLASSIC_ATTACK_COOLDOWN) * fighter.qCdMult,
