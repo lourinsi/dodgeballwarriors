@@ -178,6 +178,14 @@ export interface FighterState {
   demzoGrabTimer: number;
   demzoGrabX: number;
   demzoGrabZ: number;
+  /** Demzo W vs Sunray: channeling the enemy beam directly into his mouth */
+  demzoGulpingSunray: boolean;
+  /** Seconds spent in the current Sunray Gulp channel (0 when not gulping) */
+  demzoGulpTime: number;
+  /** World-space mouth anchor coordinates (x, y, z) where a grabbed Sunray terminates */
+  demzoMouthX: number;
+  demzoMouthY: number;
+  demzoMouthZ: number;
   /** Demzo E: rooted while spewing the Hellfire Firestorm */
   demzoHellfireCastTimer: number;
   /** Shared Hellfire burn tick on this fighter (one 10-dmg tick per 0.5s across a volley) */
@@ -287,6 +295,10 @@ export interface FighterHud {
   ultStance: boolean;
   siphonStacks: number;
   digesting: boolean;
+  gulpingSunray: boolean;
+  demzoMouthX: number;
+  demzoMouthY: number;
+  demzoMouthZ: number;
   gkShieldUp: boolean;
   gkCasting: boolean;
   hellfireCasting: boolean;
@@ -492,7 +504,11 @@ export interface WarriorDefinition {
      * that warrior's line for it and plays the "denied" sound. Timing skills (Aegis, Solar
      * Wind, Flick) have no gate: they can be cast any time they are off cooldown.
      */
-    castGate?: (fighter: Readonly<FighterState>, projectiles: readonly Projectile[]) => string | null;
+    castGate?: (
+      fighter: Readonly<FighterState>,
+      projectiles: readonly Projectile[],
+      opponent: Readonly<FighterState>,
+    ) => string | null;
     onUse: (fighter: FighterState, sim: GameSimulation) => boolean;
   };
   ultimate: {
@@ -565,6 +581,12 @@ export type SimEvent =
   | { type: 'sunray_start'; team: Team; x: number; z: number }
   /** Demzo ate an enemy ball (arms stretched to grabX/grabZ) */
   | { type: 'soul_eat'; team: Team; x: number; z: number; grabX: number; grabZ: number; hpGained: number; stacks: number; grew: boolean }
+  /** Demzo grabbed an active enemy Sunray and pulled it into his mouth */
+  | { type: 'sunray_gulp_start'; team: Team; x: number; z: number; grabX: number; grabZ: number }
+  /** One tick of Demzo gulping an enemy Sunray (+2 HP, +1 Soul stack) */
+  | { type: 'sunray_gulp_tick'; team: Team; x: number; z: number; hpGained: number; stacks: number; grew: boolean }
+  /** Demzo released the grabbed Sunray (beam ended or Demzo was interrupted) */
+  | { type: 'sunray_gulp_end'; team: Team; x: number; z: number; interrupted: boolean }
   | { type: 'hellfire_start'; team: Team; x: number; z: number }
   /** Hentopius E: the giant tentacle starts its thrust down the lane at x */
   | { type: 'tentacle_whip'; team: Team; x: number; z: number }

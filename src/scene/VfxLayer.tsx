@@ -365,6 +365,23 @@ export function VfxLayer({ session }: { session: GameSession }) {
             break;
           }
 
+          case 'sunray_gulp_start': {
+            spawnRing('hit', ev.grabX, HIT_FLASH_Y, ev.grabZ, 0.25, 1.45, 0.24, '#ffd23f');
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 2.1, 0.36, '#f59e0b');
+            if (!lessAnim) {
+              spawnSparks(ev.grabX, HIT_FLASH_Y, ev.grabZ, 10, 1.8, 3.6, 2.8, 0.12, 0.38, ['#fff1a8', '#fb7185', '#ffd23f']);
+            }
+            break;
+          }
+
+          case 'sunray_gulp_tick': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.45, ev.grew ? 2.1 : 1.5, 0.3, '#f59e0b');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 1.25, ev.z, 5, 0.9, 2.0, 3.0, 0.1, 0.42, ['#fde047', '#fb7185', '#fffbeb']);
+            }
+            break;
+          }
+
           case 'hellfire_start': {
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 2.8, 0.42, '#dc2626');
             spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.4, 2.0, 0.36, '#7f1d1d');

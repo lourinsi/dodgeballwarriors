@@ -32,6 +32,7 @@ export function isSlowed(fighter: Readonly<FighterState>): boolean {
  * hard-capped: never below MIN_MOVE_SPEED_MULT of base speed.
  */
 export function currentMoveSpeed(fighter: Readonly<FighterState>): number {
+  if (fighter.demzoGulpingSunray) return 0;
   const debuffed = !isBoarRaging(fighter);
   const slowed =
     fighter.moveSpeed *

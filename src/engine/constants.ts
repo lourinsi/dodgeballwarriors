@@ -455,11 +455,20 @@ export const DEMZO_EMBER_COOLDOWN_SEC = 1.0;
 /** W Soul Siphon: eat an enemy ball on your half, heal, grow, then digest (no slow, no skill lockout) */
 export const SIPHON_COOLDOWN_SEC = 5.0;
 export const SIPHON_HEAL = 5;
-export const SIPHON_MAX_STACKS = 10;
-/** +10% size and hitbox per soul (10 souls = 2.0x) */
+export const SIPHON_BEAM_HEAL = 2;
+/** Standard mode: Soul Siphon only auto-casts when Demzo's HP is at or below this value */
+export const SIPHON_STANDARD_MAX_HP = 95;
+export const SIPHON_MAX_STACKS = 20;
+/** +10% size and hitbox per soul (20 souls = 3.0x) */
 export const SIPHON_GROWTH_PER_STACK = 0.1;
-/** Soul Siphon only reaches an enemy ball within this distance of Demzo (his tongue's reach) */
+/**
+ * Soul Siphon's reach: an enemy ball (or the edge of an active Sunray) within this distance
+ * of Demzo, and only on his own half (never past the middle line).
+ * Classic (W pressed by hand) reaches SIPHON_RANGE; Standard's automatic Siphon only
+ * fires on something within SIPHON_AUTO_RANGE.
+ */
 export const SIPHON_RANGE = 3.0;
+export const SIPHON_AUTO_RANGE = 2.5;
 export const DEMZO_GRAB_SEC = 0.25;
 /** Digesting: only Soul Siphon itself waits it out */
 export const DEMZO_DIGEST_SEC = 2.0;

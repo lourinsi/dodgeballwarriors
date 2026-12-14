@@ -71,6 +71,7 @@ const SKILL_DENIED_LINES: Readonly<Record<string, Readonly<Record<string, string
     too_far: '👅 TOO FAR FOR MY TONGUE!',
     full: '😋 TOO FULL TO EAT!',
     digesting: '🤢 STILL DIGESTING...',
+    gulping: '😋 MOUTHFUL OF SUNSHINE!',
   },
 };
 
@@ -94,6 +95,8 @@ export function skillGateTag(reason: string): string {
       return 'FULL HP';
     case 'digesting':
       return 'DIGEST';
+    case 'gulping':
+      return 'GULPING';
     default:
       return 'LOCKED';
   }

@@ -24,6 +24,7 @@ import type { GameSimulation } from '../../engine/simulation';
 import type { FighterState, Team } from '../../engine/types';
 import { isSlowed } from '../../engine/movement';
 import { showsUltReady } from '../../engine/ultReady';
+import { siphonScale } from '../../engine/warriors/demzo';
 import { STANDARD_TAUNT_DURATION_SEC } from '../../engine/warriors/standardKit';
 import { STAGE_SCALE, STAGE_TOP_Y, stagePose, turntable } from '../turntable';
 
@@ -392,15 +393,15 @@ export function WarriorShell({
       stun.visible = slowed;
       if (slowed) {
         stun.rotation.y = t * 5.5;
-        stun.position.y = 1.62 * (fighter.warriorId === 'demzo' ? 1 + fighter.siphonStacks * 0.08 : 1) + Math.sin(t * 7) * 0.04;
+        stun.position.y = 1.62 * (fighter.warriorId === 'demzo' ? siphonScale(fighter.siphonStacks) : 1) + Math.sin(t * 7) * 0.04;
       }
     }
 
     // ---- Shared state ----
     const isKo = fighter.hp <= 0;
-    const speedNorm = Math.min(1, Math.abs(fighter.vx) / fighter.moveSpeed);
+    const speedNorm = fighter.moveSpeed > 0 ? Math.min(1, Math.abs(fighter.vx) / fighter.moveSpeed) : 0;
     // Rig faces +Z locally; team 0 is rotated by PI so its local +X is world -X
-    const strafe = (fighter.vx / fighter.moveSpeed) * (team === 0 ? -1 : 1);
+    const strafe = fighter.moveSpeed > 0 ? (fighter.vx / fighter.moveSpeed) * (team === 0 ? -1 : 1) : 0;
     const taunting = fighter.tauntTimer > 0 && !isKo;
     const tauntProgress = taunting
       ? Math.min(1, Math.max(0, 1 - fighter.tauntTimer / STANDARD_TAUNT_DURATION_SEC))

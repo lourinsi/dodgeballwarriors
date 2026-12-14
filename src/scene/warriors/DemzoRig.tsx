@@ -1,7 +1,13 @@
 import { useCallback, useMemo, useRef } from 'react';
-import { AdditiveBlending, Shape, Vector3, type Group, type Mesh, type MeshStandardMaterial } from 'three';
-import { DEMZO_GRAB_SEC, HELLFIRE_CAST_SEC, getTeamPalette } from '../../engine/constants';
-import { siphonScale } from '../../engine/warriors/demzo';
+import { AdditiveBlending, Color, Shape, Vector3, type Group, type Mesh, type MeshStandardMaterial } from 'three';
+import {
+  DEMZO_GRAB_SEC,
+  HELLFIRE_CAST_SEC,
+  SUNRAY_MUZZLE_OFFSET,
+  SUNRAY_TICK_SEC,
+  getTeamPalette,
+} from '../../engine/constants';
+import { DEMZO_MOUTH_LOCAL_Y, DEMZO_MOUTH_LOCAL_Z, siphonScale } from '../../engine/warriors/demzo';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
@@ -63,6 +69,12 @@ function Horn({ side }: { side: 1 | -1 }) {
 }
 
 const GRAB_TARGET_Y = 0.8;
+const SUNRAY_BEAM_Y = 0.95;
+const GULP_PULL_SEC = 0.18;
+const DIGEST_BELLY_COLOR = new Color('#fda4af');
+const DIGEST_BELLY_EMISSIVE = new Color('#e11d48');
+const GULP_BELLY_COLOR = new Color('#fef08a');
+const GULP_BELLY_EMISSIVE = new Color('#f59e0b');
 /** Hellfire spew: cone length, ember count, and the backward lean while casting */
 const SPEW_LEN = 2.5;
 const SPEW_EMBERS = 14;
@@ -75,6 +87,34 @@ const SPEW_LAYERS: readonly (readonly [number, number, string, string, number])[
 ];
 const tmpTarget = new Vector3();
 const tmpShoulder = new Vector3();
+
+/** Stretchy purple tongue that lashes out to lick/snatch the Sunray and cradles it at his lower jaw */
+function GrabTongue({
+  tongueRef,
+  shaftRef,
+  tipRef,
+}: {
+  tongueRef: (el: Group | null) => void;
+  shaftRef: (el: Group | null) => void;
+  tipRef: (el: Group | null) => void;
+}) {
+  return (
+    <group ref={tongueRef} visible={false}>
+      <group ref={shaftRef}>
+        <mesh position={[0, 0, 0.5]} rotation={[Math.PI / 2, 0, 0]} scale={[1.25, 1, 0.55]}>
+          <cylinderGeometry args={[0.042, 0.055, 1, 10]} />
+          <meshStandardMaterial color={TONGUE} roughness={0.32} />
+        </mesh>
+      </group>
+      <group ref={tipRef}>
+        <mesh scale={[1.35, 0.65, 1.3]}>
+          <sphereGeometry args={[0.058, 12, 8]} />
+          <meshStandardMaterial color={TONGUE} roughness={0.3} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
 
 /** One stretchy grab arm: a unit-length limb along local +Z that scales out to the ball */
 function GrabArm({ armRef, limbRef, handRef }: {
@@ -133,6 +173,12 @@ export function DemzoRig({ simulation, team }: { simulation: GameSimulation; tea
   const grabArmRefs = useRef<(Group | null)[]>([null, null]);
   const grabLimbRefs = useRef<(Group | null)[]>([null, null]);
   const grabHandRefs = useRef<(Group | null)[]>([null, null]);
+  const grabTongueRef = useRef<Group | null>(null);
+  const grabTongueShaftRef = useRef<Group | null>(null);
+  const grabTongueTipRef = useRef<Group | null>(null);
+  const gulpYawRef = useRef(0);
+  const smoothMouthRef = useRef({ active: false, x: 0, y: DEMZO_MOUTH_LOCAL_Y, z: 0 });
+  const closedMouthRef = useRef<Group>(null);
   const cheeksRef = useRef<Group>(null);
   const bellyGlowRef = useRef<Mesh>(null);
   const bellyGlowMatRef = useRef<MeshStandardMaterial>(null);
@@ -159,50 +205,161 @@ export function DemzoRig({ simulation, team }: { simulation: GameSimulation; tea
 
   const animate = useCallback((ctx: RigAnimContext) => {
     const { t, dt, airborne, taunting, speedNorm, isKo, fighter } = ctx;
+    const state = simulation.getState();
+    const foe = state.fighters[team === 0 ? 1 : 0];
+    const gulping = fighter.demzoGulpingSunray && !isKo;
 
-    // ---- Soul growth: ease toward 1 + 8% per soul ----
+    // ---- Soul growth: ease toward 1 + 10% per soul (up to 3.0x at 20 souls) ----
     const targetScale = siphonScale(fighter.siphonStacks);
-    growScaleRef.current += (targetScale - growScaleRef.current) * Math.min(1, dt * 6);
-    // Gulp bounce right after a swallow
-    const gulp = fighter.demzoDigestTimer > 0.85 ? Math.sin(((1 - fighter.demzoDigestTimer) / 0.15) * Math.PI) * 0.08 : 0;
+    growScaleRef.current += (targetScale - growScaleRef.current) * Math.min(1, dt * 8);
+    // Gulp bounce right after a ball swallow, or rhythmically on every Sunray tick while drinking the beam
+    const gulpBeat = gulping
+      ? Math.pow(Math.max(0, Math.sin((fighter.demzoGulpTime / SUNRAY_TICK_SEC) * Math.PI * 2)), 2)
+      : 0;
+    const gulp = gulping
+      ? gulpBeat * 0.075
+      : fighter.demzoDigestTimer > 1.82
+        ? Math.sin(((2 - fighter.demzoDigestTimer) / 0.18) * Math.PI) * 0.08
+        : 0;
     growRef.current?.scale.set(
       growScaleRef.current * (1 + gulp),
-      growScaleRef.current * (1 - gulp * 0.6),
+      growScaleRef.current * (1 - gulp * 0.55),
       growScaleRef.current * (1 + gulp),
     );
 
-    // ---- Stretchy grab arms: out to the ball and back in 0.25s ----
-    const grabbing = fighter.demzoGrabTimer > 0 && !isKo;
-    const reach = grabbing ? Math.sin((1 - fighter.demzoGrabTimer / DEMZO_GRAB_SEC) * Math.PI) : 0;
+    // Turn directly toward Sun's incoming beam while gulping; smoothly square back up on release
+    let desiredYaw = 0;
+    if (gulping) {
+      const sunMuzzleX = foe.x;
+      const sunMuzzleZ = foe.z + foe.facingZ * SUNRAY_MUZZLE_OFFSET;
+      const wx = sunMuzzleX - fighter.x;
+      const wz = sunMuzzleZ - fighter.z;
+      desiredYaw = Math.atan2(wx * fighter.facingZ, wz * fighter.facingZ);
+    }
+    gulpYawRef.current += (desiredYaw - gulpYawRef.current) * Math.min(1, dt * 16);
+    if (growRef.current) growRef.current.rotation.y = gulpYawRef.current;
+
+    // Smooth world mouth coordinates in lockstep with SunrayLayer so hands, tongue & beam meet cleanly
+    const sm = smoothMouthRef.current;
+    if (gulping) {
+      if (!sm.active) {
+        sm.active = true;
+        sm.x = fighter.demzoMouthX;
+        sm.y = fighter.demzoMouthY;
+        sm.z = fighter.demzoMouthZ;
+      } else {
+        const ease = Math.min(1, dt * 8);
+        sm.x += (fighter.demzoMouthX - sm.x) * ease;
+        sm.y += (fighter.demzoMouthY - sm.y) * ease;
+        sm.z += (fighter.demzoMouthZ - sm.z) * ease;
+      }
+    } else {
+      sm.active = false;
+    }
+
+    // ---- Stretchy grab arms & tongue: snatch a ball (0.25s) OR grab Sunray and hold it in his jaws ----
+    const grabbingBall = fighter.demzoGrabTimer > 0 && !isKo && !gulping;
+    const ballReach = grabbingBall ? Math.sin((1 - fighter.demzoGrabTimer / DEMZO_GRAB_SEC) * Math.PI) : 0;
+    const pullRaw = gulping ? Math.min(1, fighter.demzoGulpTime / GULP_PULL_SEC) : 0;
+    const pullK = 1 - (1 - pullRaw) * (1 - pullRaw) * (1 - pullRaw);
+
+    let toSunX = 0;
+    let toSunZ: number = fighter.facingZ;
+    let perpX = 1;
+    let perpZ = 0;
+    if (gulping) {
+      const dx = foe.x - fighter.x;
+      const dz = foe.z + foe.facingZ * SUNRAY_MUZZLE_OFFSET - fighter.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 1e-5) {
+        toSunX = dx / d;
+        toSunZ = dz / d;
+        perpX = toSunZ;
+        perpZ = -toSunX;
+      }
+    }
+
+    const useStretchyArms = gulping || (grabbingBall && ballReach > 0.02);
     for (let i = 0; i < 2; i++) {
       const arm = grabArmRefs.current[i];
       const limb = grabLimbRefs.current[i];
       const hand = grabHandRefs.current[i];
       if (!arm || !limb || !hand) continue;
-      arm.visible = grabbing && reach > 0.02;
+      arm.visible = useStretchyArms;
       if (!arm.visible) continue;
-      tmpTarget.set(fighter.demzoGrabX + (i === 0 ? -0.12 : 0.12), GRAB_TARGET_Y, fighter.demzoGrabZ);
-      arm.lookAt(tmpTarget);
-      arm.getWorldPosition(tmpShoulder);
-      const len = (tmpShoulder.distanceTo(tmpTarget) / growScaleRef.current) * reach;
-      limb.scale.set(1, 1, Math.max(0.05, len));
-      hand.position.set(0, 0, len);
-    }
-    if (refs.armL.current) refs.armL.current.visible = !(grabbing && reach > 0.02);
-    if (refs.armR.current) refs.armR.current.visible = !(grabbing && reach > 0.02);
 
-    // ---- Digesting: puffed chewing cheeks, glowing belly, hands patting the tummy ----
-    const digesting = fighter.demzoDigestTimer > 0 && !isKo && !grabbing;
+      const side = i === 0 ? -1 : 1;
+      if (gulping) {
+        const s = growScaleRef.current;
+        // Pull from the snatched beam spot right into a two-handed grip feeding his open jaws
+        const holdFwd = (0.26 - gulpBeat * 0.06) * s;
+        const holdSide = side * 0.14 * s;
+        const gripX = sm.x + toSunX * holdFwd + perpX * holdSide;
+        const gripY = sm.y - 0.03 * s;
+        const gripZ = sm.z + toSunZ * holdFwd + perpZ * holdSide;
+        tmpTarget.set(
+          fighter.demzoGrabX + side * 0.12 + (gripX - (fighter.demzoGrabX + side * 0.12)) * pullK,
+          SUNRAY_BEAM_Y + (gripY - SUNRAY_BEAM_Y) * pullK,
+          fighter.demzoGrabZ + (gripZ - fighter.demzoGrabZ) * pullK,
+        );
+        arm.lookAt(tmpTarget);
+        arm.getWorldPosition(tmpShoulder);
+        const len = tmpShoulder.distanceTo(tmpTarget) / s;
+        limb.scale.set(1, 1, Math.max(0.05, len));
+        hand.position.set(0, 0, len);
+      } else {
+        tmpTarget.set(fighter.demzoGrabX + side * 0.12, GRAB_TARGET_Y, fighter.demzoGrabZ);
+        arm.lookAt(tmpTarget);
+        arm.getWorldPosition(tmpShoulder);
+        const len = (tmpShoulder.distanceTo(tmpTarget) / growScaleRef.current) * ballReach;
+        limb.scale.set(1, 1, Math.max(0.05, len));
+        hand.position.set(0, 0, len);
+      }
+    }
+
+    // Stretchy tongue lashes out with the grab and laps beneath the Sunray entering his jaws
+    if (grabTongueRef.current && grabTongueShaftRef.current && grabTongueTipRef.current) {
+      grabTongueRef.current.visible = gulping;
+      if (gulping) {
+        const s = growScaleRef.current;
+        const lickFwd = (0.2 + Math.sin(t * 24) * 0.04) * s;
+        const lickSide = Math.sin(t * 17) * 0.035 * s;
+        const tipWorldX = sm.x + toSunX * lickFwd + perpX * lickSide;
+        const tipWorldY = sm.y - 0.075 * s;
+        const tipWorldZ = sm.z + toSunZ * lickFwd + perpZ * lickSide;
+        tmpTarget.set(
+          fighter.demzoGrabX + (tipWorldX - fighter.demzoGrabX) * pullK,
+          SUNRAY_BEAM_Y + (tipWorldY - SUNRAY_BEAM_Y) * pullK,
+          fighter.demzoGrabZ + (tipWorldZ - fighter.demzoGrabZ) * pullK,
+        );
+        grabTongueRef.current.lookAt(tmpTarget);
+        grabTongueRef.current.getWorldPosition(tmpShoulder);
+        const tLen = Math.max(0.05, tmpShoulder.distanceTo(tmpTarget) / s);
+        grabTongueShaftRef.current.scale.set(1, 1, tLen);
+        grabTongueTipRef.current.position.set(0, 0, tLen);
+      }
+    }
+
+    if (refs.armL.current) refs.armL.current.visible = !useStretchyArms;
+    if (refs.armR.current) refs.armR.current.visible = !useStretchyArms;
+    if (useStretchyArms && refs.heldBall.current) refs.heldBall.current.visible = false;
+
+    // ---- Digesting & Gulping: puffed cheeks, glowing belly ----
+    const digesting = fighter.demzoDigestTimer > 0 && !isKo && !grabbingBall && !gulping;
     if (cheeksRef.current) {
-      cheeksRef.current.visible = digesting;
-      if (digesting) {
-        const chew = 1 + Math.abs(Math.sin(t * 16)) * 0.22;
+      cheeksRef.current.visible = digesting || gulping;
+      if (digesting || gulping) {
+        const chew = 1 + (gulping ? gulpBeat * 0.28 : Math.abs(Math.sin(t * 16)) * 0.22);
         cheeksRef.current.scale.set(chew, 1 / chew + 0.2, chew);
       }
     }
     if (bellyGlowRef.current && bellyGlowMatRef.current) {
-      bellyGlowRef.current.visible = fighter.demzoDigestTimer > 0 && !isKo;
-      bellyGlowMatRef.current.emissiveIntensity = 1.2 + Math.sin(t * 12) * 0.6;
+      bellyGlowRef.current.visible = (fighter.demzoDigestTimer > 0 || gulping) && !isKo;
+      bellyGlowMatRef.current.color.copy(gulping ? GULP_BELLY_COLOR : DIGEST_BELLY_COLOR);
+      bellyGlowMatRef.current.emissive.copy(gulping ? GULP_BELLY_EMISSIVE : DIGEST_BELLY_EMISSIVE);
+      bellyGlowMatRef.current.emissiveIntensity = gulping
+        ? 1.7 + gulpBeat * 1.1
+        : 1.2 + Math.sin(t * 12) * 0.6;
     }
     if (digesting) {
       for (const [ref, side] of [[refs.armL, -1], [refs.armR, 1]] as const) {
@@ -213,14 +370,29 @@ export function DemzoRig({ simulation, team }: { simulation: GameSimulation; tea
       if (refs.head.current) refs.head.current.rotation.x = Math.sin(t * 16) * 0.06;
     }
 
-    // ---- Hellfire Firestorm: leans back, jaw wide open, spewing a roaring cone of flame ----
+    // ---- Hellfire Firestorm (or Sunray Gulp wide-open jaws) ----
     const castLeft = isKo ? 0 : fighter.demzoHellfireCastTimer;
-    const spewing = castLeft > 0;
+    const spewing = castLeft > 0 && !gulping;
     const spewK = spewing
       ? Math.min(1, (HELLFIRE_CAST_SEC - castLeft) / 0.1) * Math.min(1, castLeft / 0.14)
       : 0;
-    if (growRef.current) growRef.current.rotation.x = SPEW_LEAN * spewK;
-    if (jawRef.current) jawRef.current.visible = spewing;
+    if (growRef.current) {
+      growRef.current.rotation.x = gulping ? -0.05 * gulpBeat : SPEW_LEAN * spewK;
+    }
+    if (jawRef.current) {
+      jawRef.current.visible = spewing || gulping;
+      if (gulping) {
+        jawRef.current.scale.set(1.16 + gulpBeat * 0.16, 1.22 + gulpBeat * 0.22, 1.05);
+      } else {
+        jawRef.current.scale.set(1, 1, 1);
+      }
+    }
+    if (closedMouthRef.current) {
+      closedMouthRef.current.visible = !spewing && !gulping;
+    }
+    if (gulping && refs.head.current) {
+      refs.head.current.rotation.x = -0.06 - gulpBeat * 0.08;
+    }
     if (spewRef.current) {
       spewRef.current.visible = spewing;
       if (spewing) {
@@ -270,7 +442,7 @@ export function DemzoRig({ simulation, team }: { simulation: GameSimulation; tea
     if (sashRef.current) {
       sashRef.current.rotation.x = 0.15 + Math.sin(t * 8) * (0.08 + speedNorm * 0.15);
     }
-  }, [refs]);
+  }, [refs, simulation, team]);
 
   return (
     <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={DEMZO_ULT} ultParts={ultParts}>
@@ -460,13 +632,15 @@ export function DemzoRig({ simulation, team }: { simulation: GameSimulation; tea
               />
             </group>
           ))}
-          <Blob radius={0.1} position={[0, -0.13, 0.3]} scale={[1.25, 0.5, 0.45]} color="#3a0a12" />
-          {([-1, 1] as const).map((side) => (
-            <Cone key={side} radius={0.022} height={0.06} position={[side * 0.07, -0.12, 0.335]} rotation={[Math.PI, 0, 0]} color="#fffaf0" roughness={0.3} />
-          ))}
-          <Cone radius={0.016} height={0.045} position={[0.03, -0.165, 0.33]} color="#fffaf0" roughness={0.3} />
-          <group position={[-0.04, -0.17, 0.33]} rotation={[0.6, 0, 0.25]}>
-            <Capsule radius={0.03} length={0.04} scale={[1.2, 1, 0.5]} color={TONGUE} roughness={0.35} />
+          <group ref={closedMouthRef}>
+            <Blob radius={0.1} position={[0, -0.13, 0.3]} scale={[1.25, 0.5, 0.45]} color="#3a0a12" />
+            {([-1, 1] as const).map((side) => (
+              <Cone key={side} radius={0.022} height={0.06} position={[side * 0.07, -0.12, 0.335]} rotation={[Math.PI, 0, 0]} color="#fffaf0" roughness={0.3} />
+            ))}
+            <Cone radius={0.016} height={0.045} position={[0.03, -0.165, 0.33]} color="#fffaf0" roughness={0.3} />
+            <group position={[-0.04, -0.17, 0.33]} rotation={[0.6, 0, 0.25]}>
+              <Capsule radius={0.03} length={0.04} scale={[1.2, 1, 0.5]} color={TONGUE} roughness={0.35} />
+            </group>
           </group>
         </group>
 
@@ -486,6 +660,19 @@ export function DemzoRig({ simulation, team }: { simulation: GameSimulation; tea
       </group>
 
       {/* ===================== SOUL SIPHON ===================== */}
+      <group position={[0, DEMZO_MOUTH_LOCAL_Y - 0.04, DEMZO_MOUTH_LOCAL_Z - 0.03]}>
+        <GrabTongue
+          tongueRef={(el) => {
+            grabTongueRef.current = el;
+          }}
+          shaftRef={(el) => {
+            grabTongueShaftRef.current = el;
+          }}
+          tipRef={(el) => {
+            grabTongueTipRef.current = el;
+          }}
+        />
+      </group>
       {([-1, 1] as const).map((side, i) => (
         <group key={side} position={[side * 0.3, 0.75, 0.05]}>
           <GrabArm

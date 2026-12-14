@@ -12,21 +12,32 @@ import {
   HELLFIRE_START_SPACING,
   HELLFIRE_SPEED,
   HELLFIRE_TICK_DAMAGE,
+  SIPHON_BEAM_HEAL,
   SIPHON_COOLDOWN_SEC,
   SIPHON_GROWTH_PER_STACK,
   SIPHON_HEAL,
+  SIPHON_AUTO_RANGE,
   SIPHON_MAX_STACKS,
   SIPHON_RANGE,
+  SIPHON_STANDARD_MAX_HP,
   STANDARD_ATTACK_DAMAGE,
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
+  SUNRAY_MUZZLE_OFFSET,
+  SUNRAY_TICK_SEC,
   PLAYER_MAX_X,
 } from '../constants';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, Projectile, WarriorDefinition } from '../types';
+import { closestPointOnSunray, sunrayBeam, type SunrayBeam } from './sunray';
+
+/** Demzo's wide-open mouth offset in unscaled rig space (scales with `siphonScale`) */
+export const DEMZO_MOUTH_LOCAL_Y = 0.95;
+export const DEMZO_MOUTH_LOCAL_Z = 0.32;
 
 /** Q: Ember Toss */
 function fireEmber(fighter: FighterState, sim: GameSimulation): void {
+  if (fighter.demzoGulpingSunray) return;
   sim.spawnProjectile(fighter, {
     visualType: 'demzo_ember',
     damage: STANDARD_ATTACK_DAMAGE,
@@ -35,21 +46,110 @@ function fireEmber(fighter: FighterState, sim: GameSimulation): void {
   });
 }
 
+function canCastEmber(fighter: FighterState): boolean {
+  return !fighter.demzoGulpingSunray;
+}
+
+/** Visual + hitbox scale for a number of eaten souls (1.0 .. 3.0 at 20 souls) */
+export function siphonScale(stacks: number): number {
+  return 1 + SIPHON_GROWTH_PER_STACK * Math.min(SIPHON_MAX_STACKS, stacks);
+}
+
 /**
- * Soul Siphon target: the nearest enemy projectile within SIPHON_RANGE of Demzo (his
- * tongue's reach) on his half of the court. Planted swords and Hellfire don't count.
+ * World-space coordinates `(x, y, z)` of Demzo's open jaws, scaled by his current Soul
+ * stacks and oriented toward `sun`'s beam origin while gulping (or straight ahead at rest).
+ */
+export function computeDemzoMouth(
+  demzo: Readonly<FighterState>,
+  sun: Readonly<FighterState> | null,
+): { x: number; y: number; z: number } {
+  const scale = siphonScale(demzo.siphonStacks);
+  let ux = 0;
+  let uz: number = demzo.facingZ;
+  if (sun) {
+    const muzzleX = sun.x;
+    const muzzleZ = sun.z + sun.facingZ * SUNRAY_MUZZLE_OFFSET;
+    const dx = muzzleX - demzo.x;
+    const dz = muzzleZ - demzo.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 1e-6) {
+      ux = dx / dist;
+      uz = dz / dist;
+    }
+  }
+  return {
+    x: demzo.x + ux * (DEMZO_MOUTH_LOCAL_Z * scale),
+    y: demzo.y + DEMZO_MOUTH_LOCAL_Y * scale,
+    z: demzo.z + uz * (DEMZO_MOUTH_LOCAL_Z * scale),
+  };
+}
+
+/** Soul Siphon's reach in this mode: Classic's hand-pressed W reaches further than Standard's auto-cast */
+export function siphonRangeFor(classic: boolean): number {
+  return classic ? SIPHON_RANGE : SIPHON_AUTO_RANGE;
+}
+
+/** Whether (z) is on `team`'s own half (Soul Siphon never reaches past the middle line) */
+function onOwnHalf(team: number, z: number): boolean {
+  return team === 0 ? z > 0 : z < 0;
+}
+
+/** The part of a beam that lies on `team`'s own half (null if none of it does) */
+function beamOnOwnHalf(beam: SunrayBeam, team: number): SunrayBeam | null {
+  const side = team === 0 ? 1 : -1;
+  let from = 0;
+  let to = beam.length;
+  if (Math.abs(beam.dirZ) < 1e-6) {
+    if (beam.startZ * side <= 0) return null;
+  } else {
+    // Where the beam crosses the middle line (z = 0)
+    const cross = -beam.startZ / beam.dirZ;
+    if (beam.dirZ * side > 0) from = Math.max(from, cross);
+    else to = Math.min(to, cross);
+  }
+  if (to <= from) return null;
+  return {
+    startX: beam.startX + beam.dirX * from,
+    startZ: beam.startZ + beam.dirZ * from,
+    dirX: beam.dirX,
+    dirZ: beam.dirZ,
+    length: to - from,
+  };
+}
+
+/**
+ * Checks whether `opponent` currently has an active Sunray whose beam capsule comes within
+ * `range` of Demzo's center on his own half of the court. Returns the grab point on the beam.
+ */
+export function findSunrayGulpTarget(
+  fighter: Readonly<FighterState>,
+  opponent: Readonly<FighterState>,
+  range = SIPHON_RANGE,
+): { grabX: number; grabZ: number } | null {
+  if (opponent.sunrayTimer <= 0 || opponent.hp <= 0) return null;
+  const full = sunrayBeam(opponent.x, opponent.z, opponent.facingZ, opponent.sunrayX);
+  const beam = beamOnOwnHalf(full, fighter.team);
+  if (!beam) return null;
+  const closest = closestPointOnSunray(beam, fighter.x, fighter.z);
+  if (closest.distance > range) return null;
+  return { grabX: closest.segX, grabZ: closest.segZ };
+}
+
+/**
+ * Soul Siphon target: the nearest enemy projectile within `range` of Demzo (his tongue's
+ * reach) on his half of the court. Planted swords and Hellfire don't count.
  */
 export function findSiphonTarget(
   fighter: Readonly<FighterState>,
   projectiles: readonly Projectile[],
+  range = SIPHON_RANGE,
 ): Projectile | null {
   let best: Projectile | null = null;
-  let bestDist = SIPHON_RANGE;
+  let bestDist = range;
   for (const proj of projectiles) {
     // Only real projectiles: planted swords and Hellfire columns (a Special) can't be eaten
     if (proj.ownerTeam === fighter.team || proj.isStuckSword || proj.isSpecial) continue;
-    const onMySide = fighter.team === 0 ? proj.z > 0 : proj.z < 0;
-    if (!onMySide) continue;
+    if (!onOwnHalf(fighter.team, proj.z)) continue;
     const d = Math.hypot(proj.x - fighter.x, proj.z - fighter.z);
     if (d <= bestDist) {
       bestDist = d;
@@ -60,26 +160,52 @@ export function findSiphonTarget(
 }
 
 /**
- * Soul Siphon cast gate (Classic: W is disabled until this is null): still digesting, at
- * full HP (nothing to heal), or no enemy ball within reach
+ * Soul Siphon cast gate (Classic: W is disabled until this is null): still digesting,
+ * already gulping, or nothing valid within reach. An active enemy Sunray within
+ * `SIPHON_RANGE` on his half can always be grabbed (even at full HP and with no ball in range).
  */
-export function siphonGate(fighter: Readonly<FighterState>, projectiles: readonly Projectile[]): string | null {
+export function siphonGate(
+  fighter: Readonly<FighterState>,
+  projectiles: readonly Projectile[],
+  opponent?: Readonly<FighterState>,
+): string | null {
+  if (fighter.demzoGulpingSunray) return 'gulping';
   if (fighter.demzoDigestTimer > 0) return 'digesting';
+  if (opponent && findSunrayGulpTarget(fighter, opponent)) return null;
+  const hasBall = findSiphonTarget(fighter, projectiles) !== null;
+  if (opponent && opponent.sunrayTimer > 0 && (!hasBall || fighter.hp >= fighter.maxHp)) {
+    return 'too_far';
+  }
   if (fighter.hp >= fighter.maxHp) return 'full';
-  if (!findSiphonTarget(fighter, projectiles)) return 'too_far';
+  if (!hasBall) return 'too_far';
   return null;
 }
 
-/** Visual + hitbox scale for a number of eaten souls (1.0 .. 1.40) */
-export function siphonScale(stacks: number): number {
-  return 1 + SIPHON_GROWTH_PER_STACK * Math.min(SIPHON_MAX_STACKS, stacks);
-}
-
-/** W: Soul Siphon - stretch out, eat an enemy ball, +5 HP, grow, digest for 2s (no slow, no lockout: only W waits) */
+/**
+ * W: Soul Siphon - if an enemy Sunray is active within reach (Classic SIPHON_RANGE,
+ * Standard's auto-cast SIPHON_AUTO_RANGE; his own half only), grab the beam and
+ * pull it into Demzo's mouth (channeled gulp: cooldown & digest wait until the gulp ends).
+ * Otherwise stretch out, eat an enemy ball, +5 HP, grow, digest for 2s.
+ */
 function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
-  // Declined (no cooldown spent) while digesting, at full HP or with nothing in reach
-  if (siphonGate(fighter, sim.getState().projectiles) !== null) return false;
-  const target = findSiphonTarget(fighter, sim.getState().projectiles);
+  if (fighter.demzoGulpingSunray || fighter.demzoDigestTimer > 0) return false;
+  // Standard's automatic Siphon only fires on something closer than Classic's reach
+  const range = siphonRangeFor(sim.isClassicMode());
+
+  // A Sunray in reach is always worth grabbing (any HP: it stops the beam and feeds souls)
+  const opponent = sim.getOpponent(fighter);
+  const sunrayTarget = findSunrayGulpTarget(fighter, opponent, range);
+  if (sunrayTarget) {
+    sim.startSunrayGulp(fighter, opponent, sunrayTarget.grabX, sunrayTarget.grabZ);
+    // Cooldown and digest stay paused until the gulp ends
+    return false;
+  }
+
+  // Standard mode: only auto-eat a ball when HP is 95 or below
+  if (!sim.isClassicMode() && fighter.hp > SIPHON_STANDARD_MAX_HP) return false;
+  // Projectile siphon: declined (no cooldown spent) at full HP or with no ball in reach
+  if (fighter.hp >= fighter.maxHp) return false;
+  const target = findSiphonTarget(fighter, sim.getState().projectiles, range);
   if (!target) return false;
 
   fighter.demzoGrabX = target.x;
@@ -93,6 +219,10 @@ function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
   fighter.radius = FIGHTER_RADIUS * siphonScale(fighter.siphonStacks);
   fighter.demzoDigestTimer = DEMZO_DIGEST_SEC;
   fighter.vx = 0;
+  const mouth = computeDemzoMouth(fighter, null);
+  fighter.demzoMouthX = mouth.x;
+  fighter.demzoMouthY = mouth.y;
+  fighter.demzoMouthZ = mouth.z;
 
   sim.emitEvent({
     type: 'soul_eat',
@@ -115,7 +245,7 @@ function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
  * 10 dmg / 0.5s of contact, unblockable by shields.
  */
 function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
-  if (fighter.demzoHellfireCastTimer > 0) return false;
+  if (fighter.demzoHellfireCastTimer > 0 || fighter.demzoGulpingSunray) return false;
   fighter.demzoHellfireCastTimer = HELLFIRE_CAST_SEC;
   // The fan is centered on Demzo but kept far enough in that it still fits on court
   // once fully spread
@@ -147,11 +277,15 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
 /**
  * Demzo - the soul-eating imp.
  *  Q Ember Toss        (1.0s): 15 dmg ember.
- *  W Soul Siphon       (5.0s): eats the nearest enemy ball on his half: +5 HP, +5% size
- *                              (max 10 souls), then digests for 2s (moves and casts normally).
- *  E Hellfire Firestorm(5.0s): spews three tall flame columns that start
+ *  W Soul Siphon       (5.0s): eats the nearest enemy ball within 4 units (Standard auto:
+ *                              2 units; his own half only) (+5 HP, +10% size, max 20
+ *                              souls = 3.0x), or physically grabs an active Sunray
+ *                              within that reach and puts it in his mouth (roots Demzo until
+ *                              the beam ends or he is interrupted, 0 beam damage, +2 HP &
+ *                              +1 Soul per tick), then digests for 2s.
+ *  E Hellfire Firestorm(7.0s): spews three tall flame columns that start
  *                              as one tight blaze and fan out wider as they creep very
- *                              slowly down the court, 10 dmg per 0.5s of contact.
+ *                              slowly down the court, 5 dmg per 0.25s of contact.
  *                              By the far baseline each gap fits 1.8 fighters: hide in one.
  *                              Shields can't stop them.
  */
@@ -167,7 +301,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
   innate: {
     name: 'Ember Toss & Soul Siphon',
     description:
-      `Auto-throws an ember every ${DEMZO_EMBER_COOLDOWN_SEC}s. Soul Siphon eats an enemy projectile within ${SIPHON_RANGE} units of him (+${SIPHON_HEAL} HP, grows bigger).`,
+      `Auto-throws an ember every ${DEMZO_EMBER_COOLDOWN_SEC}s. Soul Siphon fires by itself on anything within ${SIPHON_AUTO_RANGE} units on his half: at ${SIPHON_STANDARD_MAX_HP} HP or below it eats enemy projectiles (+${SIPHON_HEAL} HP), and at any HP it grabs an active Sunray into his mouth (+1 Soul & +${SIPHON_BEAM_HEAL} HP per tick, up to ${SIPHON_MAX_STACKS} souls).`,
   },
   primary: {
     name: 'Ember Toss',
@@ -176,13 +310,14 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     description: `Throws a burning ember (15 dmg). ${DEMZO_EMBER_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: fireEmber,
+  canPrimary: canCastEmber,
   secondary: {
     name: 'Soul Siphon',
     attackType: 'defense',
     shortLabel: 'SOUL',
     icon: '👻',
     description:
-      `Stretchy arms eat the nearest enemy projectile within ${SIPHON_RANGE} units of you (not Hellfire, slaps, beams or other specials): +${SIPHON_HEAL} HP and +${Math.round(SIPHON_GROWTH_PER_STACK * 100)}% size (up to ${SIPHON_MAX_STACKS} souls), then ${DEMZO_DIGEST_SEC}s digesting (you move and cast normally; only Soul Siphon waits). Classic: disabled until a projectile is within reach (and you are not at full HP).`,
+      `Stretchy arms eat the nearest enemy projectile within ${SIPHON_RANGE} units of you on your half (Standard: fires by itself within ${SIPHON_AUTO_RANGE} units) (+${SIPHON_HEAL} HP and +${Math.round(SIPHON_GROWTH_PER_STACK * 100)}% size, up to ${SIPHON_MAX_STACKS} souls), or physically grab an active Sunray within that reach and put it in your mouth—rooting Demzo until the beam ends or he is interrupted while granting 1 Soul and ${SIPHON_BEAM_HEAL} HP per ${SUNRAY_TICK_SEC}s tick (0 beam damage), then ${DEMZO_DIGEST_SEC}s digesting (you move and cast normally; only Soul Siphon waits).`,
     maxCooldown: SIPHON_COOLDOWN_SEC,
     castGate: siphonGate,
     onUse: soulSiphon,

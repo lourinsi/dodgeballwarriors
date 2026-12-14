@@ -61,6 +61,8 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.ultCooldown = 0;
       f.demzoDigestTimer = 0;
       f.demzoGrabTimer = 0;
+      f.demzoGulpingSunray = false;
+      f.demzoGulpTime = 0;
       f.gkShieldUp = false;
       f.gkCastTimer = 0;
       f.gkHandActive = false;

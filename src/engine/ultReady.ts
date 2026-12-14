@@ -25,7 +25,7 @@ export function isUltActive(fighter: Readonly<FighterState>, warrior: WarriorDef
 
 /** E is ready to use: alive, off cooldown and not already running */
 export function isUltReady(fighter: Readonly<FighterState>): boolean {
-  if (fighter.hp <= 0 || fighter.ultCooldown > 0.01) return false;
+  if (fighter.hp <= 0 || fighter.ultCooldown > 0.01 || fighter.demzoGulpingSunray) return false;
   const warrior = getWarriorDefinition(fighter.warriorId);
   return !isUltActive(fighter, warrior);
 }

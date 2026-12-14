@@ -135,6 +135,29 @@ export function CombatPopups({
                 show('DIGESTING...', 'digest', `${px.toFixed(1)}px`, `${(py + 30).toFixed(1)}px`);
                 break;
               }
+              case 'sunray_gulp_start': {
+                show('☀ SUNRAY GULP!', 'heal', `${px.toFixed(1)}px`, `${(py - 18).toFixed(1)}px`);
+                break;
+              }
+              case 'sunray_gulp_tick': {
+                const jitterX = (Math.random() - 0.5) * 28;
+                const label =
+                  event.hpGained > 0
+                    ? event.grew
+                      ? `+${event.hpGained} HP GULP (SIZE UP!)`
+                      : `+${event.hpGained} HP GULP`
+                    : event.grew
+                      ? `SOUL x${event.stacks} (SIZE UP!)`
+                      : null;
+                if (label) {
+                  show(label, 'heal', `${(px + jitterX).toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
+                }
+                break;
+              }
+              case 'sunray_gulp_end': {
+                show('DIGESTING...', 'digest', `${px.toFixed(1)}px`, `${(py + 30).toFixed(1)}px`);
+                break;
+              }
               // Self HP changes (ability costs, regen, heals): "-5 HP SONIC" / "+1 HP REGEN" on
               // their own row under the head, so a same-frame callout (SONIC!) never hides them
               case 'regen': {

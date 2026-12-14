@@ -262,9 +262,20 @@ export class SoundManager {
           break;
         }
 
-        case 'soul_eat': {
+        case 'soul_eat':
+        case 'sunray_gulp_start': {
           this.playCue('soul_eat');
           this.vibrate(15);
+          break;
+        }
+
+        case 'sunray_gulp_tick': {
+          const now = performance.now();
+          if (now - this.lastWitchHealCueAt >= 220) {
+            this.lastWitchHealCueAt = now;
+            this.playCue('witch_heal_tick');
+          }
+          this.vibrate(8);
           break;
         }
 
