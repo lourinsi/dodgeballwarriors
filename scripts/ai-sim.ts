@@ -1,0 +1,810 @@
+/**
+ * Headless AI vs AI simulator: plays full matches on the real engine with the real AI
+ * (no rendering, no audio) and prints balance stats. Every warrior fights every other
+ * warrior N times (default 100) on each difficulty of each game mode, spread over worker
+ * threads. Launched by scripts/ai-sim.mjs, which bundles this file first:
+ *
+ *   npm run sim                       100 games per matchup, every mode x difficulty
+ *   npm run sim -- --help             every option
+ *
+ * Both fighters use the same difficulty, as in the in-game AI vs AI mode.
+ */
+import { writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
+import { performance } from 'node:perf_hooks';
+import { parseArgs } from 'node:util';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
+import { computeAiInput } from '../src/engine/ai';
+import { COUNTDOWN_SEC, MATCH_DURATION_SEC, SIMULATION_STEP_SEC } from '../src/engine/constants';
+import { GameSimulation } from '../src/engine/simulation';
+import { createEmptyPlayerInput } from '../src/engine/types';
+import type { AiDifficulty, GameplayMode, GameState, PlayerInput, Team } from '../src/engine/types';
+import { getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
+
+const ALL_MODES: readonly GameplayMode[] = ['standard', 'classic'];
+const ALL_DIFFICULTIES: readonly AiDifficulty[] = ['chill', 'normal', 'sweaty'];
+const DEFAULT_GAMES = 10;
+const DEFAULT_SEED = 1;
+/** Matches handed to a worker thread at a time */
+const CHUNK_SIZE = 40;
+
+/**
+ * The engine and AI are deterministic: the AI's "randomness" all comes from the tick
+ * counter, so a pairing would replay the same match every time. Each match shows the AI a
+ * tick counter shifted by its own seeded amount (not before this tick, so the opening
+ * "not in the first N ticks" guards keep their real timing). The simulation itself is
+ * untouched. --exact turns the shift off.
+ */
+const NOISE_SHIFT_FROM_TICK = 60;
+const MAX_NOISE_SHIFT = 1_000_000;
+
+// =====================================================================================
+// Options
+// =====================================================================================
+
+interface SimOptions {
+  /** Games each pair of warriors plays, per difficulty of each mode */
+  games: number;
+  modes: GameplayMode[];
+  difficulties: AiDifficulty[];
+  /** In roster order */
+  warriors: string[];
+  seed: number;
+  mirrors: boolean;
+  exact: boolean;
+  log: boolean;
+  json: string | null;
+  threads: number;
+}
+
+const defaultThreads = () => Math.max(1, Math.min(16, availableParallelism() - 1));
+
+const HELP = `
+AI vs AI simulator: full matches on the real engine + AI, no rendering.
+Every warrior fights every other warrior N times on each difficulty of each mode.
+
+Usage: npm run sim -- [options]
+
+  -n, --games <n>            games per matchup, for EACH difficulty of EACH mode
+                             (default ${DEFAULT_GAMES}: Cat vs Sun ${DEFAULT_GAMES}x on chill, ${DEFAULT_GAMES}x on normal,
+                             ${DEFAULT_GAMES}x on sweaty, in Auto and again in Classic; same for every pair)
+      --standard, --auto     only the Auto (Standard) mode results (same as -m standard)
+      --classic              only the Classic mode results (same as -m classic)
+  -m, --modes <list>         auto,classic (default: all; "standard" also means auto)
+  -d, --difficulties <list>  ${ALL_DIFFICULTIES.join(',')} (default: all)
+  -w, --warriors <list>      warrior pool (default: all ${PLAYABLE_WARRIOR_IDS.length})
+                             ${PLAYABLE_WARRIOR_IDS.join(',')}
+  -s, --seed <n>             same seed = same matches (default ${DEFAULT_SEED})
+  -t, --threads <n>          CPU threads to use (default: cores - 1, here ${defaultThreads()})
+      --mirrors              also play mirror matches (cat vs cat...)
+      --exact                no AI noise shift: each pairing plays exactly as the in-game
+                             AI vs AI does (so a repeated pairing repeats its result)
+      --log                  print every match result
+      --json <file>          also write every match to a JSON file
+  -h, --help                 this help
+
+Examples:
+  npm run sim
+  npm run sim --classic                (the -- can be left out for --standard / --classic)
+  npm run sim -- --standard -n 300
+  npm run sim -- --classic -d sweaty
+  npm run sim -- -w cat,boar,witch
+  npm run sim -- --json sim-results.json
+`;
+
+function parseList<T extends string>(raw: string | undefined, allowed: readonly T[], label: string): T[] {
+  if (raw === undefined || raw.trim() === '' || raw.trim() === 'all') return [...allowed];
+  const picked = raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  for (const item of picked) {
+    if (!allowed.includes(item as T)) {
+      throw new Error(`Unknown ${label} "${item}". Pick from: ${allowed.join(', ')}`);
+    }
+  }
+  return [...new Set(picked)] as T[];
+}
+
+function parseWholeNumber(raw: string | undefined, fallback: number, label: string, min: number): number {
+  const value = raw === undefined ? fallback : Number(raw);
+  if (!Number.isInteger(value) || value < min) throw new Error(`${label} must be a whole number >= ${min}`);
+  return value;
+}
+
+function parseOptions(argv: string[]): SimOptions | null {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      games: { type: 'string', short: 'n' },
+      modes: { type: 'string', short: 'm' },
+      standard: { type: 'boolean' },
+      auto: { type: 'boolean' },
+      classic: { type: 'boolean' },
+      difficulties: { type: 'string', short: 'd' },
+      warriors: { type: 'string', short: 'w' },
+      seed: { type: 'string', short: 's' },
+      threads: { type: 'string', short: 't' },
+      mirrors: { type: 'boolean' },
+      exact: { type: 'boolean' },
+      log: { type: 'boolean' },
+      json: { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
+    strict: true,
+  });
+  if (values.help) return null;
+
+  const games = parseWholeNumber(values.games, DEFAULT_GAMES, '--games', 1);
+  const seed = parseWholeNumber(values.seed, DEFAULT_SEED, '--seed', Number.MIN_SAFE_INTEGER);
+  const threads = parseWholeNumber(values.threads, defaultThreads(), '--threads', 1);
+
+  // Roster order, whatever order -w lists them in, so a matchup always plays the same games
+  const picked = parseList(values.warriors, PLAYABLE_WARRIOR_IDS, 'warrior');
+  const warriors = PLAYABLE_WARRIOR_IDS.filter((id) => picked.includes(id));
+  const mirrors = values.mirrors ?? false;
+  if (warriors.length < 2 && !mirrors) throw new Error('Pick at least 2 warriors (or add --mirrors)');
+
+  // The menus call 'standard' "Auto": accept either name
+  let modes = parseList(values.modes?.replace(/\bauto\b/gi, 'standard'), ALL_MODES, 'mode');
+  // --standard / --auto / --classic: only those modes (added to any -m list).
+  // `npm run sim --classic` without the `--` reaches us as npm_config_classic=true, not as an argument.
+  const npmFlag = (name: string) => process.env[`npm_config_${name}`] === 'true';
+  const onlyStandard = values.standard || values.auto || npmFlag('standard') || npmFlag('auto');
+  const onlyClassic = values.classic || npmFlag('classic');
+  if (onlyStandard || onlyClassic) {
+    const pickedModes = new Set<GameplayMode>(values.modes === undefined ? [] : modes);
+    if (onlyStandard) pickedModes.add('standard');
+    if (onlyClassic) pickedModes.add('classic');
+    modes = ALL_MODES.filter((mode) => pickedModes.has(mode));
+  }
+
+  return {
+    games,
+    modes,
+    difficulties: parseList(values.difficulties, ALL_DIFFICULTIES, 'difficulty'),
+    warriors,
+    seed,
+    mirrors,
+    exact: values.exact ?? false,
+    log: values.log ?? false,
+    json: values.json ?? null,
+    threads,
+  };
+}
+
+// =====================================================================================
+// The match list: every matchup N times on each mode x difficulty
+// =====================================================================================
+
+interface MatchJob {
+  /** 1-based, in list order */
+  index: number;
+  mode: GameplayMode;
+  difficulty: AiDifficulty;
+  /** [team 0 (bottom), team 1 (top)] */
+  warriors: [string, string];
+  noiseShift: number;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashString(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+/** Every pair of warriors once (in roster order), plus each warrior vs itself with --mirrors */
+function listMatchups(warriors: string[], mirrors: boolean): [string, string][] {
+  const pairs: [string, string][] = [];
+  warriors.forEach((a, i) => {
+    warriors.forEach((b, j) => {
+      if (j > i || (mirrors && j === i)) pairs.push([a, b]);
+    });
+  });
+  return pairs;
+}
+
+/**
+ * Each pair plays `games` times per mode x difficulty, swapping sides every game (half the
+ * games each on the bottom side). A game's noise shift comes only from the seed and the
+ * game itself (mode, difficulty, pair, game number), so a matchup plays the same games
+ * whatever else is selected and however many threads run them.
+ */
+function buildJobs(options: SimOptions): MatchJob[] {
+  const jobs: MatchJob[] = [];
+  const matchups = listMatchups(options.warriors, options.mirrors);
+  for (const mode of options.modes) {
+    for (const difficulty of options.difficulties) {
+      for (const [a, b] of matchups) {
+        for (let game = 0; game < options.games; game++) {
+          const noiseShift = options.exact
+            ? 0
+            : 1 + Math.floor(mulberry32(hashString(`${options.seed}|${mode}|${difficulty}|${a}|${b}|${game}`))() * MAX_NOISE_SHIFT);
+          jobs.push({
+            index: jobs.length + 1,
+            mode,
+            difficulty,
+            warriors: game % 2 === 0 ? [a, b] : [b, a],
+            noiseShift,
+          });
+        }
+      }
+    }
+  }
+  return jobs;
+}
+
+// =====================================================================================
+// One match
+// =====================================================================================
+
+interface FighterResult {
+  warriorId: string;
+  hp: number;
+  maxHp: number;
+  damageDealt: number;
+  hitsLanded: number;
+  dodges: number;
+  projectilesThrown: number;
+  specialsUsed: number;
+}
+
+interface MatchResult {
+  index: number;
+  mode: GameplayMode;
+  difficulty: AiDifficulty;
+  noiseShift: number;
+  winner: Team | 'draw';
+  end: 'ko' | 'timeup';
+  durationSec: number;
+  fighters: [FighterResult, FighterResult];
+}
+
+function aiView(state: Readonly<GameState>, noiseShift: number): Readonly<GameState> {
+  if (noiseShift === 0 || state.tick < NOISE_SHIFT_FROM_TICK) return state;
+  return { ...state, tick: state.tick + noiseShift };
+}
+
+/** Steps a match exactly like the live session does: idle inputs during countdown / hitstop, AI inputs otherwise */
+function playMatch(job: MatchJob): MatchResult {
+  const { warriors, mode, difficulty, noiseShift, index } = job;
+  const sim = new GameSimulation(warriors);
+  sim.reset(warriors, 'countdown', mode);
+  // Generous cap: countdown + full clock, with room for every hitstop frame
+  const maxSteps = Math.ceil(((COUNTDOWN_SEC + MATCH_DURATION_SEC) / SIMULATION_STEP_SEC) * 4);
+  let steps = 0;
+
+  while (sim.getState().status === 'playing') {
+    if (++steps > maxSteps) {
+      throw new Error(`Match #${index} (${warriors.join(' vs ')}, ${mode}/${difficulty}, noise ${noiseShift}) never ended`);
+    }
+    const live = sim.getState();
+    let inputs: [PlayerInput, PlayerInput];
+    if (live.hitstopTimer > 0 || live.phase !== 'playing') {
+      inputs = [createEmptyPlayerInput(), createEmptyPlayerInput()];
+    } else {
+      const view = aiView(live, noiseShift);
+      inputs = [
+        computeAiInput(view, 0, SIMULATION_STEP_SEC, difficulty),
+        computeAiInput(view, 1, SIMULATION_STEP_SEC, difficulty),
+      ];
+    }
+    sim.stepWithInputs(inputs, SIMULATION_STEP_SEC);
+    sim.drainEvents();
+  }
+
+  const end = sim.getState();
+  const fighter = (team: Team): FighterResult => {
+    const f = end.fighters[team];
+    return {
+      warriorId: f.warriorId,
+      hp: f.hp,
+      maxHp: f.maxHp,
+      damageDealt: f.damageDealt,
+      hitsLanded: f.hitsLanded,
+      dodges: f.dodgesCount,
+      projectilesThrown: f.projectilesThrown,
+      specialsUsed: f.specialsUsed,
+    };
+  };
+  return {
+    index,
+    mode,
+    difficulty,
+    noiseShift,
+    winner: end.winner ?? 'draw',
+    end: end.status === 'ko' ? 'ko' : 'timeup',
+    // Rounded: summed frame times drift (9.016666666666154)
+    durationSec: Math.round((MATCH_DURATION_SEC - end.timeRemaining) * 1000) / 1000,
+    fighters: [fighter(0), fighter(1)],
+  };
+}
+
+// =====================================================================================
+// Running the list: worker threads (this same bundled file), or inline with -t 1
+// =====================================================================================
+
+function runInline(jobs: MatchJob[], onProgress: (done: number) => void): MatchResult[] {
+  const results: MatchResult[] = [];
+  for (const job of jobs) {
+    results.push(playMatch(job));
+    if (results.length % 10 === 0) onProgress(results.length);
+  }
+  onProgress(results.length);
+  return results;
+}
+
+function runInWorkers(jobs: MatchJob[], threads: number, onProgress: (done: number) => void): Promise<MatchResult[]> {
+  return new Promise((resolve, reject) => {
+    const results: MatchResult[] = new Array(jobs.length);
+    const workers: Worker[] = [];
+    let next = 0;
+    let done = 0;
+    let failed = false;
+
+    const feed = (worker: Worker) => {
+      if (next >= jobs.length) {
+        void worker.terminate();
+        return;
+      }
+      const chunk = jobs.slice(next, next + CHUNK_SIZE);
+      next += chunk.length;
+      worker.postMessage(chunk);
+    };
+    const fail = (error: unknown) => {
+      if (failed) return;
+      failed = true;
+      for (const w of workers) void w.terminate();
+      reject(error instanceof Error ? error : new Error(String(error)));
+    };
+
+    const count = Math.min(threads, Math.ceil(jobs.length / CHUNK_SIZE));
+    for (let i = 0; i < count; i++) {
+      const worker = new Worker(new URL(import.meta.url), { workerData: { aiSimWorker: true } });
+      workers.push(worker);
+      worker.on('message', (chunk: MatchResult[]) => {
+        for (const result of chunk) results[result.index - 1] = result;
+        done += chunk.length;
+        onProgress(done);
+        if (done === jobs.length) resolve(results);
+        feed(worker);
+      });
+      worker.on('error', fail);
+      feed(worker);
+    }
+  });
+}
+
+// Worker thread: play every chunk the main thread sends and send the results back
+if (!isMainThread && (workerData as { aiSimWorker?: boolean } | null)?.aiSimWorker && parentPort) {
+  const port = parentPort;
+  port.on('message', (chunk: MatchJob[]) => port.postMessage(chunk.map(playMatch)));
+}
+
+// =====================================================================================
+// Stats
+// =====================================================================================
+
+interface WarriorTally {
+  games: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  koWins: number;
+  damage: number;
+  hits: number;
+  dodges: number;
+  throws: number;
+  specials: number;
+  hpLeftOnWins: number;
+}
+
+function emptyTally(): WarriorTally {
+  return { games: 0, wins: 0, losses: 0, draws: 0, koWins: 0, damage: 0, hits: 0, dodges: 0, throws: 0, specials: 0, hpLeftOnWins: 0 };
+}
+
+function tallyFighter(t: WarriorTally, match: MatchResult, team: Team): void {
+  const f = match.fighters[team];
+  t.games += 1;
+  t.damage += f.damageDealt;
+  t.hits += f.hitsLanded;
+  t.dodges += f.dodges;
+  t.throws += f.projectilesThrown;
+  t.specials += f.specialsUsed;
+  if (match.winner === 'draw') t.draws += 1;
+  else if (match.winner === team) {
+    t.wins += 1;
+    t.hpLeftOnWins += f.hp / f.maxHp;
+    if (match.end === 'ko') t.koWins += 1;
+  } else t.losses += 1;
+}
+
+// =====================================================================================
+// Terminal output
+// =====================================================================================
+
+const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
+const paint = (code: string) => (text: string) => (useColor ? `\x1b[${code}m${text}\x1b[0m` : text);
+const bold = paint('1');
+const dim = paint('2');
+const green = paint('32');
+const red = paint('31');
+const cyan = paint('36');
+const yellow = paint('33');
+
+// oxlint-disable-next-line no-control-regex -- strips the ANSI color codes added above
+const visibleLength = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, '').length;
+
+/** Plain-text table: first column left-aligned, the rest right-aligned */
+function printTable(headers: string[], rows: string[][]): void {
+  const widths = headers.map((h, c) => Math.max(visibleLength(h), ...rows.map((r) => visibleLength(r[c]))));
+  const line = (cells: string[]) =>
+    cells
+      .map((cell, c) => {
+        const pad = ' '.repeat(widths[c] - visibleLength(cell));
+        return c === 0 ? cell + pad : pad + cell;
+      })
+      .join('  ');
+  console.log('  ' + bold(line(headers)));
+  console.log('  ' + dim(widths.map((w) => '─'.repeat(w)).join('  ')));
+  for (const row of rows) console.log('  ' + line(row));
+}
+
+function pct(part: number, whole: number): string {
+  return whole === 0 ? '—' : `${Math.round((part / whole) * 100)}%`;
+}
+
+/** Win rate, colored by how far it strays from an even 50% */
+function winRate(wins: number, games: number): string {
+  if (games === 0) return dim('—');
+  const rate = wins / games;
+  const text = `${Math.round(rate * 100)}%`;
+  if (rate >= 0.55) return green(text);
+  if (rate <= 0.45) return red(text);
+  return text;
+}
+
+const num = (n: number) => n.toLocaleString('en-US');
+const per = (total: number, games: number, digits = 1) => (games === 0 ? '—' : (total / games).toFixed(digits));
+const warriorName = (id: string) => getWarriorDefinition(id).name;
+/** The menus call the engine's 'standard' mode "Auto" */
+const modeLabel = (mode: GameplayMode) => (mode === 'standard' ? 'Auto' : 'Classic');
+
+function progressBar(done: number, total: number, width = 30): string {
+  const filled = Math.round((done / total) * width);
+  return '█'.repeat(filled) + dim('░'.repeat(width - filled));
+}
+
+function describeMatch(m: MatchResult): string {
+  const [a, b] = m.fighters;
+  const names = `${warriorName(a.warriorId)} vs ${warriorName(b.warriorId)}`;
+  const result =
+    m.winner === 'draw'
+      ? yellow('draw')
+      : `${bold(warriorName(m.fighters[m.winner].warriorId))} wins by ${m.end === 'ko' ? 'KO' : 'time-up'}`;
+  const hp = `${Math.max(0, Math.round(a.hp))}-${Math.max(0, Math.round(b.hp))} hp`;
+  const bucket = `${modeLabel(m.mode)} · ${m.difficulty}`;
+  return `  ${dim(`#${String(m.index).padStart(5)}`)}  ${bucket.padEnd(17)} ${names.padEnd(28)} ${result}  ${dim(`${m.durationSec.toFixed(1)}s, ${hp}`)}`;
+}
+
+// =====================================================================================
+// Main
+// =====================================================================================
+
+export async function main(argv: string[]): Promise<number> {
+  let options: SimOptions | null;
+  try {
+    options = parseOptions(argv);
+  } catch (error) {
+    console.error(red(`Error: ${(error as Error).message}`));
+    console.log(HELP);
+    return 1;
+  }
+  if (!options) {
+    console.log(HELP);
+    return 0;
+  }
+
+  const { games, modes, difficulties, warriors, seed } = options;
+  const jobs = buildJobs(options);
+  const matchups = listMatchups(warriors, options.mirrors).length;
+  const perDifficulty = matchups * games;
+  const threads = Math.min(options.threads, Math.ceil(jobs.length / CHUNK_SIZE));
+
+  console.log();
+  console.log(bold(cyan('  DODGEBALL WARRIORS · AI vs AI SIMULATOR')));
+  console.log(
+    `  ${bold(`${num(games)} games per matchup`)}: every warrior fights every other warrior ${num(games)}x ` +
+      dim(`(${matchups} matchups${options.mirrors ? ' incl. mirrors' : ''} × ${num(games)} = ${num(perDifficulty)} matches per difficulty)`),
+  );
+  for (const mode of modes) {
+    const parts = difficulties.map((difficulty) => `${num(perDifficulty)} ${difficulty}`).join(' + ');
+    console.log(`  ${bold(modeLabel(mode).padEnd(8))} ${parts} = ${num(perDifficulty * difficulties.length)} matches`);
+  }
+  console.log(
+    dim(
+      `  Total ${num(jobs.length)} matches · ${warriors.length} warriors · seed ${seed} · ${threads} thread${threads === 1 ? '' : 's'}` +
+        (options.exact ? ' · exact (no noise shift)' : ''),
+    ),
+  );
+  console.log();
+
+  const started = performance.now();
+  let lastDraw = 0;
+  const showProgress = (done: number) => {
+    if (!process.stdout.isTTY) return;
+    const now = performance.now();
+    if (done < jobs.length && now - lastDraw < 100) return;
+    lastDraw = now;
+    const secs = ((now - started) / 1000).toFixed(0);
+    process.stdout.write(`\r  Simulating ${progressBar(done, jobs.length)} ${num(done)} / ${num(jobs.length)}  ${dim(`${secs}s`)}`);
+  };
+
+  let results: MatchResult[];
+  try {
+    results = threads <= 1 ? runInline(jobs, showProgress) : await runInWorkers(jobs, threads, showProgress);
+  } catch (error) {
+    if (process.stdout.isTTY) process.stdout.write('\r\x1b[2K');
+    console.error(red(`  Simulation failed: ${(error as Error).message}`));
+    return 1;
+  }
+  const elapsed = (performance.now() - started) / 1000;
+  if (process.stdout.isTTY) process.stdout.write('\r\x1b[2K');
+  console.log(`  ${green('✓')} ${num(results.length)} matches ${dim(`in ${elapsed.toFixed(1)}s on ${threads} thread${threads === 1 ? '' : 's'}`)}`);
+
+  if (options.log) {
+    console.log();
+    for (const result of results) console.log(describeMatch(result));
+  }
+
+  printReport(results, options);
+  console.log();
+  console.log(dim(`  Simulated ${num(results.length)} matches in ${elapsed.toFixed(1)}s.`));
+
+  if (options.json) {
+    // One match per line: readable, and far smaller than fully indented JSON
+    const header = {
+      generatedAt: new Date().toISOString(),
+      options: {
+        games,
+        modes,
+        difficulties,
+        warriors,
+        seed,
+        mirrors: options.mirrors,
+        exact: options.exact,
+      },
+    };
+    const body = results.map((m) => '    ' + JSON.stringify(m)).join(',\n');
+    const head = JSON.stringify(header, null, 2).replace(/\n}$/, '');
+    writeFileSync(options.json, `${head},\n  "matches": [\n${body}\n  ]\n}\n`);
+    console.log(dim(`  Wrote every match to ${options.json}`));
+  }
+  console.log();
+  return 0;
+}
+
+// =====================================================================================
+// Report: one section per mode (each difficulty + the mode's total), then all modes
+// =====================================================================================
+
+/** A slice of the results: one mode x difficulty, one mode's total, or everything */
+interface Slice {
+  /** Row label in the overview */
+  row: string;
+  /** Column header in the win rate table */
+  column: string;
+  /** Matchup grid title */
+  title: string;
+  matches: MatchResult[];
+}
+
+function printReport(results: MatchResult[], options: SimOptions): void {
+  const { modes, difficulties, warriors } = options;
+  // Labels name what was actually played: "all difficulties" only when -d left them all in
+  const allDifficulties = difficulties.length === ALL_DIFFICULTIES.length;
+  const difficultyScope = allDifficulties ? 'all difficulties' : difficulties.join(' + ');
+
+  for (const mode of modes) {
+    const modeMatches = results.filter((m) => m.mode === mode);
+    const perDifficulty: Slice[] = difficulties.map((difficulty) => ({
+      row: difficulty,
+      column: difficulty.toUpperCase(),
+      title: `${modeLabel(mode)} · ${difficulty}`,
+      matches: modeMatches.filter((m) => m.difficulty === difficulty),
+    }));
+    const total: Slice =
+      perDifficulty.length === 1
+        ? perDifficulty[0]
+        : {
+            row: `TOTAL (${difficultyScope})`,
+            column: 'TOTAL',
+            title: `${modeLabel(mode)} · TOTAL (${difficultyScope})`,
+            matches: modeMatches,
+          };
+    printSection(`${modeTitle(mode)} RESULTS`, `${num(modeMatches.length)} matches · ${difficulties.join(', ')}`);
+    printScope('DIFFICULTY', perDifficulty, total, warriors, true);
+  }
+
+  if (modes.length > 1) {
+    const perMode: Slice[] = modes.map((mode) => ({
+      row: `${modeLabel(mode)} (${difficultyScope})`,
+      column: modeLabel(mode).toUpperCase(),
+      title: `${modeLabel(mode)} · TOTAL`,
+      matches: results.filter((m) => m.mode === mode),
+    }));
+    const total: Slice = {
+      row: 'TOTAL (all modes)',
+      column: 'TOTAL',
+      title: allDifficulties ? 'TOTAL (all modes & difficulties)' : `TOTAL (all modes · ${difficultyScope})`,
+      matches: results,
+    };
+    printSection('ALL MODES RESULTS (TOTAL)', `${num(results.length)} matches · ${modes.map(modeLabel).join(' + ')} · ${difficultyScope}`);
+    // Each mode's own grid is already in its section: only the grand total here
+    printScope('MODE', perMode, total, warriors, false);
+  }
+}
+
+const modeTitle = (mode: GameplayMode) => (mode === 'standard' ? 'AUTO (STANDARD)' : 'CLASSIC');
+
+function printSection(title: string, subtitle: string): void {
+  const rule = '═'.repeat(76);
+  console.log();
+  console.log();
+  console.log(cyan(`  ${rule}`));
+  console.log(`  ${bold(cyan(title))}  ${dim(subtitle)}`);
+  console.log(cyan(`  ${rule}`));
+}
+
+function printHeading(title: string, note = ''): void {
+  console.log();
+  console.log(note ? `  ${bold(title)}  ${dim(note)}` : `  ${bold(title)}`);
+}
+
+/** Overview, win rates and averages for the parts + their total, then the matchup grids */
+function printScope(partHeader: string, parts: Slice[], total: Slice, warriors: string[], partGrids: boolean): void {
+  // With a single part, the total is the same numbers again
+  const withTotal = parts.length > 1;
+  const columns = withTotal ? [...parts, total] : parts;
+  const totals = tallyWarriors(total.matches, warriors);
+  const ranked = rankByWinRate(warriors, totals);
+
+  printHeading('OVERVIEW');
+  printTable(
+    [partHeader, 'MATCHES', 'KO', 'TIME-UP', 'DRAWS', 'AVG LENGTH', 'P1 SIDE WINS'],
+    columns.map((slice) => overviewRow(slice, withTotal && slice === total)),
+  );
+
+  printHeading('WARRIOR WIN RATE', '(wins / games; a draw is not a win)');
+  const tallies = columns.map((slice) => (slice === total ? totals : tallyWarriors(slice.matches, warriors)));
+  printTable(
+    ['WARRIOR', ...columns.map((slice) => slice.column), 'W-L-D'],
+    ranked.map((id) => {
+      const t = totals.get(id)!;
+      return [
+        warriorName(id),
+        ...columns.map((slice, c) => {
+          const st = tallies[c].get(id)!;
+          const rate = winRate(st.wins, st.games);
+          return withTotal && slice === total ? bold(rate) : rate;
+        }),
+        dim(`${num(t.wins)}-${num(t.losses)}-${num(t.draws)}`),
+      ];
+    }),
+  );
+
+  printHeading(`PER-GAME AVERAGES · ${total.title}`);
+  printTable(
+    ['WARRIOR', 'GAMES', 'DAMAGE', 'HITS', 'THROWS', 'SPECIALS', 'DODGES', 'WINS BY KO', 'HP LEFT ON WIN'],
+    ranked.map((id) => {
+      const t = totals.get(id)!;
+      return [
+        warriorName(id),
+        num(t.games),
+        per(t.damage, t.games),
+        per(t.hits, t.games),
+        per(t.throws, t.games),
+        per(t.specials, t.games),
+        per(t.dodges, t.games),
+        pct(t.koWins, t.wins),
+        pct(t.hpLeftOnWins, t.wins),
+      ];
+    }),
+  );
+
+  if (warriors.length < 2) return;
+  if (partGrids) for (const part of parts) printMatchups(part, ranked);
+  if (withTotal || !partGrids) printMatchups(total, ranked);
+}
+
+function overviewRow(slice: Slice, isTotal: boolean): string[] {
+  const ms = slice.matches;
+  const kos = ms.filter((m) => m.end === 'ko').length;
+  const draws = ms.filter((m) => m.winner === 'draw').length;
+  const p1 = ms.filter((m) => m.winner === 0).length;
+  const avgLen = ms.length === 0 ? 0 : ms.reduce((sum, m) => sum + m.durationSec, 0) / ms.length;
+  const row = [
+    slice.row,
+    num(ms.length),
+    pct(kos, ms.length),
+    pct(ms.length - kos, ms.length),
+    num(draws),
+    `${avgLen.toFixed(1)}s`,
+    winRate(p1, ms.length - draws),
+  ];
+  return isTotal ? row.map(bold) : row;
+}
+
+function tallyWarriors(matches: MatchResult[], warriors: string[]): Map<string, WarriorTally> {
+  const tallies = new Map<string, WarriorTally>(warriors.map((w) => [w, emptyTally()]));
+  for (const m of matches) {
+    for (const team of [0, 1] as const) tallyFighter(tallies.get(m.fighters[team].warriorId)!, m, team);
+  }
+  return tallies;
+}
+
+function rankByWinRate(warriors: string[], tallies: Map<string, WarriorTally>): string[] {
+  const rate = (id: string) => {
+    const t = tallies.get(id)!;
+    return t.wins / Math.max(1, t.games);
+  };
+  return [...warriors].sort((a, b) => rate(b) - rate(a));
+}
+
+/** Column headers: "God's Knight" -> "GK", "Hentopius" -> "Hentop." */
+function shortName(id: string): string {
+  const name = warriorName(id);
+  if (name.includes(' ')) return name.split(' ').map((word) => word[0].toUpperCase()).join('');
+  return name.length <= 7 ? name : `${name.slice(0, 6)}.`;
+}
+
+/**
+ * Row warrior's win rate vs each column warrior. When every pair played the same number of
+ * games it goes in the heading; otherwise each cell shows its own count in brackets.
+ */
+function printMatchups(slice: Slice, ranked: string[]): void {
+  const wins = new Map<string, number>();
+  const games = new Map<string, number>();
+  const key = (a: string, b: string) => `${a}>${b}`;
+  const bump = (map: Map<string, number>, k: string) => map.set(k, (map.get(k) ?? 0) + 1);
+  for (const m of slice.matches) {
+    const [a, b] = [m.fighters[0].warriorId, m.fighters[1].warriorId];
+    if (a === b) continue;
+    bump(games, key(a, b));
+    bump(games, key(b, a));
+    if (m.winner === 0) bump(wins, key(a, b));
+    if (m.winner === 1) bump(wins, key(b, a));
+  }
+  const counts = ranked.flatMap((a) => ranked.filter((b) => b !== a).map((b) => games.get(key(a, b)) ?? 0));
+  const fewest = Math.min(...counts);
+  const uniform = fewest === Math.max(...counts);
+
+  printHeading(
+    `MATCHUPS · ${slice.title}`,
+    uniform
+      ? `(row warrior's win rate vs column warrior, ${num(fewest)} games each)`
+      : "(row warrior's win rate vs column warrior, games in brackets)",
+  );
+  printTable(
+    ['VS →', ...ranked.map(shortName)],
+    ranked.map((a) => [
+      warriorName(a),
+      ...ranked.map((b) => {
+        if (a === b) return dim('·');
+        const g = games.get(key(a, b)) ?? 0;
+        if (g === 0) return dim('—');
+        const rate = winRate(wins.get(key(a, b)) ?? 0, g);
+        return uniform ? rate : `${rate} ${dim(`(${num(g)})`)}`;
+      }),
+    ]),
+  );
+  if (fewest < DEFAULT_GAMES) console.log(dim(`  Only ${num(fewest)} games per matchup here: raise -n for steadier numbers.`));
+}
