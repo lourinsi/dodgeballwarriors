@@ -1,11 +1,7 @@
-import {
-  IRON_HIDE_BREAK_SLOW_MULT,
-  MIN_MOVE_SPEED_MULT,
-  SELF_CAST_SPEED_MULT,
-  SLOW_SPEED_MULT,
-  SOS_CRAMP_SLOW_MULT,
-  WITCH_RITUAL_SPEED_MULT,
-} from './constants';
+import { MIN_MOVE_SPEED_MULT, SELF_CAST_SPEED_MULT, SLOW_SPEED_MULT } from './constants';
+import { IRON_HIDE_BREAK_SLOW_MULT } from './warriors/constants/boar_skills';
+import { SOS_CRAMP_SLOW_MULT } from './warriors/constants/fastboy_skills';
+import { WITCH_RITUAL_SPEED_MULT } from './warriors/constants/witch_skills';
 import type { FighterState } from './types';
 import { isBoarRaging } from './warriors/boar';
 import { getWarriorDefinition } from './warriors/registry';

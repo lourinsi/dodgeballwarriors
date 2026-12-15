@@ -1,48 +1,57 @@
 import {
+  CLASSIC_ATTACK_COOLDOWN,
+  FIGHTER_RADIUS,
+  ARENA_HALF_WIDTH,
+  P1_BASELINE_Z,
+  P2_BASELINE_Z,
+  PLAYER_MAX_X,
+  PLAYER_MIN_X,
+  ULT_WINION_ABSORB,
+} from './constants';
+import {
   BOAR_RAGE_DASH_SPEED,
   BOAR_RAGE_HOLD_GAP_Z,
   BOAR_RAGE_MID_Z,
   BOAR_RAGE_MUD_RADIUS,
-  BOAR_RAGE_MUD_SEEK_SPEED,
   BOAR_RAGE_SHIELD,
-  CLASSIC_ATTACK_COOLDOWN,
-  FIGHTER_RADIUS,
-  ARENA_HALF_WIDTH,
-  GK_PARRY_BASE_DEG,
-  GK_PARRY_EDGE_DEG,
-  GK_PARRY_OFFSET_DEG,
-  DEMZO_DIGEST_SEC,
+} from './warriors/constants/boar_skills';
+import {
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_TICK_SEC,
   SUNRAY_TICK_DAMAGE,
-  P1_BASELINE_Z,
-  P2_BASELINE_Z,
-  SOS_MIN_CHANNEL_SEC,
-  GODS_HAND_TELEGRAPH_SEC,
-  WITCH_RITUAL_LOW_HP,
-  HELLFIRE_END_HALF_WIDTH,
-  HELLFIRE_END_SPACING,
-  DOUBLE_PAW_DELAY_SEC,
-  GODS_HAND_EDGE_X,
-  GODS_HAND_PUNCH_HALF_WIDTH,
-  GODS_HAND_PUNCH_X,
-  GODS_HAND_RADIUS,
-  PLAYER_MAX_X,
-  PLAYER_MIN_X,
-  SIPHON_AUTO_RANGE,
-  SIPHON_BEAM_HEAL,
-  SIPHON_COOLDOWN_SEC,
-  SIPHON_MAX_STACKS,
-  SIPHON_STANDARD_MAX_HP,
   SUNRAY_DURATION_SEC,
+} from './warriors/constants/sun_skills';
+import {
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_WINION_ABSORB,
   TENTACLE_WHIP_APEX_SEC,
   TENTACLE_SWEEP_HALF_WIDTH,
   TENTACLE_SWEEP_LENGTH,
   TENTACLE_SWEEP_SEC,
-  ULT_WINION_ABSORB,
-} from './constants';
+} from './warriors/constants/hentopius_skills';
+import { SOS_MIN_CHANNEL_SEC } from './warriors/constants/fastboy_skills';
+import { DOUBLE_PAW_DELAY_SEC } from './warriors/constants/cat_skills';
+import {
+  DEMZO_DIGEST_SEC,
+  HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_END_SPACING,
+  SIPHON_AUTO_RANGE,
+  SIPHON_BEAM_HEAL,
+  SIPHON_COOLDOWN_SEC,
+  SIPHON_MAX_STACKS,
+  SIPHON_STANDARD_MAX_HP,
+} from './warriors/constants/demzo_skills';
+import {
+  GK_PARRY_BASE_DEG,
+  GK_PARRY_EDGE_DEG,
+  GK_PARRY_OFFSET_DEG,
+  GODS_HAND_TELEGRAPH_SEC,
+  GODS_HAND_EDGE_X,
+  GODS_HAND_PUNCH_HALF_WIDTH,
+  GODS_HAND_PUNCH_X,
+  GODS_HAND_RADIUS,
+} from './warriors/constants/gods_knight_skills';
+import { WITCH_RITUAL_LOW_HP } from './warriors/constants/witch_skills';
 import { currentMoveSpeed, isSlowed } from './movement';
 import {
   TAUNT_CYCLE,
@@ -133,8 +142,6 @@ interface IncomingThreat {
   timeToArrival: number;
   /** Where on our baseline it will cross (angled shots - aimed Hex Bolts, mid-leap balls - drift) */
   arrivalX: number;
-  /** How far it can still bend after us before it lands (raging Boar mud follows its target) */
-  reach: number;
 }
 
 interface AiTuning {
@@ -251,7 +258,7 @@ function blockedLanes(
     if (t.timeToArrival > horizon) continue;
     const hw =
       t.proj.halfWidth !== undefined ? Math.max(t.proj.halfWidth, t.proj.burnShared ? HELLFIRE_END_HALF_WIDTH : 0) : 0;
-    let half = bodyRadius + t.proj.radius * (t.proj.halfWidth !== undefined ? 0 : 1) + hw + t.reach + 0.12 + margin * 0.25;
+    let half = bodyRadius + t.proj.radius * (t.proj.halfWidth !== undefined ? 0 : 1) + hw + 0.12 + margin * 0.25;
     if (!t.proj.isSpecial && !t.proj.isStuckSword) half = Math.max(half, edibleBerth);
     raw.push([t.arrivalX - half, t.arrivalX + half]);
   }
@@ -414,14 +421,14 @@ export function computeAiInput(
     meltDps !== undefined &&
     (warriorId === 'sun' ? sunBeamsRage : rageMeltable(meltDps, RAGE_MELT_MARGIN_SEC)) &&
     tickNoise(state.tick >> 6, 161) >= tune.badTiming * 0.5;
-  // God's Knight vs Boar: the Aegis is saved for the Rage (parrying the big seeking mud back
+  // God's Knight vs Boar: the Aegis is saved for the Rage (parrying the big raging mud back
   // into him); his plain mud is dodged, not parried. A parry already running (its first hit
   // taken) is fair game: it only lasts its window anyway.
   const gkSavesAegis =
     warriorId === 'gods_knight' && opponent.warriorId === 'boar' && !enemyRaging && ai.gkParryTimer <= 0;
   // God's Knight vs a raging Boar: a parried boulder carries its damage back (enough to break
-  // his Rage shield). Stand where the parry comes down on his huge body: the boulder seeks us,
-  // so it strikes the shield dead center and the angle is down to where we stand. Human error:
+  // his Rage shield). Stand where the parry comes down on his huge body: the boulder is aimed
+  // at us, so it strikes the shield dead center and the angle is down to where we stand. Human error:
   // weaker AIs misjudge the spot.
   let gkParrySpotX: number | null = null;
   if (
@@ -483,9 +490,7 @@ export function computeAiInput(
       // ...and where it lands is misjudged a little (fixed per ball)
       const misjudge = (tickNoise(proj.id, 89) - 0.5) * 2 * tune.misjudge;
       const arrivalX = (proj.homingPhase ? proj.x : proj.x + proj.vx * Math.max(0, tta) * tune.angleRead) + misjudge;
-      // Raging mud keeps bending toward us: give it room for that (weaker AIs underrate it)
-      const reach = proj.seeking ? BOAR_RAGE_MUD_SEEK_SPEED * Math.max(0, tta) * tune.angleRead : 0;
-      threats.push({ proj, timeToArrival: tta, arrivalX, reach });
+      threats.push({ proj, timeToArrival: tta, arrivalX });
     }
   }
   threats.sort((a, b) => a.timeToArrival - b.timeToArrival);
@@ -512,7 +517,7 @@ export function computeAiInput(
     threats.find(
       (t) =>
         Math.abs(t.arrivalX - ai.x) <
-        Math.max(dodgeCorridor + (t.proj.halfWidth ?? 0) + t.reach, t.proj.isSpecial || t.proj.isStuckSword ? 0 : siphonBerth),
+        Math.max(dodgeCorridor + (t.proj.halfWidth ?? 0), t.proj.isSpecial || t.proj.isStuckSword ? 0 : siphonBerth),
     ) ?? null;
   const deflecting = ai.tentacleFlickArmed;
 
@@ -665,10 +670,10 @@ export function computeAiInput(
     primaryThreat &&
     ai.gkShieldUp &&
     gkParrySpotX !== null &&
-    primaryThreat.proj.seeking === true &&
+    primaryThreat.proj.rageMud === true &&
     !primaryThreat.proj.unblockableByShield
   ) {
-    // Aegis up vs a raging Boar's boulder: it seeks us onto the shield - hold the parry spot
+    // Aegis up vs a raging Boar's boulder: it was aimed at where we stand - hold the parry spot
     const deltaX = gkParrySpotX - ai.x;
     moveX = Math.abs(deltaX) > 0.08 ? Math.max(-1, Math.min(1, deltaX * 3)) : 0;
   } else if (
@@ -744,7 +749,7 @@ export function computeAiInput(
       moveX = 0;
     } else if (wideSpot !== null && wideSpot.inTime) {
       moveX = Math.max(-1, Math.min(1, (wideSpot.x - ai.x) * 4));
-    } else if (!isIn(blocked, ai.x) && lateralGap >= ai.radius + proj.radius + (proj.halfWidth ?? 0) + primaryThreat.reach) {
+    } else if (!isIn(blocked, ai.x) && lateralGap >= ai.radius + proj.radius + (proj.halfWidth ?? 0)) {
       // Already clear of it: hold (never drift on toward the wall)
       moveX = 0;
     } else {

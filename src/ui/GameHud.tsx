@@ -1,4 +1,5 @@
 import { skillGateTag } from './crampLines';
+import { INK_MAX_SLOW, INK_SLOW_PER_STACK } from '../engine/warriors/constants/hentopius_skills';
 import {
   useEffect,
   useRef,
@@ -9,16 +10,10 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import {
-  BOAR_RAGE_SHIELD,
-  IRON_HIDE_ARMOR,
-  SIPHON_GROWTH_PER_STACK,
-  SIPHON_MAX_STACKS,
-  WITCH_RITUAL_CAST_HP_COST,
-  WITCH_RITUAL_LOW_HP,
-  WITCH_RITUAL_RECOVER_HP,
-  getTeamPalette,
-} from '../engine/constants';
+import { getTeamPalette } from '../engine/constants';
+import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../engine/warriors/constants/boar_skills';
+import { SIPHON_GROWTH_PER_STACK, SIPHON_MAX_STACKS } from '../engine/warriors/constants/demzo_skills';
+import { WITCH_RITUAL_CAST_HP_COST, WITCH_RITUAL_LOW_HP, WITCH_RITUAL_RECOVER_HP } from '../engine/warriors/constants/witch_skills';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import {
   type FighterHud,
@@ -67,7 +62,7 @@ function Badge({ className, title, children }: { className: string; title?: stri
 function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' | 'end' }) {
   const items: ReactNode[] = [];
   if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed (85% each from God's Hand / Homing Ball, cramps and shatters; they stack, up to 97%)">🐌 SLOW</Badge>);
-  if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max 10): every hit you take deals +${fighter.inkStacks} damage`}>🖋️ x{fighter.inkStacks}</Badge>);
+  if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max 10): every hit you take deals +${fighter.inkStacks} damage, and you move ${Math.round(Math.min(INK_MAX_SLOW, fighter.inkStacks * INK_SLOW_PER_STACK) * 100)}% slower`}>🖋️ x{fighter.inkStacks}</Badge>);
   if (fighter.siphonStacks > 0) items.push(<Badge key="souls" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/60" title={`Souls eaten (max ${SIPHON_MAX_STACKS}): +${Math.round(fighter.siphonStacks * SIPHON_GROWTH_PER_STACK * 100)}% size`}>😈 x{fighter.siphonStacks}</Badge>);
   if (fighter.gulpingSunray) items.push(<Badge key="gulp" className="bg-amber-500/95 text-amber-950 ring-1 ring-rose-300/80" title="Sunray Gulp: rooted while drinking the enemy Sunray (+1 Soul & +2 HP per tick)">😋 GULP</Badge>);
   if (fighter.poopStacks > 0) items.push(<Badge key="poop" className="bg-lime-700/85 text-lime-50 ring-1 ring-lime-300/50" title="Poop slow">💩 x{fighter.poopStacks}</Badge>);

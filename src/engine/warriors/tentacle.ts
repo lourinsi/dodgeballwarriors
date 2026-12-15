@@ -1,4 +1,5 @@
-import { PLAYER_MAX_X, TENTACLE_SWEEP_LENGTH, TENTACLE_SWEEP_SEC, TENTACLE_WHIP_APEX_SEC } from '../constants';
+import { PLAYER_MAX_X } from '../constants';
+import { TENTACLE_SWEEP_LENGTH, TENTACLE_SWEEP_SEC, TENTACLE_WHIP_APEX_SEC } from './constants/hentopius_skills';
 
 /**
  * Hentopius's Tentacle Slap (E), shared by the sim and the scene:

@@ -39,9 +39,9 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     speedLabel: 'Fast',
     role: ROLE_BRAWLER,
     blurbs: {
-      q: 'Hurls a hairball straight at your face.',
-      w: 'Flicks a yarn ball. Double trouble.',
-      e: 'Leaps sky-high. Mid-air throws never miss.',
+      q: 'Hairball to the face.',
+      w: 'A spare yarn ball. Cats always have a spare.',
+      e: 'Pounces over everything. Cooldowns? Miss? Nyanya.',
     },
   },
   demzo: {
@@ -54,7 +54,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     blurbs: {
       q: 'Flicks a red-hot coal at your face. Rude.',
       w: 'Eats your balls to heal & grow. Slurps lasers too.',
-      e: 'Breathes out 3 levels of hell.',
+      e: 'Breathes 3 levels of hell.',
     },
   },
   hentopius: {
@@ -65,8 +65,8 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     speedLabel: 'Fast',
     role: ROLE_CONTROL,
     blurbs: {
-      q: 'Three gross ink globs. Stains never wash out.',
-      w: 'Tentacle reflexes. Return to sender.',
+      q: 'Three ink globs. Every stain: +1 dmg to every hit, and 10% slower legs.',
+      w: 'Flicks the next hit back bigger & faster.',
       e: 'Giant tentacle slaps, then sweeps for seconds.',
     },
   },
@@ -79,8 +79,8 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_TANK,
     blurbs: {
       q: 'Lobs a "mud" boulder. Don\'t ask.',
-      w: 'Crusty mud armor. Heavy, smelly, effective.',
-      e: 'Snorts, charges mid, and refuses to leave.',
+      w: 'Crusty mud armor soaks hits. Heavy, smelly, slow.',
+      e: 'Swells 3x, camps mid with a shield. Every boulder aimed at your face.',
     },
   },
   sun: {
@@ -92,7 +92,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_ZONER,
     blurbs: {
       q: 'Throws a tiny sun. Hot to the touch.',
-      w: 'Hot air rises. So do your throws.',
+      w: 'Hot air slows, bends & shrinks your throws. Some just melt.',
       e: 'Lasers the whole court. Wiggle to steer.',
     },
   },
@@ -105,8 +105,8 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_SKIRMISH,
     blurbs: {
       q: 'Thrown faster than you can blink.',
-      w: 'Dawdles to midcourt, then remembers where you live.',
-      e: 'Wind up, go supersonic. Leg cramps sold separately.',
+      w: 'Dawdles to midcourt, then remembers where you live. Slows on hit.',
+      e: 'Hold to wind up, go supersonic, spam balls. Leg cramps included.',
     },
   },
   gods_knight: {
@@ -117,9 +117,9 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     speedLabel: 'Medium',
     role: ROLE_CONTROL,
     blurbs: {
-      q: 'Throws a holy sword. Don\'t step on it.',
-      w: 'Golden shield swats everything right back.',
-      e: 'Calls upstairs. A giant fist answers.',
+      q: 'Throws a holy sword that sticks around. Don\'t step on it.',
+      w: 'Golden shield swats up to 3 hits right back. Rude.',
+      e: 'Calls upstairs. A giant fist answers and you get sloooow.',
     },
   },
   witch: {
@@ -131,8 +131,8 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_SUMMONER,
     blurbs: {
       q: 'Straight-up arcane zap. Zero nonsense.',
-      w: 'Summons a sneaky eyeball buddy to spit & block.',
-      e: 'Spooky trance. Casts way too fast.',
+      w: 'Mr. Eyeball spits sneaky eyeballs and takes a hit for her.',
+      e: 'Blood trance: half cooldowns, 2 HP per spell. Heals when low.',
     },
   },
 };

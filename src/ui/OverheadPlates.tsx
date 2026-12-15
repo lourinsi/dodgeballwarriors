@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
-import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR, getTeamPalette } from '../engine/constants';
+import { getTeamPalette } from '../engine/constants';
+import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../engine/warriors/constants/boar_skills';
 import type { Team } from '../engine/types';
 import type { OverheadHoldKind } from '../scene/BattleEntities';
 

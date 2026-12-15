@@ -92,14 +92,15 @@ The game picks the controls by itself. Touch screens and windows narrower than 6
 Passives:
 
 - **Double Paw** (Cat): throws two yarn balls per cycle.
-- **Permanent Ink** (Hentopius): ink stacks never wear off, and each stack adds +1 damage to every hit on the inked fighter.
+- **Permanent Ink** (Hentopius): ink stacks never wear off, and each stack adds +1 damage to every hit on the inked fighter and slows them 10% (up to 50%).
 - **Mr. Eyeball Guard** (Witch): each Mr. Eyeball absorbs the first basic attack that touches it.
 
 Where things live:
 
 - Each warrior's kit: `src/engine/warriors/<warrior>.ts`
 - The roster and which warriors are playable: `src/engine/warriors/registry.ts`
-- Every tuning number (cooldowns, damage, speeds, durations), grouped by warrior: [`src/engine/constants.ts`](src/engine/constants.ts)
+- Each warrior's tuning numbers (cooldowns, damage, speeds, durations): [`src/engine/warriors/constants/<warrior>_skills.ts`](src/engine/warriors/constants/), one file per warrior
+- Rules every warrior shares (match length, countdown, taunts, slows, Winion absorption): [`src/engine/constants.ts`](src/engine/constants.ts)
 - Menu text (taglines, roles, skill blurbs): `src/game/warriorMeta.ts`
 
 ---
@@ -157,9 +158,10 @@ src/
   engine/          Game rules in plain TypeScript: no React, Three.js or browser APIs
     simulation.ts    GameSimulation: one fixed 1/60 s step from two players' inputs
     ai.ts            The bot: reads the game state and returns an input
-    constants.ts     Every tuning number, grouped by warrior
+    constants.ts     Shared rules only: match timing, taunts, slows, Winion absorption
     types.ts         Shared state, input and event types
     warriors/        One file per warrior kit, plus the registry
+      constants/       One tuning file per warrior (cooldowns, damage, speeds...)
   game/            Session loop, keyboard/touch input, settings, version, menu metadata
   scene/           3D rendering (React Three Fiber): court, fighters, projectiles, effects
     warriors/        One 3D rig per warrior
@@ -191,7 +193,7 @@ Because the engine doesn't depend on the browser, the same code runs the game, t
 
 ## Balancing workflow
 
-1. Change numbers in [`src/engine/constants.ts`](src/engine/constants.ts). Each warrior's block lists the cooldown first, then the rest.
+1. Change numbers in the warrior's tuning file, `src/engine/warriors/constants/<warrior>_skills.ts` (for example [`cat_skills.ts`](src/engine/warriors/constants/cat_skills.ts)). Each skill lists its cooldown first, then the rest. Rules every warrior shares are in [`src/engine/constants.ts`](src/engine/constants.ts).
 2. Run `npm run sim` before and after the change. The same seed plays the same matches, so differences come from your change. The report breaks results down by mode (Auto, Classic), by difficulty, and by matchup. See [AI simulation](docs/ai-simulation.md) for how to read it.
 3. Play-test the change in the game.
 4. Bump the version (see below).

@@ -384,8 +384,8 @@ export interface Projectile {
   /** Homing Ball flight; 'sideways' = running along the midline after a raging Boar */
   homingPhase?: 'pre_midline' | 'homing' | 'post_homing' | 'sideways';
   homingTimer?: number;
-  /** Boar's raging mud: bends toward the target's current x while the target is still ahead */
-  seeking?: boolean;
+  /** Boar's raging mud boulder (aimed straight at the target's spot when thrown, no homing) */
+  rageMud?: boolean;
   /** Hentopius Ink glob: deals 1 + the target's Ink stacks, then adds a stack */
   isInk?: boolean;
   /** Flicked by Hentopius: side-wall bounces left, and the projectile age it was flicked at */

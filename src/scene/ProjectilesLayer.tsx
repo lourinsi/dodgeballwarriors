@@ -10,16 +10,16 @@ import {
 } from 'three';
 import {
   FIGHTER_RADIUS,
-  GK_SWORD_GROUND_SEC,
-  HELLFIRE_HALF_DEPTH,
-  HOMING_ALERT_DIST,
   P1_BASELINE_Z,
   P2_BASELINE_Z,
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
-  WINION_EYEBALL_STEALTH_SEC,
   getTeamPalette,
 } from '../engine/constants';
+import { HOMING_ALERT_DIST } from '../engine/warriors/constants/fastboy_skills';
+import { HELLFIRE_HALF_DEPTH } from '../engine/warriors/constants/demzo_skills';
+import { GK_SWORD_GROUND_SEC } from '../engine/warriors/constants/gods_knight_skills';
+import { WINION_EYEBALL_STEALTH_SEC } from '../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../engine/simulation';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import { gameSettings } from '../game/settings';

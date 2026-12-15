@@ -1,7 +1,5 @@
-import {
-  TAUNT_DURATION_SEC,
-  DOUBLE_PAW_DELAY_SEC,
-} from '../constants';
+import { TAUNT_DURATION_SEC } from '../constants';
+import { DOUBLE_PAW_DELAY_SEC } from './constants/cat_skills';
 import type { AttackType, FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 

@@ -1,0 +1,54 @@
+/**
+ * Demzo tuning: Q Ember Toss · W Soul Siphon · E Hellfire Firestorm.
+ * Q, then W, then E; every skill lists its cooldown first, then its numbers (damage,
+ * duration, speed, size...). Rules every warrior shares live in src/engine/constants.ts.
+ */
+import { FIGHTER_RADIUS } from '../../constants';
+
+/** Q Ember Toss */
+export const DEMZO_EMBER_COOLDOWN_SEC = 1.0;
+
+/** W Soul Siphon: eat an enemy ball on your half, heal, grow, then digest; cooldown starts after digestion (2.0s digest + 3.0s CD = 5.0s cycle) */
+export const SIPHON_COOLDOWN_SEC = 3.0;
+export const SIPHON_HEAL = 5;
+export const SIPHON_BEAM_HEAL = 2;
+/** Standard mode: Soul Siphon only auto-casts when Demzo's HP is at or below this value */
+export const SIPHON_STANDARD_MAX_HP = 95;
+export const SIPHON_MAX_STACKS = 20;
+/** +10% size and hitbox per soul (20 souls = 3.0x) */
+export const SIPHON_GROWTH_PER_STACK = 0.1;
+/**
+ * Soul Siphon's reach: an enemy ball (or the edge of an active Sunray) within this distance
+ * of Demzo, and only on his own half (never past the middle line).
+ * Classic (W pressed by hand) reaches SIPHON_RANGE; Standard's automatic Siphon only
+ * fires on something within SIPHON_AUTO_RANGE.
+ */
+export const SIPHON_RANGE = 3.0;
+export const SIPHON_AUTO_RANGE = 2.5;
+export const DEMZO_GRAB_SEC = 0.25;
+/** Digesting: only Soul Siphon itself waits it out */
+export const DEMZO_DIGEST_SEC = 2.0;
+
+/** E Hellfire Firestorm: cooldown starts when the cast finishes (1.5s cast + 5.5s CD = 7.0s cycle) */
+export const HELLFIRE_COOLDOWN_SEC = 5.5;
+/** Demzo spews the firestorm this long (no slow: he moves and casts Q / W freely) */
+export const HELLFIRE_CAST_SEC = 1.5;
+export const HELLFIRE_TICK_DAMAGE = 5;
+export const HELLFIRE_TICK_SEC = 0.25;
+/** Very slow creep: ~6s from baseline to baseline */
+export const HELLFIRE_SPEED = 2.0;
+/**
+ * Three deep flame columns (box hitbox; fighter radius is added on top) that fan out as
+ * they creep. At the cast they are narrow and packed almost edge to edge (one tight
+ * blaze); they spread apart and widen evenly until their front edge reaches a fighter
+ * standing on the far baseline, and keep that final shape from there on. Then each gap
+ * between two columns is HELLFIRE_END_GAP_FIGHTERS fighter widths across.
+ */
+export const HELLFIRE_HALF_DEPTH = 1.4;
+export const HELLFIRE_START_HALF_WIDTH = 0.3;
+export const HELLFIRE_START_SPACING = 0.75;
+export const HELLFIRE_END_HALF_WIDTH = 0.7;
+export const HELLFIRE_END_GAP_FIGHTERS = 1.8;
+/** Lane spacing once fully spread: column width + a gap of 2.2 fighter widths (~3.8) */
+export const HELLFIRE_END_SPACING =
+  2 * HELLFIRE_END_HALF_WIDTH + HELLFIRE_END_GAP_FIGHTERS * 2 * FIGHTER_RADIUS;

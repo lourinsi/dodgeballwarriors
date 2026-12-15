@@ -1,4 +1,10 @@
 import {
+  STANDARD_ATTACK_DAMAGE,
+  STANDARD_ATTACK_SPEED,
+  SELF_CAST_SPEED_MULT,
+  SLOW_SPEED_MULT,
+} from '../constants';
+import {
   HOMING_PRE_SPEED,
   HOMING_STUN_SEC,
   FASTBOY_DASH_BALL_COOLDOWN_SEC,
@@ -10,11 +16,7 @@ import {
   SOS_MIN_CHANNEL_SEC,
   SOS_Q_DAMAGE,
   SOS_Q_SPEED,
-  STANDARD_ATTACK_DAMAGE,
-  STANDARD_ATTACK_SPEED,
-  SELF_CAST_SPEED_MULT,
-  SLOW_SPEED_MULT,
-} from '../constants';
+} from './constants/fastboy_skills';
 import type { FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 

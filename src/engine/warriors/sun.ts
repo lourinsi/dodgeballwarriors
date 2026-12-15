@@ -9,7 +9,7 @@ import {
   SUNRAY_DURATION_SEC,
   SUNRAY_TICK_DAMAGE,
   SUNRAY_TICK_SEC,
-} from '../constants';
+} from './constants/sun_skills';
 import type { FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 

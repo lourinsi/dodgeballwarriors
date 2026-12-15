@@ -3,7 +3,7 @@ import {
   CAT_CLASSIC_W_COOLDOWN_SEC,
   CAT_LEAP_COOLDOWN_SEC,
   CAT_YARN_COOLDOWN_SEC,
-} from '../constants';
+} from './constants/cat_skills';
 import { createStandardKitWarrior } from './standardKit';
 
 export const CAT_WARRIOR = createStandardKitWarrior({

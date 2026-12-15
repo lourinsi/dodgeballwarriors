@@ -1,58 +1,55 @@
 import {
   ARENA_HALF_LENGTH,
   ARENA_HALF_WIDTH,
-  HOMING_MAX_STEER_SPEED,
-  HOMING_SLOW_SPEED,
-  HOMING_SPEED,
-  HOMING_SIDEWAYS_SPEED,
-  HOMING_STEER_ACCEL,
-  HOMING_WINDOW_SEC,
-  GK_DEFLECT_SPEED_MULT,
-  GK_PARRY_BASE_DEG,
-  GK_PARRY_EDGE_DEG,
-  GK_PARRY_OFFSET_DEG,
-  GK_PARRY_MAX_HITS,
-  GK_PARRY_SEC,
-  FLICK_SIZE_MULT,
-  GK_SWORD_GROUND_SEC,
-  GK_SWORD_STICK_Z,
-  GK_SWORD_TICK_DAMAGE,
-  GK_SWORD_TICK_SEC,
-  GODS_HAND_CAST_SEC,
-  GODS_HAND_DAMAGE,
-  GODS_HAND_EDGE_X,
-  GODS_HAND_PUNCH_HALF_WIDTH,
-  GODS_HAND_PUNCH_X,
-  GODS_HAND_LINGER_SEC,
-  GODS_HAND_RADIUS,
-  GODS_HAND_STUN_SEC,
-  GODS_HAND_TELEGRAPH_SEC,
-  GODS_HAND_THROW_SEC,
-  GODS_HAND_THROW_X,
-  GODS_HAND_WALL_DAMAGE,
-  GK_AEGIS_COOLDOWN_SEC,
-  HELLFIRE_TICK_SEC,
-  HELLFIRE_END_HALF_WIDTH,
-  HELLFIRE_END_SPACING,
-  HELLFIRE_HALF_DEPTH,
-  HELLFIRE_START_HALF_WIDTH,
-  HELLFIRE_START_SPACING,
   POOP_MAX_SLOW,
-  INK_BURST_DELAY_SEC,
-  INK_GLOB_RADIUS,
-  INK_GLOB_SPEED,
-  INK_BASE_DAMAGE,
-  INK_MAX_STACKS,
-  SOS_CHANNEL_MAX_SEC,
-  SOS_MIN_CHANNEL_SEC,
-  SOS_TOO_SHORT_HINT_SEC,
   SKILL_DENIED_HINT_SEC,
-  SOS_MOVE_MULT,
-  SOS_Q_INTERVAL_SEC,
-  SOS_CRAMP_SEC,
+  CLASSIC_ATTACK_COOLDOWN,
+  CLASSIC_THROW_LOCKOUT,
+  POOP_MAX_STACKS,
+  POOP_SLOW_PER_STACK,
+  SECONDARY_INITIAL_COOLDOWN_SEC,
+  TAUNT_COOLDOWN_SEC,
+  TAUNT_DURATION_SEC,
+  COUNTDOWN_SEC,
+  FIRST_ATTACK_DELAY_SEC,
+  FIGHTER_RADIUS,
+  HIT_FLASH_DURATION_SEC,
+  HITSTOP_HIT_SEC,
+  HITSTOP_KO_SEC,
+  IMPACT_EFFECT_DURATION_SEC,
+  MATCH_DURATION_SEC,
+  P1_BASELINE_Z,
+  P2_BASELINE_Z,
+  PLAYER_MAX_X,
+  PLAYER_MIN_X,
+  PROJECTILE_SPAWN_Y,
+  SIMULATION_STEP_SEC,
+  STANDARD_ATTACK_DAMAGE,
+  STANDARD_ATTACK_RADIUS,
+  STANDARD_ATTACK_SPEED,
+  THROW_ANIM_DURATION_SEC,
+  ULT_WINION_ABSORB,
+  ULT_WINION_SHRINK_MULT,
+  roundHalfUp,
+} from './constants';
+import {
   IRON_HIDE_BREAK_SLOW_SEC,
   IRON_HIDE_DOWN_MOVE_MULT,
   IRON_HIDE_UP_MOVE_MULT,
+  IRON_HIDE_ARMOR,
+  IRON_HIDE_COOLDOWN_SEC,
+  BOAR_RAGE_DASH_SPEED,
+  BOAR_RAGE_DURATION_SEC,
+  BOAR_RAGE_HOLD_GAP_Z,
+  BOAR_RAGE_MID_Z,
+  BOAR_RAGE_SIZE_MULT,
+  BOAR_RAGE_SWELL_AFTER_SEC,
+  BOAR_RAGE_SHIELD,
+  BOAR_BRAWL_DAMAGE,
+  BOAR_BRAWL_GAP_Z,
+  BOAR_BRAWL_SEC,
+} from './warriors/constants/boar_skills';
+import {
   SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_DURATION_SEC,
   SOLAR_WIND_MAX_TURN_DEG,
@@ -73,6 +70,17 @@ import {
   SUNRAY_STEER_SPEED,
   SUNRAY_TICK_DAMAGE,
   SUNRAY_TICK_SEC,
+  SUNRAY_MUZZLE_OFFSET,
+} from './warriors/constants/sun_skills';
+import {
+  FLICK_SIZE_MULT,
+  INK_BURST_DELAY_SEC,
+  INK_GLOB_RADIUS,
+  INK_GLOB_SPEED,
+  INK_BASE_DAMAGE,
+  INK_MAX_SLOW,
+  INK_MAX_STACKS,
+  INK_SLOW_PER_STACK,
   FLICK_ANIM_SEC,
   FLICK_MAX_BOUNCES,
   TENTACLE_DEFLECT_COOLDOWN_SEC,
@@ -84,54 +92,61 @@ import {
   TENTACLE_SLAP_DAMAGE,
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_WHIP_APEX_SEC,
-  CAT_LEAP_PEAK_HEIGHT,
-  CLASSIC_ATTACK_COOLDOWN,
-  CLASSIC_THROW_LOCKOUT,
-  IRON_HIDE_ARMOR,
-  IRON_HIDE_COOLDOWN_SEC,
-  BOAR_RAGE_DASH_SPEED,
-  BOAR_RAGE_DURATION_SEC,
-  BOAR_RAGE_HOLD_GAP_Z,
-  BOAR_RAGE_MID_Z,
-  BOAR_RAGE_SIZE_MULT,
-  BOAR_RAGE_SWELL_AFTER_SEC,
-  BOAR_RAGE_MUD_SEEK_ACCEL,
-  BOAR_RAGE_MUD_SEEK_SPEED,
-  BOAR_RAGE_SHIELD,
-  BOAR_BRAWL_DAMAGE,
-  BOAR_BRAWL_GAP_Z,
-  BOAR_BRAWL_SEC,
   TENTACLE_BLOCKED_STUN_SEC,
-  POOP_MAX_STACKS,
-  POOP_SLOW_PER_STACK,
-  SECONDARY_INITIAL_COOLDOWN_SEC,
-  TAUNT_COOLDOWN_SEC,
-  TAUNT_DURATION_SEC,
-  COUNTDOWN_SEC,
+} from './warriors/constants/hentopius_skills';
+import {
+  HOMING_MAX_STEER_SPEED,
+  HOMING_SLOW_SPEED,
+  HOMING_SPEED,
+  HOMING_SIDEWAYS_SPEED,
+  HOMING_STEER_ACCEL,
+  HOMING_WINDOW_SEC,
+  SOS_CHANNEL_MAX_SEC,
+  SOS_MIN_CHANNEL_SEC,
+  SOS_TOO_SHORT_HINT_SEC,
+  SOS_MOVE_MULT,
+  SOS_Q_INTERVAL_SEC,
+  SOS_CRAMP_SEC,
+} from './warriors/constants/fastboy_skills';
+import { CAT_LEAP_PEAK_HEIGHT } from './warriors/constants/cat_skills';
+import {
+  HELLFIRE_TICK_SEC,
+  HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_END_SPACING,
+  HELLFIRE_HALF_DEPTH,
+  HELLFIRE_START_HALF_WIDTH,
+  HELLFIRE_START_SPACING,
   DEMZO_DIGEST_SEC,
-  FIRST_ATTACK_DELAY_SEC,
-  FIGHTER_RADIUS,
-  HIT_FLASH_DURATION_SEC,
-  HITSTOP_HIT_SEC,
-  HITSTOP_KO_SEC,
-  IMPACT_EFFECT_DURATION_SEC,
-  MATCH_DURATION_SEC,
-  P1_BASELINE_Z,
-  P2_BASELINE_Z,
-  PLAYER_MAX_X,
-  PLAYER_MIN_X,
-  PROJECTILE_SPAWN_Y,
-  SIMULATION_STEP_SEC,
   SIPHON_BEAM_HEAL,
   SIPHON_COOLDOWN_SEC,
   SIPHON_MAX_STACKS,
-  STANDARD_ATTACK_DAMAGE,
-  STANDARD_ATTACK_RADIUS,
-  STANDARD_ATTACK_SPEED,
-  SUNRAY_MUZZLE_OFFSET,
-  THROW_ANIM_DURATION_SEC,
-  ULT_WINION_ABSORB,
-  ULT_WINION_SHRINK_MULT,
+} from './warriors/constants/demzo_skills';
+import {
+  GK_DEFLECT_SPEED_MULT,
+  GK_PARRY_BASE_DEG,
+  GK_PARRY_EDGE_DEG,
+  GK_PARRY_OFFSET_DEG,
+  GK_PARRY_MAX_HITS,
+  GK_PARRY_SEC,
+  GK_SWORD_GROUND_SEC,
+  GK_SWORD_STICK_Z,
+  GK_SWORD_TICK_DAMAGE,
+  GK_SWORD_TICK_SEC,
+  GODS_HAND_CAST_SEC,
+  GODS_HAND_DAMAGE,
+  GODS_HAND_EDGE_X,
+  GODS_HAND_PUNCH_HALF_WIDTH,
+  GODS_HAND_PUNCH_X,
+  GODS_HAND_LINGER_SEC,
+  GODS_HAND_RADIUS,
+  GODS_HAND_STUN_SEC,
+  GODS_HAND_TELEGRAPH_SEC,
+  GODS_HAND_THROW_SEC,
+  GODS_HAND_THROW_X,
+  GODS_HAND_WALL_DAMAGE,
+  GK_AEGIS_COOLDOWN_SEC,
+} from './warriors/constants/gods_knight_skills';
+import {
   WINION_LIFESPAN_SEC,
   WINION_EYEBALL_DAMAGE,
   WINION_EYEBALL_RADIUS,
@@ -144,7 +159,6 @@ import {
   WINION_RADIUS,
   WITCH_RITUAL_CD_MULT,
   WITCH_RITUAL_COOLDOWN_SEC,
-  roundHalfUp,
   WITCH_RITUAL_DRAIN_SEC,
   WITCH_RITUAL_CAST_HP_COST,
   WITCH_RITUAL_LOW_HP,
@@ -152,7 +166,7 @@ import {
   WITCH_RITUAL_LOW_REGEN_SEC,
   WITCH_RITUAL_RECOVER_HP,
   WITCH_WINION_HP_COST,
-} from './constants';
+} from './warriors/constants/witch_skills';
 import {
   createEmptyPlayerInput,
   type DamageType,
@@ -526,6 +540,17 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
 /** Where a raging Boar holds: short of the center line, on his own side (team 0 owns +z) */
 function boarRageHoldZ(team: Team): number {
   return (team === 0 ? 1 : -1) * (BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z);
+}
+
+/**
+ * Permanent stack slows on a fighter's move speed: Poop (25% a stack, max 75%) and Ink (10% a
+ * stack, max INK_MAX_SLOW). Callers skip it for a raging Boar.
+ */
+function stackSlowMult(fighter: Readonly<FighterState>): number {
+  return (
+    (1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks)) *
+    (1 - Math.min(INK_MAX_SLOW, INK_SLOW_PER_STACK * fighter.inkStacks))
+  );
 }
 
 /**
@@ -1022,7 +1047,7 @@ export class GameSimulation {
     demzo.moveSpeed =
       getWarriorDefinition(demzo.warriorId).baseMoveSpeed *
       (demzo.speedOfSoundTimer > 0 ? SOS_MOVE_MULT : 1) *
-      (raging ? 1 : 1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * demzo.poopStacks));
+      (raging ? 1 : stackSlowMult(demzo));
     demzo.demzoDigestTimer = DEMZO_DIGEST_SEC;
     this.gulpEndedAtTick[demzo.team] = this.state.tick;
     const mouth = computeDemzoMouth(demzo, null);
@@ -1070,8 +1095,8 @@ export class GameSimulation {
       swapHand?: boolean;
       radius?: number;
       homing?: boolean;
-      /** Bends toward the target's current x while the target is still ahead (raging mud) */
-      seeking?: boolean;
+      /** Boar's raging mud boulder (the AI reads it; aim it with aimX) */
+      rageMud?: boolean;
       isInk?: boolean;
       /** Box hitbox half-width on x (radius is then the half-depth) */
       halfWidth?: number;
@@ -1132,7 +1157,7 @@ export class GameSimulation {
       projectile.homingPhase = 'pre_midline';
       projectile.homingTimer = 0;
     }
-    if (opts.seeking) projectile.seeking = true;
+    if (opts.rageMud) projectile.rageMud = true;
     if (opts.isInk) projectile.isInk = true;
     if (opts.halfWidth) projectile.halfWidth = opts.halfWidth;
     if (opts.stunOnHit) projectile.stunOnHit = opts.stunOnHit;
@@ -1479,7 +1504,7 @@ export class GameSimulation {
               ? IRON_HIDE_DOWN_MOVE_MULT
               : 1
           : 1) *
-        (raging ? 1 : 1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks));
+        (raging ? 1 : stackSlowMult(fighter));
     fighter.throwLockout = Math.max(0, fighter.throwLockout - dt);
     fighter.tauntCooldown = Math.max(0, fighter.tauntCooldown - dt);
 
@@ -1877,7 +1902,7 @@ export class GameSimulation {
     proj.dodgedBy = undefined;
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
-    proj.seeking = undefined;
+    proj.rageMud = undefined;
     proj.flickBounces = FLICK_MAX_BOUNCES;
     proj.flickedAt = proj.age;
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
@@ -1908,7 +1933,7 @@ export class GameSimulation {
     proj.dodgedBy = undefined;
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
-    proj.seeking = undefined;
+    proj.rageMud = undefined;
     proj.flickBounces = FLICK_MAX_BOUNCES;
     proj.flickedAt = proj.age;
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
@@ -2209,7 +2234,7 @@ export class GameSimulation {
       // a Hellfire column stops fanning out (it keeps its current width)
       proj.homingPhase = undefined;
       proj.homingTimer = undefined;
-      proj.seeking = undefined;
+      proj.rageMud = undefined;
       proj.spreadLane = undefined;
     }
     const side = proj.windSide ?? 1;
@@ -2497,22 +2522,6 @@ export class GameSimulation {
       this.emitKo(attacker.team);
     }
     return dealt;
-  }
-
-  /**
-   * Boar's raging mud follows the enemy: while they are still ahead of it, it bends its
-   * sideways speed toward arriving on their current x, capped at BOAR_RAGE_MUD_SEEK_SPEED
-   * and turning at most BOAR_RAGE_MUD_SEEK_ACCEL. Once past them it flies straight on.
-   */
-  private steerSeeking(proj: Projectile, dt: number): void {
-    const dir = proj.vz < 0 ? -1 : 1;
-    const target = this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
-    const ahead = (this.skillTargetZ(target) - proj.z) * dir;
-    if (ahead <= 0) return;
-    const timeToReach = Math.max(0.08, ahead / Math.max(0.5, Math.abs(proj.vz)));
-    const desiredVx = clamp((target.x - proj.x) / timeToReach, -BOAR_RAGE_MUD_SEEK_SPEED, BOAR_RAGE_MUD_SEEK_SPEED);
-    const maxDelta = BOAR_RAGE_MUD_SEEK_ACCEL * dt;
-    proj.vx += clamp(desiredVx - proj.vx, -maxDelta, maxDelta);
   }
 
   /**
@@ -3062,7 +3071,6 @@ export class GameSimulation {
         // Shrunk past the burn threshold by a Solar Wind: burned up, gone
         if (this.applySolarWind(proj, dt)) continue;
         if (proj.homingPhase) this.steerHoming(proj, dt);
-        else if (proj.seeking) this.steerSeeking(proj, dt);
         proj.x += proj.vx * dt;
         if (proj.homingPhase) {
           proj.x = clamp(proj.x, -ARENA_HALF_WIDTH + proj.radius, ARENA_HALF_WIDTH - proj.radius);

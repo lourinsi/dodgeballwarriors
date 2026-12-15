@@ -1,0 +1,79 @@
+/**
+ * Sun tuning: Q Solar Orb · W Solar Wind · E Sunray.
+ * Q, then W, then E; every skill lists its cooldown first, then its numbers (damage,
+ * duration, speed, size...). Rules every warrior shares live in src/engine/constants.ts.
+ */
+
+/** Q Solar Orb */
+export const SUN_ORB_COOLDOWN_SEC = 1.0;
+
+/**
+ * W Solar Wind: armed like the Divine Aegis. The first enemy ball to enter the field sets it
+ * off for SOLAR_WIND_DURATION_SEC; the cooldown starts when the wind dies down.
+ */
+export const SOLAR_WIND_COOLDOWN_SEC = 4.0;
+export const SOLAR_WIND_DURATION_SEC = 3.0;
+/** Field radius around Sun's center */
+export const SOLAR_WIND_RADIUS = 3.0;
+/** Enemy balls inside the field fly at this share of their speed (85% slower) */
+export const SOLAR_WIND_SPEED_MULT = 0.15;
+/**
+ * ...and curve outward toward the sideline at this rate, up to SOLAR_WIND_MAX_TURN_DEG off
+ * their line. A ball thrown dead-on still lands on a Sun who stands still (it just takes
+ * ~0.7s to get there); one even 0.4 off-center curves past him.
+ */
+export const SOLAR_WIND_TURN_DEG_PER_SEC = 30;
+export const SOLAR_WIND_MAX_TURN_DEG = 60;
+/**
+ * A Tentacle Slap thrust whose tip is inside the field is skewed outward: its landing lane
+ * slides toward the sideline at this speed (the tentacle slants away from Sun). Like a ball,
+ * a dead-on slap can still land on a Sun who stands still.
+ */
+export const SOLAR_WIND_SLAP_SKEW_SPEED = 4.5;
+/**
+ * Everything caught in the blowing wind (balls, Hellfire columns, a Tentacle Slap) shrinks
+ * every SOLAR_WIND_SHRINK_SEC it spends inside: hitbox and model x SOLAR_WIND_SHRINK_MULT per
+ * step. It stays that small afterwards.
+ */
+export const SOLAR_WIND_SHRINK_SEC = 0.25;
+export const SOLAR_WIND_SHRINK_MULT = 0.85;
+/**
+ * Burn threshold: a shrink that leaves something thinner than this (its smallest hitbox
+ * half-size, in court units) burns it up on the spot and it is gone. A Winion eyeball
+ * burns on its very first shrink; a standard ball after 5 (1.25s in the wind).
+ */
+export const SOLAR_WIND_BURN_SIZE = 0.22;
+
+/** E Sunray: a steerable beam; cooldown starts when Sunray ends (2.0s channel + 6.0s CD = 8.0s cycle) */
+export const SUNRAY_COOLDOWN_SEC = 6.0;
+export const SUNRAY_DURATION_SEC = 2.5;
+/** Earliest time (s) after casting Sunray that pressing E again can cancel it */
+export const SUNRAY_CANCEL_DELAY_SEC = 0.5;
+/** Cosmetic: how long the beam takes to shrink back into Sun's mouth when Sunray ends */
+export const SUNRAY_END_ANIM_SEC = 0.28;
+/** Cosmetic: how long Sun's overhead label ("THE SUN SETS" etc.) stays up after Sunray ends */
+export const SUNRAY_END_CAPTION_SEC = 1.5;
+export const SUNRAY_TICK_SEC = 0.25;
+export const SUNRAY_TICK_DAMAGE = 5;
+export const SUNRAY_STEER_SPEED = 7.0;
+/** Beam half-width: matches the drawn glow (opponent radius is added on top) */
+export const SUNRAY_HALF_WIDTH = 0.75;
+/** How far in front of Sun's center the beam starts (his hands) */
+export const SUNRAY_MUZZLE_OFFSET = 0.42;
+/**
+ * Beam length from Sun's center to the drawn tip. The hitbox is the drawn beam
+ * (a rounded capsule), so damage matches the animation. The baselines are 12.4
+ * apart, so a Sun standing mid-court only reaches about 3.3 to either side of its
+ * own x on the far baseline: the far edges are out of range and a warrior there
+ * can hide. Steering is unchanged (the lane still sweeps the whole width).
+ */
+export const SUNRAY_LENGTH = 12.0;
+/**
+ * A blocked Sunray (Divine Aegis, Flick, Winion) is knocked just off the blocker - its lane
+ * slides away until the beam clears their body by SUNRAY_BLOCK_CLEARANCE - in a quick
+ * SUNRAY_BLOCK_SLIDE_SEC slide (no damage while it slides). It cannot be steered for
+ * SUNRAY_PUSH_LOCK_SEC from the block.
+ */
+export const SUNRAY_PUSH_LOCK_SEC = 0.45;
+export const SUNRAY_BLOCK_SLIDE_SEC = 0.14;
+export const SUNRAY_BLOCK_CLEARANCE = 1.0;

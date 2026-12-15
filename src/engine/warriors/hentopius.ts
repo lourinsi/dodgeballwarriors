@@ -2,7 +2,9 @@ import {
   INK_BASE_DAMAGE,
   INK_BURST_COUNT,
   INK_BURST_DELAY_SEC,
+  INK_MAX_SLOW,
   INK_MAX_STACKS,
+  INK_SLOW_PER_STACK,
   INK_SPIT_COOLDOWN_SEC,
   FLICK_SIZE_MULT,
   TENTACLE_DEFLECT_COOLDOWN_SEC,
@@ -12,7 +14,7 @@ import {
   TENTACLE_SWEEP_DAMAGE,
   TENTACLE_WHIP_SEC,
   TENTACLE_SWEEP_LENGTH,
-} from '../constants';
+} from './constants/hentopius_skills';
 import type { FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 
@@ -85,7 +87,8 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
  * Hentopius - the smug ink-stacking octopus. (Numbers come from constants.ts.)
  *  Q Ink (3s): 3-glob burst; each glob deals 1 + the target's Ink stacks, then adds one
  *    (permanent, max 10: up to 11 dmg a glob). Ink amplifies every hit on the inked
- *    fighter by +1 per stack, whatever the source (himself included if he gets inked).
+ *    fighter by +1 per stack, whatever the source (himself included if he gets inked),
+ *    and slows them 10% per stack (max 50%), for good.
  *  W Flick (5s after a flick): toggle; flicks the first enemy attack that touches him,
  *    batting a projectile straight at the opponent 1.25x faster and 1.5x larger.
  *  E Tentacle Slap (4.85s after): thrust down his lane, which follows him until it lands (10 dmg),
@@ -101,7 +104,7 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
   taunts: ['¬‿¬', 'Ink-credible!', 'Too many arms!', 'Slap-tastic!'],
   innate: {
     name: 'Permanent Ink',
-    description: `Ink stacks never wear off and are never used up (max ${INK_MAX_STACKS}). Every stack makes EVERY hit on the inked fighter deal +1: Ink globs, Tentacle Slap, flicked balls, everything. It works both ways: if his own ink is turned back on him, he takes the bonus too.`,
+    description: `Ink stacks never wear off and are never used up (max ${INK_MAX_STACKS}). Every stack makes EVERY hit on the inked fighter deal +1: Ink globs, Tentacle Slap, flicked balls, everything. Each stack also slows them ${Math.round(INK_SLOW_PER_STACK * 100)}% (up to ${Math.round(INK_MAX_SLOW * 100)}%), for good; a raging Boar shrugs it off while raging. It works both ways: if his own ink is turned back on him, he takes the bonus too.`,
   },
   primary: {
     name: 'Ink',

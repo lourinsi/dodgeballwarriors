@@ -8,13 +8,8 @@ import {
   type Mesh,
   type MeshBasicMaterial,
 } from 'three';
-import {
-  P1_BASELINE_Z,
-  P2_BASELINE_Z,
-  SUNRAY_DURATION_SEC,
-  SUNRAY_END_ANIM_SEC,
-  SUNRAY_MUZZLE_OFFSET,
-} from '../engine/constants';
+import { P1_BASELINE_Z, P2_BASELINE_Z } from '../engine/constants';
+import { SUNRAY_DURATION_SEC, SUNRAY_END_ANIM_SEC, SUNRAY_MUZZLE_OFFSET } from '../engine/warriors/constants/sun_skills';
 import { siphonScale } from '../engine/warriors/demzo';
 import { fighterSunrayBeam, sunrayHitsBody } from '../engine/warriors/sunray';
 import type { GameSimulation } from '../engine/simulation';

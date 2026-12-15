@@ -87,7 +87,7 @@ About the mode flags:
 
 ```bash
 npm run sim > before.txt
-# ...edit src/engine/constants.ts...
+# ...edit src/engine/warriors/constants/<warrior>_skills.ts...
 npm run sim > after.txt
 ```
 

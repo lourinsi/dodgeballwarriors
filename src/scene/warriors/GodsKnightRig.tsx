@@ -1,12 +1,12 @@
 import { useCallback, useRef } from 'react';
 import type { Group, Mesh, MeshBasicMaterial } from 'three';
+import { getTeamPalette } from '../../engine/constants';
 import {
   GODS_HAND_CAST_SEC,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
-  getTeamPalette,
-} from '../../engine/constants';
+} from '../../engine/warriors/constants/gods_knight_skills';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';

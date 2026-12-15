@@ -1,3 +1,4 @@
+import { SLOW_SPEED_MULT } from '../constants';
 import {
   GK_AEGIS_COOLDOWN_SEC,
   GK_PARRY_MAX_HITS,
@@ -10,8 +11,7 @@ import {
   GODS_HAND_COOLDOWN_SEC,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_RAISE_SEC,
-  SLOW_SPEED_MULT,
-} from '../constants';
+} from './constants/gods_knight_skills';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
 

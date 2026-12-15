@@ -16,7 +16,7 @@ import {
   WITCH_WINION_COOLDOWN_SEC,
   WITCH_WINION_HP_COST,
   WITCH_RITUAL_SPEED_MULT,
-} from '../constants';
+} from './constants/witch_skills';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
 

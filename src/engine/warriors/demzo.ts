@@ -1,8 +1,15 @@
 import {
+  FIGHTER_RADIUS,
+  STANDARD_ATTACK_DAMAGE,
+  STANDARD_ATTACK_RADIUS,
+  STANDARD_ATTACK_SPEED,
+  PLAYER_MAX_X,
+} from '../constants';
+import { SUNRAY_MUZZLE_OFFSET, SUNRAY_TICK_SEC } from './constants/sun_skills';
+import {
   DEMZO_DIGEST_SEC,
   DEMZO_EMBER_COOLDOWN_SEC,
   DEMZO_GRAB_SEC,
-  FIGHTER_RADIUS,
   HELLFIRE_CAST_SEC,
   HELLFIRE_COOLDOWN_SEC,
   HELLFIRE_END_GAP_FIGHTERS,
@@ -20,13 +27,7 @@ import {
   SIPHON_MAX_STACKS,
   SIPHON_RANGE,
   SIPHON_STANDARD_MAX_HP,
-  STANDARD_ATTACK_DAMAGE,
-  STANDARD_ATTACK_RADIUS,
-  STANDARD_ATTACK_SPEED,
-  SUNRAY_MUZZLE_OFFSET,
-  SUNRAY_TICK_SEC,
-  PLAYER_MAX_X,
-} from '../constants';
+} from './constants/demzo_skills';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, Projectile, WarriorDefinition } from '../types';
 import { closestPointOnSunray, sunrayBeam, type SunrayBeam } from './sunray';

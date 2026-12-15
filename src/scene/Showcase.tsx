@@ -5,16 +5,12 @@ import { GameSimulation } from '../engine/simulation';
 import type { Team } from '../engine/types';
 import { WARRIOR_ROSTER } from '../engine/warriors/registry';
 import { STANDARD_LEAP_DURATION_SEC, STANDARD_TAUNT_DURATION_SEC } from '../engine/warriors/standardKit';
-import {
-  BOAR_RAGE_SHIELD,
-  GODS_HAND_CAST_SEC,
-  SOS_CHANNEL_MAX_SEC,
-  TENTACLE_WHIP_SEC,
-  THROW_ANIM_DURATION_SEC,
-  WINION_FORWARD_OFFSET,
-  WINION_MAX_PER_TEAM,
-  WITCH_RITUAL_DRAIN_SEC,
-} from '../engine/constants';
+import { THROW_ANIM_DURATION_SEC } from '../engine/constants';
+import { BOAR_RAGE_SHIELD } from '../engine/warriors/constants/boar_skills';
+import { TENTACLE_WHIP_SEC } from '../engine/warriors/constants/hentopius_skills';
+import { SOS_CHANNEL_MAX_SEC } from '../engine/warriors/constants/fastboy_skills';
+import { GODS_HAND_CAST_SEC } from '../engine/warriors/constants/gods_knight_skills';
+import { WINION_FORWARD_OFFSET, WINION_MAX_PER_TEAM, WITCH_RITUAL_DRAIN_SEC } from '../engine/warriors/constants/witch_skills';
 import { WarriorRig } from './warriors/WarriorRig';
 import { WinionLayer } from './WinionLayer';
 
