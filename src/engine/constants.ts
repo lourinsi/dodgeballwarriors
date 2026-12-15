@@ -156,7 +156,7 @@ export const DODGEBALL_REST_Y = 0.45;
  * Classic mode (manual QWER) tuning. CLASSIC_ATTACK_COOLDOWN is only the fallback for a
  * plain Q / W throw of a warrior without its own (every current warrior sets its own).
  */
-export const CLASSIC_ATTACK_COOLDOWN = 0.85;
+export const CLASSIC_ATTACK_COOLDOWN = 1.0;
 export const CLASSIC_THROW_LOCKOUT = 0.12;
 
 // =====================================================================================
@@ -355,7 +355,7 @@ export const INK_GLOB_RADIUS = 0.65;
  * Hentopius, which it flicks away (pressing W again disarms it). The cooldown starts on
  * the flick.
  */
-export const TENTACLE_DEFLECT_COOLDOWN_SEC = 5.0;
+export const TENTACLE_DEFLECT_COOLDOWN_SEC = 4.0;
 /** A flicked projectile flies 1.25x faster... */
 export const TENTACLE_DEFLECT_SPEED_MULT = 1.25;
 /** ...and 1.5x larger than it came in */
@@ -465,7 +465,7 @@ export const CAT_CLASSIC_W_COOLDOWN_SEC = 1.0;
 
 /** E Cat Leap: refreshes the Q and W throw cooldowns on take-off; cooldown starts on landing (0.85s leap + 3.15s CD = 4.0s cycle) */
 export const CAT_LEAP_COOLDOWN_SEC = 3.0;
-export const CAT_LEAP_PEAK_HEIGHT = 3.0;
+export const CAT_LEAP_PEAK_HEIGHT = 3.5;
 
 // =====================================================================================
 // Demzo — Q Ember Toss · W Soul Siphon · E Hellfire Firestorm
@@ -539,7 +539,7 @@ export const GK_SWORD_STICK_Z = 6.5;
 export const GK_SWORD_GROUND_SEC = 1.5;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
-export const GK_AEGIS_COOLDOWN_SEC = 5.0;
+export const GK_AEGIS_COOLDOWN_SEC = 5.5;
 /**
  * Active parry: the shield stays up until the first hit, then keeps parrying everything
  * for this long (from that first hit)...
