@@ -1,11 +1,5 @@
-import {
-  ARENA_HALF_LENGTH,
-  ARENA_HALF_WIDTH,
-  P1_BASELINE_Z,
-  SUNRAY_HALF_WIDTH,
-  SUNRAY_LENGTH,
-  SUNRAY_MUZZLE_OFFSET,
-} from '../constants';
+import { ARENA_HALF_LENGTH, ARENA_HALF_WIDTH, P1_BASELINE_Z } from '../constants';
+import { SUNRAY_HALF_WIDTH, SUNRAY_LENGTH, SUNRAY_MUZZLE_OFFSET } from './constants/sun_skills';
 import type { FighterState } from '../types';
 
 /** The drawn Sunray: a straight beam from Sun's hands to a tip (shared by sim, AI and scene) */

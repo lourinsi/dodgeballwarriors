@@ -1,11 +1,7 @@
 import { useCallback, useRef, type ReactNode, type RefObject } from 'react';
 import { AdditiveBlending, DoubleSide, type Group, type MeshBasicMaterial } from 'three';
-import {
-  FLICK_ANIM_SEC,
-  INK_BURST_COUNT,
-  INK_BURST_DELAY_SEC,
-  getTeamPalette,
-} from '../../engine/constants';
+import { getTeamPalette } from '../../engine/constants';
+import { FLICK_ANIM_SEC, INK_BURST_COUNT, INK_BURST_DELAY_SEC } from '../../engine/warriors/constants/hentopius_skills';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';

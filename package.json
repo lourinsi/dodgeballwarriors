@@ -9,6 +9,8 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "sim": "node scripts/ai-sim.mjs",
+    "train": "node scripts/train-ai.mjs",
+    "skills": "node scripts/skill-sim.mjs",
     "cap:sync": "npm run build && npx cap sync android",
     "cap:open": "npx cap open android"
   },

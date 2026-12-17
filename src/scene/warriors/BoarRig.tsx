@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { AdditiveBlending, DoubleSide, type Group, type Mesh, type MeshBasicMaterial, type MeshStandardMaterial } from 'three';
-import { BOAR_RAGE_SHIELD, getTeamPalette } from '../../engine/constants';
+import { getTeamPalette } from '../../engine/constants';
+import { BOAR_RAGE_SHIELD } from '../../engine/warriors/constants/boar_skills';
 import { boarSizeMult } from '../../engine/warriors/boar';
 import type { GameSimulation } from '../../engine/simulation';
 import type { HideState, Team } from '../../engine/types';

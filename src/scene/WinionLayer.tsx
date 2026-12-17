@@ -1,7 +1,8 @@
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { Group, Mesh, MeshBasicMaterial } from 'three';
-import { getTeamPalette, WINION_MAX_PER_TEAM } from '../engine/constants';
+import { getTeamPalette } from '../engine/constants';
+import { WINION_MAX_PER_TEAM } from '../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../engine/simulation';
 import type { Team } from '../engine/types';
 import { gameSettings } from '../game/settings';

@@ -1,8 +1,15 @@
 import {
+  FIGHTER_RADIUS,
+  STANDARD_ATTACK_DAMAGE,
+  STANDARD_ATTACK_RADIUS,
+  STANDARD_ATTACK_SPEED,
+  PLAYER_MAX_X,
+} from '../constants';
+import { SUNRAY_MUZZLE_OFFSET, SUNRAY_TICK_SEC } from './constants/sun_skills';
+import {
   DEMZO_DIGEST_SEC,
   DEMZO_EMBER_COOLDOWN_SEC,
   DEMZO_GRAB_SEC,
-  FIGHTER_RADIUS,
   HELLFIRE_CAST_SEC,
   HELLFIRE_COOLDOWN_SEC,
   HELLFIRE_END_GAP_FIGHTERS,
@@ -20,13 +27,7 @@ import {
   SIPHON_MAX_STACKS,
   SIPHON_RANGE,
   SIPHON_STANDARD_MAX_HP,
-  STANDARD_ATTACK_DAMAGE,
-  STANDARD_ATTACK_RADIUS,
-  STANDARD_ATTACK_SPEED,
-  SUNRAY_MUZZLE_OFFSET,
-  SUNRAY_TICK_SEC,
-  PLAYER_MAX_X,
-} from '../constants';
+} from './constants/demzo_skills';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, Projectile, WarriorDefinition } from '../types';
 import { closestPointOnSunray, sunrayBeam, type SunrayBeam } from './sunray';
@@ -185,7 +186,7 @@ export function siphonGate(
  * W: Soul Siphon - if an enemy Sunray is active within reach (Classic SIPHON_RANGE,
  * Standard's auto-cast SIPHON_AUTO_RANGE; his own half only), grab the beam and
  * pull it into Demzo's mouth (channeled gulp: cooldown & digest wait until the gulp ends).
- * Otherwise stretch out, eat an enemy ball, +5 HP, grow, digest for 2s.
+ * Otherwise stretch out, eat an enemy ball, +8 HP, grow, digest for 2s.
  */
 function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.demzoGulpingSunray || fighter.demzoDigestTimer > 0) return false;
@@ -278,7 +279,7 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
  * Demzo - the soul-eating imp.
  *  Q Ember Toss        (1.0s): 15 dmg ember.
  *  W Soul Siphon       (3.0s after 2s digest): eats the nearest enemy ball within 3 units (Standard auto:
- *                              2.5 units; his own half only) (+5 HP, +10% size, max 20
+ *                              2.5 units; his own half only) (+8 HP, +10% size, max 20
  *                              souls = 3.0x), or physically grabs an active Sunray
  *                              within that reach and puts it in his mouth (roots Demzo until
  *                              the beam ends or he is interrupted, 0 beam damage, +2 HP &

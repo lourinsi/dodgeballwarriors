@@ -384,8 +384,8 @@ export interface Projectile {
   /** Homing Ball flight; 'sideways' = running along the midline after a raging Boar */
   homingPhase?: 'pre_midline' | 'homing' | 'post_homing' | 'sideways';
   homingTimer?: number;
-  /** Boar's raging mud: bends toward the target's current x while the target is still ahead */
-  seeking?: boolean;
+  /** Boar's raging mud boulder (aimed straight at the target's spot when thrown, no homing) */
+  rageMud?: boolean;
   /** Hentopius Ink glob: deals 1 + the target's Ink stacks, then adds a stack */
   isInk?: boolean;
   /** Flicked by Hentopius: side-wall bounces left, and the projectile age it was flicked at */
@@ -450,7 +450,7 @@ export interface Projectile {
   stealthRevealed?: boolean;
   /** flightElapsed at the moment a hidden eyeball popped back into view (cosmetic flash) */
   revealedAt?: number;
-  /** Winion eyeball: id of the Winion that spat it (each Winion keeps one in the air) */
+  /** Winion eyeball: id of the Winion that spat it */
   winionId?: number;
 }
 
@@ -464,7 +464,7 @@ export interface Winion {
   z: number;
   hp: number;
   radius: number;
-  /** Unused (always 0): a Winion spits on summon and again whenever its eyeball's flight ends */
+  /** Spit cooldown: seconds until it may spit again (WINION_EYEBALL_COOLDOWN_SEC after each spit) */
   attackTimer: number;
   /** Seconds since it was summoned (cosmetic: pop-in) */
   age: number;
@@ -496,6 +496,8 @@ export interface WarriorDefinition {
    * eyeball): Cat's Leap
    */
   leapAimsAttacks?: boolean;
+  /** Leap ultimates: seconds in the air per leap (STANDARD_LEAP_DURATION_SEC when unset) */
+  leapDurationSec?: number;
   /** Classic mode, warriors without a W skill only: cooldowns of the plain Q / W throws */
   classicQCooldown?: number;
   classicWCooldown?: number;
@@ -585,7 +587,8 @@ export type MatchStatus = 'playing' | 'ko' | 'timeup';
  */
 export type MatchPhase = 'menu' | 'lobby' | 'select' | 'countdown' | 'playing' | 'ended';
 
-export type AiDifficulty = 'chill' | 'normal' | 'sweaty';
+/** AI level; 'perfect' is the AI's own play with no human limits (no reaction delay, no misreads) */
+export type AiDifficulty = 'chill' | 'normal' | 'sweaty' | 'perfect';
 
 /**
  * Discrete gameplay events emitted by the simulation each tick and drained by

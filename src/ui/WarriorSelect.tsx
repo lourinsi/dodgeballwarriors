@@ -14,6 +14,7 @@ const DIFFICULTIES: readonly { id: AiDifficulty; label: string; icon: string }[]
   { id: 'chill', label: 'Chill', icon: '😌' },
   { id: 'normal', label: 'Normal', icon: '🙂' },
   { id: 'sweaty', label: 'Sweaty', icon: '🥵' },
+  { id: 'perfect', label: 'Perfect', icon: '💯' },
 ];
 
 const COMBAT_MODES: readonly { id: GameplayMode; label: string; hint: string }[] = [
@@ -793,9 +794,10 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
       {/* ---------------- Footer: Solo (AI Difficulty + FIGHT!) or PvP (READY · FIGHT · READY) ---------------- */}
       {vsAi ? (
         <div className="pointer-events-auto mt-1.5 flex items-stretch gap-1.5">
-          <div className="flex min-w-0 flex-[1.35] flex-col justify-center gap-0.5 rounded-2xl border border-white/15 bg-slate-950/90 px-1.5 py-1">
+          <div className="flex min-w-0 flex-[1.6] flex-col justify-center gap-0.5 rounded-2xl border border-white/15 bg-slate-950/90 px-1 py-1">
             <span className="text-center text-[8px] font-black uppercase tracking-widest text-slate-400">AI Level</span>
-            <div className="flex gap-1">
+            {/* Four levels: emoji stacked over the word so every label fits on a phone */}
+            <div className="flex gap-0.5">
               {DIFFICULTIES.map((d) => (
                 <button
                   key={d.id}
@@ -803,12 +805,12 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
                   tabIndex={-1}
                   aria-pressed={aiDifficulty === d.id}
                   onClick={blurOnClick(() => session.input.setAiDifficulty(d.id))}
-                  className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 rounded-xl py-1 text-[9.5px] font-black transition active:scale-95 ${
+                  className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-px rounded-xl px-0.5 py-0.5 text-[8.5px] font-black transition active:scale-95 ${
                     aiDifficulty === d.id ? 'bg-white text-slate-950 shadow' : 'bg-white/5 text-slate-200/85 hover:bg-white/10'
                   }`}
                 >
-                  <span aria-hidden="true" className="text-[11px] leading-none">{d.icon}</span>
-                  <span className="truncate">{d.label}</span>
+                  <span aria-hidden="true" className="text-[12px] leading-none">{d.icon}</span>
+                  <span className="max-w-full truncate leading-tight">{d.label}</span>
                 </button>
               ))}
             </div>

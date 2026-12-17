@@ -1,7 +1,8 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
-import { SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC, WITCH_RITUAL_LOW_HP } from '../engine/constants';
+import { SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC } from '../engine/warriors/constants/fastboy_skills';
+import { WITCH_RITUAL_LOW_HP } from '../engine/warriors/constants/witch_skills';
 import { showsUltReady } from '../engine/ultReady';
 import { boarSizeMult } from '../engine/warriors/boar';
 import { siphonScale } from '../engine/warriors/demzo';

@@ -1,4 +1,4 @@
-import { WITCH_RITUAL_RECOVER_HP } from '../engine/constants';
+import { WITCH_RITUAL_RECOVER_HP } from '../engine/warriors/constants/witch_skills';
 
 /**
  * Fastboy's post-Speed-of-Sound cramp gags. The overhead caption rotates through these

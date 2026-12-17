@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three';
-import { WITCH_RITUAL_DRAIN_SEC, getTeamPalette } from '../../engine/constants';
+import { getTeamPalette } from '../../engine/constants';
+import { WITCH_RITUAL_DRAIN_SEC } from '../../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';

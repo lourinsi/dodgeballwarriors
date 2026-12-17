@@ -1,0 +1,480 @@
+/**
+ * The trained AI: one small neural network per warrior, plus a human model that is the same
+ * for every warrior. Pure TypeScript, no DOM / Node.
+ *
+ * - **Networks** (`trainedWeights.json`, written by `npm run train`): each warrior's network
+ *   learned to copy the scripted AI at perfect execution (`computeTeacherAiInput` in ai.ts)
+ *   for that warrior. Same size, same data budget for every warrior. Input: the observation
+ *   from observation.ts. Output: 5 stick positions + hold-or-not for E, Q and W.
+ * - **Human model** (`HUMAN_MODELS`): what makes a difficulty easier. Applied the same way to
+ *   every warrior and every skill, so no kit gets its own handicap: the world is seen late
+ *   (reaction time) and misread a little, ready skills get hesitated on, and the stick is less
+ *   precise. Every difficulty moves at full speed and never presses a skill at random.
+ */
+import {
+  createEmptyPlayerInput,
+  type AiDifficulty,
+  type GameState,
+  type PlayerInput,
+  type Projectile,
+  type Team,
+} from '../types';
+import { buildObservation, captureWorld, OBS_SIZE, WORLD_SIZE, type Perception } from './observation';
+
+// =====================================================================================
+// Network
+// =====================================================================================
+
+/** Stick positions the network picks from (moveX) */
+export const MOVE_BINS: readonly number[] = [-1, -0.5, 0, 0.5, 1];
+/** Logits: one per stick position, then E (ult), Q and W (held or not) */
+export const POLICY_OUTPUTS = MOVE_BINS.length + 3;
+export const OUT_ULT = MOVE_BINS.length;
+export const OUT_Q = OUT_ULT + 1;
+export const OUT_W = OUT_ULT + 2;
+export const POLICY_HIDDEN = 64;
+
+export interface PolicyNet {
+  readonly inputSize: number;
+  readonly hidden: number;
+  readonly outputs: number;
+  /** [hidden x inputSize], row-major */
+  readonly w1: Float32Array;
+  readonly b1: Float32Array;
+  /** [outputs x hidden], row-major */
+  readonly w2: Float32Array;
+  readonly b2: Float32Array;
+}
+
+export function policyParameterCount(inputSize = OBS_SIZE, hidden = POLICY_HIDDEN, outputs = POLICY_OUTPUTS): number {
+  return hidden * inputSize + hidden + outputs * hidden + outputs;
+}
+
+/** Views a flat parameter vector (w1, b1, w2, b2) as a network (no copy) */
+export function netFromFlat(flat: Float32Array, inputSize = OBS_SIZE, hidden = POLICY_HIDDEN, outputs = POLICY_OUTPUTS): PolicyNet {
+  if (flat.length !== policyParameterCount(inputSize, hidden, outputs)) {
+    throw new Error(`Expected ${policyParameterCount(inputSize, hidden, outputs)} parameters, got ${flat.length}`);
+  }
+  let o = 0;
+  const take = (n: number) => flat.subarray(o, (o += n));
+  return { inputSize, hidden, outputs, w1: take(hidden * inputSize), b1: take(hidden), w2: take(outputs * hidden), b2: take(outputs) };
+}
+
+/** Forward pass: inputSize -> hidden (tanh) -> logits. Fills `hiddenOut` too (for training). */
+export function forwardNet(net: PolicyNet, obs: Float32Array, logits: Float32Array, hiddenOut: Float32Array): Float32Array {
+  const { inputSize, hidden, outputs, w1, b1, w2, b2 } = net;
+  for (let h = 0; h < hidden; h++) {
+    let sum = b1[h];
+    const row = h * inputSize;
+    for (let j = 0; j < inputSize; j++) sum += w1[row + j] * obs[j];
+    hiddenOut[h] = Math.tanh(sum);
+  }
+  for (let k = 0; k < outputs; k++) {
+    let sum = b2[k];
+    const row = k * hidden;
+    for (let h = 0; h < hidden; h++) sum += w2[row + h] * hiddenOut[h];
+    logits[k] = sum;
+  }
+  return logits;
+}
+
+// =====================================================================================
+// Weights file (version 2: one network per warrior, float16 as base64)
+// =====================================================================================
+
+export interface TrainedWeightsFile {
+  version: 2;
+  trainedAt: string | null;
+  /** What the networks copied */
+  teacher: string;
+  inputSize: number;
+  hidden: number;
+  outputs: number;
+  /** warriorId -> base64 of the flat float16 parameters (little-endian) */
+  warriors: Record<string, string>;
+}
+
+const f32 = new Float32Array(1);
+const u32 = new Uint32Array(f32.buffer);
+
+function toHalf(value: number): number {
+  f32[0] = value;
+  const x = u32[0];
+  const sign = (x >>> 16) & 0x8000;
+  const exp = ((x >>> 23) & 0xff) - 127 + 15;
+  const mant = x & 0x7fffff;
+  if (exp <= 0) {
+    if (exp < -10) return sign;
+    const m = (mant | 0x800000) >>> (1 - exp);
+    return sign | ((m + 0x1000) >>> 13);
+  }
+  if (exp >= 31) return sign | 0x7bff; // clamp to the largest finite half
+  const half = sign | (exp << 10) | (mant >>> 13);
+  return (mant & 0x1000) !== 0 ? half + 1 : half; // round half up (carries into the exponent fine)
+}
+
+function fromHalf(h: number): number {
+  const sign = h & 0x8000 ? -1 : 1;
+  const exp = (h >>> 10) & 0x1f;
+  const mant = h & 0x3ff;
+  if (exp === 0) return sign * mant * 2 ** -24;
+  if (exp === 31) return sign * 65504;
+  return sign * (1 + mant / 1024) * 2 ** (exp - 15);
+}
+
+export function encodeNet(flat: Float32Array): string {
+  const bytes = new Uint8Array(flat.length * 2);
+  for (let i = 0; i < flat.length; i++) {
+    const h = toHalf(flat[i]);
+    bytes[i * 2] = h & 0xff;
+    bytes[i * 2 + 1] = h >>> 8;
+  }
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+export function decodeNet(base64: string, inputSize: number, hidden: number, outputs: number): PolicyNet | null {
+  const bin = atob(base64);
+  const count = policyParameterCount(inputSize, hidden, outputs);
+  if (bin.length !== count * 2) return null;
+  const flat = new Float32Array(count);
+  for (let i = 0; i < count; i++) flat[i] = fromHalf(bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8));
+  return netFromFlat(flat, inputSize, hidden, outputs);
+}
+
+let bundledWeights: unknown = null;
+let weightsOverride: TrainedWeightsFile | null = null;
+let weightsLoading: Promise<void> | null = null;
+let loadedNets: Map<string, PolicyNet> | null = null;
+
+/**
+ * Loads trainedWeights.json. It is its own chunk (a few hundred KB), so it does not weigh on
+ * the first page load: the game starts this at launch, long before a match. Until it is in,
+ * the scripted AI plays. Scripts await it before their first match.
+ */
+export function loadTrainedWeights(): Promise<void> {
+  weightsLoading ??= import('./trainedWeights.json').then(
+    (mod) => {
+      bundledWeights = mod.default;
+      loadedNets = null;
+    },
+    () => {
+      // No usable file: the scripted AI keeps playing
+    },
+  );
+  return weightsLoading;
+}
+
+/** Swaps the weights in use (benchmarks, experiments); null = back to trainedWeights.json */
+export function setTrainedWeights(source: TrainedWeightsFile | null): void {
+  weightsOverride = source;
+  loadedNets = null;
+}
+
+function nets(): Map<string, PolicyNet> {
+  if (loadedNets) return loadedNets;
+  loadedNets = new Map();
+  const file = (weightsOverride ?? bundledWeights) as Partial<TrainedWeightsFile> | null;
+  // An older file (or one for a different observation) is ignored: the scripted AI plays then
+  if (!file || file.version !== 2 || file.inputSize !== OBS_SIZE || file.outputs !== POLICY_OUTPUTS || !file.warriors) {
+    return loadedNets;
+  }
+  for (const [id, blob] of Object.entries(file.warriors)) {
+    const net = typeof blob === 'string' ? decodeNet(blob, OBS_SIZE, file.hidden ?? POLICY_HIDDEN, POLICY_OUTPUTS) : null;
+    if (net) loadedNets.set(id, net);
+  }
+  return loadedNets;
+}
+
+/** The trained network for a warrior, or null (the scripted AI plays it) */
+export function getTrainedNet(warriorId: string): PolicyNet | null {
+  return nets().get(warriorId) ?? null;
+}
+
+/** True when both fighters of `state` have a trained network */
+export function hasTrainedNets(state: Readonly<GameState>): boolean {
+  return getTrainedNet(state.fighters[0].warriorId) !== null && getTrainedNet(state.fighters[1].warriorId) !== null;
+}
+
+/** True when the weights file has trained networks (one per warrior covers both modes) */
+export function hasTrainedPolicyWeights(): boolean {
+  return nets().size > 0;
+}
+
+// =====================================================================================
+// Human model (difficulty): identical for every warrior
+// =====================================================================================
+
+export interface HumanModel {
+  /** The world is seen this many AI ticks late (reaction time; 60 ticks = 1s) */
+  reactionTicks: number;
+  /** Up to this far off (court units) on where the opponent, its beam, slap and fist are; re-rolled every glance (~1/3s) */
+  aimError: number;
+  /** Up to this far off on where each ball will land (fixed per ball) */
+  landError: number;
+  /**
+   * Chance a ball is never noticed (a wide Hellfire wall always is; a sneaky Mr. Eyeball 2.5x
+   * as often, a big glowing Sacred Sword half as often: MISS_MULT)
+   */
+  missChance: number;
+  /**
+   * Chance (per ~0.5s) an enemy Speed of Sound is read as a barrage to keep running from
+   * (unread, it is just balls: dodged one by one, and the next one is aimed at the spot)
+   */
+  barrageRead: number;
+  /**
+   * Chance (per ~0.5s) the enemy Mr. Eyeballs' rhythm is followed: when each spits next (a
+   * fixed beat, doubled in the Ritual). Unread, an eyeball is a surprise each time
+   */
+  beatRead: number;
+  /**
+   * Chance an enemy God's Hand tell (arms up, then the fist, GODS_HAND_TELEGRAPH_SEC before it
+   * lands) is noticed at all (once per cast). Unnoticed, the fist is a surprise
+   */
+  handRead: number;
+  /** ...and how far into the tell it is noticed, on top of the reaction time (s) */
+  handLateSec: number;
+  /**
+   * How long a Speed of Sound bolt flies before it is noticed, on top of the reaction time (s):
+   * a supersonic ball is picked up late (it crosses the court in ~0.4s)
+   */
+  boltLateSec: number;
+  /**
+   * Chance an enemy Homing Ball is read as one to keep running from (fixed per ball): it bends
+   * after a sidestep. Unread, it is dodged like any ball, with a step, and mostly lands
+   */
+  homingRead: number;
+  /** Stick noise: 0 = always the network's best guess (buttons get none: no random skill presses) */
+  temperature: number;
+  /** Chance a skill (E / W) gets pressed in a given ~0.5s window once the network wants it */
+  pressRate: number;
+}
+
+/**
+ * Same numbers for every warrior. Reaction times follow human ranges (a sharp player ~130ms,
+ * an average one ~200ms, a casual one ~300ms); misreads, missed balls and hesitation reuse the
+ * scripted AI's difficulty values. Every difficulty moves at full speed: a casual player holds
+ * the key down as far as a sharp one, they just react later and misjudge more. (A slower stick
+ * is no human limit, and it skewed the balance: it cost God's Knight and Demzo far more than
+ * the others.)
+ */
+export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
+  /** No human model: the network plays as it was trained (the teacher's level) */
+  perfect: null,
+  sweaty: {
+    reactionTicks: 8,
+    aimError: 0.06,
+    landError: 0.06,
+    missChance: 0.02,
+    barrageRead: 0.7,
+    beatRead: 0.7,
+    handRead: 0.95,
+    handLateSec: 0.05,
+    boltLateSec: 0.2,
+    homingRead: 0.7,
+    temperature: 0.1,
+    pressRate: 1,
+  },
+  normal: {
+    reactionTicks: 12,
+    aimError: 0.35,
+    landError: 0.35,
+    missChance: 0.12,
+    barrageRead: 0.35,
+    beatRead: 0.35,
+    handRead: 0.45,
+    handLateSec: 0.15,
+    boltLateSec: 0.25,
+    homingRead: 0.4,
+    temperature: 0.35,
+    pressRate: 0.75,
+  },
+  /** Sloppy on purpose: misreads where you stand by more than a body width (lined-up shots
+   *  and skills miss), reacts late and loses track of balls */
+  chill: {
+    reactionTicks: 20,
+    aimError: 1.2,
+    landError: 0.8,
+    missChance: 0.3,
+    barrageRead: 0.1,
+    beatRead: 0.1,
+    handRead: 0.2,
+    handLateSec: 0.2,
+    boltLateSec: 0.3,
+    homingRead: 0.15,
+    temperature: 0.8,
+    pressRate: 0.35,
+  },
+};
+
+const MAX_REACTION_TICKS = 24;
+
+/** How much more (or less) often than missChance a ball is never noticed, by what it looks like */
+function missMult(proj: Readonly<Projectile>): number {
+  if (proj.visualType === 'winion_eyeball') return 2.5;
+  if (proj.isSword) return 0.5;
+  return 1;
+}
+
+/** Deterministic 0..1 hash (replays and the simulator stay reproducible) */
+function hash01(a: number, b: number, c: number): number {
+  let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** Per fighter, per match: recent world frames (for the reaction delay) and scratch space */
+class AgentMemory {
+  readonly frames: Float32Array[] = Array.from({ length: MAX_REACTION_TICKS + 1 }, () => new Float32Array(WORLD_SIZE));
+  readonly obs = new Float32Array(OBS_SIZE);
+  readonly logits = new Float32Array(POLICY_OUTPUTS);
+  hiddenOut = new Float32Array(POLICY_HIDDEN);
+  head = 0;
+  count = 0;
+  lastTime = Infinity;
+  lastTick = -1;
+  warriorId = '';
+  qHeld = false;
+}
+
+const memoryByMatch = new WeakMap<object, [AgentMemory, AgentMemory]>();
+
+function memoryFor(state: Readonly<GameState>, team: Team): AgentMemory {
+  // The Winion pool lives as long as its match: a fresh match gets fresh memories
+  let pair = memoryByMatch.get(state.winions);
+  if (!pair) {
+    pair = [new AgentMemory(), new AgentMemory()];
+    memoryByMatch.set(state.winions, pair);
+  }
+  const mem = pair[team];
+  const warriorId = state.fighters[team].warriorId;
+  if (state.timeRemaining > mem.lastTime + 1e-6 || mem.warriorId !== warriorId) {
+    mem.count = 0;
+    mem.lastTime = Infinity;
+    mem.lastTick = -1;
+    mem.qHeld = false;
+    mem.warriorId = warriorId;
+  }
+  return mem;
+}
+
+function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel): Perception {
+  const glance = Math.floor(state.tick / 20);
+  const foe = state.fighters[team === 0 ? 1 : 0];
+  const spawnKey = (id: number) => {
+    const proj = state.projectiles.find((p) => p.id === id);
+    return proj ? Math.round(state.tick - proj.age * 60) : 0;
+  };
+  return {
+    aimError: (hash01(glance, team, 131) - 0.5) * 2 * model.aimError,
+    landError: (id) => (hash01(id, spawnKey(id), 89 + team) - 0.5) * 2 * model.landError,
+    missed: (proj) => hash01(proj.id, spawnKey(proj.id), 71 + team) < Math.min(0.9, model.missChance * missMult(proj)),
+    barrageRead: hash01(state.tick >> 5, team, 201) < model.barrageRead,
+    beatRead: hash01(state.tick >> 5, team, 211) < model.beatRead,
+    // Once per cast (keyed to the tick it started): noticed or not, and from how far into the tell
+    handSeen: foe.gkHandAge >= model.handLateSec && hash01(state.tick - Math.round(foe.gkHandAge * 60), team, 223) < model.handRead,
+    boltLateSec: model.boltLateSec,
+    homingRead: (proj) => hash01(proj.id, spawnKey(proj.id), 227 + team) < model.homingRead,
+  };
+}
+
+/**
+ * One AI tick of `net` for `team`: perceive (human model), think (network), act (stick + buttons).
+ * `model` = null: perfect perception and decisions (the trainer's fidelity checks).
+ */
+export function runPolicy(
+  state: Readonly<GameState>,
+  team: Team,
+  net: PolicyNet,
+  model: HumanModel | null,
+  taunt: number | null = null,
+): PlayerInput {
+  const me = state.fighters[team];
+  if (state.phase !== 'playing' || state.status !== 'playing' || me.demzoGulpingSunray) return createEmptyPlayerInput();
+  const mem = memoryFor(state, team);
+  if (mem.hiddenOut.length !== net.hidden) mem.hiddenOut = new Float32Array(net.hidden);
+
+  // Perceive: record this tick's world frame, then read the one from `reactionTicks` ago
+  let world: Float32Array;
+  if (model === null || model.reactionTicks <= 0) {
+    world = captureWorld(state, team, model ? perceptionFor(state, team, model) : null, mem.frames[0]);
+  } else {
+    if (state.timeRemaining !== mem.lastTime || mem.count === 0) {
+      captureWorld(state, team, perceptionFor(state, team, model), mem.frames[mem.head]);
+      mem.head = (mem.head + 1) % mem.frames.length;
+      mem.count = Math.min(mem.frames.length, mem.count + 1);
+    }
+    const delay = Math.min(model.reactionTicks, MAX_REACTION_TICKS, mem.count - 1);
+    world = mem.frames[(mem.head - 1 - delay + mem.frames.length * 2) % mem.frames.length];
+  }
+  mem.lastTime = state.timeRemaining;
+
+  // Think
+  buildObservation(state, team, world, mem.obs);
+  const logits = forwardNet(net, mem.obs, mem.logits, mem.hiddenOut);
+
+  // Act. Noise is coherent over short windows (no 60Hz flicker) and keyed to the tick, so a
+  // match replays the same; it is the same for every warrior.
+  const temp = model?.temperature ?? 0;
+  const moveWindow = Math.floor(state.tick / 8);
+  let pick = 0;
+  if (temp <= 0.02) {
+    for (let k = 1; k < MOVE_BINS.length; k++) if (logits[k] > logits[pick]) pick = k;
+  } else {
+    let max = -Infinity;
+    for (let k = 0; k < MOVE_BINS.length; k++) max = Math.max(max, logits[k] / temp);
+    let total = 0;
+    for (let k = 0; k < MOVE_BINS.length; k++) total += Math.exp(logits[k] / temp - max);
+    let r = hash01(moveWindow, team, 11) * total;
+    for (pick = 0; pick < MOVE_BINS.length - 1; pick++) {
+      r -= Math.exp(logits[pick] / temp - max);
+      if (r <= 0) break;
+    }
+  }
+  // Smooth stick: the network's own odds around the picked position (it learned a continuous stick as two neighbors)
+  let num = 0;
+  let den = 0;
+  const top = Math.max(logits[0], logits[1], logits[2], logits[3], logits[4]);
+  for (let k = Math.max(0, pick - 1); k <= Math.min(MOVE_BINS.length - 1, pick + 1); k++) {
+    const p = Math.exp(logits[k] - top);
+    num += p * MOVE_BINS[k];
+    den += p;
+  }
+  let moveX = den > 0 ? num / den : MOVE_BINS[pick];
+  if (Math.abs(moveX) < 0.05) moveX = 0;
+
+  // Buttons: pressed and held only while the network wants them, never at random (a random
+  // skill press costs a precision kit far more than a press-when-ready one). Difficulty only
+  // makes a skill (E / W) come later: hesitation, on top of seeing the world late.
+  const skillWindow = Math.floor(state.tick / 30);
+  const press = (out: number, held: boolean, salt: number, skill: boolean): boolean => {
+    if (logits[out] <= 0) return false;
+    if (held || !skill || !model || model.pressRate >= 1) return true;
+    return hash01(skillWindow, team, salt) < model.pressRate;
+  };
+  const ult = press(OUT_ULT, me.ultWasDown, 37, true);
+  if (state.gameplayMode !== 'classic') {
+    return { moveX, ult, taunt, q: false, w: false };
+  }
+  const q = press(OUT_Q, mem.qHeld, 53, false);
+  const w = press(OUT_W, me.wWasDown, 71, true);
+  mem.qHeld = q;
+  return { moveX, ult, taunt, q, w };
+}
+
+/**
+ * The trained AI's input for `team` at `difficulty`, or null when that warrior has no trained
+ * network (the caller falls back to the scripted AI).
+ */
+export function computePolicyPlayerInput(
+  state: Readonly<GameState>,
+  team: Team,
+  difficulty: AiDifficulty = 'normal',
+  taunt: number | null = null,
+): PlayerInput | null {
+  const net = getTrainedNet(state.fighters[team].warriorId);
+  if (!net) return null;
+  return runPolicy(state, team, net, HUMAN_MODELS[difficulty], taunt);
+}

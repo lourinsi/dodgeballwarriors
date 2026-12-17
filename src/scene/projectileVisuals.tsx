@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { DoubleSide, Quaternion, Vector3 } from 'three';
 import { STANDARD_ATTACK_RADIUS, getTeamPalette } from '../engine/constants';
 import type { Team } from '../engine/types';
+import { INK_GLOB_HALF_WIDTH, INK_GLOB_RADIUS } from '../engine/warriors/constants/hentopius_skills';
 
 /** Visual radius of a thrown ball (slightly inside the gameplay hitbox) */
 export const BALL_R = STANDARD_ATTACK_RADIUS * 0.86;
@@ -500,34 +501,65 @@ function StinkAura() {
   );
 }
 
-/** Hentopius Ink Spit: wobbly dark glossy purple-black ink glob */
-function InkGlobCore({ team }: { team: Team }) {
+/**
+ * Hentopius Ink: a wide U-shaped splash of glossy purple-black ink, drawn at its box hitbox
+ * (INK_GLOB_HALF_WIDTH to each side, INK_GLOB_RADIUS deep each way). Authored flying toward
+ * +Z: the curve leads, the two dripping tips trail behind.
+ */
+const INK_TUBE = 0.17;
+const INK_RING_R = INK_GLOB_HALF_WIDTH - INK_TUBE;
+/** Flattens the half ring (front to back) to the hitbox depth */
+const INK_DEPTH_SCALE = (2 * INK_GLOB_RADIUS) / (INK_RING_R + 2 * INK_TUBE);
+
+function InkSplashCore({ team }: { team: Team }) {
   const c = teamTint(team);
   return (
-    <group>
-      <mesh castShadow scale={[1, 0.86, 1.08]}>
-        <sphereGeometry args={[BALL_R * 0.82, 22, 16]} />
-        <meshPhysicalMaterial color="#2a0f3d" emissive="#3b0764" emissiveIntensity={0.35} roughness={0.12} clearcoat={1} clearcoatRoughness={0.06} />
-      </mesh>
-      {[
-        [0.62, 0.32, 0.1, 0.34],
-        [-0.55, 0.42, -0.2, 0.28],
-        [0.15, -0.6, 0.35, 0.3],
-        [-0.3, -0.35, -0.6, 0.24],
-      ].map(([x, y, z, r], i) => (
-        <mesh key={i} position={[x * BALL_R, y * BALL_R, z * BALL_R]}>
-          <sphereGeometry args={[BALL_R * r, 12, 10]} />
-          <meshPhysicalMaterial color={i % 2 ? '#1b0a2a' : '#3d1559'} roughness={0.1} clearcoat={1} />
+    <group position={[0, 0, -(INK_RING_R * INK_DEPTH_SCALE) / 2]}>
+      <group scale={[1, 1, INK_DEPTH_SCALE]}>
+        <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
+          <torusGeometry args={[INK_RING_R, INK_TUBE, 12, 30, Math.PI]} />
+          <meshPhysicalMaterial color="#2a0f3d" emissive="#3b0764" emissiveIntensity={0.35} roughness={0.12} clearcoat={1} clearcoatRoughness={0.06} />
+        </mesh>
+      </group>
+      {/* Fat dripping tips */}
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[side * INK_RING_R, -0.02, -0.04]} scale={[1, 0.85, 1.25]}>
+          <sphereGeometry args={[INK_TUBE * 1.2, 14, 10]} />
+          <meshPhysicalMaterial color="#1b0a2a" roughness={0.1} clearcoat={1} />
         </mesh>
       ))}
-      <mesh position={[BALL_R * 0.25, BALL_R * 0.4, BALL_R * 0.55]}>
-        <sphereGeometry args={[BALL_R * 0.12, 8, 6]} />
+      {/* Glossy blobs along the curve */}
+      {[0.3, 0.5, 0.7].map((t, i) => {
+        const a = Math.PI * t;
+        return (
+          <mesh key={i} position={[Math.cos(a) * INK_RING_R, 0.04, Math.sin(a) * INK_RING_R * INK_DEPTH_SCALE]}>
+            <sphereGeometry args={[INK_TUBE * (i === 1 ? 1.3 : 1.1), 12, 10]} />
+            <meshPhysicalMaterial color={i === 1 ? '#3d1559' : '#2a0f3d'} roughness={0.1} clearcoat={1} />
+          </mesh>
+        );
+      })}
+      <mesh position={[0.12, INK_TUBE * 0.9, INK_RING_R * INK_DEPTH_SCALE + 0.02]}>
+        <sphereGeometry args={[0.05, 8, 6]} />
         <meshBasicMaterial color="#f3e8ff" />
       </mesh>
-      <mesh position={[0, BALL_R * 0.78, 0]}>
-        <sphereGeometry args={[BALL_R * 0.1, 8, 6]} />
+      <mesh position={[0, INK_TUBE * 1.25, INK_RING_R * INK_DEPTH_SCALE]}>
+        <sphereGeometry args={[0.045, 8, 6]} />
         <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.4} />
       </mesh>
+    </group>
+  );
+}
+
+/** Ink drops trailing behind the splash, spread across its width */
+function InkSplashTrail() {
+  return (
+    <group>
+      {[-0.7, -0.25, 0.25, 0.7, 0].map((x, i) => (
+        <mesh key={i} position={[x * INK_GLOB_HALF_WIDTH, -0.04 + (i % 2) * 0.06, -INK_GLOB_RADIUS - 0.18 - (i % 3) * 0.16]}>
+          <sphereGeometry args={[0.06 - (i % 3) * 0.012, 10, 8]} />
+          <meshPhysicalMaterial color="#2a0f3d" roughness={0.15} clearcoat={1} transparent opacity={0.85} />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -651,7 +683,7 @@ export function ProjectileCore({ visualType, team }: { visualType: string; team:
     case 'gk_sword':
       return <SwordCore team={team} />;
     case 'hentopius_ink':
-      return <InkGlobCore team={team} />;
+      return <InkSplashCore team={team} />;
     case 'fastboy_bolt':
       return <BoltCore team={team} />;
     case 'fastboy_homing':
@@ -686,7 +718,7 @@ export function ProjectileAura({ visualType, team }: { visualType: string; team:
     case 'gk_sword':
       return null;
     case 'hentopius_ink':
-      return <Droplets color="#2a0f3d" count={5} />;
+      return <InkSplashTrail />;
     case 'fastboy_bolt':
       return (
         <>

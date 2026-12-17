@@ -2,8 +2,9 @@ import {
   CAT_CLASSIC_Q_COOLDOWN_SEC,
   CAT_CLASSIC_W_COOLDOWN_SEC,
   CAT_LEAP_COOLDOWN_SEC,
+  CAT_LEAP_DURATION_SEC,
   CAT_YARN_COOLDOWN_SEC,
-} from '../constants';
+} from './constants/cat_skills';
 import { createStandardKitWarrior } from './standardKit';
 
 export const CAT_WARRIOR = createStandardKitWarrior({
@@ -14,6 +15,7 @@ export const CAT_WARRIOR = createStandardKitWarrior({
   doubleShot: true,
   leapAimsAttacks: true,
   leapRefreshesAttacks: true,
+  leapDurationSec: CAT_LEAP_DURATION_SEC,
   attackInterval: CAT_YARN_COOLDOWN_SEC,
   classicQCooldown: CAT_CLASSIC_Q_COOLDOWN_SEC,
   classicWCooldown: CAT_CLASSIC_W_COOLDOWN_SEC,
@@ -35,7 +37,7 @@ export const CAT_WARRIOR = createStandardKitWarrior({
     name: 'Cat Leap',
     shortLabel: 'LEAP',
     description:
-      `Leaps high into the air to dodge all incoming attacks and refreshes your throws: Q and W are ready again the moment you take off. Every yarn ball thrown while airborne is aimed straight at where the enemy stands. ${CAT_LEAP_COOLDOWN_SEC}s cooldown once you land.`,
+      `Leaps high into the air for ${CAT_LEAP_DURATION_SEC}s, dodging all incoming attacks, and refreshes your throws: Q and W are ready again the moment you take off. Every yarn ball thrown while airborne is aimed straight at where the enemy stands. ${CAT_LEAP_COOLDOWN_SEC}s cooldown once you land.`,
     maxCooldown: CAT_LEAP_COOLDOWN_SEC,
   },
 });

@@ -1,12 +1,12 @@
 import { useCallback, useRef } from 'react';
 import type { Group, Mesh, MeshBasicMaterial } from 'three';
+import { getTeamPalette } from '../../engine/constants';
 import {
   GODS_HAND_CAST_SEC,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
-  getTeamPalette,
-} from '../../engine/constants';
+} from '../../engine/warriors/constants/gods_knight_skills';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
@@ -101,7 +101,7 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
       const castAge = fighter.gkHandActive ? fighter.gkHandAge : GODS_HAND_CAST_SEC - fighter.gkCastTimer;
       const raiseP = Math.min(1, castAge / GODS_HAND_RAISE_SEC);
       const launchP = Math.max(0, Math.min(1, (castAge - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
-      const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / 0.25));
+      const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / (GODS_HAND_CAST_SEC - GODS_HAND_TELEGRAPH_SEC)));
       if (haloRef.current) {
         haloRef.current.visible = casting;
         if (casting) {

@@ -1,10 +1,9 @@
-import {
-  TAUNT_DURATION_SEC,
-  DOUBLE_PAW_DELAY_SEC,
-} from '../constants';
+import { TAUNT_DURATION_SEC } from '../constants';
+import { DOUBLE_PAW_DELAY_SEC } from './constants/cat_skills';
 import type { AttackType, FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 
+/** Default leap airtime (a kit can set its own: leapDurationSec) */
 export const STANDARD_LEAP_DURATION_SEC = 0.85;
 /** Cosmetic taunt length (rigs keep a taunt pose for showcase / future use) */
 export const STANDARD_TAUNT_DURATION_SEC = TAUNT_DURATION_SEC;
@@ -33,6 +32,8 @@ export interface StandardKitWarriorConfig {
   leapAimsAttacks?: boolean;
   /** Taking off refreshes the Q and W throw cooldowns (Cat Leap) */
   leapRefreshesAttacks?: boolean;
+  /** Seconds in the air per leap (default STANDARD_LEAP_DURATION_SEC) */
+  leapDurationSec?: number;
 }
 
 /**
@@ -45,6 +46,7 @@ export function createStandardKitWarrior(
 ): WarriorDefinition {
   const doubleShot = config.doubleShot === true;
   const leapRefreshes = config.leapRefreshesAttacks === true;
+  const leapDurationSec = config.leapDurationSec ?? STANDARD_LEAP_DURATION_SEC;
 
   return {
     id: config.id,
@@ -55,6 +57,7 @@ export function createStandardKitWarrior(
     classicQCooldown: config.classicQCooldown,
     classicWCooldown: config.classicWCooldown,
     leapAimsAttacks: config.leapAimsAttacks === true,
+    leapDurationSec,
     projectileVisual: config.projectileVisual,
     taunts: config.taunts,
     innate: config.innate ?? {
@@ -84,7 +87,7 @@ export function createStandardKitWarrior(
 
     onUseUltimate(fighter: FighterState, sim: GameSimulation): boolean {
       if (fighter.jumpTimer > 0) return false;
-      sim.startJump(fighter, STANDARD_LEAP_DURATION_SEC);
+      sim.startJump(fighter, leapDurationSec);
       if (leapRefreshes) {
         // Both throws are ready again on take-off (Classic: Q and W; Standard: the next volley)
         fighter.qCooldown = 0;

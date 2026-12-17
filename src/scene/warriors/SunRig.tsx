@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { AdditiveBlending, type Group, type MeshBasicMaterial } from 'three';
-import { P1_BASELINE_Z, P2_BASELINE_Z, SOLAR_WIND_RADIUS, SUNRAY_END_ANIM_SEC, getTeamPalette } from '../../engine/constants';
+import { P1_BASELINE_Z, P2_BASELINE_Z, getTeamPalette } from '../../engine/constants';
+import { SOLAR_WIND_RADIUS, SUNRAY_END_ANIM_SEC } from '../../engine/warriors/constants/sun_skills';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
