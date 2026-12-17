@@ -54,7 +54,7 @@ function throwMud(fighter: FighterState, sim: GameSimulation): void {
 }
 
 /**
- * W: Iron Hide - a toggle, on from the start of the match. On, its 10 armor soaks damage
+ * W: Iron Hide - a toggle, on from the start of the match. On, its 20 armor soaks damage
  * (slows / interrupts still land; the sim does it) until it runs out and shatters; the
  * cooldown starts on the shatter (not now), so this always returns false. In Classic a fresh W press while it is
  * on takes it off (no cooldown); Standard mode puts it on whenever it is ready and never
@@ -87,10 +87,10 @@ function startRage(fighter: FighterState, sim: GameSimulation): boolean {
  * Boar - the tank.
  *  Q Mud Throw (1.0s): 15 dmg mud boulder (auto in Standard mode); 2x size, 20 dmg and
  *              aimed straight at the enemy's spot while raging (like a Mr. Eyeball).
- *  W Iron Hide (5.0s): toggle armor, on from the start: 10 armor soaks damage (not
+ *  W Iron Hide (3.0s): toggle armor, on from the start: 20 armor soaks damage (not
  *              slows or interrupts); emptied it shatters (a 2s 85% slow); the
  *              cooldown starts on the shatter (auto re-armed in Standard mode). On, Boar
- *              moves at 50% speed; off (or on cooldown) at 70%, and regenerates 1 HP every 2s.
+ *              moves at 70% speed (broken too); toggled off at full speed, and regenerates 1 HP every 2s.
  *  E Rage      (after, 5.0s): swells to 3x size, charges to the midline (immune while
  *              dashing), strafes it with a 25 HP damage shield and 2x mud aimed at the
  *              enemy, then charges home (immune). The cooldown starts when Rage ends.

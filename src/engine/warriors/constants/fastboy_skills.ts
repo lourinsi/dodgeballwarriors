@@ -42,5 +42,5 @@ export const SOS_Q_INTERVAL_SEC = 0.22;
 export const SOS_Q_SPEED = 28;
 export const SOS_Q_DAMAGE = 5;
 /** After the supersonic run ends Fastboy cramps up: 85% slower (stacks with other slows) for this long */
-export const SOS_CRAMP_SEC = 3;
+export const SOS_CRAMP_SEC = 2;
 export const SOS_CRAMP_SLOW_MULT = 0.15;

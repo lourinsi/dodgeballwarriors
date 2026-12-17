@@ -4,13 +4,16 @@ import {
   GK_PARRY_MAX_HITS,
   GK_PARRY_SEC,
   GK_SWORD_COOLDOWN_SEC,
+  GK_SWORD_GROUND_SEC,
   GK_SWORD_RADIUS,
   GK_SWORD_HIT_DAMAGE,
   GK_SWORD_SPEED,
   GK_SWORD_TICK_DAMAGE,
   GODS_HAND_COOLDOWN_SEC,
+  GODS_HAND_DAMAGE,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_RAISE_SEC,
+  GODS_HAND_WALL_DAMAGE,
 } from './constants/gods_knight_skills';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
@@ -23,7 +26,7 @@ function canThrowSword(fighter: FighterState): boolean {
   return fighter.gkCastTimer <= 0;
 }
 
-/** Q: Sacred Sword - pierces (10 dmg on its first hit, then 5 dmg / 1s contact), then plants at the far baseline for 2.5s */
+/** Q: Sacred Sword - pierces (10 dmg on its first hit, then 5 dmg / 1s contact), then plants at the far baseline for 1.5s */
 function throwSword(fighter: FighterState, sim: GameSimulation): void {
   if (!canThrowSword(fighter)) return;
   sim.spawnProjectile(fighter, {
@@ -69,14 +72,14 @@ function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
 
 /**
  * God's Knight - the holy paladin.
- *  Q Sacred Sword (2.5s): piercing sword (10 dmg first hit, then 5 dps) that plants at the far baseline (2.5s hazard, 5 dps).
+ *  Q Sacred Sword (2.0s): piercing sword (10 dmg first hit, then 5 dps) that plants at the far baseline (1.5s hazard, 5 dps).
  *                          Several swords can be out at once (no waiting for the last one).
- *  W Divine Aegis (5.0s): shield up until the first hit, then a 2s / 3-hit active parry: every ball
+ *  W Divine Aegis (5.0s): shield up until the first hit, then a 2s / 2-hit active parry: every ball
  *                          is launched diagonally (away from his side) and bounces off the walls.
  *                          Independent of Q (he keeps throwing behind it); the cooldown
  *                          starts when it drops.
  *  E God's Hand   (4.3s after cast): fist strikes the enemy baseline at your x. Center = slam
- *                          (10 + 2s 85% slow); near an edge = a 2-unit punch at that edge
+ *                          (12 + 2s 85% slow); near an edge = a 2-unit punch at that edge
  *                          that hurls a target into the far wall (+5), or whiffs.
  */
 export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
@@ -98,7 +101,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     extraTags: ['dps'],
     shortLabel: 'Sword',
     description:
-      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. It plants at the far baseline as a 2.5s hazard (${GK_SWORD_TICK_DAMAGE} dps). It cuts through one Mr. Eyeball (halving its damage and size) and is stopped by a second. Several swords can be out at once, and you keep throwing with the shield up. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
+      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. It plants at the far baseline as a ${GK_SWORD_GROUND_SEC}s hazard (${GK_SWORD_TICK_DAMAGE} dps). It cuts through one Mr. Eyeball (halving its damage and size) and is stopped by a second. Several swords can be out at once, and you keep throwing with the shield up. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: throwSword,
   canPrimary: canThrowSword,
@@ -117,7 +120,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     shortLabel: 'HAND',
     icon: '✊',
     description:
-      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the enemy baseline at your x. You keep moving at full speed while you cast. Center = slam (10 dmg + 2s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (10 + 5 wall slam + 2s slow), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown once the cast finishes.`,
+      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the enemy baseline at your x. You keep moving at full speed while you cast. Center = slam (${GODS_HAND_DAMAGE} dmg + 2s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (${GODS_HAND_DAMAGE} + ${GODS_HAND_WALL_DAMAGE} wall slam + 2s slow), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown once the cast finishes.`,
     maxCooldown: GODS_HAND_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'skill',

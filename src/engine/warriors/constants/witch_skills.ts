@@ -25,11 +25,17 @@ export const WINION_LIFESPAN_SEC = 7.0;
  * slots per team (far more than can be alive at once); at the cap a summon is simply declined.
  */
 export const WINION_MAX_PER_TEAM = 16;
-/** Each Winion's stealth eyeball */
+/**
+ * Each Winion's stealth eyeball. Fixed attack rate: a Winion spits one the moment it is
+ * summoned, then one every WINION_EYEBALL_COOLDOWN_SEC for as long as it lives, whether or not
+ * the last one has landed (a flight down the lane takes ~3.4s). Twice as fast while Witch's
+ * casting Ritual runs (WITCH_RITUAL_CD_MULT)
+ */
+export const WINION_EYEBALL_COOLDOWN_SEC = 3.0;
 export const WINION_EYEBALL_DAMAGE = 5;
 /** Slow on purpose: you watch it come out, lose it, then it pops back in right before it lands */
 export const WINION_EYEBALL_SPEED = 3.0;
-export const WINION_EYEBALL_RADIUS = 0.15;
+export const WINION_EYEBALL_RADIUS = 0.20;
 /**
  * Stealth timeline (straight down the lane, ~10.3 units from the Winion to the enemy
  * baseline at 3 u/s): visible for its first 1.0s, then invisible, then it pops back into
@@ -42,11 +48,12 @@ export const WINION_EYEBALL_REVEAL_DIST = 1.8;
  * E Ritual: a full toggle like Iron Hide - on / off at will; turning it off (or having it
  * interrupted) starts this cooldown before it can go back on. No HP drain or regen
  */
-export const WITCH_RITUAL_COOLDOWN_SEC = 2.0;
+export const WITCH_RITUAL_COOLDOWN_SEC = 0.0;
 /**
  * 50% CDR: a Q / W cast while the Ritual runs gets this share of its normal cooldown.
  * Only casts made during the Ritual: cooldowns already running are not touched when
- * it starts or ends.
+ * it starts or ends. Summons too: every Mr. Eyeball's spit cooldown runs at 1 / this speed
+ * (twice the fire rate) for as long as the Ritual runs, starting and stopping with it.
  */
 export const WITCH_RITUAL_CD_MULT = 0.5;
 /** During the Ritual every Q / W cast costs Witch this much HP (blood for the magic) */

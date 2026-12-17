@@ -101,7 +101,7 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
       const castAge = fighter.gkHandActive ? fighter.gkHandAge : GODS_HAND_CAST_SEC - fighter.gkCastTimer;
       const raiseP = Math.min(1, castAge / GODS_HAND_RAISE_SEC);
       const launchP = Math.max(0, Math.min(1, (castAge - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
-      const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / 0.25));
+      const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / (GODS_HAND_CAST_SEC - GODS_HAND_TELEGRAPH_SEC)));
       if (haloRef.current) {
         haloRef.current.visible = casting;
         if (casting) {

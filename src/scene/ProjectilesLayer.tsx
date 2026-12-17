@@ -18,6 +18,7 @@ import {
 } from '../engine/constants';
 import { HOMING_ALERT_DIST } from '../engine/warriors/constants/fastboy_skills';
 import { HELLFIRE_HALF_DEPTH } from '../engine/warriors/constants/demzo_skills';
+import { INK_GLOB_RADIUS } from '../engine/warriors/constants/hentopius_skills';
 import { GK_SWORD_GROUND_SEC } from '../engine/warriors/constants/gods_knight_skills';
 import { WINION_EYEBALL_STEALTH_SEC } from '../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../engine/simulation';
@@ -232,7 +233,10 @@ export function ProjectilesLayer({
             ? sizeRatio
             : proj.visualType === 'demzo_hellfire'
               ? proj.radius / HELLFIRE_HALF_DEPTH
-              : sword
+              : // The Ink splash is drawn at its hitbox (it grows when flicked, shrinks in a Solar Wind)
+                proj.visualType === 'hentopius_ink'
+                ? proj.radius / INK_GLOB_RADIUS
+                : sword
                 ? proj.radius / SWORD_MODEL_RADIUS
                 : // Shrunk by Solar Wind (the radius-driven models above shrink with their hitbox)
                   (proj.sizeMult ?? 1);
@@ -339,6 +343,11 @@ export function ProjectilesLayer({
             const wide = (proj.halfWidth ?? HELLFIRE_MODEL_HALF_WIDTH) / HELLFIRE_MODEL_HALF_WIDTH / depthScale;
             variant.scale.set(wide * (1 + flick * 0.3), 1 + flick, 1);
           }
+        } else if (proj.visualType === 'hentopius_ink') {
+          // The U-shaped splash flies curve first, lined up with its box hitbox, with a wobble
+          if (variant) variant.rotation.y = 0;
+          const wobble = lessAnim ? 0 : Math.sin(proj.age * 14 + i) * (flickedBall ? 0.3 : 0.12);
+          spin.rotation.set(wobble * 0.5, proj.vz >= 0 ? 0 : Math.PI, wobble);
         } else if (!noSpin) {
           const tumble = flickedBall ? 2.6 : 1;
           spin.rotation.x += dir * delta * 15 * tumble;

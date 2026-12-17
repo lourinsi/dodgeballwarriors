@@ -19,6 +19,8 @@ Built with React, Three.js (React Three Fiber) and TypeScript on Vite. Online ma
 - [Project structure](#project-structure)
 - [How the code fits together](#how-the-code-fits-together)
 - [Balancing workflow](#balancing-workflow)
+- [Training the AI yourself](#training-the-ai-yourself)
+- [Measuring each skill](#measuring-each-skill)
 - [Versioning](#versioning)
 - [Docs](#docs)
 
@@ -57,7 +59,7 @@ Pick the mode with the **Auto / Classic** toggle on the main menu or on Warrior 
 
 | Menu | Match type | Notes |
 |---|---|---|
-| Solo → **Player vs AI** | `solo` | Fight the bot on **Chill**, **Normal** or **Sweaty** |
+| Solo → **Player vs AI** | `solo` | Fight the bot on **Chill**, **Normal**, **Sweaty** or **Perfect** (no human limits) |
 | Solo → **AI vs AI** | `aivai` | Watch two bots fight |
 | PvP → **Local** | `local2p` | Two players on one keyboard, or face to face on one touch screen ("Tabletop 2P") |
 | PvP → **Online** | `online` | Quick Match or a private room code |
@@ -114,6 +116,8 @@ Where things live:
 | `npm run preview` | Serve the built `dist/` locally |
 | `npm run lint` | Lint with oxlint |
 | `npm run sim` | Play AI vs AI matches in the terminal and print balance stats: every warrior fights every other warrior 10 times on each difficulty of each mode. Add `--standard` or `--classic` for one game mode only, or `-- -n 100` for 100 games per matchup. See **[AI simulation](docs/ai-simulation.md)**. |
+| `npm run train` | Retrain the AI: one network per warrior, each copying the scripted AI at its best (about 5 minutes). Run it after changing a mechanic or the scripted AI. See **[AI training](docs/ai-training.md)**. |
+| `npm run skills` | Score every skill: what it does per game (damage, hit rate, shots stopped, HP soaked or healed, stun) and how many points of win rate it is worth. See **[Measuring each skill](#measuring-each-skill)**. |
 | `npm run cap:sync` | Build, then copy the site into the Android project |
 | `npm run cap:open` | Open the Android project in Android Studio |
 
@@ -157,7 +161,8 @@ Run `cap:sync` again after every change you want on the phone.
 src/
   engine/          Game rules in plain TypeScript: no React, Three.js or browser APIs
     simulation.ts    GameSimulation: one fixed 1/60 s step from two players' inputs
-    ai.ts            The bot: reads the game state and returns an input
+    ai.ts            The bot's entry point, and the scripted AI (the teacher, and the fallback)
+    ai/              The trained AI: what it sees, the networks + difficulty model, the weights
     constants.ts     Shared rules only: match timing, taunts, slows, Winion absorption
     types.ts         Shared state, input and event types
     warriors/        One file per warrior kit, plus the registry
@@ -168,7 +173,7 @@ src/
   ui/              React menus and HUD: main menu, warrior select, HUD, end screen, lobby
   net/             Online play: Supabase and same-browser transports, protocol, prediction
   audio/           Sound effect list and sound manager
-scripts/           Terminal tools (the AI simulator)
+scripts/           Terminal tools: the AI simulator, the skill report and the AI trainer
 docs/              Detailed guides for parts of the project
 public/            Images and sound files
 android/           Capacitor Android project
@@ -194,9 +199,99 @@ Because the engine doesn't depend on the browser, the same code runs the game, t
 ## Balancing workflow
 
 1. Change numbers in the warrior's tuning file, `src/engine/warriors/constants/<warrior>_skills.ts` (for example [`cat_skills.ts`](src/engine/warriors/constants/cat_skills.ts)). Each skill lists its cooldown first, then the rest. Rules every warrior shares are in [`src/engine/constants.ts`](src/engine/constants.ts).
-2. Run `npm run sim` before and after the change. The same seed plays the same matches, so differences come from your change. The report breaks results down by mode (Auto, Classic), by difficulty, and by matchup. See [AI simulation](docs/ai-simulation.md) for how to read it.
+2. Run `npm run sim` before and after the change (and `npm run skills` to see which skill moved). The same seed plays the same matches, so differences come from your change. The report breaks results down by mode (Auto, Classic), by difficulty, and by matchup. See [AI simulation](docs/ai-simulation.md) for how to read it. After a new mechanic (not just new numbers), run `npm run train` first so the AI learns to play it.
 3. Play-test the change in the game.
 4. Bump the version (see below).
+
+---
+
+## Training the AI yourself
+
+The game's AI is one small neural network per warrior, trained to copy the scripted AI (`src/engine/ai.ts`) at its best. Retrain after you change a mechanic, add a skill or warrior, or change the scripted AI. Small number tweaks usually don't need it.
+
+**1. Train** (about 5 minutes on a 16-core PC; it uses every core but one):
+
+```bash
+npm run train
+```
+
+This writes `src/engine/ai/trainedWeights.json`, which the game loads on the next dev-server reload or build.
+
+**2. Check how well the networks copied the teacher.** The run ends with a table. Watch the last two columns, `AUTO` and `CLASSIC`: each shows the teacher's win rate, then the network's (`64% → 60%`). Close numbers mean a good copy. Yellow means more than 10 points off, red more than 20.
+
+**3. Benchmark it** against every warrior on every difficulty:
+
+```bash
+npm run sim
+```
+
+**Optional: try a few seeds and keep the most faithful one.** Each run copies some warriors a little better than others, so two runs can differ by about 5 points per warrior in `npm run sim`. Train into separate files, compare their tables, then copy the best one into place:
+
+```bash
+npm run train -- -s 1 --out weights-s1.json
+npm run train -- -s 2 --out weights-s2.json
+npm run train -- -s 3 --out weights-s3.json
+cp weights-s2.json src/engine/ai/trainedWeights.json   # the seed whose AUTO / CLASSIC columns were closest
+npm run sim
+```
+
+Pick by how closely the networks copy the teacher, not by which run looks most balanced.
+
+| Command | What it does |
+|---|---|
+| `npm run train` | Full training run (about 5 minutes) |
+| `npm run train -- -r 2 -c 0` | Quick test run (about 1 minute; skips the fidelity table) |
+| `npm run train -- -s 2` | Same training with another seed |
+| `npm run train -- --out <file>` | Write the weights somewhere else instead of the game's file |
+| `npm run train -- -t 8` | Use 8 CPU threads |
+| `npm run train -- --help` | Every option |
+
+Everything else (how it works, the difficulty model, every option) is in **[AI training](docs/ai-training.md)**.
+
+---
+
+## Measuring each skill
+
+`npm run skills` scores every Q, W and E. It plays the same AI vs AI matches as `npm run sim`, then plays each one again with one skill of one fighter switched off.
+
+```bash
+npm run skills
+```
+
+It prints three tables per game mode (basic attacks, defenses and utility, ultimates), then every skill's points by difficulty. The full run (both modes, every difficulty) takes about 4 minutes with the trained AI; one slice is much quicker:
+
+| Command | What it does |
+|---|---|
+| `npm run skills` | Every mode and difficulty, 10 games per matchup |
+| `npm run skills -- --standard -d perfect` | Auto on Perfect only (under a minute) |
+| `npm run skills -- --no-worth` | Per-game numbers only, no replays (about 6 times faster) |
+| `npm run skills -- -w cat,boar -n 30` | Fewer warriors, more games |
+| `npm run skills -- --json skills.json` | Also write every number to a file |
+| `npm run skills -- --help` | Every option and column |
+
+An excerpt (Auto, all four difficulties; your numbers will differ):
+
+```
+  DODGEBALL WARRIORS · SKILL REPORT
+  10 games per matchup on Auto × chill, normal, sweaty, perfect = 1,120 matches + 6,440 replays with one skill switched off
+
+  DEFENSES & UTILITY (W)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  STOPPED/G  HP/G
+  Witch         Summon Mr. Eyeball     +40  4        53% → 13%    13.6   11.9      0.9   11%       ·       11.3     ·
+  Fastboy       Homing Ball            +36  3        48% → 12%     4.5   32.8      7.4   59%     5.0          ·     ·
+  Demzo         Soul Siphon            +18  3        47% → 29%     6.3      ·        ·     ·       ·        6.3  31.6
+```
+
+Mr. Eyeball is worth 40 points here: Witch wins 53% of her games with every skill and 13% of the same games with Mr. Eyeball switched off.
+
+How to read a row:
+
+- **POINTS:** the warrior's win rate with every skill minus its win rate with this one switched off, over the same matches. `+40` means the warrior wins 40 points less often without it. Around `0` means the skill adds nothing as the AI plays it; below `0` means the warrior wins more without it.
+- **±:** one standard error. Treat two skills as different only when their gap is bigger than about twice this. More games (`-n`) shrink it.
+- **USES/G, DMG/G, DMG/USE, HIT%:** shots or casts per game, damage per game and per use, and the share of shots (or casts) that hit.
+- **CC S/G, STOPPED/G, HP/G:** seconds of stun or slow on the opponent, enemy shots it stopped (parried, flicked, burned up, eaten, absorbed, leapt over), and HP it kept its own warrior (armor and shield soak plus healing, minus HP paid to cast).
+
+A switched-off Q also stops what rides on it in Auto: Speed of Sound bolts and raging boulders are Q throws. The AI still plays as if the skill were there, so POINTS measures how much the warrior leans on the skill as it plays today.
 
 ---
 
@@ -221,3 +316,4 @@ Detailed guides for parts of the project live in [`docs/`](docs/):
 | Guide | What it covers |
 |---|---|
 | [AI simulation](docs/ai-simulation.md) | `npm run sim`: every option, how to read the report, how far to trust the numbers, how it works, JSON output |
+| [AI training](docs/ai-training.md) | `npm run train`: how the trained AI works, why it plays every warrior equally well, the difficulty model, how to read the training report |

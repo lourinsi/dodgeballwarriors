@@ -14,20 +14,25 @@ export const INK_SLOW_PER_STACK = 0.1;
 export const INK_MAX_SLOW = 0.5;
 
 /** Q Ink: a burst of INK_BURST_COUNT globs every INK_SPIT_COOLDOWN_SEC */
-export const INK_SPIT_COOLDOWN_SEC = 3.0;
+export const INK_SPIT_COOLDOWN_SEC = 2.0;
 export const INK_BURST_COUNT = 3;
 export const INK_BURST_DELAY_SEC = 0.2;
 /** Each glob deals this + 1 per Ink stack the target already has, then adds a stack (1 -> 11) */
 export const INK_BASE_DAMAGE = 1;
 export const INK_GLOB_SPEED = 15.5;
-export const INK_GLOB_RADIUS = 0.65;
+/**
+ * Each glob is a wide U-shaped splash: a box hitbox INK_GLOB_HALF_WIDTH to each side (a
+ * standard ball is 0.45) and INK_GLOB_RADIUS deep (front to back, each way)
+ */
+export const INK_GLOB_HALF_WIDTH = 0.9;
+export const INK_GLOB_RADIUS = 0.45;
 
 /**
  * W Flick is a toggle: once armed it stays ready until the first enemy attack touches
  * Hentopius, which it flicks away (pressing W again disarms it). The cooldown starts on
  * the flick.
  */
-export const TENTACLE_DEFLECT_COOLDOWN_SEC = 5.0;
+export const TENTACLE_DEFLECT_COOLDOWN_SEC = 4.5;
 /** A flicked projectile flies 1.25x faster... */
 export const TENTACLE_DEFLECT_SPEED_MULT = 1.25;
 /** ...and 1.5x larger than it came in */

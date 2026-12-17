@@ -1,10 +1,10 @@
 /**
  * Headless AI vs AI simulator: plays full matches on the real engine with the real AI
  * (no rendering, no audio) and prints balance stats. Every warrior fights every other
- * warrior N times (default 100) on each difficulty of each game mode, spread over worker
+ * warrior N times (default 10) on each difficulty of each game mode, spread over worker
  * threads. Launched by scripts/ai-sim.mjs, which bundles this file first:
  *
- *   npm run sim                       100 games per matchup, every mode x difficulty
+ *   npm run sim                       10 games per matchup, every mode x difficulty
  *   npm run sim -- --help             every option
  *
  * Both fighters use the same difficulty, as in the in-game AI vs AI mode.
@@ -14,7 +14,8 @@ import { availableParallelism } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
-import { computeAiInput } from '../src/engine/ai';
+import { computeAiInput, computeHeuristicAiInput } from '../src/engine/ai';
+import { hasTrainedPolicyWeights, loadTrainedWeights } from '../src/engine/ai/policyNet';
 import { COUNTDOWN_SEC, MATCH_DURATION_SEC, SIMULATION_STEP_SEC } from '../src/engine/constants';
 import { GameSimulation } from '../src/engine/simulation';
 import { createEmptyPlayerInput } from '../src/engine/types';
@@ -22,7 +23,14 @@ import type { AiDifficulty, GameplayMode, GameState, PlayerInput, Team } from '.
 import { getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
 
 const ALL_MODES: readonly GameplayMode[] = ['standard', 'classic'];
-const ALL_DIFFICULTIES: readonly AiDifficulty[] = ['chill', 'normal', 'sweaty'];
+const ALL_DIFFICULTIES: readonly AiDifficulty[] = ['chill', 'normal', 'sweaty', 'perfect'];
+/**
+ * Which AI plays: 'game' = exactly what the game runs (each warrior's trained network when
+ * trainedWeights.json has one, else the scripted AI); 'scripted' = always the hand-written
+ * AI; 'trained' = always the networks (an error if there are no weights).
+ */
+type SimAi = 'game' | 'scripted' | 'trained';
+const ALL_AIS: readonly SimAi[] = ['game', 'scripted', 'trained'];
 const DEFAULT_GAMES = 10;
 const DEFAULT_SEED = 1;
 /** Matches handed to a worker thread at a time */
@@ -55,6 +63,7 @@ interface SimOptions {
   log: boolean;
   json: string | null;
   threads: number;
+  ai: SimAi;
 }
 
 const defaultThreads = () => Math.max(1, Math.min(16, availableParallelism() - 1));
@@ -67,7 +76,8 @@ Usage: npm run sim -- [options]
 
   -n, --games <n>            games per matchup, for EACH difficulty of EACH mode
                              (default ${DEFAULT_GAMES}: Cat vs Sun ${DEFAULT_GAMES}x on chill, ${DEFAULT_GAMES}x on normal,
-                             ${DEFAULT_GAMES}x on sweaty, in Auto and again in Classic; same for every pair)
+                             ${DEFAULT_GAMES}x on sweaty, ${DEFAULT_GAMES}x on perfect, in Auto and again in
+                             Classic; same for every pair)
       --standard, --auto     only the Auto (Standard) mode results (same as -m standard)
       --classic              only the Classic mode results (same as -m classic)
   -m, --modes <list>         auto,classic (default: all; "standard" also means auto)
@@ -77,6 +87,9 @@ Usage: npm run sim -- [options]
   -s, --seed <n>             same seed = same matches (default ${DEFAULT_SEED})
   -t, --threads <n>          CPU threads to use (default: cores - 1, here ${defaultThreads()})
       --mirrors              also play mirror matches (cat vs cat...)
+      --ai <which>           game (default: what the game runs, the trained networks if
+                             there are weights) | scripted (the hand-written AI with its
+                             own difficulty settings) | trained (always the networks)
       --exact                no AI noise shift: each pairing plays exactly as the in-game
                              AI vs AI does (so a repeated pairing repeats its result)
       --log                  print every match result
@@ -124,6 +137,7 @@ function parseOptions(argv: string[]): SimOptions | null {
       threads: { type: 'string', short: 't' },
       mirrors: { type: 'boolean' },
       exact: { type: 'boolean' },
+      ai: { type: 'string' },
       log: { type: 'boolean' },
       json: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
@@ -156,6 +170,12 @@ function parseOptions(argv: string[]): SimOptions | null {
     modes = ALL_MODES.filter((mode) => pickedModes.has(mode));
   }
 
+  const [ai] = parseList(values.ai, ALL_AIS, 'AI');
+  if (values.ai !== undefined && values.ai.includes(',')) throw new Error('--ai takes one value');
+  if (ai === 'trained' && !hasTrainedPolicyWeights()) {
+    throw new Error('--ai trained: no trained weights (run npm run train)');
+  }
+
   return {
     games,
     modes,
@@ -167,6 +187,7 @@ function parseOptions(argv: string[]): SimOptions | null {
     log: values.log ?? false,
     json: values.json ?? null,
     threads,
+    ai: values.ai === undefined ? 'game' : ai,
   };
 }
 
@@ -182,6 +203,7 @@ interface MatchJob {
   /** [team 0 (bottom), team 1 (top)] */
   warriors: [string, string];
   noiseShift: number;
+  ai: SimAi;
 }
 
 function mulberry32(seed: number): () => number {
@@ -234,6 +256,7 @@ function buildJobs(options: SimOptions): MatchJob[] {
             difficulty,
             warriors: game % 2 === 0 ? [a, b] : [b, a],
             noiseShift,
+            ai: options.ai,
           });
         }
       }
@@ -276,6 +299,14 @@ function aiView(state: Readonly<GameState>, noiseShift: number): Readonly<GameSt
 /** Steps a match exactly like the live session does: idle inputs during countdown / hitstop, AI inputs otherwise */
 function playMatch(job: MatchJob): MatchResult {
   const { warriors, mode, difficulty, noiseShift, index } = job;
+  const aiInput =
+    job.ai === 'scripted'
+      ? computeHeuristicAiInput
+      : job.ai === 'trained' && !hasTrainedPolicyWeights()
+        ? () => {
+            throw new Error('--ai trained: no trained weights (run npm run train)');
+          }
+        : computeAiInput;
   const sim = new GameSimulation(warriors);
   sim.reset(warriors, 'countdown', mode);
   // Generous cap: countdown + full clock, with room for every hitstop frame
@@ -293,8 +324,8 @@ function playMatch(job: MatchJob): MatchResult {
     } else {
       const view = aiView(live, noiseShift);
       inputs = [
-        computeAiInput(view, 0, SIMULATION_STEP_SEC, difficulty),
-        computeAiInput(view, 1, SIMULATION_STEP_SEC, difficulty),
+        aiInput(view, 0, SIMULATION_STEP_SEC, difficulty),
+        aiInput(view, 1, SIMULATION_STEP_SEC, difficulty),
       ];
     }
     sim.stepWithInputs(inputs, SIMULATION_STEP_SEC);
@@ -386,7 +417,11 @@ function runInWorkers(jobs: MatchJob[], threads: number, onProgress: (done: numb
 // Worker thread: play every chunk the main thread sends and send the results back
 if (!isMainThread && (workerData as { aiSimWorker?: boolean } | null)?.aiSimWorker && parentPort) {
   const port = parentPort;
-  port.on('message', (chunk: MatchJob[]) => port.postMessage(chunk.map(playMatch)));
+  // Every match waits for the trained weights (the game would have them loaded too)
+  const weights = loadTrainedWeights();
+  port.on('message', (chunk: MatchJob[]) => {
+    void weights.then(() => port.postMessage(chunk.map(playMatch)));
+  });
 }
 
 // =====================================================================================
@@ -500,6 +535,7 @@ function describeMatch(m: MatchResult): string {
 // =====================================================================================
 
 export async function main(argv: string[]): Promise<number> {
+  await loadTrainedWeights();
   let options: SimOptions | null;
   try {
     options = parseOptions(argv);
@@ -527,7 +563,11 @@ export async function main(argv: string[]): Promise<number> {
   );
   for (const mode of modes) {
     const parts = difficulties.map((difficulty) => `${num(perDifficulty)} ${difficulty}`).join(' + ');
-    console.log(`  ${bold(modeLabel(mode).padEnd(8))} ${parts} = ${num(perDifficulty * difficulties.length)} matches`);
+    const trained = options.ai === 'trained' || (options.ai === 'game' && hasTrainedPolicyWeights());
+    console.log(
+      `  ${bold(modeLabel(mode).padEnd(8))} ${parts} = ${num(perDifficulty * difficulties.length)} matches ` +
+        dim(`· ${trained ? 'trained network AI' : 'scripted AI'}`),
+    );
   }
   console.log(
     dim(
@@ -612,6 +652,16 @@ function printReport(results: MatchResult[], options: SimOptions): void {
   // Labels name what was actually played: "all difficulties" only when -d left them all in
   const allDifficulties = difficulties.length === ALL_DIFFICULTIES.length;
   const difficultyScope = allDifficulties ? 'all difficulties' : difficulties.join(' + ');
+  // The total without Perfect (the levels most players meet), when Perfect was played next to
+  // other difficulties. A mode section needs two of those: with one it repeats that column.
+  const withoutPerfect = difficulties.filter((d) => d !== 'perfect');
+  const playedPerfect = withoutPerfect.length < difficulties.length;
+  const noPerfectSlice = (title: string, matches: MatchResult[]): Slice => ({
+    row: `TOTAL (${withoutPerfect.join(' + ')})`,
+    column: 'TOTAL W/O PERFECT',
+    title,
+    matches: matches.filter((m) => m.difficulty !== 'perfect'),
+  });
 
   for (const mode of modes) {
     const modeMatches = results.filter((m) => m.mode === mode);
@@ -630,8 +680,10 @@ function printReport(results: MatchResult[], options: SimOptions): void {
             title: `${modeLabel(mode)} · TOTAL (${difficultyScope})`,
             matches: modeMatches,
           };
+    const noPerfect =
+      playedPerfect && withoutPerfect.length >= 2 ? noPerfectSlice(`${modeLabel(mode)} · TOTAL W/O PERFECT`, modeMatches) : null;
     printSection(`${modeTitle(mode)} RESULTS`, `${num(modeMatches.length)} matches · ${difficulties.join(', ')}`);
-    printScope('DIFFICULTY', perDifficulty, total, warriors, true);
+    printScope('DIFFICULTY', perDifficulty, total, warriors, true, noPerfect);
   }
 
   if (modes.length > 1) {
@@ -647,9 +699,10 @@ function printReport(results: MatchResult[], options: SimOptions): void {
       title: allDifficulties ? 'TOTAL (all modes & difficulties)' : `TOTAL (all modes · ${difficultyScope})`,
       matches: results,
     };
+    const noPerfect = playedPerfect && withoutPerfect.length >= 1 ? noPerfectSlice('TOTAL W/O PERFECT (all modes)', results) : null;
     printSection('ALL MODES RESULTS (TOTAL)', `${num(results.length)} matches · ${modes.map(modeLabel).join(' + ')} · ${difficultyScope}`);
     // Each mode's own grid is already in its section: only the grand total here
-    printScope('MODE', perMode, total, warriors, false);
+    printScope('MODE', perMode, total, warriors, false, noPerfect);
   }
 }
 
@@ -669,8 +722,18 @@ function printHeading(title: string, note = ''): void {
   console.log(note ? `  ${bold(title)}  ${dim(note)}` : `  ${bold(title)}`);
 }
 
-/** Overview, win rates and averages for the parts + their total, then the matchup grids */
-function printScope(partHeader: string, parts: Slice[], total: Slice, warriors: string[], partGrids: boolean): void {
+/**
+ * Overview, win rates and averages for the parts + their total, then the matchup grids.
+ * `noPerfect` adds a win rate column for the total without Perfect, after TOTAL.
+ */
+function printScope(
+  partHeader: string,
+  parts: Slice[],
+  total: Slice,
+  warriors: string[],
+  partGrids: boolean,
+  noPerfect: Slice | null = null,
+): void {
   // With a single part, the total is the same numbers again
   const withTotal = parts.length > 1;
   const columns = withTotal ? [...parts, total] : parts;
@@ -684,17 +747,18 @@ function printScope(partHeader: string, parts: Slice[], total: Slice, warriors: 
   );
 
   printHeading('WARRIOR WIN RATE', '(wins / games; a draw is not a win)');
-  const tallies = columns.map((slice) => (slice === total ? totals : tallyWarriors(slice.matches, warriors)));
+  const rateColumns = withTotal && noPerfect ? [...columns, noPerfect] : columns;
+  const tallies = rateColumns.map((slice) => (slice === total ? totals : tallyWarriors(slice.matches, warriors)));
   printTable(
-    ['WARRIOR', ...columns.map((slice) => slice.column), 'W-L-D'],
+    ['WARRIOR', ...rateColumns.map((slice) => slice.column), 'W-L-D'],
     ranked.map((id) => {
       const t = totals.get(id)!;
       return [
         warriorName(id),
-        ...columns.map((slice, c) => {
+        ...rateColumns.map((slice, c) => {
           const st = tallies[c].get(id)!;
           const rate = winRate(st.wins, st.games);
-          return withTotal && slice === total ? bold(rate) : rate;
+          return withTotal && (slice === total || slice === noPerfect) ? bold(rate) : rate;
         }),
         dim(`${num(t.wins)}-${num(t.losses)}-${num(t.draws)}`),
       ];

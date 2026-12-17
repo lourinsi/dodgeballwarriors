@@ -11,7 +11,7 @@ import {
   type RefObject,
 } from 'react';
 import { getTeamPalette } from '../engine/constants';
-import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../engine/warriors/constants/boar_skills';
+import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR, IRON_HIDE_UP_MOVE_MULT } from '../engine/warriors/constants/boar_skills';
 import { SIPHON_GROWTH_PER_STACK, SIPHON_MAX_STACKS } from '../engine/warriors/constants/demzo_skills';
 import { WITCH_RITUAL_CAST_HP_COST, WITCH_RITUAL_LOW_HP, WITCH_RITUAL_RECOVER_HP } from '../engine/warriors/constants/witch_skills';
 import { getWarriorDefinition } from '../engine/warriors/registry';
@@ -70,7 +70,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   if (fighter.regenerating) items.push(<Badge key="regen" className="bg-emerald-700/85 text-emerald-50" title="Regenerating: +1 HP every 2s">💚 REGEN</Badge>);
   if (fighter.boarBrawling) items.push(<Badge key="brawl" className="bg-amber-600/95 text-amber-50 ring-1 ring-red-400/80" title="Boar vs Boar brawl: both take 20 damage">🐗💥 BRAWL!</Badge>);
   if (fighter.boarRaging) items.push(<Badge key="rage" className="bg-red-700/90 text-orange-50 ring-1 ring-orange-300/70" title={`Rage: midline hold, ${BOAR_RAGE_SHIELD} HP shield, 2x mud`}>🔥 RAGE{fighter.boarRageLeft > 0 ? ` ${fighter.boarRageLeft.toFixed(1)}s` : ''}</Badge>);
-  if (fighter.hideState === 'up') items.push(<Badge key="hide" className="bg-slate-500/85 text-white" title="Iron Hide: armor soaks damage until it shatters (slows and interrupts still land). 50% slower while on">🛡️ HIDE</Badge>);
+  if (fighter.hideState === 'up') items.push(<Badge key="hide" className="bg-slate-500/85 text-white" title={`Iron Hide: armor soaks damage until it shatters (slows and interrupts still land). ${Math.round((1 - IRON_HIDE_UP_MOVE_MULT) * 100)}% slower while on`}>🛡️ HIDE</Badge>);
   if (fighter.gkShieldUp) items.push(fighter.gkParryLeft > 0
     ? <Badge key="aegis" className="bg-yellow-500/95 text-yellow-950 ring-1 ring-yellow-200/80" title="Divine Aegis active parry: every ball is launched diagonally">🛡️ PARRY {fighter.gkParryLeft.toFixed(1)}s</Badge>
     : <Badge key="aegis" className="bg-yellow-600/85 text-yellow-50" title="Divine Aegis: the first hit starts a 2s active parry">🛡️ AEGIS</Badge>);

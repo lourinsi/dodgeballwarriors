@@ -1,0 +1,1139 @@
+/**
+ * Skill report: what every skill does in a match, and how many points of win rate it is
+ * worth, measured on the real engine with the real AI (no rendering), like npm run sim.
+ * Launched by scripts/skill-sim.mjs, which bundles this file first:
+ *
+ *   npm run skills                    10 games per matchup, every mode x difficulty
+ *   npm run skills -- --help          every option
+ *
+ * Two measurements from the same seeded matches:
+ *  - What it does: every hit, stun, block, soak and heal in the unchanged matches is credited
+ *    to the skill behind it (a parried or flicked ball to the Aegis / Flick that sent it back,
+ *    a raging boulder to Rage, a Speed of Sound bolt to Speed of Sound).
+ *  - What it is worth (POINTS): every match is played again with one skill of one fighter
+ *    switched off (same sides, same AI noise). POINTS = the warrior's win rate with all its
+ *    skills minus its win rate without that one.
+ *
+ * Every warrior fights every other warrior; both fighters use the same difficulty.
+ */
+import { writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
+import { performance } from 'node:perf_hooks';
+import { parseArgs } from 'node:util';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
+import { computeAiInput, computeHeuristicAiInput } from '../src/engine/ai';
+import { hasTrainedPolicyWeights, loadTrainedWeights } from '../src/engine/ai/policyNet';
+import { COUNTDOWN_SEC, MATCH_DURATION_SEC, SIMULATION_STEP_SEC } from '../src/engine/constants';
+import { GameSimulation } from '../src/engine/simulation';
+import { createEmptyPlayerInput } from '../src/engine/types';
+import type {
+  AiDifficulty,
+  FighterState,
+  GameplayMode,
+  GameState,
+  PlayerInput,
+  Projectile,
+  SimEvent,
+  Team,
+  Winion,
+} from '../src/engine/types';
+import { getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
+
+const ALL_MODES: readonly GameplayMode[] = ['standard', 'classic'];
+const ALL_DIFFICULTIES: readonly AiDifficulty[] = ['chill', 'normal', 'sweaty', 'perfect'];
+/** Which AI plays: as in npm run sim (game = the trained networks when there are weights) */
+type SimAi = 'game' | 'scripted' | 'trained';
+const ALL_AIS: readonly SimAi[] = ['game', 'scripted', 'trained'];
+const DEFAULT_GAMES = 10;
+const DEFAULT_SEED = 1;
+/** Matches handed to a worker thread at a time */
+const CHUNK_SIZE = 40;
+/** As in npm run sim: each match shows the AI its own seeded tick shift (from this tick on) */
+const NOISE_SHIFT_FROM_TICK = 60;
+const MAX_NOISE_SHIFT = 1_000_000;
+
+type Slot = 'q' | 'w' | 'e';
+const SLOTS: readonly Slot[] = ['q', 'w', 'e'];
+const SLOT_TITLES: Record<Slot, string> = {
+  q: 'BASIC ATTACKS (Q)',
+  w: 'DEFENSES & UTILITY (W)',
+  e: 'ULTIMATES (E)',
+};
+
+// =====================================================================================
+// Options
+// =====================================================================================
+
+interface SkillOptions {
+  /** Games each pair of warriors plays, per difficulty of each mode */
+  games: number;
+  modes: GameplayMode[];
+  difficulties: AiDifficulty[];
+  /** In roster order */
+  warriors: string[];
+  seed: number;
+  threads: number;
+  ai: SimAi;
+  /** Also replay every match with each skill switched off (POINTS) */
+  worth: boolean;
+  json: string | null;
+}
+
+const defaultThreads = () => Math.max(1, Math.min(16, availableParallelism() - 1));
+
+const HELP = `
+Skill report: what every skill does in a match, and how many points of win rate it is
+worth. Full matches on the real engine + AI, no rendering (like npm run sim).
+
+Usage: npm run skills -- [options]
+
+  -n, --games <n>            games per matchup, for EACH difficulty of EACH mode (default ${DEFAULT_GAMES})
+      --standard, --auto     only the Auto (Standard) mode
+      --classic              only the Classic mode
+  -m, --modes <list>         auto,classic (default: all; "standard" also means auto)
+  -d, --difficulties <list>  ${ALL_DIFFICULTIES.join(',')} (default: all)
+  -w, --warriors <list>      warrior pool (default: all ${PLAYABLE_WARRIOR_IDS.length})
+                             ${PLAYABLE_WARRIOR_IDS.join(',')}
+  -s, --seed <n>             same seed = same matches (default ${DEFAULT_SEED})
+  -t, --threads <n>          CPU threads to use (default: cores - 1, here ${defaultThreads()})
+      --ai <which>           game (default: what the game runs) | scripted | trained
+      --no-worth             skip the replays with a skill switched off (no POINTS; ~6x faster)
+      --json <file>          also write every skill's numbers to a JSON file
+  -h, --help                 this help
+
+What the columns mean (per game, from the matches where nothing is switched off):
+  POINTS       win rate with every skill minus win rate with this one switched off
+               (same matches replayed; a draw counts as half a win). ± = one standard
+               error: about 2 reruns in 3 with another seed land within it.
+  WIN%         the warrior's win rate with every skill → with this one switched off
+  USES         shots thrown (Q) or casts (W / E; a toggle counts each flip; a held skill
+               like the Aegis, Flick, Solar Wind or Iron Hide counts each time it goes up)
+  DMG          HP taken off the opponent, and per use
+  HIT%         share of its shots that touched the opponent; for a skill without shots,
+               share of casts that went on to deal damage
+  CC           seconds of stun / slow put on the opponent
+  STOPPED      enemy shots or beams it stopped: parried, flicked, burned up, eaten,
+               absorbed by a Winion, leapt over
+  HP           HP it kept its own warrior: armor / shield soak + healing - HP paid to cast
+
+Switching a skill off: Q never throws (in Auto that also stops the throws other skills ride
+on: Speed of Sound bolts, raging boulders), W never casts (Boar starts without his Iron
+Hide), E is never pressed. The AI still plays as if it had the skill.
+
+Examples:
+  npm run skills
+  npm run skills -- --standard -d perfect
+  npm run skills -- -w cat,boar,witch -n 20
+  npm run skills -- --no-worth
+  npm run skills -- --json skills.json
+`;
+
+function parseList<T extends string>(raw: string | undefined, allowed: readonly T[], label: string): T[] {
+  if (raw === undefined || raw.trim() === '' || raw.trim() === 'all') return [...allowed];
+  const picked = raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  for (const item of picked) {
+    if (!allowed.includes(item as T)) {
+      throw new Error(`Unknown ${label} "${item}". Pick from: ${allowed.join(', ')}`);
+    }
+  }
+  return [...new Set(picked)] as T[];
+}
+
+function parseWholeNumber(raw: string | undefined, fallback: number, label: string, min: number): number {
+  const value = raw === undefined ? fallback : Number(raw);
+  if (!Number.isInteger(value) || value < min) throw new Error(`${label} must be a whole number >= ${min}`);
+  return value;
+}
+
+function parseOptions(argv: string[]): SkillOptions | null {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      games: { type: 'string', short: 'n' },
+      modes: { type: 'string', short: 'm' },
+      standard: { type: 'boolean' },
+      auto: { type: 'boolean' },
+      classic: { type: 'boolean' },
+      difficulties: { type: 'string', short: 'd' },
+      warriors: { type: 'string', short: 'w' },
+      seed: { type: 'string', short: 's' },
+      threads: { type: 'string', short: 't' },
+      ai: { type: 'string' },
+      'no-worth': { type: 'boolean' },
+      json: { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
+    strict: true,
+  });
+  if (values.help) return null;
+
+  const picked = parseList(values.warriors, PLAYABLE_WARRIOR_IDS, 'warrior');
+  const warriors = PLAYABLE_WARRIOR_IDS.filter((id) => picked.includes(id));
+  if (warriors.length < 2) throw new Error('Pick at least 2 warriors');
+
+  let modes = parseList(values.modes?.replace(/\bauto\b/gi, 'standard'), ALL_MODES, 'mode');
+  // `npm run skills --classic` without the `--` reaches us as npm_config_classic=true
+  const npmFlag = (name: string) => process.env[`npm_config_${name}`] === 'true';
+  const onlyStandard = values.standard || values.auto || npmFlag('standard') || npmFlag('auto');
+  const onlyClassic = values.classic || npmFlag('classic');
+  if (onlyStandard || onlyClassic) {
+    const pickedModes = new Set<GameplayMode>(values.modes === undefined ? [] : modes);
+    if (onlyStandard) pickedModes.add('standard');
+    if (onlyClassic) pickedModes.add('classic');
+    modes = ALL_MODES.filter((mode) => pickedModes.has(mode));
+  }
+
+  const [ai] = parseList(values.ai, ALL_AIS, 'AI');
+  if (values.ai !== undefined && values.ai.includes(',')) throw new Error('--ai takes one value');
+  if (ai === 'trained' && !hasTrainedPolicyWeights()) {
+    throw new Error('--ai trained: no trained weights (run npm run train)');
+  }
+
+  return {
+    games: parseWholeNumber(values.games, DEFAULT_GAMES, '--games', 1),
+    modes,
+    difficulties: parseList(values.difficulties, ALL_DIFFICULTIES, 'difficulty'),
+    warriors,
+    seed: parseWholeNumber(values.seed, DEFAULT_SEED, '--seed', Number.MIN_SAFE_INTEGER),
+    threads: parseWholeNumber(values.threads, defaultThreads(), '--threads', 1),
+    ai: values.ai === undefined ? 'game' : ai,
+    worth: !(values['no-worth'] ?? npmFlag('no_worth')),
+    json: values.json ?? null,
+  };
+}
+
+// =====================================================================================
+// Skills
+// =====================================================================================
+
+/** The skill in `slot` for this warrior in this mode, or null (Cat has no W in Auto) */
+function skillName(warriorId: string, slot: Slot, mode: GameplayMode): string | null {
+  const def = getWarriorDefinition(warriorId);
+  if (slot === 'q') return def.primary?.name ?? 'Throw';
+  if (slot === 'e') return def.ultimate.name;
+  if (def.secondary) return def.secondary.name;
+  return mode === 'classic' ? (def.classicSecondary?.name ?? 'Throw') : null;
+}
+
+// =====================================================================================
+// The match list: every pair N times on each mode x difficulty, then (for POINTS) every
+// one of those matches again with each skill of each fighter switched off
+// =====================================================================================
+
+interface MatchJob {
+  /** 1-based, in list order */
+  index: number;
+  mode: GameplayMode;
+  difficulty: AiDifficulty;
+  /** [team 0 (bottom), team 1 (top)] */
+  warriors: [string, string];
+  noiseShift: number;
+  ai: SimAi;
+  /** The skill switched off (null: the unchanged match) */
+  off: { team: Team; slot: Slot } | null;
+  /** The unchanged match this one replays (its own index when `off` is null) */
+  baseIndex: number;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashString(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+function buildJobs(options: SkillOptions): MatchJob[] {
+  const base: MatchJob[] = [];
+  const { warriors } = options;
+  for (const mode of options.modes) {
+    for (const difficulty of options.difficulties) {
+      warriors.forEach((a, i) => {
+        for (const b of warriors.slice(i + 1)) {
+          for (let game = 0; game < options.games; game++) {
+            // Seeded from the match alone (the same games as npm run sim with the same seed)
+            const noiseShift =
+              1 + Math.floor(mulberry32(hashString(`${options.seed}|${mode}|${difficulty}|${a}|${b}|${game}`))() * MAX_NOISE_SHIFT);
+            const index = base.length + 1;
+            base.push({
+              index,
+              mode,
+              difficulty,
+              warriors: game % 2 === 0 ? [a, b] : [b, a],
+              noiseShift,
+              ai: options.ai,
+              off: null,
+              baseIndex: index,
+            });
+          }
+        }
+      });
+    }
+  }
+  if (!options.worth) return base;
+  const jobs = [...base];
+  for (const job of base) {
+    for (const team of [0, 1] as const) {
+      for (const slot of SLOTS) {
+        if (skillName(job.warriors[team], slot, job.mode) === null) continue;
+        jobs.push({ ...job, index: jobs.length + 1, off: { team, slot }, baseIndex: job.index });
+      }
+    }
+  }
+  return jobs;
+}
+
+// =====================================================================================
+// Crediting each skill: hooks on the engine's own methods (names checked at start-up)
+// =====================================================================================
+
+/** One fighter's one skill over one match */
+interface SkillTally {
+  /** W / E casts that went off (a toggle counts each flip) */
+  casts: number;
+  /** ...that went on to deal damage before the next cast */
+  castsHit: number;
+  /** Times a held W went up (Aegis raised, Flick / Solar Wind armed, Iron Hide put on) */
+  arms: number;
+  /** Projectiles it put on the court */
+  shots: number;
+  /** ...that touched the opponent */
+  shotsHit: number;
+  /** HP taken off the opponent */
+  damage: number;
+  /** Seconds of stun / slow put on the opponent */
+  cc: number;
+  /** Enemy shots / beams it stopped */
+  stopped: number;
+  /** HP kept: soak + healing - HP paid */
+  hp: number;
+}
+
+type TeamTallies = Record<Slot, SkillTally>;
+
+const emptyTally = (): SkillTally => ({ casts: 0, castsHit: 0, arms: 0, shots: 0, shotsHit: 0, damage: 0, cc: 0, stopped: 0, hp: 0 });
+const emptyTeam = (): TeamTallies => ({ q: emptyTally(), w: emptyTally(), e: emptyTally() });
+
+/** Which fighter's which skill */
+interface Credit {
+  team: Team;
+  slot: Slot;
+}
+
+/** The unchanged match being recorded (null while a replay with a skill off plays) */
+interface Recorder {
+  tallies: [TeamTallies, TeamTallies];
+  /** The current cast of each skill has dealt damage */
+  landed: [Record<Slot, boolean>, Record<Slot, boolean>];
+  /** A cast of each skill is open (counted into castsHit when the next one starts) */
+  open: [Record<Slot, boolean>, Record<Slot, boolean>];
+  /** Damage the hooks could not credit to a skill (should stay 0) */
+  unattributed: number;
+}
+
+let rec: Recorder | null = null;
+/** Projectile -> the skill it belongs to (a parried ball moves to the parrying skill) */
+const shotOf = new WeakMap<Projectile, Credit>();
+/** Projectiles sent back by an Aegis / Flick (not shots of the skill that returned them) */
+const returned = new WeakSet<Projectile>();
+/** Projectiles that already touched the opponent once */
+const touched = new WeakSet<Projectile>();
+/** The skill whose own engine code runs right now (beams, slaps, God's Hand...) */
+let source: Credit | null = null;
+/** A projectile hit's damage, waiting for applyProjectileEffects to name the ball */
+let unclaimed = 0;
+/** Classic: the slot of the throw being made (Cat's W is a plain throw) */
+let throwSlot: 'q' | 'w' | null = null;
+
+const flagRow = (): Record<Slot, boolean> => ({ q: false, w: false, e: false });
+
+function newRecorder(): Recorder {
+  return {
+    tallies: [emptyTeam(), emptyTeam()],
+    landed: [flagRow(), flagRow()],
+    open: [flagRow(), flagRow()],
+    unattributed: 0,
+  };
+}
+
+function creditDamage(c: Credit, damage: number): void {
+  if (!rec) return;
+  rec.tallies[c.team][c.slot].damage += damage;
+  if (damage > 0) rec.landed[c.team][c.slot] = true;
+}
+
+function closeCast(team: Team, slot: Slot): void {
+  if (!rec) return;
+  if (rec.open[team][slot] && rec.landed[team][slot]) rec.tallies[team][slot].castsHit += 1;
+  rec.open[team][slot] = false;
+  rec.landed[team][slot] = false;
+}
+
+const otherTeam = (team: Team): Team => (team === 0 ? 1 : 0);
+
+/** The skill a fresh projectile belongs to */
+function slotOfShot(fighter: FighterState, proj: Projectile): Slot {
+  if (proj.visualType === 'fastboy_homing') return 'w';
+  if (proj.visualType === 'demzo_hellfire') return 'e';
+  if (proj.rageMud) return 'e';
+  if (proj.visualType === 'fastboy_bolt' && fighter.speedOfSoundTimer > 0) return 'e';
+  if (throwSlot === 'w') return 'w';
+  return 'q';
+}
+
+function creditOfShot(proj: Projectile): Credit | null {
+  return shotOf.get(proj) ?? null;
+}
+
+// oxlint-disable-next-line typescript/no-explicit-any -- wraps the engine's own (private) methods
+type Method = (this: GameSimulation, ...args: any[]) => any;
+let hooked = false;
+
+/**
+ * Wraps the engine methods that deal damage, stun, parry, cast and spawn. They are private
+ * to the engine, so they are found by name: a renamed one stops the report at start-up
+ * instead of quietly crediting the wrong skill.
+ */
+function installHooks(): void {
+  if (hooked) return;
+  hooked = true;
+  const proto = GameSimulation.prototype as unknown as Record<string, Method>;
+  const hook = (name: string, wrap: (original: Method) => Method) => {
+    const original = proto[name];
+    if (typeof original !== 'function') {
+      throw new Error(`GameSimulation.${name} no longer exists: update the hooks in scripts/skill-sim.ts`);
+    }
+    proto[name] = wrap(original);
+  };
+  // Runs `original` with `credit` as the skill behind any damage / stun it deals
+  const within = (original: Method, self: GameSimulation, args: unknown[], credit: Credit | null): unknown => {
+    const outer = source;
+    source = credit;
+    try {
+      return original.apply(self, args);
+    } finally {
+      source = outer;
+    }
+  };
+
+  hook('spawnProjectile', (original) =>
+    function (this: GameSimulation, fighter: FighterState, ...rest: unknown[]) {
+      const proj = original.call(this, fighter, ...rest) as Projectile;
+      if (rec) {
+        const credit: Credit = { team: fighter.team, slot: slotOfShot(fighter, proj) };
+        shotOf.set(proj, credit);
+        rec.tallies[credit.team][credit.slot].shots += 1;
+      }
+      return proj;
+    },
+  );
+  // Mr. Eyeballs are pushed straight onto the court (not through spawnProjectile)
+  hook('spitEyeball', (original) =>
+    function (this: GameSimulation, winion: Winion, ...rest: unknown[]) {
+      const result = original.call(this, winion, ...rest);
+      const projectiles = this.getState().projectiles;
+      const proj = projectiles[projectiles.length - 1];
+      if (rec && proj?.visualType === 'winion_eyeball') {
+        shotOf.set(proj, { team: winion.ownerTeam, slot: 'w' });
+        rec.tallies[winion.ownerTeam].w.shots += 1;
+      }
+      return result;
+    },
+  );
+  hook('tryManualThrow', (original) =>
+    function (this: GameSimulation, fighter: FighterState, slot: 'q' | 'w', ...rest: unknown[]) {
+      throwSlot = slot;
+      try {
+        return original.call(this, fighter, slot, ...rest);
+      } finally {
+        throwSlot = null;
+      }
+    },
+  );
+  // A parried / flicked ball now belongs to the skill that sent it back
+  for (const name of ['aegisParryProjectile', 'flickProjectile']) {
+    hook(name, (original) =>
+      function (this: GameSimulation, proj: Projectile, defender: FighterState, ...rest: unknown[]) {
+        const result = original.call(this, proj, defender, ...rest);
+        if (rec) {
+          shotOf.set(proj, { team: defender.team, slot: 'w' });
+          returned.add(proj);
+          rec.tallies[defender.team].w.stopped += 1;
+        }
+        return result;
+      },
+    );
+  }
+  hook('dealDamage', (original) =>
+    function (this: GameSimulation, attacker: FighterState, ...rest: unknown[]) {
+      const dealt = original.call(this, attacker, ...rest) as number;
+      if (rec) {
+        if (source && source.team === attacker.team) creditDamage(source, dealt);
+        // A projectile hit: applyProjectileEffects names the ball right after
+        else if (source === null) unclaimed += dealt;
+        else rec.unattributed += dealt;
+      }
+      return dealt;
+    },
+  );
+  hook('applyProjectileEffects', (original) =>
+    function (this: GameSimulation, proj: Projectile, target: FighterState, ...rest: unknown[]) {
+      const credit = rec ? creditOfShot(proj) : null;
+      if (rec) {
+        if (credit) {
+          creditDamage(credit, unclaimed);
+          if (!touched.has(proj) && !returned.has(proj)) rec.tallies[credit.team][credit.slot].shotsHit += 1;
+          touched.add(proj);
+        } else rec.unattributed += unclaimed;
+        unclaimed = 0;
+      }
+      return within(original, this, [proj, target, ...rest], credit);
+    },
+  );
+  hook('stun', (original) =>
+    function (this: GameSimulation, target: FighterState, durationSec: number, ...rest: unknown[]) {
+      const dashing = target.boarDashingMid || target.boarDashingHome;
+      if (rec && source && source.team !== target.team && !dashing) {
+        rec.tallies[source.team][source.slot].cc += durationSec;
+      }
+      return original.call(this, target, durationSec, ...rest);
+    },
+  );
+  // Skills whose own code deals the damage (no projectile)
+  hook('landTentacle', (original) =>
+    function (this: GameSimulation, hen: FighterState, ...rest: unknown[]) {
+      return within(original, this, [hen, ...rest], { team: hen.team, slot: 'e' });
+    },
+  );
+  hook('sunrayTick', (original) =>
+    function (this: GameSimulation, sun: FighterState, ...rest: unknown[]) {
+      return within(original, this, [sun, ...rest], { team: sun.team, slot: 'e' });
+    },
+  );
+  hook('resolveGodsHand', (original) =>
+    function (this: GameSimulation, gk: FighterState, ...rest: unknown[]) {
+      return within(original, this, [gk, ...rest], { team: gk.team, slot: 'e' });
+    },
+  );
+  // God's Hand's wall slam lands when the throw ends
+  hook('updateKnockback', (original) =>
+    function (this: GameSimulation, fighter: FighterState, ...rest: unknown[]) {
+      return within(original, this, [fighter, ...rest], { team: otherTeam(fighter.team), slot: 'e' });
+    },
+  );
+  // Rage brawl: both lose HP at once, without dealDamage
+  hook('resolveBoarBrawl', (original) =>
+    function (this: GameSimulation, a: FighterState, b: FighterState, ...rest: unknown[]) {
+      const before = [a.hp, b.hp];
+      const result = original.call(this, a, b, ...rest);
+      if (rec) {
+        for (const [target, attacker, hp] of [
+          [a, b, before[0]],
+          [b, a, before[1]],
+        ] as const) {
+          const lost = hp - target.hp;
+          if (attacker.warriorId === 'boar') creditDamage({ team: attacker.team, slot: 'e' }, lost);
+          else rec.unattributed += lost;
+        }
+      }
+      return result;
+    },
+  );
+  hook('noteSkillCast', (original) =>
+    function (this: GameSimulation, fighter: FighterState, slot: 'w' | 'e', ...rest: unknown[]) {
+      if (rec) {
+        closeCast(fighter.team, slot);
+        rec.tallies[fighter.team][slot].casts += 1;
+        rec.open[fighter.team][slot] = true;
+      }
+      return original.call(this, fighter, slot, ...rest);
+    },
+  );
+}
+
+/** Soaks, heals, HP costs and the stops the engine only announces as events */
+function recordEvent(event: SimEvent, warriors: readonly [string, string]): void {
+  if (!rec) return;
+  const t = rec.tallies;
+  switch (event.type) {
+    case 'hide_armor':
+      t[event.team].w.hp += event.absorbed;
+      break;
+    case 'rage_shield':
+      t[event.team].e.hp += event.absorbed;
+      break;
+    case 'soul_eat':
+      t[event.team].w.hp += event.hpGained;
+      t[event.team].w.stopped += 1;
+      break;
+    case 'sunray_gulp_tick':
+      t[event.team].w.hp += event.hpGained;
+      break;
+    case 'sunray_gulp_start':
+      t[event.team].w.stopped += 1;
+      break;
+    case 'witch_heal':
+      t[event.team].e.hp += event.amount;
+      break;
+    case 'hp_cost':
+      t[event.team][event.label === 'RITUAL' ? 'e' : 'w'].hp -= event.amount;
+      break;
+    case 'wind_burn': {
+      // `team` owns what burned up: the Sun is the other side
+      const sun = otherTeam(event.team);
+      if (warriors[sun] === 'sun') t[sun].w.stopped += 1;
+      break;
+    }
+    case 'winion_death':
+      if (!event.expired) t[event.team].w.stopped += 1;
+      break;
+    case 'dodge':
+      // Balls passing under an airborne / dashing fighter: Cat Leap, Boar's Rage dash
+      t[event.team].e.stopped += 1;
+      break;
+    case 'shield_deflect':
+    case 'tentacle_deflect':
+      // Balls are counted by the parry hooks; a knocked-aside Sunray only shows here
+      if (event.kind === 'sunray') t[event.team].w.stopped += 1;
+      break;
+    default:
+      break;
+  }
+}
+
+// =====================================================================================
+// One match
+// =====================================================================================
+
+interface MatchResult {
+  index: number;
+  winner: Team | 'draw';
+  /** Per team, per skill (unchanged matches only) */
+  tallies: [TeamTallies, TeamTallies] | null;
+  unattributed: number;
+}
+
+function aiView(state: Readonly<GameState>, noiseShift: number): Readonly<GameState> {
+  if (noiseShift === 0 || state.tick < NOISE_SHIFT_FROM_TICK) return state;
+  return { ...state, tick: state.tick + noiseShift };
+}
+
+/**
+ * Switches a skill off for the whole match: Classic and every E by holding its button up;
+ * Auto Q / W (cast by the game itself) by emptying the kit's own cast for this match.
+ * Returns the undo.
+ */
+function switchOff(job: MatchJob): () => void {
+  const off = job.off;
+  if (!off || off.slot === 'e' || job.mode === 'classic') return () => {};
+  const def = getWarriorDefinition(job.warriors[off.team]);
+  if (off.slot === 'q') {
+    const cycle = def.onAutoAttackCycle;
+    def.onAutoAttackCycle = () => {};
+    return () => {
+      def.onAutoAttackCycle = cycle;
+    };
+  }
+  const secondary = def.secondary;
+  if (!secondary) return () => {};
+  const onUse = secondary.onUse;
+  secondary.onUse = () => false;
+  return () => {
+    secondary.onUse = onUse;
+  };
+}
+
+function playMatch(job: MatchJob): MatchResult {
+  installHooks();
+  const { warriors, mode, difficulty, noiseShift, off } = job;
+  const aiInput = job.ai === 'scripted' ? computeHeuristicAiInput : computeAiInput;
+  const undo = switchOff(job);
+  rec = off === null ? newRecorder() : null;
+  unclaimed = 0;
+  source = null;
+  try {
+    const sim = new GameSimulation(warriors);
+    sim.reset(warriors, 'countdown', mode);
+    if (off?.slot === 'w') {
+      // Iron Hide is on from the start: without W, Boar never has it
+      const fighter = sim.getState().fighters[off.team];
+      if (fighter.hideState === 'up') {
+        fighter.hideState = 'off';
+        fighter.hideArmor = 0;
+      }
+    }
+    const maxSteps = Math.ceil(((COUNTDOWN_SEC + MATCH_DURATION_SEC) / SIMULATION_STEP_SEC) * 4);
+    let steps = 0;
+    // Held W skills (they go up and wait for a hit) are counted each time they go up
+    const armed = (f: FighterState) => f.gkShieldUp || f.tentacleFlickArmed || f.sunWindArmed || f.hideState === 'up';
+    const wasArmed = sim.getState().fighters.map(armed);
+    while (sim.getState().status === 'playing') {
+      if (++steps > maxSteps) throw new Error(`Match #${job.index} (${warriors.join(' vs ')}, ${mode}/${difficulty}) never ended`);
+      const live = sim.getState();
+      let inputs: [PlayerInput, PlayerInput];
+      if (live.hitstopTimer > 0 || live.phase !== 'playing') {
+        inputs = [createEmptyPlayerInput(), createEmptyPlayerInput()];
+      } else {
+        const view = aiView(live, noiseShift);
+        inputs = [aiInput(view, 0, SIMULATION_STEP_SEC, difficulty), aiInput(view, 1, SIMULATION_STEP_SEC, difficulty)];
+        if (off) {
+          const held = { ...inputs[off.team] };
+          if (off.slot === 'e') held.ult = false;
+          else if (mode === 'classic') held[off.slot] = false;
+          inputs[off.team] = held;
+        }
+      }
+      sim.stepWithInputs(inputs, SIMULATION_STEP_SEC);
+      const events = sim.drainEvents();
+      if (rec) {
+        for (const event of events) recordEvent(event, warriors);
+        rec.unattributed += unclaimed;
+        unclaimed = 0;
+        for (const team of [0, 1] as const) {
+          const up = armed(sim.getState().fighters[team]);
+          if (up && !wasArmed[team]) rec.tallies[team].w.arms += 1;
+          wasArmed[team] = up;
+        }
+      }
+    }
+    const end = sim.getState();
+    if (rec) for (const team of [0, 1] as const) for (const slot of SLOTS) closeCast(team, slot);
+    return {
+      index: job.index,
+      winner: end.winner ?? 'draw',
+      tallies: rec ? rec.tallies : null,
+      unattributed: rec ? rec.unattributed : 0,
+    };
+  } finally {
+    undo();
+    rec = null;
+    source = null;
+    unclaimed = 0;
+  }
+}
+
+// =====================================================================================
+// Running the list: worker threads (this same bundled file), or inline with -t 1
+// =====================================================================================
+
+function runInline(jobs: MatchJob[], onProgress: (done: number) => void): MatchResult[] {
+  const results: MatchResult[] = [];
+  for (const job of jobs) {
+    results.push(playMatch(job));
+    if (results.length % 10 === 0) onProgress(results.length);
+  }
+  onProgress(results.length);
+  return results;
+}
+
+function runInWorkers(jobs: MatchJob[], threads: number, onProgress: (done: number) => void): Promise<MatchResult[]> {
+  return new Promise((resolve, reject) => {
+    const results: MatchResult[] = new Array(jobs.length);
+    const workers: Worker[] = [];
+    let next = 0;
+    let done = 0;
+    let failed = false;
+    const feed = (worker: Worker) => {
+      if (next >= jobs.length) {
+        void worker.terminate();
+        return;
+      }
+      const chunk = jobs.slice(next, next + CHUNK_SIZE);
+      next += chunk.length;
+      worker.postMessage(chunk);
+    };
+    const fail = (error: unknown) => {
+      if (failed) return;
+      failed = true;
+      for (const w of workers) void w.terminate();
+      reject(error instanceof Error ? error : new Error(String(error)));
+    };
+    const count = Math.min(threads, Math.ceil(jobs.length / CHUNK_SIZE));
+    for (let i = 0; i < count; i++) {
+      const worker = new Worker(new URL(import.meta.url), { workerData: { skillSimWorker: true } });
+      workers.push(worker);
+      worker.on('message', (chunk: MatchResult[]) => {
+        for (const result of chunk) results[result.index - 1] = result;
+        done += chunk.length;
+        onProgress(done);
+        if (done === jobs.length) resolve(results);
+        feed(worker);
+      });
+      worker.on('error', fail);
+      feed(worker);
+    }
+  });
+}
+
+// Worker thread: play every chunk the main thread sends and send the results back
+if (!isMainThread && (workerData as { skillSimWorker?: boolean } | null)?.skillSimWorker && parentPort) {
+  const port = parentPort;
+  const weights = loadTrainedWeights();
+  port.on('message', (chunk: MatchJob[]) => {
+    void weights.then(() => port.postMessage(chunk.map(playMatch)));
+  });
+}
+
+// =====================================================================================
+// Numbers per skill
+// =====================================================================================
+
+/** One warrior's one skill in one mode, summed over the chosen difficulties */
+interface SkillSummary {
+  mode: GameplayMode;
+  warriorId: string;
+  slot: Slot;
+  skill: string;
+  /** Unchanged matches this warrior played */
+  games: number;
+  total: SkillTally;
+  /** Win rate (draw = half) with every skill, in 0..1 */
+  winWith: number;
+  /** POINTS over every chosen difficulty, and per difficulty (null: no replays) */
+  worth: Worth | null;
+  byDifficulty: Partial<Record<AiDifficulty, Worth>>;
+}
+
+interface Worth {
+  /** Win rate with every skill minus without this one, in win-rate points */
+  points: number;
+  /** One standard error of `points` */
+  error: number;
+  /** Win rate without it, 0..1 */
+  winWithout: number;
+  pairs: number;
+}
+
+const score = (winner: Team | 'draw', team: Team) => (winner === 'draw' ? 0.5 : winner === team ? 1 : 0);
+
+function worthOf(diffs: number[], without: number[]): Worth | null {
+  const n = diffs.length;
+  if (n === 0) return null;
+  const mean = diffs.reduce((s, d) => s + d, 0) / n;
+  const variance = n > 1 ? diffs.reduce((s, d) => s + (d - mean) ** 2, 0) / (n - 1) : 0;
+  return {
+    points: mean * 100,
+    error: Math.sqrt(variance / n) * 100,
+    winWithout: without.reduce((s, v) => s + v, 0) / n,
+    pairs: n,
+  };
+}
+
+function summarize(jobs: MatchJob[], results: MatchResult[], options: SkillOptions): SkillSummary[] {
+  const summaries: SkillSummary[] = [];
+  for (const mode of options.modes) {
+    for (const warriorId of options.warriors) {
+      for (const slot of SLOTS) {
+        const skill = skillName(warriorId, slot, mode);
+        if (skill === null) continue;
+        const total = emptyTally();
+        let games = 0;
+        let wins = 0;
+        const diffs: number[] = [];
+        const without: number[] = [];
+        const perDifficulty = new Map<AiDifficulty, { diffs: number[]; without: number[] }>();
+        for (const job of jobs) {
+          if (job.mode !== mode) continue;
+          const result = results[job.index - 1];
+          if (job.off === null) {
+            const team = job.warriors[0] === warriorId ? 0 : job.warriors[1] === warriorId ? 1 : null;
+            if (team === null || !result.tallies) continue;
+            games += 1;
+            wins += score(result.winner, team);
+            const tally = result.tallies[team][slot];
+            for (const key of Object.keys(total) as (keyof SkillTally)[]) total[key] += tally[key];
+          } else if (job.off.slot === slot && job.warriors[job.off.team] === warriorId) {
+            const base = results[job.baseIndex - 1];
+            const team = job.off.team;
+            const diff = score(base.winner, team) - score(result.winner, team);
+            diffs.push(diff);
+            without.push(score(result.winner, team));
+            let bucket = perDifficulty.get(job.difficulty);
+            if (!bucket) perDifficulty.set(job.difficulty, (bucket = { diffs: [], without: [] }));
+            bucket.diffs.push(diff);
+            bucket.without.push(score(result.winner, team));
+          }
+        }
+        const byDifficulty: Partial<Record<AiDifficulty, Worth>> = {};
+        for (const [difficulty, bucket] of perDifficulty) {
+          const worth = worthOf(bucket.diffs, bucket.without);
+          if (worth) byDifficulty[difficulty] = worth;
+        }
+        summaries.push({
+          mode,
+          warriorId,
+          slot,
+          skill,
+          games,
+          total,
+          winWith: games === 0 ? 0 : wins / games,
+          worth: worthOf(diffs, without),
+          byDifficulty,
+        });
+      }
+    }
+  }
+  return summaries;
+}
+
+// =====================================================================================
+// Printing
+// =====================================================================================
+
+const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
+const paint = (code: string) => (text: string) => (useColor ? `\x1b[${code}m${text}\x1b[0m` : text);
+const bold = paint('1');
+const dim = paint('2');
+const green = paint('32');
+const red = paint('31');
+const cyan = paint('36');
+
+// oxlint-disable-next-line no-control-regex -- strips the ANSI color codes added above
+const visibleLength = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, '').length;
+
+/** Plain-text table: the first `left` columns left-aligned, the rest right-aligned */
+function printTable(headers: string[], rows: string[][], left = 1): void {
+  const widths = headers.map((h, c) => Math.max(visibleLength(h), ...rows.map((r) => visibleLength(r[c]))));
+  const line = (cells: string[]) =>
+    cells
+      .map((cell, c) => {
+        const pad = ' '.repeat(widths[c] - visibleLength(cell));
+        return c < left ? cell + pad : pad + cell;
+      })
+      .join('  ');
+  console.log('  ' + bold(line(headers)));
+  console.log('  ' + dim(widths.map((w) => '─'.repeat(w)).join('  ')));
+  for (const row of rows) console.log('  ' + line(row));
+}
+
+const num = (n: number) => n.toLocaleString('en-US');
+const warriorName = (id: string) => getWarriorDefinition(id).name;
+const modeLabel = (mode: GameplayMode) => (mode === 'standard' ? 'Auto' : 'Classic');
+const modeTitle = (mode: GameplayMode) => (mode === 'standard' ? 'AUTO (STANDARD)' : 'CLASSIC');
+
+/** Per-game value, or a dot when the skill never does it */
+function perGame(total: number, games: number, digits = 1): string {
+  if (games === 0 || Math.abs(total) < 1e-9) return dim('·');
+  const value = total / games;
+  const shown = value.toFixed(digits);
+  return Number(shown) === 0 ? dim(`<${(10 ** -digits).toFixed(digits)}`) : shown;
+}
+
+/** Win-rate points, colored: worth a lot (green), worth nothing or less (red) */
+function points(worth: Worth | undefined | null): string {
+  if (!worth) return dim('—');
+  const text = `${worth.points >= 0 ? '+' : ''}${worth.points.toFixed(0)}`;
+  if (worth.points >= 15) return green(text);
+  if (worth.points <= 0) return red(text);
+  return text;
+}
+
+function usesOf(s: SkillSummary): number {
+  const t = s.total;
+  if (s.slot === 'q') return t.shots;
+  return t.casts > 0 ? t.casts : t.arms > 0 ? t.arms : t.shots;
+}
+
+function hitRate(s: SkillSummary): string {
+  const t = s.total;
+  if (t.damage <= 0) return dim('·');
+  if (t.shots > 0) return `${Math.round((t.shotsHit / t.shots) * 100)}%`;
+  if (t.casts > 0) return `${Math.round((t.castsHit / t.casts) * 100)}%`;
+  return dim('·');
+}
+
+function printSection(title: string, subtitle: string): void {
+  console.log();
+  console.log(bold(cyan(`  ${'═'.repeat(76)}`)));
+  console.log(bold(cyan(`  ${title}`)) + (subtitle ? dim(`  ${subtitle}`) : ''));
+  console.log(bold(cyan(`  ${'═'.repeat(76)}`)));
+}
+
+function printReport(summaries: SkillSummary[], options: SkillOptions): void {
+  for (const mode of options.modes) {
+    const inMode = summaries.filter((s) => s.mode === mode);
+    const gamesEach = inMode[0]?.games ?? 0;
+    printSection(
+      `${modeTitle(mode)} · SKILL REPORT`,
+      `${options.difficulties.join(', ')} · ${num(gamesEach)} games per warrior`,
+    );
+    for (const slot of SLOTS) {
+      const rows = inMode.filter((s) => s.slot === slot);
+      if (rows.length === 0) continue;
+      rows.sort((a, b) =>
+        options.worth ? (b.worth?.points ?? 0) - (a.worth?.points ?? 0) : b.total.damage / b.games - a.total.damage / a.games,
+      );
+      console.log();
+      console.log(bold(`  ${SLOT_TITLES[slot]}`));
+      const headers = ['WARRIOR', 'SKILL'];
+      if (options.worth) headers.push('POINTS', '±', 'WIN%  ALL → OFF');
+      headers.push('USES/G', 'DMG/G', 'DMG/USE', 'HIT%', 'CC S/G', 'STOPPED/G', 'HP/G');
+      printTable(
+        headers,
+        rows.map((s) => {
+          const uses = usesOf(s);
+          const row = [warriorName(s.warriorId), s.skill];
+          if (options.worth) {
+            row.push(
+              points(s.worth),
+              s.worth ? dim(s.worth.error.toFixed(0)) : dim('—'),
+              s.worth ? `${Math.round(s.winWith * 100)}% → ${Math.round(s.worth.winWithout * 100)}%` : dim('—'),
+            );
+          }
+          row.push(
+            perGame(uses, s.games),
+            perGame(s.total.damage, s.games),
+            uses > 0 && s.total.damage > 0 ? (s.total.damage / uses).toFixed(1) : dim('·'),
+            hitRate(s),
+            perGame(s.total.cc, s.games),
+            perGame(s.total.stopped, s.games),
+            perGame(s.total.hp, s.games),
+          );
+          return row;
+        }),
+        2,
+      );
+    }
+    if (options.worth && options.difficulties.length > 1) {
+      console.log();
+      console.log(bold('  POINTS BY DIFFICULTY') + dim('  (every skill, most valuable first)'));
+      const ranked = [...inMode].sort((a, b) => (b.worth?.points ?? 0) - (a.worth?.points ?? 0));
+      printTable(
+        ['SKILL', ...options.difficulties.map((d) => d.toUpperCase()), 'ALL'],
+        ranked.map((s) => [
+          `${warriorName(s.warriorId)} · ${s.skill} ${dim(`(${s.slot.toUpperCase()})`)}`,
+          ...options.difficulties.map((d) => points(s.byDifficulty[d])),
+          points(s.worth),
+        ]),
+      );
+    }
+  }
+  console.log();
+  if (options.worth) {
+    console.log(
+      dim(
+        '  POINTS = win rate with every skill minus with this one switched off (same matches replayed).\n' +
+          '  ± = one standard error: a gap smaller than about twice it can be noise (add games with -n).',
+      ),
+    );
+  }
+  console.log(dim('  Per game (/G) numbers come from the unchanged matches. npm run skills -- --help explains each column.'));
+}
+
+function progressBar(done: number, total: number, width = 30): string {
+  const filled = Math.round((done / total) * width);
+  return '█'.repeat(filled) + dim('░'.repeat(width - filled));
+}
+
+// =====================================================================================
+// Main
+// =====================================================================================
+
+export async function main(argv: string[]): Promise<number> {
+  await loadTrainedWeights();
+  let options: SkillOptions | null;
+  try {
+    options = parseOptions(argv);
+  } catch (error) {
+    console.error(red(`Error: ${(error as Error).message}`));
+    console.log(HELP);
+    return 1;
+  }
+  if (!options) {
+    console.log(HELP);
+    return 0;
+  }
+  try {
+    installHooks();
+  } catch (error) {
+    console.error(red(`Error: ${(error as Error).message}`));
+    return 1;
+  }
+
+  const jobs = buildJobs(options);
+  const baseCount = jobs.filter((j) => j.off === null).length;
+  const threads = Math.min(options.threads, Math.ceil(jobs.length / CHUNK_SIZE));
+  const trained = options.ai === 'trained' || (options.ai === 'game' && hasTrainedPolicyWeights());
+
+  console.log();
+  console.log(bold(cyan('  DODGEBALL WARRIORS · SKILL REPORT')));
+  console.log(
+    `  ${bold(`${num(options.games)} games per matchup`)} on ${options.modes.map(modeLabel).join(' + ')} × ` +
+      `${options.difficulties.join(', ')} = ${num(baseCount)} matches` +
+      (options.worth ? ` + ${num(jobs.length - baseCount)} replays with one skill switched off` : ''),
+  );
+  console.log(
+    dim(
+      `  ${options.warriors.length} warriors · ${trained ? 'trained network AI' : 'scripted AI'} · seed ${options.seed} · ` +
+        `${threads} thread${threads === 1 ? '' : 's'}`,
+    ),
+  );
+  console.log();
+
+  const started = performance.now();
+  let lastDraw = 0;
+  const showProgress = (done: number) => {
+    if (!process.stdout.isTTY) return;
+    const now = performance.now();
+    if (done < jobs.length && now - lastDraw < 100) return;
+    lastDraw = now;
+    const secs = ((now - started) / 1000).toFixed(0);
+    process.stdout.write(`\r  Simulating ${progressBar(done, jobs.length)} ${num(done)} / ${num(jobs.length)}  ${dim(`${secs}s`)}`);
+  };
+
+  let results: MatchResult[];
+  try {
+    results = threads <= 1 ? runInline(jobs, showProgress) : await runInWorkers(jobs, threads, showProgress);
+  } catch (error) {
+    if (process.stdout.isTTY) process.stdout.write('\r\x1b[2K');
+    console.error(red(`  Simulation failed: ${(error as Error).message}`));
+    return 1;
+  }
+  const elapsed = (performance.now() - started) / 1000;
+  if (process.stdout.isTTY) process.stdout.write('\r\x1b[2K');
+  console.log(`  ${green('✓')} ${num(results.length)} matches ${dim(`in ${elapsed.toFixed(1)}s on ${threads} thread${threads === 1 ? '' : 's'}`)}`);
+
+  const summaries = summarize(jobs, results, options);
+  printReport(summaries, options);
+
+  // Damage the hooks could not tie to a skill: a sign the engine changed under them
+  const unattributed = results.reduce((s, r) => s + r.unattributed, 0);
+  const dealt = summaries.reduce((s, x) => s + x.total.damage, 0);
+  if (unattributed > dealt * 0.005) {
+    console.log(red(`  ${num(Math.round(unattributed))} damage could not be credited to a skill: check the hooks in scripts/skill-sim.ts`));
+  }
+
+  if (options.json) {
+    const skills = summaries.map((s) => ({
+      mode: s.mode,
+      warrior: s.warriorId,
+      slot: s.slot,
+      skill: s.skill,
+      games: s.games,
+      winWith: s.winWith,
+      worth: s.worth,
+      byDifficulty: s.byDifficulty,
+      perGame: Object.fromEntries(
+        (Object.keys(s.total) as (keyof SkillTally)[]).map((key) => [key, s.games === 0 ? 0 : s.total[key] / s.games]),
+      ),
+    }));
+    const { games, modes, difficulties, warriors, seed, ai, worth } = options;
+    writeFileSync(
+      options.json,
+      JSON.stringify({ generatedAt: new Date().toISOString(), options: { games, modes, difficulties, warriors, seed, ai, worth }, skills }, null, 2) + '\n',
+    );
+    console.log(dim(`  Wrote every skill's numbers to ${options.json}`));
+  }
+  console.log(dim(`  Simulated ${num(results.length)} matches in ${elapsed.toFixed(1)}s.`));
+  console.log();
+  return 0;
+}

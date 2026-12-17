@@ -75,6 +75,7 @@ import {
 import {
   FLICK_SIZE_MULT,
   INK_BURST_DELAY_SEC,
+  INK_GLOB_HALF_WIDTH,
   INK_GLOB_RADIUS,
   INK_GLOB_SPEED,
   INK_BASE_DAMAGE,
@@ -148,6 +149,7 @@ import {
 } from './warriors/constants/gods_knight_skills';
 import {
   WINION_LIFESPAN_SEC,
+  WINION_EYEBALL_COOLDOWN_SEC,
   WINION_EYEBALL_DAMAGE,
   WINION_EYEBALL_RADIUS,
   WINION_EYEBALL_REVEAL_DIST,
@@ -1213,12 +1215,13 @@ export class GameSimulation {
     this.emit({ type: 'stun', team: target.team, x, z, duration: durationSec });
   }
 
-  /** Hentopius Ink glob: on hit deals 1 + the target's Ink stacks, then adds a stack */
+  /** Hentopius Ink glob (a wide U-shaped splash): on hit deals 1 + the target's Ink stacks, then adds a stack */
   public spawnInkGlob(fighter: FighterState): Projectile {
     return this.spawnProjectile(fighter, {
       damage: INK_BASE_DAMAGE,
       speed: INK_GLOB_SPEED,
       radius: INK_GLOB_RADIUS,
+      halfWidth: INK_GLOB_HALF_WIDTH,
       visualType: 'hentopius_ink',
       isInk: true,
     });
@@ -2834,9 +2837,10 @@ export class GameSimulation {
   }
 
   /**
-   * Winions stand guard. Each keeps exactly one eyeball in the air: it spits on summon,
-   * and again the moment that eyeball's flight ends (hit, blocked, dodged off the court
-   * or batted back), for as long as the Winion is alive.
+   * Winions stand guard. Each spits on summon, then at a fixed rate: one eyeball every
+   * WINION_EYEBALL_COOLDOWN_SEC for as long as it is alive, landed or not. While Witch's
+   * casting Ritual runs every Winion's spit clock runs 1 / WITCH_RITUAL_CD_MULT times as
+   * fast (2x: twice the fire rate), from the moment it starts until it ends.
    */
   private updateWinions(dt: number): void {
     if (this.state.status !== 'playing') return;
@@ -2844,20 +2848,13 @@ export class GameSimulation {
       if (!winion.active) continue;
       winion.age += dt;
       winion.spitTimer = Math.max(0, winion.spitTimer - dt);
+      winion.attackTimer -= dt / this.castCooldownMult(this.state.fighters[winion.ownerTeam]);
       if (winion.age >= WINION_LIFESPAN_SEC) {
         this.killWinion(winion, true);
         continue;
       }
-      if (!this.hasLiveEyeball(winion)) this.spitEyeball(winion);
+      if (winion.attackTimer <= 0) this.spitEyeball(winion);
     }
-  }
-
-  /** Its own eyeball still flying for its side (one batted back no longer counts) */
-  private hasLiveEyeball(winion: Winion): boolean {
-    for (const proj of this.state.projectiles) {
-      if (proj.winionId === winion.id && proj.ownerTeam === winion.ownerTeam) return true;
-    }
-    return false;
   }
 
   /**
@@ -2877,8 +2874,9 @@ export class GameSimulation {
     const len = Math.hypot(dx, dz) || 1;
     dx /= len;
     dz /= len;
-    // One eyeball in the air at a time: the next spits once this one's flight ends
-    winion.attackTimer = 0;
+    // Fixed rate: the next one comes WINION_EYEBALL_COOLDOWN_SEC after this one (carrying the
+    // leftover fraction of a tick, so the beat never drifts)
+    winion.attackTimer = Math.min(0, winion.attackTimer) + WINION_EYEBALL_COOLDOWN_SEC;
     winion.spitTimer = 0.35;
     const projectile: Projectile = {
       id: this.state.nextEntityId++,

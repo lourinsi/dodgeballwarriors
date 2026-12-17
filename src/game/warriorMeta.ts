@@ -65,7 +65,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     speedLabel: 'Fast',
     role: ROLE_CONTROL,
     blurbs: {
-      q: 'Three ink globs. Every stain: +1 dmg to every hit, and 10% slower legs.',
+      q: 'Three big U-shaped ink splashes. Every stain: +1 dmg to every hit, and 10% slower legs.',
       w: 'Flicks the next hit back bigger & faster.',
       e: 'Giant tentacle slaps, then sweeps for seconds.',
     },
@@ -118,7 +118,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_CONTROL,
     blurbs: {
       q: 'Throws a holy sword that sticks around. Don\'t step on it.',
-      w: 'Golden shield swats up to 3 hits right back. Rude.',
+      w: 'Golden shield swats up to 2 hits right back. Rude.',
       e: 'Calls upstairs. A giant fist answers and you get sloooow.',
     },
   },
@@ -132,7 +132,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     blurbs: {
       q: 'Straight-up arcane zap. Zero nonsense.',
       w: 'Mr. Eyeball spits sneaky eyeballs and takes a hit for her.',
-      e: 'Blood trance: half cooldowns, 2 HP per spell. Heals when low.',
+      e: 'Blood trance: half cooldowns, 1.5 HP per spell. Heals when low.',
     },
   },
 };

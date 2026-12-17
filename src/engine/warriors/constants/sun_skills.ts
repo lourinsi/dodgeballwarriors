@@ -11,7 +11,7 @@ export const SUN_ORB_COOLDOWN_SEC = 1.0;
  * W Solar Wind: armed like the Divine Aegis. The first enemy ball to enter the field sets it
  * off for SOLAR_WIND_DURATION_SEC; the cooldown starts when the wind dies down.
  */
-export const SOLAR_WIND_COOLDOWN_SEC = 4.0;
+export const SOLAR_WIND_COOLDOWN_SEC = 5.0;
 export const SOLAR_WIND_DURATION_SEC = 3.0;
 /** Field radius around Sun's center */
 export const SOLAR_WIND_RADIUS = 3.0;
@@ -46,7 +46,7 @@ export const SOLAR_WIND_BURN_SIZE = 0.22;
 
 /** E Sunray: a steerable beam; cooldown starts when Sunray ends (2.0s channel + 6.0s CD = 8.0s cycle) */
 export const SUNRAY_COOLDOWN_SEC = 6.0;
-export const SUNRAY_DURATION_SEC = 2.5;
+export const SUNRAY_DURATION_SEC = 2.0;
 /** Earliest time (s) after casting Sunray that pressing E again can cancel it */
 export const SUNRAY_CANCEL_DELAY_SEC = 0.5;
 /** Cosmetic: how long the beam takes to shrink back into Sun's mouth when Sunray ends */

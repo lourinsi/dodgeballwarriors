@@ -77,7 +77,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     attackType: 'projectile',
     shortLabel: 'HOME',
     icon: '🎯',
-    description: `A slow ball that surges to 4x speed past midcourt and curves at the enemy for 0.5s. Against a raging Boar holding the midline it turns sideways there and chases him along the line until it hits him or the wall. 15 dmg + 2s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow. It plows through one Mr. Eyeball (halving its damage and size) and is stopped by a second.`,
+    description: `A slow ball that surges to 4x speed past midcourt and curves at the enemy for 0.5s. Against a raging Boar holding the midline it turns sideways there and chases him along the line until it hits him or the wall. 15 dmg + ${HOMING_STUN_SEC}s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow. It plows through one Mr. Eyeball (halving its damage and size) and is stopped by a second.`,
     maxCooldown: FASTBOY_HOMING_COOLDOWN_SEC,
     onUse: fireHomingBall,
   },

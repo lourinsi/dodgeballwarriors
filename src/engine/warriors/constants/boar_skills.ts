@@ -10,16 +10,16 @@ export const BOAR_MUD_COOLDOWN_SEC = 1.0;
 /** W Iron Hide (toggle): the cooldown starts when it shatters */
 export const IRON_HIDE_COOLDOWN_SEC = 3.0;
 /** Armor that soaks damage (slows / interrupts still land); emptied, it shatters */
-export const IRON_HIDE_ARMOR = 15;
-/** Boar moves at 50% speed while Iron Hide is on, 70% while it is broken, full speed while toggled off */
-export const IRON_HIDE_UP_MOVE_MULT = 0.5;
+export const IRON_HIDE_ARMOR = 20;
+/** Boar moves at 80% speed while Iron Hide is on, 80% while it is broken, full speed while toggled off */
+export const IRON_HIDE_UP_MOVE_MULT = 0.7;
 export const IRON_HIDE_DOWN_MOVE_MULT = 0.7;
 /** The moment Iron Hide shatters Boar staggers: an 85% slow for this long */
 export const IRON_HIDE_BREAK_SLOW_SEC = 2.0;
-export const IRON_HIDE_BREAK_SLOW_MULT = 0.15;
+export const IRON_HIDE_BREAK_SLOW_MULT = 0.25;
 
 /** E Rage: the cooldown starts when Rage ends (after Boar returns home; 5.0s duration + 3.0s CD) */
-export const BOAR_RAGE_COOLDOWN_SEC = 7.0;
+export const BOAR_RAGE_COOLDOWN_SEC = 5.0;
 /** Rage lasts this long from the press (the dash in counts), then Boar charges home */
 export const BOAR_RAGE_DURATION_SEC = 5.0;
 /**
@@ -31,7 +31,7 @@ export const BOAR_RAGE_SHIELD = 15;
 /** Raging Boar swells up: body and hitbox this many times larger (dash in, hold, dash home) */
 export const BOAR_RAGE_SIZE_MULT = 2;
 /** ...and stays that big this long once he is home again (no shield, no immunity: punish him) */
-export const BOAR_RAGE_SWELL_AFTER_SEC = 3.0;
+export const BOAR_RAGE_SWELL_AFTER_SEC = 2.0;
 /** Dash speed to the midline and back (immune to damage, slows and knockbacks while dashing) */
 export const BOAR_RAGE_DASH_SPEED = 16;
 /**

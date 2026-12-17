@@ -9,9 +9,9 @@ export const GK_SWORD_COOLDOWN_SEC = 2.0;
 /** Its first hit in flight deals this... */
 export const GK_SWORD_HIT_DAMAGE = 10;
 /** ...after that (and once planted) 5 damage, at most once per second of contact (5 dps) */
-export const GK_SWORD_TICK_DAMAGE = 5;
+export const GK_SWORD_TICK_DAMAGE = 3;
 export const GK_SWORD_TICK_SEC = 1.0;
-export const GK_SWORD_SPEED = 10.5;
+export const GK_SWORD_SPEED = 12.0;
 /** Hitbox radius; the drawn sword scales with it (the model is built for 0.52) */
 export const GK_SWORD_RADIUS = 0.5;
 /** Sword plants upright once |z| reaches this (just behind the target baseline)... */
@@ -20,7 +20,7 @@ export const GK_SWORD_STICK_Z = 6.5;
 export const GK_SWORD_GROUND_SEC = 1.5;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
-export const GK_AEGIS_COOLDOWN_SEC = 5.5;
+export const GK_AEGIS_COOLDOWN_SEC = 6.0;
 /**
  * Active parry: the shield stays up until the first hit, then keeps parrying everything
  * for this long (from that first hit)...
@@ -42,9 +42,9 @@ export const GK_PARRY_BASE_DEG = 22;
 export const GK_PARRY_EDGE_DEG = 28;
 export const GK_PARRY_OFFSET_DEG = 8;
 
-/** E God's Hand: cooldown starts when the cast finishes (0.7s cast + 4.3s CD = 5.0s cycle) */
-export const GODS_HAND_COOLDOWN_SEC = 4.3;
-export const GODS_HAND_DAMAGE = 10;
+/** E God's Hand: cooldown starts when the cast finishes (0.6s cast + 4.3s CD = 4.9s cycle) */
+export const GODS_HAND_COOLDOWN_SEC = 4.0;
+export const GODS_HAND_DAMAGE = 12;
 /** On hit: the slowed debuff for this long (and it interrupts channels) */
 export const GODS_HAND_STUN_SEC = 2.0;
 /**
