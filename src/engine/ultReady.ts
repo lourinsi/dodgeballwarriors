@@ -3,7 +3,7 @@ import { getWarriorDefinition } from './warriors/registry';
 
 /**
  * Whether a fighter's E (Ultimate) is in effect right now: airborne leap, or any channel /
- * cast / stance (Sunray, Speed of Sound, Witch's Ritual, God's Hand, Hellfire, Tentacle
+ * cast / stance (Sunray, Speed of Sound, Witch's Ritual Circle, God's Hand, Hellfire, Tentacle
  * Slap, Boar's Rage).
  */
 export function isUltActive(fighter: Readonly<FighterState>, warrior: WarriorDefinition): boolean {
@@ -13,7 +13,8 @@ export function isUltActive(fighter: Readonly<FighterState>, warrior: WarriorDef
     fighter.sunrayTimer > 0 ||
     fighter.speedOfSoundTimer > 0 ||
     fighter.sosChanneling ||
-    fighter.witchChanneling ||
+    fighter.witchRitualActive ||
+    fighter.skellyRequiem ||
     fighter.gkCastTimer > 0 ||
     fighter.demzoHellfireCastTimer > 0 ||
     fighter.tentacleWhipTimer > 0 ||
@@ -32,7 +33,7 @@ export function isUltReady(fighter: Readonly<FighterState>): boolean {
 
 /**
  * Worth announcing as "ULT READY" (overhead badge, rig glow): ready, and it has a cooldown
- * to come back from. A free toggle (the Witch's Ritual) is always available, so it never flashes.
+ * to come back from.
  */
 export function showsUltReady(fighter: Readonly<FighterState>): boolean {
   return fighter.ultMaxCooldown > 0 && isUltReady(fighter);

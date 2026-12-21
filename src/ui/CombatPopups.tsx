@@ -26,7 +26,11 @@ type PopupVariant =
   | 'witchheal'
   | 'cost'
   | 'winion'
-  | 'cramp';
+  | 'cramp'
+  | 'bone'
+  | 'revive'
+  | 'heaven'
+  | 'cremated';
 
 export interface CombatPopupsHandle {
   spawn: (projected: readonly ProjectedCombatEvent[]) => void;
@@ -182,12 +186,36 @@ export function CombatPopups({
                 show(`🩸 +${event.amount} HP`, 'witchheal', `${(px + jitterX).toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
                 break;
               }
+              case 'cat_leap_heal': {
+                show(`+${event.amount} HP`, 'heal', `${px.toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
+                break;
+              }
               case 'hp_cost': {
                 show(`🩸 -${event.amount} HP`, 'cost', `${px.toFixed(1)}px`, `${(py + SELF_HP_ROW_PX).toFixed(1)}px`);
                 break;
               }
               case 'winion_death': {
                 show(event.expired ? '👁️ POOF' : '👁️ BLOCK!', 'winion', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'bone_wall_hit': {
+                show(`🦴 -${Math.round(event.damage)}`, 'bone', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'bone_wall_break': {
+                show(event.expired ? '🦴 CRUMBLE' : '🦴 CRUNCH!', 'bone', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'requiem_revive': {
+                show('💀 RISE!', 'revive', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'heaven_ascension': {
+                show('😇 TO HEAVEN!', 'heaven', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                break;
+              }
+              case 'skull_cremated': {
+                show('🔥 Cremated', 'cremated', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'shield_deflect': {
@@ -208,7 +236,7 @@ export function CombatPopups({
                 break;
               }
               case 'stun': {
-                show('🐌 SLOW!', 'stun', `${px.toFixed(1)}px`, `${(py - 26).toFixed(1)}px`);
+                show(event.stunned ? '⚡ STUN!' : '🐌 SLOW!', 'stun', `${px.toFixed(1)}px`, `${(py - 26).toFixed(1)}px`);
                 break;
               }
               case 'wall_slam': {

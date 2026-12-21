@@ -15,7 +15,7 @@ import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { computeAiInput, computeHeuristicAiInput } from '../src/engine/ai';
-import { hasTrainedPolicyWeights, loadTrainedWeights } from '../src/engine/ai/policyNet';
+import { hasTrainedPolicyWeights, loadTrainedWeights, quietTrainedWeightsNotes } from '../src/engine/ai/policyNet';
 import { COUNTDOWN_SEC, MATCH_DURATION_SEC, SIMULATION_STEP_SEC } from '../src/engine/constants';
 import { GameSimulation } from '../src/engine/simulation';
 import { createEmptyPlayerInput } from '../src/engine/types';
@@ -417,6 +417,8 @@ function runInWorkers(jobs: MatchJob[], threads: number, onProgress: (done: numb
 // Worker thread: play every chunk the main thread sends and send the results back
 if (!isMainThread && (workerData as { aiSimWorker?: boolean } | null)?.aiSimWorker && parentPort) {
   const port = parentPort;
+  // A stale trainedWeights.json is reported once, by the main thread
+  quietTrainedWeightsNotes();
   // Every match waits for the trained weights (the game would have them loaded too)
   const weights = loadTrainedWeights();
   port.on('message', (chunk: MatchJob[]) => {

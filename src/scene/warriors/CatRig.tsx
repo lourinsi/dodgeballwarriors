@@ -300,7 +300,7 @@ export function CatRig({ simulation, team }: { simulation: GameSimulation; team:
           <PawBeans size={0.028} position={[0, -0.34, 0.095]} />
           {side === 1 && (
             <group ref={refs.heldBall} position={[0.04, -0.39, 0.15]} scale={0.43}>
-              <ProjectileCore visualType="cat_yarn" team={team} />
+              <ProjectileCore visualType="cat_hairball" team={team} />
             </group>
           )}
         </group>

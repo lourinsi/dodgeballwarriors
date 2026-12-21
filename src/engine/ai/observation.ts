@@ -27,11 +27,27 @@ import {
   SIPHON_MAX_STACKS,
 } from '../warriors/constants/demzo_skills';
 import { SOS_CHANNEL_MAX_SEC } from '../warriors/constants/fastboy_skills';
-import { GODS_HAND_TELEGRAPH_SEC } from '../warriors/constants/gods_knight_skills';
-import { TENTACLE_SLAP_HALF_WIDTH, TENTACLE_WHIP_APEX_SEC, TENTACLE_WINION_ABSORB } from '../warriors/constants/hentopius_skills';
+import {
+  GODS_HAND_PUNCH_HALF_WIDTH,
+  GODS_HAND_RADIUS,
+  GODS_HAND_TELEGRAPH_SEC,
+} from '../warriors/constants/gods_knight_skills';
+import { TENTACLE_WHIP_APEX_SEC } from '../warriors/constants/hentopius_skills';
 import { SOLAR_WIND_DURATION_SEC, SUNRAY_CANCEL_DELAY_SEC, SUNRAY_DURATION_SEC } from '../warriors/constants/sun_skills';
-import { WINION_EYEBALL_COOLDOWN_SEC } from '../warriors/constants/witch_skills';
-import { findSiphonTarget, findSunrayGulpTarget, siphonRangeFor } from '../warriors/demzo';
+import {
+  WINION_EYEBALL_COOLDOWN_SEC,
+  WITCH_RITUAL_DURATION_SEC,
+  witchRitualContains,
+} from '../warriors/constants/witch_skills';
+import {
+  BONE_WALL_DURATION_SEC,
+  BONE_WALL_HALF_WIDTH,
+  BONE_WALL_MAX_HP,
+  REQUIEM_QW_UNLOCK_SEC,
+  SKULL_MAX_PER_TEAM,
+} from '../warriors/constants/skelly_belly_skills';
+import { CAT_YARN_PATCH_DURATION_SEC, CAT_YARN_PATCH_LOB_DURATION_SEC } from '../warriors/constants/cat_skills';
+import { findSiphonMeal, findSunrayGulpTarget, siphonRangeFor } from '../warriors/demzo';
 import { PLAYABLE_WARRIOR_IDS } from '../warriors/registry';
 import { closestPointOnSunray, fighterSunrayBeam } from '../warriors/sunray';
 import {
@@ -42,13 +58,18 @@ import {
   ballXAfter,
   barrageRunDir,
   bigHitIn,
+  boneWallGuarded,
+  coveringBoneWall,
   crawlSpeedMultOf,
+  enemySkeletons,
+  enemyYarnPatch,
   eyeballBeatSec,
   fireOnRageLine,
-  fistLeapNow,
   isBigShot,
   handEscapeSpots,
   homingRun,
+  hunterAtUs,
+  huntersOut,
   isPinned,
   isSupersonicBolt,
   laneStaySec,
@@ -58,13 +79,32 @@ import {
   nextSpitIn,
   pickDodgeSpot,
   predictedParries,
+  ownBoneWall,
   projectileHitCost,
+  REQUIEM_ARMY_SKULLS,
+  requiemArmyAt,
+  requiemArmyReady,
+  requiemWallFirst,
+  requiemWorthKeeping,
+  requiemWorthStarting,
   rootPunishIn,
+  SKELETON_HORIZON_SEC,
+  skeletonEscapeX,
+  skeletonLane,
+  skeletonsOnTheirWay,
   slapLeapNow,
+  slapSoakedBy,
+  stealthInView,
   timedLane,
   uncrawledSpeed,
+  wallCoversRequiem,
   winionGuarded,
+  yarnPatchExitX,
+  yarnPatchLane,
+  type SkeletonRead,
+  type StealthSense,
   type TimedLane,
+  type YarnPatchRead,
 } from './tactics';
 
 /** Balls tracked per frame (the ones arriving first) */
@@ -127,7 +167,7 @@ const W_EHELL = 36;
 const W_EDIGEST = 37;
 const W_ESTACKS = 38;
 const W_ERITUAL = 39;
-const W_ELOWBLOOD = 40;
+const W_ERITUALLEFT = 40;
 const W_ESOSCH = 41;
 const W_ESOS = 42;
 /** Any of the opponent's Hellfire on the court */
@@ -167,7 +207,7 @@ const T_BIG = 14;
 /**
  * Per side's Winions: how many, then the nearest ones' x, then seconds until each spits its
  * next Mr. Eyeball (tactics.nextSpitIn), then that side's eyeball beat (tactics.eyeballBeatSec:
- * a fixed rate, twice as fast in the owner's casting Ritual)
+ * a fixed rate, twice as fast while the owner stands inside the Cursed Ritual Circle)
  */
 const WIN_BLOCK = 2 + WINION_SLOTS * 2;
 const WIN_X = 1;
@@ -175,7 +215,24 @@ const WIN_SPIT = 1 + WINION_SLOTS;
 const WIN_BEAT = 1 + WINION_SLOTS * 2;
 const W_MYWIN = W_THREATS + THREAT_SLOTS * THREAT_FIELDS;
 const W_ENWIN = W_MYWIN + WIN_BLOCK;
-export const WORLD_SIZE = W_ENWIN + WIN_BLOCK;
+/** Skelly Belly: the opponent's Requiem, and their Bone Wall nearest them (x, hits left) */
+const W_EREQ = W_ENWIN + WIN_BLOCK;
+const W_EWALLX = W_EREQ + 1;
+const W_EWALLHITS = W_EREQ + 2;
+/**
+ * Enemy skeletons coming at us (tactics.enemySkeletons), soonest first: x now, where it crosses
+ * our line, when, latched, its latch reach, how long it takes to pass, how far to run to shake it,
+ * and whether it is a hunter (raised by Requiem: it follows us anywhere)
+ */
+const SKEL_SLOTS = 3;
+const SKEL_FIELDS = 8;
+const W_SKELS = W_EREQ + 3;
+/**
+ * An enemy Cat's Tangled Yarn Patch on our line (tactics.enemyYarnPatch): there, its x interval
+ * (left, right), and when it is live (from: its lob still in the air; to: it unravels)
+ */
+const W_EYARN = W_SKELS + SKEL_SLOTS * SKEL_FIELDS;
+export const WORLD_SIZE = W_EYARN + 5;
 
 /**
  * Human misreads applied while a frame is captured (the human model in policyNet.ts):
@@ -187,7 +244,12 @@ export const WORLD_SIZE = W_ENWIN + WIN_BLOCK;
 export interface Perception {
   aimError: number;
   landError: (projId: number) => number;
-  missed: (proj: Readonly<Projectile>) => boolean;
+  /** `followed`: a stealth eyeball kept track of while hidden (no surprise, so not missed more often) */
+  missed: (proj: Readonly<Projectile>, followed?: boolean) => boolean;
+  /** Enemy stealth eyeballs: how hidden ones are followed and how late a surprise one is seen */
+  stealth: StealthSense;
+  /** This hidden eyeball is followed (fixed per eyeball; fewer while many attacks fly at us) */
+  followsEyeball: (proj: Readonly<Projectile>) => boolean;
   barrageRead: boolean;
   beatRead: boolean;
   /**
@@ -212,6 +274,7 @@ interface ThreatSlot {
 const scratchThreats: ThreatSlot[] = [];
 const scratchWinions: Winion[] = [];
 const scratchSeen: Projectile[] = [];
+const scratchFollowed = new Set<Projectile>();
 
 /** One world frame for `team` (see the file comment). `perception` = null: read perfectly. */
 export function captureWorld(
@@ -270,22 +333,14 @@ export function captureWorld(
   out[W_ESLAPEL] = slap ? enemy.tentacleWhipDuration - enemy.tentacleWhipTimer : 0;
   out[W_ESLAPRES] = flag(enemy.tentacleWhipResolved);
   out[W_ESLAPTIP] = slap ? enemy.tentacleTipX + aimError : NONE_X;
-  if (slap) {
-    let inLane = 0;
-    for (const w of state.winions) {
-      if (w.active && w.ownerTeam === team && Math.abs(w.x - enemy.tentacleLaneX) <= TENTACLE_SLAP_HALF_WIDTH + w.radius) {
-        inLane += 1;
-      }
-    }
-    out[W_ESLAPSOAK] = flag(inLane + enemy.tentacleWinionsKilled >= TENTACLE_WINION_ABSORB);
-  }
+  if (slap) out[W_ESLAPSOAK] = flag(slapSoakedBy(state, team, enemy));
   out[W_EGULP] = flag(enemy.demzoGulpingSunray);
   out[W_EGULPT] = enemy.demzoGulpTime;
   out[W_EHELL] = enemy.demzoHellfireCastTimer;
   out[W_EDIGEST] = enemy.demzoDigestTimer;
   out[W_ESTACKS] = enemy.siphonStacks;
-  out[W_ERITUAL] = flag(enemy.witchChanneling);
-  out[W_ELOWBLOOD] = flag(enemy.witchLowBlood);
+  out[W_ERITUAL] = flag(enemy.witchRitualActive);
+  out[W_ERITUALLEFT] = enemy.witchRitualTime / WITCH_RITUAL_DURATION_SEC;
   out[W_ESOSCH] = flag(enemy.sosChanneling);
   // Their Speed of Sound, when read as a barrage (weaker players see the balls, not the pattern)
   out[W_ESOS] = perception === null || perception.barrageRead ? enemy.speedOfSoundTimer : 0;
@@ -298,10 +353,12 @@ export function captureWorld(
   // Balls: everything of the opponent's heading our way, as the scripted AI tracks them: a
   // ball our own Winions will eat first is no threat (each Winion eats one), a ball of ours a
   // raised Aegis will send back is seen coming as it leaves the hand, and a flicked / parried
-  // ball lands where its wall bounces take it
+  // ball lands where its wall bounces take it. A hidden eyeball is there only when followed
+  // (perfect perception follows them all), and one that was not is a surprise when it pops back.
   let burn = false;
   let swordX = NONE_X;
   scratchSeen.length = 0;
+  scratchFollowed.clear();
   for (const proj of state.projectiles) {
     if (proj.ownerTeam === team) continue;
     if (proj.burnShared) burn = true;
@@ -309,22 +366,32 @@ export function captureWorld(
       if (Math.abs(proj.z - me.z) < 1.4 && Math.abs(proj.x - me.x) < Math.abs(swordX - me.x)) swordX = proj.x;
       continue;
     }
-    if (proj.vz === 0 || proj.isInvisible) continue;
+    // (a Skeleton Ball lands short of our baseline: the skeleton it lets out is tracked below)
+    if (proj.vz === 0 || proj.isSkeletonBall) continue;
+    if (proj.isStealthEyeball === true && (perception === null || perception.followsEyeball(proj))) {
+      scratchFollowed.add(proj);
+    }
+    if (perception && !stealthInView(proj, scratchFollowed.has(proj), perception.stealth)) continue;
     if (perception && isSupersonicBolt(proj) && proj.age < perception.boltLateSec) continue;
     scratchSeen.push(proj);
   }
   scratchSeen.sort((a, b) => (me.z - a.z) / a.vz - (me.z - b.z) / b.vz);
   const guarded = winionGuarded(state, team, scratchSeen);
+  for (const p of boneWallGuarded(state, team, scratchSeen)) guarded.add(p);
   for (const parried of predictedParries(state, team)) scratchSeen.push(parried.proj);
   scratchThreats.length = 0;
   for (const proj of scratchSeen) {
     if (guarded.has(proj)) continue;
-    if (perception && proj.halfWidth === undefined && perception.missed(proj)) continue;
+    if (perception && proj.halfWidth === undefined && perception.missed(proj, scratchFollowed.has(proj))) continue;
     const tta = ballArrivalSec(proj, me.z) - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
     const passedBy = proj.halfWidth !== undefined ? -(2 * proj.radius) / Math.abs(proj.vz) : -0.05;
     if (tta <= passedBy || tta >= THREAT_HORIZON_SEC) continue;
     const landX = proj.homingPhase ? proj.x : ballXAfter(proj, tta);
-    scratchThreats.push({ proj, tta, arrivalX: landX + (perception ? perception.landError(proj.id) : 0) });
+    // (a hidden eyeball's landing spot is a guess from where it was last seen)
+    const misread = perception
+      ? perception.landError(proj.id) * (proj.isInvisible === true ? perception.stealth.hiddenMisjudge : 1)
+      : 0;
+    scratchThreats.push({ proj, tta, arrivalX: landX + misread });
   }
   scratchThreats.sort((a, b) => a.tta - b.tta);
   out[W_EBURN] = flag(burn);
@@ -340,12 +407,14 @@ export function captureWorld(
   out[W_HOMRISK] = flag(homing !== null);
   out[W_HOMDIR] = homing !== null && homing.missBy > 0 ? homing.dir : 0;
 
-  // Soul Siphon's view (Demzo): what it would eat / gulp right now
+  // Soul Siphon's view (Demzo): what it would eat (a ball or a skeleton) / gulp right now
   let siphonTarget: Projectile | null = null;
   if (me.warriorId === 'demzo') {
     const range = siphonRangeFor(classic);
-    siphonTarget = findSiphonTarget(me, state.projectiles, range);
-    out[W_SIPHONX] = siphonTarget ? siphonTarget.x : NONE_X;
+    const yarnCat = enemy.warriorId === 'cat' ? enemy : undefined;
+    const meal = findSiphonMeal(me, state.projectiles, state.skeletons, range, yarnCat);
+    siphonTarget = meal ? meal.proj : null;
+    out[W_SIPHONX] = meal ? meal.x : NONE_X;
     out[W_GULPRAY] = flag(findSunrayGulpTarget(me, enemy, range) !== null);
   } else {
     out[W_SIPHONX] = NONE_X;
@@ -381,7 +450,81 @@ export function captureWorld(
   // Mr. Eyeball rhythm (ours always known; theirs only when the beat is read)
   fillWinions(state, team, me.x, out, W_MYWIN, true);
   fillWinions(state, enemyTeam, me.x, out, W_ENWIN, perception === null || perception.beatRead);
+
+  // Skelly Belly: their Requiem, the Bone Wall in front of them, and the skeletons coming at us
+  out[W_EREQ] = flag(enemy.skellyRequiem);
+  let wallX = NONE_X;
+  let wallHp = 0;
+  for (const bw of state.boneWalls) {
+    if (!bw.active || bw.ownerTeam !== enemyTeam) continue;
+    if (wallX === NONE_X || Math.abs(bw.x - enemy.x) < Math.abs(wallX - aimError - enemy.x)) {
+      wallX = bw.x + aimError;
+      wallHp = bw.hp;
+    }
+  }
+  out[W_EWALLX] = wallX;
+  out[W_EWALLHITS] = wallHp;
+  const skels = enemySkeletons(state, me);
+  for (let k = 0; k < SKEL_SLOTS; k++) {
+    const base = W_SKELS + k * SKEL_FIELDS;
+    const r = skels[k];
+    if (!r) {
+      out[base] = NONE_X;
+      out[base + 1] = NONE_X;
+      out[base + 2] = SKELETON_HORIZON_SEC;
+      continue;
+    }
+    out[base] = r.x + aimError;
+    out[base + 1] = r.arrivalX + aimError;
+    out[base + 2] = r.tta;
+    out[base + 3] = flag(r.latched);
+    out[base + 4] = r.half;
+    out[base + 5] = r.stay;
+    out[base + 6] = r.escapeHalf;
+    out[base + 7] = flag(r.hunter);
+  }
+  // An enemy Cat's Tangled Yarn Patch on our line (its lob is seen flying to where it lands)
+  const patch = enemyYarnPatch(state, team);
+  if (patch !== null) {
+    out[W_EYARN] = 1;
+    out[W_EYARN + 1] = patch.a + aimError;
+    out[W_EYARN + 2] = patch.b + aimError;
+    out[W_EYARN + 3] = patch.from;
+    out[W_EYARN + 4] = patch.to;
+  }
   return out;
+}
+
+/**
+ * The world frame's enemy Yarn Patch as the teacher reads it, or null: none, or one it ignores
+ * (a raging Boar shrugs off its slow; a Witch holding her Ritual Circle stays in it)
+ */
+function worldYarnPatch(state: Readonly<GameState>, team: Team, world: Float32Array): YarnPatchRead | null {
+  const me = state.fighters[team];
+  if (world[W_EYARN] <= 0 || state.fightersHud[team].boarRaging) return null;
+  if (me.warriorId === 'witch' && me.witchRitualActive) return null;
+  return { a: world[W_EYARN + 1], b: world[W_EYARN + 2], from: world[W_EYARN + 3], to: world[W_EYARN + 4] };
+}
+
+/** The world frame's skeleton slots as tactics reads (soonest first) */
+function worldSkeletons(world: Float32Array): SkeletonRead[] {
+  const reads: SkeletonRead[] = [];
+  for (let k = 0; k < SKEL_SLOTS; k++) {
+    const base = W_SKELS + k * SKEL_FIELDS;
+    if (world[base] === NONE_X) continue;
+    reads.push({
+      id: k,
+      x: world[base],
+      arrivalX: world[base + 1],
+      tta: world[base + 2],
+      latched: world[base + 3] > 0,
+      half: world[base + 4],
+      stay: world[base + 5],
+      escapeHalf: world[base + 6],
+      hunter: world[base + 7] > 0,
+    });
+  }
+  return reads;
 }
 
 function fillWinions(
@@ -426,6 +569,13 @@ const DODGE_CORRIDOR = 0.45 + 0.8;
 const LANE_PAD = 0.12 + 0.8 * 0.25;
 const DODGE_SIZE = 30;
 const WINION_OBS_SIZE = 3 + WINION_SLOTS * 3 + 3 + WINION_SLOTS * 4;
+/**
+ * Skelly Belly: own Requiem (the teacher's army call) / skulls / skeletons / wall, their Requiem /
+ * wall, skeletons coming at us (hunters marked), the escape read and whether a hunter is on us
+ */
+const SKELLY_OBS_SIZE = 18 + 5 + SKEL_SLOTS * 6 + 4;
+/** An enemy Yarn Patch on our line: there, its edges, lob and time left, standing in it, the way out */
+const YARN_OBS_SIZE = 7;
 /** Network input size */
 export const OBS_SIZE =
   HEADER_SIZE +
@@ -435,7 +585,9 @@ export const OBS_SIZE =
   SIPHON_SIZE +
   THREAT_SLOTS * THREAT_OBS_FIELDS +
   DODGE_SIZE +
-  WINION_OBS_SIZE;
+  WINION_OBS_SIZE +
+  SKELLY_OBS_SIZE +
+  YARN_OBS_SIZE;
 
 /** Scratch lanes for the dodge reading: [from, to] */
 const scratchLanes: Array<[number, number]> = [];
@@ -544,7 +696,7 @@ export function buildObservation(
   put(flag(state.timeRemaining < 12));
   // Kit state (each warrior's network only ever sees its own kit's slots move)
   put(me.sunrayTimer / SUNRAY_DURATION_SEC);
-  put(flag(me.sunrayTimer > 0 && SUNRAY_DURATION_SEC - me.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6));
+  put(flag(me.sunrayTimer > 0 && world[W_EGULP] <= 0 && SUNRAY_DURATION_SEC - me.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6));
   put(flag(me.sunWindArmed));
   put(me.sunWindTimer / SOLAR_WIND_DURATION_SEC);
   put(flag(me.sosChanneling));
@@ -575,8 +727,11 @@ export function buildObservation(
   put(Math.min(1, me.demzoDigestTimer / DEMZO_DIGEST_SEC));
   put(flag(me.demzoHellfireCastTimer > 0));
   put(me.siphonStacks / SIPHON_MAX_STACKS);
-  put(flag(me.witchChanneling));
-  put(flag(me.witchLowBlood));
+  put(flag(me.witchRitualActive));
+  put(flag(
+    me.witchRitualActive &&
+      witchRitualContains(me.x, me.z, me.witchRitualX, me.witchRitualZ),
+  ));
   put(flag(me.burstShotsRemaining > 0));
   put(me.inkStacks / 10);
   put(myHud.winionCount / 4);
@@ -643,7 +798,7 @@ export function buildObservation(
   put(flag(world[W_EDIGEST] > 0));
   put(world[W_ESTACKS] / SIPHON_MAX_STACKS);
   put(world[W_ERITUAL]);
-  put(world[W_ELOWBLOOD]);
+  put(world[W_ERITUALLEFT]);
   put(world[W_ESOSCH]);
   put(flag(world[W_ESOS] > 0));
   put(world[W_EBURN]);
@@ -765,11 +920,28 @@ export function buildObservation(
   }
   scratchEdges.length = 0;
   for (let k = 0; k < soon; k++) scratchEdges.push(scratchLanes[k][0] - 0.02, scratchLanes[k][1] + 0.02);
+  // Skeleton reach (soft: it never makes a ball dodge unsafe): kept out of where we can, as the teacher does
+  const skeletons = myHud.boarRaging ? [] : worldSkeletons(world);
+  const ballTimed = scratchTimed.length;
+  for (const r of skeletons) {
+    if (r.hunter) continue;
+    const lane = skeletonLane(r, true);
+    scratchTimed.push(lane);
+    scratchEdges.push(lane.a - 0.02, lane.b + 0.02);
+  }
+  // ...and out of an enemy Yarn Patch (soft too: it costs per burn tick inside)
+  const yarnPatch = worldYarnPatch(state, team, world);
+  if (yarnPatch !== null) {
+    const lane = yarnPatchLane(yarnPatch);
+    scratchTimed.push(lane);
+    scratchEdges.push(lane.a - 0.02, lane.b + 0.02);
+  }
   const spot = primary >= 0 ? pickDodgeSpot(me.x, speed, scratchTimed, scratchEdges, lo, hi) : null;
+  scratchTimed.length = ballTimed;
   put(spot ? rel(spot.x, me.x) : 0);
   put(flag(spot !== null && spot.safe));
   put(spot ? Math.min(2, spot.cost / 30) : 0);
-  // Crawls (Speed of Sound charge, Ritual): drop it now when only full speed makes a safe spot
+  // Crawls (Speed of Sound charge, Requiem): drop it now when only full speed makes a safe spot
   // in time; don't start one standing in a lane the crawl could not leave in time
   let dropCrawl = false;
   let crawlTrap = false;
@@ -805,16 +977,20 @@ export function buildObservation(
   put(handSpots.length > 0 ? Math.sign(handSpots[0] - me.x) : 0);
   // The teacher's leap reads (tactics.ts), the same for every warrior: our leap used now would
   // still be coming back when their big hit can come; a leap now clears the Tentacle Slap
-  // coming at us, or is airborne as the God's Hand fist lands; the next throw would leave
-  // mid-leap (aimed-leap kits) without landing into a ball
+  // coming at us; the next throw would leave mid-leap (aimed-leap kits) without landing into a ball.
   const leapSec = leapDurationOf(me.warriorId);
   put(flag(mustSaveEscape(world[W_EBIG], leapSec + me.ultMaxCooldown)));
   const slapComing = world[W_ESLAP] > 0 && world[W_ESLAPSOAK] === 0 && world[W_ESLAPRES] === 0;
   put(flag(slapComing && slapLeapNow(Math.abs(me.x - world[W_ESLAPLANE]), TENTACLE_WHIP_APEX_SEC - world[W_ESLAPEL], me.radius)));
+  const handIn = GODS_HAND_TELEGRAPH_SEC - world[W_EHANDAGE];
+  const handReach =
+    (world[W_EHANDEDGE] === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH) + me.radius + 0.4;
   put(
     flag(
       world[W_EHAND] > 0 &&
-        fistLeapNow(Math.abs(me.x - world[W_EHANDX]), GODS_HAND_TELEGRAPH_SEC - world[W_EHANDAGE], world[W_EHANDEDGE], me.radius),
+        handIn > 0 &&
+        handIn < 0.25 &&
+        Math.abs(me.x - world[W_EHANDX]) < handReach,
     ),
   );
   put(flag(leapThrowWindow(classic, me, leapSec, primary >= 0 ? primaryTta : null)));
@@ -827,8 +1003,8 @@ export function buildObservation(
 
   // Winions: ours (offset from us), the opponent's (offset from us and from the opponent),
   // each with seconds until its next Mr. Eyeball (share of the normal cooldown), and per side
-  // the eyeball fire rate (Winions x beats per normal cooldown: the casting Ritual doubles it)
-  // and whether the Ritual's double-speed beat is on
+  // the eyeball fire rate (Winions x beats per normal cooldown: the circle doubles it)
+  // and whether the circle's double-speed beat is on
   const fullBeat = Math.max(0.1, WINION_EYEBALL_COOLDOWN_SEC);
   const winionSide = (base: number, fromEnemy: boolean) => {
     const count = world[base];
@@ -846,6 +1022,122 @@ export function buildObservation(
   };
   winionSide(W_MYWIN, false);
   winionSide(W_ENWIN, true);
+
+  // Skelly Belly (18 + 5 + 18 + 4). Our own kit, read as the teacher reads it (tactics.ts): the
+  // Requiem (on; whether the teacher wants it on now; whether it would press E now to switch it
+  // on or off; the army of skulls ready, counting his HP and the clock; the Bone Wall to raise
+  // first; a fresh wall standing to call the army behind; how long Q / W stay locked after it),
+  // skulls to raise (out of the most the field holds), skeletons on the court (one latched on
+  // them, hunters raised by Requiem, how many still on their way for its 2x speed to rush), our
+  // Bone Wall (standing in front of us, and how long it lasts), and whether an area attack
+  // (beam, fist, slap, fire, a Rage) is on
+  const skelly = me.warriorId === 'skelly_belly';
+  const skulls = myHud.skullCount;
+  const myWall = skelly ? ownBoneWall(state, team, me.x) : null;
+  const myWallX = myWall ? myWall.x : NONE_X;
+  const myWallHp = myWall ? myWall.hp : 0;
+  const myWallLife = myWall ? myWall.maxDuration - myWall.age : 0;
+  let latchedOn = false;
+  if (skelly) for (const sk of state.skeletons) if (sk.active && sk.ownerTeam === team && sk.latched) latchedOn = true;
+  const hunters = skelly && huntersOut(state, team);
+  const cover = skelly ? coveringBoneWall(state, me) : null;
+  const onTheirWay = skelly ? skeletonsOnTheirWay(state, team) : 0;
+  const army = requiemArmyAt(me.hp, REQUIEM_ARMY_SKULLS);
+  const armyReady = skelly && requiemArmyReady(skulls, hunters, state.timeRemaining, army);
+  const wallFirst =
+    skelly && !me.skellyRequiem && requiemWallFirst(skulls, hunters, state.timeRemaining, myWall, me.wCooldown, army);
+  const startWorth = skelly && !me.skellyRequiem && requiemWorthStarting(skulls, hunters, state.timeRemaining, myWall, army);
+  const keep = me.skellyRequiem && requiemWorthKeeping(skulls);
+  // The teacher's E press (ai.ts): off once every skull is up, or early to run out of a hit or a
+  // fist; on once the army is ready behind a fresh wall, ready, and not into a raging Boar, a
+  // ball about to land, a crawl it could not leave in time or a fist coming down
+  const toggleNow = me.skellyRequiem
+    ? !keep || dropCrawl || handSpots.length > 0
+    : startWorth &&
+      !wallFirst &&
+      me.ultCooldown <= 0 &&
+      me.jumpTimer <= 0 &&
+      world[W_ERAGE] === 0 &&
+      !crawlTrap &&
+      !(primary >= 0 && primaryTta < 0.32) &&
+      handSpots.length === 0;
+  put(flag(me.skellyRequiem));
+  put(flag(me.skellyRequiem ? keep : startWorth));
+  put(flag(toggleNow));
+  put(flag(armyReady));
+  put(flag(wallFirst));
+  put(flag(skelly && wallCoversRequiem(myWall)));
+  put(me.skellyHandsLockTimer / REQUIEM_QW_UNLOCK_SEC);
+  put(skulls / SKULL_MAX_PER_TEAM);
+  put(Math.min(2, myHud.skeletonCount / 4));
+  put(flag(latchedOn));
+  put(flag(hunters));
+  put(flag(cover !== null && cover.hp > 0 && cover.maxDuration - cover.age > 1));
+  put(rel(myWallX, me.x));
+  put(myWallHp / BONE_WALL_MAX_HP);
+  put(myWallLife / BONE_WALL_DURATION_SEC);
+  put(Math.min(1, onTheirWay / 4));
+  put(
+    flag(
+      world[W_ERAY] > 0 ||
+        world[W_EHAND] > 0 ||
+        world[W_EGKCAST] > 0 ||
+        world[W_ESLAP] > 0 ||
+        world[W_EHELL] > 0 ||
+        world[W_EBURN] > 0 ||
+        world[W_ERAGE] > 0,
+    ),
+  );
+  let anyBall = false;
+  for (let s = 0; s < THREAT_SLOTS; s++) if (counted(world, W_THREATS + s * THREAT_FIELDS, trade)) anyBall = true;
+  put(flag(anyBall));
+  // Theirs: a Requiem (their skeletons run twice as fast), and the Bone Wall in front of them (a beam into it is knocked off)
+  const eWallX = world[W_EWALLX];
+  put(world[W_EREQ]);
+  put(rel(eWallX, me.x));
+  put(rel(eWallX, ex));
+  put(flag(eWallX !== NONE_X && Math.abs(eWallX - ex) < BONE_WALL_HALF_WIDTH + 0.3));
+  put(world[W_EWALLHITS] / BONE_WALL_MAX_HP);
+  // Enemy skeletons coming at us (soonest first): where they cross our line, when, latched, in our
+  // lane, and hunters (raised by Requiem: they come wherever we go)
+  for (let k = 0; k < SKEL_SLOTS; k++) {
+    const r = k < skeletons.length ? skeletons[k] : null;
+    put(flag(r !== null));
+    put(r ? rel(r.arrivalX, me.x) : 1.5);
+    put(r ? Math.min(1, r.tta / SKELETON_HORIZON_SEC) : 1);
+    put(flag(r !== null && r.latched));
+    put(flag(r !== null && Math.abs(r.arrivalX - me.x) < r.half + 0.15));
+    put(flag(r !== null && r.hunter));
+  }
+  // The teacher's skeleton escape (tactics.skeletonEscapeX): run from a latched one, step out of the lane of one about to latch
+  const ballLanes: TimedLane[] = [];
+  for (let s = 0; s < THREAT_SLOTS; s++) {
+    const base = W_THREATS + s * THREAT_FIELDS;
+    if (!counted(world, base, trade) || world[base + 1] >= 1.2) continue;
+    const half = me.radius + world[base + 2] + LANE_PAD;
+    ballLanes.push(timedLane(world[base] - half, world[base] + half, world[base + 1], world[base + 11], world[base + T_COST] + me.inkStacks));
+  }
+  const escapeX = skeletons.length > 0 ? skeletonEscapeX(skeletons, me.x, me.vx, speed, ballLanes, lo, hi) : null;
+  put(flag(escapeX !== null));
+  put(escapeX !== null ? rel(escapeX, me.x) : 0);
+  put(escapeX !== null ? Math.sign(escapeX - me.x) : 0);
+  // A hunter on us, or about to be: only a ball stopper (Flick, Aegis, Soul Siphon) or a ball gets rid of it
+  put(flag(hunterAtUs(skeletons)));
+
+  // An enemy Yarn Patch on our line (7): the teacher keeps out of it and never walks across it
+  // (the way out: its nearer edge that stays on the court)
+  put(flag(yarnPatch !== null));
+  put(yarnPatch ? rel(yarnPatch.a, me.x) : 0);
+  put(yarnPatch ? rel(yarnPatch.b, me.x) : 0);
+  put(yarnPatch ? Math.min(1, yarnPatch.from / CAT_YARN_PATCH_LOB_DURATION_SEC) : 0);
+  put(yarnPatch ? Math.min(1, yarnPatch.to / CAT_YARN_PATCH_DURATION_SEC) : 0);
+  const inPatch = yarnPatch !== null && me.x > yarnPatch.a && me.x < yarnPatch.b;
+  put(flag(inPatch));
+  put(
+    inPatch && yarnPatch
+      ? Math.sign(yarnPatchExitX(yarnPatch, me.x, me.x, PLAYER_MIN_X + 0.35, PLAYER_MAX_X - 0.35) - me.x)
+      : 0,
+  );
 
   if (i !== OBS_SIZE) throw new Error(`observation size ${i} != OBS_SIZE ${OBS_SIZE}`);
   return out;

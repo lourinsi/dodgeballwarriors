@@ -11,7 +11,7 @@ export interface SunrayBeam {
   dirZ: number;
   /** Start-to-tip length */
   length: number;
-  /** True when anchored and terminated inside Demzo's mouth (nothing behind the tip takes damage) */
+  /** True when the beam ends at a hard endpoint; nothing beyond the tip takes damage */
   truncated?: boolean;
 }
 
@@ -65,7 +65,7 @@ export function sunrayBeam(
   };
 }
 
-/** Live Sunray beam for `sun`, anchored and truncated at `opponent`'s mouth while gulped */
+/** Live Sunray beam for `sun`, clipped at a Bone Wall/Winion or anchored at Demzo's mouth */
 export function fighterSunrayBeam(
   sun: Readonly<FighterState>,
   opponent?: Readonly<FighterState>,
@@ -74,7 +74,13 @@ export function fighterSunrayBeam(
     opponent && opponent.demzoGulpingSunray
       ? { x: opponent.demzoMouthX, z: opponent.demzoMouthZ }
       : null;
-  return sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, anchor);
+  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, anchor);
+  if (!anchor && (sun.sunrayWallId !== 0 || sun.sunrayWinionId !== 0)) {
+    const stopDistance = sun.sunrayWinionId !== 0 ? sun.sunrayWinionDistance : sun.sunrayWallDistance;
+    beam.length = Math.min(beam.length, stopDistance);
+    beam.truncated = true;
+  }
+  return beam;
 }
 
 /**
@@ -102,7 +108,7 @@ export function closestPointOnSunray(
 /**
  * Whether a warrior of body `radius` at (x, z) touches the drawn beam: the beam is a
  * capsule (its glow width, rounded at the tip), so anything the animation overlaps is hit.
- * When `beam.truncated` is true (gulped into Demzo's mouth), nothing past the tip is hit.
+ * When `beam.truncated` is true, nothing past the tip is hit.
  * `extra` widens it (the AI uses that as a safety margin).
  */
 export function sunrayHitsBody(beam: SunrayBeam, x: number, z: number, radius: number, extra = 0): boolean {

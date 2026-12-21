@@ -1,4 +1,4 @@
-import { SLOW_SPEED_MULT } from '../constants';
+import { FIGHTER_MOVE_SPEED } from '../constants';
 import {
   GK_AEGIS_COOLDOWN_SEC,
   GK_PARRY_MAX_HITS,
@@ -13,8 +13,11 @@ import {
   GODS_HAND_DAMAGE,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_RAISE_SEC,
+  GODS_HAND_STUN_ENABLED,
+  GODS_HAND_STUN_SEC,
   GODS_HAND_WALL_DAMAGE,
 } from './constants/gods_knight_skills';
+import { HELLFIRE_GUARD_ABSORB, HELLFIRE_GUARD_SHRINK_MULT } from './constants/demzo_skills';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
 
@@ -26,7 +29,7 @@ function canThrowSword(fighter: FighterState): boolean {
   return fighter.gkCastTimer <= 0;
 }
 
-/** Q: Sacred Sword - pierces (10 dmg on its first hit, then 5 dmg / 1s contact), then plants at the far baseline for 1.5s */
+/** Q: Sacred Sword - pierces (10 dmg on its first hit, then 3 dmg / 1s contact), then plants at the far baseline */
 function throwSword(fighter: FighterState, sim: GameSimulation): void {
   if (!canThrowSword(fighter)) return;
   sim.spawnProjectile(fighter, {
@@ -36,7 +39,8 @@ function throwSword(fighter: FighterState, sim: GameSimulation): void {
     damage: GK_SWORD_HIT_DAMAGE,
     pierce: true,
     isSword: true,
-    // Mr. Eyeballs: the 1st one it kills halves it, the 2nd stops it
+    remainingPlants: 1,
+    // Mr. Eyeballs: cuts through the 1st unreduced (immune to damage & size reduction), stopped by the 2nd
     winionTough: true,
   });
 }
@@ -79,14 +83,14 @@ function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
  *                          Independent of Q (he keeps throwing behind it); the cooldown
  *                          starts when it drops.
  *  E God's Hand   (4.3s after cast): fist strikes the enemy baseline at your x. Center = slam
- *                          (12 + 2s 85% slow); near an edge = a 2-unit punch at that edge
+ *                          (12 dmg + stun and slow); near an edge = a 2-unit punch at that edge
  *                          that hurls a target into the far wall (+5), or whiffs.
  */
 export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
   id: 'gods_knight',
   name: "God's Knight",
   maxHp: 100,
-  baseMoveSpeed: 7.6,
+  baseMoveSpeed: FIGHTER_MOVE_SPEED,
   attackInterval: GK_SWORD_COOLDOWN_SEC,
   projectileVisual: 'gk_sword',
   taunts: ['For glory!', 'Kneel!', 'By divine right!', 'Deus vult!'],
@@ -101,7 +105,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     extraTags: ['dps'],
     shortLabel: 'Sword',
     description:
-      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. It plants at the far baseline as a ${GK_SWORD_GROUND_SEC}s hazard (${GK_SWORD_TICK_DAMAGE} dps). It cuts through one Mr. Eyeball (halving its damage and size) and is stopped by a second. Several swords can be out at once, and you keep throwing with the shield up. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
+      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. Immune to damage and size reduction from blocks and walls. Sends alive Skeletons straight to heaven. Sticks to Bone Walls when impact < wall HP (pausing its planted duration until detached) and plants at the far baseline as a ${GK_SWORD_GROUND_SEC}s hazard. Cuts through one Mr. Eyeball unreduced and is stopped by a second. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: throwSword,
   canPrimary: canThrowSword,
@@ -110,7 +114,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'AEGIS',
     icon: '🛡️',
-    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry (it breaks early once it has blocked ${GK_PARRY_MAX_HITS} hits, the first one included): every ball or Hellfire column that reaches you is launched diagonally across the court, away from the side you stand on, and bounces off the side walls. It also blocks a Sunray (knocking the beam just off you) and a Tentacle Slap. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
+    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry (it breaks early once it has blocked ${GK_PARRY_MAX_HITS} hits, the first one included): balls are launched diagonally across the court, away from the side you stand on, and bounce off the side walls. Hellfire is not returned: the shield deflects it sideways, halves its damage and shrinks it to ${Math.round(HELLFIRE_GUARD_SHRINK_MULT * 100)}%; its ${HELLFIRE_GUARD_ABSORB}th guard hit consumes it. The shield also blocks a Sunray (knocking the beam just off you) and a Tentacle Slap. Skelly Belly skeletons activate the parry and are sent to heaven when they reach you, without counting as parry hits. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
     maxCooldown: GK_AEGIS_COOLDOWN_SEC,
     onUse: raiseAegis,
   },
@@ -120,7 +124,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     shortLabel: 'HAND',
     icon: '✊',
     description:
-      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the enemy baseline at your x. You keep moving at full speed while you cast. Center = slam (${GODS_HAND_DAMAGE} dmg + 2s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (${GODS_HAND_DAMAGE} + ${GODS_HAND_WALL_DAMAGE} wall slam + 2s slow), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown once the cast finishes.`,
+      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the enemy baseline at your x. You keep moving at full speed while you cast. If it lands on a fighter, it cannot be blocked or dodged, even by a leap, and brings Cat back to the ground. Center = slam (${GODS_HAND_DAMAGE} dmg + ${GODS_HAND_STUN_SEC}s ${GODS_HAND_STUN_ENABLED ? 'stun (locks abilities)' : 'slow'} and slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (${GODS_HAND_DAMAGE} + ${GODS_HAND_WALL_DAMAGE} wall slam, plus the same stun and slow), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown once the cast finishes.`,
     maxCooldown: GODS_HAND_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'skill',

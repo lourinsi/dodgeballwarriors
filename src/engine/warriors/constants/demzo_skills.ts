@@ -29,12 +29,23 @@ export const DEMZO_GRAB_SEC = 0.25;
 /** Digesting: only Soul Siphon itself waits it out */
 export const DEMZO_DIGEST_SEC = 2.0;
 
-/** E Hellfire Firestorm: cooldown starts when the cast finishes (1.5s cast + 5.5s CD = 7.0s cycle) */
-export const HELLFIRE_COOLDOWN_SEC = 5.5;
+/** E Hellfire Firestorm: cooldown starts when the cast finishes (1.5s cast + 6.0s CD = 7.5s cycle) */
+export const HELLFIRE_COOLDOWN_SEC = 6.0;
 /** Demzo spews the firestorm this long (no slow: he moves and casts Q / W freely) */
 export const HELLFIRE_CAST_SEC = 1.5;
 export const HELLFIRE_TICK_DAMAGE = 5;
 export const HELLFIRE_TICK_SEC = 0.25;
+/** Guard hits (Mr. Eyeball, Bone Wall, Divine Aegis) before a Hellfire column is consumed */
+export const HELLFIRE_GUARD_ABSORB = 3;
+/** Size multiplier applied per surviving guard hit (width, depth, height) */
+export const HELLFIRE_GUARD_SHRINK_MULT = 0.8;
+/** Flicked by Hentopius: Hentopius burns for 1 HP every second for 3 seconds as Hellfire returns */
+export const HELLFIRE_FLICKED_TICK_DAMAGE = 1;
+export const HELLFIRE_FLICKED_TICK_SEC = 1.0;
+export const HELLFIRE_FLICKED_BURN_SEC = 3.0;
+/** Hellfire ignites Bone Walls, adding one hit of damage per second for three seconds */
+export const HELLFIRE_WALL_BURN_SEC = 3.0;
+export const HELLFIRE_WALL_TICK_SEC = 1.0;
 /** Very slow creep: ~6s from baseline to baseline */
 export const HELLFIRE_SPEED = 2.0;
 /**

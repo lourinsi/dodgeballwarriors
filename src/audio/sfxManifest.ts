@@ -68,6 +68,19 @@ export type SoundCueId =
   | 'witch_regen_voice'
   | 'witch_heal_tick'
   | 'witch_regen_stop'
+  | 'skelly_hurt'
+  | 'skelly_taunt'
+  | 'skelly_ball_throw'
+  | 'skelly_ball_land'
+  | 'bone_wall_up'
+  | 'bone_wall_hit'
+  | 'bone_wall_break'
+  | 'skeleton_death'
+  | 'requiem_start'
+  | 'requiem_revive'
+  | 'requiem_end'
+  | 'requiem_empty'
+  | 'heaven_ascension'
   | 'bgm_battle';
 
 export interface SoundCueConfig {
@@ -751,6 +764,129 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     minGapSec: 3,
   },
 
+  /*
+   * Skelly Belly has no recorded clips yet: every cue below is synthesized procedurally by
+   * the sound manager (bone clicks, femur cracks, a dark faux choir, bass pulses and a harp chime).
+   * `volume` scales the synth.
+   */
+
+  /** Bony "oof" */
+  skelly_hurt: {
+    id: 'skelly_hurt',
+    bus: 'voice',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 0.6,
+  },
+
+  /** "Nyeh-heh-heh" plus a rattle */
+  skelly_taunt: {
+    id: 'skelly_taunt',
+    bus: 'voice',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 6,
+  },
+
+  /** Skeleton Ball lobbed: a handful of bones rattling in the air */
+  skelly_ball_throw: {
+    id: 'skelly_ball_throw',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.85,
+    minGapSec: 0.3,
+  },
+
+  /** The ball lands past midcourt and cracks open; a mini skeleton hops out */
+  skelly_ball_land: {
+    id: 'skelly_ball_land',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.8,
+    minGapSec: 0.3,
+  },
+
+  /** Femurs clatter up into a wall */
+  bone_wall_up: {
+    id: 'bone_wall_up',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 0.5,
+  },
+
+  /** Crunchy bone crack when the wall soaks a hit */
+  bone_wall_hit: {
+    id: 'bone_wall_hit',
+    bus: 'sfx',
+    clips: [],
+    volume: 1,
+    minGapSec: 0.08,
+  },
+
+  /** The wall falls apart (a skeleton climbs out of the pile) */
+  bone_wall_break: {
+    id: 'bone_wall_break',
+    bus: 'sfx',
+    clips: [],
+    volume: 1,
+    minGapSec: 0.2,
+  },
+
+  /** A mini skeleton is knocked into a pile of bones */
+  skeleton_death: {
+    id: 'skeleton_death',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.75,
+    minGapSec: 0.12,
+  },
+
+  /** Requiem on: a sub boom and a low, dramatic dark-choir aura hum swelling up */
+  requiem_start: {
+    id: 'requiem_start',
+    bus: 'sfx',
+    clips: [],
+    volume: 1,
+    minGapSec: 1,
+  },
+
+  /** A skull rises: a bassy pulse, bones snapping together, a short choir stab */
+  requiem_revive: {
+    id: 'requiem_revive',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.85,
+    minGapSec: 0.3,
+  },
+
+  /** Requiem off: the choir sighs down and the aura blows out */
+  requiem_end: {
+    id: 'requiem_end',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 0.5,
+  },
+
+  /** Requiem on with nobody to raise or command: record scratch, a deflating "pfffft", an awkward "dink" */
+  requiem_empty: {
+    id: 'requiem_empty',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 1.5,
+  },
+
+  /** Taken to Heaven: sparkly harp chime */
+  heaven_ascension: {
+    id: 'heaven_ascension',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.85,
+    minGapSec: 0.25,
+  },
+
   bgm_battle: {
     id: 'bgm_battle',
     bus: 'bgm',
@@ -838,6 +974,7 @@ export const WARRIOR_VOICE: Readonly<Record<string, { hurt: SoundCueId; taunt: S
   demzo: { hurt: 'demzo_hurt', taunt: 'demzo_taunt' },
   gods_knight: { hurt: 'gk_hurt', taunt: 'gk_taunt' },
   witch: { hurt: 'witch_hurt', taunt: 'witch_taunt' },
+  skelly_belly: { hurt: 'skelly_hurt', taunt: 'skelly_taunt' },
 };
 
 /** Throw cue by projectile visual (skills sound different from the basic toss) */
@@ -847,9 +984,11 @@ export const THROW_CUE_BY_VISUAL: Readonly<Record<string, SoundCueId>> = {
   demzo_ember: 'demzo_ember',
   gk_sword: 'gk_sword_throw',
   winion_eyeball: 'winion_eyeball',
+  cat_hairball: 'cat_yarn',
   cat_yarn: 'cat_yarn',
   fastboy_bolt: 'fastboy_bolt',
   witch_hex: 'witch_hex',
+  skelly_ball: 'skelly_ball_throw',
 };
 
 /**

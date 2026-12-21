@@ -709,6 +709,7 @@ function pickActor(round: number, rng: () => number): Actor {
 function roundJobs(round: number, options: TrainOptions): CollectJob[] {
   const jobs: CollectJob[] = [];
   for (const mode of MODES) {
+    // Keep the full ordered product: a === b is the mirror-match training case (Cat vs Cat, etc.).
     for (const a of PLAYABLE_WARRIOR_IDS) {
       for (const b of PLAYABLE_WARRIOR_IDS) {
         for (let game = 0; game < options.games; game++) {

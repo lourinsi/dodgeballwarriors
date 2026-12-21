@@ -201,11 +201,13 @@ interface BaseTransform {
 
 interface FlashEntry {
   material: MeshStandardMaterial;
+  baseColor: Color;
   baseEmissive: Color;
   baseIntensity: number;
 }
 
 const FLASH_COLOR = new Color('#ffffff');
+const YARN_SLOW_TINT = new Color('#c084fc');
 const LANDING_SQUASH_SEC = 0.18;
 
 export interface WarriorShellProps {
@@ -245,6 +247,7 @@ export function WarriorShell({
   const elevatedRef = useRef<Group>(null);
   const bodyPivotRef = useRef<Group>(null);
   const stunRef = useRef<Group>(null);
+  const burnRef = useRef<Group>(null);
   const ultFloorRef = useRef<Group>(null);
   const ultPulseMatRef = useRef<MeshBasicMaterial>(null);
   const ultRuneRef = useRef<Mesh>(null);
@@ -309,6 +312,7 @@ export function WarriorShell({
           seen.add(m);
           entries.push({
             material: m,
+            baseColor: m.color.clone(),
             baseEmissive: m.emissive.clone(),
             baseIntensity: m.emissiveIntensity,
           });
@@ -402,6 +406,17 @@ export function WarriorShell({
       if (slowed) {
         stun.rotation.y = t * 5.5;
         stun.position.y = 1.62 * (fighter.warriorId === 'demzo' ? siphonScale(fighter.siphonStacks) : 1) + Math.sin(t * 7) * 0.04;
+      }
+    }
+
+    const burn = burnRef.current;
+    if (burn) {
+      const burning = fighter.hellfireBurnTimer > 0 && fighter.hp > 0;
+      burn.visible = burning;
+      if (burning) {
+        burn.rotation.y = t * 1.6;
+        const pulse = 1 + Math.sin(t * 12) * 0.08;
+        burn.scale.set(pulse, pulse, pulse);
       }
     }
 
@@ -620,6 +635,12 @@ export function WarriorShell({
       flashingRef.current = false;
     }
 
+    const yarnTint = fighter.yarnTangled && isSlowed(fighter);
+    for (const e of flashRef.current) {
+      e.material.color.copy(e.baseColor);
+      if (yarnTint) e.material.color.lerp(YARN_SLOW_TINT, 0.14);
+    }
+
     // ---- Ultimate ready: glowing parts, floor ring + rune ring, motes, halo ----
     if (ultSignal) {
       const live = state.phase === 'playing' || state.phase === 'countdown';
@@ -829,6 +850,37 @@ export function WarriorShell({
             <torusGeometry args={[0.36, 0.012, 6, 32]} />
             <meshBasicMaterial color="#c4b5fd" transparent opacity={0.6} depthWrite={false} />
           </mesh>
+        </group>
+        <group ref={burnRef} position={[0, 0.08, 0]} visible={false}>
+          {[
+            { x: 0, y: 0.52, z: 0, size: 0.24 },
+            { x: -0.29, y: 0.36, z: 0.08, size: 0.18 },
+            { x: 0.28, y: 0.42, z: -0.04, size: 0.2 },
+          ].map((flame, i) => (
+            <group key={i} position={[flame.x, flame.y, flame.z]}>
+              <mesh>
+                <coneGeometry args={[flame.size, flame.size * 2.4, 7]} />
+                <meshBasicMaterial
+                  color={i === 0 ? '#f97316' : '#dc2626'}
+                  transparent
+                  opacity={0.78}
+                  depthWrite={false}
+                  blending={AdditiveBlending}
+                  toneMapped={false}
+                />
+              </mesh>
+              <mesh position={[0, -0.08, 0.015]} scale={[0.52, 0.7, 0.52]}>
+                <coneGeometry args={[flame.size * 0.64, flame.size * 1.55, 7]} />
+                <meshBasicMaterial
+                  color="#fef08a"
+                  transparent
+                  opacity={0.78}
+                  depthWrite={false}
+                  toneMapped={false}
+                />
+              </mesh>
+            </group>
+          ))}
         </group>
       </group>
     </group>

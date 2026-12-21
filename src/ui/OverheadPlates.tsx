@@ -2,7 +2,7 @@ import type { RefObject } from 'react';
 import { getTeamPalette } from '../engine/constants';
 import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../engine/warriors/constants/boar_skills';
 import type { Team } from '../engine/types';
-import type { OverheadHoldKind } from '../scene/BattleEntities';
+import type { OverheadCaptionTone, OverheadHoldKind } from '../scene/BattleEntities';
 
 export type OverheadPlateDomRefs = [HTMLDivElement | null, HTMLDivElement | null];
 
@@ -17,6 +17,8 @@ export interface OverheadPlateFrame {
   visible: boolean;
   /** Gag caption floating above the plate (e.g. Fastboy's cramp lines), or null */
   caption: string | null;
+  /** How the caption is dressed (Skelly Belly's Requiem barks), or null for the usual gag pill */
+  captionTone: OverheadCaptionTone | null;
   /** Iron Hide armor left while it is on (0 hides the bar) */
   armor: number;
   /** Boar Rage damage shield left (0 hides the bar) */
@@ -33,6 +35,7 @@ interface PlateCache {
   ult: boolean;
   shown: boolean;
   caption: string | null;
+  captionTone: OverheadCaptionTone | null;
   armor: number;
   shield: number;
   hold: string | null;
@@ -48,7 +51,18 @@ const plateCache = new WeakMap<HTMLDivElement, PlateCache>();
 export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame): void {
   let cache = plateCache.get(el);
   if (!cache) {
-    cache = { text: '', pct: -1, ult: false, shown: false, caption: null, armor: -1, shield: -1, hold: null, holdKind: null };
+    cache = {
+      text: '',
+      pct: -1,
+      ult: false,
+      shown: false,
+      caption: null,
+      captionTone: null,
+      armor: -1,
+      shield: -1,
+      hold: null,
+      holdKind: null,
+    };
     plateCache.set(el, cache);
   }
   if (cache.shown !== frame.visible) {
@@ -104,17 +118,23 @@ export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame
     cache.hold = frame.hold;
     cache.holdKind = frame.holdKind;
   }
-  if (frame.caption !== cache.caption) {
+  if (frame.caption !== cache.caption || frame.captionTone !== cache.captionTone) {
+    const lineChanged = frame.caption !== cache.caption;
     cache.caption = frame.caption;
+    cache.captionTone = frame.captionTone;
     const cap = el.querySelector<HTMLElement>('[data-plate-caption]');
     if (cap) {
+      if (frame.captionTone) cap.dataset.tone = frame.captionTone;
+      else delete cap.dataset.tone;
       cap.textContent = frame.caption ?? '';
       cap.style.display = frame.caption ? '' : 'none';
       // Re-trigger the pop-in wobble each time the line changes
-      cap.classList.remove('is-new');
-      if (frame.caption) {
-        void cap.offsetWidth;
-        cap.classList.add('is-new');
+      if (lineChanged) {
+        cap.classList.remove('is-new');
+        if (frame.caption) {
+          void cap.offsetWidth;
+          cap.classList.add('is-new');
+        }
       }
     }
   }

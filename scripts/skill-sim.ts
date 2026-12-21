@@ -13,8 +13,10 @@
  *  - What it is worth (POINTS): every match is played again with one skill of one fighter
  *    switched off (same sides, same AI noise). POINTS = the warrior's win rate with all its
  *    skills minus its win rate without that one.
+ * Witch's Winion lifesteal is credited to W; Cursed Ritual's self-drain is credited to E.
  *
- * Every warrior fights every other warrior; both fighters use the same difficulty.
+ * Every warrior fights every other warrior; both fighters use the same difficulty. Every
+ * number is reported per mode and per difficulty, then for all chosen difficulties together.
  */
 import { writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -22,9 +24,10 @@ import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { computeAiInput, computeHeuristicAiInput } from '../src/engine/ai';
-import { hasTrainedPolicyWeights, loadTrainedWeights } from '../src/engine/ai/policyNet';
+import { hasTrainedPolicyWeights, loadTrainedWeights, quietTrainedWeightsNotes } from '../src/engine/ai/policyNet';
 import { COUNTDOWN_SEC, MATCH_DURATION_SEC, SIMULATION_STEP_SEC } from '../src/engine/constants';
 import { GameSimulation } from '../src/engine/simulation';
+import { isBoarRaging } from '../src/engine/warriors/boar';
 import { createEmptyPlayerInput } from '../src/engine/types';
 import type {
   AiDifficulty,
@@ -34,6 +37,7 @@ import type {
   PlayerInput,
   Projectile,
   SimEvent,
+  Skeleton,
   Team,
   Winion,
 } from '../src/engine/types';
@@ -112,9 +116,13 @@ What the columns mean (per game, from the matches where nothing is switched off)
   HIT%         share of its shots that touched the opponent; for a skill without shots,
                share of casts that went on to deal damage
   CC           seconds of stun / slow put on the opponent
-  STOPPED      enemy shots or beams it stopped: parried, flicked, burned up, eaten,
-               absorbed by a Winion, leapt over
+  BLKS         blocks: enemy shots or beams it stopped (parried, flicked, burned up, eaten,
+               absorbed by a Winion or a Bone Wall, leapt over)
   HP           HP it kept its own warrior: armor / shield soak + healing - HP paid to cast
+
+Every mode gets one set of tables per difficulty (each stat, POINTS included, for that
+difficulty alone), then, with more than one difficulty, the same tables for all of them
+together, POINTS by difficulty and BLKS/G by difficulty.
 
 Switching a skill off: Q never throws (in Auto that also stops the throws other skills ride
 on: Speed of Sound bolts, raging boulders), W never casts (Boar starts without his Iron
@@ -206,7 +214,7 @@ function parseOptions(argv: string[]): SkillOptions | null {
 // Skills
 // =====================================================================================
 
-/** The skill in `slot` for this warrior in this mode, or null (Cat has no W in Auto) */
+/** The skill in `slot` for this warrior in this mode, or null when the slot is unavailable */
 function skillName(warriorId: string, slot: Slot, mode: GameplayMode): string | null {
   const def = getWarriorDefinition(warriorId);
   if (slot === 'q') return def.primary?.name ?? 'Throw';
@@ -312,15 +320,15 @@ interface SkillTally {
   damage: number;
   /** Seconds of stun / slow put on the opponent */
   cc: number;
-  /** Enemy shots / beams it stopped */
-  stopped: number;
+  /** Enemy shots / beams it blocked (BLKS: parried, flicked, burned up, eaten, absorbed, leapt over) */
+  blocks: number;
   /** HP kept: soak + healing - HP paid */
   hp: number;
 }
 
 type TeamTallies = Record<Slot, SkillTally>;
 
-const emptyTally = (): SkillTally => ({ casts: 0, castsHit: 0, arms: 0, shots: 0, shotsHit: 0, damage: 0, cc: 0, stopped: 0, hp: 0 });
+const emptyTally = (): SkillTally => ({ casts: 0, castsHit: 0, arms: 0, shots: 0, shotsHit: 0, damage: 0, cc: 0, blocks: 0, hp: 0 });
 const emptyTeam = (): TeamTallies => ({ q: emptyTally(), w: emptyTally(), e: emptyTally() });
 
 /** Which fighter's which skill */
@@ -351,8 +359,10 @@ const touched = new WeakSet<Projectile>();
 let source: Credit | null = null;
 /** A projectile hit's damage, waiting for applyProjectileEffects to name the ball */
 let unclaimed = 0;
-/** Classic: the slot of the throw being made (Cat's W is a plain throw) */
+/** Classic: the slot of the throw being made (a warrior without a W skill throws plainly from W) */
 let throwSlot: 'q' | 'w' | null = null;
+/** Skeleton Balls (Skelly Belly Q) whose skeleton has struck the opponent: a hit for that shot */
+const skeletonBallHits = new Set<number>();
 
 const flagRow = (): Record<Slot, boolean> => ({ q: false, w: false, e: false });
 
@@ -382,6 +392,7 @@ const otherTeam = (team: Team): Team => (team === 0 ? 1 : 0);
 
 /** The skill a fresh projectile belongs to */
 function slotOfShot(fighter: FighterState, proj: Projectile): Slot {
+  if (proj.skillSlot) return proj.skillSlot;
   if (proj.visualType === 'fastboy_homing') return 'w';
   if (proj.visualType === 'demzo_hellfire') return 'e';
   if (proj.rageMud) return 'e';
@@ -467,7 +478,7 @@ function installHooks(): void {
         if (rec) {
           shotOf.set(proj, { team: defender.team, slot: 'w' });
           returned.add(proj);
-          rec.tallies[defender.team].w.stopped += 1;
+          rec.tallies[defender.team].w.blocks += 1;
         }
         return result;
       },
@@ -506,6 +517,12 @@ function installHooks(): void {
         rec.tallies[source.team][source.slot].cc += durationSec;
       }
       return original.call(this, target, durationSec, ...rest);
+    },
+  );
+  hook('yarnPatchTangle', (original) =>
+    function (this: GameSimulation, cat: FighterState, target: FighterState, dt: number, ...rest: unknown[]) {
+      if (rec && !isBoarRaging(target)) rec.tallies[cat.team].e.cc += dt;
+      return within(original, this, [cat, target, dt, ...rest], { team: cat.team, slot: 'e' });
     },
   );
   // Skills whose own code deals the damage (no projectile)
@@ -548,6 +565,18 @@ function installHooks(): void {
       return result;
     },
   );
+  // Skelly Belly's skeletons swing in melee: credited to the skill that made each one (Q ball,
+  // W wall crumbling, E revive); a Q ball counts as a hit once its skeleton strikes
+  hook('skeletonSwingHit', (original) =>
+    function (this: GameSimulation, owner: FighterState, target: FighterState, skel: Skeleton, ...rest: unknown[]) {
+      const credit: Credit = { team: owner.team, slot: skel.sourceSlot };
+      if (rec && skel.sourceSlot === 'q' && skel.sourceProjId > 0 && !skeletonBallHits.has(skel.sourceProjId)) {
+        skeletonBallHits.add(skel.sourceProjId);
+        rec.tallies[owner.team].q.shotsHit += 1;
+      }
+      return within(original, this, [owner, target, skel, ...rest], credit);
+    },
+  );
   hook('noteSkillCast', (original) =>
     function (this: GameSimulation, fighter: FighterState, slot: 'w' | 'e', ...rest: unknown[]) {
       if (rec) {
@@ -573,15 +602,18 @@ function recordEvent(event: SimEvent, warriors: readonly [string, string]): void
       break;
     case 'soul_eat':
       t[event.team].w.hp += event.hpGained;
-      t[event.team].w.stopped += 1;
+      t[event.team].w.blocks += 1;
       break;
     case 'sunray_gulp_tick':
       t[event.team].w.hp += event.hpGained;
       break;
     case 'sunray_gulp_start':
-      t[event.team].w.stopped += 1;
+      t[event.team].w.blocks += 1;
       break;
     case 'witch_heal':
+      t[event.team][event.label === 'WINION' ? 'w' : 'e'].hp += event.amount;
+      break;
+    case 'cat_leap_heal':
       t[event.team].e.hp += event.amount;
       break;
     case 'hp_cost':
@@ -590,20 +622,32 @@ function recordEvent(event: SimEvent, warriors: readonly [string, string]): void
     case 'wind_burn': {
       // `team` owns what burned up: the Sun is the other side
       const sun = otherTeam(event.team);
-      if (warriors[sun] === 'sun') t[sun].w.stopped += 1;
+      if (warriors[sun] === 'sun') t[sun].w.blocks += 1;
       break;
     }
     case 'winion_death':
-      if (!event.expired) t[event.team].w.stopped += 1;
+      if (!event.expired) t[event.team].w.blocks += 1;
       break;
+    case 'bone_wall_hit':
+      t[event.team].w.blocks += 1;
+      break;
+    case 'bone_wall_break':
+      // The hit that broke it (a wall that just ran out of time stopped nothing more)
+      if (!event.expired) t[event.team].w.blocks += 1;
+      break;
+    case 'skull_cremated': {
+      const demzo = otherTeam(event.team);
+      if (warriors[demzo] === 'demzo') t[demzo].e.blocks += 1;
+      break;
+    }
     case 'dodge':
       // Balls passing under an airborne / dashing fighter: Cat Leap, Boar's Rage dash
-      t[event.team].e.stopped += 1;
+      t[event.team].e.blocks += 1;
       break;
     case 'shield_deflect':
     case 'tentacle_deflect':
       // Balls are counted by the parry hooks; a knocked-aside Sunray only shows here
-      if (event.kind === 'sunray') t[event.team].w.stopped += 1;
+      if (event.kind === 'sunray') t[event.team].w.blocks += 1;
       break;
     default:
       break;
@@ -634,8 +678,16 @@ function aiView(state: Readonly<GameState>, noiseShift: number): Readonly<GameSt
  */
 function switchOff(job: MatchJob): () => void {
   const off = job.off;
-  if (!off || off.slot === 'e' || job.mode === 'classic') return () => {};
+  if (!off) return () => {};
   const def = getWarriorDefinition(job.warriors[off.team]);
+  if (off.slot === 'e') {
+    const enabled = def.ultimate.enabled;
+    def.ultimate.enabled = false;
+    return () => {
+      def.ultimate.enabled = enabled;
+    };
+  }
+  if (job.mode === 'classic') return () => {};
   if (off.slot === 'q') {
     const cycle = def.onAutoAttackCycle;
     def.onAutoAttackCycle = () => {};
@@ -660,6 +712,7 @@ function playMatch(job: MatchJob): MatchResult {
   rec = off === null ? newRecorder() : null;
   unclaimed = 0;
   source = null;
+  skeletonBallHits.clear();
   try {
     const sim = new GameSimulation(warriors);
     sim.reset(warriors, 'countdown', mode);
@@ -777,6 +830,8 @@ function runInWorkers(jobs: MatchJob[], threads: number, onProgress: (done: numb
 // Worker thread: play every chunk the main thread sends and send the results back
 if (!isMainThread && (workerData as { skillSimWorker?: boolean } | null)?.skillSimWorker && parentPort) {
   const port = parentPort;
+  // A stale trainedWeights.json is reported once, by the main thread
+  quietTrainedWeightsNotes();
   const weights = loadTrainedWeights();
   port.on('message', (chunk: MatchJob[]) => {
     void weights.then(() => port.postMessage(chunk.map(playMatch)));
@@ -787,20 +842,27 @@ if (!isMainThread && (workerData as { skillSimWorker?: boolean } | null)?.skillS
 // Numbers per skill
 // =====================================================================================
 
-/** One warrior's one skill in one mode, summed over the chosen difficulties */
-interface SkillSummary {
-  mode: GameplayMode;
-  warriorId: string;
-  slot: Slot;
-  skill: string;
+/** One warrior's one skill in one mode, over one difficulty or all the chosen ones */
+interface SkillNumbers {
   /** Unchanged matches this warrior played */
   games: number;
   total: SkillTally;
   /** Win rate (draw = half) with every skill, in 0..1 */
   winWith: number;
-  /** POINTS over every chosen difficulty, and per difficulty (null: no replays) */
+  /** POINTS (null: no replays) */
   worth: Worth | null;
-  byDifficulty: Partial<Record<AiDifficulty, Worth>>;
+}
+
+/** One warrior's one skill in one mode */
+interface SkillSummary {
+  mode: GameplayMode;
+  warriorId: string;
+  slot: Slot;
+  skill: string;
+  /** Every chosen difficulty together */
+  all: SkillNumbers;
+  /** Each chosen difficulty on its own */
+  byDifficulty: Partial<Record<AiDifficulty, SkillNumbers>>;
 }
 
 interface Worth {
@@ -835,50 +897,35 @@ function summarize(jobs: MatchJob[], results: MatchResult[], options: SkillOptio
       for (const slot of SLOTS) {
         const skill = skillName(warriorId, slot, mode);
         if (skill === null) continue;
-        const total = emptyTally();
-        let games = 0;
-        let wins = 0;
-        const diffs: number[] = [];
-        const without: number[] = [];
-        const perDifficulty = new Map<AiDifficulty, { diffs: number[]; without: number[] }>();
-        for (const job of jobs) {
-          if (job.mode !== mode) continue;
-          const result = results[job.index - 1];
-          if (job.off === null) {
-            const team = job.warriors[0] === warriorId ? 0 : job.warriors[1] === warriorId ? 1 : null;
-            if (team === null || !result.tallies) continue;
-            games += 1;
-            wins += score(result.winner, team);
-            const tally = result.tallies[team][slot];
-            for (const key of Object.keys(total) as (keyof SkillTally)[]) total[key] += tally[key];
-          } else if (job.off.slot === slot && job.warriors[job.off.team] === warriorId) {
-            const base = results[job.baseIndex - 1];
-            const team = job.off.team;
-            const diff = score(base.winner, team) - score(result.winner, team);
-            diffs.push(diff);
-            without.push(score(result.winner, team));
-            let bucket = perDifficulty.get(job.difficulty);
-            if (!bucket) perDifficulty.set(job.difficulty, (bucket = { diffs: [], without: [] }));
-            bucket.diffs.push(diff);
-            bucket.without.push(score(result.winner, team));
+        // Every number of this skill over the matches of one difficulty (null: all of them)
+        const numbersFor = (difficulty: AiDifficulty | null): SkillNumbers => {
+          const total = emptyTally();
+          let games = 0;
+          let wins = 0;
+          const diffs: number[] = [];
+          const without: number[] = [];
+          for (const job of jobs) {
+            if (job.mode !== mode || (difficulty !== null && job.difficulty !== difficulty)) continue;
+            const result = results[job.index - 1];
+            if (job.off === null) {
+              const team = job.warriors[0] === warriorId ? 0 : job.warriors[1] === warriorId ? 1 : null;
+              if (team === null || !result.tallies) continue;
+              games += 1;
+              wins += score(result.winner, team);
+              const tally = result.tallies[team][slot];
+              for (const key of Object.keys(total) as (keyof SkillTally)[]) total[key] += tally[key];
+            } else if (job.off.slot === slot && job.warriors[job.off.team] === warriorId) {
+              const base = results[job.baseIndex - 1];
+              const team = job.off.team;
+              diffs.push(score(base.winner, team) - score(result.winner, team));
+              without.push(score(result.winner, team));
+            }
           }
-        }
-        const byDifficulty: Partial<Record<AiDifficulty, Worth>> = {};
-        for (const [difficulty, bucket] of perDifficulty) {
-          const worth = worthOf(bucket.diffs, bucket.without);
-          if (worth) byDifficulty[difficulty] = worth;
-        }
-        summaries.push({
-          mode,
-          warriorId,
-          slot,
-          skill,
-          games,
-          total,
-          winWith: games === 0 ? 0 : wins / games,
-          worth: worthOf(diffs, without),
-          byDifficulty,
-        });
+          return { games, total, winWith: games === 0 ? 0 : wins / games, worth: worthOf(diffs, without) };
+        };
+        const byDifficulty: Partial<Record<AiDifficulty, SkillNumbers>> = {};
+        for (const difficulty of options.difficulties) byDifficulty[difficulty] = numbersFor(difficulty);
+        summaries.push({ mode, warriorId, slot, skill, all: numbersFor(null), byDifficulty });
       }
     }
   }
@@ -937,14 +984,14 @@ function points(worth: Worth | undefined | null): string {
   return text;
 }
 
-function usesOf(s: SkillSummary): number {
-  const t = s.total;
-  if (s.slot === 'q') return t.shots;
+function usesOf(slot: Slot, n: SkillNumbers): number {
+  const t = n.total;
+  if (slot === 'q') return t.shots;
   return t.casts > 0 ? t.casts : t.arms > 0 ? t.arms : t.shots;
 }
 
-function hitRate(s: SkillSummary): string {
-  const t = s.total;
+function hitRate(n: SkillNumbers): string {
+  const t = n.total;
   if (t.damage <= 0) return dim('·');
   if (t.shots > 0) return `${Math.round((t.shotsHit / t.shots) * 100)}%`;
   if (t.casts > 0) return `${Math.round((t.castsHit / t.casts) * 100)}%`;
@@ -958,61 +1005,97 @@ function printSection(title: string, subtitle: string): void {
   console.log(bold(cyan(`  ${'═'.repeat(76)}`)));
 }
 
+/** The Q, W and E tables of one mode, with each skill's numbers from `pick` (one difficulty, or all) */
+function printSlotTables(
+  inMode: readonly SkillSummary[],
+  pick: (s: SkillSummary) => SkillNumbers | undefined,
+  worth: boolean,
+): void {
+  for (const slot of SLOTS) {
+    const rows = inMode
+      .filter((s) => s.slot === slot)
+      .flatMap((s) => {
+        const n = pick(s);
+        return n ? [{ s, n }] : [];
+      });
+    if (rows.length === 0) continue;
+    const dmgPerGame = (n: SkillNumbers) => (n.games === 0 ? 0 : n.total.damage / n.games);
+    rows.sort((a, b) => (worth ? (b.n.worth?.points ?? 0) - (a.n.worth?.points ?? 0) : dmgPerGame(b.n) - dmgPerGame(a.n)));
+    console.log();
+    console.log(bold(`  ${SLOT_TITLES[slot]}`));
+    const headers = ['WARRIOR', 'SKILL'];
+    if (worth) headers.push('POINTS', '±', 'WIN%  ALL → OFF');
+    headers.push('USES/G', 'DMG/G', 'DMG/USE', 'HIT%', 'CC S/G', 'BLKS/G', 'HP/G');
+    printTable(
+      headers,
+      rows.map(({ s, n }) => {
+        const uses = usesOf(slot, n);
+        const row = [warriorName(s.warriorId), s.skill];
+        if (worth) {
+          row.push(
+            points(n.worth),
+            n.worth ? dim(n.worth.error.toFixed(0)) : dim('—'),
+            n.worth ? `${Math.round(n.winWith * 100)}% → ${Math.round(n.worth.winWithout * 100)}%` : dim('—'),
+          );
+        }
+        row.push(
+          perGame(uses, n.games),
+          perGame(n.total.damage, n.games),
+          uses > 0 && n.total.damage > 0 ? (n.total.damage / uses).toFixed(1) : dim('·'),
+          hitRate(n),
+          perGame(n.total.cc, n.games),
+          perGame(n.total.blocks, n.games),
+          perGame(n.total.hp, n.games),
+        );
+        return row;
+      }),
+      2,
+    );
+  }
+}
+
 function printReport(summaries: SkillSummary[], options: SkillOptions): void {
+  const { difficulties } = options;
   for (const mode of options.modes) {
     const inMode = summaries.filter((s) => s.mode === mode);
-    const gamesEach = inMode[0]?.games ?? 0;
-    printSection(
-      `${modeTitle(mode)} · SKILL REPORT`,
-      `${options.difficulties.join(', ')} · ${num(gamesEach)} games per warrior`,
-    );
-    for (const slot of SLOTS) {
-      const rows = inMode.filter((s) => s.slot === slot);
-      if (rows.length === 0) continue;
-      rows.sort((a, b) =>
-        options.worth ? (b.worth?.points ?? 0) - (a.worth?.points ?? 0) : b.total.damage / b.games - a.total.damage / a.games,
-      );
-      console.log();
-      console.log(bold(`  ${SLOT_TITLES[slot]}`));
-      const headers = ['WARRIOR', 'SKILL'];
-      if (options.worth) headers.push('POINTS', '±', 'WIN%  ALL → OFF');
-      headers.push('USES/G', 'DMG/G', 'DMG/USE', 'HIT%', 'CC S/G', 'STOPPED/G', 'HP/G');
-      printTable(
-        headers,
-        rows.map((s) => {
-          const uses = usesOf(s);
-          const row = [warriorName(s.warriorId), s.skill];
-          if (options.worth) {
-            row.push(
-              points(s.worth),
-              s.worth ? dim(s.worth.error.toFixed(0)) : dim('—'),
-              s.worth ? `${Math.round(s.winWith * 100)}% → ${Math.round(s.worth.winWithout * 100)}%` : dim('—'),
-            );
-          }
-          row.push(
-            perGame(uses, s.games),
-            perGame(s.total.damage, s.games),
-            uses > 0 && s.total.damage > 0 ? (s.total.damage / uses).toFixed(1) : dim('·'),
-            hitRate(s),
-            perGame(s.total.cc, s.games),
-            perGame(s.total.stopped, s.games),
-            perGame(s.total.hp, s.games),
-          );
-          return row;
-        }),
-        2,
-      );
+    // One set of tables per difficulty: every stat on that difficulty alone
+    for (const difficulty of difficulties) {
+      const gamesEach = inMode[0]?.byDifficulty[difficulty]?.games ?? 0;
+      printSection(`${modeTitle(mode)} · ${difficulty.toUpperCase()} · SKILL REPORT`, `${num(gamesEach)} games per warrior`);
+      printSlotTables(inMode, (s) => s.byDifficulty[difficulty], options.worth);
     }
-    if (options.worth && options.difficulties.length > 1) {
+    if (difficulties.length <= 1) continue;
+    // ...then every difficulty together, and the overviews by difficulty
+    printSection(
+      `${modeTitle(mode)} · ALL DIFFICULTIES · SKILL REPORT`,
+      `${difficulties.join(', ')} · ${num(inMode[0]?.all.games ?? 0)} games per warrior`,
+    );
+    printSlotTables(inMode, (s) => s.all, options.worth);
+    if (options.worth) {
       console.log();
       console.log(bold('  POINTS BY DIFFICULTY') + dim('  (every skill, most valuable first)'));
-      const ranked = [...inMode].sort((a, b) => (b.worth?.points ?? 0) - (a.worth?.points ?? 0));
+      const ranked = [...inMode].sort((a, b) => (b.all.worth?.points ?? 0) - (a.all.worth?.points ?? 0));
       printTable(
-        ['SKILL', ...options.difficulties.map((d) => d.toUpperCase()), 'ALL'],
+        ['SKILL', ...difficulties.map((d) => d.toUpperCase()), 'ALL'],
         ranked.map((s) => [
           `${warriorName(s.warriorId)} · ${s.skill} ${dim(`(${s.slot.toUpperCase()})`)}`,
-          ...options.difficulties.map((d) => points(s.byDifficulty[d])),
-          points(s.worth),
+          ...difficulties.map((d) => points(s.byDifficulty[d]?.worth)),
+          points(s.all.worth),
+        ]),
+      );
+    }
+    // Blocks by difficulty: every skill that stopped anything, most blocks first
+    const blocksPerGame = (n: SkillNumbers | undefined) => (n && n.games > 0 ? n.total.blocks / n.games : 0);
+    const blockers = inMode.filter((s) => s.all.total.blocks > 0).sort((a, b) => blocksPerGame(b.all) - blocksPerGame(a.all));
+    if (blockers.length > 0) {
+      console.log();
+      console.log(bold('  BLKS/G BY DIFFICULTY') + dim('  (enemy shots or beams stopped per game, most first)'));
+      printTable(
+        ['SKILL', ...difficulties.map((d) => d.toUpperCase()), 'ALL'],
+        blockers.map((s) => [
+          `${warriorName(s.warriorId)} · ${s.skill} ${dim(`(${s.slot.toUpperCase()})`)}`,
+          ...difficulties.map((d) => perGame(s.byDifficulty[d]?.total.blocks ?? 0, s.byDifficulty[d]?.games ?? 0)),
+          perGame(s.all.total.blocks, s.all.games),
         ]),
       );
     }
@@ -1026,7 +1109,9 @@ function printReport(summaries: SkillSummary[], options: SkillOptions): void {
       ),
     );
   }
-  console.log(dim('  Per game (/G) numbers come from the unchanged matches. npm run skills -- --help explains each column.'));
+  console.log(
+    dim('  Per game (/G) numbers come from the unchanged matches; BLKS = enemy shots or beams it stopped. npm run skills -- --help explains each column.'),
+  );
 }
 
 function progressBar(done: number, total: number, width = 30): string {
@@ -1107,23 +1192,29 @@ export async function main(argv: string[]): Promise<number> {
 
   // Damage the hooks could not tie to a skill: a sign the engine changed under them
   const unattributed = results.reduce((s, r) => s + r.unattributed, 0);
-  const dealt = summaries.reduce((s, x) => s + x.total.damage, 0);
+  const dealt = summaries.reduce((s, x) => s + x.all.total.damage, 0);
   if (unattributed > dealt * 0.005) {
     console.log(red(`  ${num(Math.round(unattributed))} damage could not be credited to a skill: check the hooks in scripts/skill-sim.ts`));
   }
 
   if (options.json) {
+    // Each skill's numbers over all chosen difficulties, and the same numbers per difficulty
+    const numbersJson = (n: SkillNumbers) => ({
+      games: n.games,
+      winWith: n.winWith,
+      worth: n.worth,
+      perGame: Object.fromEntries(
+        (Object.keys(n.total) as (keyof SkillTally)[]).map((key) => [key, n.games === 0 ? 0 : n.total[key] / n.games]),
+      ),
+    });
     const skills = summaries.map((s) => ({
       mode: s.mode,
       warrior: s.warriorId,
       slot: s.slot,
       skill: s.skill,
-      games: s.games,
-      winWith: s.winWith,
-      worth: s.worth,
-      byDifficulty: s.byDifficulty,
-      perGame: Object.fromEntries(
-        (Object.keys(s.total) as (keyof SkillTally)[]).map((key) => [key, s.games === 0 ? 0 : s.total[key] / s.games]),
+      ...numbersJson(s.all),
+      byDifficulty: Object.fromEntries(
+        Object.entries(s.byDifficulty).map(([difficulty, n]) => [difficulty, numbersJson(n)]),
       ),
     }));
     const { games, modes, difficulties, warriors, seed, ai, worth } = options;

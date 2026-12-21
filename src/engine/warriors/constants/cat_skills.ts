@@ -1,19 +1,44 @@
 /**
- * Cat tuning: Q Double Paw · E Cat Leap (no W).
+ * Cat tuning: Q Hairball · W Yarnball · E Cat Leap.
  * Q, then W, then E; every skill lists its cooldown first, then its numbers (damage,
  * duration, speed, size...). Rules every warrior shares live in src/engine/constants.ts.
  */
+import { ARENA_HALF_WIDTH } from '../../constants';
 
-/** Q Yarn Ball (auto-throw cycle; each cycle is a 2-ball Double Paw volley) */
-export const CAT_YARN_COOLDOWN_SEC = 1.0;
-/** Double Paw follow-up spacing */
-export const DOUBLE_PAW_DELAY_SEC = 0.2;
-/** Classic mode: Cat has no W skill, so Q and W are both plain yarn throws */
-export const CAT_CLASSIC_Q_COOLDOWN_SEC = 1.0;
-export const CAT_CLASSIC_W_COOLDOWN_SEC = 1.0;
+/** Q Hairball (`cat_hairball`) auto-throw cycle: a standard 15-dmg ball, straight down her lane */
+export const CAT_HAIRBALL_COOLDOWN_SEC = 1.0;
 
-/** E Cat Leap: refreshes the Q and W throw cooldowns on take-off; cooldown starts on landing (1.0s leap + 2.5s CD = 3.5s cycle) */
+/** W Yarnball (`cat_yarn`): a standard 15-dmg ball, straight down her lane */
+export const CAT_YARNBALL_COOLDOWN_SEC = 1.0;
+/** W's first throw comes this long after Q's, so Hairball and Yarnball keep a 1-2 rhythm */
+export const CAT_YARNBALL_START_DELAY_SEC = 0.5;
+
+/** E Cat Leap cooldown starts on landing */
 export const CAT_LEAP_COOLDOWN_SEC = 3.0;
-/** Time in the air (dodging everything) per leap */
+/** Time in the air per leap; ordinary attacks are dodged, but God's Hand still hits */
 export const CAT_LEAP_DURATION_SEC = 1.0;
 export const CAT_LEAP_PEAK_HEIGHT = 3.5;
+/** HP restored for each unique enemy attack dodged during Cat Leap */
+export const CAT_LEAP_DODGE_HEAL = 2;
+
+/**
+ * E Tangled Yarn Patch: at the top of the leap she lobs a yarnball (over everything on the court)
+ * at where the enemy stands; it unravels there into a patch on the floor. The enemy standing in it
+ * moves at CAT_YARN_PATCH_SLOW_MULT of their speed and takes CAT_YARN_PATCH_DPS. Divine Aegis or
+ * Flick can intercept the lob at impact, but not the grounded patch; Soul Siphon can consume only
+ * the airborne lob.
+ * Court props do not intercept the targeted lob; a newer patch from the same Cat replaces the old one.
+ */
+export const CAT_YARN_PATCH_DPS = 2;
+export const CAT_YARN_PATCH_SLOW_MULT = 0.5;
+export const CAT_YARN_PATCH_DURATION_SEC = 3.0;
+/** Share of the arena's full width it covers (centered on the enemy, kept inside the sidelines) */
+export const CAT_YARN_PATCH_WIDTH_RATIO = 0.35;
+/** ...so it reaches this far either side of its center (1.75 on the 10-wide arena) */
+export const CAT_YARN_PATCH_HALF_WIDTH = CAT_YARN_PATCH_WIDTH_RATIO * ARENA_HALF_WIDTH;
+/** The lob's flight from the top of the leap to the enemy's floor */
+export const CAT_YARN_PATCH_LOB_DURATION_SEC = 0.35;
+/** Its depth (court length), centered on the enemy's line: fighters only strafe sideways, so this covers their footing */
+export const CAT_YARN_PATCH_DEPTH = 2.0;
+/** The burn lands as 1-HP ticks, CAT_YARN_PATCH_DPS of them per second spent inside */
+export const CAT_YARN_PATCH_TICK_SEC = 1 / CAT_YARN_PATCH_DPS;

@@ -4,6 +4,8 @@
 
 It runs the same engine and the same AI as the game, with no graphics or sound, spread over your CPU cores. Use it to check a balance change before you play-test it.
 
+Ritual-aware decisions live in the shared game AI and engine, not in simulator-specific Witch rules, so future runs measure them through the same simulation path.
+
 The AI is the trained one: one network per warrior, each a copy of the same teacher, with a difficulty model that is identical for every warrior (see [AI training](ai-training.md)). **Perfect** has no difficulty model at all: it is the networks' own play, the level they were trained to. So a warrior that wins or loses a lot points at its kit, not at the AI. `--ai scripted` runs the older hand-written AI instead.
 
 [← Back to the main README](../README.md) · [AI training](ai-training.md)
@@ -19,38 +21,38 @@ npm run sim
 By default every **matchup** (a pair of warriors, such as Cat vs Sun) plays **10 games on each difficulty of each mode**. Nothing is split: Cat vs Sun plays 10 games on chill, 10 on normal, 10 on sweaty and 10 on perfect in Auto, then the same again in Classic. Every other pair does the same.
 
 ```
-10 games per matchup: every warrior fights every other warrior 10x (28 matchups × 10 = 280 matches per difficulty)
-Auto     280 chill + 280 normal + 280 sweaty + 280 perfect = 1,120 matches
-Classic  280 chill + 280 normal + 280 sweaty + 280 perfect = 1,120 matches
-Total 2,240 matches · 8 warriors · seed 1 · 15 threads
+10 games per matchup: every warrior fights every other warrior 10x (36 matchups × 10 = 360 matches per difficulty)
+Auto     360 chill + 360 normal + 360 sweaty + 360 perfect = 1,440 matches
+Classic  360 chill + 360 normal + 360 sweaty + 360 perfect = 1,440 matches
+Total 2,880 matches · 9 warriors · seed 1 · 15 threads
 ```
 
-With 8 warriors there are 28 matchups, so each warrior plays 70 games per difficulty (10 against each of the other 7).
+With 9 warriors there are 36 matchups, so each warrior plays 80 games per difficulty (10 against each of the other 8).
 
 To see only one game mode:
 
 ```bash
-npm run sim --standard   # only Auto (Standard) results: 1,120 matches
-npm run sim --classic    # only Classic results: 1,120 matches
+npm run sim --standard   # only Auto (Standard) results: 1,440 matches
+npm run sim --classic    # only Classic results: 1,440 matches
 ```
 
 For more games per matchup, use `-n`. Put any option other than `--standard` / `--classic` after `--` so npm hands it to the simulator:
 
 ```bash
-npm run sim -- -n 100    # 100 games per matchup: 22,400 matches
+npm run sim -- -n 100    # 100 games per matchup: 28,800 matches
 ```
 
 You can also call the script directly: `node scripts/ai-sim.mjs -n 100`.
 
 ### How long it takes
 
-One CPU core plays about 12 matches a second with the trained AI (`--ai scripted` is several times faster). The simulator uses all your cores but one (`-t` changes that). On a 16-core PC:
+One CPU core plays about 12 matches a second with the trained AI (`--ai scripted` is several times faster). The simulator uses all your cores but one (`-t` changes that). On a 16-core PC (measured with the 8-warrior roster and scaled up to 9 warriors' match counts):
 
 | Run | Matches | 15 threads (default there) | One core (`-t 1`) |
 |---|---|---|---|
-| `npm run sim` (10 per matchup) | 2,240 | about 27 s | about 3 min |
-| `npm run sim --classic` | 1,120 | about 14 s | about 1.5 min |
-| `npm run sim -- -n 100` | 22,400 | about 4.5 min | about 30 min |
+| `npm run sim` (10 per matchup) | 2,880 | about 35 s | about 4 min |
+| `npm run sim --classic` | 1,440 | about 18 s | about 2 min |
+| `npm run sim -- -n 100` | 28,800 | about 6 min | about 40 min |
 
 A slower machine with fewer cores can take several times longer, especially with a big `-n`.
 
@@ -65,7 +67,7 @@ A slower machine with fewer cores can take several times longer, especially with
 | `--classic` | Only play and show Classic mode. Same as `-m classic`. | |
 | `-m`, `--modes <list>` | `auto`, `classic` (`standard` also means Auto) | all |
 | `-d`, `--difficulties <list>` | `chill`, `normal`, `sweaty`, `perfect` | all |
-| `-w`, `--warriors <list>` | Warrior pool: `cat`, `sun`, `hentopius`, `fastboy`, `boar`, `demzo`, `gods_knight`, `witch` | all |
+| `-w`, `--warriors <list>` | Warrior pool: `cat`, `sun`, `hentopius`, `fastboy`, `boar`, `demzo`, `gods_knight`, `witch`, `skelly_belly` | all |
 | `-s`, `--seed <n>` | Which set of matches to play. The same seed always plays the same matches. | `1` |
 | `-t`, `--threads <n>` | CPU threads to use. `-t 1` runs everything on one core. | cores − 1 (max 16) |
 | `--mirrors` | Also play mirror matches (Cat vs Cat...) | off |
@@ -162,7 +164,7 @@ Every section has the same four parts:
 
 If you play a single difficulty, the TOTAL row and column are left out because they would repeat the same numbers. When you narrow the run, the labels say what was played, for example `TOTAL (chill + sweaty)` instead of `TOTAL (all difficulties)`.
 
-The examples below come from default runs (seed 1).
+The examples below come from default runs (seed 1) of the 8-warrior roster, before Skelly Belly joined: a 9-warrior run has 360 matches per difficulty and one more row and column.
 
 ### 1. Overview
 
@@ -179,12 +181,12 @@ TOTAL (all difficulties)    1,120   84%      16%      3       31.9s           50
 
 | Column | Meaning |
 |---|---|
-| MATCHES | Matches played (28 matchups × 10 games = 280 per difficulty) |
+| MATCHES | Matches played (36 matchups × 10 games = 360 per difficulty) |
 | KO | Matches that ended with a fighter at 0 HP |
 | TIME-UP | Matches where the 60-second clock ran out (more HP wins; equal HP is a draw) |
 | DRAWS | Matches with no winner |
 | AVG LENGTH | Average match length in seconds (60.0s = the full clock) |
-| P1 SIDE WINS | How often the bottom-side fighter (team 0) won, draws left out. Every matchup plays half its games on each side, so this should sit near 50%. Over 280 matches, about 44% to 56% is normal noise. |
+| P1 SIDE WINS | How often the bottom-side fighter (team 0) won, draws left out. Every matchup plays half its games on each side, so this should sit near 50%. Over 360 matches, about 45% to 55% is normal noise. |
 
 ### 2. Warrior win rate
 
@@ -266,9 +268,9 @@ Win rates from a limited number of games are noisy. A rough 95% margin of error 
 | One matchup cell in one mode × difficulty | 10 | ±32% | 100 | ±10% |
 | One matchup cell in one mode's total | 40 | ±16% | 400 | ±5% |
 | One matchup cell in the all-modes total | 80 | ±11% | 800 | ±3.5% |
-| One warrior in one mode × difficulty | 70 | ±12% | 700 | ±4% |
-| One warrior in one mode's total | 280 | ±6% | 2,800 | ±2% |
-| One warrior in the all-modes total | 560 | ±4% | 5,600 | ±1.5% |
+| One warrior in one mode × difficulty | 80 | ±11% | 800 | ±3.5% |
+| One warrior in one mode's total | 320 | ±6% | 3,200 | ±2% |
+| One warrior in the all-modes total | 640 | ±4% | 6,400 | ±1.5% |
 
 So the default run is good for overall and per-mode win rates. For single matchups, especially per difficulty, use `-n 100`. Before acting on a result, check it on a second seed.
 
@@ -334,7 +336,7 @@ The engine imports TypeScript files without extensions (bundler style), which pl
     "games": 10,
     "modes": ["standard", "classic"],
     "difficulties": ["chill", "normal", "sweaty", "perfect"],
-    "warriors": ["cat", "sun", "hentopius", "fastboy", "boar", "demzo", "gods_knight", "witch"],
+    "warriors": ["cat", "sun", "hentopius", "fastboy", "boar", "demzo", "gods_knight", "witch", "skelly_belly"],
     "seed": 1,
     "mirrors": false,
     "exact": false

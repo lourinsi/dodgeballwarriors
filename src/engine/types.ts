@@ -26,7 +26,7 @@ export interface PlayerInput {
   w: boolean;
 }
 
-export type FighterStatusType = 'invulnerable' | 'slowed';
+export type FighterStatusType = 'invulnerable' | 'slowed' | 'stunned';
 
 /**
  * What a skill actually does on the court, shown on Warrior Select and used for match stats:
@@ -38,7 +38,7 @@ export type FighterStatusType = 'invulnerable' | 'slowed';
  *  strike     - lands from above at a spot (God's Hand)
  *  defense    - armor, parries, absorbs, deflecting fields
  *  summon     - puts a unit on the court (Winion)
- *  buff       - a self power-up stance (Rage, Ritual, Speed of Sound)
+ *  buff       - a self power-up stance or field (Rage, Ritual, Speed of Sound)
  *  mobility   - movement / evasion (Cat Leap)
  */
 export type AttackType =
@@ -64,6 +64,16 @@ export type ProjectileEffect = 'poop';
 
 /** Boar's Iron Hide: off, shield up (blocks the next hit's damage), or broken (reforming) */
 export type HideState = 'off' | 'up' | 'broken';
+
+/**
+ * What Skelly Belly's Requiem is doing (see skellyRequiemStateOf):
+ * reviving = Skull Markers are left to raise; commanding = none left, but his skeletons are out;
+ * empty = nothing to raise and nobody to command
+ */
+export type SkellyRequiemState = 'reviving' | 'commanding' | 'empty';
+
+/** Lifecycle state of a Skeleton's dropped Skull Marker */
+export type SkullState = 'transitioning' | 'skull' | 'burning' | 'cremated';
 
 export type FighterStatuses = Record<FighterStatusType, number>;
 
@@ -119,10 +129,16 @@ export interface FighterState {
    */
   sunWindArmed: boolean;
   sunWindTimer: number;
-  /** Sun: Sunray channel remaining, beam lane x, and time to the next damage tick */
+  /** Sun: Sunray channel remaining, beam lane x, time to the next damage tick, and ticks fired so far */
   sunrayTimer: number;
   sunrayX: number;
   sunrayTickTimer: number;
+  sunrayTicks: number;
+  /** Sunray: blocking Bone Wall or Winion and distance from the beam start to its front */
+  sunrayWallId: number;
+  sunrayWallDistance: number;
+  sunrayWinionId: number;
+  sunrayWinionDistance: number;
   /** Sun: cosmetic beam shrink-to-mouth timer after Sunray ends, overhead caption timer, and end counter */
   sunrayEndTimer: number;
   sunrayEndCaptionTimer: number;
@@ -148,8 +164,10 @@ export interface FighterState {
   tentacleSweepHit: boolean;
   /** Whip time (s) at which a Winion / shield / Flick stopped the tentacle (-1 = not); it retracts from there, no sweep */
   tentacleWhipBlockedAt: number;
-  /** Enemy Winions this Tentacle Slap has killed so far (1 = half damage, 2 = stopped) */
+  /** Enemy guards this Tentacle Slap has met so far: Winions killed, Bone Walls hit (1 = half damage, 2 = stopped) */
   tentacleWinionsKilled: number;
+  /** The enemy Bone Wall this Tentacle Slap already went through (0 = none; it never hits it twice) */
+  tentacleWallPassedId: number;
   /** Slap lane x (locked at the cast), sweep direction (-1 / 1, toward that side wall) and live tip x */
   tentacleLaneX: number;
   /** Tentacle Slap: the z its far end reaches, locked at the cast (sim.skillTargetZ) */
@@ -206,12 +224,40 @@ export interface FighterState {
   demzoHellfireCastTimer: number;
   /** Shared Hellfire burn tick on this fighter (one 10-dmg tick per 0.5s across a volley) */
   hellfireTickTimer: number;
+  /** Hentopius Flick: Hellfire burn remaining, tick cadence, and original caster */
+  hellfireBurnTimer: number;
+  hellfireBurnTickTimer: number;
+  hellfireBurnOwnerTeam: Team;
+  /**
+   * Cat E: her Tangled Yarn Patch (one at a time). The lob is in the air while yarnLobTimer > 0
+   * (from yarnLobFrom* at the top of her leap to yarnPatchX / Z); then the patch lies there for
+   * yarnPatchTimer seconds. yarnPatchSeq counts her lobs (a new one replaces the old patch).
+   */
+  yarnLobTimer: number;
+  yarnLobFromX: number;
+  yarnLobFromY: number;
+  yarnLobFromZ: number;
+  yarnPatchTimer: number;
+  yarnPatchX: number;
+  yarnPatchZ: number;
+  yarnPatchSeq: number;
+  /** ...and the enemy's time inside it toward the next 1-HP burn tick */
+  yarnPatchBurnTimer: number;
+  /** Standing in an enemy Cat's Tangled Yarn Patch this tick: slowed (CAT_YARN_PATCH_SLOW_MULT) */
+  yarnTangled: boolean;
   /** God's Knight: Divine Aegis raised, and the God's Hand cast lock */
   gkShieldUp: boolean;
   /** Divine Aegis active parry left: starts at the first hit, the shield drops when it runs out (0 = waiting for a hit) */
   gkParryTimer: number;
   /** Divine Aegis: hits blocked since the shield went up (it breaks at GK_PARRY_MAX_HITS) */
   gkParryHits: number;
+  /**
+   * Divine Aegis parry swing, visual only (nothing in play reads it): seconds left of the shield
+   * swinging toward where the last parried attack was sent, and that way (world-space unit vector)
+   */
+  gkParrySwingTimer: number;
+  gkParrySwingDirX: number;
+  gkParrySwingDirZ: number;
   gkCastTimer: number;
   /** God's Hand in flight: target spot, 0 = vertical slam / -1 or +1 = sideways punch from that edge */
   gkHandActive: boolean;
@@ -221,26 +267,33 @@ export interface FighterState {
   gkHandEdge: -1 | 0 | 1;
   gkHandResolved: boolean;
   gkHandHit: boolean;
-  /** Witch E Ritual (toggle): running (85% slow, 2x Q / W cooldowns, drains HP) */
-  witchChanneling: boolean;
-  /** Seconds accumulated toward the next tick: -1 HP while the Ritual runs, +1 HP regen while it is off */
-  witchTickTimer: number;
-  /** Seconds the current Ritual has been running */
+  /** Witch E: a persistent Cursed Ritual Circle is still on the floor */
+  witchRitualActive: boolean;
+  witchRitualX: number;
+  witchRitualZ: number;
+  /** Seconds remaining before the Cursed Ritual Circle expires */
   witchRitualTime: number;
-  /** Witch Ritual: time toward the next +1 HP regen tick */
-  witchRegenTimer: number;
-  /** The Ritual's cooldown cut applies to casts made now (Ritual on, not out of blood) */
-  witchBrewActive: boolean;
-  /**
-   * Ritual "not enough blood": set when she drops under WITCH_RITUAL_LOW_HP (that ends a running
-   * Ritual) or starts one under it; a Ritual on while it is set heals (no Q / W, no cooldown cut,
-   * regen). Cleared once refilled to WITCH_RITUAL_RECOVER_HP, or by
-   * ending the Ritual at WITCH_RITUAL_LOW_HP or more
-   */
-  witchLowBlood: boolean;
-  /** Share of the normal cooldown the last Q / W cast got (Ritual: 0.5) - sizes the HUD rings */
+  /** Seconds accumulated toward the next 1 HP drain while Witch is inside the circle */
+  witchTickTimer: number;
+  /** Share of the normal cooldown the last Q / W cast got - sizes the HUD rings */
   qCdMult: number;
   wCdMult: number;
+  /**
+   * Skelly Belly E Requiem (toggle): aura farming at full speed, arms spread wide (no Q / W; revives
+   * 1 skull every 0.5s; allied skeletons 2x as fast)
+   */
+  skellyRequiem: boolean;
+  /**
+   * Requiem time left until the next skull revive. It counts down only while ON, keeps its progress
+   * while OFF, and waits at 0 for a skull to raise
+   */
+  skellyReviveTimer: number;
+  /** Seconds the current Requiem has been running */
+  skellyRequiemTime: number;
+  /** Seconds Q / W stay locked after Requiem ends (REQUIEM_QW_UNLOCK_SEC) while his arms come down */
+  skellyHandsLockTimer: number;
+  /** Requiems started this match (picks each one's opening overhead bark) */
+  skellyRequiemCount: number;
   /** Being thrown across the court by God's Hand (ends in a wall slam) */
   knockbackTimer: number;
   knockbackFromX: number;
@@ -249,6 +302,8 @@ export interface FighterState {
   ultWasDown: boolean;
   /** Edge detection for the toggle W (one flip per press) */
   wWasDown: boolean;
+  /** Edge detection for Q (Classic: one "can't" line per press while Q is locked) */
+  qWasDown: boolean;
   /** Counts down to the next automatic attack cycle */
   attackTimer: number;
   /** Seconds between automatic attack cycles */
@@ -328,26 +383,44 @@ export interface FighterHud {
   gkCasting: boolean;
   hellfireCasting: boolean;
   tentacleDeflecting: boolean;
-  /** Witch: the Ritual is running (and its cooldown boost applies) */
-  witchChannelActive: boolean;
-  witchBrewActive: boolean;
-  /** Witch: the Ritual is running but she is out of blood (refilling, no casting) */
-  witchLowBlood: boolean;
-  /** Seconds the current Ritual has been running */
+  /** Witch: the Cursed Ritual Circle remains on the court */
+  witchRitualActive: boolean;
+  /** Witch: whether she currently stands inside her circle */
+  witchRitualInside: boolean;
+  /** Seconds remaining before the circle expires */
   witchRitualTime: number;
+  witchRitualX: number;
+  witchRitualZ: number;
   /** E can be used right now (off cooldown, not already running, alive) */
   ultReady: boolean;
   /** Witch: at least one of her Winions is standing guard, and how many */
   winionActive: boolean;
   winionCount: number;
+  /** Skelly Belly: Requiem toggle is currently ON, and elapsed seconds */
+  skellyRequiem: boolean;
+  skellyRequiemTime: number;
+  /** Skelly Belly: what the Requiem is doing right now (null while OFF); see skellyRequiemStateOf */
+  skellyRequiemState: SkellyRequiemState | null;
+  /** Skelly Belly: seconds Q / W stay locked after Requiem ended (his arms coming down) */
+  skellyHandsLockLeft: number;
+  /** Skelly Belly: active allied skeletons, skull markers, and bone wall status on court */
+  skeletonCount: number;
+  skullCount: number;
+  boneWallActive: boolean;
+  boneWallHp: number;
+  boneWallMaxHp: number;
   /** Hentopius: the Tentacle Slap (E) is out */
   tentacleOut: boolean;
   /** God's Knight: seconds left on the Divine Aegis active parry (0 = shield waiting for its first hit) */
   gkParryLeft: number;
   /** God's Knight: hits the raised Aegis can still block before it breaks */
   gkParryHitsLeft: number;
-  /** Under a slow: the slowed debuff, SoS cramp or Iron Hide stagger (85% each); never while Boar rages */
+  /** Under a slow: the slowed debuff, SoS cramp, Iron Hide stagger or Cat's Yarn Patch; never while Boar rages */
   slowed: boolean;
+  /** Unable to cast abilities while the timed stun is active */
+  stunned: boolean;
+  /** Hentopius Flick: taking delayed Hellfire burn damage */
+  hellfireBurning: boolean;
   /** Q skill display name ("Solar Orb", "Mud", "Toss"...) */
   qName: string;
   /** Full Q skill name for the HUD skill badge ("Hex Bolt", "Sacred Sword"...) */
@@ -370,6 +443,8 @@ export interface Projectile {
   id: number;
   ownerTeam: Team;
   visualType: string;
+  /** Skill that spawned this shot, when it is not inferred from the visual or current cast */
+  skillSlot?: 'q' | 'w' | 'e';
   damageType: DamageType;
   x: number;
   y: number;
@@ -411,12 +486,14 @@ export interface Projectile {
   tickTimer?: number;
   /** Uses the target's shared Hellfire tick instead of its own */
   burnShared?: boolean;
+  /** Hentopius Flick: the flicker has already been burned; the returned column is harmless on contact */
+  flickedHellfire?: boolean;
   /** Solar Wind: speed when the field caught it (restored on leaving it), and the side it curves to */
   windBaseSpeed?: number;
   windSide?: -1 | 1;
   /** Solar Wind: time spent in the blowing field toward the next shrink step */
   windShrinkTimer?: number;
-  /** God's Knight's Divine Aegis cannot deflect it (Hellfire) */
+  /** God's Knight's Divine Aegis cannot deflect it */
   unblockableByShield?: boolean;
   /**
    * Ultimate-class attack (Hellfire). Everything else is a basic attack (Qs and similar).
@@ -433,13 +510,24 @@ export interface Projectile {
    * Homing Ball): the 1st it kills halves it, the 2nd stops it (ULT_WINION_ABSORB)
    */
   winionTough?: boolean;
-  /** Winions this ultimate (or Winion-tough shot) has destroyed so far: halved by the 1st, absorbed by the 2nd */
+  /** Number of guards this shot has survived (Winions, Bone Walls, or Divine Aegis) */
   winionsDestroyed?: number;
-  /** God's Knight Sacred Sword: plants into the floor at the far baseline */
+  /** The enemy Bone Wall this shot broke through (it never hits that wall again) */
+  boneWallPassedId?: number;
+  /** God's Knight Sacred Sword: plants into the floor at the far baseline (or sticks to a Bone Wall) */
   isSword?: boolean;
   /** Team whose God's Knight threw this sword (stays set if it is deflected) */
   swordOf?: Team;
   isStuckSword?: boolean;
+  /** Bone Wall id this Sacred Sword is currently stuck in (pauses groundTimer while set) */
+  stuckWallId?: number;
+  /** Flight velocity saved while stuck in a Bone Wall so it resumes cleanly on detach */
+  savedVx?: number;
+  savedVz?: number;
+  /** Remaining baseline ground plants allowed (1 initially; preserved after Bone Wall detach) */
+  remainingPlants?: number;
+  /** Hellfire vs Bone Wall contact tick timer */
+  wallTickTimer?: number;
   groundTimer?: number;
   /** Set once this projectile has passed through an invulnerable (airborne) target */
   dodgedBy?: boolean;
@@ -452,6 +540,94 @@ export interface Projectile {
   revealedAt?: number;
   /** Winion eyeball: id of the Winion that spat it */
   winionId?: number;
+  /** Skelly Belly Q Skeleton Ball: lobs to lobTargetZ (past midcourt, the raging-Boar line) and bursts open to spawn a Skeleton */
+  isSkeletonBall?: boolean;
+  lobStartZ?: number;
+  lobTargetZ?: number;
+}
+
+/** Which Skelly Belly skill spawned a Skeleton (used for match stats and skill-sim attribution) */
+export type SkeletonSourceSlot = 'q' | 'w' | 'e';
+export type SkeletonFrontSlot = 'center' | 'left' | 'right' | 'queue';
+
+/** Skelly Belly's summoned mini skeleton: 1 HP melee charger that does NOT block enemy attacks */
+export interface Skeleton {
+  /** Unique per summon (0 while the slot is empty) */
+  id: number;
+  active: boolean;
+  ownerTeam: Team;
+  sourceSlot: SkeletonSourceSlot;
+  /** Projectile id of the Q Skeleton Ball that spawned it (0 if from W or E) */
+  sourceProjId: number;
+  x: number;
+  z: number;
+  /** Unit charge direction on the ground plane (never backward) */
+  dirX: number;
+  dirZ: number;
+  hp: number;
+  radius: number;
+  /** True once it has entered melee engage range of the enemy fighter */
+  latched: boolean;
+  /** Seconds until the next melee sword swing while latched */
+  swingTimer: number;
+  /** Sword hits landed so far: straight to heaven once it reaches SKELETON_MAX_HITS */
+  hitCount: number;
+  /** Cosmetic countdown after each sword swing (drives the 3D slash pose) */
+  swingAnimTimer: number;
+  /** Seconds since summoned/revived (drives pop-in & run cycle) */
+  age: number;
+  /** Raised by E Requiem: its second life, so its next death sends it to heaven (no skull) */
+  revived: boolean;
+  /** Front C-pocket slot, or queue behind a waiter; null until the melee swarm assigns it */
+  frontSlot: SkeletonFrontSlot | null;
+  /** Midcourt-size lane for a queued skeleton: left, center, or right */
+  queueLane: SkeletonFrontSlot | null;
+  /** Solar Wind visual/collision shrink, independent for every live skeleton */
+  sizeMult: number;
+  windShrinkTimer: number;
+}
+
+/** Persistent skull marker left on the court where an allied Skeleton died for the first time */
+export interface SkullMarker {
+  /** Monotonic id (used to replace oldest if the per-team pool is ever full) */
+  id: number;
+  active: boolean;
+  ownerTeam: Team;
+  x: number;
+  z: number;
+  /** Seconds on the court (cosmetic bob / pulse) */
+  age: number;
+  /** Lifecycle state: transitioning (0.5s) -> skull -> burning (1.0s Hellfire exposure) -> cremated */
+  state: SkullState;
+  /** Seconds remaining in 'transitioning' before entering 'skull' */
+  transitionTimer: number;
+  /** Seconds of continuous Hellfire exposure accumulated while 'burning' */
+  burnTimer: number;
+  /** Dying skeleton facing direction (drives the 0.5s burying animation) */
+  dirX: number;
+  dirZ: number;
+}
+
+/** Skelly Belly's W Bone Wall: 20 HP barrier lasting up to maxDuration, then spawns 2 Skeletons */
+export interface BoneWall {
+  id: number;
+  active: boolean;
+  ownerTeam: Team;
+  x: number;
+  z: number;
+  halfWidth: number;
+  halfDepth: number;
+  hp: number;
+  maxHp: number;
+  /** Single-trigger guard so break and expiration never double-spawn */
+  wallBroken: boolean;
+  age: number;
+  maxDuration: number;
+  /** Cosmetic flash timer when chipped by a hit */
+  hitFlashTimer: number;
+  /** Demzo Hellfire: cosmetic flame timer while burning against the wall */
+  hellfireBurnTimer: number;
+  hellfireBurnTickTimer: number;
 }
 
 /** Witch's Winion: a 1 HP immobile turret that tanks one enemy projectile and spits stealth eyeballs */
@@ -491,11 +667,6 @@ export interface WarriorDefinition {
   baseMoveSpeed: number;
   /** Seconds between automatic attack cycles (also the Classic Q cooldown of a warrior with a W skill) */
   attackInterval: number;
-  /**
-   * Basic throws made mid-leap are aimed at the opponent's spot at the throw (like a Winion
-   * eyeball): Cat's Leap
-   */
-  leapAimsAttacks?: boolean;
   /** Leap ultimates: seconds in the air per leap (STANDARD_LEAP_DURATION_SEC when unset) */
   leapDurationSec?: number;
   /** Classic mode, warriors without a W skill only: cooldowns of the plain Q / W throws */
@@ -520,7 +691,7 @@ export interface WarriorDefinition {
    * whenever its cooldown is ready; Classic mode fires it on W. `onUse` returns
    * false to skip without starting the cooldown (no target, already up...).
    */
-  /** Classic W display name when `secondary` is absent (e.g. Cat's Yarnball) */
+  /** Classic W display name when `secondary` is absent (a plain second throw) */
   classicSecondary?: { name: string; shortLabel: string };
   secondary?: {
     name: string;
@@ -539,7 +710,7 @@ export interface WarriorDefinition {
     castWhileChanneling?: boolean;
     /**
      * Classic: the skill is disabled until this returns null (e.g. Soul Siphon until an enemy
-     * ball is within reach). A non-null result is a reason key: pressing W then only shows
+     * ball or skeleton is within reach). A non-null result is a reason key: pressing W then only shows
      * that warrior's line for it and plays the "denied" sound. Timing skills (Aegis, Solar
      * Wind, Flick) have no gate: they can be cast any time they are off cooldown.
      */
@@ -547,6 +718,7 @@ export interface WarriorDefinition {
       fighter: Readonly<FighterState>,
       projectiles: readonly Projectile[],
       opponent: Readonly<FighterState>,
+      skeletons?: readonly Skeleton[],
     ) => string | null;
     /** Cooldown starts when the skill ends (e.g. after digestion), not on cast */
     cooldownOnEnd?: boolean;
@@ -560,14 +732,16 @@ export interface WarriorDefinition {
     attackType: AttackType;
     extraTags?: readonly AttackType[];
     maxCooldown: number;
-    /** True when pressing E toggles an ongoing stance on/off (e.g. Witch's Ritual) */
+    /** Explicitly disabled by skill ablations; undefined means enabled */
+    enabled?: boolean;
+    /** True when pressing E toggles an ongoing stance on/off */
     toggle?: boolean;
     /** Cooldown starts when the skill ends (channel / cast / active duration finishes), not on cast */
     cooldownOnEnd?: boolean;
     /**
      * 'leap' (default): invulnerable jump. 'skill': any other active.
      * 'channel' (Fastboy): hold to charge; the sim runs the hold (onUseUltimate is unused).
-     * 'stance' (Witch): onUseUltimate runs once per press, even mid-stance, and owns its cooldown.
+     * 'stance': onUseUltimate runs once per press, even mid-stance, and owns its cooldown.
      */
     kind?: 'leap' | 'skill' | 'channel' | 'stance';
   };
@@ -614,8 +788,11 @@ export type SimEvent =
       damageType: DamageType;
       remainingHp: number;
     }
-  /** Classic: W was pressed while its cast gate said no (`reason` = the gate's key) */
-  | { type: 'skill_denied'; team: Team; warriorId: string; slot: 'w'; reason: string; x: number; z: number }
+  /**
+   * Classic: Q / W was pressed while it could not be used (`reason` = the gate's key, e.g. W's cast
+   * gate, or Skelly Belly's hands busy with Requiem)
+   */
+  | { type: 'skill_denied'; team: Team; warriorId: string; slot: 'q' | 'w'; reason: string; x: number; z: number }
   /** Sun's Solar Wind was set off by an incoming enemy ball (`team` = Sun's team) */
   | { type: 'solar_wind'; team: Team; x: number; z: number }
   /**
@@ -655,7 +832,7 @@ export type SimEvent =
   | { type: 'gods_hand_impact'; team: Team; x: number; z: number; edge: -1 | 0 | 1; hit: boolean }
   /** `team` = the fighter thrown into the wall */
   | { type: 'wall_slam'; team: Team; x: number; z: number; damage: number }
-  | { type: 'stun'; team: Team; x: number; z: number; duration: number }
+  | { type: 'stun'; team: Team; x: number; z: number; duration: number; stunned?: boolean }
   | { type: 'sword_stuck'; team: Team; x: number; z: number }
   /** A self-buff skill went up (e.g. 'solar_wind') - cosmetic only */
   | { type: 'skill'; team: Team; warriorId: string; skillId: string; x: number; z: number }
@@ -669,8 +846,13 @@ export type SimEvent =
   | { type: 'rage_shield'; team: Team; x: number; z: number; absorbed: number; remaining: number }
   | { type: 'hide_armor'; team: Team; x: number; z: number; absorbed: number; remaining: number }
   | { type: 'dodge'; team: Team; warriorId: string; x: number; z: number }
+  | { type: 'cat_leap_heal'; team: Team; x: number; z: number; amount: number }
   | { type: 'jump_start'; team: Team; warriorId: string; x: number; z: number }
   | { type: 'jump_land'; team: Team; warriorId: string; x: number; z: number }
+  /** Cat E: the Tangled Yarn lob leaves her paw at the top of the leap (team = Cat's) */
+  | { type: 'yarn_lob'; team: Team; x: number; z: number }
+  /** ...and comes down at (x, z), unravelling into the patch */
+  | { type: 'yarn_patch'; team: Team; x: number; z: number }
   | {
       type: 'taunt';
       team: Team;
@@ -692,14 +874,30 @@ export type SimEvent =
   | { type: 'winion_summon'; team: Team; x: number; z: number }
   /** A Winion (owned by `team`) tanked a projectile and died at (x, z) */
   | { type: 'winion_death'; team: Team; x: number; z: number; expired?: boolean }
-  /** Witch heal (regen tick / end-of-Ritual heal); `label` names the source for the popup */
+  /** Witch's Winion lifesteal; `label` names the source for the popup */
   | { type: 'witch_heal'; team: Team; x: number; z: number; amount: number; label: string }
-  /** A God's Hand hit stopped the fighter's channel / cast (Ritual, Sunray, SoS charge, ...) */
+  /** A God's Hand hit stopped the fighter's channel / cast (Sunray, SoS charge, ...) */
   | { type: 'interrupt'; team: Team; x: number; z: number }
-  /** An ability paid HP (Speed of Sound, Summon Winion, Ritual drain); `label` names it for the popup */
+  /** An ability paid HP (Speed of Sound or Ritual Circle drain); `label` names it for the popup */
   | { type: 'hp_cost'; team: Team; x: number; z: number; amount: number; label: string }
   /** Fastboy's Speed of Sound ran out and he cramps up (85% slow for `duration`); `count` rotates the gag line */
-  | { type: 'sos_cramp'; team: Team; x: number; z: number; duration: number; count: number };
+  | { type: 'sos_cramp'; team: Team; x: number; z: number; duration: number; count: number }
+  /** Skelly Belly Q: Skeleton Ball landed past midcourt and burst open into a Skeleton */
+  | { type: 'skelly_ball_land'; team: Team; x: number; z: number }
+  /** Skelly Belly W: Bone Wall burst up from the turf */
+  | { type: 'bone_wall_up'; team: Team; x: number; z: number }
+  /** Skelly Belly W: Bone Wall took damage without breaking */
+  | { type: 'bone_wall_hit'; team: Team; x: number; z: number; hpLeft: number; damage: number }
+  /** Skelly Belly W: Bone Wall broke or expired and released 2 Skeletons */
+  | { type: 'bone_wall_break'; team: Team; x: number; z: number; expired: boolean }
+  /** A Skeleton died to an enemy attack and dropped a Skull Marker at (x, z) */
+  | { type: 'skeleton_death'; team: Team; x: number; z: number }
+  /** A Skull Marker was burned to completion by Hellfire -> Cremated (terminal state) */
+  | { type: 'skull_cremated'; team: Team; x: number; z: number }
+  /** Skelly Belly E: Requiem revived a Skeleton from a Skull Marker at (x, z) */
+  | { type: 'requiem_revive'; team: Team; x: number; z: number }
+  /** Skelly Belly Passive: Skeleton sent to Heaven (no skull) */
+  | { type: 'heaven_ascension'; team: Team; x: number; z: number };
 
 export type SimEventType = SimEvent['type'];
 
@@ -728,6 +926,12 @@ export interface GameStateSnapshot {
    * indices [t * WINION_MAX_PER_TEAM, (t + 1) * WINION_MAX_PER_TEAM)
    */
   winions: Winion[];
+  /** Pre-allocated active Skeleton pool: SKELETON_MAX_PER_TEAM slots per team */
+  skeletons: Skeleton[];
+  /** Pre-allocated Skull Marker pool: SKULL_MAX_PER_TEAM slots per team */
+  skulls: SkullMarker[];
+  /** Pre-allocated Bone Wall pool: BONE_WALL_MAX_PER_TEAM slots per team */
+  boneWalls: BoneWall[];
 }
 
 export type GameState = GameStateSnapshot;
@@ -737,10 +941,25 @@ export interface NetWinion extends Winion {
   slot: number;
 }
 
+/** A live Skeleton in a network snapshot, tagged with its pool slot */
+export interface NetSkeleton extends Skeleton {
+  slot: number;
+}
+
+/** A live Skull Marker in a network snapshot, tagged with its pool slot */
+export interface NetSkullMarker extends SkullMarker {
+  slot: number;
+}
+
+/** A live Bone Wall in a network snapshot, tagged with its pool slot */
+export interface NetBoneWall extends BoneWall {
+  slot: number;
+}
+
 /**
  * JSON-serializable authoritative match state for online play: everything a
  * guest client needs to mirror the host's GameSimulation. HUD summaries are
- * rebuilt on the receiving side, and only live Winions travel.
+ * rebuilt on the receiving side, and only live pooled entities travel.
  */
 export interface NetMatchSnapshot {
   tick: number;
@@ -757,6 +976,9 @@ export interface NetMatchSnapshot {
   /** Live projectiles: balls, planted swords, stealth eyeballs, homing balls, Hellfire walls */
   projectiles: Projectile[];
   winions: NetWinion[];
+  skeletons?: NetSkeleton[];
+  skulls?: NetSkullMarker[];
+  boneWalls?: NetBoneWall[];
   impacts: ImpactEffectState[];
   /** The inputs each fighter last stepped with (taunts stripped): lets a guest extrapolate */
   lastInputs: [PlayerInput, PlayerInput];

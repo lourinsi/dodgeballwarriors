@@ -1,4 +1,4 @@
-import { WITCH_RITUAL_RECOVER_HP } from '../engine/warriors/constants/witch_skills';
+import type { SkellyRequiemState } from '../engine/types';
 
 /**
  * Fastboy's post-Speed-of-Sound cramp gags. The overhead caption rotates through these
@@ -32,38 +32,6 @@ export function crampCaption(count: number, elapsed: number): string {
   return CRAMP_LINES[(start + step) % CRAMP_LINES.length];
 }
 
-/** Witch in her Ritual out of blood (no casting, fast regen until WITCH_RITUAL_RECOVER_HP) */
-export const WITCH_LOW_BLOOD_LINES: readonly string[] = [
-  '🩸 NOT ENOUGH BLOOD!',
-  `🩸 REFILLING TO ${WITCH_RITUAL_RECOVER_HP} HP...`,
-];
-
-/** Seconds each low-blood line stays up */
-export const WITCH_LOW_BLOOD_LINE_SEC = 1.2;
-
-/** The low-blood line `elapsed` seconds into the Ritual */
-export function witchLowBloodCaption(elapsed: number): string {
-  const step = Math.max(0, Math.floor(elapsed / WITCH_LOW_BLOOD_LINE_SEC));
-  return WITCH_LOW_BLOOD_LINES[step % WITCH_LOW_BLOOD_LINES.length];
-}
-
-/** Witch under WITCH_RITUAL_LOW_HP with no Ritual running: bled dry, her magic fading */
-export const WITCH_BLED_DRY_LINES: readonly string[] = [
-  '🩸 I LOST TOO MUCH BLOOD...',
-  '🔮 MY MAGIC IS FADING...',
-  '🥀 SO... WEAK...',
-  '💔 THE BLOOD RUNS THIN',
-];
-
-/** Seconds each bled-dry line stays up */
-export const WITCH_BLED_DRY_LINE_SEC = 1.6;
-
-/** The bled-dry line at clock time `seconds` */
-export function witchBledDryCaption(seconds: number): string {
-  const step = Math.max(0, Math.floor(seconds / WITCH_BLED_DRY_LINE_SEC));
-  return WITCH_BLED_DRY_LINES[step % WITCH_BLED_DRY_LINES.length];
-}
-
 /** Sun's overhead sunset lines when Sunray ends or is cancelled */
 export const SUNRAY_END_LINES: readonly string[] = [
   '🌅 THE SUN SETS',
@@ -95,6 +63,30 @@ export function boarSwellCaption(count: number): string {
 }
 
 /**
+ * Skelly Belly's barks while his Requiem plays, by what it is doing (skellyRequiemStateOf):
+ * raising skulls, commanding the skeletons already up, or aura farming for nobody
+ */
+export const SKELLY_REQUIEM_BARKS: Readonly<Record<SkellyRequiemState, readonly string[]>> = {
+  reviving: ['RISE, MY BELLIES!', 'WITNESS MY REQUIEM!', 'ARISE, BONE SQUAD!', 'PLAY IT FOR THEM!'],
+  commanding: ['GO, MY BELLIES!!', 'FASTER, LITTLE BONES!', "SICK 'EM!!"],
+  empty: ['oh no... nobody is dead', 'wait, where is everybody?', 'aura farming for nobody...', 'cool pose, zero skulls'],
+};
+
+/** Seconds each Requiem bark stays up before the next one in its set */
+export const SKELLY_BARK_SEC = 1.6;
+
+/**
+ * Overhead bark `sec` seconds into Skelly's `count`-th Requiem. It changes the moment the
+ * Requiem's state does, rotates through that state's lines while it lasts, and each new Requiem
+ * opens one line further down so the barks don't repeat back to back.
+ */
+export function skellyRequiemBark(state: SkellyRequiemState, sec: number, count: number): string {
+  const lines = SKELLY_REQUIEM_BARKS[state];
+  const k = Math.floor(Math.max(0, sec) / SKELLY_BARK_SEC) + Math.max(0, count - 1);
+  return lines[k % lines.length];
+}
+
+/**
  * Classic: what a warrior says when a gated skill is pressed before it can be used (by
  * warrior, then the gate's reason key). Unlisted warriors / reasons fall back to the
  * generic lines below.
@@ -105,6 +97,10 @@ const SKILL_DENIED_LINES: Readonly<Record<string, Readonly<Record<string, string
     full: '😋 TOO FULL TO EAT!',
     digesting: '🤢 STILL DIGESTING...',
     gulping: '😋 MOUTHFUL OF SUNSHINE!',
+  },
+  skelly_belly: {
+    aura: '🙌 HANDS FULL OF AURA!',
+    arms_down: '💪 ARMS STILL COMING DOWN...',
   },
 };
 
@@ -130,6 +126,10 @@ export function skillGateTag(reason: string): string {
       return 'DIGEST';
     case 'gulping':
       return 'GULPING';
+    case 'aura':
+      return 'AURA';
+    case 'arms_down':
+      return 'ARMS';
     default:
       return 'LOCKED';
   }

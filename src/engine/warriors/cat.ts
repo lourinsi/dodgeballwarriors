@@ -1,43 +1,51 @@
 import {
-  CAT_CLASSIC_Q_COOLDOWN_SEC,
-  CAT_CLASSIC_W_COOLDOWN_SEC,
+  CAT_HAIRBALL_COOLDOWN_SEC,
   CAT_LEAP_COOLDOWN_SEC,
+  CAT_LEAP_DODGE_HEAL,
   CAT_LEAP_DURATION_SEC,
-  CAT_YARN_COOLDOWN_SEC,
+  CAT_YARNBALL_COOLDOWN_SEC,
+  CAT_YARN_PATCH_DPS,
+  CAT_YARN_PATCH_DURATION_SEC,
+  CAT_YARN_PATCH_SLOW_MULT,
+  CAT_YARN_PATCH_WIDTH_RATIO,
 } from './constants/cat_skills';
+import { STANDARD_ATTACK_DAMAGE } from '../constants';
 import { createStandardKitWarrior } from './standardKit';
 
 export const CAT_WARRIOR = createStandardKitWarrior({
   id: 'cat',
   name: 'Cat',
-  projectileVisual: 'cat_yarn',
+  projectileVisual: 'cat_hairball',
+  extraProjectileVisuals: ['cat_yarn'],
   taunts: ["I'm a cute kitten!", 'Meow~', 'Too slow!', 'Blep!~'],
-  doubleShot: true,
-  leapAimsAttacks: true,
-  leapRefreshesAttacks: true,
   leapDurationSec: CAT_LEAP_DURATION_SEC,
-  attackInterval: CAT_YARN_COOLDOWN_SEC,
-  classicQCooldown: CAT_CLASSIC_Q_COOLDOWN_SEC,
-  classicWCooldown: CAT_CLASSIC_W_COOLDOWN_SEC,
+  attackInterval: CAT_HAIRBALL_COOLDOWN_SEC,
   innate: {
-    name: 'Double Paw',
-    description: `Automatically launches 2 yarn balls every ${CAT_YARN_COOLDOWN_SEC}s.`,
+    name: 'Hairball',
+    description: `Automatically launches a Hairball straight down her lane every ${CAT_HAIRBALL_COOLDOWN_SEC}s.`,
   },
   primary: {
     name: 'Hairball',
     shortLabel: 'Hair',
-    description: 'Hurls a hairball straight at your face.',
+    description: `Hurls a Hairball straight down her lane every ${CAT_HAIRBALL_COOLDOWN_SEC}s.`,
     attackType: 'projectile',
   },
-  classicSecondary: {
+  secondary: {
     name: 'Yarnball',
     shortLabel: 'Yarn',
+    icon: '🧶',
+    description: `Throws a Yarnball (${STANDARD_ATTACK_DAMAGE} dmg) straight down her lane, a beat after each Hairball. ${CAT_YARNBALL_COOLDOWN_SEC}s cooldown.`,
+    attackType: 'projectile',
+    maxCooldown: CAT_YARNBALL_COOLDOWN_SEC,
+    onUse: (fighter, sim) => {
+      sim.spawnProjectile(fighter, { offsetX: 0, visualType: 'cat_yarn', skillSlot: 'w' });
+      return true;
+    },
   },
   ultimate: {
     name: 'Cat Leap',
     shortLabel: 'LEAP',
-    description:
-      `Leaps high into the air for ${CAT_LEAP_DURATION_SEC}s, dodging all incoming attacks, and refreshes your throws: Q and W are ready again the moment you take off. Every yarn ball thrown while airborne is aimed straight at where the enemy stands. ${CAT_LEAP_COOLDOWN_SEC}s cooldown once you land.`,
+    description: `Leaps for ${CAT_LEAP_DURATION_SEC}s, dodging attacks; each unique attack dodged heals ${CAT_LEAP_DODGE_HEAL} HP. God's Hand still hits her and knocks her down if it lands. At the top of the leap she lobs a Yarnball over court props at the enemy; it unravels into a Tangled Yarn Patch for ${CAT_YARN_PATCH_DURATION_SEC}s (${Math.round(CAT_YARN_PATCH_WIDTH_RATIO * 100)}% of the court wide) that slows the enemy inside by ${Math.round((1 - CAT_YARN_PATCH_SLOW_MULT) * 100)}% and deals ${CAT_YARN_PATCH_DPS} dmg/s. Divine Aegis or Flick can intercept the lob at its landing; a grounded patch cannot be blocked. Soul Siphon can eat the lob before it lands, but not the patch. ${CAT_LEAP_COOLDOWN_SEC}s cooldown after landing.`,
     maxCooldown: CAT_LEAP_COOLDOWN_SEC,
   },
 });

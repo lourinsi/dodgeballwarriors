@@ -17,10 +17,10 @@ export const GK_SWORD_RADIUS = 0.5;
 /** Sword plants upright once |z| reaches this (just behind the target baseline)... */
 export const GK_SWORD_STICK_Z = 6.5;
 /** ...and stays planted this long */
-export const GK_SWORD_GROUND_SEC = 1.5;
+export const GK_SWORD_GROUND_SEC = 1.8;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
-export const GK_AEGIS_COOLDOWN_SEC = 6.0;
+export const GK_AEGIS_COOLDOWN_SEC = 5.0;
 /**
  * Active parry: the shield stays up until the first hit, then keeps parrying everything
  * for this long (from that first hit)...
@@ -41,19 +41,25 @@ export const GK_DEFLECT_SPEED_MULT = 1.0;
 export const GK_PARRY_BASE_DEG = 22;
 export const GK_PARRY_EDGE_DEG = 28;
 export const GK_PARRY_OFFSET_DEG = 8;
+/**
+ * Visual only: on every parry God's Knight swings the Aegis toward where the parried attack
+ * is sent, over this long (snap out, then back). Nothing in play reads it.
+ */
+export const GK_PARRY_SWING_SEC = 0.32;
 
 /** E God's Hand: cooldown starts when the cast finishes (0.6s cast + 4.3s CD = 4.9s cycle) */
-export const GODS_HAND_COOLDOWN_SEC = 4.0;
+export const GODS_HAND_COOLDOWN_SEC = 4.5;
 export const GODS_HAND_DAMAGE = 12;
-/** On hit: the slowed debuff for this long (and it interrupts channels) */
+/** On hit: locks the target's abilities and slows them for this long (also interrupts channels) */
 export const GODS_HAND_STUN_SEC = 2.0;
+export const GODS_HAND_STUN_ENABLED = true;
 /**
  * Timeline: GK raises both arms (RAISE, the fist charges in the sky and the rune builds on
  * the enemy baseline), then launches the hand (LAUNCH). The hand lands TELEGRAPH_SEC after
  * the cast starts; his Q / W wait a beat longer (CAST). He keeps moving at full speed.
  */
 export const GODS_HAND_RAISE_SEC = 0.25;
-export const GODS_HAND_LAUNCH_SEC = 0.2;
+export const GODS_HAND_LAUNCH_SEC = 0.25;
 export const GODS_HAND_TELEGRAPH_SEC = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC;
 export const GODS_HAND_CAST_SEC = GODS_HAND_TELEGRAPH_SEC + 0.25;
 /** How long the hand lingers (visual) after it lands */

@@ -4,7 +4,7 @@ import { CLASSIC_ATTACK_COOLDOWN, getTeamPalette } from '../engine/constants';
 import type { AiDifficulty, AttackType, GameplayMode, Team, WarriorDefinition } from '../engine/types';
 import { WARRIOR_ROSTER, getWarriorDefinition } from '../engine/warriors/registry';
 import type { GameSession } from '../game/session';
-import { ATTACK_TYPE_META, getWarriorMeta, isWarriorUnlocked } from '../game/warriorMeta';
+import { ATTACK_TYPE_META, getWarriorMeta, isWarriorUnlocked, speedIcon } from '../game/warriorMeta';
 import type { OnlineSession, OnlineView } from '../net/onlineSession';
 import { dragTurntable, turntable } from '../scene/turntable';
 import { blurOnClick } from './controls';
@@ -49,7 +49,7 @@ function formatCd(sec: number): string {
 function kitCards(warrior: WarriorDefinition, classic: boolean): KitCard[] {
   const meta = getWarriorMeta(warrior.id);
   const w = warrior.secondary;
-  const qCd = classic ? (warrior.classicQCooldown ?? CLASSIC_ATTACK_COOLDOWN) : warrior.attackInterval;
+  const qCd = classic && !w ? (warrior.classicQCooldown ?? CLASSIC_ATTACK_COOLDOWN) : warrior.attackInterval;
   const wCd = w ? w.maxCooldown : (warrior.classicWCooldown ?? CLASSIC_ATTACK_COOLDOWN);
   const qName = warrior.primary?.name ?? warrior.innate.name;
   const wFallback = warrior.classicSecondary?.name ?? 'Quick Toss';
@@ -297,9 +297,16 @@ function SideHeader({
       </p>
       {warrior && meta && !info.random ? (
         <div className="mt-0.5 flex flex-wrap justify-center gap-1">
-          <span className="stat-badge">⚡ {meta.speedLabel}</span>
           <span className="stat-badge">
             {meta.role.icon} {meta.role.label}
+          </span>
+          {meta.secondaryRole && (
+            <span className="stat-badge">
+              {meta.secondaryRole.icon} {meta.secondaryRole.label}
+            </span>
+          )}
+          <span className="stat-badge">
+            {speedIcon(meta.speedLabel)} {meta.speedLabel}
           </span>
         </div>
       ) : (
@@ -715,7 +722,7 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
         <SkillsPanel team={p2.team} warriorId={p2Id} random={p2.random} classic={classic} />
       </div>
 
-      {/* ---------------- Tabbed Roster Dock (5x2 grid + inline AI Difficulty) ---------------- */}
+      {/* ---------------- Tabbed Roster Dock (5x2 grid: 9 warriors + Random, + inline AI Difficulty) ---------------- */}
       <div className="pointer-events-auto mt-1.5 flex flex-col">
         {/* Top cockpit tab */}
         <div
@@ -777,14 +784,6 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
               onPickP2={isOnline ? undefined : () => pickSide('p2')}
               onClick={pickRandom}
             />
-            {/* 10th slot placeholder matching the 5x2 tray aesthetic */}
-            <div
-              aria-hidden="true"
-              className="flex min-w-0 flex-col items-center justify-center rounded-xl border border-dashed border-white/12 bg-slate-900/45 px-0.5 py-0.5 opacity-65 select-none"
-            >
-              <span className="flex h-5 w-5 items-center justify-center text-[12px] text-slate-400 sm:h-6 sm:w-6">🔒</span>
-              <span className="mt-0.5 text-[7.5px] font-black uppercase tracking-wider text-slate-400">More</span>
-            </div>
           </div>
 
           {isOnline && <OnlineModePicker online={online} view={onlineView} />}

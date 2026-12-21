@@ -9,7 +9,9 @@
  * - **Human model** (`HUMAN_MODELS`): what makes a difficulty easier. Applied the same way to
  *   every warrior and every skill, so no kit gets its own handicap: the world is seen late
  *   (reaction time) and misread a little, ready skills get hesitated on, and the stick is less
- *   precise. Every difficulty moves at full speed and never presses a skill at random.
+ *   precise. Every difficulty moves at full speed and never presses a skill at random. One
+ *   exception, by design: Skelly Belly's Bone Wall and Requiem are a plan, not a reaction, and
+ *   are never hesitated on (see skellyPlannedPress).
  */
 import {
   createEmptyPlayerInput,
@@ -19,7 +21,18 @@ import {
   type Projectile,
   type Team,
 } from '../types';
+import { PLAYABLE_WARRIOR_IDS } from '../warriors/registry';
 import { buildObservation, captureWorld, OBS_SIZE, WORLD_SIZE, type Perception } from './observation';
+import {
+  eyeballFollowed,
+  huntersOut,
+  ownBoneWall,
+  requiemArmyAt,
+  requiemWorthKeeping,
+  requiemWorthStarting,
+  STEALTH_SENSE,
+  type StealthSense,
+} from './tactics';
 
 // =====================================================================================
 // Network
@@ -147,6 +160,9 @@ let bundledWeights: unknown = null;
 let weightsOverride: TrainedWeightsFile | null = null;
 let weightsLoading: Promise<void> | null = null;
 let loadedNets: Map<string, PolicyNet> | null = null;
+/** The stale-weights notes are printed once per run */
+let warnedStale = false;
+let warnedMissing = false;
 
 /**
  * Loads trainedWeights.json. It is its own chunk (a few hundred KB), so it does not weigh on
@@ -166,6 +182,12 @@ export function loadTrainedWeights(): Promise<void> {
   return weightsLoading;
 }
 
+/** Skips the stale-weights notes (worker threads of the headless scripts: the main thread prints them) */
+export function quietTrainedWeightsNotes(): void {
+  warnedStale = true;
+  warnedMissing = true;
+}
+
 /** Swaps the weights in use (benchmarks, experiments); null = back to trainedWeights.json */
 export function setTrainedWeights(source: TrainedWeightsFile | null): void {
   weightsOverride = source;
@@ -178,11 +200,27 @@ function nets(): Map<string, PolicyNet> {
   const file = (weightsOverride ?? bundledWeights) as Partial<TrainedWeightsFile> | null;
   // An older file (or one for a different observation) is ignored: the scripted AI plays then
   if (!file || file.version !== 2 || file.inputSize !== OBS_SIZE || file.outputs !== POLICY_OUTPUTS || !file.warriors) {
+    if (file && !warnedStale) {
+      warnedStale = true;
+      console.warn(
+        `[AI] trainedWeights.json was trained for a different observation (input size ${String(file.inputSize)}, ` +
+          `this build needs ${OBS_SIZE}: the roster or the AI's inputs changed since). The scripted AI plays every ` +
+          'warrior until the networks are retrained: npm run train (scripts/train-ai.ts).',
+      );
+    }
     return loadedNets;
   }
   for (const [id, blob] of Object.entries(file.warriors)) {
     const net = typeof blob === 'string' ? decodeNet(blob, OBS_SIZE, file.hidden ?? POLICY_HIDDEN, POLICY_OUTPUTS) : null;
     if (net) loadedNets.set(id, net);
+  }
+  const missing = PLAYABLE_WARRIOR_IDS.filter((id) => !loadedNets?.has(id));
+  if (missing.length > 0 && !warnedMissing) {
+    warnedMissing = true;
+    console.warn(
+      `[AI] trainedWeights.json has no network for ${missing.join(', ')}: the scripted AI plays ` +
+        `${missing.length === 1 ? 'it' : 'them'}. Retrain to cover the whole roster: npm run train (scripts/train-ai.ts).`,
+    );
   }
   return loadedNets;
 }
@@ -214,10 +252,16 @@ export interface HumanModel {
   /** Up to this far off on where each ball will land (fixed per ball) */
   landError: number;
   /**
-   * Chance a ball is never noticed (a wide Hellfire wall always is; a sneaky Mr. Eyeball 2.5x
-   * as often, a big glowing Sacred Sword half as often: MISS_MULT)
+   * Chance a ball is never noticed (a wide Hellfire wall always is; a Mr. Eyeball that was not
+   * followed through its hidden stretch 2.5x as often, a big glowing Sacred Sword half as often:
+   * missMult)
    */
   missChance: number;
+  /**
+   * Enemy stealth eyeballs (tactics.STEALTH_SENSE, shared with the scripted AI): followed while
+   * hidden or not, overwhelmed by a swarm, surprised when one pops back
+   */
+  stealth: StealthSense;
   /**
    * Chance (per ~0.5s) an enemy Speed of Sound is read as a barrage to keep running from
    * (unread, it is just balls: dodged one by one, and the next one is aimed at the spot)
@@ -225,7 +269,7 @@ export interface HumanModel {
   barrageRead: number;
   /**
    * Chance (per ~0.5s) the enemy Mr. Eyeballs' rhythm is followed: when each spits next (a
-   * fixed beat, doubled in the Ritual). Unread, an eyeball is a surprise each time
+   * fixed beat, doubled while Witch is inside her circle). Unread, an eyeball is a surprise each time
    */
   beatRead: number;
   /**
@@ -267,6 +311,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     aimError: 0.06,
     landError: 0.06,
     missChance: 0.02,
+    stealth: STEALTH_SENSE.sweaty,
     barrageRead: 0.7,
     beatRead: 0.7,
     handRead: 0.95,
@@ -281,6 +326,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     aimError: 0.35,
     landError: 0.35,
     missChance: 0.12,
+    stealth: STEALTH_SENSE.normal,
     barrageRead: 0.35,
     beatRead: 0.35,
     handRead: 0.45,
@@ -297,6 +343,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     aimError: 1.2,
     landError: 0.8,
     missChance: 0.3,
+    stealth: STEALTH_SENSE.chill,
     barrageRead: 0.1,
     beatRead: 0.1,
     handRead: 0.2,
@@ -310,9 +357,39 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
 
 const MAX_REACTION_TICKS = 24;
 
-/** How much more (or less) often than missChance a ball is never noticed, by what it looks like */
-function missMult(proj: Readonly<Projectile>): number {
-  if (proj.visualType === 'winion_eyeball') return 2.5;
+/**
+ * Skelly Belly plays his Bone Wall and Requiem as a plan at every difficulty, as Sweaty does
+ * (stated design): the wall goes up whenever it is ready (what Auto does by itself), the army
+ * is called the moment the fresh wall it waited for rises, and the crawl ends once every skull
+ * is up. Hesitating on those is no human limit, just a lost plan: a wall guards a Requiem only
+ * through its first moments (tactics.REQUIEM_COVER_SEC), so a hesitant Chill call missed it and
+ * sat on a full army until the next wall, or crawled on with nothing left to raise. Dropping the
+ * crawl early to step out of a ball is a reaction and keeps the difficulty's hesitation, and so
+ * does everything else he does (seeing late, misreading, the stick).
+ *
+ * `slot`: which button. True = press it as soon as the network wants it.
+ */
+function skellyPlannedPress(state: Readonly<GameState>, team: Team, slot: 'w' | 'e'): boolean {
+  const me = state.fighters[team];
+  if (me.warriorId !== 'skelly_belly') return false;
+  if (slot === 'w') return true;
+  const skulls = state.fightersHud[team].skullCount;
+  if (me.skellyRequiem) return !requiemWorthKeeping(skulls);
+  return requiemWorthStarting(
+    skulls,
+    huntersOut(state, team),
+    state.timeRemaining,
+    ownBoneWall(state, team, me.x),
+    requiemArmyAt(me.hp),
+  );
+}
+
+/**
+ * How much more (or less) often than missChance a ball is never noticed, by what it looks like
+ * (a stealth eyeball that was followed while hidden is no surprise)
+ */
+function missMult(proj: Readonly<Projectile>, followed: boolean): number {
+  if (proj.isStealthEyeball === true && !followed) return 2.5;
   if (proj.isSword) return 0.5;
   return 1;
 }
@@ -370,7 +447,12 @@ function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel
   return {
     aimError: (hash01(glance, team, 131) - 0.5) * 2 * model.aimError,
     landError: (id) => (hash01(id, spawnKey(id), 89 + team) - 0.5) * 2 * model.landError,
-    missed: (proj) => hash01(proj.id, spawnKey(proj.id), 71 + team) < Math.min(0.9, model.missChance * missMult(proj)),
+    missed: (proj, followed = false) =>
+      hash01(proj.id, spawnKey(proj.id), 71 + team) < Math.min(0.9, model.missChance * missMult(proj, followed)),
+    stealth: model.stealth,
+    // Settled as it vanishes (tactics.eyeballFollowed): the busier we are then, the likelier it is lost
+    followsEyeball: (proj) =>
+      eyeballFollowed(state, team, proj, model.stealth, hash01(proj.id, spawnKey(proj.id), 233 + team)),
     barrageRead: hash01(state.tick >> 5, team, 201) < model.barrageRead,
     beatRead: hash01(state.tick >> 5, team, 211) < model.beatRead,
     // Once per cast (keyed to the tick it started): noticed or not, and from how far into the tell
@@ -447,19 +529,22 @@ export function runPolicy(
 
   // Buttons: pressed and held only while the network wants them, never at random (a random
   // skill press costs a precision kit far more than a press-when-ready one). Difficulty only
-  // makes a skill (E / W) come later: hesitation, on top of seeing the world late.
+  // makes a skill (E / W) come later: hesitation, on top of seeing the world late (never on
+  // Skelly Belly's planned Bone Wall / Requiem presses: skellyPlannedPress).
   const skillWindow = Math.floor(state.tick / 30);
   const press = (out: number, held: boolean, salt: number, skill: boolean): boolean => {
     if (logits[out] <= 0) return false;
     if (held || !skill || !model || model.pressRate >= 1) return true;
     return hash01(skillWindow, team, salt) < model.pressRate;
   };
-  const ult = press(OUT_ULT, me.ultWasDown, 37, true);
+  const ult = press(OUT_ULT, me.ultWasDown, 37, !skellyPlannedPress(state, team, 'e'));
   if (state.gameplayMode !== 'classic') {
     return { moveX, ult, taunt, q: false, w: false };
   }
-  const q = press(OUT_Q, mem.qHeld, 53, false);
-  const w = press(OUT_W, me.wWasDown, 71, true);
+  // Skelly Belly's Requiem keeps his hands busy (and a moment after): Q / W would only get his "can't" line
+  const handsBusy = me.skellyRequiem || me.skellyHandsLockTimer > 0;
+  const q = !handsBusy && press(OUT_Q, mem.qHeld, 53, false);
+  const w = !handsBusy && press(OUT_W, me.wWasDown, 71, !skellyPlannedPress(state, team, 'w'));
   mem.qHeld = q;
   return { moveX, ult, taunt, q, w };
 }

@@ -4,19 +4,34 @@
  * the big ones, how soon the opponent's big hit can come, whether the opponent is pinned,
  * and where to dodge to.
  */
-import { ARENA_HALF_WIDTH, PLAYER_MAX_X, SELF_CAST_SPEED_MULT, STANDARD_ATTACK_SPEED, ULT_WINION_ABSORB } from '../constants';
+import {
+  ARENA_HALF_WIDTH,
+  DOUBLE_SHOT_DELAY_SEC,
+  FIGHTER_RADIUS,
+  PLAYER_MAX_X,
+  STANDARD_ATTACK_SPEED,
+  ULT_WINION_ABSORB,
+} from '../constants';
 import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
-import type { FighterState, GameState, Projectile, Team, Winion } from '../types';
-import { BOAR_RAGE_HOLD_GAP_Z, BOAR_RAGE_MID_Z, BOAR_RAGE_SIZE_MULT } from '../warriors/constants/boar_skills';
-import { DOUBLE_PAW_DELAY_SEC } from '../warriors/constants/cat_skills';
+import type { AiDifficulty, BoneWall, FighterState, GameState, Projectile, Skeleton, Team, Winion } from '../types';
+import { BOAR_RAGE_HOLD_Z, BOAR_RAGE_SIZE_MULT } from '../warriors/constants/boar_skills';
+import { SOLAR_WIND_RADIUS, SOLAR_WIND_SPEED_MULT } from '../warriors/constants/sun_skills';
+import {
+  CAT_YARN_PATCH_DEPTH,
+  CAT_YARN_PATCH_DURATION_SEC,
+  CAT_YARN_PATCH_HALF_WIDTH,
+  CAT_YARN_PATCH_TICK_SEC,
+} from '../warriors/constants/cat_skills';
 import {
   HOMING_MAX_STEER_SPEED,
   HOMING_SLOW_SPEED,
   HOMING_SPEED,
   HOMING_STEER_ACCEL,
   HOMING_WINDOW_SEC,
+  SOS_CHANNEL_SPEED_MULT,
   SOS_Q_SPEED,
 } from '../warriors/constants/fastboy_skills';
+import { HELLFIRE_GUARD_ABSORB } from '../warriors/constants/demzo_skills';
 import {
   GK_DEFLECT_SPEED_MULT,
   GK_PARRY_BASE_DEG,
@@ -26,17 +41,40 @@ import {
   GODS_HAND_RADIUS,
 } from '../warriors/constants/gods_knight_skills';
 import {
+  TENTACLE_BLOCKED_STUN_ENABLED,
+  TENTACLE_SLAP_DAMAGE,
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_SWEEP_HALF_WIDTH,
   TENTACLE_SWEEP_LENGTH,
+  TENTACLE_WINION_ABSORB,
 } from '../warriors/constants/hentopius_skills';
 import {
   WINION_EYEBALL_COOLDOWN_SEC,
-  WITCH_RITUAL_CD_MULT,
-  WITCH_RITUAL_SPEED_MULT,
+  WINION_LIFESPAN_SEC,
+  WITCH_RITUAL_CD_SPEED_MULT,
+  witchRitualContains,
 } from '../warriors/constants/witch_skills';
+import { SUNRAY_TICK_DAMAGE, SUNRAY_TICK_DAMAGE_INCREMENT, SUNRAY_TICK_SEC } from '../warriors/constants/sun_skills';
+import { getAbilityId } from '../combatHooks';
+import {
+  REQUIEM_REVIVE_INTERVAL_SEC,
+  REQUIEM_SKELETON_SPEED_MULT,
+  REQUIEM_SPEED_MULT,
+  SKELETON_DAMAGE,
+  SKELETON_ENGAGE_RANGE,
+  SKELETON_LATCH_BREAK_DIST,
+  SKELETON_SPEED,
+  SKULL_MAX_PER_TEAM,
+} from '../warriors/constants/skelly_belly_skills';
 import { getWarriorDefinition } from '../warriors/registry';
 import { STANDARD_LEAP_DURATION_SEC } from '../warriors/standardKit';
+import { tentacleWhipEndZ, tentacleWhipStartZ } from '../warriors/tentacle';
+import { sunrayBeam, sunrayHitsBody } from '../warriors/sunray';
+
+/** Remaining time before a fighter can use any cast ability again. */
+export function abilityLockTime(fighter: Readonly<FighterState>): number {
+  return Math.max(0, fighter.statuses.stunned);
+}
 
 /**
  * A big shot: ultimate-class (Hellfire, a raging boulder), or one that stuns (the Homing
@@ -60,22 +98,25 @@ export function isSupersonicBolt(p: Readonly<Projectile>): boolean {
 /**
  * Seconds until `foe`'s big hit can come at us (0 = it is on its way or under way): its E
  * (Sunray, Speed of Sound, God's Hand, Tentacle Slap, Rage) or the Homing Ball. A Cat Leap or
- * the Witch's Ritual hits nobody, and Hellfire's slow, deep columns are walked around (they
+ * the Witch's Cursed Ritual Circle deals no damage, and Hellfire's slow, deep columns are walked around (they
  * outlast any escape), so none of those count.
  */
 export function bigHitIn(state: Readonly<GameState>, foe: Readonly<FighterState>): number {
   if (state.projectiles.some((p) => p.ownerTeam === foe.team && isBigShot(p) && p.isSpecial !== true)) return 0;
+  const castReady = (cooldown: number) => Math.max(cooldown, abilityLockTime(foe));
   switch (foe.warriorId) {
     case 'sun':
-      return foe.sunrayTimer > 0 ? 0 : foe.ultCooldown;
+      return foe.sunrayTimer > 0 ? 0 : castReady(foe.ultCooldown);
     case 'fastboy':
-      return foe.sosChanneling || foe.speedOfSoundTimer > 0 ? 0 : Math.min(foe.ultCooldown, foe.wCooldown);
+      return foe.sosChanneling || foe.speedOfSoundTimer > 0
+        ? 0
+        : Math.max(abilityLockTime(foe), Math.min(foe.ultCooldown, foe.wCooldown));
     case 'gods_knight':
-      return foe.gkCastTimer > 0 || (foe.gkHandActive && !foe.gkHandResolved) ? 0 : foe.ultCooldown;
+      return foe.gkCastTimer > 0 || (foe.gkHandActive && !foe.gkHandResolved) ? 0 : castReady(foe.ultCooldown);
     case 'hentopius':
-      return foe.tentacleWhipTimer > 0 ? 0 : foe.ultCooldown;
+      return foe.tentacleWhipTimer > 0 ? 0 : castReady(foe.ultCooldown);
     case 'boar':
-      return foe.boarRageTimer > 0 || foe.boarDashingMid || foe.boarDashingHome ? 0 : foe.ultCooldown;
+      return foe.boarRageTimer > 0 || foe.boarDashingMid || foe.boarDashingHome ? 0 : castReady(foe.ultCooldown);
     default:
       return Infinity;
   }
@@ -108,6 +149,12 @@ export interface TimedLane {
   to: number;
   cost: number;
   tick: number;
+  /**
+   * A soft lane (an enemy skeleton's latch reach, a Tangled Yarn Patch) only makes a spot less
+   * attractive: it never makes a spot unsafe, so it never turns a ball dodge into "every way
+   * costs a hit". With a `tick` it costs per tick inside, like a burn.
+   */
+  soft?: boolean;
 }
 
 /** Seconds a ball stays in its lane once it arrives: a deep column (Hellfire) takes a while to pass */
@@ -173,6 +220,8 @@ function secondsInLane(fromX: number, x: number, speed: number, lane: Readonly<T
 const COST_WEIGHT = 0.5;
 const UNSAFE_DIST_WEIGHT = 0.6;
 const UNSAFE_ROOM_WEIGHT = 0.5;
+/** Score lost per HP a soft lane (a skeleton's swing, a Yarn Patch tick) costs on the way to a spot */
+const SOFT_COST_WEIGHT = 0.35;
 
 /**
  * Where to dodge to: the best spot whose way there (at `speed`, after a beat to turn) never
@@ -193,11 +242,17 @@ export function pickDodgeSpot(
   hi: number,
   burnFear = 1,
 ): { x: number; safe: boolean; cost: number } | null {
+  let softCost = 0;
   const wayCost = (x: number): number => {
     let cost = 0;
+    softCost = 0;
     for (const lane of lanes) {
       const inside = secondsInLane(fromX, x, speed, lane);
       if (inside <= 1e-6) continue;
+      if (lane.soft) {
+        softCost += lane.tick > 0 ? lane.cost * (1 + Math.floor(inside / lane.tick)) : lane.cost;
+        continue;
+      }
       // A burn ticks on the first touch, then every `tick` seconds inside
       cost += lane.tick > 0 ? lane.cost * burnFear * (1 + Math.floor(inside / lane.tick)) : lane.cost;
     }
@@ -211,9 +266,11 @@ export function pickDodgeSpot(
     const cost = wayCost(x);
     const safe = cost === 0;
     const roomAfter = Math.min(2.2, x >= fromX ? hi - x : x - lo);
-    const score = safe
-      ? 10 - dist * 2.2 + roomAfter * 1.4
-      : -cost * COST_WEIGHT - dist * UNSAFE_DIST_WEIGHT + roomAfter * UNSAFE_ROOM_WEIGHT;
+    const score =
+      (safe
+        ? 10 - dist * 2.2 + roomAfter * 1.4
+        : -cost * COST_WEIGHT - dist * UNSAFE_DIST_WEIGHT + roomAfter * UNSAFE_ROOM_WEIGHT) -
+      softCost * SOFT_COST_WEIGHT;
     if (score > bestScore) {
       bestScore = score;
       best = { x, safe, cost };
@@ -222,6 +279,54 @@ export function pickDodgeSpot(
   for (const x of edges) consider(x);
   for (let x = lo; x <= hi + 1e-6; x += 0.25) consider(x);
   return best;
+}
+
+/**
+ * An enemy Cat's Tangled Yarn Patch on our line: its x interval (where our center gets tangled),
+ * and when it is live: `from` (its lob still in the air) to `to` (it unravels). Null when there
+ * is none, or when it lies off the line we stand on.
+ */
+export interface YarnPatchRead {
+  a: number;
+  b: number;
+  from: number;
+  to: number;
+}
+
+export function enemyYarnPatch(state: Readonly<GameState>, team: Team): YarnPatchRead | null {
+  const me = state.fighters[team];
+  const cat = state.fighters[team === 0 ? 1 : 0];
+  const flying = cat.yarnLobTimer > 0;
+  if (!flying && cat.yarnPatchTimer <= 0) return null;
+  if (Math.abs(me.z - cat.yarnPatchZ) > CAT_YARN_PATCH_DEPTH / 2) return null;
+  return {
+    a: cat.yarnPatchX - CAT_YARN_PATCH_HALF_WIDTH,
+    b: cat.yarnPatchX + CAT_YARN_PATCH_HALF_WIDTH,
+    from: flying ? cat.yarnLobTimer : 0,
+    to: flying ? cat.yarnLobTimer + CAT_YARN_PATCH_DURATION_SEC : cat.yarnPatchTimer,
+  };
+}
+
+/** What each burn tick in a Yarn Patch is worth avoiding: its 1 HP, plus crawling at half speed meanwhile */
+const YARN_PATCH_TICK_COST = 3;
+
+/** A Yarn Patch as a soft dodge lane (never a reason to take a ball): costs per burn tick inside */
+export function yarnPatchLane(p: Readonly<YarnPatchRead>): TimedLane {
+  return { a: p.a, b: p.b, from: p.from, to: p.to, cost: YARN_PATCH_TICK_COST, tick: CAT_YARN_PATCH_TICK_SEC, soft: true };
+}
+
+/**
+ * Free movement around a Yarn Patch: a spot we want inside it moves out to its nearer edge
+ * that stays on the court (`lo`..`hi`), the one on our side first
+ */
+export function yarnPatchExitX(p: Readonly<YarnPatchRead>, fromX: number, x: number, lo: number, hi: number): number {
+  if (x <= p.a || x >= p.b) return x;
+  const left = p.a - 0.25;
+  const right = p.b + 0.25;
+  const leftOk = left >= lo;
+  const rightOk = right <= hi;
+  if (leftOk && (!rightOk || Math.abs(fromX - left) <= Math.abs(fromX - right))) return left;
+  return rightOk ? right : x;
 }
 
 /** Turn this far before a wall when running from a barrage */
@@ -254,12 +359,6 @@ export function slapLeapNow(fromLane: number, apexInSec: number, bodyRadius: num
   if (apexInSec <= 0) return false;
   if (fromLane < TENTACLE_SLAP_HALF_WIDTH + bodyRadius + 0.3) return apexInSec < 0.45;
   return fromLane < TENTACLE_SWEEP_LENGTH + TENTACLE_SWEEP_HALF_WIDTH + bodyRadius + 0.3 && apexInSec < 0.2;
-}
-
-/** A leap now is in the air as the God's Hand fist (slam: edge 0, or an edge punch) lands on us */
-export function fistLeapNow(fromFist: number, fistInSec: number, edge: number, bodyRadius: number): boolean {
-  const reach = (edge === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH) + bodyRadius + 0.4;
-  return fistInSec > 0 && fistInSec < 0.25 && fromFist < reach;
 }
 
 /** How far past the God's Hand fist's reach the teacher steps out (where the court has room) */
@@ -406,8 +505,8 @@ export function homingRun(
 }
 
 /**
- * Aimed-leap kits (Cat): the next throw would leave while airborne if we leapt now (both
- * Double Paw balls in Auto), and no ball in our lane would arrive right as we land
+ * Legacy network observation: whether a normal Cat throw would occur during a leap and no ball
+ * in our lane would arrive right as we land. Cat's apex throw is handled independently.
  */
 export function leapThrowWindow(
   classic: boolean,
@@ -417,9 +516,64 @@ export function leapThrowWindow(
 ): boolean {
   const throwSoon = classic
     ? me.qCooldown <= 0.25 && me.throwLockout <= 0.25
-    : me.attackTimer > 0.04 && me.attackTimer <= leapSec - DOUBLE_PAW_DELAY_SEC - 0.15;
+    : me.attackTimer > 0.04 && me.attackTimer <= leapSec - DOUBLE_SHOT_DELAY_SEC - 0.15;
   const landsIntoBall = nextBallInSec !== null && nextBallInSec > leapSec - 0.1 && nextBallInSec < leapSec + 0.35;
   return throwSoon && !landsIntoBall;
+}
+
+/** A Cat Leap can safely trade a direct, non-persistent shot for dodge healing. */
+export function catLeapHealOpportunity(
+  me: Readonly<FighterState>,
+  threat: {
+    proj: Readonly<Projectile>;
+    timeToArrival: number;
+    arrivalX: number;
+  } | null,
+  threats: readonly {
+    proj: Readonly<Projectile>;
+    timeToArrival: number;
+    arrivalX: number;
+  }[],
+  leapSec: number,
+): boolean {
+  if (me.hp >= me.maxHp || threat === null) return false;
+
+  const crossesLane = (candidate: (typeof threats)[number]): boolean => {
+    const halfWidth = candidate.proj.halfWidth ?? candidate.proj.radius;
+    return Math.abs(candidate.arrivalX - me.x) <= me.radius + halfWidth + 0.15;
+  };
+  const { proj, timeToArrival } = threat;
+  if (
+    proj.dodgedBy ||
+    proj.isSpecial ||
+    proj.isStuckSword ||
+    proj.burnShared ||
+    timeToArrival <= 0.08 ||
+    timeToArrival >= leapSec - 0.1 ||
+    !crossesLane(threat)
+  ) {
+    return false;
+  }
+
+  return leapLandsClear(me, threats, leapSec);
+}
+
+/** No ball in our lane arrives right as a leap started now comes back down (it would hit us on landing) */
+export function leapLandsClear(
+  me: Readonly<FighterState>,
+  threats: readonly {
+    proj: Readonly<Projectile>;
+    timeToArrival: number;
+    arrivalX: number;
+  }[],
+  leapSec: number,
+): boolean {
+  return !threats.some(
+    (t) =>
+      t.timeToArrival >= leapSec - 0.1 &&
+      t.timeToArrival < leapSec + 0.2 &&
+      Math.abs(t.arrivalX - me.x) <= me.radius + (t.proj.halfWidth ?? t.proj.radius) + 0.15,
+  );
 }
 
 /** Seconds in the air per leap for this warrior (leap ultimates) */
@@ -492,7 +646,8 @@ export function predictedParries(state: Readonly<GameState>, team: Team): Array<
   if (gk.warriorId !== 'gods_knight' || !gk.gkShieldUp) return out;
   for (const p of state.projectiles) {
     if (p.ownerTeam !== team || p.vz === 0 || p.flickedAt !== undefined || p.isStuckSword || p.isSpecial) continue;
-    if (p.unblockableByShield) continue;
+    // A Skeleton Ball lands short of his baseline and never reaches him
+    if (p.unblockableByShield || p.isSkeletonBall) continue;
     const contactZ = gk.z - Math.sign(p.vz) * (gk.radius + p.radius);
     const tIn = (contactZ - p.z) / p.vz;
     if (tIn < 0) continue;
@@ -554,13 +709,129 @@ export function winionGuarded(state: Readonly<GameState>, team: Team, balls: rea
   return guarded;
 }
 
+// =====================================================================================
+// Stealth eyeballs: what a player at each level keeps track of
+// =====================================================================================
+
 /**
- * Mr. Eyeball beat: seconds between two spits of one of `owner`'s Winions right now. A fixed
- * rate (WINION_EYEBALL_COOLDOWN_SEC), twice as fast while her casting Ritual runs (the same
- * WITCH_RITUAL_CD_MULT cut as her Q / W; not in the healing Ritual).
+ * How a player follows the enemy Mr. Eyeballs' stealth eyeballs. Each one is in view for its
+ * first WINION_EYEBALL_STEALTH_SEC, then hidden until it is WINION_EYEBALL_REVEAL_DIST from our
+ * line: it pops back ~0.45s before it reaches us. The same numbers drive the scripted AI and the
+ * trained network's human model, for every warrior alike.
+ */
+export interface StealthSense {
+  /**
+   * Chance a hidden eyeball is still followed (where it is, where it will land), rolled once per
+   * eyeball. Followed, it is dodged like any ball; otherwise it is out of mind until it pops back.
+   */
+  track: number;
+  /**
+   * Overwhelmed: every other enemy attack flying at us divides that chance by (1 + this). A
+   * swarm of eyeballs and Hex Bolts is too much to keep in mind at once.
+   */
+  trackLoad: number;
+  /**
+   * An eyeball that was not followed pops back as a surprise: it is reacted to this much later,
+   * on top of the usual reaction time
+   */
+  revealLateSec: number;
+  /** A followed eyeball's landing spot is guessed this many times worse while it is hidden */
+  hiddenMisjudge: number;
+}
+
+/**
+ * Per difficulty. A popped-back eyeball reaches a fighter 0.45s (dead center) to 0.7s (grazing)
+ * later, and a step out of its lane takes well under 0.1s: only a surprise that, with the
+ * reaction time (Chill 0.33s, Normal 0.2s, Sweaty 0.13s), eats up most of that window makes it
+ * land. (About half of the eyeballs still on course when they pop back miss anyway: the fighter
+ * was already walking out of the lane.)
+ * - Chill never follows a hidden eyeball and is dumbfounded when one pops back: it lands unless
+ *   Chill was walking out of its lane anyway.
+ * - Normal follows one now and then (~1 in 4 with a couple of attacks in the air, fewer as the
+ *   swarm grows); the rest pop back too late to react to, but for the ones that only graze it.
+ * - Sweaty follows nearly all of them, and reacts in time to the few it lost.
+ * - Perfect follows every one exactly, however many fly at once (no human could).
+ */
+export const STEALTH_SENSE: Readonly<Record<AiDifficulty, StealthSense>> = {
+  chill: { track: 0, trackLoad: 1, revealLateSec: 0.45, hiddenMisjudge: 2 },
+  normal: { track: 0.3, trackLoad: 0.35, revealLateSec: 0.35, hiddenMisjudge: 2 },
+  sweaty: { track: 0.95, trackLoad: 0.05, revealLateSec: 0.04, hiddenMisjudge: 1.5 },
+  perfect: { track: 1, trackLoad: 0, revealLateSec: 0, hiddenMisjudge: 1 },
+};
+
+/**
+ * Enemy attacks flying at `team` right now, hidden eyeballs included: what splits a player's
+ * attention (a Skeleton Ball lands short of the baseline, a planted sword stays put: neither counts)
+ */
+export function attacksAt(state: Readonly<GameState>, team: Team): number {
+  const lineZ = state.fighters[team].z;
+  let n = 0;
+  for (const p of state.projectiles) {
+    if (p.ownerTeam === team || p.vz === 0 || p.isStuckSword || p.isSkeletonBall) continue;
+    if ((lineZ - p.z) / p.vz > 0) n += 1;
+  }
+  return n;
+}
+
+/** Chance a hidden eyeball is followed while `load` enemy attacks (itself included) fly at us */
+export function eyeballFollowChance(sense: Readonly<StealthSense>, load: number): number {
+  return sense.track / (1 + sense.trackLoad * Math.max(0, load - 1));
+}
+
+/**
+ * Per match (keyed by its Winion pool, which lives as long as the match), per side: whether each
+ * enemy eyeball was followed, settled the moment it vanished
+ */
+const followMemo = new WeakMap<object, [Map<number, boolean>, Map<number, boolean>]>();
+
+/**
+ * `team` follows enemy stealth eyeball `p` through its hidden stretch. Settled once, the first
+ * time it is asked about while hidden, from how many attacks fly at us at that moment (busy then,
+ * it is lost for good: a lost eyeball is not picked up again when things calm down). `roll` is
+ * the caller's fixed 0..1 draw for this eyeball. Before it vanishes the answer does not matter
+ * (it is in plain view): false.
+ */
+export function eyeballFollowed(
+  state: Readonly<GameState>,
+  team: Team,
+  p: Readonly<Projectile>,
+  sense: Readonly<StealthSense>,
+  roll: number,
+): boolean {
+  if (p.isStealthEyeball !== true) return false;
+  if (sense.track >= 1 && sense.trackLoad <= 0) return true;
+  if (sense.track <= 0) return false;
+  let memo = followMemo.get(state.winions);
+  if (!memo) {
+    memo = [new Map(), new Map()];
+    followMemo.set(state.winions, memo);
+  }
+  const known = memo[team].get(p.id);
+  if (known !== undefined) return known;
+  if (p.isInvisible !== true) return false;
+  const followed = roll < eyeballFollowChance(sense, attacksAt(state, team));
+  memo[team].set(p.id, followed);
+  return followed;
+}
+
+/**
+ * An enemy shot is in view right now: a hidden eyeball only when `followed`, and one that was
+ * not followed only revealLateSec after it pops back (the surprise)
+ */
+export function stealthInView(p: Readonly<Projectile>, followed: boolean, sense: Readonly<StealthSense>): boolean {
+  if (p.isStealthEyeball !== true) return p.isInvisible !== true;
+  if (followed) return true;
+  if (p.isInvisible === true) return false;
+  return p.revealedAt === undefined || (p.flightElapsed ?? 0) - p.revealedAt >= sense.revealLateSec;
+}
+
+/**
+ * Mr. Eyeball beat: seconds between spits at the current cooldown tick rate.
  */
 export function eyeballBeatSec(owner: Readonly<FighterState>): number {
-  return WINION_EYEBALL_COOLDOWN_SEC * (owner.witchChanneling && !owner.witchLowBlood ? WITCH_RITUAL_CD_MULT : 1);
+  const inside = owner.witchRitualActive &&
+    witchRitualContains(owner.x, owner.z, owner.witchRitualX, owner.witchRitualZ);
+  return WINION_EYEBALL_COOLDOWN_SEC / (inside ? WITCH_RITUAL_CD_SPEED_MULT : 1);
 }
 
 /**
@@ -574,6 +845,435 @@ export function nextSpitIn(w: Readonly<Winion>, owner: Readonly<FighterState>): 
 }
 
 // =====================================================================================
+// Skelly Belly: Bone Walls as cover, skeletons as lanes to keep out of
+// =====================================================================================
+
+/**
+ * Which of `balls` (sorted by arrival) our own Bone Walls stop before they reach us.
+ * Models the 20 HP wall pool: standard shots with damage <= remainingHp are stopped/consumed;
+ * shots with damage > remainingHp break through unreduced; GK Sword sticks when damage < remainingHp;
+ * Hellfire ticks and only flames out on its 3rd guard tick.
+ */
+export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): Set<Projectile> {
+  const guarded = new Set<Projectile>();
+  const usedHp = new Map<number, number>();
+  for (const p of balls) {
+    if (p.vz === 0 || p.isStuckSword || p.stuckWallId !== undefined) continue;
+    const walls: Array<{ wall: BoneWall; along: number }> = [];
+    for (const bw of state.boneWalls) {
+      if (!bw.active || bw.ownerTeam !== team || p.boneWallPassedId === bw.id) continue;
+      if (bw.hp - (usedHp.get(bw.id) ?? 0) <= 0) continue;
+      const along = (bw.z - p.z) * Math.sign(p.vz);
+      if (along < -(bw.halfDepth + p.radius)) continue;
+      const tIn = Math.max(0, (bw.z - p.z) / p.vz);
+      if (tIn > bw.maxDuration - bw.age) continue;
+      const xAt = ballXAfter(p, tIn);
+      if (Math.abs(xAt - bw.x) > bw.halfWidth + (p.halfWidth ?? p.radius) - 0.05) continue;
+      walls.push({ wall: bw, along });
+    }
+    walls.sort((a, b) => a.along - b.along);
+    const abilityId = getAbilityId(p);
+    let guardsPassed = p.winionsDestroyed ?? 0;
+    for (const { wall } of walls) {
+      const remainingHp = wall.hp - (usedHp.get(wall.id) ?? 0);
+      if (remainingHp <= 0) continue;
+      if (abilityId === 'hellfire') {
+        const ticksLeft = Math.max(1, HELLFIRE_GUARD_ABSORB - guardsPassed);
+        const ticksNeededToBreak = Math.ceil(remainingHp / Math.max(1, p.damage));
+        const ticksApplied = Math.min(ticksLeft, ticksNeededToBreak);
+        usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + ticksApplied * p.damage);
+        guardsPassed += ticksApplied;
+        if (guardsPassed >= HELLFIRE_GUARD_ABSORB) {
+          guarded.add(p);
+          break;
+        }
+      } else if (abilityId === 'gk_sword') {
+        usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + Math.min(remainingHp, p.damage));
+        if (p.damage < remainingHp) {
+          guarded.add(p);
+          break;
+        }
+      } else {
+        const hitDamage = p.isInk ? 1 : p.damage;
+        usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + Math.min(remainingHp, hitDamage));
+        if (hitDamage <= remainingHp) {
+          guarded.add(p);
+          break;
+        }
+      }
+    }
+  }
+  return guarded;
+}
+
+/**
+ * Whether every Winion/Bone Wall on a Sunray lane will expire naturally before the beam can
+ * burn through it. Skilled Sun AIs can wait for those blockers rather than spend a ray.
+ */
+export function sunrayBlockerWillExpireBeforeBreak(
+  state: Readonly<GameState>,
+  team: Team,
+  targetX: number,
+): boolean {
+  const sun = state.fighters[team];
+  const enemyTeam: Team = team === 0 ? 1 : 0;
+  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, targetX);
+  let blockers = 0;
+  for (const winion of state.winions) {
+    if (!winion.active || winion.ownerTeam !== enemyTeam || !sunrayHitsBody(beam, winion.x, winion.z, winion.radius)) {
+      continue;
+    }
+    blockers += 1;
+    if (WINION_LIFESPAN_SEC - winion.age > SUNRAY_TICK_SEC) return false;
+  }
+  for (const wall of state.boneWalls) {
+    if (!wall.active || wall.ownerTeam !== enemyTeam || !sunrayHitsBody(beam, wall.x, wall.z, wall.halfWidth)) {
+      continue;
+    }
+    blockers += 1;
+    let remaining = wall.hp;
+    let ticks = 0;
+    while (remaining > 0 && ticks < 20) {
+      remaining -= SUNRAY_TICK_DAMAGE + ticks * SUNRAY_TICK_DAMAGE_INCREMENT;
+      ticks += 1;
+    }
+    if (wall.maxDuration - wall.age > Math.max(1, ticks) * SUNRAY_TICK_SEC) return false;
+  }
+  return blockers > 0;
+}
+
+/** A planned Tentacle Slap will hit a sturdy Bone Wall and stun its Hentopius. */
+export function tentacleWouldBeStunnedByWall(
+  state: Readonly<GameState>,
+  hen: Readonly<FighterState>,
+  laneX: number,
+  targetZ: number,
+): boolean {
+  if (!TENTACLE_BLOCKED_STUN_ENABLED) return false;
+  const dir = hen.facingZ;
+  const startZ = tentacleWhipStartZ(hen.z, dir);
+  const endZ = tentacleWhipEndZ(targetZ, dir);
+  const span = Math.abs(endZ - startZ);
+  if (span <= 1e-3) return false;
+  for (const wall of state.boneWalls) {
+    if (!wall.active || wall.ownerTeam === hen.team) continue;
+    if (Math.abs(wall.x - laneX) > TENTACLE_SLAP_HALF_WIDTH * hen.tentacleSizeMult + wall.halfWidth) continue;
+    const nearWall = ((wall.z - dir * wall.halfDepth) - startZ) * dir;
+    if (nearWall < 0 || nearWall > span) continue;
+    if (wall.hp > TENTACLE_SLAP_DAMAGE) return true;
+  }
+  return false;
+}
+
+/**
+ * An enemy Tentacle Slap thrust (by `hen`) gets stopped by `team`'s guards before it lands: each
+ * of our Winions and Bone Walls in its lane guards it once, Mr. Eyeball style (the 1st halves it,
+ * the 2nd stops it), counted on top of the guards it already went through
+ */
+export function slapSoakedBy(state: Readonly<GameState>, team: Team, hen: Readonly<FighterState>): boolean {
+  const laneHalf = TENTACLE_SLAP_HALF_WIDTH * hen.tentacleSizeMult;
+  let guards = hen.tentacleWinionsKilled;
+  for (const w of state.winions) {
+    if (w.active && w.ownerTeam === team && Math.abs(w.x - hen.tentacleLaneX) <= laneHalf + w.radius) guards += 1;
+  }
+  for (const bw of state.boneWalls) {
+    if (!bw.active || bw.ownerTeam !== team || bw.id === hen.tentacleWallPassedId) continue;
+    if (Math.abs(bw.x - hen.tentacleLaneX) <= laneHalf + bw.halfWidth) guards += 1;
+  }
+  return guards >= TENTACLE_WINION_ABSORB;
+}
+
+/** Our own Bone Wall standing in front of us (we are behind it), or null */
+export function coveringBoneWall(state: Readonly<GameState>, me: Readonly<FighterState>): BoneWall | null {
+  let best: BoneWall | null = null;
+  for (const bw of state.boneWalls) {
+    if (!bw.active || bw.ownerTeam !== me.team) continue;
+    if (Math.abs(bw.x - me.x) > bw.halfWidth - 0.15) continue;
+    if (!best || Math.abs(bw.x - me.x) < Math.abs(best.x - me.x)) best = bw;
+  }
+  return best;
+}
+
+/**
+ * How fast an enemy skeleton walks right now: its owner's Requiem doubles it, and inside the
+ * field of its target's armed Solar Wind it crawls (the wind goes off as it walks in)
+ */
+export function skeletonSpeedOf(state: Readonly<GameState>, skel: Readonly<Skeleton>): number {
+  const foe = state.fighters[skel.ownerTeam === 0 ? 1 : 0];
+  const inWind =
+    foe.sunWindArmed && foe.hp > 0 && Math.hypot(skel.x - foe.x, skel.z - foe.z) <= SOLAR_WIND_RADIUS;
+  return (
+    SKELETON_SPEED *
+    (state.fighters[skel.ownerTeam].skellyRequiem ? REQUIEM_SKELETON_SPEED_MULT : 1) *
+    (inWind ? SOLAR_WIND_SPEED_MULT : 1)
+  );
+}
+
+/** Enemy skeletons further out than this (seconds) are not worried about yet */
+export const SKELETON_HORIZON_SEC = 2.5;
+
+/**
+ * An enemy skeleton, read like a ball: where it crosses our line and when (`tta` 0: within
+ * reach or latched), how wide its latch reach is there, and how long it takes to pass. A latched
+ * one gives up (taken to heaven) once we get `escapeHalf` away from it on our line. A `hunter`
+ * (raised by Requiem) walks straight at us instead: it arrives wherever we are, and never gives
+ * up or walks off, so there is no lane to leave and no running it off (shoot it, or stop it).
+ */
+export interface SkeletonRead {
+  id: number;
+  x: number;
+  arrivalX: number;
+  tta: number;
+  half: number;
+  stay: number;
+  latched: boolean;
+  escapeHalf: number;
+  hunter: boolean;
+}
+
+/** Enemy skeletons coming at `me` (or latched on), soonest first */
+export function enemySkeletons(state: Readonly<GameState>, me: Readonly<FighterState>): SkeletonRead[] {
+  const out: SkeletonRead[] = [];
+  for (const s of state.skeletons) {
+    if (!s.active || s.ownerTeam === me.team) continue;
+    const reach = s.radius + me.radius + SKELETON_ENGAGE_RANGE;
+    const dz = Math.abs(me.z - s.z);
+    const breakDist = SKELETON_LATCH_BREAK_DIST + Math.max(0, me.radius - FIGHTER_RADIUS);
+    const escapeHalf = Math.sqrt(Math.max(0.01, breakDist * breakDist - dz * dz)) + 0.2;
+    const hunter = s.revived;
+    if (s.latched) {
+      out.push({ id: s.id, x: s.x, arrivalX: s.x, tta: 0, half: reach, stay: Infinity, latched: true, escapeHalf, hunter });
+      continue;
+    }
+    const speed = skeletonSpeedOf(state, s);
+    if (hunter) {
+      // Straight at us: it gets to wherever we are once it has covered the distance
+      const tta = Math.max(0, (Math.hypot(me.x - s.x, me.z - s.z) - reach) / speed);
+      if (tta > SKELETON_HORIZON_SEC) continue;
+      out.push({ id: s.id, x: s.x, arrivalX: me.x, tta, half: reach, stay: Infinity, latched: false, escapeHalf, hunter: true });
+      continue;
+    }
+    const vz = s.dirZ * speed;
+    if (Math.abs(vz) < 1e-6) continue;
+    const ahead = (me.z - s.z) * Math.sign(vz);
+    // Walked past our line: it never turns back
+    if (ahead < -reach) continue;
+    const tta = Math.max(0, (ahead - reach) / Math.abs(vz));
+    if (tta > SKELETON_HORIZON_SEC) continue;
+    const arrivalX = Math.max(-PLAYER_MAX_X, Math.min(PLAYER_MAX_X, s.x + s.dirX * speed * tta));
+    out.push({ id: s.id, x: s.x, arrivalX, tta, half: reach, stay: (2 * reach) / Math.abs(vz), latched: false, escapeHalf, hunter: false });
+  }
+  return out.sort((a, b) => a.tta - b.tta);
+}
+
+/** A skeleton lane as a timed lane (latched: the stretch it chases us within until it gives up) */
+export function skeletonLane(r: Readonly<SkeletonRead>, soft: boolean): TimedLane {
+  const lane = r.latched
+    ? { a: r.x - r.escapeHalf, b: r.x + r.escapeHalf, from: 0, to: Infinity, cost: SKELETON_DAMAGE, tick: 0 }
+    : timedLane(r.arrivalX - r.half - 0.15, r.arrivalX + r.half + 0.15, r.tta, r.stay, SKELETON_DAMAGE);
+  return soft ? { ...lane, soft: true } : lane;
+}
+
+/** Step aside for a skeleton this close (seconds) to latching onto us */
+export const SKELETON_REACT_SEC = 1.0;
+
+/** A ball stopper (Flick, Aegis, Soul Siphon) goes up for a hunter this close (seconds) to latching on */
+export const HUNTER_STOP_SEC = 0.35;
+
+/** A hunter (raised by Requiem) latched on us, or about to: only a stopper or a ball gets rid of it */
+export function hunterAtUs(reads: readonly SkeletonRead[]): boolean {
+  return reads.some((r) => r.hunter && (r.latched || r.tta < HUNTER_STOP_SEC));
+}
+
+/**
+ * Getting clear of enemy skeletons when no ball needs dodging: run from one latched on us (it
+ * gives up once we are far enough: taken to heaven, no skull left), or step out of the lane of
+ * one about to latch, to the best spot that also keeps out of the balls' lanes (`ballLanes`).
+ * Hunters are left out: they follow us anywhere. Returns the x to go to, or null (no skeleton needs it).
+ */
+export function skeletonEscapeX(
+  reads: readonly SkeletonRead[],
+  fromX: number,
+  vx: number,
+  speed: number,
+  ballLanes: readonly TimedLane[],
+  lo: number,
+  hi: number,
+): number | null {
+  const latched = reads.find((r) => r.latched && !r.hunter);
+  if (latched) {
+    // Keep running the way we already go when that way has room, else away from it, else the roomier side
+    const room = (dir: number) => (dir > 0 ? hi - fromX : fromX - lo);
+    const away = fromX >= latched.x ? 1 : -1;
+    const going = Math.abs(vx) > speed * 0.3 ? Math.sign(vx) : 0;
+    let dir = going !== 0 && room(going) > latched.escapeHalf * 0.6 ? going : away;
+    if (room(dir) < latched.escapeHalf * 0.6) dir = -dir;
+    return Math.max(lo, Math.min(hi, fromX + dir * (latched.escapeHalf + 0.3)));
+  }
+  const near = reads.filter((r) => !r.hunter && r.tta < SKELETON_REACT_SEC && Math.abs(r.arrivalX - fromX) < r.half + 0.15);
+  if (near.length === 0) return null;
+  const lanes: TimedLane[] = [...ballLanes];
+  const edges: number[] = [];
+  for (const r of reads) {
+    if (r.hunter) continue;
+    const lane = skeletonLane(r, false);
+    lanes.push(lane);
+    edges.push(lane.a - 0.02, lane.b + 0.02);
+  }
+  const spot = pickDodgeSpot(fromX, speed, lanes, edges, lo, hi);
+  return spot === null ? null : spot.x;
+}
+
+// =====================================================================================
+// Skelly Belly's Requiem (aura farming: no cooldown, but he crawls at REQUIEM_SPEED_MULT and has
+// no Q / W while it plays nor for REQUIEM_QW_UNLOCK_SEC after)
+//
+// The plan is an army call, not a trickle, and the same in Auto and Classic: farm skulls first
+// (Skeleton Balls on cooldown while he dodges, and he hides behind the Bone Wall whenever it
+// stands; the wall goes up whenever W is ready, as Auto casts it), and only once the field holds
+// an army of skulls raise it all at once, right after a fresh Bone Wall rises to guard him while
+// he crawls. Once on, it plays until every skull is up: stopping early costs the arms-down lock
+// and a fresh start (the revive countdown never starts ready), more than the crawl does.
+// =====================================================================================
+
+/**
+ * Skulls a Requiem waits for: an army (one hunter every 0.5s; at 8 skulls a 4s call, about what a
+ * fresh Bone Wall stands). Fewer is a crawl without Skeleton Balls for a handful of hunters.
+ */
+export const REQUIEM_ARMY_SKULLS = 8;
+/** At this much HP or less he may not live to see the full army: he calls it at... */
+export const REQUIEM_LOW_HP = 50;
+/** ...this many skulls instead */
+export const REQUIEM_LOW_HP_ARMY = 4;
+/** Hunters still out (an army raised a moment ago, the Requiem dropped to dodge) and this many skulls left: finish raising it */
+export const REQUIEM_RESUME_SKULLS = 2;
+/** Skulls are worth nothing at the buzzer: late in the match, raise what lies there (at least this many)... */
+export const REQUIEM_LATE_MIN_SKULLS = 2;
+/** ...once the clock is down to the raising itself plus this long (the hunters still have to walk and swing) */
+export const REQUIEM_LATE_SLACK_SEC = 6;
+/**
+ * A Bone Wall covers a Requiem while it can still take a hit and stands at least this long: a
+ * fresh one (it stands BONE_WALL_DURATION_SEC), so the crawl starts right after it rises
+ */
+export const REQUIEM_COVER_SEC = 3;
+
+/**
+ * Our skeletons still on their way (not latched on anyone): what a Requiem's 2x speed rushes. A
+ * latched one is swinging already; speed does nothing for it
+ */
+export function skeletonsOnTheirWay(state: Readonly<GameState>, team: Team): number {
+  let n = 0;
+  for (const sk of state.skeletons) if (sk.active && sk.ownerTeam === team && !sk.latched) n++;
+  return n;
+}
+
+/** Hunters of ours (raised by Requiem) still on the field */
+export function huntersOut(state: Readonly<GameState>, team: Team): boolean {
+  for (const sk of state.skeletons) if (sk.active && sk.ownerTeam === team && sk.revived) return true;
+  return false;
+}
+
+/** Our own Bone Wall nearest `x` (cover to stand behind), or null */
+export function ownBoneWall(state: Readonly<GameState>, team: Team, x: number): BoneWall | null {
+  let best: BoneWall | null = null;
+  for (const bw of state.boneWalls) {
+    if (bw.active && bw.ownerTeam === team && (!best || Math.abs(bw.x - x) < Math.abs(best.x - x))) best = bw;
+  }
+  return best;
+}
+
+/** A Bone Wall that will still guard a Requiem started now (HP left, and most of its time left standing) */
+export function wallCoversRequiem(wall: Readonly<BoneWall> | null): boolean {
+  return wall !== null && wall.hp > 0 && wall.maxDuration - wall.age >= REQUIEM_COVER_SEC;
+}
+
+/**
+ * Skulls the army waits for at `hp`: `army` (REQUIEM_ARMY_SKULLS at full skill; the scripted
+ * Chill / Normal call theirs sooner), down to REQUIEM_LOW_HP_ARMY once he is at REQUIEM_LOW_HP
+ * or less (skulls are worth nothing to a beaten Skelly Belly)
+ */
+export function requiemArmyAt(hp: number, army = REQUIEM_ARMY_SKULLS): number {
+  return hp <= REQUIEM_LOW_HP ? Math.min(army, REQUIEM_LOW_HP_ARMY) : army;
+}
+
+/**
+ * Skelly Belly has no straight shot: his Skeleton Ball lands past midcourt (the raging-Boar line)
+ * and the skeleton walks in at an angle (up to SKELETON_MAX_CHARGE_DEG off straight: it still
+ * latches on from ~3 lanes away). So he never needs to share the opponent's lane, where their straight balls fly (a ball's
+ * reach is ~1.15 either side of the thrower). With no Bone Wall to stand behind he keeps this far
+ * off it, and the balls he would have had to dodge go past (dodging is what sloppy players can't do).
+ */
+export const SKELLY_OFF_LANE = 2.2;
+
+/**
+ * Where Skelly Belly stands off the opponent's lane: SKELLY_OFF_LANE to our side of them, or the
+ * other side when the wall is in the way (crossing once beats being pinned against the wall in
+ * their lane). `lo` / `hi`: the court edges he may stand at.
+ */
+export function offLaneX(myX: number, foeX: number, lo: number, hi: number): number {
+  const side = myX >= foeX ? 1 : -1;
+  const spot = foeX + side * SKELLY_OFF_LANE;
+  if (spot >= lo && spot <= hi) return spot;
+  const other = foeX - side * SKELLY_OFF_LANE;
+  if (other >= lo && other <= hi) return other;
+  return side > 0 ? hi : lo;
+}
+
+/** Late enough that whatever skulls lie on the field are raised now, wall or no wall */
+export function requiemLate(skulls: number, timeRemaining: number): boolean {
+  return skulls >= REQUIEM_LATE_MIN_SKULLS && timeRemaining <= skulls * REQUIEM_REVIVE_INTERVAL_SEC + REQUIEM_LATE_SLACK_SEC;
+}
+
+/**
+ * Enough skulls lie on the field to call the army: `army` of them (see requiemArmyAt; capped by
+ * what the field can hold), the rest of an army whose hunters are still out, or whatever is
+ * there once the clock is running out
+ */
+export function requiemArmyReady(skulls: number, hunters: boolean, timeRemaining: number, army = REQUIEM_ARMY_SKULLS): boolean {
+  if (skulls >= Math.min(army, SKULL_MAX_PER_TEAM)) return true;
+  if (hunters && skulls >= REQUIEM_RESUME_SKULLS) return true;
+  return requiemLate(skulls, timeRemaining);
+}
+
+/**
+ * A Requiem worth starting now: the army is ready and a fresh Bone Wall guards him through the
+ * crawl. With no such wall it waits for the next one (Auto raises it the moment W is ready,
+ * Classic presses it), farming on meanwhile; only the clock running out starts it bare.
+ */
+export function requiemWorthStarting(
+  skulls: number,
+  hunters: boolean,
+  timeRemaining: number,
+  wall: Readonly<BoneWall> | null,
+  army = REQUIEM_ARMY_SKULLS,
+): boolean {
+  if (!requiemArmyReady(skulls, hunters, timeRemaining, army)) return false;
+  return wallCoversRequiem(wall) || requiemLate(skulls, timeRemaining);
+}
+
+/** The army is ready and W is up with no fresh wall standing: raise the wall first, then the Requiem */
+export function requiemWallFirst(
+  skulls: number,
+  hunters: boolean,
+  timeRemaining: number,
+  wall: Readonly<BoneWall> | null,
+  wCooldown: number,
+  army = REQUIEM_ARMY_SKULLS,
+): boolean {
+  return wCooldown <= 0 && !wallCoversRequiem(wall) && requiemArmyReady(skulls, hunters, timeRemaining, army);
+}
+
+/** A running Requiem worth keeping on: skulls left to raise (once they are all up, back to Skeleton Balls) */
+export function requiemWorthKeeping(skulls: number): boolean {
+  return skulls > 0;
+}
+
+/** Skelly Belly's hands are busy: Requiem on, or his arms still coming down after it (no Q / W) */
+export function skellyHandsBusy(me: Readonly<FighterState>): boolean {
+  return me.skellyRequiem || me.skellyHandsLockTimer > 0;
+}
+
+// =====================================================================================
 // Timing the big commitments
 // =====================================================================================
 
@@ -584,8 +1284,8 @@ export function nextSpitIn(w: Readonly<Winion>, owner: Readonly<FighterState>): 
  * Rage itself, so it is dodged, not waited out; a Soul Siphon eats one boulder at most).
  */
 export function ballStopperDownFor(foe: Readonly<FighterState>): number {
-  if (foe.warriorId === 'sun') return foe.sunWindArmed ? 0 : foe.wCooldown;
-  if (foe.warriorId === 'hentopius') return foe.tentacleFlickArmed ? 0 : foe.wCooldown;
+  if (foe.warriorId === 'sun') return foe.sunWindArmed ? 0 : Math.max(foe.wCooldown, abilityLockTime(foe));
+  if (foe.warriorId === 'hentopius') return foe.tentacleFlickArmed ? 0 : Math.max(foe.wCooldown, abilityLockTime(foe));
   return Infinity;
 }
 
@@ -606,8 +1306,12 @@ export function rageWindowOpen(state: Readonly<GameState>, foe: Readonly<Fighter
  * channel short). 0 = right now (a Rage already running counts too); Infinity = no such punish.
  */
 export function rootPunishIn(state: Readonly<GameState>, foe: Readonly<FighterState>): number {
-  if (foe.warriorId === 'boar') return state.fightersHud[foe.team].boarRaging ? 0 : foe.ultCooldown;
-  if (foe.warriorId === 'gods_knight') return foe.gkCastTimer > 0 ? 0 : foe.ultCooldown;
+  if (foe.warriorId === 'boar') {
+    return state.fightersHud[foe.team].boarRaging ? 0 : Math.max(foe.ultCooldown, abilityLockTime(foe));
+  }
+  if (foe.warriorId === 'gods_knight') {
+    return foe.gkCastTimer > 0 ? 0 : Math.max(foe.ultCooldown, abilityLockTime(foe));
+  }
   return Infinity;
 }
 
@@ -618,18 +1322,21 @@ export function rootPunishIn(state: Readonly<GameState>, foe: Readonly<FighterSt
  */
 export function fireOnRageLine(state: Readonly<GameState>, team: Team, bodyRadius: number): boolean {
   const side = team === 0 ? 1 : -1;
-  const reach = BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z + bodyRadius * BOAR_RAGE_SIZE_MULT + 0.2;
+  const reach = BOAR_RAGE_HOLD_Z + bodyRadius * BOAR_RAGE_SIZE_MULT + 0.2;
   return state.projectiles.some((p) => p.ownerTeam !== team && p.burnShared === true && p.z * side < reach + p.radius);
 }
 
-/** How fast a warrior's own crawl skill (Speed of Sound charge, Ritual) lets it move: share of full speed */
+/**
+ * How fast a warrior's own crawl skill (Speed of Sound charge, Requiem) lets it move:
+ * share of full speed
+ */
 export function crawlSpeedMultOf(warriorId: string): number {
-  if (warriorId === 'fastboy') return SELF_CAST_SPEED_MULT;
-  if (warriorId === 'witch') return WITCH_RITUAL_SPEED_MULT;
+  if (warriorId === 'fastboy') return SOS_CHANNEL_SPEED_MULT;
+  if (warriorId === 'skelly_belly') return REQUIEM_SPEED_MULT;
   return 1;
 }
 
-/** Speed without our own crawl (a Speed of Sound charge, the Ritual): what dropping it gives back */
+/** Speed without our own crawl (a Speed of Sound charge): what dropping it gives back */
 export function uncrawledSpeed(me: Readonly<FighterState>): number {
   return currentMoveSpeed(me) / selfCastSpeedMult(me);
 }

@@ -4,7 +4,7 @@ A 3D, one-on-one dodgeball brawler for the browser and Android. Pick a warrior, 
 
 Built with React, Three.js (React Three Fiber) and TypeScript on Vite. Online matches run over Supabase Realtime, and the Android app is packaged with Capacitor.
 
-**Current version:** v1.7.2 — *Better Menu* (see [Versioning](#versioning))
+**Current version:** v1.8.0 — *Skelly Belly* (see [Versioning](#versioning))
 
 ---
 
@@ -80,22 +80,26 @@ The game picks the controls by itself. Touch screens and windows narrower than 6
 
 ## Warriors
 
+Every warrior runs at the same base speed (8.0). **Speed** says how mobile the kit plays: leaps and speed bursts make a warrior faster, while self-slows, roots and growing bigger make one slower.
+
 | Warrior | Role | Speed | Q | W | E (ultimate) |
 |---|---|---|---|---|---|
-| 🐱 **Cat** | Brawler | Fast | Hairball | Yarnball *(Classic only)* | Cat Leap |
-| ☀️ **Sun** | Zoner | Medium | Solar Orb | Solar Wind | Sunray |
-| 🐙 **Hentopius** | Control | Fast | Ink | Flick | Tentacle Slap |
+| 🐱 **Cat** | Brawler | Fast | Hairball | Yarnball | Cat Leap |
+| ☀️ **Sun** | Zoner | Slow | Solar Orb | Solar Wind | Sunray |
+| 🐙 **Hentopius** | Control | Medium | Ink | Flick | Tentacle Slap |
 | ⚡ **Fastboy** | Skirmisher | Very fast | Dash Ball | Homing Ball | Speed of Sound |
 | 🐗 **Boar** | Tank | Slow | Mud Throw | Iron Hide | Rage |
-| 😈 **Demzo** | Zoner | Medium | Ember Toss | Soul Siphon | Hellfire Firestorm |
+| 😈 **Demzo** | Zoner | Slow | Ember Toss | Soul Siphon | Hellfire Firestorm |
 | ⚔️ **God's Knight** | Control | Medium | Sacred Sword | Divine Aegis | God's Hand |
-| 🧙 **Witch** | Summoner | Medium | Hex Bolt | Summon Mr. Eyeball | Ritual |
+| 🧙 **Witch** | Summoner | Medium | Hex Bolt | Summon Mr. Eyeball | Cursed Ritual Circle |
+| 💀 **Skelly Belly** | Summoner, Defender | Medium | Skeleton Ball | Bone Wall | Requiem *(toggle)* |
 
 Passives:
 
 - **Double Paw** (Cat): throws two yarn balls per cycle.
 - **Permanent Ink** (Hentopius): ink stacks never wear off, and each stack adds +1 damage to every hit on the inked fighter and slows them 10% (up to 50%).
 - **Mr. Eyeball Guard** (Witch): each Mr. Eyeball absorbs the first basic attack that touches it.
+- **Skull Markers & Heaven Ascension** (Skelly Belly): a skeleton swings twice at most, then crumbles. Its first death (a hit, or that last swing) leaves a skull marker that Requiem can raise once: the raised skeleton hunts its target down and never walks off, and when it dies it flies to heaven. A skeleton that walks off the enemy baseline, or loses its target (a Cat Leap, an escape), flies to heaven too and leaves no skull. At most 10 skulls lie on the field: one more and the skull nearest his own baseline flies to heaven.
 
 Where things live:
 
@@ -258,7 +262,7 @@ Everything else (how it works, the difficulty model, every option) is in **[AI t
 npm run skills
 ```
 
-It prints three tables per game mode (basic attacks, defenses and utility, ultimates), then every skill's points by difficulty. The full run (both modes, every difficulty) takes about 4 minutes with the trained AI; one slice is much quicker:
+For each game mode it prints three tables (basic attacks, defenses and utility, ultimates) for every difficulty on its own (Chill, Normal, Sweaty, Perfect: every column, POINTS included), then the same three tables for all difficulties together, every skill's points by difficulty, and every blocking skill's BLKS/G by difficulty. The full run (both modes, every difficulty) takes about 4 minutes with the trained AI; one slice is much quicker:
 
 | Command | What it does |
 |---|---|
@@ -269,14 +273,16 @@ It prints three tables per game mode (basic attacks, defenses and utility, ultim
 | `npm run skills -- --json skills.json` | Also write every number to a file |
 | `npm run skills -- --help` | Every option and column |
 
-An excerpt (Auto, all four difficulties; your numbers will differ):
+An excerpt (Auto, all four difficulties together; your numbers will differ):
 
 ```
   DODGEBALL WARRIORS · SKILL REPORT
   10 games per matchup on Auto × chill, normal, sweaty, perfect = 1,120 matches + 6,440 replays with one skill switched off
 
+  AUTO (STANDARD) · ALL DIFFICULTIES · SKILL REPORT  chill, normal, sweaty, perfect · 280 games per warrior
+
   DEFENSES & UTILITY (W)
-  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  STOPPED/G  HP/G
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G     BLKS/G  HP/G
   Witch         Summon Mr. Eyeball     +40  4        53% → 13%    13.6   11.9      0.9   11%       ·       11.3     ·
   Fastboy       Homing Ball            +36  3        48% → 12%     4.5   32.8      7.4   59%     5.0          ·     ·
   Demzo         Soul Siphon            +18  3        47% → 29%     6.3      ·        ·     ·       ·        6.3  31.6
@@ -289,7 +295,7 @@ How to read a row:
 - **POINTS:** the warrior's win rate with every skill minus its win rate with this one switched off, over the same matches. `+40` means the warrior wins 40 points less often without it. Around `0` means the skill adds nothing as the AI plays it; below `0` means the warrior wins more without it.
 - **±:** one standard error. Treat two skills as different only when their gap is bigger than about twice this. More games (`-n`) shrink it.
 - **USES/G, DMG/G, DMG/USE, HIT%:** shots or casts per game, damage per game and per use, and the share of shots (or casts) that hit.
-- **CC S/G, STOPPED/G, HP/G:** seconds of stun or slow on the opponent, enemy shots it stopped (parried, flicked, burned up, eaten, absorbed, leapt over), and HP it kept its own warrior (armor and shield soak plus healing, minus HP paid to cast).
+- **CC S/G, BLKS/G, HP/G:** seconds of stun or slow on the opponent, blocks (enemy shots or beams it stopped: parried, flicked, burned up, eaten, absorbed by a Winion or a Bone Wall, leapt over), and HP it kept its own warrior (armor and shield soak plus healing, minus HP paid to cast).
 
 A switched-off Q also stops what rides on it in Auto: Speed of Sound bolts and raging boulders are Q throws. The AI still plays as if the skill were there, so POINTS measures how much the warrior leans on the skill as it plays today.
 

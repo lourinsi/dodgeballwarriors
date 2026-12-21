@@ -13,7 +13,19 @@ import {
 import { getTeamPalette } from '../engine/constants';
 import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR, IRON_HIDE_UP_MOVE_MULT } from '../engine/warriors/constants/boar_skills';
 import { SIPHON_GROWTH_PER_STACK, SIPHON_MAX_STACKS } from '../engine/warriors/constants/demzo_skills';
-import { WITCH_RITUAL_CAST_HP_COST, WITCH_RITUAL_LOW_HP, WITCH_RITUAL_RECOVER_HP } from '../engine/warriors/constants/witch_skills';
+import {
+  WITCH_RITUAL_CD_SPEED_MULT,
+  WITCH_RITUAL_DRAIN_HP,
+  WITCH_RITUAL_DRAIN_SEC,
+} from '../engine/warriors/constants/witch_skills';
+import {
+  REQUIEM_QW_UNLOCK_SEC,
+  REQUIEM_REVIVE_INTERVAL_SEC,
+  REQUIEM_SKELETON_SPEED_MULT,
+  SKELETON_DAMAGE,
+  SKELETON_MAX_HITS,
+  SKULL_MAX_PER_TEAM,
+} from '../engine/warriors/constants/skelly_belly_skills';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import {
   type FighterHud,
@@ -48,7 +60,7 @@ function fighterTitle(fighter: FighterHud): string {
 }
 
 /* ==========================================================================
-   Status badges (INK x2, SLOWED, SOULS x3 ...)
+   Status badges (INK x2, SLOWED, STUN, BURN, SOULS x3 ...)
    ========================================================================== */
 
 function Badge({ className, title, children }: { className: string; title?: string; children: ReactNode }) {
@@ -61,7 +73,9 @@ function Badge({ className, title, children }: { className: string; title?: stri
 
 function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' | 'end' }) {
   const items: ReactNode[] = [];
-  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed (85% each from God's Hand / Homing Ball, cramps and shatters; they stack, up to 97%)">🐌 SLOW</Badge>);
+  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed by a debuff, Cat's Tangled Yarn Patch, cramps or shatters; slows stack">🐌 SLOW</Badge>);
+  if (fighter.stunned) items.push(<Badge key="stun" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-fuchsia-300/70" title="Stunned: abilities are locked until the stun ends">⚡ STUN</Badge>);
+  if (fighter.hellfireBurning) items.push(<Badge key="burn" className="bg-orange-700/90 text-orange-50 ring-1 ring-orange-300/70" title="Burning: Hellfire deals delayed damage">🔥 BURN</Badge>);
   if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max 10): every hit you take deals +${fighter.inkStacks} damage, and you move ${Math.round(Math.min(INK_MAX_SLOW, fighter.inkStacks * INK_SLOW_PER_STACK) * 100)}% slower`}>🖋️ x{fighter.inkStacks}</Badge>);
   if (fighter.siphonStacks > 0) items.push(<Badge key="souls" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/60" title={`Souls eaten (max ${SIPHON_MAX_STACKS}): +${Math.round(fighter.siphonStacks * SIPHON_GROWTH_PER_STACK * 100)}% size`}>😈 x{fighter.siphonStacks}</Badge>);
   if (fighter.gulpingSunray) items.push(<Badge key="gulp" className="bg-amber-500/95 text-amber-950 ring-1 ring-rose-300/80" title="Sunray Gulp: rooted while drinking the enemy Sunray (+1 Soul & +2 HP per tick)">😋 GULP</Badge>);
@@ -79,14 +93,22 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
     ? <Badge key="wind" className="bg-amber-200/95 text-amber-950 ring-1 ring-amber-50/80" title="Solar Wind: incoming balls are slowed and curved toward the sidelines">🌬️ {fighter.sunWindLeft.toFixed(1)}s</Badge>
     : <Badge key="wind" className="bg-amber-200/70 text-amber-950">🌬️ WIND</Badge>);
   if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀️ RAY</Badge>);
-  if (fighter.witchChannelActive) {
+  if (fighter.witchRitualActive) {
     items.push(
-      fighter.witchLowBlood
-        ? <Badge key="brew" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/70" title={`Not enough blood: no Q / W and no cooldown cut, regenerating until ${WITCH_RITUAL_RECOVER_HP} HP (or end the Ritual at ${WITCH_RITUAL_LOW_HP}+ HP)`}>🩸 {Math.ceil(fighter.hp)}/{WITCH_RITUAL_RECOVER_HP}</Badge>
-        : <Badge key="brew" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-emerald-300/70" title={`Ritual: Q & W cost ${WITCH_RITUAL_CAST_HP_COST} HP and get 50% CDR`}>🕯️ {fighter.witchRitualTime.toFixed(1)}s</Badge>,
+      <Badge
+        key="ritual"
+        className={`bg-fuchsia-700/90 text-fuchsia-50 ring-1 ${fighter.witchRitualInside ? 'ring-emerald-300/70' : 'ring-slate-400/50'}`}
+        title={`Cursed Ritual Circle: ${fighter.witchRitualInside ? 'inside' : 'outside'}; +${Math.round((WITCH_RITUAL_CD_SPEED_MULT - 1) * 100)}% Q / W / Winion cooldown speed and lose ${WITCH_RITUAL_DRAIN_HP} HP every ${WITCH_RITUAL_DRAIN_SEC}s while inside. Full movement speed.`}
+      >
+        🕯️ {fighter.witchRitualTime.toFixed(1)}s {fighter.witchRitualInside ? 'IN' : 'OUT'}
+      </Badge>,
     );
   }
-  if (fighter.winionActive) items.push(<Badge key="winion" className="bg-violet-700/85 text-violet-50" title="Mr. Eyeball on guard: blocks one basic attack">👁️{fighter.winionCount > 1 ? ` x${fighter.winionCount}` : ''}</Badge>);
+  if (fighter.winionActive) items.push(<Badge key="winion" className="bg-violet-700/85 text-violet-50" title="Mr. Eyeball on guard: blocks one basic attack or one Sunray damage tick">👁️{fighter.winionCount > 1 ? ` x${fighter.winionCount}` : ''}</Badge>);
+  if (fighter.skellyRequiem) items.push(<Badge key="requiem" className="bg-purple-700/90 text-amber-100 ring-1 ring-amber-300/70" title={`Requiem: aura farming at full speed. Revives the closest skull every ${REQUIEM_REVIVE_INTERVAL_SEC}s and his skeletons move ${REQUIEM_SKELETON_SPEED_MULT}x as fast; no Q / W until ${REQUIEM_QW_UNLOCK_SEC}s after it ends`}>🙌 {fighter.skellyRequiemTime.toFixed(1)}s</Badge>);
+  if (fighter.boneWallActive) items.push(<Badge key="bonewall" className="bg-stone-500/90 text-stone-50 ring-1 ring-stone-200/60" title={`Bone Wall: ${fighter.boneWallMaxHp} HP barrier; spawns 2 Skeletons on break or expiry`}>🦴 WALL {Math.ceil(fighter.boneWallHp)}/{fighter.boneWallMaxHp}</Badge>);
+  if (fighter.skeletonCount > 0) items.push(<Badge key="skeletons" className="bg-stone-700/90 text-stone-50 ring-1 ring-cyan-300/50" title={`Mini skeletons on court: latch on and swing ${SKELETON_MAX_HITS}x (${SKELETON_DAMAGE} dmg each), then ascend to heaven`}>☠️ x{fighter.skeletonCount}</Badge>);
+  if (fighter.skullCount > 0) items.push(<Badge key="skulls" className="bg-slate-800/90 text-cyan-100 ring-1 ring-cyan-300/60" title={`Skull markers (max ${SKULL_MAX_PER_TEAM}): 0.5s bury transition, then eligible for Requiem revive or Hellfire burn (1.0s -> Cremated)`}>💀 {fighter.skullCount}/{SKULL_MAX_PER_TEAM}</Badge>);
   if (fighter.sosChanneling) items.push(<Badge key="sosc" className="bg-cyan-600/90 text-cyan-50">⚡ {Math.round(fighter.sosCharge * 100)}%</Badge>);
   if (fighter.speedOfSoundActive) items.push(<Badge key="sos" className="bg-cyan-700/85 text-cyan-50">⚡ SONIC</Badge>);
   if (fighter.isAirborne) items.push(<Badge key="air" className="bg-amber-500/85 text-amber-950">AIR</Badge>);
@@ -225,6 +247,13 @@ interface SkillState {
   max: number;
   /** Something blocks the skill outright (sword out, tentacle out) */
   lockedText?: string;
+  /**
+   * Held back for now, but its cooldown keeps running and stays on show (Skelly Belly's hands
+   * busy with Requiem): a one-word tag under the cooldown number instead of hiding it
+   */
+  busyText?: string;
+  /** Seconds until the hold ends (his arms coming down): the center number once the cooldown is done */
+  busyLeft?: number;
   /** The skill is up and doing its thing (Aegis raised, Winion standing) */
   activeText?: string;
 }
@@ -244,10 +273,13 @@ function SkillBadge({
 }) {
   const cooling = skill.remaining > 0.01 && !skill.lockedText;
   const ratio = cooling && skill.max > 0 ? Math.min(1, skill.remaining / skill.max) : 0;
-  const ready = !cooling && !skill.lockedText;
+  const busy = !skill.lockedText && skill.busyText !== undefined;
+  const ready = !cooling && !skill.lockedText && !busy;
   const compact = auto;
   const ring = skill.lockedText
     ? 'border-slate-500/80'
+    : busy
+      ? 'border-fuchsia-400/85 shadow-[0_0_10px_rgba(217,70,239,0.55)]'
     : skill.activeText
       ? 'border-violet-300 shadow-[0_0_12px_rgba(196,181,253,0.7)]'
       : ready
@@ -260,7 +292,9 @@ function SkillBadge({
         type="button"
         tabIndex={-1}
         disabled={!interactive}
-        aria-label={`${skill.slot}: ${skill.label}${ready ? ' ready' : cooling ? ` ${formatCooldown(skill.remaining)}` : ''}`}
+        aria-label={`${skill.slot}: ${skill.label}${ready ? ' ready' : cooling ? ` ${formatCooldown(skill.remaining)}` : ''}${
+          busy ? ` (${skill.busyText}${skill.busyLeft !== undefined ? ` ${formatCooldown(skill.busyLeft)}` : ''})` : ''
+        }`}
         onPointerDown={(e) => {
           if (!interactive) return;
           e.preventDefault();
@@ -278,7 +312,9 @@ function SkillBadge({
       >
         <span
           aria-hidden="true"
-          className={`leading-none ${compact ? 'text-[19px]' : 'text-[24px]'} ${skill.lockedText ? 'opacity-40 grayscale' : ''}`}
+          className={`leading-none ${compact ? 'text-[19px]' : 'text-[24px]'} ${
+            skill.lockedText || (busy && !cooling) ? 'opacity-40 grayscale' : ''
+          }`}
         >
           {skill.icon}
         </span>
@@ -296,7 +332,25 @@ function SkillBadge({
         {skill.lockedText && (
           <span className="absolute inset-x-0 bottom-1 text-center text-[7.5px] font-black tracking-wider text-slate-200">{skill.lockedText}</span>
         )}
-        {auto && !skill.lockedText && (
+        {busy && !cooling && skill.busyLeft !== undefined && (
+          // Cooldown done, arms still coming down: the center counts the hold out instead
+          <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center rounded-full">
+            <span
+              className={`font-mono font-black tabular-nums text-fuchsia-200 [text-shadow:0_1px_3px_rgba(0,0,0,0.9)] ${
+                compact ? 'text-[13px]' : 'text-[17px]'
+              }`}
+            >
+              {formatCooldown(skill.busyLeft)}
+            </span>
+          </span>
+        )}
+        {busy && (
+          // One word under the center number: the cooldown keeps counting above it
+          <span className="absolute inset-x-0 bottom-0.5 whitespace-nowrap text-center text-[7.5px] font-black leading-none tracking-wider text-fuchsia-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+            {skill.busyText}
+          </span>
+        )}
+        {auto && !skill.lockedText && !busy && (
           <span className="absolute right-0.5 top-0.5 rounded-full bg-sky-500 px-1 text-[6.5px] font-black leading-[10px] text-white">A</span>
         )}
       </button>
@@ -311,7 +365,11 @@ function ultStateText(f: FighterHud): string | null {
   if (!f.ultActive) return null;
   if (f.boarBrawling) return 'BRAWL!';
   if (f.boarRaging) return f.boarRageLeft > 0 ? `RAGE ${f.boarRageLeft.toFixed(1)}s` : 'RETURN';
-  if (f.witchChannelActive) return f.witchLowBlood ? `REFILL ${Math.ceil(f.hp)}/${WITCH_RITUAL_RECOVER_HP}` : `RITUAL ${f.witchRitualTime.toFixed(0)}s`;
+  if (f.witchRitualActive) return `RITUAL ${f.witchRitualTime.toFixed(1)}s`;
+  if (f.skellyRequiem) {
+    if (f.skellyRequiemState === 'reviving') return `RAISE ×${f.skullCount}`;
+    return f.skellyRequiemState === 'commanding' ? `GO ×${f.skeletonCount}` : 'AURA...';
+  }
   if (f.sosChanneling) return `${Math.round(f.sosCharge * 100)}%`;
   if (f.ultLeap) return 'AIRBORNE';
   if (f.sunrayActive) return 'BEAM';
@@ -343,7 +401,8 @@ function UltButton({
   const cooling = !active && fighter.ultCooldown > 0.01;
   const ready = fighter.ultReady && !active;
   const ratio = cooling && fighter.ultMaxCooldown > 0 ? Math.min(1, fighter.ultCooldown / fighter.ultMaxCooldown) : 0;
-  const channel = fighter.witchChannelActive;
+  const requiem = fighter.skellyRequiem;
+  const channel = fighter.witchRitualActive || requiem;
 
   return (
     <div className="flex flex-col items-center gap-0.5">
@@ -370,9 +429,11 @@ function UltButton({
         <span
           className={`relative flex h-full w-full flex-col items-center justify-center overflow-hidden rounded-full ${
             active
-              ? channel
-                ? 'bg-gradient-to-b from-emerald-400 to-violet-700'
-                : 'bg-gradient-to-b from-amber-300 to-amber-600'
+              ? requiem
+                ? 'bg-gradient-to-b from-amber-300 via-fuchsia-500 to-purple-800'
+                : channel
+                  ? 'bg-gradient-to-b from-emerald-400 to-violet-700'
+                  : 'bg-gradient-to-b from-amber-300 to-amber-600'
               : 'bg-gradient-to-b from-[#3b1d6e] to-[#120624]'
           }`}
         >
@@ -400,6 +461,10 @@ function UltButton({
 /** Q / W displays from the HUD: Classic shows the manual cooldowns, Standard the live auto-cast timers */
 function buildSkills(f: FighterHud, classic: boolean, mobile: boolean): { q: SkillState; w: SkillState | null } {
   const meta = getWarriorMeta(f.warriorId);
+  // Skelly Belly's Requiem keeps his hands busy, and his arms take a moment to come down after it.
+  // Q / W cooldowns keep running meanwhile, so the button keeps showing them over the tag
+  const handsText = f.skellyRequiem ? 'AURA' : f.skellyHandsLockLeft > 0 ? 'ARMS' : undefined;
+  const handsLeft = !f.skellyRequiem && f.skellyHandsLockLeft > 0 ? f.skellyHandsLockLeft : undefined;
   const q: SkillState = {
     icon: meta.qIcon,
     slot: 'Q',
@@ -407,6 +472,8 @@ function buildSkills(f: FighterHud, classic: boolean, mobile: boolean): { q: Ski
     remaining: classic ? f.qCooldown : (1 - Math.min(1, f.attackProgress)) * f.qMaxCooldown,
     max: f.qMaxCooldown,
     lockedText: f.gulpingSunray ? 'GULPING' : undefined,
+    busyText: handsText,
+    busyLeft: handsLeft,
   };
   if (!classic && !f.hasSecondary) return { q, w: null };
   const w: SkillState = {
@@ -417,6 +484,8 @@ function buildSkills(f: FighterHud, classic: boolean, mobile: boolean): { q: Ski
     max: f.wMaxCooldown,
     // Classic: a gated skill (Soul Siphon) is disabled until its target is in reach
     lockedText: classic && !f.gulpingSunray && f.wCooldown <= 0 && f.wGateReason !== null ? skillGateTag(f.wGateReason) : undefined,
+    busyText: handsText,
+    busyLeft: handsLeft,
     activeText: f.gulpingSunray
       ? 'GULPING!'
       : f.digesting
@@ -433,6 +502,8 @@ function buildSkills(f: FighterHud, classic: boolean, mobile: boolean): { q: Ski
         ? 'ARMED'
         : f.warriorId === 'boar' && f.hideState === 'up'
         ? 'ARMORED'
+        : f.boneWallActive
+        ? `WALL ${Math.ceil(f.boneWallHp)}`
         : !classic && f.winionActive
           ? 'ON GUARD'
           : undefined,

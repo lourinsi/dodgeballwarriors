@@ -143,7 +143,11 @@ export function roundHalfUp(value: number): number {
 
 /** Default fighter & projectile physical parameters */
 export const FIGHTER_MAX_HP = 100;
-export const FIGHTER_MOVE_SPEED = 8.5;
+/**
+ * Every warrior's base movement speed (the same for the whole roster): how mobile a kit plays
+ * comes from its skills (leaps, bursts, self-slows), not from a faster or slower body
+ */
+export const FIGHTER_MOVE_SPEED = 8.0;
 export const FIGHTER_RADIUS = 0.54;
 
 export const PROJECTILE_SPAWN_Y = 0.65;
@@ -152,6 +156,8 @@ export const PROJECTILE_SPAWN_Y = 0.65;
 export const STANDARD_ATTACK_DAMAGE = 15;
 export const STANDARD_ATTACK_SPEED = 14;
 export const STANDARD_ATTACK_RADIUS = 0.45;
+/** Standard kit `doubleShot` option: spacing of the follow-up ball after each auto-throw */
+export const DOUBLE_SHOT_DELAY_SEC = 0.2;
 
 export const DODGEBALL_RADIUS = STANDARD_ATTACK_RADIUS;
 export const DODGEBALL_REST_Y = 0.45;
@@ -175,8 +181,6 @@ export const SLOW_SPEED_MULT = 0.15;
  * at most.
  */
 export const MIN_MOVE_SPEED_MULT = 0.03;
-/** Self-casts that crawl instead of rooting (SoS charge) keep this share (85% slow) */
-export const SELF_CAST_SPEED_MULT = 0.15;
 /**
  * Poop stacks: a permanent slow per stack (25% each), total capped at 75%. Still wired into
  * movement and the HUD, but no current skill applies it.
