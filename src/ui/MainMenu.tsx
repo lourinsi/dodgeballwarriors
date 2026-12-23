@@ -35,6 +35,7 @@ export function MainMenu({ session, online }: { session: GameSession; online: On
   const startOffline = (mode: 'solo' | 'aivai' | 'local2p') => {
     soundManager.playUiClick();
     session.input.setMatchMode(mode);
+    session.input.alignSlotControllersToMode(mode);
     setBranch(null);
     session.goToSelect();
   };

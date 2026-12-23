@@ -13,9 +13,13 @@ import { SUNRAY_DURATION_SEC, SUNRAY_END_ANIM_SEC, SUNRAY_MUZZLE_OFFSET } from '
 import { siphonScale } from '../engine/warriors/demzo';
 import { fighterSunrayBeam, sunrayHitsBody } from '../engine/warriors/sunray';
 import type { GameSimulation } from '../engine/simulation';
+import { gulpsSunrayOf, opponentOf } from '../engine/teams';
+import type { FighterId } from '../engine/types';
 import { gameSettings } from '../game/settings';
 
-const TEAMS = [0, 1] as const;
+/** Fighter slots that can play Sun (a 1v1 has 0 and 1; a 2v2 adds 2 and 3) */
+const MAX_FIGHTERS = 4;
+const DUEL_OWNERS: readonly FighterId[] = [0, 1];
 const BEAM_Y = 0.95;
 /** Sun's mouth height and forward offset (where the ending beam shrinks back into) */
 const SUN_MOUTH_Y = 1.0;
@@ -178,26 +182,37 @@ function deformBeamMesh(
 }
 
 /**
- * Sun's full-court Sunray: one pre-mounted beam per team (core + glow layers,
+ * Sun's full-court Sunray: one pre-mounted beam per Sun fighter (core + glow layers,
  * hand glow, tip flare, and a lane marker on the target baseline).
  * When grabbed by Demzo's Soul Siphon, the beam physically bends across the court
  * and funnels directly inside Demzo's wide-open jaws as he swells on each tick,
  * snapping cleanly back to full straight length if Demzo is interrupted.
  */
-export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
-  const beams = useRef<BeamRefs[]>([emptyRefs(), emptyRefs()]);
+export function SunrayLayer({
+  simulation,
+  owners = DUEL_OWNERS,
+}: {
+  simulation: GameSimulation;
+  /** The Suns' fighter slots (each gets a beam) */
+  owners?: readonly FighterId[];
+}) {
+  const beams = useRef<BeamRefs[]>(Array.from({ length: MAX_FIGHTERS }, emptyRefs));
   /** Smooths Demzo's mouth Y/X/Z in lockstep with DemzoRig's eased growth scale */
   const smoothMouthRef = useRef<
     Array<{ active: boolean; x: number; y: number; z: number }>
-  >([
-    { active: false, x: 0, y: BEAM_Y, z: 0 },
-    { active: false, x: 0, y: BEAM_Y, z: 0 },
-  ]);
-  /** Latest active beam world endpoints per team so the shrink-to-mouth anim starts seamlessly */
-  const retractRef = useRef<RetractSnapshot[]>([
-    { hasLast: false, ctrlWorldX: 0, ctrlWorldY: BEAM_Y, ctrlWorldZ: 0, endWorldX: 0, endWorldY: BEAM_Y, endWorldZ: 0 },
-    { hasLast: false, ctrlWorldX: 0, ctrlWorldY: BEAM_Y, ctrlWorldZ: 0, endWorldX: 0, endWorldY: BEAM_Y, endWorldZ: 0 },
-  ]);
+  >(Array.from({ length: MAX_FIGHTERS }, () => ({ active: false, x: 0, y: BEAM_Y, z: 0 })));
+  /** Latest active beam world endpoints per Sun so the shrink-to-mouth anim starts seamlessly */
+  const retractRef = useRef<RetractSnapshot[]>(
+    Array.from({ length: MAX_FIGHTERS }, () => ({
+      hasLast: false,
+      ctrlWorldX: 0,
+      ctrlWorldY: BEAM_Y,
+      ctrlWorldZ: 0,
+      endWorldX: 0,
+      endWorldY: BEAM_Y,
+      endWorldZ: 0,
+    })),
+  );
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -205,16 +220,18 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
     const t = clock.elapsedTime;
     const calm = gameSettings.getSnapshot().lessAnimation;
 
-    for (const team of TEAMS) {
-      const b = beams.current[team];
-      if (!b.root) continue;
-      const sun = state.fighters[team];
-      const foe = state.fighters[team === 0 ? 1 : 0];
-      const snap = retractRef.current[team];
+    const courtHalfWidth = simulation.getCourt().halfWidth;
+    for (const slot of owners) {
+      const b = beams.current[slot];
+      const sun = state.fighters[slot];
+      if (!b.root || !sun) continue;
+      // The enemy the beam is on: the Demzo gulping it if one is, else the one Sun faces
+      const foe = opponentOf(state.fighters, sun);
+      const snap = retractRef.current[slot];
 
       // ---- Ending / cancelled Sunray: beam shrinks rapidly back into Sun's mouth ----
       if (sun.sunrayTimer <= 0) {
-        smoothMouthRef.current[team].active = false;
+        smoothMouthRef.current[slot].active = false;
         if (sun.sunrayEndTimer <= 0 || sun.hp <= 0) {
           b.root.visible = false;
           if (b.lane) b.lane.visible = false;
@@ -231,7 +248,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
           sun.z + sun.facingZ * (SUNRAY_MUZZLE_OFFSET + (SUN_MOUTH_Z_OFFSET - SUNRAY_MUZZLE_OFFSET) * easePull);
 
         if (!snap.hasLast) {
-          const fallback = fighterSunrayBeam(sun);
+          const fallback = fighterSunrayBeam(sun, undefined, courtHalfWidth);
           snap.hasLast = true;
           snap.endWorldX = fallback.startX + fallback.dirX * fallback.length;
           snap.endWorldY = BEAM_Y;
@@ -296,7 +313,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
         continue;
       }
 
-      const gulped = foe.demzoGulpingSunray && foe.hp > 0;
+      const gulped = gulpsSunrayOf(foe, sun) && foe.hp > 0;
       b.root.visible = true;
       if (b.lane) b.lane.visible = !gulped;
 
@@ -305,8 +322,8 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
       const pulse = calm ? 1 : 1 + Math.sin(t * 38) * 0.14 + Math.sin(t * 17) * 0.06;
 
       // Exactly the beam the engine hit-tests (truncated at Demzo's mouth while gulped)
-      const beam = fighterSunrayBeam(sun, foe);
-      const targetZ = team === 0 ? P2_BASELINE_Z : P1_BASELINE_Z;
+      const beam = fighterSunrayBeam(sun, foe, courtHalfWidth);
+      const targetZ = sun.team === 0 ? P2_BASELINE_Z : P1_BASELINE_Z;
 
       b.root.position.set(beam.startX, BEAM_Y, beam.startZ);
 
@@ -319,7 +336,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
       let pullK = 0;
 
       if (gulped) {
-        const sm = smoothMouthRef.current[team];
+        const sm = smoothMouthRef.current[slot];
         if (!sm.active) {
           sm.active = true;
           sm.x = foe.demzoMouthX;
@@ -346,14 +363,14 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
         endZ = grabRelZ + (mouthRelZ - grabRelZ) * pullK;
 
         // Leave Sun's hands horizontally along Sun's lane, then bend across and up into Demzo's jaws
-        const sunSteerAttempt = simulation.getLastInputs()[team].moveX * 0.42;
+        const sunSteerAttempt = (simulation.getLastInputs()[slot]?.moveX ?? 0) * 0.42;
         const grabBow = (grabRelX - mouthRelX) * (1 - pullK * 0.65);
         const whip = calm ? 0 : Math.sin(t * 19) * 0.08;
         ctrlX = endX * 0.22 + grabBow * 0.55 + sunSteerAttempt + whip;
         ctrlY = endY * 0.12 - 0.14 * pullK + (calm ? 0 : Math.sin(t * 15) * 0.04);
         ctrlZ = endZ * 0.48;
       } else {
-        smoothMouthRef.current[team].active = false;
+        smoothMouthRef.current[slot].active = false;
         endX = beam.dirX * beam.length;
         endY = 0;
         endZ = beam.dirZ * beam.length;
@@ -417,17 +434,17 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
 
   return (
     <group name="sunray-beams">
-      {TEAMS.map((team) => (
-        <group key={team}>
+      {owners.map((slot) => (
+        <group key={slot}>
           <group
             ref={(el) => {
-              beams.current[team].root = el;
+              beams.current[slot].root = el;
             }}
             visible={false}
           >
             <mesh
               ref={(el) => {
-                beams.current[team].core = el;
+                beams.current[slot].core = el;
               }}
               frustumCulled={false}
               renderOrder={3}
@@ -437,7 +454,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
             </mesh>
             <mesh
               ref={(el) => {
-                beams.current[team].inner = el;
+                beams.current[slot].inner = el;
               }}
               frustumCulled={false}
               renderOrder={3}
@@ -454,7 +471,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
             </mesh>
             <mesh
               ref={(el) => {
-                beams.current[team].outer = el;
+                beams.current[slot].outer = el;
               }}
               frustumCulled={false}
               renderOrder={2}
@@ -462,7 +479,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
               <cylinderGeometry args={[0.62, 0.62, 1, 22, BEND_SEGMENTS, true]} />
               <meshBasicMaterial
                 ref={(el) => {
-                  beams.current[team].outerMat = el;
+                  beams.current[slot].outerMat = el;
                 }}
                 color="#ff9d1c"
                 transparent
@@ -476,7 +493,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
             {/* Glow cupped in Sun's hands */}
             <mesh
               ref={(el) => {
-                beams.current[team].origin = el;
+                beams.current[slot].origin = el;
               }}
             >
               <sphereGeometry args={[0.38, 18, 14]} />
@@ -486,7 +503,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
             {/* Far-wall impact flare (shrinks into a mouth-gulp glow when Demzo drinks the beam) */}
             <group
               ref={(el) => {
-                beams.current[team].flare = el;
+                beams.current[slot].flare = el;
               }}
             >
               <mesh>
@@ -495,7 +512,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
               </mesh>
               <mesh
                 ref={(el) => {
-                  beams.current[team].flareRing = el;
+                  beams.current[slot].flareRing = el;
                 }}
               >
                 <ringGeometry args={[0.7, 1.05, 10]} />
@@ -506,7 +523,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
 
           <mesh
             ref={(el) => {
-              beams.current[team].lane = el;
+              beams.current[slot].lane = el;
             }}
             rotation={[-Math.PI / 2, 0, 0]}
             renderOrder={2}
@@ -514,7 +531,7 @@ export function SunrayLayer({ simulation }: { simulation: GameSimulation }) {
             <ringGeometry args={[0.55, 0.85, 32]} />
             <meshBasicMaterial
               ref={(el) => {
-                beams.current[team].laneMat = el;
+                beams.current[slot].laneMat = el;
               }}
               color="#ffd23f"
               transparent

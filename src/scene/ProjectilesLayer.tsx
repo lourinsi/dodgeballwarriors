@@ -31,6 +31,8 @@ import { INK_GLOB_RADIUS } from '../engine/warriors/constants/hentopius_skills';
 import { GK_SWORD_GROUND_SEC } from '../engine/warriors/constants/gods_knight_skills';
 import { WINION_EYEBALL_STEALTH_SEC } from '../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../engine/simulation';
+import { ownerSlotOf, teamOfSlot } from '../engine/teams';
+import type { FighterId, Team } from '../engine/types';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import { gameSettings } from '../game/settings';
 import {
@@ -116,6 +118,8 @@ const MAX_RENDERED_PROJECTILES = 16;
 const MAX_RENDERED_IMPACTS = 12;
 const TRAIL_GHOST_COUNT = 4;
 const TEAMS = [0, 1] as const;
+/** Fighter slots (2 in a 1v1, 4 in a 2v2): each one's Cat yarn lob gets its own meshes */
+const MAX_FIGHTERS = 4;
 const MAX_VARIANTS = 8;
 
 const YARN_PATCH_MAX_OPACITY = 0.94;
@@ -386,14 +390,22 @@ function StickyYarnBall() {
   );
 }
 
+/** One pre-tinted look a pooled projectile can wear: a fighter slot's visual, in its team's colors */
+interface ProjectileVariant {
+  /** Fighter slot whose warrior throws it (in a 1v1 the slot is the team) */
+  owner: FighterId;
+  team: Team;
+  visual: string;
+}
+
 /**
  * Which pre-mounted variant draws a projectile: the owner's own visual, else the
- * same visual from the other team (a ball deflected by Divine Aegis keeps its
+ * same visual from another fighter (a ball deflected by Divine Aegis keeps its
  * look), else the owner's main ball.
  */
 function pickVariant(
-  variants: readonly { team: number; visual: string }[],
-  owner: number,
+  variants: readonly ProjectileVariant[],
+  owner: FighterId,
   visual: string,
   fallback: string | undefined,
 ): number {
@@ -402,9 +414,9 @@ function pickVariant(
   for (let v = 0; v < variants.length; v++) {
     const cand = variants[v];
     if (cand.visual === visual) {
-      if (cand.team === owner) return v;
+      if (cand.owner === owner) return v;
       if (other < 0) other = v;
-    } else if (cand.team === owner && cand.visual === fallback && main < 0) {
+    } else if (cand.owner === owner && cand.visual === fallback && main < 0) {
       main = v;
     }
   }
@@ -414,28 +426,31 @@ function pickVariant(
 /**
  * Pooled imperative renderer for every warrior's projectile visual plus
  * ghost trails and hit shockwaves. Each pool slot pre-mounts one pre-tinted
- * variant per team (from that team's warrior) and simply toggles visibility,
- * so flight costs zero allocations or React re-renders.
+ * variant per fighter (from that fighter's warrior, in its team's colors) and
+ * simply toggles visibility, so flight costs zero allocations or React re-renders.
  */
 export function ProjectilesLayer({
   simulation,
   roster,
 }: {
   simulation: GameSimulation;
-  roster: readonly [string, string];
+  /** Warriors by fighter slot ([Team 0, Team 1] in a 1v1, [A0, B0, A1, B1] in a 2v2) */
+  roster: readonly string[];
 }) {
-  // One pre-mounted variant per (team, visual): the warrior's main ball plus any extras
+  // One pre-mounted variant per (fighter, visual): the warrior's main ball plus any extras
   const variants = useMemo(
-    () =>
-      TEAMS.flatMap((team) => {
-        const def = getWarriorDefinition(roster[team]);
+    (): ProjectileVariant[] =>
+      roster.flatMap((warriorId, owner) => {
+        const def = getWarriorDefinition(warriorId);
         return [def.projectileVisual, ...(def.extraProjectileVisuals ?? [])].map((visual) => ({
-          team,
+          owner,
+          team: teamOfSlot(owner),
           visual,
         }));
       }),
     [roster],
   );
+  const fighterSlots = useMemo(() => roster.map((_, slot) => slot), [roster]);
 
   const yarnPatchTexture = useMemo(() => createStickyYarnPatchTexture(), []);
   useEffect(() => () => {
@@ -462,16 +477,16 @@ export function ProjectilesLayer({
   const impactMeshRefs = useRef<(Mesh | null)[]>([]);
   const impactMatRefs = useRef<(MeshStandardMaterial | null)[]>([]);
 
-  const yarnLobRefs = useRef<(Group | null)[]>([null, null]);
-  const yarnTrailRefs = useRef<(Mesh | null)[][]>(makeGrid(2, YARN_TOTAL_DOTS, null));
-  const yarnTrailMatRefs = useRef<(MeshBasicMaterial | null)[][]>(makeGrid(2, YARN_TOTAL_DOTS, null));
-  const yarnTelegraphRefs = useRef<(Group | null)[]>([null, null]);
+  const yarnLobRefs = useRef<(Group | null)[]>(new Array<Group | null>(MAX_FIGHTERS).fill(null));
+  const yarnTrailRefs = useRef<(Mesh | null)[][]>(makeGrid(MAX_FIGHTERS, YARN_TOTAL_DOTS, null));
+  const yarnTrailMatRefs = useRef<(MeshBasicMaterial | null)[][]>(makeGrid(MAX_FIGHTERS, YARN_TOTAL_DOTS, null));
+  const yarnTelegraphRefs = useRef<(Group | null)[]>(new Array<Group | null>(MAX_FIGHTERS).fill(null));
   const yarnTelegraphMatRefs = useRef<(MeshBasicMaterial | null)[][]>(
-    makeGrid(2, YARN_TELEGRAPH_PARTS, null),
+    makeGrid(MAX_FIGHTERS, YARN_TELEGRAPH_PARTS, null),
   );
-  const yarnPatchRefs = useRef<(Group | null)[]>([null, null]);
-  const yarnPatchMatRefs = useRef<(MeshStandardMaterial | null)[]>([null, null]);
-  const yarnRimBallRefs = useRef<(Group | null)[][]>(makeGrid(2, YARN_RIM_BALLS.length, null));
+  const yarnPatchRefs = useRef<(Group | null)[]>(new Array<Group | null>(MAX_FIGHTERS).fill(null));
+  const yarnPatchMatRefs = useRef<(MeshStandardMaterial | null)[]>(new Array<MeshStandardMaterial | null>(MAX_FIGHTERS).fill(null));
+  const yarnRimBallRefs = useRef<(Group | null)[][]>(makeGrid(MAX_FIGHTERS, YARN_RIM_BALLS.length, null));
 
   const teamColors = useMemo(
     () =>
@@ -482,9 +497,10 @@ export function ProjectilesLayer({
     [],
   );
 
+  // Each fighter slot's main ball (the first variant it owns)
   const variantFallback = useMemo(
-    () => [variants.find((v) => v.team === 0)?.visual, variants.find((v) => v.team === 1)?.visual],
-    [variants],
+    () => roster.map((_, slot) => variants.find((v) => v.owner === slot)?.visual),
+    [roster, variants],
   );
 
   useFrame((_, delta) => {
@@ -656,7 +672,8 @@ export function ProjectilesLayer({
       }
 
       const dir = proj.vz > 0 ? 1 : -1;
-      const chosen = pickVariant(variants, proj.ownerTeam, proj.visualType, variantFallback[proj.ownerTeam]);
+      const ownerSlot = ownerSlotOf(proj);
+      const chosen = pickVariant(variants, ownerSlot, proj.visualType, variantFallback[ownerSlot]);
       for (let v = 0; v < variants.length; v++) {
         const active = v === chosen;
         const variant = variantRefs.current[i][v];
@@ -770,16 +787,16 @@ export function ProjectilesLayer({
     }
 
     // Cat's E: sticky yellow airborne yarnball lob + dashed trajectory + crosshair + goo puddle
-    for (const team of TEAMS) {
-      const cat = state.fighters[team];
-      const lob = yarnLobRefs.current[team];
-      const trailDots = yarnTrailRefs.current[team];
-      const trailMats = yarnTrailMatRefs.current[team];
-      const telegraph = yarnTelegraphRefs.current[team];
-      const telegraphMats = yarnTelegraphMatRefs.current[team];
-      const patch = yarnPatchRefs.current[team];
-      const patchMat = yarnPatchMatRefs.current[team];
-      const rimBalls = yarnRimBallRefs.current[team];
+    for (let slot = 0; slot < state.fighters.length && slot < MAX_FIGHTERS; slot++) {
+      const cat = state.fighters[slot];
+      const lob = yarnLobRefs.current[slot];
+      const trailDots = yarnTrailRefs.current[slot];
+      const trailMats = yarnTrailMatRefs.current[slot];
+      const telegraph = yarnTelegraphRefs.current[slot];
+      const telegraphMats = yarnTelegraphMatRefs.current[slot];
+      const patch = yarnPatchRefs.current[slot];
+      const patchMat = yarnPatchMatRefs.current[slot];
+      const rimBalls = yarnRimBallRefs.current[slot];
       if (!lob || !telegraph || !patch) continue;
 
       if (cat.warriorId !== 'cat') {
@@ -906,12 +923,12 @@ export function ProjectilesLayer({
 
   return (
     <group name="projectiles-and-impacts">
-      {TEAMS.map((team) => (
-        <group key={`cat-yarn-${team}`}>
+      {fighterSlots.map((slot) => (
+        <group key={`cat-yarn-${slot}`}>
           {/* Airborne sticky yellow yarnball */}
           <group
             ref={(el) => {
-              yarnLobRefs.current[team] = el;
+              yarnLobRefs.current[slot] = el;
             }}
             visible={false}
           >
@@ -923,16 +940,16 @@ export function ProjectilesLayer({
           {/* Sticky trail droplets + dashed guide beads */}
           {Array.from({ length: YARN_TOTAL_DOTS }).map((_, d) => (
             <mesh
-              key={`yarn-dot-${team}-${d}`}
+              key={`yarn-dot-${slot}-${d}`}
               ref={(el) => {
-                yarnTrailRefs.current[team][d] = el;
+                yarnTrailRefs.current[slot][d] = el;
               }}
               visible={false}
             >
               <sphereGeometry args={[1, 10, 8]} />
               <meshBasicMaterial
                 ref={(el) => {
-                  yarnTrailMatRefs.current[team][d] = el;
+                  yarnTrailMatRefs.current[slot][d] = el;
                 }}
                 color={d < YARN_TRAIL_DOT_COUNT ? '#facc15' : '#fef08a'}
                 transparent
@@ -945,7 +962,7 @@ export function ProjectilesLayer({
           {/* Landing yellow crosshair reticle + patch footprint outline */}
           <group
             ref={(el) => {
-              yarnTelegraphRefs.current[team] = el;
+              yarnTelegraphRefs.current[slot] = el;
             }}
             rotation={[-Math.PI / 2, 0, 0]}
             visible={false}
@@ -954,7 +971,7 @@ export function ProjectilesLayer({
               <ringGeometry args={[0.93, 1, 48]} />
               <meshBasicMaterial
                 ref={(el) => {
-                  yarnTelegraphMatRefs.current[team][0] = el;
+                  yarnTelegraphMatRefs.current[slot][0] = el;
                 }}
                 color="#facc15"
                 transparent
@@ -966,7 +983,7 @@ export function ProjectilesLayer({
               <ringGeometry args={[0.42, 0.54, 32]} />
               <meshBasicMaterial
                 ref={(el) => {
-                  yarnTelegraphMatRefs.current[team][1] = el;
+                  yarnTelegraphMatRefs.current[slot][1] = el;
                 }}
                 color="#fde047"
                 transparent
@@ -978,7 +995,7 @@ export function ProjectilesLayer({
               <circleGeometry args={[0.11, 16]} />
               <meshBasicMaterial
                 ref={(el) => {
-                  yarnTelegraphMatRefs.current[team][2] = el;
+                  yarnTelegraphMatRefs.current[slot][2] = el;
                 }}
                 color="#fef9c3"
                 transparent
@@ -998,7 +1015,7 @@ export function ProjectilesLayer({
                 <planeGeometry args={[0.28, 0.065]} />
                 <meshBasicMaterial
                   ref={(el) => {
-                    yarnTelegraphMatRefs.current[team][3 + idx] = el;
+                    yarnTelegraphMatRefs.current[slot][3 + idx] = el;
                   }}
                   color="#fde047"
                   transparent
@@ -1012,7 +1029,7 @@ export function ProjectilesLayer({
           {/* Landed sticky yellow goo & tangled yarn puddle + 3 small rim yarnballs */}
           <group
             ref={(el) => {
-              yarnPatchRefs.current[team] = el;
+              yarnPatchRefs.current[slot] = el;
             }}
             visible={false}
           >
@@ -1020,7 +1037,7 @@ export function ProjectilesLayer({
               <planeGeometry args={[CAT_YARN_PATCH_HALF_WIDTH * 2 * 1.14, CAT_YARN_PATCH_DEPTH * 1.2]} />
               <meshStandardMaterial
                 ref={(el) => {
-                  yarnPatchMatRefs.current[team] = el;
+                  yarnPatchMatRefs.current[slot] = el;
                 }}
                 map={yarnPatchTexture ?? undefined}
                 color="#ffffff"
@@ -1037,9 +1054,9 @@ export function ProjectilesLayer({
             </mesh>
             {YARN_RIM_BALLS.map((ball, idx) => (
               <group
-                key={`yarn-rim-ball-${team}-${idx}`}
+                key={`yarn-rim-ball-${slot}-${idx}`}
                 ref={(el) => {
-                  yarnRimBallRefs.current[team][idx] = el;
+                  yarnRimBallRefs.current[slot][idx] = el;
                 }}
                 position={[
                   ball.x * CAT_YARN_PATCH_HALF_WIDTH,
@@ -1173,9 +1190,9 @@ export function ProjectilesLayer({
                 depthWrite={false}
               />
             </mesh>
-            {variants.map(({ team, visual }, v) => (
+            {variants.map(({ owner, team, visual }, v) => (
               <group
-                key={`${team}-${visual}`}
+                key={`${owner}-${visual}`}
                 ref={(el) => {
                   variantRefs.current[idx][v] = el;
                 }}

@@ -45,6 +45,8 @@ export function sunrayBeam(
   facingZ: number,
   sunrayX: number,
   mouthAnchor?: { readonly x: number; readonly z: number } | null,
+  /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2) */
+  courtHalfWidth: number = ARENA_HALF_WIDTH,
 ): SunrayBeam {
   const startX = sunX;
   const startZ = sunZ + facingZ * SUNRAY_MUZZLE_OFFSET;
@@ -68,8 +70,8 @@ export function sunrayBeam(
   const farZ = facingZ * ARENA_HALF_LENGTH;
   const reach = Math.abs(farZ - startZ) / Math.max(0.5, Math.abs(targetZ - startZ));
   const endX = Math.max(
-    -ARENA_HALF_WIDTH + 0.1,
-    Math.min(ARENA_HALF_WIDTH - 0.1, startX + (sunrayX - startX) * reach),
+    -courtHalfWidth + 0.1,
+    Math.min(courtHalfWidth - 0.1, startX + (sunrayX - startX) * reach),
   );
   const dx = endX - startX;
   const dz = farZ - startZ;
@@ -87,12 +89,14 @@ export function sunrayBeam(
 export function fighterSunrayBeam(
   sun: Readonly<FighterState>,
   opponent?: Readonly<FighterState>,
+  courtHalfWidth: number = ARENA_HALF_WIDTH,
 ): SunrayBeam {
+  // Only the Demzo gulping this beam anchors it (1v1: the enemy gulping at all)
   const anchor =
-    opponent && opponent.demzoGulpingSunray
+    opponent && opponent.demzoGulpingSunray && (opponent.demzoGulpSunSlot ?? sun.id) === sun.id
       ? { x: opponent.demzoMouthX, z: opponent.demzoMouthZ }
       : null;
-  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, anchor);
+  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, anchor, courtHalfWidth);
   if (!anchor && (sun.sunrayWallId !== 0 || sun.sunrayWinionId !== 0)) {
     const stopDistance = sun.sunrayWinionId !== 0 ? sun.sunrayWinionDistance : sun.sunrayWallDistance;
     beam.length = Math.min(beam.length, stopDistance);

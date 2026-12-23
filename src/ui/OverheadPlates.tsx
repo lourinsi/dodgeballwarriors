@@ -1,10 +1,12 @@
 import type { RefObject } from 'react';
 import { getTeamPalette } from '../engine/constants';
 import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../engine/warriors/constants/boar_skills';
-import type { Team } from '../engine/types';
+import { teamOfSlot } from '../engine/teams';
+import type { FighterId } from '../engine/types';
 import type { OverheadCaptionTone, OverheadHoldKind } from '../scene/BattleEntities';
 
-export type OverheadPlateDomRefs = [HTMLDivElement | null, HTMLDivElement | null];
+/** One overhead plate per fighter slot (2 in a 1v1, 4 in a 2v2) */
+export type OverheadPlateDomRefs = (HTMLDivElement | null)[];
 
 /** Per-frame data the 3D projector hands over for one fighter */
 export interface OverheadPlateFrame {
@@ -74,7 +76,8 @@ export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame
   el.style.transform = `translate3d(${frame.px.toFixed(1)}px, ${frame.py.toFixed(1)}px, 0) translate(-50%, -100%)`;
 
   const hp = Math.max(0, Math.ceil(frame.hp));
-  const text = `${hp}/${frame.maxHp}`;
+  // 2v2: a downed warrior stays on court, out of the match, until their team falls
+  const text = hp <= 0 && el.dataset.koLabel === '1' ? 'K.O.' : `${hp}/${frame.maxHp}`;
   if (text !== cache.text) {
     cache.text = text;
     const label = el.querySelector<HTMLElement>('[data-plate-text]');
@@ -166,28 +169,39 @@ function SubBar({ kind, icon, fill, ring, text }: { kind: 'armor' | 'shield'; ic
 }
 
 /**
- * Two compact HP plates that float above the fighters. Rendered once; the
- * scene projector moves them every frame through the refs (see App).
+ * One compact HP plate per fighter (two in a 1v1, four in a 2v2) floating above them. Rendered
+ * once; the scene projector moves them every frame through the refs (see App).
  */
 export function OverheadPlates({
   refs,
-  ultTeams,
+  ultSlots,
+  fighterCount = 2,
+  tags,
+  showKo = false,
 }: {
   refs?: RefObject<OverheadPlateDomRefs>;
-  /** Teams whose plate shows the ★ ULT READY ★ badge (the player's own) */
-  ultTeams: readonly Team[];
+  /** Fighter slots whose plate shows the ★ ULT READY ★ badge (the players' own) */
+  ultSlots: readonly FighterId[];
+  /** Fighters in the match (2 for a 1v1, 4 for a 2v2) */
+  fighterCount?: number;
+  /** 2v2: who drives each slot (P1 / P2 / AI), shown as a chip on the plate so every warrior on court reads */
+  tags?: readonly (string | null)[];
+  /** 2v2: a plate at 0 HP reads K.O. (the match goes on around a downed warrior) */
+  showKo?: boolean;
 }) {
   return (
     <>
-      {([0, 1] as const).map((team) => {
-        const palette = getTeamPalette(team);
+      {Array.from({ length: fighterCount }, (_, slot) => {
+        const palette = getTeamPalette(teamOfSlot(slot));
+        const tag = tags?.[slot] ?? null;
         return (
           <div
-            key={`overhead-${team}`}
+            key={`overhead-${slot}`}
             ref={(el) => {
-              if (refs?.current) refs.current[team] = el;
+              if (refs?.current) refs.current[slot] = el;
             }}
-            data-ult-enabled={ultTeams.includes(team) ? '1' : '0'}
+            data-ult-enabled={ultSlots.includes(slot) ? '1' : '0'}
+            data-ko-label={showKo ? '1' : undefined}
             aria-hidden="true"
             className="pointer-events-none absolute left-0 top-0 z-[15] flex flex-col items-center gap-[3px]"
             style={{ opacity: 0, willChange: 'transform' }}
@@ -207,6 +221,14 @@ export function OverheadPlates({
                 data-plate-text=""
                 className="absolute inset-0 flex items-center justify-center font-mono text-[9.5px] font-black tabular-nums leading-none text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]"
               />
+              {tag && (
+                <span
+                  className="absolute -left-px top-0 flex h-full items-center rounded-l-[5px] px-[3px] text-[7.5px] font-black leading-none text-white"
+                  style={{ background: palette.dark }}
+                >
+                  {tag}
+                </span>
+              )}
             </div>
             <SubBar kind="armor" icon="🛡️" fill="bg-gradient-to-r from-slate-500 via-slate-300 to-stone-100" ring="ring-slate-300/60" text="text-slate-100" />
             <SubBar kind="shield" icon="🛡️" fill="bg-gradient-to-r from-orange-500 via-amber-300 to-yellow-100" ring="ring-amber-300/60" text="text-amber-100" />

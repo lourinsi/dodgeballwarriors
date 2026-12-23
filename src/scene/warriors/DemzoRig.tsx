@@ -4,10 +4,9 @@ import { getTeamPalette } from '../../engine/constants';
 import { SUNRAY_MUZZLE_OFFSET, SUNRAY_TICK_SEC } from '../../engine/warriors/constants/sun_skills';
 import { DEMZO_GRAB_SEC, HELLFIRE_CAST_SEC } from '../../engine/warriors/constants/demzo_skills';
 import { DEMZO_MOUTH_LOCAL_Y, DEMZO_MOUTH_LOCAL_Z, siphonScale } from '../../engine/warriors/demzo';
-import type { GameSimulation } from '../../engine/simulation';
-import type { Team } from '../../engine/types';
+import { opponentOf } from '../../engine/teams';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import {
   Blob,
   Box,
@@ -153,7 +152,7 @@ const DEMZO_ULT: UltSignalStyle = { glow: '#ff4d00', tint: '#ff7a1a', tintMix: 0
  * chews with puffed cheeks, and grows 8% bigger per soul (up to 1.40x).
  */
 
-export function DemzoRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function DemzoRig({ simulation, team, slot = team }: RigProps) {
   const refs = useRigRefs();
   const ultParts = useUltParts();
   const palette = getTeamPalette(team);
@@ -202,7 +201,8 @@ export function DemzoRig({ simulation, team }: { simulation: GameSimulation; tea
   const animate = useCallback((ctx: RigAnimContext) => {
     const { t, dt, airborne, taunting, speedNorm, isKo, fighter } = ctx;
     const state = simulation.getState();
-    const foe = state.fighters[team === 0 ? 1 : 0];
+    // The enemy he faces (in a 2v2 the Sun whose beam he gulps, else the nearest one)
+    const foe = opponentOf(state.fighters, fighter);
     const gulping = fighter.demzoGulpingSunray && !isKo;
 
     // ---- Soul growth: ease toward 1 + 10% per soul (up to 3.0x at 20 souls) ----
@@ -438,10 +438,10 @@ export function DemzoRig({ simulation, team }: { simulation: GameSimulation; tea
     if (sashRef.current) {
       sashRef.current.rotation.x = 0.15 + Math.sin(t * 8) * (0.08 + speedNorm * 0.15);
     }
-  }, [refs, simulation, team]);
+  }, [refs, simulation]);
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={DEMZO_ULT} ultParts={ultParts}>
+    <WarriorShell simulation={simulation} team={team} slot={slot} refs={refs} animate={animate} ultSignal={DEMZO_ULT} ultParts={ultParts}>
       <group ref={growRef}>
       {/* ===================== LEGS ===================== */}
       {([-1, 1] as const).map((side) => (

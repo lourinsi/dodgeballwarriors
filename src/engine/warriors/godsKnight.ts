@@ -26,7 +26,7 @@ import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types'
  * swords already out (flying or planted) do not either: several can be on the court at once.
  */
 function canThrowSword(fighter: FighterState, sim: GameSimulation): boolean {
-  return !sim.hasCastLock(fighter.team);
+  return !sim.hasCastLock(fighter.id);
 }
 
 /** Q: Sacred Sword - pierces (10 dmg on its first hit, then 3 dmg / 1s contact), then plants at the far baseline */
@@ -52,8 +52,8 @@ function throwSword(fighter: FighterState, sim: GameSimulation): void {
  */
 function raiseAegis(fighter: FighterState, sim: GameSimulation): boolean {
   if (
-    sim.skillEntities.findActiveByOwnerAndSkill(fighter.team, 'divine_aegis') ||
-    sim.hasCastLock(fighter.team)
+    sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'divine_aegis') ||
+    sim.hasCastLock(fighter.id)
   ) {
     return false;
   }
@@ -64,7 +64,7 @@ function raiseAegis(fighter: FighterState, sim: GameSimulation): boolean {
 
 /** The Divine Aegis while it is still waiting for its first hit (a parry in progress has fired) */
 function waitingAegis(fighter: Readonly<FighterState>, sim: GameSimulation) {
-  const aegis = sim.skillEntities.findActiveByOwnerAndSkill(fighter.team, 'divine_aegis');
+  const aegis = sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'divine_aegis');
   if (!aegis || aegis.state !== 'active') return undefined;
   if (Number(aegis.data.parryHits ?? 0) > 0 || Number(aegis.data.parryTimer ?? 0) > 0) return undefined;
   return aegis;
@@ -81,7 +81,7 @@ const DIVINE_AEGIS_ARMED: ArmedSkillHooks = {
 
 /** E: God's Hand - spawns a `detached` SkillEntity (`canceler` tag) at the enemy baseline at his x */
 function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
-  if (sim.hasCastLock(fighter.team) || fighter.jumpTimer > 0) return false;
+  if (sim.hasCastLock(fighter.id) || fighter.jumpTimer > 0) return false;
   sim.startGodsHand(fighter);
   return true;
 }

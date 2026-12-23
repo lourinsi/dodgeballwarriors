@@ -5,10 +5,8 @@ import {
   WITCH_RITUAL_DRAIN_SEC,
   witchRitualContains,
 } from '../../engine/warriors/constants/witch_skills';
-import type { GameSimulation } from '../../engine/simulation';
-import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Chain, Cloth, Cone, Cylinder, KoEye, SquintEye, Torus } from './rigParts';
 
 const SKIN = '#8fd16a';
@@ -36,7 +34,7 @@ const WITCH_ULT: UltSignalStyle = { glow: '#ff2fc8', tint: '#ff5fd7', tintMix: 0
  *  Ritual: hovers low in a hand-seal inside a ring of green-violet runes, with a
  *  breathing aura column that pulses on every 1 HP drain tick.
  */
-export function WitchRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function WitchRig({ simulation, team, slot = team }: RigProps) {
   const refs = useRigRefs();
   const palette = getTeamPalette(team);
   const hatTipRef = useRef<(Group | null)[]>([]);
@@ -148,7 +146,7 @@ export function WitchRig({ simulation, team }: { simulation: GameSimulation; tea
   }, [refs]);
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={WITCH_ULT} ultParts={ultParts}>
+    <WarriorShell simulation={simulation} team={team} slot={slot} refs={refs} animate={animate} ultSignal={WITCH_ULT} ultParts={ultParts}>
       {/* Orbiting rune tablets */}
       <group ref={runesRef} visible={false}>
         {Array.from({ length: RUNE_COUNT }).map((_, i) => {

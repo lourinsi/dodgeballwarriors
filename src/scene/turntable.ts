@@ -1,4 +1,4 @@
-import type { Team } from '../engine/types';
+import type { FighterId, Team } from '../engine/types';
 
 /**
  * Shared mutable state for the Warrior Select showcase: both warriors stand side by side
@@ -23,6 +23,13 @@ export const turntable = {
   random: [false, false] as [boolean, boolean],
   /** Which team is currently being picked for (null in Online mode) */
   activeTeam: null as Team | null,
+  /** The Warrior Select screen is up (set every frame by SelectStage) */
+  selecting: false,
+  /**
+   * The fighter slot each team's pedestal shows: a 1v1's only warrior, or in a 2v2 the teammate
+   * being picked (the other waits off stage until the match starts)
+   */
+  shownSlot: [0, 1] as [FighterId, FighterId],
 };
 
 /** Pedestals: distance from the court centre line along the local half, and half the gap between them */
@@ -66,6 +73,11 @@ export function dragTurntable(team: Team, deltaPx: number, dtSec: number): void 
   if (dtSec > 0) {
     turntable.velocity[team] = deltaYaw / dtSec;
   }
+}
+
+/** Pointer over / off a pedestal (its hover glow) */
+export function hoverTurntable(team: Team, hovered: boolean): void {
+  turntable.hovered[team] = hovered;
 }
 
 /** Wraps an angle into (-PI, PI] so easing back to 0 takes the short way */

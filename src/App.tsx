@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { soundManager } from './audio/soundManager';
-import type { Team } from './engine/types';
+import type { FighterId } from './engine/types';
+import { localPlayersTeamOf } from './engine/teams';
 import { attachNativeBackButton } from './game/nativeBackButton';
 import { GameSession, isMatchPhase } from './game/session';
 import { OnlineSession } from './net/onlineSession';
@@ -24,9 +25,10 @@ import { WarriorSelect } from './ui/WarriorSelect';
 export function App() {
   const [session] = useState(() => new GameSession());
   const [online] = useState(() => new OnlineSession(session));
-  const tauntBubbleRefs = useRef<TauntBubbleDomRefs>([null, null]);
-  const overheadRefs = useRef<OverheadPlateDomRefs>([null, null]);
-  const lastTextsRef = useRef<[string | null, string | null]>([null, null]);
+  // One taunt bubble and one overhead plate per fighter slot (2 in a 1v1, 4 in a 2v2)
+  const tauntBubbleRefs = useRef<TauntBubbleDomRefs>([null, null, null, null]);
+  const overheadRefs = useRef<OverheadPlateDomRefs>([null, null, null, null]);
+  const lastTextsRef = useRef<(string | null)[]>([null, null, null, null]);
   const popupsRef = useRef<CombatPopupsHandle>(null);
 
   const flow = useSyncExternalStore(session.subscribeFlow, session.getFlow);
@@ -41,12 +43,15 @@ export function App() {
   useEffect(() => {
     const detachAudio = soundManager.attach();
     const unsubscribe = session.subscribeEvents((events) => {
-      const { matchMode, localTeam } = session.input.getConfig();
-      // Solo / online: your own KO sting (victory vs defeat); shared-screen modes stay neutral
-      soundManager.handleSimEvents(
-        events,
-        matchMode === 'solo' || matchMode === 'online' ? localTeam : null,
-      );
+      const { matchMode, localTeam, slotControllers } = session.input.getConfig();
+      // Solo / online: your own KO sting (victory vs defeat); shared-screen modes stay neutral.
+      // A 2v2 has a side when every local player is on the same team.
+      const perspective = session.simulation.isTeamMatch()
+        ? localPlayersTeamOf(slotControllers)
+        : matchMode === 'solo' || matchMode === 'online'
+          ? localTeam
+          : null;
+      soundManager.handleSimEvents(events, perspective);
     });
     return () => {
       unsubscribe();
@@ -80,17 +85,17 @@ export function App() {
   }, []);
 
   const handleProjectTaunt = useCallback(
-    (team: Team, text: string | null, px: number, py: number, opacity: number, scale: number) => {
-      const el = tauntBubbleRefs.current[team];
+    (slot: FighterId, text: string | null, px: number, py: number, opacity: number, scale: number) => {
+      const el = tauntBubbleRefs.current[slot];
       if (!el) return;
 
       if (text && opacity > 0) {
-        if (lastTextsRef.current[team] !== text) {
+        if (lastTextsRef.current[slot] !== text) {
           const textNode = el.querySelector('[data-taunt-text]');
           if (textNode) {
             textNode.textContent = text;
           }
-          lastTextsRef.current[team] = text;
+          lastTextsRef.current[slot] = text;
         }
         el.style.opacity = opacity.toFixed(3);
         el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(
@@ -98,7 +103,7 @@ export function App() {
         )}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
       } else {
         el.style.opacity = '0';
-        lastTextsRef.current[team] = null;
+        lastTextsRef.current[slot] = null;
       }
     },
     [],
@@ -107,7 +112,7 @@ export function App() {
   // Overhead HP plates: moved + updated straight on the DOM every frame (no React renders)
   const handleProjectOverhead = useCallback(
     (
-      team: Team,
+      slot: FighterId,
       px: number,
       py: number,
       hp: number,
@@ -121,7 +126,7 @@ export function App() {
       holdKind: OverheadHoldKind | null,
       captionTone: OverheadCaptionTone | null,
     ) => {
-      const el = overheadRefs.current[team];
+      const el = overheadRefs.current[slot];
       if (el) {
         paintOverheadPlate(el, { px, py, hp, maxHp, ultReady, visible, caption, captionTone, armor, shield, hold, holdKind });
       }

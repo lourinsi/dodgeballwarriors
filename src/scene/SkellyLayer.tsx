@@ -22,7 +22,8 @@ import {
 import { skullWarningPulse } from '../engine/warriors/skellyBelly';
 import { SOLAR_WIND_RADIUS } from '../engine/warriors/constants/sun_skills';
 import type { GameSimulation } from '../engine/simulation';
-import type { Team } from '../engine/types';
+import { ownerSlotOf, teamOfSlot } from '../engine/teams';
+import type { FighterId, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
 import {
@@ -50,23 +51,25 @@ import {
   type SkullArcPose,
 } from './skeletonBallVisuals';
 
-const TEAMS = [0, 1] as const;
+/** Fighter slots that can own a pool block (a 1v1 has 0 and 1; a 2v2 adds 2 and 3) */
+const OWNERS: readonly FighterId[] = [0, 1, 2, 3];
+const DUEL_OWNERS: readonly FighterId[] = [0, 1];
 
-const SKEL_SLOT_COUNT = SKELETON_MAX_PER_TEAM * 2;
-const SKULL_SLOT_COUNT = SKULL_MAX_PER_TEAM * 2;
-const WALL_SLOT_COUNT = BONE_WALL_MAX_PER_TEAM * 2;
+const SKEL_SLOT_COUNT = SKELETON_MAX_PER_TEAM * OWNERS.length;
+const SKULL_SLOT_COUNT = SKULL_MAX_PER_TEAM * OWNERS.length;
+const WALL_SLOT_COUNT = BONE_WALL_MAX_PER_TEAM * OWNERS.length;
 const ASCEND_POOL_SIZE = 10;
 const DEATH_POOL_SIZE = 10;
 
-const SKEL_SLOTS = TEAMS.flatMap((team) =>
-  Array.from({ length: SKELETON_MAX_PER_TEAM }, (_, k) => ({ team, slot: team * SKELETON_MAX_PER_TEAM + k })),
-);
-const SKULL_SLOTS = TEAMS.flatMap((team) =>
-  Array.from({ length: SKULL_MAX_PER_TEAM }, (_, k) => ({ team, slot: team * SKULL_MAX_PER_TEAM + k })),
-);
-const WALL_SLOTS = TEAMS.flatMap((team) =>
-  Array.from({ length: BONE_WALL_MAX_PER_TEAM }, (_, k) => ({ team, slot: team * BONE_WALL_MAX_PER_TEAM + k })),
-);
+/** Pool index -> owning fighter slot and its team (fighter slot f owns pool block f) */
+function poolSlots(perOwner: number): { owner: FighterId; team: Team; slot: number }[] {
+  return OWNERS.flatMap((owner) =>
+    Array.from({ length: perOwner }, (_, k) => ({ owner, team: teamOfSlot(owner), slot: owner * perOwner + k })),
+  );
+}
+const SKEL_SLOTS = poolSlots(SKELETON_MAX_PER_TEAM);
+const SKULL_SLOTS = poolSlots(SKULL_MAX_PER_TEAM);
+const WALL_SLOTS = poolSlots(BONE_WALL_MAX_PER_TEAM);
 
 const WALL_BONE_XS = [-1.0, -0.5, 0, 0.5, 1.0] as const;
 const WALL_BONE_HEIGHTS = [0.96, 1.12, 1.2, 1.1, 0.98] as const;
@@ -341,11 +344,12 @@ function emptyAscendRefs(): AscendRefs {
 export function SkellyLayer({
   simulation,
   session,
-  teams = TEAMS,
+  owners = DUEL_OWNERS,
 }: {
   simulation: GameSimulation;
   session?: GameSession;
-  teams?: readonly Team[];
+  /** The Skelly Bellies' fighter slots (only their pool blocks get figurines) */
+  owners?: readonly FighterId[];
 }) {
   const skelRefs = useRef<MiniSkelRefs[]>(Array.from({ length: SKEL_SLOT_COUNT }, emptySkelRefs));
   /** Walk-cycle phase per skeleton slot (accumulated, so a slower stride never jumps) */
@@ -494,10 +498,10 @@ export function SkellyLayer({
       const rider = dropping ? riderPose(t, drop.stride + drop.age * 34, drop.seed, lessAnim, riderPoseRef.current) : null;
       if (drop.age >= 0) drop.age = dropping || landing ? drop.age + dt : -1;
 
-      const owner = state.fighters[skel.ownerTeam];
+      const owner = state.fighters[ownerSlotOf(skel)];
       const boosted = owner.skellyRequiem && owner.hp > 0;
       // Inside its target's Solar Wind it crawls (85% slower): a slow, straining stride
-      const foe = state.fighters[skel.ownerTeam === 0 ? 1 : 0];
+      const foe = state.fighters[skel.targetSlot ?? (skel.ownerTeam === 0 ? 1 : 0)];
       const inWind =
         foe.sunWindArmed && foe.hp > 0 && Math.hypot(skel.x - foe.x, skel.z - foe.z) <= SOLAR_WIND_RADIUS;
       // A dropped-off rider is already full size: no pop-in
@@ -1143,7 +1147,7 @@ export function SkellyLayer({
   return (
     <group name="skelly-belly-entities">
       {/* ---- 1. Pooled Mini Skeletons ---- */}
-      {SKEL_SLOTS.filter((s) => teams.includes(s.team)).map(({ team, slot }) => {
+      {SKEL_SLOTS.filter((s) => owners.includes(s.owner)).map(({ team, slot }) => {
         const palette = getTeamPalette(team);
         return (
           <group
@@ -1202,7 +1206,7 @@ export function SkellyLayer({
       })}
 
       {/* ---- 2. Persistent Skull Markers ---- */}
-      {SKULL_SLOTS.filter((s) => teams.includes(s.team)).map(({ team, slot }) => {
+      {SKULL_SLOTS.filter((s) => owners.includes(s.owner)).map(({ team, slot }) => {
         const palette = getTeamPalette(team);
         return (
           <group
@@ -1472,7 +1476,7 @@ export function SkellyLayer({
       })}
 
       {/* ---- 3. Bone Walls ---- */}
-      {WALL_SLOTS.filter((s) => teams.includes(s.team)).map(({ team, slot }) => {
+      {WALL_SLOTS.filter((s) => owners.includes(s.owner)).map(({ team, slot }) => {
         const palette = getTeamPalette(team);
         return (
           <group

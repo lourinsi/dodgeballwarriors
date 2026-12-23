@@ -1,0 +1,158 @@
+import { computeAiInput } from '../ai';
+import { opponentOf, ownerSlotOf, teamOfSlot, teammateOf } from '../teams';
+import {
+  createEmptyPlayerInput,
+  type AiDifficulty,
+  type FighterHookSummary,
+  type FighterHud,
+  type FighterId,
+  type FighterState,
+  type GameState,
+  type PlayerInput,
+  type SkillEntitySnapshot,
+  type Team,
+  type Winion,
+} from '../types';
+
+/**
+ * 2v2 AI: every AI-driven slot plays the 1v1 AI (trained network or scripted, exactly as in a 1v1)
+ * against one enemy at a time. It reads a 1v1 view of the match (teamAiView): itself at
+ * fighters[team], the enemy it is on at fighters[1 - team], every enemy attack still in sight (both
+ * enemies' shots and skills are threats), and its teammate's own skills and shots out of the way.
+ * Nothing in the 1v1 AI changes: a 1v1 state goes straight through.
+ */
+
+/**
+ * How much nearer (court units) the other living enemy must be before a 2v2 AI turns on them: it
+ * keeps its man instead of flipping between two enemies that stand about as far away
+ */
+export const AI_TARGET_SWITCH_MARGIN = 1.0;
+
+interface SlotViewMemory {
+  /** The enemy slot this AI is on (null before its first look) */
+  foeSlot: FighterId | null;
+  /**
+   * This slot's own view of the Winion pool (the same Winions): the AI keys its per-match memories
+   * on the pool array, so each slot needs an array of its own that lasts the whole match
+   */
+  readonly winions: Winion[];
+}
+
+/** Per match (keyed by its Winion pool, which lives exactly as long as the match), per slot */
+const viewMemory = new WeakMap<object, Map<FighterId, SlotViewMemory>>();
+
+function slotMemory(state: Readonly<GameState>, slot: FighterId): SlotViewMemory {
+  let bySlot = viewMemory.get(state.winions);
+  if (!bySlot) {
+    bySlot = new Map();
+    viewMemory.set(state.winions, bySlot);
+  }
+  let memory = bySlot.get(slot);
+  if (!memory) {
+    memory = { foeSlot: null, winions: [] };
+    bySlot.set(slot, memory);
+  }
+  return memory;
+}
+
+/**
+ * The enemy a 2v2 AI slot plays: the sim's own pick (opponentOf: its Sunray gulp partner, else the
+ * nearest living enemy), unless it is already on the other living enemy and the pick is not
+ * AI_TARGET_SWITCH_MARGIN nearer than that one. A gulp pairing always wins.
+ */
+function pickFoe(state: Readonly<GameState>, self: Readonly<FighterState>, memory: SlotViewMemory): FighterState {
+  const fighters = state.fighters;
+  const pick = opponentOf(fighters, self);
+  const locked = memory.foeSlot === null ? null : fighters[memory.foeSlot];
+  const gulpPaired = self.demzoGulpingSunray || pick.demzoGulpingSunray;
+  let foe = pick;
+  if (locked && locked !== pick && !gulpPaired && locked.hp > 0 && pick.hp > 0 && locked.team !== self.team) {
+    const toLocked = Math.hypot(locked.x - self.x, locked.z - self.z);
+    const toPick = Math.hypot(pick.x - self.x, pick.z - self.z);
+    if (toPick > toLocked - AI_TARGET_SWITCH_MARGIN) foe = locked;
+  }
+  memory.foeSlot = foe.id;
+  return foe;
+}
+
+/** A SkillEntity snapshot seen from `view`: its owner (and linked warrior) renumbered to the view's teams */
+function viewEntity(
+  e: SkillEntitySnapshot,
+  selfId: FighterId,
+  team: Team,
+): SkillEntitySnapshot {
+  const ownerId = e.ownerId === selfId ? team : teamOfSlot(e.ownerId);
+  const linked = e.links.linkedWarriorId;
+  const linkedWarriorId = linked === undefined || linked === null ? linked : linked === selfId ? team : teamOfSlot(linked);
+  if (ownerId === e.ownerId && linkedWarriorId === linked) return e;
+  return { ...e, ownerId, links: { ...e.links, linkedWarriorId } };
+}
+
+/**
+ * Fighter slot `slot`'s 1v1 view of a 2v2 match (a 1v1 state is returned as it is): fighters[team] is
+ * that fighter, fighters[1 - team] the enemy it is on, and HUD / hook summaries follow them. Its own
+ * SkillEntities read as its team's, every enemy one as the enemy's; its teammate's skills and shots
+ * are left out (the 1v1 AI has no teammate to read them for), while every pooled summon on the court
+ * stays in place. The fighters, projectiles and summons are the match's own objects (read-only).
+ */
+export function teamAiView(state: Readonly<GameState>, slot: FighterId): GameState {
+  const fighters = state.fighters;
+  if (fighters.length <= 2) return state as GameState;
+  const self = fighters[slot];
+  const team = self.team;
+  const foeTeam: Team = team === 0 ? 1 : 0;
+  const memory = slotMemory(state, slot);
+  const foe = pickFoe(state, self, memory);
+  const ally = teammateOf(fighters, self);
+  const allyId = ally ? ally.id : -1;
+
+  const viewFighters: FighterState[] = [];
+  viewFighters[team] = self;
+  viewFighters[foeTeam] = foe;
+  const fightersHud: FighterHud[] = [];
+  fightersHud[team] = state.fightersHud[self.id];
+  fightersHud[foeTeam] = state.fightersHud[foe.id];
+  const fighterHooks: FighterHookSummary[] = [];
+  fighterHooks[team] = state.fighterHooks[self.id];
+  fighterHooks[foeTeam] = state.fighterHooks[foe.id];
+
+  const skillEntities: SkillEntitySnapshot[] = [];
+  for (const e of state.skillEntities ?? []) {
+    if (e.ownerId === allyId) continue;
+    skillEntities.push(viewEntity(e, self.id, team));
+  }
+  const projectiles = state.projectiles.filter((p) => ownerSlotOf(p) !== allyId);
+  const winions = memory.winions;
+  winions.length = 0;
+  for (const w of state.winions) winions.push(w);
+
+  return {
+    ...state,
+    fighters: viewFighters,
+    fightersHud,
+    fighterHooks,
+    skillEntities,
+    projectiles,
+    winions,
+  };
+}
+
+/** A 1v1 AI: the game's (computeAiInput) or another one with its signature (the scripted AI in the sims) */
+export type DuelAiPolicy = (state: Readonly<GameState>, team: Team, dt: number, difficulty: AiDifficulty) => PlayerInput;
+
+/**
+ * The AI's input for one fighter slot. 1v1: computeAiInput for that team, unchanged. 2v2: the same
+ * AI on that slot's 1v1 view (teamAiView); a knocked-out slot gets an idle input.
+ */
+export function computeSlotAiInput(
+  state: Readonly<GameState>,
+  slot: FighterId,
+  dt: number,
+  difficulty: AiDifficulty = 'normal',
+  policy: DuelAiPolicy = computeAiInput,
+): PlayerInput {
+  if (state.fighters.length <= 2) return policy(state, teamOfSlot(slot), dt, difficulty);
+  const self = state.fighters[slot];
+  if (!self || self.hp <= 0) return createEmptyPlayerInput();
+  return policy(teamAiView(state, slot), self.team, dt, difficulty);
+}

@@ -2,9 +2,8 @@ import { useCallback, useRef, type ReactNode, type RefObject } from 'react';
 import { AdditiveBlending, DoubleSide, type Group, type MeshBasicMaterial } from 'three';
 import { getTeamPalette } from '../../engine/constants';
 import { FLICK_ACTIVE_SEC, INK_BURST_COUNT, INK_BURST_DELAY_SEC } from '../../engine/warriors/constants/hentopius_skills';
-import type { GameSimulation } from '../../engine/simulation';
-import type { SkillEntitySnapshot, Team } from '../../engine/types';
-import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
+import type { SkillEntitySnapshot } from '../../engine/types';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import {
   Blob,
   Box,
@@ -89,7 +88,7 @@ const HENTOPIUS_ULT: UltSignalStyle = { glow: '#5eead4', tint: '#a78bfa', tintMi
  * team tentacle wraps, and an ink-vortex dodgeball.
  */
 
-export function HentopiusRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function HentopiusRig({ simulation, team, slot = team }: RigProps) {
   const refs = useRigRefs();
   const ultParts = useUltParts();
   const palette = getTeamPalette(team);
@@ -118,12 +117,12 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
     const { t, dt, state, speedNorm, airborne, taunting, isKo, fighter: f } = ctx;
 
     // Inspect owned SkillEntities (the world Flick wheel/swoosh & Tentacle Slap whip are drawn by SkillEntityLayer)
-    const hooks = state.fighterHooks[f.team];
+    const hooks = state.fighterHooks[f.id];
     let activeFlick: SkillEntitySnapshot | null = null;
     let flickArmed = false;
     let slapEntity: SkillEntitySnapshot | null = null;
     for (const e of state.skillEntities) {
-      if (e.ownerId !== f.team || e.state === 'expired') continue;
+      if (e.ownerId !== f.id || e.state === 'expired') continue;
       if (e.skillId === 'flick') {
         if (e.state === 'active') activeFlick = e;
       } else if (e.skillId === 'flick_armed') {
@@ -259,7 +258,7 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
   ];
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={HENTOPIUS_ULT} ultParts={ultParts} shadowRadius={0.6}>
+    <WarriorShell simulation={simulation} team={team} slot={slot} refs={refs} animate={animate} ultSignal={HENTOPIUS_ULT} ultParts={ultParts} shadowRadius={0.6}>
       {/* ===================== LEG TENTACLES ===================== */}
       {legs.map((leg, i) => (
         <group key={i} ref={leg.ref ?? undefined} position={[leg.x, 0.42, leg.z]}>

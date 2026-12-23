@@ -52,7 +52,7 @@ function fireDashBall(fighter: FighterState, sim: GameSimulation): void {
 function armQuickStep(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.quickStepArmed) return false;
   fighter.quickStepArmed = true;
-  sim.emitSkillActivated(fighter.team, 'quick_step', fighter.x, fighter.z);
+  sim.emitSkillActivated(fighter.id, 'quick_step', fighter.x, fighter.z);
   // Cooldown starts when it goes off, not now
   return false;
 }
@@ -94,17 +94,18 @@ export function quickStepDodgesShot(p: Readonly<Pick<Projectile, 'unblockableByS
 /**
  * The enemy shots Quick Step would step out of that reach `owner`'s body within `lookaheadSec` on
  * their straight paths, sampled every simulation step with the sim's own body test (a box for a
- * wide Hellfire column, a circle for everything else). One already stepped out of is not counted
- * again. Deterministic.
+ * wide Hellfire column, a circle for everything else). One he already stepped out of is not counted
+ * again (in a 2v2 one his teammate stepped out of still is). Deterministic.
  */
 export function quickStepThreats(
-  owner: Readonly<Pick<FighterState, 'team' | 'x' | 'z' | 'radius'>>,
+  owner: Readonly<Pick<FighterState, 'id' | 'team' | 'x' | 'z' | 'radius'>>,
   projectiles: readonly Projectile[],
   lookaheadSec: number,
 ): Projectile[] {
   const threats: Projectile[] = [];
   for (const p of projectiles) {
-    if (p.ownerTeam === owner.team || p.quickStepped || !quickStepDodgesShot(p)) continue;
+    if (p.ownerTeam === owner.team || !quickStepDodgesShot(p)) continue;
+    if (p.quickStepped && (p.quickSteppedBy ?? owner.id) === owner.id) continue;
     const hitRadius = p.radius + owner.radius;
     for (let i = 0; i * SIMULATION_STEP_SEC <= lookaheadSec + 1e-9; i++) {
       const t = i * SIMULATION_STEP_SEC;

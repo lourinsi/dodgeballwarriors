@@ -15,10 +15,10 @@ import {
   REQUIEM_QW_UNLOCK_SEC,
   REQUIEM_REVIVE_INTERVAL_SEC,
 } from '../../engine/warriors/constants/skelly_belly_skills';
-import type { GameSimulation } from '../../engine/simulation';
-import type { GameState, Team } from '../../engine/types';
+import { ownerSlotOf } from '../../engine/teams';
+import type { FighterId, GameState } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Chain, Cloth, Cone, Cylinder, KoEye, SquintEye, Torus } from './rigParts';
 
 const BONE = '#f3ead7';
@@ -79,10 +79,10 @@ const unleashCurve = (throwAnimTimer: number): number => {
   return ease(u / UNLEASH_SWING) * (1 - ease((u - UNLEASH_RELAX) / (1 - UNLEASH_RELAX)));
 };
 
-/** A Skeleton Ball of this team just left his hands (the W summon plays the same throw anim) */
-function rolledSkeletonBall(state: Readonly<GameState>, team: Team): boolean {
+/** A Skeleton Ball of this fighter's just left his hands (the W summon plays the same throw anim) */
+function rolledSkeletonBall(state: Readonly<GameState>, slot: FighterId): boolean {
   for (const p of state.projectiles) {
-    if (p.isSkeletonBall && p.ownerTeam === team && p.age <= THROW_ANIM_DURATION_SEC + 0.05) return true;
+    if (p.isSkeletonBall && ownerSlotOf(p) === slot && p.age <= THROW_ANIM_DURATION_SEC + 0.05) return true;
   }
   return false;
 }
@@ -109,7 +109,7 @@ const SKELLY_ULT: UltSignalStyle = {
  *  streaks and a light shaft from above, his cyan eyes burning hot; each revive lifts his arms.
  *  Once it ends his arms ease back down over the Q / W unlock window (REQUIEM_QW_UNLOCK_SEC).
  */
-export function SkellyBellyRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function SkellyBellyRig({ simulation, team, slot = team }: RigProps) {
   const refs = useRigRefs();
   const ultParts = useUltParts();
   const palette = getTeamPalette(team);
@@ -172,7 +172,7 @@ export function SkellyBellyRig({ simulation, team }: { simulation: GameSimulatio
       // (a ball of his just let go settles it when both come at once)
       if (f.throwAnimTimer > lastThrowTimerRef.current + 1e-4) {
         const wallJustRaised = f.wCooldown > 0 && wElapsed >= 0 && wElapsed < 0.1;
-        unleashingRef.current = !wallJustRaised || rolledSkeletonBall(ctx.state, f.team);
+        unleashingRef.current = !wallJustRaised || rolledSkeletonBall(ctx.state, f.id);
       }
       lastThrowTimerRef.current = f.throwAnimTimer;
       const unleash =
@@ -352,6 +352,7 @@ export function SkellyBellyRig({ simulation, team }: { simulation: GameSimulatio
     <WarriorShell
       simulation={simulation}
       team={team}
+      slot={slot}
       refs={refs}
       animate={animate}
       ultSignal={SKELLY_ULT}

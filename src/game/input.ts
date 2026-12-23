@@ -1,11 +1,24 @@
 import { computeAiInput } from '../engine/ai';
+import { computeSlotAiInput } from '../engine/ai/teamView';
 import { SIMULATION_STEP_SEC } from '../engine/constants';
+import {
+  TEAM_CONTROLLER_PRESETS,
+  assignSlotController,
+  controllersToSlots,
+  normalizeSlotControllers,
+  routeSlotInputs,
+  teamOfSlot,
+  type TeamControllerPreset,
+} from '../engine/teams';
 import {
   createEmptyPlayerInput,
   type AiDifficulty,
+  type FighterId,
   type GameStateSnapshot,
   type GameplayMode,
+  type MatchFormat,
   type PlayerInput,
+  type SlotController,
   type Team,
   TAUNT_CYCLE,
 } from '../engine/types';
@@ -27,6 +40,29 @@ export interface InputConfigSnapshot {
   readonly ultPressed: boolean;
   /** Live hold state of each team's Ultimate input (for 2P / tabletop mobile HUD) */
   readonly ultPressedByTeam: readonly [boolean, boolean];
+  /** 1v1 or 2v2 (offline only: online play is always a 1v1) */
+  readonly matchFormat: MatchFormat;
+  /**
+   * 2v2: who drives each fighter slot, in slot order [A0, B0, A1, B1] (Team A = slots 0 and 2,
+   * Team B = slots 1 and 3). The AI may drive any number of slots; P1 and P2 one each at most.
+   */
+  readonly slotControllers: readonly SlotController[];
+  /** 2v2: live hold state of P1's and P2's Ultimate input */
+  readonly ultPressedByPlayer: readonly [boolean, boolean];
+}
+
+/** Which local player a 2v2 key scheme belongs to */
+type LocalPlayer = 'p1' | 'p2';
+
+/**
+ * The team the 2v2 camera sits behind: P1's, else P2's (P2 alone with the AI), else Team A
+ * (four AIs). Every keyboard / touch move is screen-space, mirrored for that view.
+ */
+export function cameraTeamOf(controllers: readonly SlotController[]): Team {
+  const p1 = controllers.indexOf('p1');
+  if (p1 >= 0) return teamOfSlot(p1);
+  const p2 = controllers.indexOf('p2');
+  return p2 >= 0 ? teamOfSlot(p2) : 0;
 }
 
 /** Standard (Q / W cast themselves): any of these fires the Ultimate */
@@ -37,12 +73,49 @@ const ULT_CODES = ['KeyE', 'Space'] as const;
 const PREVENT_DEFAULT_CODES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space']);
 
 const GAMEPLAY_MODE_KEY = 'dodgeball-warriors:gameplay-mode:v1';
+const MATCH_FORMAT_KEY = 'dodgeball-warriors:match-format:v1';
+const SLOT_CONTROLLERS_KEY = 'dodgeball-warriors:slot-controllers:v1';
 
 function loadGameplayMode(): GameplayMode {
   try {
     return window.localStorage.getItem(GAMEPLAY_MODE_KEY) === 'classic' ? 'classic' : 'standard';
   } catch {
     return 'standard';
+  }
+}
+
+function loadMatchFormat(): MatchFormat {
+  try {
+    return window.localStorage.getItem(MATCH_FORMAT_KEY) === '2v2' ? '2v2' : '1v1';
+  } catch {
+    return '1v1';
+  }
+}
+
+const DEFAULT_SLOT_CONTROLLERS: readonly SlotController[] = controllersToSlots(TEAM_CONTROLLER_PRESETS.vsAi);
+
+function isSlotController(value: unknown): value is SlotController {
+  return value === 'ai' || value === 'p1' || value === 'p2';
+}
+
+/** Saved 2v2 controller grid (slot order), cleaned of duplicate players; the 2v2 vs AI preset otherwise */
+function loadSlotControllers(): readonly SlotController[] {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(SLOT_CONTROLLERS_KEY) ?? 'null');
+    if (Array.isArray(parsed) && parsed.length === 4 && parsed.every(isSlotController)) {
+      return normalizeSlotControllers(parsed);
+    }
+  } catch {
+    // Ignore corrupt or blocked storage
+  }
+  return DEFAULT_SLOT_CONTROLLERS;
+}
+
+function saveSetting(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage errors
   }
 }
 
@@ -99,15 +172,27 @@ export class GameInputController {
 
   private attached = false;
 
+  /**
+   * The 1v1 local team, kept aside while a 2v2 is set up (a 2v2's localTeam is its camera team,
+   * cameraTeamOf the controller grid) and given back when the format returns to 1v1
+   */
+  private localTeam1v1: Team;
+
   constructor(initialLocalTeam: Team = 0) {
+    const matchFormat = loadMatchFormat();
+    const slotControllers = loadSlotControllers();
+    this.localTeam1v1 = initialLocalTeam;
     this.config = {
       controlMode: detectDefaultControlMode(),
       matchMode: 'solo',
       aiDifficulty: 'normal',
       gameplayMode: loadGameplayMode(),
-      localTeam: initialLocalTeam,
+      localTeam: matchFormat === '2v2' ? cameraTeamOf(slotControllers) : initialLocalTeam,
       ultPressed: false,
       ultPressedByTeam: [false, false],
+      matchFormat,
+      slotControllers,
+      ultPressedByPlayer: [false, false],
     };
   }
 
@@ -136,12 +221,16 @@ export class GameInputController {
   public setMatchMode = (mode: MatchMode): void => {
     if (this.config.matchMode === mode) return;
     this.clearTransientInputs();
+    const twoVsTwo = this.config.matchFormat === '2v2';
     // In local 2P, keep P1 (Blue, Team 0) anchored at the bottom viewport
-    const nextLocalTeam: Team = mode === 'local2p' || mode === 'aivai' ? 0 : this.config.localTeam;
+    const currentLocalTeam = twoVsTwo ? this.localTeam1v1 : this.config.localTeam;
+    const nextLocalTeam: Team = mode === 'local2p' || mode === 'aivai' ? 0 : currentLocalTeam;
+    // A 2v2 keeps its camera behind the controller grid's players: the 1v1 side waits aside
+    if (twoVsTwo) this.localTeam1v1 = nextLocalTeam;
     this.config = {
       ...this.config,
       matchMode: mode,
-      localTeam: nextLocalTeam,
+      localTeam: twoVsTwo ? this.config.localTeam : nextLocalTeam,
     };
     this.emitChange();
   };
@@ -151,11 +240,76 @@ export class GameInputController {
   };
 
   public setLocalTeam = (team: Team): void => {
+    if (this.config.matchFormat === '2v2') {
+      // The 2v2 camera follows the controller grid; this side is the 1v1 one
+      this.localTeam1v1 = team;
+      return;
+    }
     if (this.config.localTeam === team) return;
     this.clearTransientInputs();
     this.config = { ...this.config, localTeam: team };
     this.emitChange();
   };
+
+  /**
+   * 1v1 or 2v2. A 2v2 puts the camera behind its players (cameraTeamOf the controller grid); the
+   * 1v1 side comes back with the 1v1 format. `persist = false` for a temporary switch (online).
+   */
+  public setMatchFormat = (format: MatchFormat, persist: boolean = true): void => {
+    if (persist) saveSetting(MATCH_FORMAT_KEY, format);
+    if (this.config.matchFormat === format) return;
+    this.clearTransientInputs();
+    let localTeam: Team;
+    if (format === '2v2') {
+      this.localTeam1v1 = this.config.localTeam;
+      localTeam = cameraTeamOf(this.config.slotControllers);
+    } else {
+      localTeam = this.localTeam1v1;
+    }
+    this.config = { ...this.config, matchFormat: format, localTeam };
+    this.emitChange();
+  };
+
+  /**
+   * 2v2: puts `controller` in fighter slot `slot` (slot order [A0, B0, A1, B1]). AI may fill any
+   * slot; P1 / P2 each drive one fighter, so placing one where the other player is swaps them and
+   * moving one leaves the old slot to the AI (assignSlotController).
+   */
+  public setSlotController = (slot: FighterId, controller: SlotController): void => {
+    this.setSlotControllers(assignSlotController(this.config.slotControllers, slot, controller));
+  };
+
+  /** 2v2 quick setups: 2v2 vs AI, P1 + P2 vs AI, P1 + AI vs P2 + AI, or four AIs */
+  public applyControllerPreset = (preset: TeamControllerPreset): void => {
+    this.setSlotControllers(controllersToSlots(TEAM_CONTROLLER_PRESETS[preset]));
+  };
+
+  /**
+   * The menu's Solo / Local 2P / AI vs AI pick carries over to the 2v2 controller grid when the grid
+   * does not fit it (Solo: P1 without P2; Local 2P: P1 and P2; AI vs AI: no players). A fitting
+   * grid (say P1 + AI vs P2 + AI for Local 2P) is kept as it is.
+   */
+  public alignSlotControllersToMode = (mode: 'solo' | 'local2p' | 'aivai'): void => {
+    const slots = this.config.slotControllers;
+    const hasP1 = slots.includes('p1');
+    const hasP2 = slots.includes('p2');
+    const fits = mode === 'solo' ? hasP1 && !hasP2 : mode === 'local2p' ? hasP1 && hasP2 : !hasP1 && !hasP2;
+    if (!fits) this.applyControllerPreset(mode === 'solo' ? 'vsAi' : mode === 'local2p' ? 'coop' : 'allAi');
+  };
+
+  private setSlotControllers(next: readonly SlotController[]): void {
+    const slots = normalizeSlotControllers(next);
+    const prev = this.config.slotControllers;
+    if (slots.length === prev.length && slots.every((c, i) => c === prev[i])) return;
+    this.clearTransientInputs();
+    saveSetting(SLOT_CONTROLLERS_KEY, JSON.stringify(slots));
+    this.config = {
+      ...this.config,
+      slotControllers: slots,
+      localTeam: this.config.matchFormat === '2v2' ? cameraTeamOf(slots) : this.config.localTeam,
+    };
+    this.emitChange();
+  }
 
   public setAiDifficulty = (aiDifficulty: AiDifficulty): void => {
     if (this.config.aiDifficulty === aiDifficulty) return;
@@ -228,11 +382,68 @@ export class GameInputController {
   }
 
   /**
-   * Produces [Team 0 Input, Team 1 Input] for the next simulation step.
+   * Produces one input per fighter slot for the next simulation step: [Team 0, Team 1] in a 1v1,
+   * [A0, B0, A1, B1] in a 2v2 (each slot from its controller: P1, P2 or the AI).
    * Automatically mirrors screen-space horizontal movement when localTeam === 1
    * so pressing Left always moves screen-left regardless of camera side.
    */
-  public sampleInputs(
+  public sampleInputs(state: Readonly<GameStateSnapshot>): PlayerInput[] {
+    const result = state.fighters.length > 2 ? this.sampleTeamInputs(state) : this.sampleDuelInputs(state);
+    this.consumeLatches();
+    return result;
+  }
+
+  /**
+   * 2v2: P1, P2 and the AI each drive the slots the controller grid gives them (routeSlotInputs).
+   * P1 alone plays the solo keys (A/D or ←/→, Space/E ultimate, R taunt); sharing the keyboard
+   * with P2 it is A/D + Q W E (R taunt) and P2 ←/→ + I O P (U taunt). Touch drives the player the
+   * camera follows (P1, else P2). Every AI slot plays its own 1v1 view (computeSlotAiInput).
+   */
+  private sampleTeamInputs(state: Readonly<GameStateSnapshot>): PlayerInput[] {
+    const { slotControllers, aiDifficulty, localTeam } = this.config;
+    const controllers = slotControllers.slice(0, state.fighters.length);
+    const shared = controllers.includes('p1') && controllers.includes('p2');
+    const touchPlayer: LocalPlayer = controllers.includes('p1') ? 'p1' : 'p2';
+    const mirrorFactor = localTeam === 1 ? -1 : 1;
+    const humans = {
+      p1: this.teamPlayerInput('p1', shared, mirrorFactor, touchPlayer === 'p1' ? this.touch[localTeam] : null),
+      p2: this.teamPlayerInput('p2', shared, mirrorFactor, touchPlayer === 'p2' ? this.touch[localTeam] : null),
+    };
+    return routeSlotInputs(controllers, humans, (slot) =>
+      computeSlotAiInput(state, slot, SIMULATION_STEP_SEC, aiDifficulty),
+    );
+  }
+
+  /** One local player's 2v2 input from their keys (see sampleTeamInputs) and, if theirs, the touch controls */
+  private teamPlayerInput(
+    player: LocalPlayer,
+    shared: boolean,
+    mirrorFactor: number,
+    touch: TouchState | null,
+  ): PlayerInput {
+    const classic = this.config.gameplayMode === 'classic';
+    const pressed = (code: string) => this.pressedCodes.has(code);
+    const active = (...codes: readonly string[]) => codes.some((c) => this.isCodeActive(c));
+    const solo = player === 'p1' && !shared;
+    const right = player === 'p2' ? pressed('ArrowRight') : pressed('KeyD') || (solo && pressed('ArrowRight'));
+    const left = player === 'p2' ? pressed('ArrowLeft') : pressed('KeyA') || (solo && pressed('ArrowLeft'));
+    const keyMove = (right ? 1 : 0) - (left ? 1 : 0);
+    const touchUlt = touch !== null && (touch.ultHeld || touch.ultLatched);
+    const ultKeys: readonly string[] = player === 'p2' ? ['KeyP'] : shared ? ['KeyE'] : classic ? ULT_CODES : SOLO_ULT_CODES;
+    const tauntKeys: readonly string[] = player === 'p2' ? ['KeyU'] : shared ? ['KeyR'] : ['KeyR', 'KeyT'];
+    const qKey = player === 'p2' ? 'KeyI' : 'KeyQ';
+    const wKey = player === 'p2' ? 'KeyO' : 'KeyW';
+    return {
+      moveX: clampUnit((keyMove !== 0 ? keyMove : (touch?.moveX ?? 0)) * mirrorFactor),
+      ult: active(...ultKeys) || touchUlt,
+      taunt: (active(...tauntKeys) ? TAUNT_CYCLE : null) ?? touch?.pendingTaunt ?? null,
+      q: classic && (this.isCodeActive(qKey) || (touch?.q ?? false)),
+      w: classic && (this.isCodeActive(wKey) || (touch?.w ?? false)),
+    };
+  }
+
+  /** 1v1: [Team 0 Input, Team 1 Input] */
+  private sampleDuelInputs(
     state: Readonly<GameStateSnapshot>,
   ): [PlayerInput, PlayerInput] {
     const { controlMode, matchMode, localTeam } = this.config;
@@ -333,7 +544,6 @@ export class GameInputController {
       result = localTeam === 0 ? [localInput, botInput] : [botInput, localInput];
     }
 
-    this.consumeLatches();
     return result;
   }
 
@@ -417,12 +627,25 @@ export class GameInputController {
         ? p2Keys.some((c) => this.pressedCodes.has(c))
         : localTeam === 1 && p1Keys.some((c) => this.pressedCodes.has(c)));
 
-    const next = localTeam === 0 ? t0 : t1;
+    // 2v2: each local player's own Ultimate keys, plus the touch button for the player the camera follows
+    const controllers = this.config.slotControllers;
+    const shared = controllers.includes('p1') && controllers.includes('p2');
+    const touchHeld = this.touch[localTeam].ultHeld;
+    const touchPlayer: LocalPlayer = controllers.includes('p1') ? 'p1' : 'p2';
+    const teamP1Keys: readonly string[] = shared ? ['KeyE'] : classic ? ULT_CODES : SOLO_ULT_CODES;
+    const pp1 = teamP1Keys.some((c) => this.pressedCodes.has(c)) || (touchPlayer === 'p1' && touchHeld);
+    const pp2 = p2Keys.some((c) => this.pressedCodes.has(c)) || (touchPlayer === 'p2' && touchHeld);
+    const twoVsTwo = this.config.matchFormat === '2v2';
+
+    const next = twoVsTwo ? (touchPlayer === 'p1' ? pp1 : pp2) : localTeam === 0 ? t0 : t1;
     const prevByTeam = this.config.ultPressedByTeam;
+    const prevByPlayer = this.config.ultPressedByPlayer;
     if (
       this.config.ultPressed === next &&
       prevByTeam[0] === t0 &&
-      prevByTeam[1] === t1
+      prevByTeam[1] === t1 &&
+      prevByPlayer[0] === pp1 &&
+      prevByPlayer[1] === pp2
     ) {
       return;
     }
@@ -431,6 +654,7 @@ export class GameInputController {
       ...this.config,
       ultPressed: next,
       ultPressedByTeam: [t0, t1],
+      ultPressedByPlayer: [pp1, pp2],
     };
     this.emitChange();
   }

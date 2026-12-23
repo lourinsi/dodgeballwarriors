@@ -22,6 +22,19 @@ export type {
 
 export type Team = 0 | 1;
 
+/**
+ * A fighter's slot in the match (its index in `fighters`). 1v1: slot 0 is Team 0 and slot 1 is Team 1,
+ * so a slot always equals its team. 2v2 adds slot 2 (Team 0's second warrior) and slot 3 (Team 1's):
+ * team = slot % 2, Team A = slots [0, 2], Team B = slots [1, 3].
+ */
+export type FighterId = number;
+
+/** 1v1 (one warrior a side) or 2v2 (two a side on a wider court) */
+export type MatchFormat = '1v1' | '2v2';
+
+/** Who drives a fighter slot: the AI, or local player 1 / player 2 */
+export type SlotController = 'ai' | 'p1' | 'p2';
+
 /** Standard = auto-attacks + 1 Ultimate. Classic = manual Q / W throws, E ultimate. */
 export type GameplayMode = 'standard' | 'classic';
 
@@ -157,7 +170,8 @@ export interface FighterLegacySkillCompatGetters {
 }
 
 export interface FighterCoreState {
-  id: Team;
+  /** Slot in `fighters` (equals `team` in 1v1; see FighterId) */
+  id: FighterId;
   team: Team;
   warriorId: string;
   loadout: FighterLoadout;
@@ -201,6 +215,8 @@ export interface FighterCoreState {
   boarBrawlTimer: number;
   boarBrawlX: number;
   boarBrawled: boolean;
+  /** 2v2 only: the enemy Boar slot this one is locked in a brawl with (unset in 1v1 and out of a brawl) */
+  boarBrawlWith?: FighterId;
   /** After Rage: seconds he stays swollen once home (overhead gag line; count picks the line) */
   boarSwellTimer: number;
   boarSwellCount: number;
@@ -287,6 +303,8 @@ export interface FighterCoreState {
   demzoGrabZ: number;
   /** Demzo W vs Sunray: channeling the enemy beam directly into his mouth */
   demzoGulpingSunray: boolean;
+  /** 2v2 only: the enemy Sun slot whose beam this Demzo is gulping (unset in 1v1 and out of a gulp) */
+  demzoGulpSunSlot?: FighterId;
   /** Seconds spent in the current Sunray Gulp channel (0 when not gulping) */
   demzoGulpTime: number;
   /** World-space mouth anchor coordinates (x, y, z) where a grabbed Sunray terminates */
@@ -300,7 +318,8 @@ export interface FighterCoreState {
   /** Hentopius Flick: Hellfire burn remaining, tick cadence, and original caster */
   hellfireBurnTimer: number;
   hellfireBurnTickTimer: number;
-  hellfireBurnOwnerTeam: Team;
+  /** The burning Hellfire's caster: their fighter slot (their team too in 1v1, where a slot is its team) */
+  hellfireBurnOwnerTeam: FighterId;
   /**
    * Cat E: her Tangled Yarn Patch (one at a time). The lob is in the air while yarnLobTimer > 0
    * (from yarnLobFrom* at the top of her leap to yarnPatchX / Z); then the patch lies there for
@@ -349,6 +368,8 @@ export interface FighterCoreState {
   knockbackTimer: number;
   knockbackFromX: number;
   knockbackTargetX: number;
+  /** 2v2 only: the God's Knight slot whose God's Hand threw this fighter (who the wall slam credits) */
+  knockbackBySlot?: FighterId;
   /** Edge detection for toggle ultimates (Iron Hide: one flip per press) */
   ultWasDown: boolean;
   /** Edge detection for the toggle W (one flip per press) */
@@ -499,6 +520,11 @@ export interface FighterHud {
 export interface Projectile {
   id: number;
   ownerTeam: Team;
+  /**
+   * 2v2 only: the thrower's fighter slot (unset in 1v1, where the thrower is fighters[ownerTeam]).
+   * Read it through ownerSlotOf.
+   */
+  ownerSlot?: FighterId;
   visualType: string;
   /** Skill that spawned this shot, when it is not inferred from the visual or current cast */
   skillSlot?: 'q' | 'w' | 'e';
@@ -600,6 +626,8 @@ export interface Projectile {
    * out of it (a planted hazard), even where it is wide enough to reach his new spot
    */
   quickStepped?: boolean;
+  /** 2v2 only: the Fastboy slot that stepped away from it (it is still live for his teammate) */
+  quickSteppedBy?: FighterId;
   /** Winion stealth eyeball: seconds in flight, hidden mid-flight, and revealed near its target (stays visible) */
   isStealthEyeball?: boolean;
   flightElapsed?: number;
@@ -622,6 +650,8 @@ export interface Projectile {
    * so a ball a Flick sends back still bursts into one of his skeletons (even off a hit on him)
    */
   skeletonTeam?: Team;
+  /** 2v2 only: that Skelly Belly's fighter slot (unset in 1v1, where it is skeletonTeam) */
+  skeletonSlot?: FighterId;
 }
 
 /**
@@ -655,6 +685,8 @@ export interface SkeletonBallBounce {
   ballId: number;
   /** Skelly Belly's side (the ball's skeletonTeam): the Skeleton's, even off a reflect that hit him */
   team: Team;
+  /** 2v2 only: that Skelly Belly's fighter slot (unset in 1v1, where it is `team`) */
+  ownerSlot?: FighterId;
   /** Where it was stopped: the arc's start */
   fromX: number;
   fromZ: number;
@@ -683,6 +715,13 @@ export interface Skeleton {
   id: number;
   active: boolean;
   ownerTeam: Team;
+  /** 2v2 only: the summoner's fighter slot (unset in 1v1: fighters[ownerTeam]); read via ownerSlotOf */
+  ownerSlot?: FighterId;
+  /**
+   * 2v2 only: the enemy fighter slot it marches on, latches onto or queues behind (unset in 1v1,
+   * where the only enemy is its target)
+   */
+  targetSlot?: FighterId;
   sourceSlot: SkeletonSourceSlot;
   /** Projectile id of the Q Skeleton Ball that spawned it (0 if from W or E) */
   sourceProjId: number;
@@ -740,6 +779,8 @@ export interface SkullMarker {
   id: number;
   active: boolean;
   ownerTeam: Team;
+  /** 2v2 only: the summoner's fighter slot (unset in 1v1: fighters[ownerTeam]); read via ownerSlotOf */
+  ownerSlot?: FighterId;
   x: number;
   z: number;
   /** Seconds on the court (cosmetic bob / pulse) */
@@ -778,6 +819,8 @@ export interface BoneWall {
   id: number;
   active: boolean;
   ownerTeam: Team;
+  /** 2v2 only: the summoner's fighter slot (unset in 1v1: fighters[ownerTeam]); read via ownerSlotOf */
+  ownerSlot?: FighterId;
   x: number;
   z: number;
   halfWidth: number;
@@ -821,6 +864,8 @@ export interface Winion {
   id: number;
   active: boolean;
   ownerTeam: Team;
+  /** 2v2 only: the summoner's fighter slot (unset in 1v1: fighters[ownerTeam]); read via ownerSlotOf */
+  ownerSlot?: FighterId;
   x: number;
   z: number;
   hp: number;
@@ -1112,6 +1157,11 @@ export type SimEvent =
       z: number;
       text: string;
     }
+  /**
+   * 2v2: one warrior is down (0 HP) while a teammate still stands, so the match goes on 1v2. Their
+   * hitbox, controls and summons are gone; `ko` follows once the whole team is down.
+   */
+  | { type: 'fighter_down'; team: Team; slot: FighterId; warriorId: string; by: Team; x: number; z: number }
   | {
       type: 'ko';
       winner: Team | 'draw';
@@ -1192,15 +1242,16 @@ export interface GameStateSnapshot {
   rngState: number;
   /** Remaining impact-freeze time; simulation movement pauses while > 0 */
   hitstopTimer: number;
-  fighters: [FighterState, FighterState];
-  fightersHud: [FighterHud, FighterHud];
-  fighterHooks: [FighterHookSummary, FighterHookSummary];
+  /** Every fighter by slot (FighterId): 2 in a 1v1, 4 in a 2v2 (see isTeamMatch) */
+  fighters: FighterState[];
+  fightersHud: FighterHud[];
+  fighterHooks: FighterHookSummary[];
   skillEntities: SkillEntitySnapshot[];
   projectiles: Projectile[];
   impacts: ImpactEffectState[];
   /**
-   * Pre-allocated Winion pool: WINION_MAX_PER_TEAM slots per team, team t owns
-   * indices [t * WINION_MAX_PER_TEAM, (t + 1) * WINION_MAX_PER_TEAM)
+   * Pre-allocated Winion pool: WINION_MAX_PER_TEAM slots per fighter, fighter slot s owns
+   * indices [s * WINION_MAX_PER_TEAM, (s + 1) * WINION_MAX_PER_TEAM) (in 1v1 a slot is its team)
    */
   winions: Winion[];
   /** Pre-allocated active Skeleton pool: SKELETON_MAX_PER_TEAM slots per team */
@@ -1256,8 +1307,8 @@ export interface NetMatchSnapshot {
   nextSkillEntityId?: number;
   /** The host's seeded RNG state (GameStateSnapshot.rngState) */
   rngState?: number;
-  /** Both fighters with every warrior-specific field, statuses and match stats */
-  fighters: [FighterState, FighterState];
+  /** Both fighters with every warrior-specific field, statuses and match stats (online play is 1v1) */
+  fighters: FighterState[];
   /** Active SkillEntity snapshots & sourceEntityId-scoped hooks */
   skillEntities?: SkillEntitySnapshot[];
   skillHooks?: SkillHooksSnapshot;
@@ -1271,7 +1322,7 @@ export interface NetMatchSnapshot {
   skellyBounces?: SkeletonBallBounce[];
   impacts: ImpactEffectState[];
   /** The inputs each fighter last stepped with (taunts stripped): lets a guest extrapolate */
-  lastInputs: [PlayerInput, PlayerInput];
+  lastInputs: PlayerInput[];
 }
 
 /**

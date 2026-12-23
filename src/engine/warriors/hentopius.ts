@@ -49,17 +49,17 @@ function castInk(fighter: FighterState, sim: GameSimulation): void {
  * W press (secondary.instant); Standard arms it whenever it is ready.
  */
 function flick(fighter: FighterState, sim: GameSimulation): boolean {
-  if (sim.skillEntities.findActiveByOwnerAndSkill(fighter.team, 'flick')) return false;
-  if (sim.skillEntities.findActiveByOwnerAndSkill(fighter.team, 'flick_armed')) return false;
+  if (sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'flick')) return false;
+  if (sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'flick_armed')) return false;
   sim.spawnFlickArmed(fighter);
   return false;
 }
 
 /** Flick's arm toggle hooks: the armed stance has no hitbox and no cooldown to refund */
 const FLICK_ARMED: ArmedSkillHooks = {
-  isArmed: (fighter, sim) => sim.skillEntities.findActiveByOwnerAndSkill(fighter.team, 'flick_armed') !== undefined,
+  isArmed: (fighter, sim) => sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'flick_armed') !== undefined,
   disarm: (fighter, sim, reason) => {
-    const armed = sim.skillEntities.findActiveByOwnerAndSkill(fighter.team, 'flick_armed');
+    const armed = sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'flick_armed');
     if (armed) sim.skillEntities.cancelEntity(armed.id, reason, sim);
   },
 };
@@ -69,7 +69,7 @@ const FLICK_ARMED: ArmedSkillHooks = {
  * (`extending` -> `sweeping`, transitioning to `retracting` on cancel/completion).
  */
 function tentacleSlap(fighter: FighterState, sim: GameSimulation): boolean {
-  if (sim.skillEntities.findActiveByOwnerAndSkill(fighter.team, 'tentacle_slap')) return false;
+  if (sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'tentacle_slap')) return false;
   sim.spawnTentacleSlap(fighter);
   return true;
 }

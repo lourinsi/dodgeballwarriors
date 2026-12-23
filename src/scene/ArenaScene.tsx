@@ -1,4 +1,6 @@
+import { useSyncExternalStore } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
+import { courtForFighterCount } from '../engine/court';
 import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import {
@@ -44,6 +46,12 @@ function ArenaLighting({ localTeam }: { localTeam: Team }) {
   );
 }
 
+/** The court of the current match: the 1v1 court, or the 20% wider 2v2 one for four fighters */
+function MatchCourt({ session }: { session: GameSession }) {
+  const roster = useSyncExternalStore(session.subscribeRoster, session.getMatchRoster);
+  return <Court court={courtForFighterCount(roster.length)} />;
+}
+
 function SimulationTicker({ session }: { session: GameSession }) {
   useFrame((_, delta) => {
     session.advanceFrame(delta);
@@ -79,7 +87,7 @@ export function ArenaScene({
       <SimulationTicker session={session} />
       <CameraRig session={session} localTeam={localTeam} />
       <ArenaLighting localTeam={localTeam} />
-      <Court />
+      <MatchCourt session={session} />
       <BattleEntities
         session={session}
         onProjectTaunt={onProjectTaunt}

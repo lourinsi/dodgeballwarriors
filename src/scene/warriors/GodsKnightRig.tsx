@@ -8,10 +8,9 @@ import {
   GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
 } from '../../engine/warriors/constants/gods_knight_skills';
-import type { GameSimulation } from '../../engine/simulation';
-import type { SkillEntitySnapshot, Team } from '../../engine/types';
+import type { SkillEntitySnapshot } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Chain, Cloth, Cylinder, Torus } from './rigParts';
 
 const SILVER = '#d7dde8';
@@ -52,7 +51,7 @@ const GODS_KNIGHT_ULT: UltSignalStyle = { glow: '#ffd54a', tint: '#ffe9a0', tint
  * and kneels into a prayer channel (hands raised, halo blazing) for God's Hand.
  */
 
-export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function GodsKnightRig({ simulation, team, slot = team }: RigProps) {
   const refs = useRigRefs();
   const ultParts = useUltParts();
   const palette = getTeamPalette(team);
@@ -75,11 +74,11 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
       if (visorGlowRef.current) visorGlowRef.current.visible = !isKo;
 
       // Inspect owned SkillEntities & caster hooks (world Divine Aegis mesh is drawn by SkillEntityLayer)
-      const hooks = state.fighterHooks[fighter.team];
+      const hooks = state.fighterHooks[fighter.id];
       let aegisEntity: SkillEntitySnapshot | null = null;
       let handEntity: SkillEntitySnapshot | null = null;
       for (const e of state.skillEntities) {
-        if (e.ownerId !== fighter.team || e.state === 'expired') continue;
+        if (e.ownerId !== fighter.id || e.state === 'expired') continue;
         if (e.skillId === 'divine_aegis') aegisEntity = e;
         else if (e.skillId === 'gods_hand') handEntity = e;
       }
@@ -148,7 +147,7 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
   );
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={GODS_KNIGHT_ULT} ultParts={ultParts}>
+    <WarriorShell simulation={simulation} team={team} slot={slot} refs={refs} animate={animate} ultSignal={GODS_KNIGHT_ULT} ultParts={ultParts}>
       {/* ===================== LEGS ===================== */}
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.14, 0.32, 0]}>

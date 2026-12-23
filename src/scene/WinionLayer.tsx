@@ -4,14 +4,21 @@ import type { Group, Mesh, MeshBasicMaterial } from 'three';
 import { getTeamPalette } from '../engine/constants';
 import { WINION_MAX_PER_TEAM } from '../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../engine/simulation';
-import type { Team } from '../engine/types';
+import { teamOfSlot } from '../engine/teams';
+import type { FighterId } from '../engine/types';
 import { gameSettings } from '../game/settings';
 
-const TEAMS = [0, 1] as const;
-/** One pre-allocated figurine per sim pool slot (team t owns a contiguous block) */
-const SLOT_COUNT = WINION_MAX_PER_TEAM * 2;
-const SLOTS = TEAMS.flatMap((team) =>
-  Array.from({ length: WINION_MAX_PER_TEAM }, (_, k) => ({ team, slot: team * WINION_MAX_PER_TEAM + k })),
+/** Fighter slots that can own Winions (a 1v1 has 0 and 1; a 2v2 adds 2 and 3) */
+const OWNERS: readonly FighterId[] = [0, 1, 2, 3];
+const DUEL_OWNERS: readonly FighterId[] = [0, 1];
+/** One pre-allocated figurine per sim pool slot (fighter slot f owns a contiguous block) */
+const SLOT_COUNT = WINION_MAX_PER_TEAM * OWNERS.length;
+const SLOTS = OWNERS.flatMap((owner) =>
+  Array.from({ length: WINION_MAX_PER_TEAM }, (_, k) => ({
+    owner,
+    team: teamOfSlot(owner),
+    slot: owner * WINION_MAX_PER_TEAM + k,
+  })),
 );
 const SMOKE_COUNT = 9;
 const DEATH_SEC = 0.7;
@@ -69,11 +76,11 @@ function emptyRefs(): WinionVisualRefs {
  */
 export function WinionLayer({
   simulation,
-  teams = TEAMS,
+  owners = DUEL_OWNERS,
 }: {
   simulation: GameSimulation;
-  /** Only the Witch teams need figurines (each team's slots are a fair few meshes) */
-  teams?: readonly Team[];
+  /** Only the Witches' fighter slots need figurines (each one's pool block is a fair few meshes) */
+  owners?: readonly FighterId[];
 }) {
   // Mutable per-slot handles, filled by ref callbacks and driven in useFrame
   const slotsRef = useRef<WinionVisualRefs[]>(Array.from({ length: SLOT_COUNT }, emptyRefs));
@@ -158,7 +165,7 @@ export function WinionLayer({
 
   return (
     <group name="winions">
-      {SLOTS.filter((s) => teams.includes(s.team)).map(({ team, slot }) => {
+      {SLOTS.filter((s) => owners.includes(s.owner)).map(({ team, slot }) => {
         const palette = getTeamPalette(team);
         // Faces the opponent: team 0 looks toward -Z
         const yaw = team === 0 ? Math.PI : 0;

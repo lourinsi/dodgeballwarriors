@@ -2,10 +2,8 @@ import { useCallback, useRef } from 'react';
 import { AdditiveBlending, type Group, type MeshBasicMaterial } from 'three';
 import { P1_BASELINE_Z, P2_BASELINE_Z, getTeamPalette } from '../../engine/constants';
 import { SOLAR_WIND_RADIUS, SUNRAY_END_ANIM_SEC } from '../../engine/warriors/constants/sun_skills';
-import type { GameSimulation } from '../../engine/simulation';
-import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Cloth, Cone, Cylinder, KoEye, SquintEye, Torus, Wrap } from './rigParts';
 
 const GOLD = '#ffcf3a';
@@ -31,7 +29,7 @@ const SUN_ULT: UltSignalStyle = { glow: '#fff1a8', tint: '#fff7d6', tintMix: 0.5
 
 /** Radiant sun-disk warrior: spinning ray crown, spiral eye, zigzag grin, bronze sun-mail, team cloak */
 
-export function SunRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function SunRig({ simulation, team, slot = team }: RigProps) {
   const refs = useRigRefs();
   const ultParts = useUltParts();
   const cloth = getTeamPalette(team).primary;
@@ -126,7 +124,7 @@ export function SunRig({ simulation, team }: { simulation: GameSimulation; team:
   }, [refs]);
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={SUN_ULT} ultParts={ultParts}>
+    <WarriorShell simulation={simulation} team={team} slot={slot} refs={refs} animate={animate} ultSignal={SUN_ULT} ultParts={ultParts}>
       {/* Solar Wind: swirling streaks (scaled on x/z only, so their heights stay put) */}
       <group ref={windRef} visible={false}>
         <group ref={windSwirlRef}>

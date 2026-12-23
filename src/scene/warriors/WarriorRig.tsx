@@ -1,6 +1,4 @@
 import type { ComponentType } from 'react';
-import type { GameSimulation } from '../../engine/simulation';
-import type { Team } from '../../engine/types';
 import { BoarRig } from './BoarRig';
 import { CatRig } from './CatRig';
 import { DemzoRig } from './DemzoRig';
@@ -10,11 +8,10 @@ import { GodsKnightRig } from './GodsKnightRig';
 import { SunRig } from './SunRig';
 import { WitchRig } from './WitchRig';
 import { SkellyBellyRig } from './SkellyBellyRig';
+import type { RigProps } from './rigKit';
 
-export interface WarriorRigProps {
-  simulation: GameSimulation;
-  team: Team;
-}
+/** The match, the fighter's team (colors, facing) and its fighter slot (defaults to the team, as in a 1v1) */
+export type WarriorRigProps = RigProps;
 
 /** warriorId -> 3D figurine rig. Unknown ids fall back to Cat. */
 const RIGS: Readonly<Record<string, ComponentType<WarriorRigProps>>> = {

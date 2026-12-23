@@ -21,7 +21,7 @@ import {
   getTeamPalette,
 } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
-import type { FighterState, GameState, Team } from '../../engine/types';
+import type { FighterId, FighterState, GameState, Team } from '../../engine/types';
 import { isSlowed } from '../../engine/movement';
 import { showsUltReady } from '../../engine/ultReady';
 import { siphonScale } from '../../engine/warriors/demzo';
@@ -211,9 +211,19 @@ const FLASH_COLOR = new Color('#ffffff');
 const YARN_SLOW_TINT = new Color('#c084fc');
 const LANDING_SQUASH_SEC = 0.18;
 
+/** What every warrior rig takes: the match, the fighter's team (colors, facing) and its fighter slot */
+export interface RigProps {
+  simulation: GameSimulation;
+  team: Team;
+  /** Index into `fighters` (defaults to `team`: a 1v1's slot is its team; a 2v2 adds slots 2 and 3) */
+  slot?: FighterId;
+}
+
 export interface WarriorShellProps {
   simulation: GameSimulation;
   team: Team;
+  /** Fighter slot this figurine draws (defaults to `team`, as in a 1v1) */
+  slot?: FighterId;
   refs: RigRefs;
   /** Custom per-warrior animation (blinks, tentacles, wings, rays...) */
   animate?: (ctx: RigAnimContext) => void;
@@ -233,6 +243,7 @@ export interface WarriorShellProps {
 export function WarriorShell({
   simulation,
   team,
+  slot = team,
   refs,
   animate,
   shadowRadius = 0.56,
@@ -268,8 +279,8 @@ export function WarriorShell({
   const flashingRef = useRef(false);
   const hoverBlendRef = useRef(0);
   const hoverBallBaseRef = useRef<{ x: number; y: number; z: number } | null>(null);
-  // Per-team phase offset so mirror-match idles don't move in lockstep
-  const elapsedRef = useRef(team * 1.7);
+  // Per-fighter phase offset so mirror-match idles don't move in lockstep
+  const elapsedRef = useRef(slot * 1.7);
   const wasAirborneRef = useRef(false);
   const landingSquashRef = useRef(0);
   /** Eased extra body yaw for a caster turn-around pose (0 = facing the foe, PI = turned away) */
@@ -283,7 +294,7 @@ export function WarriorShell({
     t: 0,
     dt: 0,
     state: simulation.getState(),
-    fighter: simulation.getState().fighters[team],
+    fighter: simulation.getState().fighters[slot],
     airborne: false,
     isKo: false,
     taunting: false,
@@ -357,13 +368,17 @@ export function WarriorShell({
     const t = elapsedRef.current;
 
     const state = simulation.getState();
-    const fighter = state.fighters[team];
+    const fighter = state.fighters[slot];
     const root = rootRef.current;
+    if (!fighter) return;
     if (!root) return;
 
     // Warrior Select: glide onto the showcase pedestal (presentation only)
     const stageBlend = turntable.blend;
-    const hideForRandom = stageBlend > 0.001 && turntable.random[team];
+    // A 2v2 team's pedestal shows one warrior at a time (the one being picked): its teammate waits
+    // off stage until the match starts, then glides from the pedestal to its own spot
+    const offStage = stageBlend > 0.001 && turntable.selecting && turntable.shownSlot[team] !== slot;
+    const hideForRandom = (stageBlend > 0.001 && turntable.random[team]) || offStage;
     root.visible = !hideForRandom;
     const selectHovered = stageBlend > 0.5 && turntable.hovered[team] && !hideForRandom;
     let stageYaw = 0;
@@ -442,7 +457,7 @@ export function WarriorShell({
     // Caster turn-around pose (Fastboy's retired Fartboy used it; none does now): swing round to face his own baseline while it
     // lasts, then back. Turned away, a throw comes straight out of his backside: no arm swing (the
     // body still pumps with the throw)
-    const turnTarget = !isKo && state.fighterHooks[team].pose === 'turnAround' ? Math.PI : 0;
+    const turnTarget = !isKo && state.fighterHooks[slot]?.pose === 'turnAround' ? Math.PI : 0;
     turnYawRef.current += (turnTarget - turnYawRef.current) * Math.min(1, delta * 16);
     if (Math.abs(turnTarget - turnYawRef.current) < 1e-3) turnYawRef.current = turnTarget;
     const armPunch = turnYawRef.current > Math.PI / 2 ? 0 : throwPunch;

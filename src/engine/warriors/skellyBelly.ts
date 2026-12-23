@@ -70,8 +70,13 @@ function summonBoneWall(fighter: FighterState, sim: GameSimulation): boolean {
  * (SKELETON_RADIUS inside it) is reflected back in off that limit, then held inside it as a guard: it
  * never stacks up flat against the wall and never crosses the court.
  */
-export function skullBounceLandingX(fromX: number, dx: number): number {
-  const maxX = ARENA_HALF_WIDTH - SKELETON_RADIUS;
+export function skullBounceLandingX(
+  fromX: number,
+  dx: number,
+  /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2) */
+  courtHalfWidth: number = ARENA_HALF_WIDTH,
+): number {
+  const maxX = courtHalfWidth - SKELETON_RADIUS;
   const rawX = fromX + dx;
   const x = rawX > maxX ? 2 * maxX - rawX : rawX < -maxX ? -2 * maxX - rawX : rawX;
   return Math.min(maxX, Math.max(-maxX, x));

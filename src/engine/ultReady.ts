@@ -19,7 +19,7 @@ export function isUltActive(
   if (loadout.E.usesSkillEntity && skillEntities) {
     const hasActiveUltEntity = skillEntities.some(
       (e) =>
-        e.ownerId === fighter.team &&
+        e.ownerId === (fighter.id ?? fighter.team) &&
         e.skillId === loadout.E.skillId &&
         e.state !== 'expired' &&
         e.state !== 'fading',
@@ -55,7 +55,7 @@ export function isUltReady(
     fighter,
     warrior,
     state?.skillEntities,
-    state?.fighterHooks[fighter.team],
+    state?.fighterHooks[fighter.id ?? fighter.team],
   );
 }
 

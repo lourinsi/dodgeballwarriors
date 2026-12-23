@@ -73,9 +73,15 @@ export function tentacleSweepDir(laneX: number, targetX: number): number {
 }
 
 /** Tip x during the sweep: a fixed TENTACLE_SWEEP_LENGTH from the lane, stopping at the court edge */
-export function tentacleSweepTipX(laneX: number, sweepDir: number, progress: number): number {
+export function tentacleSweepTipX(
+  laneX: number,
+  sweepDir: number,
+  progress: number,
+  /** The court's lane edge (PLAYER_MAX_X on the 1v1 court; wider in a 2v2) */
+  playerMaxX: number = PLAYER_MAX_X,
+): number {
   const tip = laneX + sweepDir * TENTACLE_SWEEP_LENGTH * progress;
-  return Math.max(-PLAYER_MAX_X, Math.min(PLAYER_MAX_X, tip));
+  return Math.max(-playerMaxX, Math.min(playerMaxX, tip));
 }
 
 /** Court z where the slap tentacle starts (at Hentopius) and where full reach lands */

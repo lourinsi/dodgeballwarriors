@@ -13,7 +13,8 @@ import {
   skellyRequiemBark,
   sunrayEndCaption,
 } from '../ui/crampLines';
-import type { SimEvent, Team } from '../engine/types';
+import { teamOfSlot } from '../engine/teams';
+import type { FighterId, SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { ProjectilesLayer } from './ProjectilesLayer';
 import { SkillEntityLayer } from './SkillEntityLayer';
@@ -24,16 +25,26 @@ import { SkellyLayer } from './SkellyLayer';
 import { SkeletonBallLayer } from './SkeletonBallLayer';
 import { WarriorRig } from './warriors/WarriorRig';
 
-/** Which teams need Winion figurines (only Witch teams) */
-const BOTH_TEAMS = [0, 1] as const;
-const TEAM_0 = [0] as const;
-const TEAM_1 = [1] as const;
+/** Fighter slots playing `warriorId` (in slot order) */
+function slotsOf(roster: readonly string[], warriorId: string): FighterId[] {
+  const slots: FighterId[] = [];
+  for (let slot = 0; slot < roster.length; slot++) if (roster[slot] === warriorId) slots.push(slot);
+  return slots;
+}
+
+/** The teams of some fighter slots (each team once, in team order) */
+function teamsOf(slots: readonly FighterId[]): Team[] {
+  const teams: Team[] = [];
+  for (const team of [0, 1] as const) if (slots.some((slot) => teamOfSlot(slot) === team)) teams.push(team);
+  return teams;
+}
 
 const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
   'hit',
   'dodge',
   'block',
   'ko',
+  'fighter_down',
   'ink_stack',
   'solar_wind',
   'wind_burn',
@@ -64,7 +75,7 @@ const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
 ]);
 
 export type TauntBubbleProjectHandler = (
-  team: Team,
+  slot: FighterId,
   text: string | null,
   px: number,
   py: number,
@@ -72,9 +83,9 @@ export type TauntBubbleProjectHandler = (
   scale: number,
 ) => void;
 
-/** Per-frame overhead HP plate update for one fighter (screen px of the point above its head) */
+/** Per-frame overhead HP plate update for one fighter slot (screen px of the point above its head) */
 export type OverheadPlateProjectHandler = (
-  team: Team,
+  slot: FighterId,
   px: number,
   py: number,
   hp: number,
@@ -155,7 +166,7 @@ function SceneOverlayProjector({
   }, [camera, size]);
 
   const projVecRef = useRef(new Vector3());
-  const wasVisibleRef = useRef<[boolean, boolean]>([false, false]);
+  const wasVisibleRef = useRef<boolean[]>([false, false, false, false]);
 
   useEffect(() => {
     if (!onProjectWorldPoint) return;
@@ -183,7 +194,11 @@ function SceneOverlayProjector({
           ev.type === 'cat_leap_heal' ||
           ev.type === 'hp_cost'
             ? 2.1
-            : ev.type === 'ko' || ev.type === 'solar_wind' || ev.type === 'boar_brawl' || ev.type === 'heaven_ascension'
+            : ev.type === 'ko' ||
+                ev.type === 'fighter_down' ||
+                ev.type === 'solar_wind' ||
+                ev.type === 'boar_brawl' ||
+                ev.type === 'heaven_ascension'
               ? 1.8
               : ev.type === 'bone_wall_hit' || ev.type === 'bone_wall_break' || ev.type === 'requiem_revive' || ev.type === 'skull_cremated'
                 ? 1.15
@@ -206,8 +221,8 @@ function SceneOverlayProjector({
     const state = session.simulation.getState();
     const vec = projVecRef.current;
 
-    for (const team of [0, 1] as const) {
-      const fighter = state.fighters[team];
+    for (let slot = 0; slot < state.fighters.length; slot++) {
+      const fighter = state.fighters[slot];
       const plateY =
         fighter.warriorId === 'demzo'
           ? OVERHEAD_PLATE_Y * (1 + (siphonScale(fighter.siphonStacks) - 1) * 0.78)
@@ -218,7 +233,7 @@ function SceneOverlayProjector({
         vec.set(fighter.x, fighter.y + plateY, fighter.z).project(frameCam);
         // Skelly Belly's Requiem barks, by what it is doing (raising, commanding, or nobody at all)
         const requiemState =
-          fighter.skellyRequiem && fighter.hp > 0 ? (state.fightersHud[team]?.skellyRequiemState ?? null) : null;
+          fighter.skellyRequiem && fighter.hp > 0 ? (state.fightersHud[slot]?.skellyRequiemState ?? null) : null;
         const bark =
           requiemState !== null
             ? skellyRequiemBark(requiemState, fighter.skellyRequiemTime, fighter.skellyRequiemCount)
@@ -240,7 +255,7 @@ function SceneOverlayProjector({
         const captionTone: OverheadCaptionTone | null =
           bark !== null && caption === bark ? (requiemState === 'empty' ? 'awkward' : 'aura') : null;
         onProjectOverhead(
-          team,
+          slot,
           (vec.x * 0.5 + 0.5) * frameSize.width,
           (-vec.y * 0.5 + 0.5) * frameSize.height,
           fighter.hp,
@@ -275,11 +290,11 @@ function SceneOverlayProjector({
         const popIn = Math.min(1, (1.3 - fighter.tauntTimer) / 0.12);
         const scale = 0.84 + popIn * 0.16;
 
-        wasVisibleRef.current[team] = true;
-        onProjectTaunt(team, fighter.tauntText, px, py, opacity, scale);
-      } else if (wasVisibleRef.current[team]) {
-        wasVisibleRef.current[team] = false;
-        onProjectTaunt(team, null, 0, 0, 0, 0.84);
+        wasVisibleRef.current[slot] = true;
+        onProjectTaunt(slot, fighter.tauntText, px, py, opacity, scale);
+      } else if (wasVisibleRef.current[slot]) {
+        wasVisibleRef.current[slot] = false;
+        onProjectTaunt(slot, null, 0, 0, 0, 0.84);
       }
     }
   });
@@ -298,48 +313,45 @@ export function BattleEntities({
   onProjectWorldPoint?: CombatPopupProjectorCallback;
   onProjectOverhead?: OverheadPlateProjectHandler;
 }) {
-  const roster = useSyncExternalStore(session.subscribeRoster, session.getRoster);
+  // Warriors by fighter slot: [Team 0, Team 1] in a 1v1, [A0, B0, A1, B1] in a 2v2
+  const roster = useSyncExternalStore(session.subscribeRoster, session.getMatchRoster);
+  const rosterKey = roster.join('-');
+  const skellySlots = slotsOf(roster, 'skelly_belly');
+  const witchSlots = slotsOf(roster, 'witch');
+  const sunSlots = slotsOf(roster, 'sun');
 
   return (
     <group name="battle-entities">
-      {([0, 1] as const).map((team) => (
+      {roster.map((warriorId, slot) => (
         <WarriorRig
-          key={`${team}-${roster[team]}`}
+          key={`${slot}-${warriorId}`}
           simulation={session.simulation}
-          team={team}
-          warriorId={roster[team]}
+          team={teamOfSlot(slot)}
+          slot={slot}
+          warriorId={warriorId}
         />
       ))}
       <ProjectilesLayer simulation={session.simulation} roster={roster} />
       {/* Ahead of SkellyLayer: it reads the balls this layer tracks, to drop each rider off as its Skeleton */}
-      {(roster[0] === 'skelly_belly' || roster[1] === 'skelly_belly') && (
+      {skellySlots.length > 0 && (
         <SkeletonBallLayer
-          key={`skelly-ball-${roster[0]}-${roster[1]}`}
+          key={`skelly-ball-${rosterKey}`}
           simulation={session.simulation}
-          teams={roster[0] === 'skelly_belly' ? (roster[1] === 'skelly_belly' ? BOTH_TEAMS : TEAM_0) : TEAM_1}
+          teams={teamsOf(skellySlots)}
         />
       )}
-      <SkillEntityLayer simulation={session.simulation} />
-      {(roster[0] === 'sun' || roster[1] === 'sun') && <SunrayLayer simulation={session.simulation} />}
-      {(roster[0] === 'witch' || roster[1] === 'witch') && (
-        <WinionLayer
-          key={`${roster[0]}-${roster[1]}`}
-          simulation={session.simulation}
-          teams={roster[0] === 'witch' ? (roster[1] === 'witch' ? BOTH_TEAMS : TEAM_0) : TEAM_1}
-        />
+      <SkillEntityLayer simulation={session.simulation} fighterCount={roster.length} />
+      {sunSlots.length > 0 && <SunrayLayer simulation={session.simulation} owners={sunSlots} />}
+      {witchSlots.length > 0 && (
+        <WinionLayer key={rosterKey} simulation={session.simulation} owners={witchSlots} />
       )}
-      {(roster[0] === 'witch' || roster[1] === 'witch') && (
-        <CursedRitualLayer
-          simulation={session.simulation}
-          teams={roster[0] === 'witch' ? (roster[1] === 'witch' ? BOTH_TEAMS : TEAM_0) : TEAM_1}
-        />
-      )}
-      {(roster[0] === 'skelly_belly' || roster[1] === 'skelly_belly') && (
+      {witchSlots.length > 0 && <CursedRitualLayer simulation={session.simulation} owners={witchSlots} />}
+      {skellySlots.length > 0 && (
         <SkellyLayer
-          key={`skelly-${roster[0]}-${roster[1]}`}
+          key={`skelly-${rosterKey}`}
           simulation={session.simulation}
           session={session}
-          teams={roster[0] === 'skelly_belly' ? (roster[1] === 'skelly_belly' ? BOTH_TEAMS : TEAM_0) : TEAM_1}
+          owners={skellySlots}
         />
       )}
       <SceneOverlayProjector

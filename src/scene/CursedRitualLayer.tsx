@@ -4,7 +4,8 @@ import { DoubleSide, type Group, type Mesh, type MeshBasicMaterial, type PointLi
 import { PLAYER_MAX_X, PLAYER_MIN_X } from '../engine/constants';
 import { WITCH_RITUAL_CIRCLE_WIDTH_FRAC, witchRitualContains } from '../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../engine/simulation';
-import type { Team } from '../engine/types';
+import { teammateOf } from '../engine/teams';
+import type { FighterId, FighterState } from '../engine/types';
 
 const RADIUS = ((PLAYER_MAX_X - PLAYER_MIN_X) * WITCH_RITUAL_CIRCLE_WIDTH_FRAC) / 2;
 const FLOOR_ROTATION: [number, number, number] = [-Math.PI / 2, 0, 0];
@@ -34,13 +35,25 @@ const SIGIL_POSITIONS = Array.from({ length: 5 }, (_, i) => {
 });
 const STROKE_COUNT = RING_RADII.length + STAR_SEGMENTS.length + SIGIL_POSITIONS.length;
 
+/**
+ * The circle burns red while someone it buffs stands inside: the Witch herself, or (2v2) her living
+ * teammate, who gets the same cooldown speed
+ */
+function ritualOccupied(fighters: readonly FighterState[], witch: Readonly<FighterState>): boolean {
+  if (witchRitualContains(witch.x, witch.z, witch.witchRitualX, witch.witchRitualZ)) return true;
+  if (fighters.length <= 2) return false;
+  const ally = teammateOf(fighters, witch);
+  return ally !== null && ally.hp > 0 && witchRitualContains(ally.x, ally.z, witch.witchRitualX, witch.witchRitualZ);
+}
+
 function RitualCandle({
   simulation,
-  team,
+  slot,
   side,
 }: {
   simulation: GameSimulation;
-  team: Team;
+  /** The Witch's fighter slot */
+  slot: FighterId;
   side: -1 | 1;
 }) {
   const rootRef = useRef<Group>(null);
@@ -49,9 +62,11 @@ function RitualCandle({
   const lightRef = useRef<PointLight>(null);
 
   useFrame(({ clock }) => {
-    const witch = simulation.getState().fighters[team];
+    const fighters = simulation.getState().fighters;
+    const witch = fighters[slot];
+    if (!witch) return;
     const visible = witch.witchRitualActive && witch.witchRitualTime > 0;
-    const inside = visible && witchRitualContains(witch.x, witch.z, witch.witchRitualX, witch.witchRitualZ);
+    const inside = visible && ritualOccupied(fighters, witch);
     const pulse = (Math.sin(clock.elapsedTime * 8 + side) + 1) / 2;
 
     if (rootRef.current) {
@@ -110,7 +125,7 @@ function RitualCandle({
   );
 }
 
-function CursedRitualCircle({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+function CursedRitualCircle({ simulation, slot }: { simulation: GameSimulation; slot: FighterId }) {
   const floorRef = useRef<Mesh>(null);
   const floorMaterialRef = useRef<MeshBasicMaterial>(null);
   const ringRef = useRef<Mesh>(null);
@@ -119,9 +134,11 @@ function CursedRitualCircle({ simulation, team }: { simulation: GameSimulation; 
   const strokeMaterialsRef = useRef<(MeshBasicMaterial | null)[]>(new Array(STROKE_COUNT).fill(null));
 
   useFrame(({ clock }) => {
-    const witch = simulation.getState().fighters[team];
+    const fighters = simulation.getState().fighters;
+    const witch = fighters[slot];
+    if (!witch) return;
     const visible = witch.witchRitualActive && witch.witchRitualTime > 0;
-    const inside = visible && witchRitualContains(witch.x, witch.z, witch.witchRitualX, witch.witchRitualZ);
+    const inside = visible && ritualOccupied(fighters, witch);
     const pulse = (Math.sin(clock.elapsedTime * 5.5) + 1) / 2;
     const color = inside ? RITUAL_RED : RITUAL_PINK;
 
@@ -233,7 +250,7 @@ function CursedRitualCircle({ simulation, team }: { simulation: GameSimulation; 
         ))}
       </group>
       {CANDLE_SIDES.map((side) => (
-        <RitualCandle key={side} simulation={simulation} team={team} side={side} />
+        <RitualCandle key={side} simulation={simulation} slot={slot} side={side} />
       ))}
     </group>
   );
@@ -241,15 +258,16 @@ function CursedRitualCircle({ simulation, team }: { simulation: GameSimulation; 
 
 export function CursedRitualLayer({
   simulation,
-  teams,
+  owners,
 }: {
   simulation: GameSimulation;
-  teams: readonly Team[];
+  /** The Witches' fighter slots */
+  owners: readonly FighterId[];
 }) {
   return (
     <group name="cursed-ritual-circles">
-      {teams.map((team) => (
-        <CursedRitualCircle key={team} simulation={simulation} team={team} />
+      {owners.map((slot) => (
+        <CursedRitualCircle key={slot} simulation={simulation} slot={slot} />
       ))}
     </group>
   );

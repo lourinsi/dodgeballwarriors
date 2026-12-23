@@ -452,12 +452,12 @@ export function Showcase() {
         {entries
           .filter((e) => e.id === 'witch')
           .map((e) => (
-            <WinionLayer key={`winion-${team}`} simulation={e.sim} teams={[team]} />
+            <WinionLayer key={`winion-${team}`} simulation={e.sim} owners={[team]} />
           ))}
         {entries
           .filter((e) => e.id === 'skelly_belly')
           .map((e) => (
-            <SkellyLayer key={`skelly-${team}`} simulation={e.sim} teams={[team]} />
+            <SkellyLayer key={`skelly-${team}`} simulation={e.sim} owners={[team]} />
           ))}
         <OrbitControls target={[0, single ? 0.8 : 0.9, 0]} enableDamping makeDefault />
       </Canvas>

@@ -4,31 +4,30 @@ import { RoundedBox } from '@react-three/drei';
 import type { Mesh } from 'three';
 import {
   ARENA_HALF_LENGTH,
-  ARENA_HALF_WIDTH,
   ARENA_LENGTH,
   ARENA_WIDTH,
   CENTER_CIRCLE_RADIUS,
   CENTER_LINE_Z,
   P1_BASELINE_Z,
   P2_BASELINE_Z,
-  PLAYER_MAX_X,
-  PLAYER_MIN_X,
   SPAWN_PEDESTAL_RADIUS,
   TEAM_COLORS,
   type TeamId,
 } from '../engine/constants';
+import { COURT_1V1, spawnXForSlot, type CourtGeometry } from '../engine/court';
+import { TEAM_SLOTS } from '../engine/teams';
 
 const NUM_TURF_BANDS = 8;
 const BAND_DEPTH = ARENA_LENGTH / NUM_TURF_BANDS;
 const NUM_TURF_COLS = 5;
-const TILE_WIDTH = ARENA_WIDTH / NUM_TURF_COLS;
 
 interface SpawnPedestalProps {
   team: TeamId;
+  x?: number;
   z: number;
 }
 
-function SpawnPedestal({ team, z }: SpawnPedestalProps) {
+function SpawnPedestal({ team, x = 0, z }: SpawnPedestalProps) {
   const palette = TEAM_COLORS[team];
   const glowDiscRef = useRef<Mesh>(null);
   const outerRingRef = useRef<Mesh>(null);
@@ -46,7 +45,7 @@ function SpawnPedestal({ team, z }: SpawnPedestalProps) {
   });
 
   return (
-    <group position={[0, 0.014, z]}>
+    <group position={[x, 0.014, z]}>
       {/* Dark stone recess ring */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <ringGeometry
@@ -222,7 +221,7 @@ function CornerPillar({ x, z, team }: CornerPillarProps) {
   );
 }
 
-function EndWallParapet({ z, team }: { z: number; team: TeamId }) {
+function EndWallParapet({ z, team, width }: { z: number; team: TeamId; width: number }) {
   const palette = TEAM_COLORS[team];
   const crestOffset = z < 0 ? -0.06 : 0.06;
 
@@ -230,7 +229,7 @@ function EndWallParapet({ z, team }: { z: number; team: TeamId }) {
     <group position={[0, 0, z]}>
       {/* Symmetric low stadium parapet so mirrored camera works cleanly from both ends */}
       <RoundedBox
-        args={[ARENA_WIDTH - 0.2, 0.48, 0.76]}
+        args={[width - 0.2, 0.48, 0.76]}
         radius={0.07}
         smoothness={3}
         position={[0, 0.24, 0]}
@@ -240,7 +239,7 @@ function EndWallParapet({ z, team }: { z: number; team: TeamId }) {
         <meshStandardMaterial color="#8d96ad" roughness={0.7} />
       </RoundedBox>
       <RoundedBox
-        args={[ARENA_WIDTH - 0.16, 0.14, 0.84]}
+        args={[width - 0.16, 0.14, 0.84]}
         radius={0.05}
         smoothness={3}
         position={[0, 0.52, 0]}
@@ -297,10 +296,24 @@ function ExteriorShrub({ x, z, scale = 1 }: { x: number; z: number; scale?: numb
   );
 }
 
-export function Court() {
-  const baselineSpan = PLAYER_MAX_X - PLAYER_MIN_X;
-  const sideWallX = ARENA_HALF_WIDTH + 0.44;
+/**
+ * The tabletop stadium around the playable court. `court` sets its width: the classic 1v1 court,
+ * or the 20% wider 2v2 court (its lane, side walls and spawn rings, two a side, follow it).
+ */
+export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
+  const courtWidth = court.width;
+  const halfWidth = court.halfWidth;
+  const laneMinX = court.playerMinX;
+  const laneMaxX = court.playerMaxX;
+  const tileWidth = courtWidth / NUM_TURF_COLS;
+  /** Scenery outside the walls moves out with a wider court */
+  const sceneryX = courtWidth / ARENA_WIDTH;
+  const baselineSpan = laneMaxX - laneMinX;
+  const sideWallX = halfWidth + 0.44;
   const endWallZ = ARENA_HALF_LENGTH + 0.42;
+  /** Spawn ring x positions per team: the center line in a 1v1, two evenly spaced rings in a 2v2 */
+  const spawnXs = (team: 0 | 1): number[] =>
+    court.format === '1v1' ? [0] : TEAM_SLOTS[team].map((slot) => spawnXForSlot(slot, court));
 
   return (
     <group name="dodgeball-tabletop-arena">
@@ -325,7 +338,7 @@ export function Court() {
       </RoundedBox>
 
       <RoundedBox
-        args={[ARENA_WIDTH + 3.4, 0.24, ARENA_LENGTH + 3.4]}
+        args={[courtWidth + 3.4, 0.24, ARENA_LENGTH + 3.4]}
         radius={0.08}
         smoothness={3}
         position={[0, -0.24, 0]}
@@ -336,7 +349,7 @@ export function Court() {
       </RoundedBox>
 
       <RoundedBox
-        args={[ARENA_WIDTH + 2.1, 0.2, ARENA_LENGTH + 2.1]}
+        args={[courtWidth + 2.1, 0.2, ARENA_LENGTH + 2.1]}
         radius={0.07}
         smoothness={3}
         position={[0, -0.13, 0]}
@@ -346,12 +359,12 @@ export function Court() {
         <meshStandardMaterial color="#6d7691" roughness={0.76} />
       </RoundedBox>
 
-      <ExteriorShrub x={-7.8} z={-10.4} scale={1.0} />
-      <ExteriorShrub x={7.8} z={-10.4} scale={1.0} />
-      <ExteriorShrub x={-8.1} z={-3.6} scale={0.88} />
-      <ExteriorShrub x={8.1} z={3.8} scale={0.88} />
-      <ExteriorShrub x={-7.8} z={10.4} scale={1.0} />
-      <ExteriorShrub x={7.8} z={10.4} scale={1.0} />
+      <ExteriorShrub x={-7.8 * sceneryX} z={-10.4} scale={1.0} />
+      <ExteriorShrub x={7.8 * sceneryX} z={-10.4} scale={1.0} />
+      <ExteriorShrub x={-8.1 * sceneryX} z={-3.6} scale={0.88} />
+      <ExteriorShrub x={8.1 * sceneryX} z={3.8} scale={0.88} />
+      <ExteriorShrub x={-7.8 * sceneryX} z={10.4} scale={1.0} />
+      <ExteriorShrub x={7.8 * sceneryX} z={10.4} scale={1.0} />
 
       {/* 2. PLAYABLE COURT FLOOR */}
       <group name="playable-floor">
@@ -360,7 +373,7 @@ export function Court() {
           const isEvenBand = rowIdx % 2 === 0;
 
           return Array.from({ length: NUM_TURF_COLS }).map((__, colIdx) => {
-            const xCenter = -ARENA_HALF_WIDTH + (colIdx + 0.5) * TILE_WIDTH;
+            const xCenter = -halfWidth + (colIdx + 0.5) * tileWidth;
             const isEvenChecker = (rowIdx + colIdx) % 2 === 0;
 
             const tileColor = isEvenBand
@@ -378,7 +391,7 @@ export function Court() {
                 rotation={[-Math.PI / 2, 0, 0]}
                 receiveShadow
               >
-                <planeGeometry args={[TILE_WIDTH, BAND_DEPTH]} />
+                <planeGeometry args={[tileWidth, BAND_DEPTH]} />
                 <meshStandardMaterial color={tileColor} roughness={0.84} />
               </mesh>
             );
@@ -393,7 +406,7 @@ export function Court() {
         >
           <planeGeometry
             args={[
-              ARENA_WIDTH - 0.24,
+              courtWidth - 0.24,
               Math.abs(-ARENA_HALF_LENGTH - P2_BASELINE_Z) - 0.16,
             ]}
           />
@@ -413,7 +426,7 @@ export function Court() {
             roughness={0.4}
           />
         </mesh>
-        {([PLAYER_MIN_X, PLAYER_MAX_X] as const).map((bx) => (
+        {([laneMinX, laneMaxX] as const).map((bx) => (
           <mesh
             key={`p2-bound-${bx}`}
             position={[bx, 0.012, P2_BASELINE_Z]}
@@ -432,7 +445,7 @@ export function Court() {
         >
           <planeGeometry
             args={[
-              ARENA_WIDTH - 0.24,
+              courtWidth - 0.24,
               Math.abs(ARENA_HALF_LENGTH - P1_BASELINE_Z) - 0.16,
             ]}
           />
@@ -452,7 +465,7 @@ export function Court() {
             roughness={0.4}
           />
         </mesh>
-        {([PLAYER_MIN_X, PLAYER_MAX_X] as const).map((bx) => (
+        {([laneMinX, laneMaxX] as const).map((bx) => (
           <mesh
             key={`p1-bound-${bx}`}
             position={[bx, 0.012, P1_BASELINE_Z]}
@@ -468,25 +481,25 @@ export function Court() {
           position={[0, 0.012, -ARENA_HALF_LENGTH + 0.07]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
-          <planeGeometry args={[ARENA_WIDTH - 0.06, 0.1]} />
+          <planeGeometry args={[courtWidth - 0.06, 0.1]} />
           <meshStandardMaterial color="#f1f5f9" roughness={0.5} />
         </mesh>
         <mesh
           position={[0, 0.012, ARENA_HALF_LENGTH - 0.07]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
-          <planeGeometry args={[ARENA_WIDTH - 0.06, 0.1]} />
+          <planeGeometry args={[courtWidth - 0.06, 0.1]} />
           <meshStandardMaterial color="#f1f5f9" roughness={0.5} />
         </mesh>
         <mesh
-          position={[-ARENA_HALF_WIDTH + 0.07, 0.012, 0]}
+          position={[-halfWidth + 0.07, 0.012, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
           <planeGeometry args={[0.1, ARENA_LENGTH - 0.06]} />
           <meshStandardMaterial color="#f1f5f9" roughness={0.5} />
         </mesh>
         <mesh
-          position={[ARENA_HALF_WIDTH - 0.07, 0.012, 0]}
+          position={[halfWidth - 0.07, 0.012, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
           <planeGeometry args={[0.1, ARENA_LENGTH - 0.06]} />
@@ -498,7 +511,7 @@ export function Court() {
           position={[0, 0.013, CENTER_LINE_Z]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
-          <planeGeometry args={[ARENA_WIDTH - 0.16, 0.15]} />
+          <planeGeometry args={[courtWidth - 0.16, 0.15]} />
           <meshStandardMaterial color="#ffffff" roughness={0.45} />
         </mesh>
         <mesh
@@ -629,8 +642,8 @@ export function Court() {
         ))}
 
         {/* Symmetric End-Wall Parapets */}
-        <EndWallParapet z={-endWallZ} team="red" />
-        <EndWallParapet z={endWallZ} team="blue" />
+        <EndWallParapet z={-endWallZ} team="red" width={courtWidth} />
+        <EndWallParapet z={endWallZ} team="blue" width={courtWidth} />
 
         {/* Symmetric Corner Towers */}
         <CornerPillar x={-sideWallX - 0.06} z={-endWallZ - 0.04} team="red" />
@@ -639,9 +652,13 @@ export function Court() {
         <CornerPillar x={sideWallX + 0.06} z={endWallZ + 0.04} team="blue" />
       </group>
 
-      {/* 4. BASELINE SPAWN RINGS */}
-      <SpawnPedestal team="blue" z={P1_BASELINE_Z} />
-      <SpawnPedestal team="red" z={P2_BASELINE_Z} />
+      {/* 4. BASELINE SPAWN RINGS (one per warrior: two a side in a 2v2) */}
+      {spawnXs(0).map((x) => (
+        <SpawnPedestal key={`blue-spawn-${x}`} team="blue" x={x} z={P1_BASELINE_Z} />
+      ))}
+      {spawnXs(1).map((x) => (
+        <SpawnPedestal key={`red-spawn-${x}`} team="red" x={x} z={P2_BASELINE_Z} />
+      ))}
     </group>
   );
 }

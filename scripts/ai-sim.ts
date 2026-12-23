@@ -6,6 +6,7 @@
  *
  *   npm run sim                       10 games per matchup, every mode x difficulty
  *   npm run sim -- --help             every option
+ *   npm run sim -- --team-a cat,boar --team-b witch,demzo     a 2v2 lineup (four AIs)
  *
  * Both fighters use the same difficulty, as in the in-game AI vs AI mode.
  */
@@ -16,10 +17,12 @@ import { parseArgs } from 'node:util';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { computeAiInput, computeHeuristicAiInput } from '../src/engine/ai';
 import { hasTrainedPolicyWeights, loadTrainedWeights, quietTrainedWeightsNotes } from '../src/engine/ai/policyNet';
+import { computeSlotAiInput } from '../src/engine/ai/teamView';
 import { COUNTDOWN_SEC, MATCH_DURATION_SEC, SIMULATION_STEP_SEC } from '../src/engine/constants';
-import { GameSimulation } from '../src/engine/simulation';
+import { GameSimulation, type MatchWarriorIds } from '../src/engine/simulation';
+import { TEAM_SLOTS, lineupToSlots, routeSlotInputs, type TeamLineup } from '../src/engine/teams';
 import { createEmptyPlayerInput } from '../src/engine/types';
-import type { AiDifficulty, GameplayMode, GameState, PlayerInput, Team } from '../src/engine/types';
+import type { AiDifficulty, GameplayMode, GameState, PlayerInput, SlotController, Team } from '../src/engine/types';
 import { getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
 
 const ALL_MODES: readonly GameplayMode[] = ['standard', 'classic'];
@@ -64,6 +67,8 @@ interface SimOptions {
   json: string | null;
   threads: number;
   ai: SimAi;
+  /** 2v2 (--team-a / --team-b): the one lineup every game plays, sides swapping each game; null = 1v1 */
+  lineup: TeamLineup | null;
 }
 
 const defaultThreads = () => Math.max(1, Math.min(16, availableParallelism() - 1));
@@ -94,6 +99,10 @@ Usage: npm run sim -- [options]
                              AI vs AI does (so a repeated pairing repeats its result)
       --log                  print every match result
       --json <file>          also write every match to a JSON file
+      --team-a <w1,w2>       2v2: Team A's two warriors (needs --team-b). Every game of each
+                             mode x difficulty plays this lineup, four AIs, sides swapping
+                             each game; -w and --mirrors do not apply
+      --team-b <w3,w4>       2v2: Team B's two warriors
   -h, --help                 this help
 
 Examples:
@@ -140,6 +149,8 @@ function parseOptions(argv: string[]): SimOptions | null {
       ai: { type: 'string' },
       log: { type: 'boolean' },
       json: { type: 'string' },
+      'team-a': { type: 'string' },
+      'team-b': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
     strict: true,
@@ -150,11 +161,12 @@ function parseOptions(argv: string[]): SimOptions | null {
   const seed = parseWholeNumber(values.seed, DEFAULT_SEED, '--seed', Number.MIN_SAFE_INTEGER);
   const threads = parseWholeNumber(values.threads, defaultThreads(), '--threads', 1);
 
+  const lineup = parseLineup(values['team-a'], values['team-b']);
   // Roster order, whatever order -w lists them in, so a matchup always plays the same games
-  const picked = parseList(values.warriors, PLAYABLE_WARRIOR_IDS, 'warrior');
+  const picked = lineup ? [...new Set([...lineup.teamA, ...lineup.teamB])] : parseList(values.warriors, PLAYABLE_WARRIOR_IDS, 'warrior');
   const warriors = PLAYABLE_WARRIOR_IDS.filter((id) => picked.includes(id));
   const mirrors = values.mirrors ?? false;
-  if (warriors.length < 2 && !mirrors) throw new Error('Pick at least 2 warriors (or add --mirrors)');
+  if (!lineup && warriors.length < 2 && !mirrors) throw new Error('Pick at least 2 warriors (or add --mirrors)');
 
   // The menus call 'standard' "Auto": accept either name
   let modes = parseList(values.modes?.replace(/\bauto\b/gi, 'standard'), ALL_MODES, 'mode');
@@ -188,7 +200,25 @@ function parseOptions(argv: string[]): SimOptions | null {
     json: values.json ?? null,
     threads,
     ai: values.ai === undefined ? 'game' : ai,
+    lineup,
   };
+}
+
+/** --team-a / --team-b: two warriors each (a warrior may appear on both teams), or null for a 1v1 sim */
+function parseLineup(rawA: string | undefined, rawB: string | undefined): TeamLineup | null {
+  if (rawA === undefined && rawB === undefined) return null;
+  if (rawA === undefined || rawB === undefined) throw new Error('2v2 needs both --team-a and --team-b');
+  const team = (raw: string, label: string): [string, string] => {
+    const ids = raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    if (ids.length !== 2) throw new Error(`${label} takes exactly two warriors (got "${raw}")`);
+    for (const id of ids) {
+      if (!PLAYABLE_WARRIOR_IDS.includes(id)) {
+        throw new Error(`Unknown warrior "${id}" in ${label}. Pick from: ${PLAYABLE_WARRIOR_IDS.join(', ')}`);
+      }
+    }
+    return [ids[0], ids[1]];
+  };
+  return { teamA: team(rawA, '--team-a'), teamB: team(rawB, '--team-b') };
 }
 
 // =====================================================================================
@@ -200,10 +230,14 @@ interface MatchJob {
   index: number;
   mode: GameplayMode;
   difficulty: AiDifficulty;
-  /** [team 0 (bottom), team 1 (top)] */
-  warriors: [string, string];
+  /** [team 0 (bottom), team 1 (top)], or a 2v2's four by fighter slot [A0, B0, A1, B1] */
+  warriors: [string, string] | [string, string, string, string];
   noiseShift: number;
   ai: SimAi;
+  /** 2v2: who drives each slot (always four AIs here, routed like the game routes them) */
+  controllers?: SlotController[];
+  /** 2v2: the side (team) the --team-a lineup plays this game */
+  lineupASide?: Team;
 }
 
 function mulberry32(seed: number): () => number {
@@ -241,6 +275,7 @@ function listMatchups(warriors: string[], mirrors: boolean): [string, string][] 
  * whatever else is selected and however many threads run them.
  */
 function buildJobs(options: SimOptions): MatchJob[] {
+  if (options.lineup) return buildTeamJobs(options, options.lineup);
   const jobs: MatchJob[] = [];
   const matchups = listMatchups(options.warriors, options.mirrors);
   for (const mode of options.modes) {
@@ -259,6 +294,34 @@ function buildJobs(options: SimOptions): MatchJob[] {
             ai: options.ai,
           });
         }
+      }
+    }
+  }
+  return jobs;
+}
+
+/** 2v2: the lineup plays `games` times per mode x difficulty, --team-a on side 0 in even games and side 1 in odd ones */
+function buildTeamJobs(options: SimOptions, lineup: TeamLineup): MatchJob[] {
+  const jobs: MatchJob[] = [];
+  const key = `${lineup.teamA.join('+')}|${lineup.teamB.join('+')}`;
+  for (const mode of options.modes) {
+    for (const difficulty of options.difficulties) {
+      for (let game = 0; game < options.games; game++) {
+        const noiseShift = options.exact
+          ? 0
+          : 1 + Math.floor(mulberry32(hashString(`${options.seed}|2v2|${mode}|${difficulty}|${key}|${game}`))() * MAX_NOISE_SHIFT);
+        const lineupASide: Team = game % 2 === 0 ? 0 : 1;
+        const sides: TeamLineup = lineupASide === 0 ? lineup : { teamA: lineup.teamB, teamB: lineup.teamA };
+        jobs.push({
+          index: jobs.length + 1,
+          mode,
+          difficulty,
+          warriors: lineupToSlots(sides),
+          noiseShift,
+          ai: options.ai,
+          controllers: ['ai', 'ai', 'ai', 'ai'],
+          lineupASide,
+        });
       }
     }
   }
@@ -288,7 +351,10 @@ interface MatchResult {
   winner: Team | 'draw';
   end: 'ko' | 'timeup';
   durationSec: number;
-  fighters: [FighterResult, FighterResult];
+  /** By fighter slot: [team 0, team 1], or a 2v2's [A0, B0, A1, B1] */
+  fighters: FighterResult[];
+  /** 2v2: the side the --team-a lineup played */
+  lineupASide?: Team;
 }
 
 function aiView(state: Readonly<GameState>, noiseShift: number): Readonly<GameState> {
@@ -307,8 +373,10 @@ function playMatch(job: MatchJob): MatchResult {
             throw new Error('--ai trained: no trained weights (run npm run train)');
           }
         : computeAiInput;
-  const sim = new GameSimulation(warriors);
-  sim.reset(warriors, 'countdown', mode);
+  const ids: MatchWarriorIds = warriors;
+  const sim = new GameSimulation(ids);
+  sim.reset(ids, 'countdown', mode);
+  const idle = createEmptyPlayerInput();
   // Generous cap: countdown + full clock, with room for every hitstop frame
   const maxSteps = Math.ceil(((COUNTDOWN_SEC + MATCH_DURATION_SEC) / SIMULATION_STEP_SEC) * 4);
   let steps = 0;
@@ -318,9 +386,15 @@ function playMatch(job: MatchJob): MatchResult {
       throw new Error(`Match #${index} (${warriors.join(' vs ')}, ${mode}/${difficulty}, noise ${noiseShift}) never ended`);
     }
     const live = sim.getState();
-    let inputs: [PlayerInput, PlayerInput];
+    let inputs: PlayerInput[];
     if (live.hitstopTimer > 0 || live.phase !== 'playing') {
-      inputs = [createEmptyPlayerInput(), createEmptyPlayerInput()];
+      inputs = live.fighters.map(() => createEmptyPlayerInput());
+    } else if (live.fighters.length > 2) {
+      // 2v2: every slot from its controller, exactly as the game routes them (no players here)
+      const view = aiView(live, noiseShift);
+      inputs = routeSlotInputs(job.controllers ?? ['ai', 'ai', 'ai', 'ai'], { p1: idle, p2: idle }, (slot) =>
+        computeSlotAiInput(view, slot, SIMULATION_STEP_SEC, difficulty, aiInput),
+      );
     } else {
       const view = aiView(live, noiseShift);
       inputs = [
@@ -333,8 +407,8 @@ function playMatch(job: MatchJob): MatchResult {
   }
 
   const end = sim.getState();
-  const fighter = (team: Team): FighterResult => {
-    const f = end.fighters[team];
+  const fighter = (slot: number): FighterResult => {
+    const f = end.fighters[slot];
     return {
       warriorId: f.warriorId,
       hp: f.hp,
@@ -355,7 +429,8 @@ function playMatch(job: MatchJob): MatchResult {
     end: end.status === 'ko' ? 'ko' : 'timeup',
     // Rounded: summed frame times drift (9.016666666666154)
     durationSec: Math.round((MATCH_DURATION_SEC - end.timeRemaining) * 1000) / 1000,
-    fighters: [fighter(0), fighter(1)],
+    fighters: end.fighters.map((_, slot) => fighter(slot)),
+    ...(job.lineupASide === undefined ? {} : { lineupASide: job.lineupASide }),
   };
 }
 
@@ -521,6 +596,7 @@ function progressBar(done: number, total: number, width = 30): string {
 }
 
 function describeMatch(m: MatchResult): string {
+  if (m.fighters.length > 2) return describeTeamMatch(m);
   const [a, b] = m.fighters;
   const names = `${warriorName(a.warriorId)} vs ${warriorName(b.warriorId)}`;
   const result =
@@ -530,6 +606,17 @@ function describeMatch(m: MatchResult): string {
   const hp = `${Math.max(0, Math.round(a.hp))}-${Math.max(0, Math.round(b.hp))} hp`;
   const bucket = `${modeLabel(m.mode)} · ${m.difficulty}`;
   return `  ${dim(`#${String(m.index).padStart(5)}`)}  ${bucket.padEnd(17)} ${names.padEnd(28)} ${result}  ${dim(`${m.durationSec.toFixed(1)}s, ${hp}`)}`;
+}
+
+/** A 2v2 match line: "Cat + Boar vs Witch + Demzo  Blue wins by KO" */
+function describeTeamMatch(m: MatchResult): string {
+  const side = (team: Team) => TEAM_SLOTS[team].map((slot) => warriorName(m.fighters[slot].warriorId)).join(' + ');
+  const hp = (team: Team) => TEAM_SLOTS[team].map((slot) => Math.max(0, Math.round(m.fighters[slot].hp))).join('/');
+  const names = `${side(0)} vs ${side(1)}`;
+  const result =
+    m.winner === 'draw' ? yellow('draw') : `${bold(side(m.winner))} win by ${m.end === 'ko' ? 'KO' : 'time-up'}`;
+  const bucket = `${modeLabel(m.mode)} · ${m.difficulty}`;
+  return `  ${dim(`#${String(m.index).padStart(5)}`)}  ${bucket.padEnd(17)} ${names.padEnd(44)} ${result}  ${dim(`${m.durationSec.toFixed(1)}s, ${hp(0)} vs ${hp(1)} hp`)}`;
 }
 
 // =====================================================================================
@@ -551,18 +638,25 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  const { games, modes, difficulties, warriors, seed } = options;
+  const { games, modes, difficulties, warriors, seed, lineup } = options;
   const jobs = buildJobs(options);
-  const matchups = listMatchups(warriors, options.mirrors).length;
+  const matchups = lineup ? 1 : listMatchups(warriors, options.mirrors).length;
   const perDifficulty = matchups * games;
   const threads = Math.min(options.threads, Math.ceil(jobs.length / CHUNK_SIZE));
 
   console.log();
   console.log(bold(cyan('  DODGEBALL WARRIORS · AI vs AI SIMULATOR')));
-  console.log(
-    `  ${bold(`${num(games)} games per matchup`)}: every warrior fights every other warrior ${num(games)}x ` +
-      dim(`(${matchups} matchups${options.mirrors ? ' incl. mirrors' : ''} × ${num(games)} = ${num(perDifficulty)} matches per difficulty)`),
-  );
+  if (lineup) {
+    console.log(
+      `  ${bold(`2v2 · ${lineupName(lineup.teamA)} vs ${lineupName(lineup.teamB)}`)}: ${num(games)} games per difficulty ` +
+        dim('(four AIs, sides swap every game)'),
+    );
+  } else {
+    console.log(
+      `  ${bold(`${num(games)} games per matchup`)}: every warrior fights every other warrior ${num(games)}x ` +
+        dim(`(${matchups} matchups${options.mirrors ? ' incl. mirrors' : ''} × ${num(games)} = ${num(perDifficulty)} matches per difficulty)`),
+    );
+  }
   for (const mode of modes) {
     const parts = difficulties.map((difficulty) => `${num(perDifficulty)} ${difficulty}`).join(' + ');
     const trained = options.ai === 'trained' || (options.ai === 'game' && hasTrainedPolicyWeights());
@@ -607,7 +701,8 @@ export async function main(argv: string[]): Promise<number> {
     for (const result of results) console.log(describeMatch(result));
   }
 
-  printReport(results, options);
+  if (lineup) printTeamReport(results, options, lineup);
+  else printReport(results, options);
   console.log();
   console.log(dim(`  Simulated ${num(results.length)} matches in ${elapsed.toFixed(1)}s.`));
 
@@ -623,6 +718,7 @@ export async function main(argv: string[]): Promise<number> {
         seed,
         mirrors: options.mirrors,
         exact: options.exact,
+        ...(lineup ? { teamA: lineup.teamA, teamB: lineup.teamB } : {}),
       },
     };
     const body = results.map((m) => '    ' + JSON.stringify(m)).join(',\n');
@@ -709,6 +805,81 @@ function printReport(results: MatchResult[], options: SimOptions): void {
 }
 
 const modeTitle = (mode: GameplayMode) => (mode === 'standard' ? 'AUTO (STANDARD)' : 'CLASSIC');
+
+const lineupName = (ids: readonly string[]) => ids.map(warriorName).join(' + ');
+
+/** 2v2 report: each lineup's win rate per mode x difficulty, then every warrior's per-game numbers */
+function printTeamReport(results: MatchResult[], options: SimOptions, lineup: TeamLineup): void {
+  const nameA = lineupName(lineup.teamA);
+  const nameB = lineupName(lineup.teamB);
+  const slices: Slice[] = [];
+  for (const mode of options.modes) {
+    for (const difficulty of options.difficulties) {
+      slices.push({
+        row: `${modeLabel(mode)} · ${difficulty}`,
+        column: '',
+        title: '',
+        matches: results.filter((m) => m.mode === mode && m.difficulty === difficulty),
+      });
+    }
+  }
+  if (slices.length > 1) slices.push({ row: 'TOTAL', column: '', title: '', matches: results });
+
+  printSection('2v2 RESULTS', `${nameA} vs ${nameB} · ${num(results.length)} matches`);
+  printHeading('OVERVIEW', '(lineup win rates over decided games; sides swap every game)');
+  printTable(
+    ['MODE · DIFFICULTY', 'MATCHES', 'KO', 'TIME-UP', 'DRAWS', 'AVG LENGTH', `A: ${nameA}`, `B: ${nameB}`],
+    slices.map((slice) => {
+      const ms = slice.matches;
+      const kos = ms.filter((m) => m.end === 'ko').length;
+      const draws = ms.filter((m) => m.winner === 'draw').length;
+      const aWins = ms.filter((m) => m.winner !== 'draw' && m.winner === m.lineupASide).length;
+      const decided = ms.length - draws;
+      const avgLen = ms.length === 0 ? 0 : ms.reduce((sum, m) => sum + m.durationSec, 0) / ms.length;
+      const row = [
+        slice.row,
+        num(ms.length),
+        pct(kos, ms.length),
+        pct(ms.length - kos, ms.length),
+        num(draws),
+        `${avgLen.toFixed(1)}s`,
+        winRate(aWins, decided),
+        winRate(decided - aWins, decided),
+      ];
+      return slice.row === 'TOTAL' ? row.map(bold) : row;
+    }),
+  );
+
+  // Every lineup member by its place in the lineup (a warrior can be on both teams)
+  const members: { label: string; lineupSide: 'A' | 'B'; index: 0 | 1 }[] = [
+    { label: `A1 ${warriorName(lineup.teamA[0])}`, lineupSide: 'A', index: 0 },
+    { label: `A2 ${warriorName(lineup.teamA[1])}`, lineupSide: 'A', index: 1 },
+    { label: `B1 ${warriorName(lineup.teamB[0])}`, lineupSide: 'B', index: 0 },
+    { label: `B2 ${warriorName(lineup.teamB[1])}`, lineupSide: 'B', index: 1 },
+  ];
+  const slotOf = (m: MatchResult, side: 'A' | 'B', index: 0 | 1) => {
+    const team: Team = side === 'A' ? (m.lineupASide ?? 0) : m.lineupASide === 1 ? 0 : 1;
+    return TEAM_SLOTS[team][index];
+  };
+  printHeading('PER-GAME AVERAGES · all 2v2 games');
+  printTable(
+    ['WARRIOR', 'GAMES', 'DAMAGE', 'HITS', 'THROWS', 'SPECIALS', 'DODGES', 'STILL UP AT THE END'],
+    members.map(({ label, lineupSide, index }) => {
+      const fs = results.map((m) => m.fighters[slotOf(m, lineupSide, index)]);
+      const sum = (pick: (f: FighterResult) => number) => fs.reduce((total, f) => total + pick(f), 0);
+      return [
+        label,
+        num(fs.length),
+        per(sum((f) => f.damageDealt), fs.length),
+        per(sum((f) => f.hitsLanded), fs.length),
+        per(sum((f) => f.projectilesThrown), fs.length),
+        per(sum((f) => f.specialsUsed), fs.length),
+        per(sum((f) => f.dodges), fs.length),
+        pct(fs.filter((f) => f.hp > 0).length, fs.length),
+      ];
+    }),
+  );
+}
 
 function printSection(title: string, subtitle: string): void {
   const rule = '═'.repeat(76);

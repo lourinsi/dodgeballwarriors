@@ -1,4 +1,7 @@
 import { useImperativeHandle, useRef, type Ref } from 'react';
+import { localPlayersTeamOf } from '../engine/teams';
+import type { Team } from '../engine/types';
+import { getWarriorDefinition } from '../engine/warriors/registry';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
 import type { ProjectedCombatEvent } from '../scene/BattleEntities';
@@ -15,6 +18,7 @@ type PopupVariant =
   | 'dodge'
   | 'block'
   | 'ko'
+  | 'down'
   | 'ink'
   | 'wind'
   | 'sonic'
@@ -99,13 +103,22 @@ export function CombatPopups({
 
       return {
         spawn(projected) {
-          const { matchMode, localTeam } = session.input.getConfig();
-          const matchStatus = session.simulation.getState().status;
+          const { matchMode, localTeam, slotControllers } = session.input.getConfig();
+          const live = session.simulation.getState();
+          const matchStatus = live.status;
+          // Whose damage numbers read as "you got hurt": the local player's team (2v2: the team every
+          // local player is on, if they share one)
+          const hurtTeam: Team | null =
+            live.fighters.length > 2
+              ? localPlayersTeamOf(slotControllers.slice(0, live.fighters.length))
+              : matchMode === 'solo' || matchMode === 'online'
+                ? localTeam
+                : null;
 
           for (const { event, px, py } of projected) {
             switch (event.type) {
               case 'hit': {
-                const localHurt = (matchMode === 'solo' || matchMode === 'online') && event.target === localTeam;
+                const localHurt = hurtTeam !== null && event.target === hurtTeam;
                 const jitterX = (Math.random() - 0.5) * 26;
                 show(
                   `-${Math.round(event.damage)}`,
@@ -261,6 +274,11 @@ export function CombatPopups({
                   `${(py - 10).toFixed(1)}px`,
                   broken,
                 );
+                break;
+              }
+              case 'fighter_down': {
+                // 2v2: one warrior is out, the match goes on (the big K.O. slam waits for the team)
+                show(`💀 ${getWarriorDefinition(event.warriorId).name.toUpperCase()} DOWN!`, 'down', `${px.toFixed(1)}px`, `${(py - 18).toFixed(1)}px`);
                 break;
               }
               case 'ko': {

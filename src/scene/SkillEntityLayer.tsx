@@ -4,14 +4,24 @@ import { AdditiveBlending, DoubleSide, type Group, type Mesh, type MeshBasicMate
 import { FIGHTER_RADIUS } from '../engine/constants';
 import type { GameSimulation } from '../engine/simulation';
 import { DIVINE_AEGIS_TUNING, FLICK_TUNING } from '../engine/skills/pass1Skills';
-import type { SkillEntitySnapshot, Team } from '../engine/types';
+import { teamOfSlot } from '../engine/teams';
+import type { FighterId, SkillEntitySnapshot } from '../engine/types';
 import { GK_PARRY_SWING_SEC } from '../engine/warriors/constants/gods_knight_skills';
 import { GodsHandLayer } from './GodsHandLayer';
 import { TentacleSlapLayer } from './TentacleSlapLayer';
 import { AegisShield } from './warriors/GodsKnightRig';
 import { Blob, Torus } from './warriors/rigParts';
 
-const OWNER_SLOTS: readonly Team[] = [0, 1];
+/** Fighter slots that can own a world entity drawn here (a 1v1 has 0 and 1; a 2v2 adds 2 and 3) */
+const MAX_OWNERS = 4;
+const OWNER_SLOT_LISTS: readonly (readonly FighterId[])[] = [[], [0], [0, 1], [0, 1, 2], [0, 1, 2, 3]];
+/** Team 0 faces -Z (its shields and flicks rest turned around) */
+function restAngle(slot: FighterId): number {
+  return teamOfSlot(slot) === 0 ? Math.PI : 0;
+}
+function nulls<T>(): (T | null)[] {
+  return new Array<T | null>(MAX_OWNERS).fill(null);
+}
 
 // Divine Aegis visual offsets in entity-local space (+Z = entity.facing). The entity already
 // sits DIVINE_AEGIS_TUNING.offsetDistance ahead of God's Knight, so the drawn shield stays 0.5 out.
@@ -70,31 +80,37 @@ function flickSweepProgress(elapsed: number): number {
  * directly from their `SkillEntitySnapshot` transform, hitbox, lifecycle `state`, and `skillId`
  * without polling warrior-specific booleans.
  */
-export function SkillEntityLayer({ simulation }: { simulation: GameSimulation }) {
+export function SkillEntityLayer({
+  simulation,
+  fighterCount = 2,
+}: {
+  simulation: GameSimulation;
+  /** Fighters in the match (2 for a 1v1, 4 for a 2v2): one world-entity rig per fighter slot */
+  fighterCount?: number;
+}) {
+  const OWNER_SLOTS = OWNER_SLOT_LISTS[Math.max(0, Math.min(MAX_OWNERS, fighterCount))];
   // Divine Aegis world-entity refs (indexed by owner slot so raise/drop scale eases smoothly)
-  const aegisRootRefs = useRef<(Group | null)[]>([null, null]);
-  const aegisShieldRefs = useRef<(Group | null)[]>([null, null]);
-  const aegisGlowRefs = useRef<(Mesh | null)[]>([null, null]);
-  const aegisGlowMatRefs = useRef<(MeshBasicMaterial | null)[]>([null, null]);
-  const aegisStateRef = useRef<[AegisSlotState, AegisSlotState]>([
-    { scale: 0, lastX: 0, lastY: 0, lastZ: 0, lastAngle: Math.PI },
-    { scale: 0, lastX: 0, lastY: 0, lastZ: 0, lastAngle: 0 },
-  ]);
+  const aegisRootRefs = useRef<(Group | null)[]>(nulls<Group>());
+  const aegisShieldRefs = useRef<(Group | null)[]>(nulls<Group>());
+  const aegisGlowRefs = useRef<(Mesh | null)[]>(nulls<Mesh>());
+  const aegisGlowMatRefs = useRef<(MeshBasicMaterial | null)[]>(nulls<MeshBasicMaterial>());
+  const aegisStateRef = useRef<AegisSlotState[]>(
+    Array.from({ length: MAX_OWNERS }, (_, slot) => ({ scale: 0, lastX: 0, lastY: 0, lastZ: 0, lastAngle: restAngle(slot) })),
+  );
 
   // Flick world-entity refs (indexed by owner slot)
-  const flickRootRefs = useRef<(Group | null)[]>([null, null]);
-  const flickSweepRefs = useRef<(Group | null)[]>([null, null]);
-  const flickArmRefs = useRef<(Mesh | null)[][]>([[], []]);
-  const flickSuckerRefs = useRef<(Mesh | null)[][]>([[], []]);
-  const flickTrailMatRefs = useRef<(MeshBasicMaterial | null)[]>([null, null]);
-  const flickSmearRefs = useRef<(Group | null)[]>([null, null]);
-  const flickSmearMatRefs = useRef<(MeshBasicMaterial | null)[]>([null, null]);
-  const flickFlashRefs = useRef<(Mesh | null)[]>([null, null]);
-  const flickFlashMatRefs = useRef<(MeshBasicMaterial | null)[]>([null, null]);
-  const flickStateRef = useRef<[FlickSlotState, FlickSlotState]>([
-    { lastX: 0, lastY: 0, lastZ: 0, lastAngle: Math.PI },
-    { lastX: 0, lastY: 0, lastZ: 0, lastAngle: 0 },
-  ]);
+  const flickRootRefs = useRef<(Group | null)[]>(nulls<Group>());
+  const flickSweepRefs = useRef<(Group | null)[]>(nulls<Group>());
+  const flickArmRefs = useRef<(Mesh | null)[][]>(Array.from({ length: MAX_OWNERS }, () => []));
+  const flickSuckerRefs = useRef<(Mesh | null)[][]>(Array.from({ length: MAX_OWNERS }, () => []));
+  const flickTrailMatRefs = useRef<(MeshBasicMaterial | null)[]>(nulls<MeshBasicMaterial>());
+  const flickSmearRefs = useRef<(Group | null)[]>(nulls<Group>());
+  const flickSmearMatRefs = useRef<(MeshBasicMaterial | null)[]>(nulls<MeshBasicMaterial>());
+  const flickFlashRefs = useRef<(Mesh | null)[]>(nulls<Mesh>());
+  const flickFlashMatRefs = useRef<(MeshBasicMaterial | null)[]>(nulls<MeshBasicMaterial>());
+  const flickStateRef = useRef<FlickSlotState[]>(
+    Array.from({ length: MAX_OWNERS }, (_, slot) => ({ lastX: 0, lastY: 0, lastZ: 0, lastAngle: restAngle(slot) })),
+  );
 
   const elapsedRef = useRef(0);
 
@@ -104,9 +120,9 @@ export function SkillEntityLayer({ simulation }: { simulation: GameSimulation })
     const t = elapsedRef.current;
     const state = simulation.getState();
 
-    const activeAegis: [SkillEntitySnapshot | null, SkillEntitySnapshot | null] = [null, null];
-    const activeFlick: [SkillEntitySnapshot | null, SkillEntitySnapshot | null] = [null, null];
-    const fadingFlick: [SkillEntitySnapshot | null, SkillEntitySnapshot | null] = [null, null];
+    const activeAegis = nulls<SkillEntitySnapshot>();
+    const activeFlick = nulls<SkillEntitySnapshot>();
+    const fadingFlick = nulls<SkillEntitySnapshot>();
 
     for (const entity of state.skillEntities) {
       if (entity.state === 'expired') continue;
@@ -129,6 +145,7 @@ export function SkillEntityLayer({ simulation }: { simulation: GameSimulation })
 
       const entity = activeAegis[ownerId];
       const owner = state.fighters[ownerId];
+      if (!owner) continue;
       const isKo = owner.hp <= 0;
 
       if (entity && !isKo) {
@@ -214,6 +231,7 @@ export function SkillEntityLayer({ simulation }: { simulation: GameSimulation })
       if (!root) continue;
 
       const owner = state.fighters[ownerId];
+      if (!owner) continue;
       const isKo = owner.hp <= 0;
       const live = isKo ? null : activeFlick[ownerId];
       const fading = isKo ? null : fadingFlick[ownerId];
@@ -245,7 +263,7 @@ export function SkillEntityLayer({ simulation }: { simulation: GameSimulation })
       root.rotation.set(0, slot.lastAngle, 0);
 
       // Sweep side-to-side across the C (the side mirrors per owner so both players read it the same way)
-      const mirror = ownerId === 0 ? 1 : -1;
+      const mirror = teamOfSlot(ownerId) === 0 ? 1 : -1;
       if (sweep) {
         sweep.visible = live !== null;
         if (live) {

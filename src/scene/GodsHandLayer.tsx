@@ -1,7 +1,6 @@
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three';
-import { PLAYER_MAX_X } from '../engine/constants';
 import {
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_LINGER_SEC,
@@ -12,6 +11,8 @@ import {
   GODS_HAND_THROW_SEC,
 } from '../engine/warriors/constants/gods_knight_skills';
 import type { GameSimulation } from '../engine/simulation';
+import { teamOfSlot } from '../engine/teams';
+import type { FighterState } from '../engine/types';
 
 const GOLD = '#f2c14e';
 const GOLD_EMISSIVE = '#c98a00';
@@ -19,7 +20,8 @@ const SLOTS = [0, 1, 2, 3] as const;
 /** Height the slam fist drops from */
 const SLAM_START_Y = 7.5;
 /** Where the edge punch winds up, just outside the court wall */
-const PUNCH_START_X = PLAYER_MAX_X + 1.7;
+/** The edge punch winds up this far outside the fighters' lane (past the side wall) */
+const PUNCH_START_PAST_LANE = 1.7;
 
 function easeInCubic(p: number): number {
   return p * p * p;
@@ -93,6 +95,26 @@ function GauntletFist() {
  * (`position`, `hitbox`, `state`, `elapsed`, `data.edge`, `data.hit`) with zero
  * warrior-specific boolean polling.
  */
+/**
+ * The enemy a God's Hand works on: the only one in a 1v1; in a 2v2 the enemy of its caster nearest
+ * the hand (the one it is punching or throwing)
+ */
+function handTarget(fighters: readonly FighterState[], ownerId: number, x: number, z: number): FighterState {
+  const ownerTeam = teamOfSlot(ownerId);
+  if (fighters.length <= 2) return fighters[ownerTeam === 0 ? 1 : 0];
+  let best = fighters[ownerTeam === 0 ? 1 : 0];
+  let bestD2 = Infinity;
+  for (const f of fighters) {
+    if (f.team === ownerTeam) continue;
+    const d2 = (f.x - x) * (f.x - x) + (f.z - z) * (f.z - z);
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = f;
+    }
+  }
+  return best;
+}
+
 export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
   const rootRefs = useRef<(Group | null)[]>([]);
   const slamRuneRefs = useRef<(Group | null)[]>([]);
@@ -104,6 +126,7 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
 
   useFrame(() => {
     const state = simulation.getState();
+    const punchStartX = simulation.getCourt().playerMaxX + PUNCH_START_PAST_LANE;
     let slotIdx = 0;
     for (const entity of state.skillEntities) {
       if (entity.skillId !== 'gods_hand' || entity.state === 'expired') continue;
@@ -113,7 +136,7 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
       if (!root) continue;
       root.visible = true;
 
-      const target = state.fighters[entity.ownerId === 0 ? 1 : 0];
+      const target = handTarget(state.fighters, entity.ownerId, entity.position.x, entity.position.z);
       const age = entity.elapsed;
       const handX = entity.position.x;
       const handZ = entity.position.z;
@@ -186,7 +209,7 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
         const grow = (0.3 + 0.7 * easeOutCubic(raise)) * slamRadiusScale;
         fist.scale.set(1.75 * grow, 1.75 * grow, 1.75 * grow * squash);
       } else {
-        const windX = edge * PUNCH_START_X;
+        const windX = edge * punchStartX;
         const jabX = handX;
         let x: number;
         if (after <= 0) {

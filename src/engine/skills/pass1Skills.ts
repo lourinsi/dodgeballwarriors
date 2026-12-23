@@ -15,7 +15,8 @@
  *  - Zero warrior-name / warrior-type checks; all lookups route through `ownerId`,
  *    `resolveClosestEnemy(actor, entities)`, SkillEntity tags, and world geometry.
  */
-import { HITSTOP_HIT_SEC, PLAYER_MAX_X } from '../constants';
+import { HITSTOP_HIT_SEC } from '../constants';
+import { courtLandmarkX } from '../court';
 import { isReflectImmune } from '../combatHooks';
 import {
   GK_AEGIS_COOLDOWN_SEC,
@@ -80,6 +81,7 @@ import {
   type SkillHitbox,
 } from '../skillEntity';
 import type { GameSimulation } from '../simulation';
+import { teamOfSlot } from '../teams';
 import type { FighterState, Projectile, Team } from '../types';
 
 function clamp(v: number, min: number, max: number): number {
@@ -97,7 +99,7 @@ const DEG = Math.PI / 180;
  * still-unresolved `extending` entity `attacker` (tags read generically; never warrior names).
  */
 export function isHaltableByDefense(attacker: Readonly<SkillEntity>, defense: Readonly<SkillEntity>): boolean {
-  if (attacker.ownerId === defense.ownerId) return false;
+  if (attacker.ownerTeam === defense.ownerTeam) return false;
   if (defense.state !== 'active') return false;
   if (!hasSkillTag(defense, 'blocker') && !hasSkillTag(defense, 'reflector')) return false;
   if (attacker.state !== 'extending' || !hasSkillTag(attacker, 'extending')) return false;
@@ -296,7 +298,7 @@ export const DIVINE_AEGIS_SKILL: SkillDefinition = {
 
     const attacker = sim.getFighterById(other.ownerId);
     swingDivineAegisEntity(self, attacker.x - self.position.x, attacker.z - self.position.z);
-    sim.emitEvent({ type: 'shield_deflect', team: self.ownerId, x: contact.x, z: contact.z });
+    sim.emitEvent({ type: 'shield_deflect', team: self.ownerTeam, x: contact.x, z: contact.z });
     if (TENTACLE_BLOCKED_STUN_ENABLED) {
       sim.stun(attacker, TENTACLE_BLOCKED_STUN_SEC, attacker.x, attacker.z);
     }
@@ -445,7 +447,7 @@ export function recordFlickContact(
     if (Math.abs(sideX) > 1e-6) entity.data.flickDir = sideX > 0 ? 1 : -1;
   }
   sim.addHitstop(HITSTOP_HIT_SEC);
-  sim.emitEvent({ type: 'tentacle_deflect', team: entity.ownerId, x: contactX, z: contactZ, kind, segment });
+  sim.emitEvent({ type: 'tentacle_deflect', team: entity.ownerTeam, x: contactX, z: contactZ, kind, segment });
 }
 
 /**
@@ -596,6 +598,8 @@ export const FLICK_ARMED_SKILL: SkillDefinition = {
 
 /** Minimal read-only shapes the Flick threat predictor needs (live sim objects and AI snapshots both fit). */
 export interface FlickThreatOwner {
+  /** The owner's fighter slot (its team's number in 1v1; absent reads as the team) */
+  readonly id?: number;
   readonly team: Team;
   readonly x: number;
   readonly z: number;
@@ -618,7 +622,7 @@ export function virtualFlickZone(owner: FlickThreatOwner): SkillEntity {
   return {
     id: 0,
     skillId: 'flick',
-    ownerId: owner.team,
+    ownerId: owner.id ?? owner.team,
     slot: 'W',
     position: { x, y: 0, z },
     velocity: { x: 0, y: 0, z: 0 },
@@ -681,7 +685,7 @@ export function predictFlickContactSec(
   }
 
   for (const e of entities) {
-    if (e.ownerId === owner.team || e.state !== 'extending' || !e.tags.includes('extending')) continue;
+    if (teamOfSlot(e.ownerId) === owner.team || e.state !== 'extending' || !e.tags.includes('extending')) continue;
     if (e.data.thrustResolved === true || e.hitbox.kind !== 'ray' || e.tags.includes('unblockable')) continue;
     const dir = e.facing.z >= 0 ? 1 : -1;
     const startZ = e.position.z;
@@ -692,7 +696,7 @@ export function predictFlickContactSec(
       ...zone,
       id: -1,
       ownerId: e.ownerId,
-      ownerTeam: e.ownerId,
+      ownerTeam: teamOfSlot(e.ownerId),
       tags: ['extending'],
       state: 'extending',
       hitbox: ray,
@@ -905,11 +909,8 @@ export const TENTACLE_SLAP_SKILL: SkillDefinition = {
         if (sim.applySolarWindToTentacleEntity(entity, dt)) {
           return;
         }
-        const laneX = clamp(
-          entity.position.x + Number(entity.data.windSkew ?? 0),
-          -PLAYER_MAX_X,
-          PLAYER_MAX_X,
-        );
+        const playerMaxX = sim.getCourt().playerMaxX;
+        const laneX = clamp(entity.position.x + Number(entity.data.windSkew ?? 0), -playerMaxX, playerMaxX);
         entity.data.laneX = laneX;
         entity.data.tipX = laneX;
         entity.data.prevTipX = laneX;
@@ -929,12 +930,13 @@ export const TENTACLE_SLAP_SKILL: SkillDefinition = {
       }
       const prevTip = Number(entity.data.tipX ?? laneX);
       entity.data.prevTipX = prevTip;
+      const playerMaxX = sim.getCourt().playerMaxX;
       const step =
-        tentacleSweepTipX(laneX, sweepDir, tentacleSweepProgress(entity.elapsed, sweepStartAt)) -
-        tentacleSweepTipX(laneX, sweepDir, tentacleSweepProgress(entity.elapsed - dt, sweepStartAt));
+        tentacleSweepTipX(laneX, sweepDir, tentacleSweepProgress(entity.elapsed, sweepStartAt), playerMaxX) -
+        tentacleSweepTipX(laneX, sweepDir, tentacleSweepProgress(entity.elapsed - dt, sweepStartAt), playerMaxX);
       const windStep = sim.solarWindSweepStepForEntity(entity, prevTip, step, dt);
       if (entity.state !== 'sweeping') return;
-      const tip = clamp(prevTip + windStep, -PLAYER_MAX_X, PLAYER_MAX_X);
+      const tip = clamp(prevTip + windStep, -playerMaxX, playerMaxX);
       entity.data.tipX = tip;
 
       // The sweep arc runs from the base out to its reach (a blocked one: knocked back from the contact)
@@ -970,7 +972,7 @@ export const TENTACLE_SLAP_SKILL: SkillDefinition = {
   },
 
   onCollideWarrior(self: SkillEntity, warrior: FighterState, sim: GameSimulation): void {
-    const targetKey = `warrior:${warrior.team}`;
+    const targetKey = `warrior:${warrior.id}`;
     if (self.hitTargetIds.has(targetKey)) return;
     const targetZ = Number(self.data.targetZ ?? 0);
     if (Math.abs(warrior.z - targetZ) > warrior.radius + 0.3) return;
@@ -998,7 +1000,8 @@ export const TENTACLE_SLAP_SKILL: SkillDefinition = {
     }
 
     if (self.state === 'sweeping') {
-      if (self.data.sweepHit) return;
+      // One sweep, one hit in 1v1; in a 2v2 it lashes each enemy it crosses once (hitTargetIds)
+      if (self.data.sweepHit && !sim.isTeamMatch()) return;
       if (Number(self.data.tipX) === Number(self.data.prevTipX)) return;
       self.hitTargetIds.add(targetKey);
       sim.landTentacleForEntity(owner, warrior, self, true);
@@ -1086,7 +1089,7 @@ export function finalizeTentacleSlapPostCollision(entity: SkillEntity, sim: Game
       entity.data.thrustResolved = true;
       sim.emitEvent({
         type: 'tentacle_slap',
-        team: entity.ownerId,
+        team: entity.ownerTeam,
         x: Number(entity.data.haltX ?? laneX),
         z: Number(entity.data.haltZ ?? entity.position.z),
         hit: false,
@@ -1103,7 +1106,7 @@ export function finalizeTentacleSlapPostCollision(entity: SkillEntity, sim: Game
         entity.data.thrustResolved = true;
         sim.emitEvent({
           type: 'tentacle_slap',
-          team: entity.ownerId,
+          team: entity.ownerTeam,
           x: Number(entity.data.laneX ?? entity.position.x),
           z: Number(entity.data.targetZ ?? 0),
           hit: false,
@@ -1158,8 +1161,10 @@ export const GODS_HAND_SKILL: SkillDefinition = {
     const owner = sim.getFighterById(entity.ownerId);
     const opponent = sim.getOpponentById(entity.ownerId);
     const targetX = owner.x;
-    const edge: -1 | 0 | 1 = Math.abs(targetX) < GODS_HAND_EDGE_X ? 0 : targetX < 0 ? -1 : 1;
-    const handX = edge === 0 ? targetX : edge * GODS_HAND_PUNCH_X;
+    // The edge zone and the punch spot sit by the side walls (stretched with a 2v2's wider court)
+    const court = sim.getCourt();
+    const edge: -1 | 0 | 1 = Math.abs(targetX) < courtLandmarkX(GODS_HAND_EDGE_X, court) ? 0 : targetX < 0 ? -1 : 1;
+    const handX = edge === 0 ? targetX : edge * courtLandmarkX(GODS_HAND_PUNCH_X, court);
     const handZ = sim.skillTargetZ(opponent);
 
     entity.position.x = handX;
@@ -1214,7 +1219,7 @@ export const GODS_HAND_SKILL: SkillDefinition = {
     // in `startup`, and any enemy `extending` / `sweep` attack mid-thrust or mid-sweep (straight into
     // its own `onCancel` wind-down, e.g. Tentacle Slap -> `retracting`: hitboxes dead, hooks stripped).
     if (self.state !== 'active' || !hasSkillTag(self, 'canceler')) return;
-    if (other.ownerId === self.ownerId) return;
+    if (other.ownerTeam === self.ownerTeam) return;
     if (other.state === 'startup') {
       sim.skillEntities.cancelEntity(other.id, 'cancelled_by_canceler', sim);
       return;
@@ -1223,13 +1228,13 @@ export const GODS_HAND_SKILL: SkillDefinition = {
       (other.state === 'extending' || other.state === 'sweeping') &&
       (hasSkillTag(other, 'extending') || hasSkillTag(other, 'sweep'));
     if (striking && sim.skillEntities.cancelEntity(other.id, 'cancelled_by_canceler', sim)) {
-      sim.emitEvent({ type: 'interrupt', team: other.ownerId, x: other.position.x, z: other.position.z });
+      sim.emitEvent({ type: 'interrupt', team: other.ownerTeam, x: other.position.x, z: other.position.z });
     }
   },
 
   onCollideWarrior(self: SkillEntity, warrior: FighterState, sim: GameSimulation): void {
     if (self.state !== 'active') return;
-    const targetKey = `warrior:${warrior.team}`;
+    const targetKey = `warrior:${warrior.id}`;
     if (self.hitTargetIds.has(targetKey)) return;
 
     self.hitTargetIds.add(targetKey);
@@ -1237,7 +1242,9 @@ export const GODS_HAND_SKILL: SkillDefinition = {
     self.data.hit = true;
     const owner = sim.getFighterById(self.ownerId);
     sim.resolveGodsHandForEntity(owner, self, warrior);
-    sim.skillEntities.transitionState(self, 'fading');
+    // 1v1: one fighter to crush. 2v2: it stays live through this collision pass so a second enemy
+    // under the same hand is crushed too; finalizeGodsHandPostCollision fades it right after
+    if (!sim.isTeamMatch()) sim.skillEntities.transitionState(self, 'fading');
   },
 
   onCancel(entity: SkillEntity, reason: SkillCancelReason, sim: GameSimulation): void {
@@ -1255,6 +1262,11 @@ export const GODS_HAND_SKILL: SkillDefinition = {
 /** If God's Hand reached its `active` impact frame without overlapping any enemy warrior, emit whiff and fade. */
 export function finalizeGodsHandPostCollision(entity: SkillEntity, sim: GameSimulation): void {
   if (entity.state !== 'active') return;
+  // 2v2: it landed on one or both enemies this pass (each already crushed): it fades now
+  if (entity.data.hit === true) {
+    sim.skillEntities.transitionState(entity, 'fading');
+    return;
+  }
   entity.data.resolved = true;
   entity.data.hit = false;
   const owner = sim.getFighterById(entity.ownerId);

@@ -21,6 +21,7 @@ export function SelectStage({ session, localTeam }: { session: GameSession; loca
     const selecting = session.getFlow().phase === 'select';
     const lessAnim = gameSettings.getSnapshot().lessAnimation;
     turntable.localTeam = localTeam;
+    turntable.selecting = selecting;
 
     // Warriors glide onto the pedestals (fast) and back to their baselines when it ends
     const target = selecting ? 1 : 0;

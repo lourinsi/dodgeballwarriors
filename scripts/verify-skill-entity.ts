@@ -128,6 +128,16 @@ import { WINION_LIFESPAN_SEC } from '../src/engine/warriors/constants/witch_skil
 import { sunrayTickDamage } from '../src/engine/warriors/sunray';
 import { NET_PROTOCOL_VERSION } from '../src/net/protocol';
 import {
+  verifyDuelUntouchedByTeamPlay,
+  verifyTeamControllers,
+  verifyTeamCourt,
+  verifyTeamKnockouts,
+  verifyTeamPassThroughNoFriendlyFire,
+  verifyTeamReactiveScoping,
+  verifyTeamSharedHitboxes,
+  verifyTeamWitchRitual,
+} from './verify-team-play';
+import {
   TENTACLE_BLOCK_KNOCKBACK,
   TENTACLE_DEFLECT_SPEED_MULT,
   TENTACLE_SLAP_DAMAGE,
@@ -9143,6 +9153,14 @@ export async function main(): Promise<number> {
       verifyQuickStepClearsSkeletons,
     );
     runTest('Skill Bank: Homing Ball, Fartboy & Vibrate archived as pure data, imported by nothing in src/', verifySkillBankArchive);
+    runTest('2v2 court: 1.2x the 1v1 width (walls and lane), two evenly spaced spawns a side, 1v1 court untouched', verifyTeamCourt);
+    runTest('2v2 teammates: no collision (stack and walk through each other), zero friendly fire (ball, Winion, Ink, Hellfire, Sunray)', verifyTeamPassThroughNoFriendlyFire);
+    runTest('2v2 shared hitboxes: one Ink glob / Hellfire column / Sunray beam over both enemies hits each of them independently', verifyTeamSharedHitboxes);
+    runTest('2v2 Witch Ritual: buffs her living teammate inside the circle (never an enemy), only she pays its HP', verifyTeamWitchRitual);
+    runTest('2v2 KO: one down plays on 1v2 (no controls / hitbox, summons gone, aim + AI turn), both down ends it; time-up by team HP', verifyTeamKnockouts);
+    runTest('2v2 reactive Ws (Quick Step, Flick, Soul Siphon, Solar Wind, Divine Aegis) ignore shots strictly at a teammate', verifyTeamReactiveScoping);
+    runTest('2v2 controllers: presets, duplicate-free P1 / P2, per-slot input & AI routing, fresh / reset / snapshot replays bit-identical', verifyTeamControllers);
+    runTest('1v1 untouched by team play: slot AI = 1v1 AI, no 2v2-only fields, a KO still ends the round', verifyDuelUntouchedByTeamPlay);
     runTest(
       `Skeleton Ball: straight throw, hit / side wall knocked back ${hop} into its Skeleton, passing through enemy shots, back-wall shatter (skull bounce ${bounce}), Flick & Aegis returns`,
       verifySkeletonBallRework,

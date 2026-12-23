@@ -3,10 +3,8 @@ import { AdditiveBlending, DynamicDrawUsage, type BufferGeometry, type Group, ty
 import { getTeamPalette } from '../../engine/constants';
 import { gameSettings } from '../../game/settings';
 import { SOS_CHANNEL_MAX_SEC } from '../../engine/warriors/constants/fastboy_skills';
-import type { GameSimulation } from '../../engine/simulation';
-import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Chain, Cloth, Cylinder, KoEye, SquintEye, Torus, Wrap } from './rigParts';
 
 const YELLOW = '#ffe11a';
@@ -45,7 +43,7 @@ const FASTBOY_ULT: UltSignalStyle = { glow: '#22d3ee', tint: '#a5f3fc', tintMix:
 
 /** Energetic wedge-shaped speedster: googly eyes, goggles, big green sneakers, streamlined scarf */
 
-export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function FastBoyRig({ simulation, team, slot = team }: RigProps) {
   const refs = useRigRefs();
   const ultParts = useUltParts();
   const palette = getTeamPalette(team);
@@ -228,7 +226,7 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
   }, [arcCore, arcGlow]);
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={FASTBOY_ULT} ultParts={ultParts}>
+    <WarriorShell simulation={simulation} team={team} slot={slot} refs={refs} animate={animate} ultSignal={FASTBOY_ULT} ultParts={ultParts}>
       {/* ---- Speed of Sound FX (hidden until supersonic) ---- */}
       <group ref={sonicRef} visible={false}>
         {Array.from({ length: STREAKS }).map((_, i) => (

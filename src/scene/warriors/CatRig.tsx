@@ -1,10 +1,8 @@
 import { useCallback, useRef } from 'react';
 import type { Group } from 'three';
 import { getTeamPalette } from '../../engine/constants';
-import type { GameSimulation } from '../../engine/simulation';
-import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import {
   Blob,
   Box,
@@ -67,7 +65,7 @@ const CAT_ULT: UltSignalStyle = { glow: '#ffb020', tint: '#ffd166', tintMix: 0.4
  * ear bow, flowing scarf, gold-trim brawler vest, bandage wraps, yarn ball).
  */
 
-export function CatRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function CatRig({ simulation, team, slot = team }: RigProps) {
   const refs = useRigRefs();
   const ultParts = useUltParts();
   const palette = getTeamPalette(team);
@@ -139,7 +137,7 @@ export function CatRig({ simulation, team }: { simulation: GameSimulation; team:
   );
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={CAT_ULT} ultParts={ultParts}>
+    <WarriorShell simulation={simulation} team={team} slot={slot} refs={refs} animate={animate} ultSignal={CAT_ULT} ultParts={ultParts}>
       {/* ===================== LEGS (hip pivots) ===================== */}
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.14, 0.33, 0]}>

@@ -8,10 +8,10 @@
  *  - Zero warrior-name or warrior-type checks inside SkillEntityManager; all lookups go
  *    through `ownerId`, `resolveClosestEnemy(actor, entities)`, and `SkillEntity` tags.
  */
-import { PLAYER_MAX_X, PLAYER_MIN_X } from './constants';
 import { isDamageReductionImmune, isSizeReductionImmune, type PositionedTeamEntity, type TickHitGuard } from './combatHooks';
 import type { GameSimulation } from './simulation';
-import type { FighterState, Team } from './types';
+import { teamOfSlot } from './teams';
+import type { FighterId, FighterState, Team } from './types';
 
 // =====================================================================================
 // 1. Core SkillEntity Types
@@ -114,7 +114,7 @@ export type SkillHitbox =
 
 export interface SkillEntityLinks {
   linkedEntityId: number | null;
-  linkedWarriorId?: Team | null;
+  linkedWarriorId?: FighterId | null;
 }
 
 export type SkillEntityDataValue = number | boolean | string | null;
@@ -140,7 +140,8 @@ export type SkillCancelReason =
 export interface SkillEntity extends PositionedTeamEntity {
   readonly id: number;
   readonly skillId: string;
-  readonly ownerId: Team;
+  /** The fighter (slot) that cast it; `ownerTeam` is that fighter's team (the same number in 1v1) */
+  readonly ownerId: FighterId;
   readonly slot: SkillSlot;
 
   /** 3D court transform (`x` lateral, `y` vertical height, `z` court depth) */
@@ -185,7 +186,7 @@ export interface SkillEntity extends PositionedTeamEntity {
 export interface SkillEntitySnapshot {
   id: number;
   skillId: string;
-  ownerId: Team;
+  ownerId: FighterId;
   slot: SkillSlot;
   position: { x: number; y: number; z: number };
   velocity: { x: number; y: number; z: number };
@@ -264,7 +265,7 @@ export interface ScopedModifier {
 /** Caster / warrior action locks keyed by `sourceEntityId`. */
 export interface ScopedLock {
   sourceEntityId: number;
-  targetId: Team;
+  targetId: FighterId;
   moveLock: boolean;
   castLock: boolean;
   cancelLock: boolean;
@@ -279,7 +280,7 @@ export type CasterPose = 'cast' | 'channel' | 'block' | 'leap' | 'turnAround' | 
 
 export interface ScopedPose {
   sourceEntityId: number;
-  targetId: Team;
+  targetId: FighterId;
   pose: CasterPose;
   priority: number;
   remainingSec: number | null;
@@ -288,7 +289,7 @@ export interface ScopedPose {
 /** Generic warrior movement / displacement hook (e.g. cross-court knockback throw or dash). */
 export interface ScopedDisplacement {
   sourceEntityId: number;
-  targetId: Team;
+  targetId: FighterId;
   fromX: number;
   targetX: number;
   fromZ: number;
@@ -807,7 +808,7 @@ export function cloneHitbox(hitbox: Readonly<SkillHitbox>): SkillHitbox {
 
 export interface SpawnSkillEntityOptions {
   skillId: string;
-  ownerId: Team;
+  ownerId: FighterId;
   slot?: SkillSlot;
   position?: { x: number; y?: number; z: number };
   velocity?: { x?: number; y?: number; z?: number };
@@ -935,7 +936,7 @@ export class SkillEntityManager {
       data: options.data ? { ...options.data } : {},
       x: posX,
       z: posZ,
-      ownerTeam: options.ownerId,
+      ownerTeam: owner.team,
       active: (options.state ?? 'active') !== 'expired',
     };
 
@@ -1017,7 +1018,7 @@ export class SkillEntityManager {
    * Owner death teardown: automatically cancels & expires all `offsetFromOwner` and
    * `attachedToOwner` entities belonging to `ownerId`, and strips all locks/modifiers on `ownerId`.
    */
-  public handleOwnerDeath(ownerId: Team, sim: GameSimulation): void {
+  public handleOwnerDeath(ownerId: FighterId, sim: GameSimulation): void {
     for (let i = 0; i < this.entities.length; i++) {
       const entity = this.entities[i];
       if (entity.ownerId !== ownerId || entity.state === 'expired') continue;
@@ -1106,7 +1107,7 @@ export class SkillEntityManager {
       if (whole <= 0) continue;
       mod.hpDrainAccum = Math.max(0, mod.hpDrainAccum - whole);
       if (mod.targetKind === 'warrior') {
-        const fighter = sim.getFighterById(mod.targetId as Team);
+        const fighter = sim.getFighterById(mod.targetId as FighterId);
         if (fighter.hp > 1) {
           fighter.hp = Math.max(1, fighter.hp - whole);
         }
@@ -1123,7 +1124,7 @@ export class SkillEntityManager {
   }
 
   /** Step 2 helper: advances active `applyMovement` displacements for `targetId`. Returns true if displaced. */
-  public stepDisplacementsForWarrior(targetId: Team, dt: number, sim: GameSimulation): boolean {
+  public stepDisplacementsForWarrior(targetId: FighterId, dt: number, sim: GameSimulation): boolean {
     let displaced = false;
     const kept: ScopedDisplacement[] = [];
     for (let i = 0; i < this.displacements.length; i++) {
@@ -1137,13 +1138,14 @@ export class SkillEntityManager {
       const fighter = sim.getFighterById(targetId);
       const p = disp.duration <= 1e-6 ? 1 : clamp(disp.elapsed / disp.duration, 0, 1);
       const k = disp.easing === 'easeOutQuad' ? 1 - (1 - p) * (1 - p) : p;
-      fighter.x = clamp(disp.fromX + (disp.targetX - disp.fromX) * k, PLAYER_MIN_X, PLAYER_MAX_X);
+      const court = sim.getCourt();
+      fighter.x = clamp(disp.fromX + (disp.targetX - disp.fromX) * k, court.playerMinX, court.playerMaxX);
       fighter.z = disp.fromZ + (disp.targetZ - disp.fromZ) * k;
       fighter.vx = 0;
       if (disp.elapsed < disp.duration - 1e-6) {
         kept.push(disp);
       } else {
-        fighter.x = clamp(disp.targetX, PLAYER_MIN_X, PLAYER_MAX_X);
+        fighter.x = clamp(disp.targetX, court.playerMinX, court.playerMaxX);
         fighter.z = disp.targetZ;
         if (disp.tag === 'gods_hand_wall_slam') {
           sim.onDisplacementWallSlam(fighter);
@@ -1217,8 +1219,9 @@ export class SkillEntityManager {
    * Step 5: Deterministic SkillEntity collision resolution.
    *  1) SkillEntity vs SkillEntity pairs iterated strictly in ascending `id` order, guarded by
    *     the per-tick substep guard `(entityA.id, entityB.id, 'entity_collide')`.
-   *  2) SkillEntity vs Warriors in ascending `entity.id` order, guarded by
-   *     `(entity.id, 'warrior:' + warrior.team, 'warrior_collide')`.
+   *  2) SkillEntity vs Warriors in ascending `entity.id` order (each enemy fighter in slot order, so a
+   *     wide hitbox over both 2v2 enemies hits each of them), guarded by
+   *     `(entity.id, 'warrior:' + warrior.id, 'warrior_collide')`. Allies (the owner's team) are never touched.
    */
   public resolveCollisions(tick: number, hitGuard: TickHitGuard, sim: GameSimulation): void {
     const canCollideEntity = (e: SkillEntity): boolean =>
@@ -1238,7 +1241,7 @@ export class SkillEntityManager {
         if (!canCollideEntity(a)) break;
         const b = this.entities[j];
         if (!canCollideEntity(b)) continue;
-        if (a.ownerId === b.ownerId) continue;
+        if (a.ownerTeam === b.ownerTeam) continue;
         if (!skillEntitiesOverlap(a, b)) continue;
         if (!hitGuard.tryAcquire(tick, `se:${a.id}`, `se:${b.id}`, 'entity_collide')) continue;
 
@@ -1252,18 +1255,18 @@ export class SkillEntityManager {
     }
 
     // 5b. SkillEntity vs Warriors in strict ascending `entity.id` order
-    const teams: readonly Team[] = [0, 1];
+    const fighters = sim.getState().fighters;
     for (let i = 0; i < this.entities.length; i++) {
       const entity = this.entities[i];
       if (!canCollideWarrior(entity)) continue;
       const def = this.definitions.get(entity.skillId);
       if (!def) continue;
 
-      for (let t = 0; t < teams.length; t++) {
+      for (let t = 0; t < fighters.length; t++) {
         if (sim.getState().status !== 'playing') return;
         if (!canCollideWarrior(entity)) break;
-        const warrior = sim.getFighterById(teams[t]);
-        if (warrior.team === entity.ownerId || warrior.hp <= 0) continue;
+        const warrior = fighters[t];
+        if (warrior.team === entity.ownerTeam || warrior.hp <= 0) continue;
         if (
           !hitboxHitsCircle(
             entity.position.x,
@@ -1277,7 +1280,7 @@ export class SkillEntityManager {
         ) {
           continue;
         }
-        if (!hitGuard.tryAcquire(tick, `se:${entity.id}`, `w:${warrior.team}`, 'warrior_collide')) {
+        if (!hitGuard.tryAcquire(tick, `se:${entity.id}`, `w:${warrior.id}`, 'warrior_collide')) {
           continue;
         }
         def.onCollideWarrior(entity, warrior, sim);
@@ -1308,7 +1311,7 @@ export class SkillEntityManager {
   private syncPositionedFields(entity: SkillEntity): void {
     entity.x = entity.position.x;
     entity.z = entity.position.z;
-    entity.ownerTeam = entity.ownerId;
+    entity.ownerTeam = teamOfSlot(entity.ownerId);
     entity.active = entity.state !== 'expired';
   }
 
@@ -1349,7 +1352,7 @@ export class SkillEntityManager {
     let mult = 1;
     for (let i = 0; i < this.entities.length; i++) {
       const field = this.entities[i];
-      if (field.ownerId === team || field.state !== 'active') continue;
+      if (field.ownerTeam === team || field.state !== 'active') continue;
       const fieldMult = field.data.slowFieldMult;
       if (typeof fieldMult !== 'number' || fieldMult >= 1) continue;
       const touches =
@@ -1366,7 +1369,7 @@ export class SkillEntityManager {
     let mult = 1;
     for (let i = 0; i < this.entities.length; i++) {
       const field = this.entities[i];
-      if (field === entity || field.ownerId === entity.ownerId || field.state !== 'active') continue;
+      if (field === entity || field.ownerTeam === entity.ownerTeam || field.state !== 'active') continue;
       const fieldMult = field.data.slowFieldMult;
       if (typeof fieldMult !== 'number' || fieldMult >= 1) continue;
       if (skillEntitiesOverlap(field, entity)) mult *= fieldMult;
@@ -1376,7 +1379,7 @@ export class SkillEntityManager {
 
   public setLock(lock: {
     sourceEntityId: number;
-    targetId: Team;
+    targetId: FighterId;
     moveLock?: boolean;
     castLock?: boolean;
     cancelLock?: boolean;
@@ -1399,7 +1402,7 @@ export class SkillEntityManager {
 
   public setPose(pose: {
     sourceEntityId: number;
-    targetId: Team;
+    targetId: FighterId;
     pose: CasterPose;
     priority?: number;
     remainingSec?: number | null;
@@ -1418,7 +1421,7 @@ export class SkillEntityManager {
 
   public applyMovement(
     sim: GameSimulation,
-    targetId: Team,
+    targetId: FighterId,
     movement:
       | { kind: 'instant'; dx?: number; dz?: number; x?: number; z?: number }
       | {
@@ -1438,7 +1441,7 @@ export class SkillEntityManager {
     if (movement.kind === 'instant') {
       const nextX = movement.x !== undefined ? movement.x : fighter.x + (movement.dx ?? 0);
       const nextZ = movement.z !== undefined ? movement.z : fighter.z + (movement.dz ?? 0);
-      fighter.x = clamp(nextX, PLAYER_MIN_X, PLAYER_MAX_X);
+      fighter.x = clamp(nextX, sim.getCourt().playerMinX, sim.getCourt().playerMaxX);
       fighter.z = nextZ;
       return;
     }
@@ -1488,7 +1491,7 @@ export class SkillEntityManager {
     }
   }
 
-  private stripHooksTargetingWarrior(targetId: Team, sourceEntityId: number): void {
+  private stripHooksTargetingWarrior(targetId: FighterId, sourceEntityId: number): void {
     this.modifiers = this.modifiers.filter(
       (m) => !(m.sourceEntityId === sourceEntityId && m.targetKind === 'warrior' && m.targetId === targetId),
     );
@@ -1500,7 +1503,7 @@ export class SkillEntityManager {
     );
   }
 
-  private stripAllHooksTargetingWarrior(targetId: Team): void {
+  private stripAllHooksTargetingWarrior(targetId: FighterId): void {
     this.modifiers = this.modifiers.filter(
       (m) => !(m.targetKind === 'warrior' && m.targetId === targetId),
     );
@@ -1509,7 +1512,7 @@ export class SkillEntityManager {
     this.displacements = this.displacements.filter((d) => d.targetId !== targetId);
   }
 
-  public hasMoveLock(targetId: Team): boolean {
+  public hasMoveLock(targetId: FighterId): boolean {
     for (let i = 0; i < this.locks.length; i++) {
       const l = this.locks[i];
       if (l.targetId === targetId && l.moveLock) return true;
@@ -1517,7 +1520,7 @@ export class SkillEntityManager {
     return false;
   }
 
-  public hasCastLock(targetId: Team): boolean {
+  public hasCastLock(targetId: FighterId): boolean {
     for (let i = 0; i < this.locks.length; i++) {
       const l = this.locks[i];
       if (l.targetId === targetId && l.castLock) return true;
@@ -1525,7 +1528,7 @@ export class SkillEntityManager {
     return false;
   }
 
-  public hasCancelLock(targetId: Team): boolean {
+  public hasCancelLock(targetId: FighterId): boolean {
     for (let i = 0; i < this.locks.length; i++) {
       const l = this.locks[i];
       if (l.targetId === targetId && l.cancelLock) return true;
@@ -1533,7 +1536,7 @@ export class SkillEntityManager {
     return false;
   }
 
-  public getCastLockRemaining(targetId: Team): number {
+  public getCastLockRemaining(targetId: FighterId): number {
     let maxRem = 0;
     for (let i = 0; i < this.locks.length; i++) {
       const l = this.locks[i];
@@ -1544,7 +1547,7 @@ export class SkillEntityManager {
     return maxRem;
   }
 
-  public getCastLockSourceIds(targetId: Team): number[] {
+  public getCastLockSourceIds(targetId: FighterId): number[] {
     const ids: number[] = [];
     for (let i = 0; i < this.locks.length; i++) {
       const l = this.locks[i];
@@ -1610,7 +1613,7 @@ export class SkillEntityManager {
     return { absorbed, remainingLayerHp: bestLayer.hp, layerId: bestLayer.id };
   }
 
-  public getActivePose(targetId: Team): CasterPose | null {
+  public getActivePose(targetId: FighterId): CasterPose | null {
     let best: ScopedPose | null = null;
     for (let i = 0; i < this.poses.length; i++) {
       const p = this.poses[i];
@@ -1620,7 +1623,7 @@ export class SkillEntityManager {
     return best ? best.pose : null;
   }
 
-  public buildFighterHookSummary(targetId: Team): FighterHookSummary {
+  public buildFighterHookSummary(targetId: FighterId): FighterHookSummary {
     let hpDrainPerSec = 0;
     for (let i = 0; i < this.modifiers.length; i++) {
       const m = this.modifiers[i];
@@ -1658,7 +1661,7 @@ export class SkillEntityManager {
   // -----------------------------------------------------------------------------------
 
   public findActiveByOwnerAndSkill(
-    ownerId: Team,
+    ownerId: FighterId,
     skillId: string,
     includeFading = false,
   ): SkillEntity | undefined {
@@ -1672,7 +1675,7 @@ export class SkillEntityManager {
   }
 
   public findActiveByOwnerAndTag(
-    ownerId: Team,
+    ownerId: FighterId,
     tag: SkillEntityTag,
     includeFading = false,
   ): SkillEntity | undefined {
@@ -1685,7 +1688,7 @@ export class SkillEntityManager {
     return undefined;
   }
 
-  public findAllByTag(tag: SkillEntityTag, ownerId?: Team): SkillEntity[] {
+  public findAllByTag(tag: SkillEntityTag, ownerId?: FighterId): SkillEntity[] {
     const out: SkillEntity[] = [];
     for (let i = 0; i < this.entities.length; i++) {
       const e = this.entities[i];
@@ -1696,7 +1699,7 @@ export class SkillEntityManager {
     return out;
   }
 
-  public hasActiveSlot(ownerId: Team, slot: SkillSlot): boolean {
+  public hasActiveSlot(ownerId: FighterId, slot: SkillSlot): boolean {
     for (let i = 0; i < this.entities.length; i++) {
       const e = this.entities[i];
       if (e.ownerId === ownerId && e.slot === slot && e.state !== 'expired' && e.state !== 'fading') {
@@ -1806,7 +1809,7 @@ export class SkillEntityManager {
         data: { ...s.data },
         x: s.position.x,
         z: s.position.z,
-        ownerTeam: s.ownerId,
+        ownerTeam: teamOfSlot(s.ownerId),
         active: s.state !== 'expired',
       }))
       .sort((a, b) => a.id - b.id);
@@ -1834,7 +1837,7 @@ export class SkillEntityManager {
 
 export function findSnapshotEntityByOwnerAndSkill(
   entities: readonly SkillEntitySnapshot[],
-  ownerId: Team,
+  ownerId: FighterId,
   skillId: string,
   includeFading = false,
 ): SkillEntitySnapshot | undefined {
@@ -1849,7 +1852,7 @@ export function findSnapshotEntityByOwnerAndSkill(
 
 export function findSnapshotEntityByOwnerAndTag(
   entities: readonly SkillEntitySnapshot[],
-  ownerId: Team,
+  ownerId: FighterId,
   tag: SkillEntityTag,
   includeFading = false,
 ): SkillEntitySnapshot | undefined {
@@ -1880,7 +1883,7 @@ export function attachFighterSkillCompatGetters(
     const list = getEntities();
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
-      if (e.ownerId !== fighter.team || e.skillId !== skillId || e.state === 'expired') continue;
+      if (e.ownerId !== fighter.id || e.skillId !== skillId || e.state === 'expired') continue;
       if (!includeFading && e.state === 'fading') continue;
       return e;
     }
@@ -1890,7 +1893,7 @@ export function attachFighterSkillCompatGetters(
     const list = getEntities();
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
-      if (e.ownerId !== fighter.team || e.state === 'expired') continue;
+      if (e.ownerId !== fighter.id || e.state === 'expired') continue;
       if (!includeFading && e.state === 'fading') continue;
       if (e.tags.includes(tag)) return e;
     }

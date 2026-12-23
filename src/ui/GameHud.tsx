@@ -38,10 +38,15 @@ import {
   SKULL_MAX_PER_TEAM,
 } from '../engine/warriors/constants/skelly_belly_skills';
 import { getWarriorDefinition } from '../engine/warriors/registry';
+import { TEAM_SLOTS, localPlayersTeamOf, teamOfSlot } from '../engine/teams';
 import {
   type FighterHud,
+  type FighterId,
+  type GameStateSnapshot,
+  type SlotController,
   type Team,
 } from '../engine/types';
+import type { InputConfigSnapshot } from '../game/input';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
 import { getWarriorMeta } from '../game/warriorMeta';
@@ -51,7 +56,8 @@ import { MatchEndScreen } from './MatchEndScreen';
 import { PingBadge } from './onlineWidgets';
 import { OverheadPlates, type OverheadPlateDomRefs } from './OverheadPlates';
 
-export type TauntBubbleDomRefs = [HTMLDivElement | null, HTMLDivElement | null];
+/** One taunt bubble per fighter slot (2 in a 1v1, 4 in a 2v2) */
+export type TauntBubbleDomRefs = (HTMLDivElement | null)[];
 
 function formatMatchClock(secondsRemaining: number): string {
   const clamped = Math.max(0, Math.ceil(secondsRemaining));
@@ -161,27 +167,44 @@ function FighterCard({
   fighter,
   tag,
   placement,
+  compact = false,
+  showKo = false,
 }: {
   fighter: FighterHud;
   tag: string;
   placement: 'top' | 'bottom';
+  /** 2v2: the slimmer card for the teammate and the two enemies */
+  compact?: boolean;
+  /** 2v2: a fighter at 0 HP is out (greyed, KO tag) while the match goes on */
+  showKo?: boolean;
 }) {
   const palette = getTeamPalette(fighter.team);
   const ratio = Math.max(0, Math.min(1, fighter.hp / Math.max(1, fighter.maxHp)));
-  const critical = placement === 'bottom' && ratio < 0.3 && fighter.hp > 0;
-  const big = placement === 'bottom';
+  const ko = showKo && fighter.hp <= 0;
+  const critical = placement === 'bottom' && !compact && ratio < 0.3 && fighter.hp > 0;
+  const big = placement === 'bottom' && !compact;
 
   return (
-    <div className={`flex min-w-0 flex-col gap-1 ${big ? 'w-full' : 'w-full max-w-[236px]'}`}>
-      {placement === 'bottom' && <StatusBadges fighter={fighter} align="start" />}
+    <div
+      className={`flex min-w-0 flex-col gap-1 ${big ? 'w-full' : compact ? 'w-full max-w-[212px]' : 'w-full max-w-[236px]'}${
+        ko ? ' opacity-60 grayscale' : ''
+      }`}
+    >
+      {placement === 'bottom' && !ko && <StatusBadges fighter={fighter} align="start" />}
       <div
-        className="flex items-center gap-2 rounded-2xl border bg-slate-950/82 py-1.5 pl-1.5 pr-2 shadow-[0_6px_18px_rgba(0,0,0,0.45)] backdrop-blur-md"
+        className={`flex items-center gap-2 rounded-2xl border bg-slate-950/82 shadow-[0_6px_18px_rgba(0,0,0,0.45)] backdrop-blur-md ${
+          compact ? 'py-1 pl-1 pr-1.5' : 'py-1.5 pl-1.5 pr-2'
+        }`}
         style={{ borderColor: `${palette.primary}99` }}
       >
-        <Portrait fighter={fighter} size={big ? 42 : 38} />
+        <Portrait fighter={fighter} size={big ? 42 : compact ? 28 : 38} />
         <div className="min-w-0 flex-1">
-          <div className="mb-1 flex items-center gap-1.5">
-            <span className="whitespace-nowrap text-[11px] font-black leading-none tracking-wide text-white drop-shadow">
+          <div className={`flex items-center gap-1.5 ${compact ? 'mb-0.5' : 'mb-1'}`}>
+            <span
+              className={`whitespace-nowrap font-black leading-none tracking-wide text-white drop-shadow ${
+                compact ? 'text-[10px]' : 'text-[11px]'
+              }`}
+            >
               {fighterTitle(fighter)}
             </span>
             <span
@@ -190,9 +213,12 @@ function FighterCard({
             >
               {tag}
             </span>
+            {ko && (
+              <span className="rounded bg-red-600 px-1 py-px text-[8px] font-black leading-none tracking-wider text-white">💀 KO</span>
+            )}
           </div>
           <div
-            className={`relative w-full overflow-hidden rounded-md bg-slate-900 ring-1 ring-white/20 ${big ? 'h-[18px]' : 'h-4'}`}
+            className={`relative w-full overflow-hidden rounded-md bg-slate-900 ring-1 ring-white/20 ${big ? 'h-[18px]' : compact ? 'h-3' : 'h-4'}`}
             role="meter"
             aria-label={`${fighterTitle(fighter)} HP`}
             aria-valuemin={0}
@@ -206,8 +232,12 @@ function FighterCard({
                 background: `linear-gradient(180deg, ${palette.light} 0%, ${palette.primary} 55%, ${palette.dark} 100%)`,
               }}
             />
-            <span className="absolute inset-0 flex items-center justify-center font-mono text-[11px] font-black tabular-nums tracking-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_4px_rgba(0,0,0,0.8)]">
-              {Math.ceil(fighter.hp)} / {fighter.maxHp}
+            <span
+              className={`absolute inset-0 flex items-center justify-center font-mono font-black tabular-nums tracking-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_4px_rgba(0,0,0,0.8)] ${
+                compact ? 'text-[9.5px]' : 'text-[11px]'
+              }`}
+            >
+              {ko ? 'K.O.' : `${Math.ceil(fighter.hp)} / ${fighter.maxHp}`}
             </span>
           </div>
           {fighter.hideArmor > 0 && (
@@ -838,6 +868,232 @@ function PauseModal({ session }: { session: GameSession }) {
   );
 }
 
+/** 3D-projected floating taunt speech bubbles, one per fighter slot (imperatively positioned) */
+function TauntBubbles({ refs, fighterCount }: { refs?: RefObject<TauntBubbleDomRefs>; fighterCount: number }) {
+  return (
+    <>
+      {Array.from({ length: fighterCount }, (_, slot) => {
+        const bubblePalette = getTeamPalette(teamOfSlot(slot));
+        return (
+          <div
+            key={`taunt-bubble-${slot}`}
+            ref={(el) => {
+              if (refs?.current) {
+                refs.current[slot] = el;
+              }
+            }}
+            style={{ opacity: 0, borderColor: bubblePalette.primary, willChange: 'transform, opacity' }}
+            className="pointer-events-none absolute left-0 top-0 z-20 flex items-center gap-1.5 whitespace-nowrap rounded-2xl border-2 bg-white px-3 py-1 text-xs font-black tracking-tight text-slate-900 shadow-[0_8px_20px_rgba(0,0,0,0.38)]"
+          >
+            <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: bubblePalette.primary }} />
+            <span data-taunt-text="">I&apos;m a cute kitten!</span>
+            <span
+              aria-hidden="true"
+              style={{ borderColor: bubblePalette.primary }}
+              className="absolute -bottom-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 border-b-2 border-r-2 bg-white"
+            />
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function MatchClockPill({ timeRemaining, low }: { timeRemaining: number; low: boolean }) {
+  return (
+    <div
+      className={`flex h-9 items-center gap-1.5 rounded-full border px-3 shadow-md backdrop-blur-md ${
+        low ? 'border-red-400/70 bg-red-950/85 text-red-100' : 'border-amber-300/40 bg-slate-950/85 text-white'
+      }`}
+      aria-label="Match time"
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${low ? 'animate-ping bg-red-400' : 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'}`} />
+      <span className="font-mono text-sm font-black tracking-tight tabular-nums">{formatMatchClock(timeRemaining)}</span>
+    </div>
+  );
+}
+
+const CONTROLLER_TAGS: Record<SlotController, string> = { p1: 'P1', p2: 'P2', ai: 'AI' };
+
+/**
+ * Who the 2v2 HUD puts where. The bottom of the screen is the camera's team (the players' side):
+ * the player the camera follows (P1, else P2) on the big card with the skill buttons and touch
+ * controls, their teammate on a slim card above it. The two enemies sit at the top.
+ */
+function teamHudLayout(controllers: readonly SlotController[], localTeam: Team) {
+  const [first, second] = TEAM_SLOTS[localTeam];
+  const p1 = controllers.indexOf('p1');
+  const p2 = controllers.indexOf('p2');
+  const lead: FighterId | null =
+    p1 >= 0 && teamOfSlot(p1) === localTeam ? p1 : p2 >= 0 && teamOfSlot(p2) === localTeam ? p2 : null;
+  const primarySlot = lead ?? first;
+  return {
+    /** P1 / P2 for the player on the big card, null when four AIs play */
+    leadPlayer: lead === null ? null : controllers[lead] === 'p1' ? ('p1' as const) : ('p2' as const),
+    primarySlot,
+    mateSlot: primarySlot === first ? second : first,
+    enemySlots: TEAM_SLOTS[localTeam === 0 ? 1 : 0],
+    /** Both local players are in (one keyboard, split keys) */
+    shared: p1 >= 0 && p2 >= 0,
+    tags: controllers.map((c) => CONTROLLER_TAGS[c]),
+    humanSlots: controllers.flatMap((c, slot) => (c === 'ai' ? [] : [slot])),
+  };
+}
+
+function teamKeyHint(player: 'p1' | 'p2', shared: boolean, classic: boolean): string {
+  if (shared) {
+    return classic
+      ? 'P1: A/D + Q W E (R taunt) • P2: ←/→ + I O P (U taunt)'
+      : 'P1: A/D + E (R taunt) • P2: ←/→ + P (U taunt)';
+  }
+  if (player === 'p2') {
+    return classic ? '←/→ move • I/O skills • P ultimate • U taunt' : '←/→ move • Q & W auto-cast • P ultimate • U taunt';
+  }
+  return classic
+    ? 'A/D or ←/→ move • Q/W skills • Space/E ultimate • R taunt'
+    : 'A/D or ←/→ move • Q & W auto-cast • Space/E ultimate • R taunt';
+}
+
+/** The 2v2 HUD: both enemies on top, the players' side at the bottom (see teamHudLayout) */
+function TeamMatchHud({
+  session,
+  snapshot,
+  inputConfig,
+  canPause,
+  lessAnimation,
+  tauntBubbleRefs,
+  overheadRefs,
+  paused,
+  ended,
+}: {
+  session: GameSession;
+  snapshot: GameStateSnapshot;
+  inputConfig: InputConfigSnapshot;
+  canPause: boolean;
+  lessAnimation: boolean;
+  tauntBubbleRefs?: RefObject<TauntBubbleDomRefs>;
+  overheadRefs?: RefObject<OverheadPlateDomRefs>;
+  paused: boolean;
+  ended: boolean;
+}) {
+  const { controlMode, localTeam, gameplayMode, slotControllers, ultPressedByPlayer } = inputConfig;
+  const classic = gameplayMode === 'classic';
+  const mobile = controlMode !== 'pc';
+  const fighterCount = snapshot.fightersHud.length;
+  const controllers = slotControllers.slice(0, fighterCount);
+  const layout = teamHudLayout(controllers, localTeam);
+  const { leadPlayer, primarySlot, mateSlot, enemySlots, shared, tags } = layout;
+  const primary = snapshot.fightersHud[primarySlot];
+  const mate = snapshot.fightersHud[mateSlot];
+  const spectate = leadPlayer === null;
+  const primaryDown = primary.hp <= 0;
+  const playing = !spectate && !primaryDown;
+  const lowTime = snapshot.timeRemaining <= 15 && snapshot.phase === 'playing';
+  const ultKeyLabel = leadPlayer === 'p2' ? 'P' : shared ? 'E' : 'Space/E';
+  const ultPressed = leadPlayer === 'p1' ? ultPressedByPlayer[0] : leadPlayer === 'p2' ? ultPressedByPlayer[1] : false;
+  const playersTeam = localPlayersTeamOf(controllers);
+
+  let footerLine: ReactNode = null;
+  if (spectate) {
+    footerLine = (
+      <p className="mx-auto rounded-full border border-white/15 bg-slate-950/75 px-3 py-0.5 text-[10px] font-black uppercase tracking-[0.18em] text-slate-100 backdrop-blur-sm">
+        🍿 Spectating • 2v2 AI
+      </p>
+    );
+  } else if (primaryDown && mate.hp > 0) {
+    footerLine = (
+      <p className="mx-auto rounded-full border border-red-300/30 bg-slate-950/75 px-3 py-0.5 text-[10px] font-black uppercase tracking-[0.14em] text-red-100 backdrop-blur-sm">
+        💀 {tags[primarySlot]} is down • {tags[mateSlot]} fights on
+      </p>
+    );
+  } else if (!mobile && leadPlayer !== null) {
+    footerLine = (
+      <p className="mx-auto rounded-full bg-slate-950/60 px-2.5 py-0.5 text-[9px] font-semibold tracking-wide text-slate-200/85 backdrop-blur-sm">
+        {teamKeyHint(leadPlayer, shared, classic)}
+      </p>
+    );
+  }
+
+  return (
+    <div
+      aria-label="Game HUD"
+      className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between"
+      style={{
+        paddingTop: 'max(0.55rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(0.45rem, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(0.6rem, env(safe-area-inset-left))',
+        paddingRight: 'max(0.6rem, env(safe-area-inset-right))',
+      }}
+    >
+      <OverheadPlates refs={overheadRefs} ultSlots={layout.humanSlots} fighterCount={fighterCount} tags={tags} showKo />
+      <TauntBubbles refs={tauntBubbleRefs} fighterCount={fighterCount} />
+
+      {/* TOP: both enemies (slim cards) · timer, pause, settings, taunts */}
+      <header className="relative flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          {enemySlots.map((slot) => (
+            <FighterCard key={slot} fighter={snapshot.fightersHud[slot]} tag={tags[slot]} placement="top" compact showKo />
+          ))}
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <MatchClockPill timeRemaining={snapshot.timeRemaining} low={lowTime} />
+            <button
+              type="button"
+              tabIndex={-1}
+              title="Pause (Esc)"
+              aria-label="Pause"
+              disabled={!canPause}
+              onClick={blurOnClick(session.togglePause)}
+              className="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-slate-950/85 text-sm font-black text-white shadow-md backdrop-blur-md transition hover:border-white/45 active:scale-90 disabled:opacity-40"
+            >
+              ⏸
+            </button>
+            <SettingsButton />
+          </div>
+          {playing && <TauntMenu session={session} fighter={primary} team={localTeam} />}
+        </div>
+      </header>
+
+      {paused && <PauseModal session={session} />}
+      {ended && (
+        <MatchEndScreen
+          session={session}
+          online={null}
+          snapshot={snapshot}
+          localTeam={playersTeam ?? localTeam}
+          solo={playersTeam !== null}
+        />
+      )}
+
+      {/* BOTTOM: teammate (slim) over the lead player's card (+ touch pad) · Q/W/E skill cluster */}
+      <footer className="flex flex-col gap-1.5">
+        <div className="flex items-end justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <FighterCard fighter={mate} tag={tags[mateSlot]} placement="bottom" compact showKo />
+            <FighterCard fighter={primary} tag={tags[primarySlot]} placement="bottom" showKo />
+            {mobile && playing && <MovementPad onMoveX={(x) => session.input.setTouchMoveX(x, localTeam)} />}
+          </div>
+          {!primaryDown && (
+            <SkillCluster
+              fighter={primary}
+              team={localTeam}
+              session={session}
+              classic={classic}
+              mobile={mobile}
+              ultKeyLabel={ultKeyLabel}
+              interactive={playing}
+              ultPressed={ultPressed}
+              lessAnimation={lessAnimation}
+            />
+          )}
+        </div>
+        {footerLine}
+      </footer>
+    </div>
+  );
+}
+
 export function GameHud({
   session,
   online,
@@ -857,13 +1113,30 @@ export function GameHud({
   const { controlMode, matchMode, localTeam, ultPressedByTeam, gameplayMode } = inputConfig;
   const classic = gameplayMode === 'classic';
   const { lessAnimation } = settings;
+  const canPause = flow.phase === 'countdown' || flow.phase === 'playing';
+
+  if (snapshot.fightersHud.length > 2) {
+    return (
+      <TeamMatchHud
+        session={session}
+        snapshot={snapshot}
+        inputConfig={inputConfig}
+        canPause={canPause}
+        lessAnimation={lessAnimation}
+        tauntBubbleRefs={tauntBubbleRefs}
+        overheadRefs={overheadRefs}
+        paused={flow.paused}
+        ended={flow.phase === 'ended'}
+      />
+    );
+  }
+
   const opponentTeam: Team = localTeam === 0 ? 1 : 0;
 
   const localFighter = snapshot.fightersHud[localTeam];
   const opponentFighter = snapshot.fightersHud[opponentTeam];
 
   const lowTime = snapshot.timeRemaining <= 15 && snapshot.phase === 'playing';
-  const canPause = flow.phase === 'countdown' || flow.phase === 'playing';
 
   const spectate = matchMode === 'aivai';
   const mobile = controlMode !== 'pc';
@@ -898,32 +1171,9 @@ export function GameHud({
       }}
     >
       {/* 3D-projected overhead HP plates (imperatively positioned, no re-renders) */}
-      <OverheadPlates refs={overheadRefs} ultTeams={matchMode === 'local2p' ? [0, 1] : [localTeam]} />
+      <OverheadPlates refs={overheadRefs} ultSlots={matchMode === 'local2p' ? [0, 1] : [localTeam]} />
 
-      {/* 3D-projected floating taunt speech bubbles (imperatively positioned) */}
-      {([0, 1] as const).map((teamIdx) => {
-        const bubblePalette = getTeamPalette(teamIdx);
-        return (
-          <div
-            key={`taunt-bubble-${teamIdx}`}
-            ref={(el) => {
-              if (tauntBubbleRefs?.current) {
-                tauntBubbleRefs.current[teamIdx] = el;
-              }
-            }}
-            style={{ opacity: 0, borderColor: bubblePalette.primary, willChange: 'transform, opacity' }}
-            className="pointer-events-none absolute left-0 top-0 z-20 flex items-center gap-1.5 whitespace-nowrap rounded-2xl border-2 bg-white px-3 py-1 text-xs font-black tracking-tight text-slate-900 shadow-[0_8px_20px_rgba(0,0,0,0.38)]"
-          >
-            <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: bubblePalette.primary }} />
-            <span data-taunt-text="">I&apos;m a cute kitten!</span>
-            <span
-              aria-hidden="true"
-              style={{ borderColor: bubblePalette.primary }}
-              className="absolute -bottom-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 border-b-2 border-r-2 bg-white"
-            />
-          </div>
-        );
-      })}
+      <TauntBubbles refs={tauntBubbleRefs} fighterCount={2} />
 
       {/* TOP BAR: flipped P2 touch HUD in mobile Local 2P, or opponent card + utilities */}
       {mobileLocal2p ? (
@@ -983,15 +1233,7 @@ export function GameHud({
 
           <div className="flex shrink-0 flex-col items-end gap-1.5">
             <div className="flex items-center gap-1.5">
-              <div
-                className={`flex h-9 items-center gap-1.5 rounded-full border px-3 shadow-md backdrop-blur-md ${
-                  lowTime ? 'border-red-400/70 bg-red-950/85 text-red-100' : 'border-amber-300/40 bg-slate-950/85 text-white'
-                }`}
-                aria-label="Match time"
-              >
-                <span className={`h-1.5 w-1.5 rounded-full ${lowTime ? 'animate-ping bg-red-400' : 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'}`} />
-                <span className="font-mono text-sm font-black tracking-tight tabular-nums">{formatMatchClock(snapshot.timeRemaining)}</span>
-              </div>
+              <MatchClockPill timeRemaining={snapshot.timeRemaining} low={lowTime} />
               <button
                 type="button"
                 tabIndex={-1}

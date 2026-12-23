@@ -4,7 +4,7 @@ import {
   STANDARD_ATTACK_DAMAGE,
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
-  PLAYER_MAX_X,
+  ARENA_HALF_WIDTH,
 } from '../constants';
 import { SUNRAY_MUZZLE_OFFSET, SUNRAY_TICK_SEC } from './constants/sun_skills';
 import {
@@ -138,9 +138,11 @@ export function findSunrayGulpTarget(
   fighter: Readonly<FighterState>,
   opponent: Readonly<FighterState>,
   range = SIPHON_RANGE,
+  /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2) */
+  courtHalfWidth: number = ARENA_HALF_WIDTH,
 ): { grabX: number; grabZ: number } | null {
   if (opponent.sunrayTimer <= 0 || opponent.hp <= 0) return null;
-  const full = fighterSunrayBeam(opponent, fighter);
+  const full = fighterSunrayBeam(opponent, fighter, courtHalfWidth);
   const beam = beamOnOwnHalf(full, fighter.team);
   if (!beam) return null;
   const closest = closestPointOnSunray(beam, fighter.x, fighter.z);
@@ -197,6 +199,23 @@ function yarnLobPosition(cat: Readonly<FighterState>): { x: number; z: number } 
     x: cat.yarnLobFromX + (cat.yarnPatchX - cat.yarnLobFromX) * progress,
     z: cat.yarnLobFromZ + (cat.yarnPatchZ - cat.yarnLobFromZ) * progress,
   };
+}
+
+/** 2v2: the enemy Cat whose Yarnball in flight is nearest to Demzo (none in flight: undefined) */
+function siphonYarnCat(fighter: Readonly<FighterState>, enemies: readonly FighterState[]): FighterState | undefined {
+  let best: FighterState | undefined;
+  let bestDist = Infinity;
+  for (const cat of enemies) {
+    if (cat.warriorId !== 'cat') continue;
+    const yarn = yarnLobPosition(cat);
+    if (!yarn) continue;
+    const dist = Math.hypot(yarn.x - fighter.x, yarn.z - fighter.z);
+    if (dist < bestDist) {
+      best = cat;
+      bestDist = dist;
+    }
+  }
+  return best;
 }
 
 export function findSiphonMeal(
@@ -282,12 +301,15 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
   // Standard's automatic Siphon only fires on something closer than Classic's reach
   const range = siphonRangeFor(sim.isClassicMode());
 
-  // A Sunray in reach is always worth grabbing (any HP: it stops the beam and feeds souls)
+  // A Sunray in reach is always worth grabbing (any HP: it stops the beam and feeds souls). In a 2v2,
+  // any enemy Sun's beam in reach (the first in slot order)
   const opponent = sim.getOpponent(fighter);
-  const sunrayTarget = findSunrayGulpTarget(fighter, opponent, range);
-  if (sunrayTarget) {
+  const courtHalfWidth = sim.getCourt().halfWidth;
+  for (const sun of sim.isTeamMatch() ? sim.enemiesOf(fighter.team) : [opponent]) {
+    const sunrayTarget = findSunrayGulpTarget(fighter, sun, range, courtHalfWidth);
+    if (!sunrayTarget) continue;
     fighter.demzoSiphonArmed = false;
-    sim.startSunrayGulp(fighter, opponent, sunrayTarget.grabX, sunrayTarget.grabZ);
+    sim.startSunrayGulp(fighter, sun, sunrayTarget.grabX, sunrayTarget.grabZ);
     // Cooldown and digest stay paused until the gulp ends
     return false;
   }
@@ -296,9 +318,20 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
   if (!sim.isClassicMode() && fighter.hp > SIPHON_STANDARD_MAX_HP) return false;
   // Projectile siphon: it keeps waiting (no cooldown spent) at full HP or with no ball in reach
   if (fighter.hp >= fighter.maxHp) return false;
-  const state = sim.getState();
-  const yarnCat = opponent.warriorId === 'cat' ? opponent : undefined;
-  const target = findSiphonMeal(fighter, state.projectiles, state.skeletons, range, yarnCat);
+  // 2v2: only what threatens him (no shot flying strictly at his teammate, no skeleton on his
+  // teammate), and the nearest enemy Cat's Yarnball in flight
+  const yarnCat = sim.isTeamMatch()
+    ? siphonYarnCat(fighter, sim.enemiesOf(fighter.team))
+    : opponent.warriorId === 'cat'
+      ? opponent
+      : undefined;
+  const target = findSiphonMeal(
+    fighter,
+    sim.reactiveThreatsFor(fighter),
+    sim.reactiveSkeletonsFor(fighter),
+    range,
+    yarnCat,
+  );
   if (!target) return false;
 
   fighter.demzoSiphonArmed = false;
@@ -311,7 +344,7 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
     if (target.proj.isSkeletonBall) sim.burstSkeletonBall(target.proj, target.x, target.z, 'siphon');
   }
   if (target.skel) sim.eatSkeleton(target.skel);
-  if (target.yarnCat) sim.consumeYarnLob(target.yarnCat.team);
+  if (target.yarnCat) sim.consumeYarnLob(target.yarnCat.id);
 
   fighter.hp = Math.min(fighter.maxHp, fighter.hp + SIPHON_HEAL);
   const before = fighter.siphonStacks;
@@ -349,9 +382,10 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
   fighter.demzoHellfireCastTimer = HELLFIRE_CAST_SEC;
   // The fan is centered on Demzo but kept far enough in that it still fits on court
   // once fully spread
+  const playerMaxX = sim.getCourt().playerMaxX;
   const centerX = Math.max(
-    -(PLAYER_MAX_X - HELLFIRE_END_SPACING),
-    Math.min(PLAYER_MAX_X - HELLFIRE_END_SPACING, fighter.x),
+    -(playerMaxX - HELLFIRE_END_SPACING),
+    Math.min(playerMaxX - HELLFIRE_END_SPACING, fighter.x),
   );
   for (const lane of [0, -1, 1]) {
     const column = sim.spawnProjectile(fighter, {

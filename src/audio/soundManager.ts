@@ -214,6 +214,8 @@ export class SoundManager {
   ): void {
     let poopCried = false;
     let burnTicked = false;
+    // 2v2: the last warrior of a team going down also ends the match; its 'ko' carries the sound
+    const matchEnds = events.some((e) => e.type === 'ko');
     for (const ev of events) {
       switch (ev.type) {
         case 'throw': {
@@ -521,6 +523,14 @@ export class SoundManager {
           } else {
             this.playCue('countdown_go');
             this.vibrate(20);
+          }
+          break;
+        }
+
+        case 'fighter_down': {
+          if (!matchEnds) {
+            this.playCue('ko');
+            this.vibrate(30);
           }
           break;
         }

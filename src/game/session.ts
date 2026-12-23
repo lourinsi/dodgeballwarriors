@@ -1,9 +1,12 @@
 import { MAX_FRAME_DELTA_SEC, SIMULATION_STEP_SEC } from '../engine/constants';
-import { GameSimulation, resolveOpponentChoice } from '../engine/simulation';
+import { GameSimulation, resolveOpponentChoice, type MatchWarriorIds } from '../engine/simulation';
+import { lineupToSlots, slotsToLineup, type TeamLineup } from '../engine/teams';
 import {
   createEmptyPlayerInput,
+  type FighterId,
   type GameStateSnapshot,
   type GameplayMode,
+  type MatchFormat,
   type MatchPhase,
   type NetMatchSnapshot,
   type OpponentChoice,
@@ -64,6 +67,8 @@ interface OfflineState {
   localTeam: Team;
   gameplayMode: GameplayMode;
   playerRandom: boolean;
+  /** Online play is always a 1v1: an offline 2v2 setup comes back afterwards */
+  matchFormat: MatchFormat;
 }
 
 export type SimEventListener = (events: readonly SimEvent[]) => void;
@@ -120,13 +125,87 @@ function saveRoster(roster: WarriorRoster): void {
   }
 }
 
+const LINEUP_STORAGE_KEY = 'dodgeball-warriors:team-lineup:v1';
+
+/** The saved 2v2 setup: warriors in slot order [A0, B0, A1, B1] and which slots re-roll every match */
+interface StoredLineup {
+  readonly lineup: TeamLineup;
+  /** Random pick per slot (slot order) */
+  readonly random: readonly boolean[];
+}
+
+function loadLineup(): StoredLineup {
+  const fallback: StoredLineup = {
+    lineup: slotsToLineup([DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID]),
+    random: [false, false, false, false],
+  };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(LINEUP_STORAGE_KEY) ?? 'null');
+    if (parsed && typeof parsed === 'object') {
+      const { slots, random } = parsed as { slots?: unknown; random?: unknown };
+      if (
+        Array.isArray(slots) &&
+        slots.length === 4 &&
+        slots.every((id) => typeof id === 'string' && isWarriorId(id))
+      ) {
+        const flags = Array.isArray(random) && random.length === 4 ? random.map((r) => r === true) : fallback.random;
+        return { lineup: slotsToLineup(slots as string[]), random: flags };
+      }
+    }
+  } catch {
+    // Ignore corrupt or blocked storage
+  }
+  return fallback;
+}
+
+function saveLineup(lineup: TeamLineup, random: readonly boolean[]): void {
+  try {
+    window.localStorage.setItem(LINEUP_STORAGE_KEY, JSON.stringify({ slots: lineupToSlots(lineup), random }));
+  } catch {
+    // Ignore storage quota or private-browsing errors
+  }
+}
+
+/** A Random roll for a slot, different from its current warrior when the roster allows */
+function rollWarrior(current: string): string {
+  let pick = resolveOpponentChoice('random');
+  for (let tries = 0; pick === current && PLAYABLE_WARRIOR_IDS.length > 1 && tries < 8; tries++) {
+    pick = resolveOpponentChoice('random');
+  }
+  return pick;
+}
+
 function fighterEventSignature(
   snap: Readonly<GameStateSnapshot>,
-  team: 0 | 1,
+  slot: FighterId,
 ): string {
-  const f = snap.fighters[team];
-  const hud = snap.fightersHud[team];
+  const f = snap.fighters[slot];
+  const hud = snap.fightersHud[slot];
   return `${f.hp}|${f.jumpTimer > 0 ? 1 : 0}|${f.tauntText ?? ''}|${hud.ultReady ? 1 : 0}|${hud.ultActive ? 1 : 0}|${hud.sunrayCanCancel ? 1 : 0}`;
+}
+
+/** Every fighter's event signature (two in a 1v1, four in a 2v2) */
+function matchEventSignatures(snap: Readonly<GameStateSnapshot>): string[] {
+  return snap.fighters.map((_, slot) => fighterEventSignature(snap, slot));
+}
+
+function signaturesChanged(prev: readonly string[], next: readonly string[]): boolean {
+  return prev.length !== next.length || prev.some((sig, i) => sig !== next[i]);
+}
+
+/** Idle inputs for every fighter slot */
+function idleInputs(count: number): PlayerInput[] {
+  return Array.from({ length: count }, () => createEmptyPlayerInput());
+}
+
+/** Slot-ordered warriors as the simulation takes them (two for a 1v1, four for a 2v2) */
+function toMatchWarriorIds(ids: readonly string[]): MatchWarriorIds {
+  return ids.length >= 4 ? [ids[0], ids[1], ids[2], ids[3]] : [ids[0], ids[1]];
+}
+
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, i) => id === b[i]);
 }
 
 export interface FlowState {
@@ -156,6 +235,12 @@ export class GameSession {
   private readonly hudListeners = new Set<() => void>();
   private readonly simEventListeners = new Set<SimEventListener>();
   private roster: WarriorRoster;
+  /** 2v2 warriors, two a side (slot order [A0, B0, A1, B1] via lineupToSlots) */
+  private lineup: TeamLineup;
+  /** 2v2: which slots are Random picks, re-rolled every match (slot order) */
+  private lineupRandom: readonly boolean[];
+  /** The current match's warriors by fighter slot (2 in a 1v1, 4 in a 2v2): what the scene draws */
+  private matchRoster: readonly string[];
   private opponentChoice: OpponentChoice = 'random';
   /** The local fighter is a random pick, re-rolled every match */
   private playerRandom = false;
@@ -172,13 +257,27 @@ export class GameSession {
 
   constructor() {
     this.roster = loadRoster();
+    const stored = loadLineup();
+    this.lineup = stored.lineup;
+    this.lineupRandom = stored.random;
     this.opponentChoice = loadOpponentChoice();
     this.playerRandom = loadPlayerRandom();
-    this.simulation = new GameSimulation([this.roster[0], this.roster[1]]);
     this.input = new GameInputController(0);
+    this.matchRoster = this.currentFormatRoster();
+    this.simulation = new GameSimulation(toMatchWarriorIds(this.matchRoster));
     this.simulation.reset(undefined, 'menu', this.input.getConfig().gameplayMode);
     this.hudSnapshot = this.simulation.getSnapshot();
   }
+
+  /** The warriors a match in the current format starts with, by fighter slot */
+  private currentFormatRoster(): readonly string[] {
+    return this.isTeamFormat() ? lineupToSlots(this.lineup) : [this.roster[0], this.roster[1]];
+  }
+
+  /** True while the 2v2 format is set up (never online: online play is a 1v1) */
+  public isTeamFormat = (): boolean => {
+    return this.input.getConfig().matchFormat === '2v2' && !this.isOnline();
+  };
 
   // ---------------------------------------------------------------- stores
 
@@ -204,6 +303,68 @@ export class GameSession {
   public getRoster = (): WarriorRoster => {
     return this.roster;
   };
+
+  /**
+   * The current match's warriors by fighter slot: [Team 0, Team 1] in a 1v1, [A0, B0, A1, B1] in a
+   * 2v2 (stable until it changes; notifies roster listeners)
+   */
+  public getMatchRoster = (): readonly string[] => {
+    return this.matchRoster;
+  };
+
+  /** 2v2 lineup, two warriors a side (notifies roster listeners) */
+  public getLineup = (): TeamLineup => {
+    return this.lineup;
+  };
+
+  /** 2v2: Random flag per fighter slot (slot order); notifies roster listeners */
+  public getLineupRandom = (): readonly boolean[] => {
+    return this.lineupRandom;
+  };
+
+  /**
+   * 1v1 or 2v2 (offline only). Outside the menu / select screens the match restarts in the new
+   * format; on them the 3D roster is rebuilt for it.
+   */
+  public setMatchFormat = (format: MatchFormat): void => {
+    if (this.isOnline() || this.input.getConfig().matchFormat === format) return;
+    this.input.setMatchFormat(format);
+    const phase = this.flow.phase;
+    this.restart(phase === 'menu' || phase === 'lobby' || phase === 'select' ? phase : 'countdown', false);
+    this.notifyRoster();
+  };
+
+  /** 2v2: pick fighter slot `slot`'s warrior (slot order [A0, B0, A1, B1]); turns its Random off */
+  public setSlotWarrior = (slot: FighterId, warriorId: string): void => {
+    if (!isWarriorId(warriorId) || slot < 0 || slot > 3) return;
+    const ids = lineupToSlots(this.lineup);
+    const wasRandom = this.lineupRandom[slot];
+    if (ids[slot] === warriorId && !wasRandom) return;
+    ids[slot] = warriorId;
+    this.lineup = slotsToLineup(ids);
+    if (wasRandom) this.lineupRandom = this.lineupRandom.map((r, i) => (i === slot ? false : r));
+    saveLineup(this.lineup, this.lineupRandom);
+    this.restartForRosterChange();
+    this.notifyRoster();
+  };
+
+  /** 2v2: Random for one slot: rolls a warrior now (tap again to re-roll) and again every match */
+  public rollRandomSlot = (slot: FighterId): void => {
+    if (slot < 0 || slot > 3) return;
+    const ids = lineupToSlots(this.lineup);
+    ids[slot] = rollWarrior(ids[slot]);
+    this.lineup = slotsToLineup(ids);
+    if (!this.lineupRandom[slot]) this.lineupRandom = this.lineupRandom.map((r, i) => (i === slot ? true : r));
+    saveLineup(this.lineup, this.lineupRandom);
+    this.restartForRosterChange();
+    this.notifyRoster();
+  };
+
+  /** A changed pick restarts the screen it was made on (a live match starts over) */
+  private restartForRosterChange(): void {
+    const phase = this.flow.phase;
+    this.restart(phase === 'menu' || phase === 'lobby' || phase === 'select' ? phase : 'countdown', false);
+  }
 
   /** Vs AI opponent pick ('random' re-rolls every match); notifies roster listeners */
   public getOpponentChoice = (): OpponentChoice => {
@@ -352,12 +513,15 @@ export class GameSession {
   public enterOnline = (localTeam: Team): void => {
     const config = this.input.getConfig();
     if (!this.offlineState) {
+      // Online play is a 1v1: an offline 2v2 setup waits aside (its 1v1 side comes back first)
+      this.input.setMatchFormat('1v1', false);
       this.offlineState = {
         roster: this.roster,
         matchMode: config.matchMode,
-        localTeam: config.localTeam,
+        localTeam: this.input.getConfig().localTeam,
         gameplayMode: config.gameplayMode,
         playerRandom: this.playerRandom,
+        matchFormat: config.matchFormat,
       };
     }
     const myPick = this.offlineState.roster[this.offlineState.localTeam];
@@ -365,6 +529,8 @@ export class GameSession {
     this.input.setLocalTeam(localTeam);
     this.playerRandom = false;
     this.roster = localTeam === 0 ? [myPick, DEFAULT_WARRIOR_ID] : [DEFAULT_WARRIOR_ID, myPick];
+    // A 2v2 backdrop (lobby after an offline 2v2) becomes a 1v1 match for the room
+    if (this.simulation.getState().fighters.length !== 2) this.restart(this.flow.phase);
     this.notifyRoster();
   };
 
@@ -378,6 +544,7 @@ export class GameSession {
     this.input.setMatchMode(saved.matchMode);
     this.input.setLocalTeam(saved.localTeam);
     this.input.setGameplayMode(saved.gameplayMode, false);
+    this.input.setMatchFormat(saved.matchFormat, false);
     this.playerRandom = saved.playerRandom;
     this.roster = saved.roster;
     this.notifyRoster();
@@ -412,8 +579,9 @@ export class GameSession {
     }
   };
 
-  /** True when at least one side is set to Random (offline) */
+  /** True when at least one side (2v2: one slot) is set to Random (offline) */
   public hasRandomPick = (): boolean => {
+    if (this.isTeamFormat()) return this.lineupRandom.some(Boolean);
     return !this.isOnline() && (this.playerRandom || (this.isVsAi() && this.opponentChoice === 'random'));
   };
 
@@ -473,6 +641,19 @@ export class GameSession {
   private resolveRandomPicks(): void {
     // Online picks are agreed with the rival before the match: never re-roll them
     if (this.isOnline()) return;
+    if (this.isTeamFormat()) {
+      // 2v2: every Random slot rolls (whoever drives it)
+      if (!this.lineupRandom.some(Boolean)) return;
+      const ids = lineupToSlots(this.lineup);
+      for (let slot = 0; slot < ids.length; slot++) {
+        if (this.lineupRandom[slot]) ids[slot] = resolveOpponentChoice('random');
+      }
+      if (sameIds(ids, lineupToSlots(this.lineup))) return;
+      this.lineup = slotsToLineup(ids);
+      saveLineup(this.lineup, this.lineupRandom);
+      this.notifyRoster();
+      return;
+    }
     const { localTeam } = this.input.getConfig();
     const aiTeam: Team = localTeam === 0 ? 1 : 0;
     const next: [string, string] = [this.roster[0], this.roster[1]];
@@ -486,8 +667,11 @@ export class GameSession {
 
   private restart(phase: MatchPhase, rerollRandom: boolean = false): void {
     if (phase === 'countdown' && rerollRandom) this.resolveRandomPicks();
+    const ids = this.currentFormatRoster();
+    const rosterChanged = !sameIds(ids, this.matchRoster);
+    if (rosterChanged) this.matchRoster = ids;
     this.simulation.reset(
-      [this.roster[0], this.roster[1]],
+      toMatchWarriorIds(ids),
       phase,
       this.input.getConfig().gameplayMode,
     );
@@ -496,6 +680,7 @@ export class GameSession {
     this.guestAuthPhase = null;
     this.guestExtrapolatedSec = 0;
     this.publishHudSnapshot();
+    if (rosterChanged) this.notifyRoster();
     this.setFlow({ phase, paused: false });
   }
 
@@ -531,8 +716,7 @@ export class GameSession {
     this.hudEmitAccumulatorSec += clampedDelta;
 
     const prevStatus = this.hudSnapshot.status;
-    const prevSig0 = fighterEventSignature(this.hudSnapshot, 0);
-    const prevSig1 = fighterEventSignature(this.hudSnapshot, 1);
+    const prevSigs = matchEventSignatures(this.hudSnapshot);
     const remoteTeam: Team = this.input.getConfig().localTeam === 0 ? 1 : 0;
 
     let stepped = false;
@@ -540,13 +724,7 @@ export class GameSession {
       const liveBefore = this.simulation.getState();
       // Only consume latched player inputs when combat is live (not frozen in hitstop)
       if (liveBefore.hitstopTimer > 0 || liveBefore.phase !== 'playing') {
-        this.simulation.stepWithInputs(
-          [
-            createEmptyPlayerInput(),
-            createEmptyPlayerInput(),
-          ],
-          SIMULATION_STEP_SEC,
-        );
+        this.simulation.stepWithInputs(idleInputs(liveBefore.fighters.length), SIMULATION_STEP_SEC);
       } else {
         const inputs = this.input.sampleInputs(liveBefore);
         // Online host: the rival's slot is driven by their streamed input, never the AI
@@ -576,8 +754,7 @@ export class GameSession {
     const urgentChange =
       drainedEvents.length > 0 ||
       live.status !== prevStatus ||
-      fighterEventSignature(live, 0) !== prevSig0 ||
-      fighterEventSignature(live, 1) !== prevSig1;
+      signaturesChanged(prevSigs, matchEventSignatures(live));
 
     if (urgentChange || this.hudEmitAccumulatorSec >= 1 / 30) {
       this.hudEmitAccumulatorSec = 0;
@@ -602,8 +779,7 @@ export class GameSession {
     const remoteTeam: Team = localTeam === 0 ? 1 : 0;
 
     const prevStatus = this.hudSnapshot.status;
-    const prevSig0 = fighterEventSignature(this.hudSnapshot, 0);
-    const prevSig1 = fighterEventSignature(this.hudSnapshot, 1);
+    const prevSigs = matchEventSignatures(this.hudSnapshot);
 
     // 1. Authoritative state from the host
     const snapshot = net.takeSnapshot();
@@ -692,8 +868,7 @@ export class GameSession {
     const urgentChange =
       hostEvents.length > 0 ||
       live.status !== prevStatus ||
-      fighterEventSignature(live, 0) !== prevSig0 ||
-      fighterEventSignature(live, 1) !== prevSig1;
+      signaturesChanged(prevSigs, matchEventSignatures(live));
     if (urgentChange || this.hudEmitAccumulatorSec >= 1 / 30) {
       this.hudEmitAccumulatorSec = 0;
       this.publishHudSnapshot();
