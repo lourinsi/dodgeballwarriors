@@ -5,6 +5,7 @@ import { getTeamPalette } from '../engine/constants';
 import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
+import { QuickStepBlinks } from './QuickStepBlinks';
 
 const RING_POOL_SIZE = 18;
 const SPARK_POOL_SIZE = 64;
@@ -290,9 +291,24 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'dodge': {
+            // Quick Step's blink is drawn off its own 'quick_step' event (and QuickStepBlinks)
+            if (ev.by === 'quick_step') break;
             // Golden + cyan halo flash around the airborne fighter's floor shadow
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.005, ev.z, 0.65, 2.15, 0.34, '#fde047');
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 1.7, 0.26, '#38bdf8');
+            break;
+          }
+
+          case 'quick_step': {
+            // Quick Step: a blue-white scorch where he vanished, a white-gold flash where he lands
+            // (the lightning streak between and his afterimage are QuickStepBlinks')
+            spawnRing('dodge', ev.fromX, FLOOR_RING_Y + 0.01, ev.z, 0.45, 1.6, 0.3, '#7dd3fc');
+            spawnRing('hit', ev.toX, HIT_FLASH_Y, ev.z, 0.3, 1.5, 0.22, '#ffffff');
+            spawnRing('dodge', ev.toX, FLOOR_RING_Y + 0.012, ev.z, 0.5, 1.9, 0.3, '#fde047');
+            if (!lessAnim) {
+              spawnSparks(ev.fromX, HIT_FLASH_Y, ev.z, 6, 1.2, 2.6, 0.6, 0.07, 0.3, ['#ffffff', '#bae6fd']);
+              spawnSparks(ev.toX, HIT_FLASH_Y, ev.z, 9, 2.0, 4.0, 1.2, 0.08, 0.3, ['#ffffff', '#fde047', '#bae6fd']);
+            }
             break;
           }
 
@@ -315,7 +331,10 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'skill': {
-            if (ev.skillId === 'solar_wind') {
+            if (ev.skillId === 'quick_step') {
+              // Quick Step armed: a faint blue-white crackle settles around Fastboy
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.45, 1.5, 0.3, '#bae6fd');
+            } else if (ev.skillId === 'solar_wind') {
               // Solar Wind armed: a soft golden swirl settles around Sun
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 1.9, 0.36, '#ffe9a3');
               if (!lessAnim) {
@@ -794,6 +813,7 @@ export function VfxLayer({ session }: { session: GameSession }) {
 
   return (
     <group name="pooled-vfx-layer">
+      <QuickStepBlinks session={session} />
       {Array.from({ length: RING_POOL_SIZE }).map((_, idx) => (
         <mesh
           key={`vfx-ring-${idx}`}

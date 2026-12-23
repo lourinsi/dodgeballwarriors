@@ -1,0 +1,238 @@
+/**
+ * Skill Bank: retired skills, kept as reference data.
+ *
+ * Nothing in the game imports this file (scripts/verify-skill-entity.ts checks it), so it costs
+ * nothing at runtime: no skill here is registered, ticked, drawn or heard, and the bundler drops it.
+ * Each entry keeps the exact numbers the skill last shipped with, its kit text and flags, how it
+ * worked, and what to wire back to restore it.
+ *
+ * Pure data only: no imports, no functions, no side effects.
+ */
+
+/** One retired skill, as it last shipped */
+export interface BankedSkill {
+  /** Canonical skill id (as the loadout / SkillEntity knew it) */
+  readonly skillId: string;
+  readonly warriorId: string;
+  readonly slot: 'Q' | 'W' | 'E';
+  readonly name: string;
+  readonly shortLabel: string;
+  readonly icon: string;
+  /** What replaced it, and when */
+  readonly retired: string;
+  /** WarriorDefinition slot fields it shipped with */
+  readonly definition: Readonly<{
+    attackType: string;
+    extraTags?: readonly string[];
+    instant?: boolean;
+    repeatWhileHeld?: boolean;
+    castWhileChanneling?: boolean;
+    cooldownOnEnd?: boolean;
+  }>;
+  /** SkillEntity tags (Pass 1 registry), if it was a SkillEntity */
+  readonly skillEntityTags?: readonly string[];
+  /** Every tuning constant, by its old name, at its last value */
+  readonly constants: Readonly<Record<string, number | boolean>>;
+  /** Earlier values the constants had (newest last), for tuning history */
+  readonly tuningHistory?: readonly string[];
+  /** The tooltip text it shipped with (numbers filled in) */
+  readonly description: string;
+  /** Character card blurb and innate line it shipped with */
+  readonly blurb: string;
+  readonly innate: string;
+  /** How it played, rule by rule */
+  readonly mechanics: readonly string[];
+  /** Its row in the skill report (README excerpt) when it was live */
+  readonly lastReport?: string;
+  /** What has to be wired back to restore it, and where the full code is */
+  readonly restore: readonly string[];
+}
+
+/**
+ * Fastboy W, first version: Homing Ball. Replaced by Fartboy; its flight, AI read and art are
+ * still kept commented (not deleted) where they lived, marked "Homing Ball retired".
+ */
+export const HOMING_BALL: BankedSkill = {
+  skillId: 'homing_ball',
+  warriorId: 'fastboy',
+  slot: 'W',
+  name: 'Homing Ball',
+  shortLabel: 'HOME',
+  icon: '🎯',
+  retired: 'Replaced by W Fartboy after commit 6bfc4aa (its last committed home); Vibrate replaced Fartboy on 2026-12-23',
+  definition: { attackType: 'projectile' },
+  constants: {
+    FASTBOY_HOMING_COOLDOWN_SEC: 5.0,
+    /** On hit: locks the target's abilities and slows them (85%) for this long, when enabled */
+    HOMING_STUN_SEC: 2.0,
+    FASTBOY_HOMING_STUN_ENABLED: false,
+    /** Drift speed before the midline */
+    HOMING_PRE_SPEED: 7,
+    /** Surge speed past the midline */
+    HOMING_SPEED: 29,
+    /** Seconds it homes after the surge */
+    HOMING_WINDOW_SEC: 0.5,
+    HOMING_MAX_STEER_SPEED: 12,
+    HOMING_STEER_ACCEL: 60,
+    /** Speed once the homing window is over */
+    HOMING_SLOW_SPEED: 7,
+    /** Against a raging Boar holding the midline: runs along the line at this speed */
+    HOMING_SIDEWAYS_SPEED: 14,
+    /** Closer than this to the midline (before the surge) it shows a "!" warning above it */
+    HOMING_ALERT_DIST: 2.5,
+    DAMAGE: 15,
+  },
+  description:
+    'A slow ball that surges to 4x speed past midcourt and curves at the enemy for 0.5s. Against a raging Boar holding the midline it turns sideways there and chases him along the line until it hits him or the wall. 15 dmg + 2s stun and 85% slow. It plows through one Mr. Eyeball (halving its damage and size) and is stopped by a second.',
+  blurb: 'Dawdles to midcourt, then remembers where you live. Slows on hit.',
+  innate:
+    'Auto-throws a Dash Ball every 1s and a Homing Ball every 5s that surges at you past midcourt and slows.',
+  mechanics: [
+    "Spawned as a projectile (visualType 'fastboy_homing', homing: true, winionTough: true) at HOMING_PRE_SPEED.",
+    "Flight (GameSimulation.steerHoming): 'pre_midline' drift, then past the midline a surge to HOMING_SPEED that steers at the target for HOMING_WINDOW_SEC (lateral speed capped at HOMING_MAX_STEER_SPEED, HOMING_STEER_ACCEL), then 'post_homing' straight at HOMING_SLOW_SPEED.",
+    "A raging Boar holding the midline: on reaching the line it turns 'sideways' and runs along it at HOMING_SIDEWAYS_SPEED until it hits him or the side wall.",
+    'Winion-tough: the first Mr. Eyeball it kills halves it, the second stops it (ULT_WINION_ABSORB).',
+    'Stun on hit only while FASTBOY_HOMING_STUN_ENABLED (it shipped disabled).',
+    'AI: enemies ran from it (tactics.homingRun, observation slots W_HOMRISK / W_HOMDIR, which still read 0 so the net layout never shifted).',
+    "Render: a '!' warning within HOMING_ALERT_DIST of the midline and an orange flare (ProjectilesLayer); launch cue 'homing_launch' (/sfx/FastBoy_BallBoost.wav).",
+  ],
+  lastReport: 'Fastboy  Homing Ball  POINTS +36 ±3  WIN% 48% → 12%  USES/G 4.5  DMG/G 32.8  DMG/USE 7.4  HIT% 59%  CC S/G 5.0',
+  restore: [
+    'Constants back into src/engine/warriors/constants/fastboy_skills.ts; the W definition (fireHomingBall) back into src/engine/warriors/fastboy.ts.',
+    "Uncomment the blocks marked 'Homing Ball replaced by Fartboy' in simulation.ts (steerHoming + its imports), ai.ts / ai/tactics.ts / ai/observation.ts / ai/policyNet.ts (homingRun, homingRead), ProjectilesLayer.tsx / projectileVisuals.tsx (model, '!' alert, flare), sfxManifest.ts (homing_launch) and scripts/skill-sim.ts (slotOfShot).",
+    "Restore extraProjectileVisuals: ['fastboy_homing'] on FASTBOY_WARRIOR.",
+  ],
+};
+
+/**
+ * Fastboy W, second version: Fartboy. Its full implementation (the `fartboy` SkillEntity, the sim
+ * bridges, FartboyCloudLayer.tsx, the HUD STINK badge, the stink cues and its test suites) is in
+ * the git stash entry "pre-Vibrate backup: Fastboy W = Fartboy (full staged implementation,
+ * 2026-12-23)", commit c97425fc849ee60514e7648f3b908ac1cce50fbd.
+ */
+export const FARTBOY: BankedSkill = {
+  skillId: 'fartboy',
+  warriorId: 'fastboy',
+  slot: 'W',
+  name: 'Fartboy',
+  shortLabel: 'FART',
+  icon: '💨',
+  retired: 'Replaced by W Vibrate on 2026-12-23',
+  definition: {
+    attackType: 'dps',
+    extraTags: ['strike'],
+    instant: true,
+    repeatWhileHeld: true,
+    castWhileChanneling: true,
+  },
+  skillEntityTags: ['aura', 'unblockable', 'undodgeable'],
+  constants: {
+    /** Cooldown from the cast */
+    FARTBOY_COOLDOWN_SEC: 6.0,
+    /** Enemy warriors, projectiles and moving abilities inside the cloud move at this share of their speed */
+    FARTBOY_ENEMY_SLOW_MULT: 0.5,
+    /** Stink damage per second, only while a target is inside the cloud (nothing lingers after) */
+    FARTBOY_DOT_DPS: 1.0,
+    /** A stink tick lands every this many seconds a target spends inside */
+    FARTBOY_DOT_TICK_SEC: 1.0,
+    /** He shows his back (Dash Balls fly out of it) this long after the release: visual only */
+    FARTBOY_TURN_AROUND_SEC: 0.5,
+    /** Drift speed toward the enemy baseline, never slowed or stopped */
+    FARTBOY_SPEED: 2.0,
+    /** Depth along the court, apex (at his body on release) to base (leading) */
+    FARTBOY_DEPTH: 2.8,
+    /** Base half-width on release, and once fully spread (when its leading edge reaches the far baseline fighter) */
+    FARTBOY_START_HALF_WIDTH: 1.25,
+    FARTBOY_END_HALF_WIDTH: 2.0,
+    /** A cloud never outlives this (long gone off the far end by then) */
+    FARTBOY_MAX_LIFE_SEC: 30,
+  },
+  tuningHistory: [
+    'First tuning: FARTBOY_START_HALF_WIDTH 0.75, FARTBOY_END_HALF_WIDTH 1.25, FARTBOY_ENEMY_SLOW_MULT 0.65.',
+    'Hand-tuned to 1.25 / 2.0 / 0.5 (the values above) before it was retired.',
+  ],
+  description:
+    'Turns around and lets rip: an expanding stink cloud drifts straight down your lane toward the enemy baseline (slowly, widening as it goes) and pierces EVERYTHING: warriors, Bone Walls, Mr. Eyeballs, Skeletons. Nothing blocks, parries, reflects or dodges it (Divine Aegis, Flick, Soul Siphon, Solar Wind, Cat Leap...). Inside it, enemy warriors, their projectiles and their moving abilities are 50% slower (full speed again the moment they are out). Enemies and Bone Walls take 1 dmg a second only while they are in it (none once they are out). Enemy Mr. Eyeballs and Skeletons it touches die instantly. No lockout: keep running, throwing (Dash Balls fly straight out of your backside while you are turned around) and casting, even mid Speed of Sound charge (the charge carries on). 6s cooldown.',
+  blurb: 'Turns around and lets one rip. Everything in it slows down and stinks.',
+  innate:
+    'Auto-throws a Dash Ball every 1s and lets rip a Fartboy stink cloud every 6s that creeps down the court, slowing (50%) and stinking everything of yours it touches.',
+  mechanics: [
+    "A `detached` SkillEntity with a 'triangle' hitbox (FARTBOY_DEPTH long, apex at his body, base toward the enemy), spawned straight down his lane at FARTBOY_SPEED; never steered, stopped, shrunk or slowed.",
+    'Widens linearly from FARTBOY_START_HALF_WIDTH to FARTBOY_END_HALF_WIDTH, fully spread once its leading edge reaches a fighter on the far baseline; expires once its trailing apex passes the far back wall.',
+    "Slow field: data.slowFieldMult = FARTBOY_ENEMY_SLOW_MULT slows enemy projectiles (per step, velocity untouched) and moving enemy SkillEntities it overlaps; enemy warriors get a scoped speed modifier only on ticks they overlap it (STINK badge while inside).",
+    'Active damage only: contact is banked per target, FARTBOY_DOT_DPS * FARTBOY_DOT_TICK_SEC per full FARTBOY_DOT_TICK_SEC inside (damage type stink, straight to dealDamage: no dodge, block or invulnerability applies); nothing lingers after exit or dissipation. Bone Walls take the same ticks.',
+    'Insta-kills enemy summons it overlaps (Mr. Eyeballs via killWinion, Skeletons via killSkeleton) without being weakened.',
+    "Bypass: tagged 'unblockable' + 'undodgeable' (God's Hand's bypass, no 'canceler'): Divine Aegis, Flick, Soul Siphon, Solar Wind, Cat Leap and Boar's Rage dash never stop, reflect, shrink or dodge it.",
+    "Cast: instant (no throw lockout or queue), repeats while W is held (Classic), castable mid Speed of Sound charge (the charge carries on), no move / cast lock; a 0.5s 'turnAround' pose; cooldown starts on the cast.",
+    'endsWithRound: gone at KO / time-up with its slows; cleared on reset.',
+    "Audio: 'fartboy_release' (Boar_Flummery clips) on the cast; hurt voice only on stink ticks.",
+    'AI: let it rip when the lane had work (enemy shots to slow, summons to wipe, a Bone Wall to stink) or in neutral off a skill roll.',
+  ],
+  lastReport:
+    'Fastboy  Fartboy  POINTS +4 ±3  WIN% 33% → 30%  USES/G 6.1  DMG/G 1.9  DMG/USE 0.3  HIT% 31%  CC S/G 4.0 (README). Last run before retiring (npm run skills, seed 1, trained net, 2026-12-23): POINTS Auto +15 / Classic +15; Fastboy WIN% Auto 44% / Classic 43%.',
+  restore: [
+    'Full code: git stash entry "pre-Vibrate backup: Fastboy W = Fartboy (full staged implementation, 2026-12-23)" (commit c97425fc849ee60514e7648f3b908ac1cce50fbd). `git stash show -p` on it lists every file.',
+    "Still in the engine, generic: the 'triangle' SkillHitbox, SkillDefinition.endsWithRound, slow fields (SkillEntityManager.enemySlowFieldMultiplier / entitySlowFieldMultiplier via data.slowFieldMult), hasModifier / removeModifiers, the 'turnAround' rig pose, and the repeatWhileHeld / castWhileChanneling W flags.",
+    "To restore: FARTBOY_SKILL + helpers back into src/engine/skills/pass1Skills.ts (registered), releaseFartboy / fartboyCloudTouch / fartboyStinkTick / fartboyStinkWallTick and the legacy bridge back into simulation.ts, 'fartboy' back in the registry's Pass 1 sets, the 'stink' DamageType and FighterHud.fartboyStink, FartboyCloudLayer.tsx mounted in SkillEntityLayer, and the AI's fartboyLaneHasWork.",
+  ],
+};
+
+/**
+ * Fastboy W, third version: Vibrate. Its full implementation (the vibrate phasing in simulation.ts,
+ * the rig's afterimages and sonic ripples, the VIBE / 📳 HUD badges, the PHASED! popup, the cues and
+ * its test suites) is in the git stash entry "pre-QuickStep backup: Fastboy W = Vibrate (working
+ * tree; skillBank.ts untracked, kept in tree), 2026-12-23", commit
+ * 45bfa4cb7440f8120525c1dab89776aad1436c7a. Its armed electricity lives on as Quick Step's.
+ */
+export const VIBRATE: BankedSkill = {
+  skillId: 'vibrate',
+  warriorId: 'fastboy',
+  slot: 'W',
+  name: 'Vibrate',
+  shortLabel: 'VIBE',
+  icon: '📳',
+  retired: 'Replaced by W Quick Step on 2026-12-23',
+  definition: {
+    attackType: 'defense',
+    instant: true,
+    castWhileChanneling: true,
+    cooldownOnEnd: true,
+  },
+  constants: {
+    /** Cooldown, from the end of the vibration (none while it waits armed) */
+    VIBRATE_COOLDOWN_SEC: 6.0,
+    /** How long the vibration lasts once an attack sets it off */
+    VIBRATE_DURATION_SEC: 2.0,
+    /** Armed, it goes off when an enemy ball will reach his body within this lead (any other attack sets it off on contact) */
+    VIBRATE_AUTO_TRIGGER_LEAD_SEC: 0.12,
+  },
+  tuningHistory: [
+    'Benchmarked at VIBRATE_COOLDOWN_SEC 5.0 (duration 2.0, lead 0.12): the seed-1 skill report in lastReport.',
+    'Hand-tuned to a 6.0 cooldown (the value above) before it was retired; not re-benchmarked at 6.0.',
+  ],
+  description:
+    "Arm it: it waits on you, armed, for an incoming attack (no time limit), while you keep moving, throwing and casting, even charging Speed of Sound. The instant an enemy attack reaches you, you vibrate at hyper-speed for 2s and phase through it: that attack and every other dodgeable one until the vibration ends (balls, Hellfire columns, Tentacle Slaps, Sunray ticks, Skeletons, Tangled Yarn) pass harmlessly through you, with no damage, knockback, slow or stun. Unblockable attacks (God's Hand) still hit. 6s cooldown once the vibration ends (none while it waits armed).",
+  blurb: 'Arms and waits. The instant a hit reaches him, he vibrates so fast it phases right through.',
+  innate:
+    'Auto-throws a Dash Ball every 1s. Vibrate arms whenever it is ready; the first enemy attack to reach him sets off 2s of hyper-speed vibration that every dodgeable attack passes straight through.',
+  mechanics: [
+    'Armed like Divine Aegis / Solar Wind / Flick (secondary.armed hooks on fighter.vibrateArmed): no timer while armed, W cooldown held; instant (a fresh Classic press arms it, another after ARM_TOGGLE_COOLDOWN_SEC unarms it); castWhileChanneling, with no move, throw or cast lockout.',
+    'Trigger: a Step 4 look-ahead (predictVibrateContactSec) set it off once a dodgeable enemy ball would reach his body within VIBRATE_AUTO_TRIGGER_LEAD_SEC; every other dodgeable attack set it off on contact (phasesThrough, inside dodgesHit: projectile contact, Tentacle Slap, Sunray ticks, Skeleton engage and swings, Tangled Yarn).',
+    "Vibration: fighter.vibrateTimer = VIBRATE_DURATION_SEC; while it ran (isPhasing / isUntouchable) every dodgeable attack passed straight through him (no damage, knockback, slow or stun) and balls flew on; dodges were announced with by: 'vibrate'. Unblockable attacks (God's Hand's direct damage, unblockableByShield shots) were never phased through and never set it off.",
+    'Cooldown: cooldownOnEnd; endVibrate started VIBRATE_COOLDOWN_SEC when the vibration ran out. Counted as the W cast when it went off.',
+    'Cleanup: disarmed on KO / time-up / reset (disarmArmedSkills), and emitKo zeroed vibrateTimer.',
+    "Render: the armed electricity (FastBoyRig writeArcs bolts + sparks, kept for Quick Step); once set off a hyper-speed jitter, 4 overlapping afterimages and 3 sonic ripples; VfxLayer 'vibrate_start' shock rings + sparks; '📳 PHASED!' popup; HUD '📳 ARMED' / '📳 n.ns' badges and 'VIBE n.ns' slot text; camera shake 0.05.",
+    "Audio: 'vibrate_arm' (/sfx/FastBoy_DodgePreparation.wav) and 'vibrate_start' (/sfx/FastBoy_Dodging.wav), the same clips Quick Step's 'quick_step_arm' / 'quick_step' cues now play.",
+    "AI: vibrateArmPress, arm whenever W is off cooldown and it is not armed or vibrating (scripted AI and the trained net's Classic W override); ownWArmedOrUp counted it.",
+    'Net: NET_PROTOCOL_VERSION 9 (fighters carried vibrateArmed / vibrateTimer).',
+  ],
+  lastReport:
+    'Fastboy  Vibrate  POINTS +47 ±3  WIN% 77% → 30%  USES/G 4.2  BLKS/G 4.3 (README, Auto, all difficulties). Run before retiring (npm run skills, seed 1, trained net, cooldown 5.0, 2026-12-23): POINTS Auto +47 / Classic +44; Fastboy WIN% Auto 77% (chill 71, normal 88, sweaty 80, perfect 69) / Classic 72%.',
+  restore: [
+    'Full code: git stash entry "pre-QuickStep backup: Fastboy W = Vibrate (working tree; skillBank.ts untracked, kept in tree), 2026-12-23" (commit 45bfa4cb7440f8120525c1dab89776aad1436c7a). `git stash show -p` on it lists every file.',
+    "To restore: the VIBRATE_* constants back into fastboy_skills.ts; armVibrate / predictVibrateContactSec and the W definition back into fastboy.ts; FighterState.vibrateArmed / vibrateTimer, FighterHud.vibrateArmed / vibrateLeft, the vibrate_start event and dodge by: 'vibrate' back into types.ts; isPhasing / isUntouchable / phasesThrough / triggerVibrate / endVibrate / updateVibrate in simulation.ts; vibrateArmPress in ai.ts; the rig's afterimages, ripples and jitter; and NET_PROTOCOL_VERSION bumped again.",
+  ],
+};
+
+/** Every retired skill, oldest first */
+export const SKILL_BANK: readonly BankedSkill[] = [HOMING_BALL, FARTBOY, VIBRATE];

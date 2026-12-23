@@ -139,18 +139,23 @@ import {
   TENTACLE_BLOCKED_STUN_ENABLED,
 } from './warriors/constants/hentopius_skills';
 import {
-  HOMING_MAX_STEER_SPEED,
-  HOMING_SLOW_SPEED,
-  HOMING_SPEED,
-  HOMING_SIDEWAYS_SPEED,
-  HOMING_STEER_ACCEL,
-  HOMING_WINDOW_SEC,
+  // Homing Ball (retired: src/engine/skillBank.ts; its flight, steerHoming below, is commented out
+  // with them; the constants now live in the bank):
+  // HOMING_MAX_STEER_SPEED,
+  // HOMING_SLOW_SPEED,
+  // HOMING_SPEED,
+  // HOMING_SIDEWAYS_SPEED,
+  // HOMING_STEER_ACCEL,
+  // HOMING_WINDOW_SEC,
   SOS_CHANNEL_MAX_SEC,
   SOS_MIN_CHANNEL_SEC,
   SOS_TOO_SHORT_HINT_SEC,
   SOS_MOVE_MULT,
   SOS_Q_INTERVAL_SEC,
   SOS_CRAMP_SEC,
+  QUICK_STEP_AUTO_TRIGGER_LEAD_SEC,
+  QUICK_STEP_COOLDOWN_SEC,
+  QUICK_STEP_DODGE_DIST,
 } from './warriors/constants/fastboy_skills';
 import {
   CAT_LEAP_DODGE_HEAL,
@@ -320,6 +325,7 @@ import {
 import { isUltActive, isUltReady } from './ultReady';
 import { currentMoveSpeed, isSlowed } from './movement';
 import { boarSizeMult, isBoarRaging } from './warriors/boar';
+import { fireVoltBall, quickStepDodgesShot, quickStepThreats } from './warriors/fastboy';
 import { boneWallLineZ, skellyRequiemStateOf, skullBounceLandingX } from './warriors/skellyBelly';
 import {
   tentacleWhipEndZ,
@@ -413,6 +419,7 @@ function createInitialFighter(
     boarSwellCount: 0,
     sunWindArmed: false,
     sunWindTimer: 0,
+    quickStepArmed: false,
     demzoSiphonArmed: false,
     wArmToggleTimer: 0,
     eArmToggleTimer: 0,
@@ -729,6 +736,7 @@ function buildFighterHud(
     boarBrawling: fighter.boarBrawlTimer > 0,
     sunWindArmed: fighter.sunWindArmed,
     sunWindLeft: fighter.sunWindArmed ? Math.max(0, fighter.sunWindTimer) : 0,
+    quickStepArmed: fighter.quickStepArmed,
     sunrayActive: fighter.sunrayTimer > 0,
     sunrayCanCancel:
       fighter.sunrayTimer > 0 &&
@@ -1224,6 +1232,89 @@ export class GameSimulation {
       fighter.boarDashingMid ||
       fighter.boarDashingHome
     );
+  }
+
+  /**
+   * Fastboy's armed Quick Step meets a dodgeable attack reaching `target` this instant: he blinks out
+   * of its way (triggerQuickStep) and it misses. An `unblockable` attack (God's Hand, a shot with
+   * `unblockableByShield`) never sets it off. `shots` are the balls it dodges (they fly on past him).
+   */
+  private quickStepsAway(target: FighterState, unblockable = false, shots: readonly Projectile[] = []): boolean {
+    if (unblockable || !target.quickStepArmed || target.hp <= 0) return false;
+    this.triggerQuickStep(target, shots);
+    return true;
+  }
+
+  /**
+   * The check every dodgeable hit on a fighter makes the moment it reaches them: invulnerable (a
+   * leap, a Rage dash), or blinking out of its way (an armed Quick Step, set off by this contact).
+   * A Quick Step counts and announces its own dodge; the caller does that only for invulnerability.
+   */
+  private dodgesHit(target: FighterState, unblockable = false): boolean {
+    return this.isInvulnerable(target) || this.quickStepsAway(target, unblockable);
+  }
+
+  /**
+   * Quick Step goes off: a coin flip on the sim's RNG picks left or right, and he blinks
+   * QUICK_STEP_DODGE_DIST that way (the other way if that would leave the court, clamped inside). The
+   * attack misses him (`shots` are marked to fly past), it counts as the W cast with its cooldown from
+   * now, every enemy skeleton on him is taken to heaven (quickStepClearsSkeletons), and he lands firing
+   * a free Volt Ball angled at the enemy (fireVoltBall).
+   */
+  private triggerQuickStep(fighter: FighterState, shots: readonly Projectile[]): void {
+    const fromX = fighter.x;
+    this.quickStepClearsSkeletons(fighter);
+    let dir = this.nextRandom() < 0.5 ? -1 : 1;
+    const landX = fromX + dir * QUICK_STEP_DODGE_DIST;
+    if (landX < PLAYER_MIN_X - 1e-9 || landX > PLAYER_MAX_X + 1e-9) dir = -dir;
+    fighter.x = clamp(fromX + dir * QUICK_STEP_DODGE_DIST, PLAYER_MIN_X, PLAYER_MAX_X);
+    fighter.quickStepArmed = false;
+    for (const shot of shots) {
+      shot.quickStepped = true;
+      shot.dodgedBy = true;
+    }
+    fighter.dodgesCount += 1;
+    fighter.wCdMult = 1;
+    fighter.wCooldown = QUICK_STEP_COOLDOWN_SEC;
+    this.noteSkillCast(fighter, 'w');
+    const { team, warriorId, z } = fighter;
+    this.emit({ type: 'dodge', team, warriorId, x: fromX, z, by: 'quick_step' });
+    this.emit({ type: 'quick_step', team, fromX, toX: fighter.x, z });
+    fireVoltBall(fighter, this);
+  }
+
+  /**
+   * The blink shakes off every enemy skeleton on him: latched onto him (any front slot, so none is left
+   * holding on beside where he lands), queued for one of his slots, or in melee reach of where he stood
+   * (the one whose reach set it off, and any other about to latch on). Each is taken to heaven
+   * (ascendSkeleton: no Skull Marker, as a walking skeleton he dodges never leaves one) before it can
+   * swing again. One latched onto an enemy guard is not on him and is left alone. No RNG draw.
+   */
+  private quickStepClearsSkeletons(fighter: FighterState): void {
+    for (const skel of this.state.skeletons) {
+      if (!skel.active || skel.ownerTeam === fighter.team) continue;
+      if (skel.latched && skel.latchTargetId !== 0) continue;
+      const onHim = skel.latched || skel.frontSlot === 'queue';
+      const reach = skel.radius + fighter.radius + SKELETON_ENGAGE_RANGE;
+      if (onHim || Math.hypot(fighter.x - skel.x, fighter.z - skel.z) <= reach) this.ascendSkeleton(skel);
+    }
+  }
+
+  /**
+   * Step 4: an armed Quick Step goes off once a dodgeable enemy ball will reach his body within
+   * QUICK_STEP_AUTO_TRIGGER_LEAD_SEC (every ball that would, it dodges). Every other dodgeable attack
+   * sets it off on contact (dodgesHit), so nothing dodgeable lands on an armed Quick Step. A reflex:
+   * it never waits on his inputs (moving, throwing, charging Speed of Sound).
+   */
+  private updateQuickStep(fighter: FighterState): void {
+    if (!fighter.quickStepArmed || fighter.hp <= 0) return;
+    const threats = quickStepThreats(fighter, this.state.projectiles, QUICK_STEP_AUTO_TRIGGER_LEAD_SEC);
+    if (threats.length > 0) this.triggerQuickStep(fighter, threats);
+  }
+
+  /** Armed Quick Step's look-ahead: a dodgeable enemy ball reaches his body within the trigger lead */
+  public quickStepThreatImminent(fighter: Readonly<FighterState>): boolean {
+    return quickStepThreats(fighter, this.state.projectiles, QUICK_STEP_AUTO_TRIGGER_LEAD_SEC).length > 0;
   }
 
   private healCatLeapDodge(target: FighterState, attackId: string): void {
@@ -1766,7 +1857,8 @@ export class GameSimulation {
       radius?: number;
       /** Forward distance of the spawn center from the thrower (default: just clear of his body) */
       forwardOffset?: number;
-      homing?: boolean;
+      // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted, so it can be restored):
+      // homing?: boolean;
       /** Boar's raging mud boulder (the AI reads it; aim it with aimX) */
       rageMud?: boolean;
       isInk?: boolean;
@@ -1839,10 +1931,11 @@ export class GameSimulation {
       age: 0,
       effect: opts.effect,
     };
-    if (opts.homing) {
-      projectile.homingPhase = 'pre_midline';
-      projectile.homingTimer = 0;
-    }
+    // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted, so it can be restored):
+    // if (opts.homing) {
+    //   projectile.homingPhase = 'pre_midline';
+    //   projectile.homingTimer = 0;
+    // }
     if (opts.rageMud) projectile.rageMud = true;
     if (opts.isInk) projectile.isInk = true;
     if (opts.halfWidth) projectile.halfWidth = opts.halfWidth;
@@ -2143,7 +2236,15 @@ export class GameSimulation {
         handsBusy ||
         fighter.sosChanneling ||
         (warrior.canPrimary !== undefined && !warrior.canPrimary(fighter, this));
-      const wBlocked = castLocked || brawling || gulping || stunned || handsBusy || fighter.sosChanneling;
+      // A W that can be cast while channeling (arming Quick Step) stays open through his own Speed of Sound
+      // charge, which carries on untouched; every other W is locked then
+      const wBlocked =
+        castLocked ||
+        brawling ||
+        gulping ||
+        stunned ||
+        handsBusy ||
+        (fighter.sosChanneling && warrior.secondary?.castWhileChanneling !== true);
       if (this.gameplayMode === 'classic') {
         if (handsBusy) {
           const reason = fighter.skellyRequiem ? 'aura' : 'arms_down';
@@ -2168,7 +2269,10 @@ export class GameSimulation {
           if (!fighter.wWasDown) this.denySkill(fighter, 'w', wGate);
         } else if (!wToggled && input.w && !wBlocked) {
           if (warrior.secondary?.toggle || warrior.secondary?.instant) {
-            if (!fighter.wWasDown && fighter.wCooldown <= 0 && warrior.secondary.onUse(fighter, this)) {
+            // Once per fresh press (a toggle flips once); an instant cast that repeats while held goes
+            // again whenever it is ready, like a held throw
+            const press = !fighter.wWasDown || (warrior.secondary.instant === true && warrior.secondary.repeatWhileHeld === true);
+            if (press && fighter.wCooldown <= 0 && warrior.secondary.onUse(fighter, this)) {
               this.noteSkillCast(fighter, 'w');
             }
           } else {
@@ -2448,7 +2552,7 @@ export class GameSimulation {
         Math.abs(enemy.z - cat.yarnPatchZ) <= CAT_YARN_PATCH_DEPTH / 2;
       if (justLanded && enemyInside && !this.isInvulnerable(enemy) && this.blockYarnLob(cat, enemy)) continue;
       if (justLanded) this.emit({ type: 'yarn_patch', team: cat.team, x: cat.yarnPatchX, z: cat.yarnPatchZ });
-      if (enemyInside && !this.isInvulnerable(enemy)) {
+      if (enemyInside && !this.dodgesHit(enemy)) {
         this.yarnPatchTangle(cat, enemy, dt);
       }
     }
@@ -2531,7 +2635,7 @@ export class GameSimulation {
   }
 
   /**
-   * Step 4 legacy warrior skill timers/motion (unmigrated skills only: Solar Wind, Skelly Requiem,
+   * Step 4 legacy warrior skill timers/motion (unmigrated skills only: Solar Wind, Quick Step, Skelly Requiem,
    * Speed of Sound, Ink follow-up globs, Demzo Sunray Gulp, and Sunray slide/tick timers).
    */
   private updateLegacyWarriorEffects(fighter: FighterState, dt: number): void {
@@ -2541,6 +2645,8 @@ export class GameSimulation {
       fighter.sunWindTimer -= dt;
       if (fighter.sunWindTimer <= 1e-6) this.endSolarWind(fighter);
     }
+
+    if (fighter.quickStepArmed) this.updateQuickStep(fighter);
 
     if (fighter.warriorId === 'skelly_belly') this.updateSkellyRequiem(fighter, dt);
 
@@ -2945,6 +3051,11 @@ export class GameSimulation {
       const attackStartTick = this.state.tick - Math.round(entity.elapsed * 60);
       this.healCatLeapDodge(target, `attack:tentacle:${hen.team}:${sweep ? 'sweep' : 'thrust'}:${attackStartTick}`);
       this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
+      return;
+    }
+    // An armed Quick Step blinks him out of the slap (it counts and announces its own dodge)
+    if (this.quickStepsAway(target)) {
+      if (sweep) entity.data.sweepHit = true;
       return;
     }
     if (sweep) entity.data.sweepHit = true;
@@ -3511,7 +3622,7 @@ export class GameSimulation {
     ) {
       return;
     }
-    if (this.isInvulnerable(target)) {
+    if (this.dodgesHit(target)) {
       this.healCatLeapDodge(target, `sunray:${sun.team}:${sun.sunrayEndCount + 1}`);
       return;
     }
@@ -3840,66 +3951,67 @@ export class GameSimulation {
     return dealt;
   }
 
-  /**
-   * Fastboy Homing Ball flight: straight -> surge + homing at the midline -> slow drift.
-   * A raging Boar holds the midline itself: there the ball turns sideways instead and runs
-   * along the line after him until it hits him or the side wall.
-   */
-  private steerHoming(proj: Projectile, dt: number): void {
-    const dir = proj.vz < 0 ? -1 : 1;
-    const target = this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
-    // How far the target's line still is ahead of the ball (<= 0: already passed). A Boar
-    // still charging in is chased on his baseline: the ball never bends to the charge
-    const ahead = (this.skillTargetZ(target) - proj.z) * dir;
-    // A raging Boar already holding the midline (not while charging in or heading home)
-    const boarOnLine = target.boarRageTimer > 0 && !target.boarDashingMid && !target.boarDashingHome;
-    if (proj.homingPhase === 'sideways') {
-      // Chase him along the line while he holds it; afterwards run on to the wall
-      if (boarOnLine && Math.abs(target.x - proj.x) > 0.05) {
-        proj.vx = Math.sign(target.x - proj.x) * HOMING_SIDEWAYS_SPEED;
-      }
-      return;
-    }
-    if (proj.homingPhase === 'pre_midline') {
-      // A raging Boar holds just short of the midline, on his side: the ball turns on his line
-      const lineZ = boarOnLine ? this.skillTargetZ(target) : 0;
-      const crossed = dir < 0 ? proj.z <= lineZ : proj.z >= lineZ;
-      if (!crossed) return;
-      if (boarOnLine) {
-        proj.homingPhase = 'sideways';
-        proj.z = lineZ;
-        proj.vz = 0;
-        const side = Math.abs(target.x - proj.x) > 0.05 ? Math.sign(target.x - proj.x) : proj.x >= 0 ? -1 : 1;
-        proj.vx = side * HOMING_SIDEWAYS_SPEED;
-        return;
-      }
-      proj.homingPhase = 'homing';
-      proj.homingTimer = HOMING_WINDOW_SEC;
-      proj.vz = dir * HOMING_SPEED;
-    }
-    if (proj.homingPhase === 'homing') {
-      // Steer only while the target is still ahead: once the ball is past it, it flies
-      // straight on (no curling back toward a target behind it)
-      if (ahead > 0) {
-        // Aim to arrive on the target's current x by the time the ball reaches its z
-        const timeToReach = Math.max(0.08, ahead / Math.abs(proj.vz));
-        const desiredVx = clamp(
-          (target.x - proj.x) / timeToReach,
-          -HOMING_MAX_STEER_SPEED,
-          HOMING_MAX_STEER_SPEED,
-        );
-        const maxDelta = HOMING_STEER_ACCEL * dt;
-        proj.vx += clamp(desiredVx - proj.vx, -maxDelta, maxDelta);
-      }
-      proj.homingTimer = (proj.homingTimer ?? 0) - dt;
-      if (proj.homingTimer <= 0) {
-        proj.homingPhase = 'post_homing';
-        proj.homingTimer = 0;
-        proj.vx = 0;
-        proj.vz = dir * HOMING_SLOW_SPEED;
-      }
-    }
-  }
+  // Homing Ball retired (archived in skillBank.ts): its flight (kept commented, not deleted, so it can be restored).
+  // /**
+  //  * Fastboy Homing Ball flight: straight -> surge + homing at the midline -> slow drift.
+  //  * A raging Boar holds the midline itself: there the ball turns sideways instead and runs
+  //  * along the line after him until it hits him or the side wall.
+  //  */
+  // private steerHoming(proj: Projectile, dt: number): void {
+  //   const dir = proj.vz < 0 ? -1 : 1;
+  //   const target = this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
+  //   // How far the target's line still is ahead of the ball (<= 0: already passed). A Boar
+  //   // still charging in is chased on his baseline: the ball never bends to the charge
+  //   const ahead = (this.skillTargetZ(target) - proj.z) * dir;
+  //   // A raging Boar already holding the midline (not while charging in or heading home)
+  //   const boarOnLine = target.boarRageTimer > 0 && !target.boarDashingMid && !target.boarDashingHome;
+  //   if (proj.homingPhase === 'sideways') {
+  //     // Chase him along the line while he holds it; afterwards run on to the wall
+  //     if (boarOnLine && Math.abs(target.x - proj.x) > 0.05) {
+  //       proj.vx = Math.sign(target.x - proj.x) * HOMING_SIDEWAYS_SPEED;
+  //     }
+  //     return;
+  //   }
+  //   if (proj.homingPhase === 'pre_midline') {
+  //     // A raging Boar holds just short of the midline, on his side: the ball turns on his line
+  //     const lineZ = boarOnLine ? this.skillTargetZ(target) : 0;
+  //     const crossed = dir < 0 ? proj.z <= lineZ : proj.z >= lineZ;
+  //     if (!crossed) return;
+  //     if (boarOnLine) {
+  //       proj.homingPhase = 'sideways';
+  //       proj.z = lineZ;
+  //       proj.vz = 0;
+  //       const side = Math.abs(target.x - proj.x) > 0.05 ? Math.sign(target.x - proj.x) : proj.x >= 0 ? -1 : 1;
+  //       proj.vx = side * HOMING_SIDEWAYS_SPEED;
+  //       return;
+  //     }
+  //     proj.homingPhase = 'homing';
+  //     proj.homingTimer = HOMING_WINDOW_SEC;
+  //     proj.vz = dir * HOMING_SPEED;
+  //   }
+  //   if (proj.homingPhase === 'homing') {
+  //     // Steer only while the target is still ahead: once the ball is past it, it flies
+  //     // straight on (no curling back toward a target behind it)
+  //     if (ahead > 0) {
+  //       // Aim to arrive on the target's current x by the time the ball reaches its z
+  //       const timeToReach = Math.max(0.08, ahead / Math.abs(proj.vz));
+  //       const desiredVx = clamp(
+  //         (target.x - proj.x) / timeToReach,
+  //         -HOMING_MAX_STEER_SPEED,
+  //         HOMING_MAX_STEER_SPEED,
+  //       );
+  //       const maxDelta = HOMING_STEER_ACCEL * dt;
+  //       proj.vx += clamp(desiredVx - proj.vx, -maxDelta, maxDelta);
+  //     }
+  //     proj.homingTimer = (proj.homingTimer ?? 0) - dt;
+  //     if (proj.homingTimer <= 0) {
+  //       proj.homingPhase = 'post_homing';
+  //       proj.homingTimer = 0;
+  //       proj.vx = 0;
+  //       proj.vz = dir * HOMING_SLOW_SPEED;
+  //     }
+  //   }
+  // }
 
   /** Ticks the automatic attack cycle and any queued burst follow-up shots */
   private tickAutoAttack(
@@ -4544,17 +4656,23 @@ export class GameSimulation {
           if (proj.isSkeletonBall) this.burstSkeletonBall(proj, proj.x, proj.z, 'solar_wind');
           continue;
         }
-        if (proj.homingPhase) this.steerHoming(proj, dt);
-        proj.x += proj.vx * dt;
-        if (proj.homingPhase) {
-          proj.x = clamp(proj.x, -ARENA_HALF_WIDTH + proj.radius, ARENA_HALF_WIDTH - proj.radius);
-          // A Homing Ball running sideways along the midline is gone when it hits the side wall
-          if (proj.homingPhase === 'sideways' && Math.abs(proj.x) >= ARENA_HALF_WIDTH - proj.radius - 1e-6) {
-            this.emit({ type: 'wall_bounce', team: proj.ownerTeam, x: proj.x, z: proj.z });
-            continue;
-          }
-        }
-        proj.z += proj.vz * dt;
+        // Homing Ball, retired (its flight kept commented, not deleted, so it can be restored):
+        // if (proj.homingPhase) this.steerHoming(proj, dt);
+        // An enemy slow field it is flying through (a SkillEntity with `data.slowFieldMult` below 1;
+        // the retired Fartboy cloud was one, none is live now) slows this step's travel only: its
+        // velocity is never touched, so it is back to full speed the step it leaves
+        const moveDt =
+          dt * this.skillEntities.enemySlowFieldMultiplier(proj.ownerTeam, proj.x, proj.z, proj.radius, proj.halfWidth);
+        proj.x += proj.vx * moveDt;
+        // if (proj.homingPhase) {
+        //   proj.x = clamp(proj.x, -ARENA_HALF_WIDTH + proj.radius, ARENA_HALF_WIDTH - proj.radius);
+        //   // A Homing Ball running sideways along the midline is gone when it hits the side wall
+        //   if (proj.homingPhase === 'sideways' && Math.abs(proj.x) >= ARENA_HALF_WIDTH - proj.radius - 1e-6) {
+        //     this.emit({ type: 'wall_bounce', team: proj.ownerTeam, x: proj.x, z: proj.z });
+        //     continue;
+        //   }
+        // }
+        proj.z += proj.vz * moveDt;
         if (proj.spreadLane !== undefined) this.updateHellfireSpread(proj);
         if (proj.isSkeletonBall) {
           // Side wall: knocked back off it (its lane a body's width in from the wall), bursting open where it lands
@@ -4810,7 +4928,17 @@ export class GameSimulation {
 
       // Legacy bridge: test flying projectile against active enemy `blocker` / `reflector` SkillEntities
       // at their own world transform and hitbox (allowing configurable offsetDistance & activeZoneRadius).
-      const targetInvuln = this.isInvulnerable(target);
+      // A ball an armed Quick Step dodged flies on past him; once it is clear of him (behind him, or a
+      // planted hazard he has left) it is a live ball again
+      if (proj.quickStepped && !overlapsWarrior) {
+        const moving = Math.abs(proj.vz) > 1e-6;
+        if (!moving || (proj.z - target.z) * Math.sign(proj.vz) > hitRadius) proj.quickStepped = false;
+      }
+      // Quick Step: an armed one is set off by this very ball touching him (never by an unblockable one)
+      const targetInvuln =
+        this.isInvulnerable(target) ||
+        proj.quickStepped === true ||
+        (overlapsWarrior && this.quickStepsAway(target, !quickStepDodgesShot(proj), [proj]));
       const blockerEntity = !proj.isStuckSword
         ? this.skillEntities.findActiveByOwnerAndTag(targetTeam, 'blocker')
         : undefined;
@@ -4908,19 +5036,15 @@ export class GameSimulation {
         continue;
       }
 
-      // Invulnerable / airborne fighters (e.g., Cat Leap) let balls fly straight underneath!
+      // Invulnerable / airborne fighters (e.g., Cat Leap) let balls fly straight underneath, and a ball
+      // Fastboy's Quick Step blinked away from flies straight past him (no damage, knockback, slow or
+      // stun; the Quick Step counted that dodge itself)
       if (targetInvuln) {
         if (!proj.dodgedBy) {
           proj.dodgedBy = true;
           target.dodgesCount += 1;
           this.healCatLeapDodge(target, `projectile:${proj.id}`);
-          this.emit({
-            type: 'dodge',
-            team: target.team,
-            warriorId: target.warriorId,
-            x: target.x,
-            z: target.z,
-          });
+          this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
         }
         activeProjectiles.push(proj);
         continue;
@@ -5738,8 +5862,8 @@ export class GameSimulation {
 
   /**
    * Taken to Heaven (a Q / W skeleton past the far end unlatched, GK Sword, Flick, a Divine Aegis it
-   * touches, a second-life one dying or crumbling after its last hit, or a Bone Wall's (`noSkull`)
-   * however it ends): NO Skull Marker left. A
+   * touches, an enemy Quick Step going off while it is on him, a second-life one dying or crumbling
+   * after its last hit, or a Bone Wall's (`noSkull`) however it ends): NO Skull Marker left. A
    * broken latch (its target got away, or the guard it hacked at is gone) never sends one here: it
    * lets go.
    */
@@ -6059,10 +6183,12 @@ export class GameSimulation {
    */
   private engageInReach(skel: Skeleton, target: FighterState, engageDist: number): boolean {
     if (Math.hypot(target.x - skel.x, target.z - skel.z) <= engageDist) {
-      if (!this.isInvulnerable(target)) {
+      if (!this.dodgesHit(target)) {
         this.engageSkeleton(skel, target);
         return true;
       }
+      // Its reach set off a Quick Step, which took it to heaven
+      if (!skel.active) return true;
       this.healCatLeapDodge(target, `skeleton:${skel.id}`);
     }
     return this.engageNearestGuard(skel, target);
@@ -6352,6 +6478,9 @@ export class GameSimulation {
           if (skel.swingTimer <= 1e-6) {
             skel.swingTimer += SKELETON_SWING_SEC;
             skel.swingAnimTimer = SKELETON_SWING_ANIM_SEC;
+            // An armed Quick Step goes off as the blade lands: he blinks out from under it, and every
+            // skeleton on him (this one included) is taken to heaven, none left latched on either side
+            if (this.quickStepsAway(target)) continue;
             this.skeletonSwingHit(owner, target, skel);
             if (this.state.status !== 'playing') return;
           }

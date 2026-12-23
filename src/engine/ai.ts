@@ -86,7 +86,7 @@ import {
   fireOnRageLine,
   handEscapeSpots,
   hasFighterCastLock,
-  homingRun,
+  // homingRun, (Homing Ball retired (archived in skillBank.ts))
   hunterAtUs,
   huntersOut,
   isBigShot,
@@ -378,6 +378,18 @@ function flickArmPress(state: Readonly<GameState>, aiTeam: Team): boolean {
   return !hasOwnFlick(state, aiTeam);
 }
 
+/**
+ * Quick Step (W) is armed like a Flick: it waits on us for its own trigger (the first dodgeable
+ * attack to reach us), so arm it whenever W is off cooldown and it is not already armed. A fresh
+ * press (Classic) only lands when this goes false -> true, i.e. once per cooldown.
+ * Shared by the scripted AI and the trained network's Classic W override.
+ */
+function quickStepArmPress(state: Readonly<GameState>, aiTeam: Team): boolean {
+  const ai = state.fighters[aiTeam];
+  if (ai.wCooldown > 0 || state.tick <= 24) return false;
+  return !ai.quickStepArmed;
+}
+
 /** Our Flick is armed (waiting for its trigger) or its C-curve is live */
 function hasOwnFlick(state: Readonly<GameState>, team: Team): boolean {
   for (const e of state.skillEntities ?? []) {
@@ -485,6 +497,8 @@ function computeAiInputRaw(
   const catLeapNow = catLeapShouldEvaluate && heuristicInput?.ult === true;
   // Flick is armed and fires itself: Classic just arms it whenever it is ready
   const flickTimed = policyInput !== null && state.gameplayMode === 'classic' && aiLoadout.W === 'flick';
+  // ...and so is Quick Step
+  const quickStepTimed = policyInput !== null && state.gameplayMode === 'classic' && aiLoadout.W === 'quick_step';
   const ritualHexReady =
     state.gameplayMode === 'classic' &&
     ai.warriorId === 'witch' &&
@@ -508,6 +522,7 @@ function computeAiInputRaw(
     adjusted = { ...adjusted, w: heuristicInput.w };
   }
   if (flickTimed) adjusted = { ...adjusted, w: flickArmPress(state, aiTeam) };
+  if (quickStepTimed) adjusted = { ...adjusted, w: quickStepArmPress(state, aiTeam) };
   if (ritualHexReady && !adjusted.q) adjusted = { ...adjusted, q: true };
   if (catYarnReady && !adjusted.w) adjusted = { ...adjusted, w: true };
   return adjusted;
@@ -538,11 +553,12 @@ function scriptedAiInput(state: Readonly<GameState>, aiTeam: Team, tune: Readonl
 
 /**
  * Our W skill is armed or still up (Divine Aegis raised or parrying, Flick armed or live, Solar
- * Wind armed or blowing, Soul Siphon armed): pressing W again would only unarm it now.
+ * Wind armed or blowing, Soul Siphon armed, Quick Step armed): pressing W again would
+ * only unarm it now.
  */
 function ownWArmedOrUp(state: Readonly<GameState>, team: Team): boolean {
   const ai = state.fighters[team];
-  if (ai.sunWindArmed || ai.demzoSiphonArmed) return true;
+  if (ai.sunWindArmed || ai.demzoSiphonArmed || ai.quickStepArmed) return true;
   for (const e of state.skillEntities ?? []) {
     if (e.ownerId !== team || e.state === 'expired') continue;
     if (e.skillId === 'divine_aegis' || e.skillId === 'flick' || e.skillId === FLICK_ARMED_SKILL_ID) return true;
@@ -801,7 +817,8 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         : proj.age;
     if (seenFor < tune.noticeDelay) continue;
     if (proj.halfWidth === undefined && tickNoise(proj.id, 71) < tune.blindChance * (sneaky ? 2.5 : 1)) continue;
-    // Deep Hellfire columns arrive when their front edge does; a drifting Homing Ball when its surge does
+    // Deep Hellfire columns arrive when their front edge does (a drifting Homing Ball did when its surge
+    // did: retired, archived in skillBank.ts)
     const tta =
       ballArrivalSec(proj, ai.z) - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
     // A Hellfire column keeps burning until its back edge has passed, not just its front
@@ -814,7 +831,8 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
       // ...and where it lands is misjudged a little (fixed per ball; a hidden eyeball's more)
       const misjudge =
         (tickNoise(proj.id, 89) - 0.5) * 2 * tune.misjudge * (proj.isInvisible === true ? tune.stealth.hiddenMisjudge : 1);
-      const arrivalX = (proj.homingPhase ? proj.x : ballXAfter(proj, tta, tune.angleRead)) + misjudge;
+      // (Homing Ball retired (archived in skillBank.ts): `(proj.homingPhase ? proj.x : ballXAfter(...))` read it where it was)
+      const arrivalX = ballXAfter(proj, tta, tune.angleRead) + misjudge;
       threats.push({ proj, timeToArrival: tta, arrivalX });
     }
   }
@@ -1109,22 +1127,23 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   /** Starting our crawl skill now would leave a ball coming at us that a crawl can't clear */
   let crawlTrap = false;
 
-  // Enemy Homing Ball about to surge (or surging) at us: it bends after a sidestep, so keep
-  // running the way that leaves it furthest off (tactics.homingRun) when that clears it. A
-  // raised Aegis or armed Flick bats it back instead; a run that can't clear it is left to the
-  // dodge below (or the leap)
-  const homing =
-    myBlocker !== null || deflecting
-      ? null
-      : homingRun(
-          state,
-          ai,
-          Math.max(0.5, currentMoveSpeed(ai, aiHooks)),
-          PLAYER_MIN_X,
-          PLAYER_MAX_X,
-          (p) => p.age >= tune.noticeDelay && tickNoise(p.id, 71) >= tune.blindChance,
-        );
-  const homingRunDir = homing !== null && homing.missBy > 0 ? homing.dir : null;
+  // Homing Ball retired (archived in skillBank.ts) (its run kept commented, not deleted, so it can be restored):
+  // // Enemy Homing Ball about to surge (or surging) at us: it bends after a sidestep, so keep
+  // // running the way that leaves it furthest off (tactics.homingRun) when that clears it. A
+  // // raised Aegis or armed Flick bats it back instead; a run that can't clear it is left to the
+  // // dodge below (or the leap)
+  // const homing =
+  //   myBlocker !== null || deflecting
+  //     ? null
+  //     : homingRun(
+  //         state,
+  //         ai,
+  //         Math.max(0.5, currentMoveSpeed(ai, aiHooks)),
+  //         PLAYER_MIN_X,
+  //         PLAYER_MAX_X,
+  //         (p) => p.age >= tune.noticeDelay && tickNoise(p.id, 71) >= tune.blindChance,
+  //       );
+  // const homingRunDir = homing !== null && homing.missBy > 0 ? homing.dir : null;
 
   // Enemy skeletons with no ball to dodge: run from one latched on us, or step out of the lane
   // of one about to latch (to a spot clear of the balls on their way too)
@@ -1150,8 +1169,8 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   if (handEscapeX !== null) {
     const deltaX = handEscapeX - ai.x;
     moveX = Math.abs(deltaX) > 0.08 ? Math.sign(deltaX) : 0;
-  } else if (homingRunDir !== null) {
-    moveX = homingRunDir;
+  // } else if (homingRunDir !== null) { (Homing Ball retired (archived in skillBank.ts))
+  //   moveX = homingRunDir;
   } else if (swordHazardX !== null && !primaryThreat) {
     const away = ai.x >= swordHazardX ? 1 : -1;
     moveX = away === 1 ? (PLAYER_MAX_X - ai.x < 0.9 ? -1 : 1) : ai.x - PLAYER_MIN_X < 0.9 ? 1 : -1;
@@ -1185,8 +1204,9 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   } else if (primaryThreat) {
     const { proj, timeToArrival, arrivalX } = primaryThreat;
     const lateralGap = Math.abs(arrivalX - ai.x);
-    // A homing ball bends in after us: a step aside does not clear it
-    const hitDangerWidth = ai.radius + proj.radius + 0.16 + (proj.homingPhase === 'homing' ? 0.8 : 0);
+    // (A homing ball bent in after us, so a step aside did not clear it: `+ (proj.homingPhase === 'homing'
+    // ? 0.8 : 0)`. Homing Ball retired (archived in skillBank.ts))
+    const hitDangerWidth = ai.radius + proj.radius + 0.16;
 
     // Reactive leap (Ult) over very close / unavoidable shots or multi-ball traps
     const multiBallPinch =
@@ -1474,7 +1494,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     !deflecting &&
     !inBeam &&
     handEscapeX === null &&
-    homingRunDir === null &&
+    // homingRunDir === null && (Homing Ball retired (archived in skillBank.ts))
     slapEscapeX === null &&
     ai.demzoGulpingSunray === false &&
     tickNoise(state.tick >> 5, 201) < tune.barrageRun;
@@ -1515,7 +1535,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     primaryThreat === null &&
     !inBeam &&
     handEscapeX === null &&
-    homingRunDir === null &&
+    // homingRunDir === null && (Homing Ball retired (archived in skillBank.ts))
     swordHazardX === null &&
     slapEscapeX === null &&
     !runsBarrage &&
@@ -1544,7 +1564,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
       inBeam ||
       slapIncoming ||
       handEscapeX !== null ||
-      homingRunDir !== null ||
+      // homingRunDir !== null || (Homing Ball retired (archived in skillBank.ts))
       swordHazardX !== null ||
       patchEscapeUrgent ||
       (skeletonEscape !== null && laneReads.length > 0 && (laneReads[0].latched || laneReads[0].tta < 0.5));
@@ -1876,9 +1896,13 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   } else if (aiLoadout.W === 'flick') {
     // Flick: it waits armed for the first attack about to reach the C, so arm it whenever it is ready
     secondaryW = wReady && flickArmPress(state, aiTeam);
-  } else if (aiLoadout.W === 'homing_ball') {
-    // Homing Ball finds its own way once past midcourt
-    secondaryW = canThrow && wReady && skillRoll(23);
+  // } else if (aiLoadout.W === 'homing_ball') { (Homing Ball, retired: src/engine/skillBank.ts)
+  //   // Homing Ball finds its own way once past midcourt
+  //   secondaryW = canThrow && wReady && skillRoll(23);
+  } else if (aiLoadout.W === 'quick_step') {
+    // Quick Step: it waits armed for the first dodgeable attack to reach him (no lockout, no time
+    // limit), so arm it whenever W is off cooldown and it is not already armed
+    secondaryW = wReady && quickStepArmPress(state, aiTeam);
   } else if (aiLoadout.W === 'soul_siphon') {
     // Soul Siphon (Classic; Standard's fires by itself): grab an active enemy Sunray in reach
     // at any HP, once he has reacted to it
@@ -1887,7 +1911,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     // A ball only when eating it beats dodging it (every soul also makes him bigger, an easier
     // target): it is about to hit and he can't step out of it in time, or he is low - or it
     // is a big one coming his way (a Sacred Sword: its pierce and the plant it leaves; a
-    // Homing Ball's slow; a raging Boar's boulder), worth more than the size. Eating every ball
+    // raging Boar's boulder), worth more than the size. Eating every ball
     // in reach was tested and is worse. While saving Siphon for a Sunray it takes both dodge
     // failing and low HP. Human error: weaker AIs eat greedily. The cast eats the nearest meal,
     // and now sends any skeleton meal straight to heaven.

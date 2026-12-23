@@ -71,6 +71,7 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.hitFlashTimer = 0;
       f.sunWindArmed = false;
       f.sunWindTimer = 0;
+      f.quickStepArmed = false;
       f.sunrayTimer = 0;
       f.sunrayWallId = 0;
       f.sunrayWallDistance = 0;
@@ -182,6 +183,8 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           f.sunWindArmed = true;
           f.sunWindTimer = since > 0.6 ? Math.max(0.05, 2 - (since - 0.6)) : 0;
           f.wCooldown = 5 - since;
+          // Quick Step: armed (surging electricity) the whole beat
+          f.quickStepArmed = true;
           if (e.id === 'gods_knight') {
             const parryAge = since - 0.6;
             const parrySide = Math.floor(t / SKILL_CYCLE_SEC) % 2 ? 1 : -1;

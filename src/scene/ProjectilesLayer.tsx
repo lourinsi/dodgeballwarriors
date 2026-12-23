@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
-  BackSide,
+  // BackSide, (only the Homing Ball "!" warning used it: Homing Ball was retired, archived in skillBank.ts)
   CanvasTexture,
   Color,
   SRGBColorSpace,
@@ -24,7 +24,8 @@ import {
   CAT_YARN_PATCH_HALF_WIDTH,
   CAT_YARN_PATCH_LOB_DURATION_SEC,
 } from '../engine/warriors/constants/cat_skills';
-import { HOMING_ALERT_DIST } from '../engine/warriors/constants/fastboy_skills';
+// Homing Ball retired (archived in skillBank.ts): its "!" warning and flare are kept commented below, not deleted
+// import { HOMING_ALERT_DIST } from '../engine/warriors/constants/fastboy_skills';
 import { HELLFIRE_HALF_DEPTH } from '../engine/warriors/constants/demzo_skills';
 import { INK_GLOB_RADIUS } from '../engine/warriors/constants/hentopius_skills';
 import { GK_SWORD_GROUND_SEC } from '../engine/warriors/constants/gods_knight_skills';
@@ -40,7 +41,7 @@ import {
   ProjectileCore,
 } from './projectileVisuals';
 
-const FLARE_HOMING = new Color('#ff9a3c');
+// const FLARE_HOMING = new Color('#ff9a3c'); (Homing Ball retired (archived in skillBank.ts))
 const FLARE_FLICK = new Color('#22d3ee');
 const FLARE_VANISH = new Color('#c4b5fd');
 const FLARE_REVEAL = new Color('#a21caf');
@@ -49,6 +50,9 @@ const FLARE_BURN = new Color('#ff6a00');
 const FLARE_BURN_HOT = new Color('#fff1a8');
 const SMOKE_LIGHT = new Color('#78716c');
 const SMOKE_DARK = new Color('#3f3a36');
+/** Fastboy's Volt Ball trails gold and white-hot instead of his team colors */
+const VOLT_TRAIL_GOLD = new Color('#facc15');
+const VOLT_TRAIL_HOT = new Color('#fef9c3');
 /** Stealth eyeball: shimmer length when it vanishes, flash length when it pops back */
 const VANISH_SHIMMER_SEC = 0.2;
 const REVEAL_FLASH_SEC = 0.26;
@@ -104,9 +108,10 @@ function paintSwordFade(group: Group, fadeFrac: number): void {
     }
   }
 }
-/** Homing Ball "!" warning: height above the ball's ground point, and how fast it pops in */
-const ALERT_Y = 1.55;
-const ALERT_POP_DIST = 0.45;
+// Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted):
+// /** Homing Ball "!" warning: height above the ball's ground point, and how fast it pops in */
+// const ALERT_Y = 1.55;
+// const ALERT_POP_DIST = 0.45;
 const MAX_RENDERED_PROJECTILES = 16;
 const MAX_RENDERED_IMPACTS = 12;
 const TRAIL_GHOST_COUNT = 4;
@@ -451,7 +456,7 @@ export function ProjectilesLayer({
   );
   const hazardRefs = useRef<(Mesh | null)[]>([]);
   const hazardMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
-  const alertRefs = useRef<(Group | null)[]>([]);
+  // const alertRefs = useRef<(Group | null)[]>([]); (Homing Ball's "!", retired, archived in skillBank.ts)
   const flareRefs = useRef<(Mesh | null)[]>([]);
   const flareMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   const impactMeshRefs = useRef<(Mesh | null)[]>([]);
@@ -554,20 +559,22 @@ export function ProjectilesLayer({
       const flickedBall = proj.flickBounces !== undefined;
       const flickPop = flickAge >= 0 && flickAge < 0.3 ? 1 - flickAge / 0.3 : 0;
       const elevated = elevatedRefs.current[i];
-      // Homing Ball flares while it hunts, then dims and shrinks as it slows
-      const homing = proj.homingPhase === 'homing' || proj.homingPhase === 'sideways';
-      const spent = proj.homingPhase === 'post_homing';
+      // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted):
+      // // Homing Ball flares while it hunts, then dims and shrinks as it slows
+      // const homing = proj.homingPhase === 'homing' || proj.homingPhase === 'sideways';
+      // const spent = proj.homingPhase === 'post_homing';
+      // The slow stealth eyeball floats with an eerie bob instead of a thrown arc
+      const elevatedY = stuck
+        ? 0.5 - (1 - swordFadeEased) * 0.16
+        : stuckWall
+          ? 0.68
+          : noSpin
+            ? 0.22
+            : proj.isStealthEyeball
+              ? proj.y + 0.12 + Math.sin(proj.age * 5 + i) * 0.08
+              : visualY;
       if (elevated) {
-        // The slow stealth eyeball floats with an eerie bob instead of a thrown arc
-        elevated.position.y = stuck
-          ? 0.5 - (1 - swordFadeEased) * 0.16
-          : stuckWall
-            ? 0.68
-            : noSpin
-              ? 0.22
-              : proj.isStealthEyeball
-                ? proj.y + 0.12 + Math.sin(proj.age * 5 + i) * 0.08
-                : visualY;
+        elevated.position.y = elevatedY;
         // The eyeball model is drawn at its hitbox size (WINION_EYEBALL_RADIUS); Boar's
         // mud boulder grows with its hitbox (2x while he rages); Hellfire's depth / height
         // follow its hitbox depth (its width is stretched below)
@@ -586,25 +593,26 @@ export function ProjectilesLayer({
                   (proj.sizeMult ?? 1);
         elevated.scale.setScalar(
           coreScale *
-          (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) *
+          // (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) * (Homing Ball, retired, archived in skillBank.ts)
             (1 + flickPop * 0.55) *
             (1 + revealPop * 0.45),
         );
       }
-      // Homing Ball about to cross midcourt (and surge): a "!" pops up above it
-      const alert = alertRefs.current[i];
-      if (alert) {
-        const toMid = Math.abs(proj.z);
-        const warn = proj.homingPhase === 'pre_midline' && toMid < HOMING_ALERT_DIST;
-        alert.visible = warn;
-        if (warn) {
-          const pop = Math.min(1, (HOMING_ALERT_DIST - toMid) / ALERT_POP_DIST);
-          const overshoot = pop < 1 ? pop * (1 + Math.sin(pop * Math.PI) * 0.35) : 1;
-          const pulse = lessAnim ? 1 : 1 + Math.sin(proj.age * 22) * 0.08;
-          alert.scale.setScalar(overshoot * pulse);
-          alert.position.y = ALERT_Y + (lessAnim ? 0 : Math.abs(Math.sin(proj.age * 11)) * 0.08);
-        }
-      }
+      // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted):
+      // // Homing Ball about to cross midcourt (and surge): a "!" pops up above it
+      // const alert = alertRefs.current[i];
+      // if (alert) {
+      //   const toMid = Math.abs(proj.z);
+      //   const warn = proj.homingPhase === 'pre_midline' && toMid < HOMING_ALERT_DIST;
+      //   alert.visible = warn;
+      //   if (warn) {
+      //     const pop = Math.min(1, (HOMING_ALERT_DIST - toMid) / ALERT_POP_DIST);
+      //     const overshoot = pop < 1 ? pop * (1 + Math.sin(pop * Math.PI) * 0.35) : 1;
+      //     const pulse = lessAnim ? 1 : 1 + Math.sin(proj.age * 22) * 0.08;
+      //     alert.scale.setScalar(overshoot * pulse);
+      //     alert.position.y = ALERT_Y + (lessAnim ? 0 : Math.abs(Math.sin(proj.age * 11)) * 0.08);
+      //   }
+      // }
 
       // Caught and shrinking in a Solar Wind: it smoulders, hotter the smaller it gets, and
       // its trail turns to smoke (it burns up for good past the burn threshold)
@@ -616,7 +624,8 @@ export function ProjectilesLayer({
       if (flare && flareMat) {
         const flickGlow = flickAge >= 0 && flickAge < 0.55;
         const shimmer = vanishAge >= 0 && vanishAge < VANISH_SHIMMER_SEC;
-        flare.visible = !catToy && (homing || flickGlow || shimmer || revealPop > 0 || burning);
+        // (Homing Ball, now retired, flared too: `homing || flickGlow || ...`)
+        flare.visible = !catToy && (flickGlow || shimmer || revealPop > 0 || burning);
         if (burning) {
           const flicker = lessAnim ? 0 : Math.sin(proj.age * 37 + i) * 0.5 + Math.sin(proj.age * 61) * 0.5;
           flare.scale.setScalar(1.25 + heat * 0.45 + flicker * 0.08);
@@ -633,11 +642,12 @@ export function ProjectilesLayer({
           flare.scale.setScalar(1 + k * 1.3);
           flareMat.color.copy(FLARE_VANISH);
           flareMat.opacity = 0.28 * (1 - k);
-        } else if (homing) {
-          const k = 1.55 + Math.sin(proj.age * 42) * 0.25;
-          flare.scale.setScalar(k);
-          flareMat.color.copy(FLARE_HOMING);
-          flareMat.opacity = 0.35 + Math.sin(proj.age * 42) * 0.12;
+        // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted):
+        // } else if (homing) {
+        //   const k = 1.55 + Math.sin(proj.age * 42) * 0.25;
+        //   flare.scale.setScalar(k);
+        //   flareMat.color.copy(FLARE_HOMING);
+        //   flareMat.opacity = 0.35 + Math.sin(proj.age * 42) * 0.12;
         } else if (flickGlow) {
           flare.scale.setScalar(1.5 + flickPop * 1.2);
           flareMat.color.copy(FLARE_FLICK);
@@ -655,7 +665,13 @@ export function ProjectilesLayer({
           // Variants are authored for their own team's travel direction; flip deflected balls
           if (active) {
             const natural = variants[v].team === 0 ? -1 : 1;
-            variant.rotation.y = proj.vz !== 0 && dir !== natural ? Math.PI : 0;
+            // The Volt Ball flies angled at the enemy: its glow and speed lines turn along its flight
+            variant.rotation.y =
+              proj.visualType === 'fastboy_volt'
+                ? Math.atan2(natural * proj.vx, natural * proj.vz)
+                : proj.vz !== 0 && dir !== natural
+                  ? Math.PI
+                  : 0;
           }
         }
         const spin = spinRefs.current[i][v];
@@ -719,6 +735,7 @@ export function ProjectilesLayer({
 
       // Shrinking, fading team-colored ghost trail spheres
       const tc = teamColors[proj.ownerTeam];
+      const volt = proj.visualType === 'fastboy_volt';
       for (let g = 0; g < TRAIL_GHOST_COUNT; g++) {
         const gMesh = trailMeshRefs.current[i][g];
         const gMat = trailMatRefs.current[i][g];
@@ -747,7 +764,7 @@ export function ProjectilesLayer({
         const lagProg = Math.min(1, Math.max(0, proj.age - lagSec) / NOMINAL_FLIGHT_SEC);
         gMesh.visible = true;
         gMesh.position.set(-proj.vx * lagSec, proj.y + Math.sin(lagProg * Math.PI) * 0.36, -proj.vz * lagSec);
-        gMat.color.copy(g % 2 === 0 ? tc.glow : tc.light);
+        gMat.color.copy(volt ? (g % 2 === 0 ? VOLT_TRAIL_GOLD : VOLT_TRAIL_HOT) : g % 2 === 0 ? tc.glow : tc.light);
         gMesh.scale.setScalar(sizeRatio);
       }
     }
@@ -1104,7 +1121,8 @@ export function ProjectilesLayer({
             </mesh>
           ))}
 
-          {/* Homing Ball warning "!" (upright, so it reads from the elevated camera) */}
+          {/* Homing Ball warning "!" (upright, so it reads from the elevated camera). Homing Ball was
+              retired, archived in skillBank.ts: kept commented, not deleted, so it can be restored:
           <group
             ref={(el) => {
               alertRefs.current[idx] = el;
@@ -1120,7 +1138,7 @@ export function ProjectilesLayer({
               <sphereGeometry args={[0.08, 12, 10]} />
               <meshBasicMaterial color="#ffd60a" toneMapped={false} />
             </mesh>
-            {/* Dark outline (back faces of a slightly bigger shell) so it reads on the bright court */}
+            (Dark outline: back faces of a slightly bigger shell, so it reads on the bright court)
             <mesh position={[0, 0.2, 0]}>
               <cylinderGeometry args={[0.14, 0.085, 0.5, 10]} />
               <meshBasicMaterial color="#7f1d1d" side={BackSide} />
@@ -1130,6 +1148,7 @@ export function ProjectilesLayer({
               <meshBasicMaterial color="#7f1d1d" side={BackSide} />
             </mesh>
           </group>
+          */}
 
           <group
             ref={(el) => {

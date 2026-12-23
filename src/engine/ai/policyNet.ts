@@ -295,11 +295,12 @@ export interface HumanModel {
    * a supersonic ball is picked up late (it crosses the court in ~0.4s)
    */
   boltLateSec: number;
-  /**
-   * Chance an enemy Homing Ball is read as one to keep running from (fixed per ball): it bends
-   * after a sidestep. Unread, it is dodged like any ball, with a step, and mostly lands
-   */
-  homingRead: number;
+  // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted, so it can be restored):
+  // /**
+  //  * Chance an enemy Homing Ball is read as one to keep running from (fixed per ball): it bends
+  //  * after a sidestep. Unread, it is dodged like any ball, with a step, and mostly lands
+  //  */
+  // homingRead: number;
   /** Stick noise: 0 = always the network's best guess (buttons get none: no random skill presses) */
   temperature: number;
   /** Chance a skill (E / W) gets pressed in a given ~0.5s window once the network wants it */
@@ -328,7 +329,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     handRead: 0.95,
     handLateSec: 0.05,
     boltLateSec: 0.2,
-    homingRead: 0.7,
+    // homingRead: 0.7, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.1,
     pressRate: 1,
   },
@@ -343,7 +344,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     handRead: 0.45,
     handLateSec: 0.15,
     boltLateSec: 0.25,
-    homingRead: 0.4,
+    // homingRead: 0.4, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.35,
     pressRate: 0.75,
   },
@@ -360,7 +361,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     handRead: 0.2,
     handLateSec: 0.2,
     boltLateSec: 0.3,
-    homingRead: 0.15,
+    // homingRead: 0.15, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.8,
     pressRate: 0.35,
   },
@@ -500,7 +501,7 @@ function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel
       foeHandAge >= model.handLateSec &&
       hash01(state.tick - Math.round(foeHandAge * 60), team, 223) < model.handRead,
     boltLateSec: model.boltLateSec,
-    homingRead: (proj) => hash01(proj.id, spawnKey(proj.id), 227 + team) < model.homingRead,
+    // (Homing Ball retired (archived in skillBank.ts)) homingRead: (proj) => hash01(proj.id, spawnKey(proj.id), 227 + team) < model.homingRead,
   };
 }
 

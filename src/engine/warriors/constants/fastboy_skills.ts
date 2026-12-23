@@ -1,30 +1,32 @@
 /**
- * Fastboy tuning: Q Dash Ball · W Homing Ball · E Speed of Sound.
+ * Fastboy tuning: Q Dash Ball · W Quick Step · E Speed of Sound.
  * Q, then W, then E; every skill lists its cooldown first, then its numbers (damage,
  * duration, speed, size...). Rules every warrior shares live in src/engine/constants.ts.
+ * Retired W skills (Homing Ball, Fartboy, Vibrate) and their numbers live in src/engine/skillBank.ts.
  */
 
 /** Q Dash Ball (Speed of Sound swaps in SOS_Q_INTERVAL_SEC while it lasts) */
 export const FASTBOY_DASH_BALL_COOLDOWN_SEC = 1.0;
 
-/** W Homing Ball: slow before the midline, surges + homes for HOMING_WINDOW_SEC after, then slow again */
-export const FASTBOY_HOMING_COOLDOWN_SEC = 5.0;
-/** On hit: locks the target's abilities and slows them for this long */
-export const HOMING_STUN_SEC = 2.0;
-export const FASTBOY_HOMING_STUN_ENABLED = false;
-export const HOMING_PRE_SPEED = 7;
-export const HOMING_SPEED = 29;
-export const HOMING_WINDOW_SEC = 0.5;
-export const HOMING_MAX_STEER_SPEED = 12;
-export const HOMING_STEER_ACCEL = 60;
-export const HOMING_SLOW_SPEED = 7;
 /**
- * A raging Boar holds the midline: a Homing Ball reaching it turns sideways and runs along
- * the line at this speed, chasing him, until it hits him or the side wall
+ * W Quick Step: pressing W arms it (W holds its cooldown while it waits; no time limit, no lockout).
+ * The instant a dodgeable enemy attack reaches him, he blinks QUICK_STEP_DODGE_DIST sideways (left
+ * or right, a coin flip) out of its way and fires a free Volt Ball angled at the enemy.
+ * Unblockable attacks (God's Hand) still hit. The cooldown starts the moment it goes off.
  */
-export const HOMING_SIDEWAYS_SPEED = 14;
-/** A Homing Ball this close to the midline (before it surges) shows a "!" warning above it */
-export const HOMING_ALERT_DIST = 2.5;
+export const QUICK_STEP_COOLDOWN_SEC = 5.0;
+/** How far sideways the blink takes him (the other way when a side wall is in the way) */
+export const QUICK_STEP_DODGE_DIST = 2.0;
+/**
+ * Armed, it goes off when an enemy ball will reach his body within this lead (any other attack
+ * sets it off the moment it touches him)
+ */
+export const QUICK_STEP_AUTO_TRIGGER_LEAD_SEC = 0.12;
+/** The free counter-shot it fires */
+export const QUICK_STEP_SHOT_NAME = 'Volt Ball';
+/** Volt Ball: its speed and damage (a plain Dash Ball's base numbers to start with, tuned on its own) */
+export const VOLT_BALL_SPEED = 14;
+export const VOLT_BALL_DAMAGE = 15;
 
 /** E Speed of Sound: the cooldown starts when the supersonic run ends (a charge that fizzles or is interrupted costs none) */
 export const FASTBOY_SOS_COOLDOWN_SEC = 5.0;
@@ -44,7 +46,7 @@ export const SOS_MOVE_MULT = 1.85;
 /** Dash Balls during Speed of Sound: thrown this often, this fast, for this much (Ink still adds on top) */
 export const SOS_Q_INTERVAL_SEC = 0.2;
 export const SOS_Q_SPEED = 28;
-export const SOS_Q_DAMAGE = 6;
+export const SOS_Q_DAMAGE = 5;
 /** After the supersonic run ends Fastboy cramps up: 50% slower (stacks with other slows) for this long */
 export const SOS_CRAMP_SEC = 2;
 export const SOS_CRAMP_SLOW_MULT = 0.3;

@@ -8,6 +8,7 @@
  *                                              any block halts it, knocks it back, and it sweeps from there
  *  4. God's Hand    (`gods_hand`, slot E)    - detached `canceler`: hard-cancels enemy startups and
  *                                              extending / sweeping entities
+ * (Fastboy's retired W Fartboy was a 5th: archived in src/engine/skillBank.ts.)
  *
  * Strict architectural constraint:
  *  - Pure TypeScript only (zero React, Three.js, or DOM imports).

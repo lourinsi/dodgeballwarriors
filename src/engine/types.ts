@@ -210,6 +210,11 @@ export interface FighterCoreState {
    */
   sunWindArmed: boolean;
   sunWindTimer: number;
+  /**
+   * Fastboy: Quick Step armed (waiting for an enemy attack to reach him; it then blinks him sideways
+   * and fires a Volt Ball, and the cooldown starts)
+   */
+  quickStepArmed: boolean;
   /** Demzo: Soul Siphon armed (waiting for something to eat within reach) */
   demzoSiphonArmed: boolean;
   /**
@@ -408,6 +413,8 @@ export interface FighterHud {
   /** Sun: Solar Wind armed, and seconds left on the active field (0 = waiting for a ball) */
   sunWindArmed: boolean;
   sunWindLeft: number;
+  /** Fastboy: Quick Step armed (waiting for an attack) */
+  quickStepArmed: boolean;
   sunrayActive: boolean;
   /** Sun: Sunray has been active long enough (>= SUNRAY_CANCEL_DELAY_SEC) to cancel with E */
   sunrayCanCancel: boolean;
@@ -506,7 +513,11 @@ export interface Projectile {
   age: number;
   effect?: ProjectileEffect;
   /** Fastboy Homing Ball: straight until midline, homes for homingTimer, then slows */
-  /** Homing Ball flight; 'sideways' = running along the midline after a raging Boar */
+  /**
+   * Homing Ball flight; 'sideways' = running along the midline after a raging Boar. Unused since
+   * Homing Ball was retired (src/engine/skillBank.ts; nothing sets it): kept so the shape and resets
+   * stay as they were
+   */
   homingPhase?: 'pre_midline' | 'homing' | 'post_homing' | 'sideways';
   homingTimer?: number;
   /** Boar's raging mud boulder (aimed straight at the target's spot when thrown, no homing) */
@@ -530,7 +541,7 @@ export interface Projectile {
   spreadToZ?: number;
   /** Hellfire size multiplier on the fan-out width (shrunk by each Winion it burns through) */
   sizeMult?: number;
-  /** Stun applied on hit (Fastboy Homing Ball) */
+  /** Stun applied on hit (Fastboy's retired Homing Ball used it) */
   stunOnHit?: number;
   /** Passes through the target, dealing `damage` once per tick interval of contact */
   pierce?: boolean;
@@ -558,8 +569,9 @@ export interface Projectile {
    */
   isSpecial?: boolean;
   /**
-   * Not an ultimate, but Winions treat it like one (God's Knight's Sacred Sword, Fastboy's
-   * Homing Ball): the 1st it kills halves it, the 2nd stops it (ULT_WINION_ABSORB)
+   * Not an ultimate, but Winions treat it like one (God's Knight's Sacred Sword; Fastboy's
+   * retired Homing Ball was one): the 1st it kills halves it, the 2nd stops it
+   * (ULT_WINION_ABSORB)
    */
   winionTough?: boolean;
   /** Number of guards this shot has survived (Winions, Bone Walls, or Divine Aegis) */
@@ -583,6 +595,11 @@ export interface Projectile {
   groundTimer?: number;
   /** Set once this projectile has passed through an invulnerable (airborne) target */
   dodgedBy?: boolean;
+  /**
+   * Its target Quick Stepped away from it: it cannot hit him until it is past him (a ball) or he is
+   * out of it (a planted hazard), even where it is wide enough to reach his new spot
+   */
+  quickStepped?: boolean;
   /** Winion stealth eyeball: seconds in flight, hidden mid-flight, and revealed near its target (stays visible) */
   isStealthEyeball?: boolean;
   flightElapsed?: number;
@@ -886,7 +903,16 @@ export interface WarriorDefinition {
      * W is ready and the skill decides itself whether to fire
      */
     instant?: boolean;
-    /** Can be used while channeling the Sunray (Solar Wind); every other W is locked then */
+    /**
+     * An instant cast that is not a toggle (Fastboy's retired Fartboy used it): no throw lockout or
+     * queue like `instant`, but a held W casts again whenever it is ready, the way a held throw does
+     * (Classic)
+     */
+    repeatWhileHeld?: boolean;
+    /**
+     * Can be used while its owner channels (Solar Wind during the Sunray, Quick Step during a Speed of
+     * Sound charge, which carries on untouched); every other W is locked then
+     */
     castWhileChanneling?: boolean;
     /**
      * Classic: the skill is disabled until this returns null (e.g. Soul Siphon until an enemy
@@ -941,7 +967,7 @@ export interface WarriorDefinition {
 export type DisarmReason = 'toggle_off' | 'interrupted' | 'owner_death';
 
 /**
- * A pre-cast armed skill (Divine Aegis, Flick, Solar Wind, Soul Siphon): pressing its key arms
+ * A pre-cast armed skill (Divine Aegis, Flick, Solar Wind, Soul Siphon, Quick Step): pressing its key arms
  * it, and it then waits for its trigger and fires itself. In Classic the key is a toggle: a fresh
  * press while it is armed unarms it, with ARM_TOGGLE_COOLDOWN_SEC between toggles of that key.
  */
@@ -1003,6 +1029,11 @@ export type SimEvent =
   /** Sun's Solar Wind was set off by an incoming enemy ball (`team` = Sun's team) */
   | { type: 'solar_wind'; team: Team; x: number; z: number }
   /**
+   * Fastboy's armed Quick Step was set off by an enemy attack reaching him (`team` = Fastboy's team):
+   * he blinked from fromX to toX (at z) and fired a Volt Ball from there
+   */
+  | { type: 'quick_step'; team: Team; fromX: number; toX: number; z: number }
+  /**
    * Solar Wind shrank something past the burn threshold: it burned up and is gone (`team` =
    * its owner; `size` = its last hitbox radius, for the size of the flash). A Skeleton Ball's
    * Skeleton pops out where it burned: a 'skelly_ball_land' (cause 'solar_wind') follows at once
@@ -1061,7 +1092,11 @@ export type SimEvent =
   /** Boar Rage shield soaked damage (absorbed), with this much shield left */
   | { type: 'rage_shield'; team: Team; x: number; z: number; absorbed: number; remaining: number }
   | { type: 'hide_armor'; team: Team; x: number; z: number; absorbed: number; remaining: number }
-  | { type: 'dodge'; team: Team; warriorId: string; x: number; z: number }
+  /**
+   * An attack missed a fighter: `by` 'quick_step' = Fastboy's Quick Step blinked him out of its way
+   * (at the spot he left); otherwise it passed through an untouchable one (a leap, a Rage dash)
+   */
+  | { type: 'dodge'; team: Team; warriorId: string; x: number; z: number; by?: 'quick_step' }
   | { type: 'cat_leap_heal'; team: Team; x: number; z: number; amount: number }
   | { type: 'jump_start'; team: Team; warriorId: string; x: number; z: number }
   | { type: 'jump_land'; team: Team; warriorId: string; x: number; z: number }
@@ -1226,7 +1261,7 @@ export interface NetMatchSnapshot {
   /** Active SkillEntity snapshots & sourceEntityId-scoped hooks */
   skillEntities?: SkillEntitySnapshot[];
   skillHooks?: SkillHooksSnapshot;
-  /** Live projectiles: balls, planted swords, stealth eyeballs, homing balls, Hellfire walls */
+  /** Live projectiles: balls, planted swords, stealth eyeballs, Hellfire walls */
   projectiles: Projectile[];
   winions: NetWinion[];
   skeletons?: NetSkeleton[];

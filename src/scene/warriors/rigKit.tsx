@@ -272,6 +272,8 @@ export function WarriorShell({
   const elapsedRef = useRef(team * 1.7);
   const wasAirborneRef = useRef(false);
   const landingSquashRef = useRef(0);
+  /** Eased extra body yaw for a caster turn-around pose (0 = facing the foe, PI = turned away) */
+  const turnYawRef = useRef(0);
   const animateRef = useRef(animate);
   useEffect(() => {
     animateRef.current = animate;
@@ -400,7 +402,7 @@ export function WarriorShell({
       }
     }
 
-    // ---- Dizzy stars while slowed (Homing Ball / God's Hand / blocked slap) ----
+    // ---- Dizzy stars while slowed (God's Hand / blocked slap) ----
     const stun = stunRef.current;
     if (stun) {
       const slowed = isSlowed(fighter) && fighter.hp > 0;
@@ -437,6 +439,13 @@ export function WarriorShell({
     const throwProg =
       fighter.throwAnimTimer > 0 ? fighter.throwAnimTimer / THROW_ANIM_DURATION_SEC : 0;
     const throwPunch = Math.sin(throwProg * Math.PI);
+    // Caster turn-around pose (Fastboy's retired Fartboy used it; none does now): swing round to face his own baseline while it
+    // lasts, then back. Turned away, a throw comes straight out of his backside: no arm swing (the
+    // body still pumps with the throw)
+    const turnTarget = !isKo && state.fighterHooks[team].pose === 'turnAround' ? Math.PI : 0;
+    turnYawRef.current += (turnTarget - turnYawRef.current) * Math.min(1, delta * 16);
+    if (Math.abs(turnTarget - turnYawRef.current) < 1e-3) turnYawRef.current = turnTarget;
+    const armPunch = turnYawRef.current > Math.PI / 2 ? 0 : throwPunch;
     const jumpProg =
       airborne && fighter.jumpDuration > 0
         ? 1 - fighter.jumpTimer / fighter.jumpDuration
@@ -489,7 +498,7 @@ export function WarriorShell({
         body.position.y = 0;
         body.rotation.set(
           throwPunch * 0.28 + jumpPitch + hitWobble,
-          baseRotationY + tauntSpin + showcaseYaw,
+          baseRotationY + tauntSpin + showcaseYaw + turnYawRef.current,
           bank,
         );
         body.scale.set(sxz, sy, sxz);
@@ -525,7 +534,7 @@ export function WarriorShell({
     }
 
     // ---- Arms (armR = throwing arm on +X) ----
-    const punchAngle = throwPunch * 1.35;
+    const punchAngle = armPunch * 1.35;
     for (const [ref, side] of [
       [refs.armR, 1],
       [refs.armL, -1],
@@ -552,7 +561,7 @@ export function WarriorShell({
       } else {
         const isThrowArm = (fighter.throwHand === 1) === (side === 1);
         const runSwing = Math.sin(t * 14) * 0.32 * speedNorm * side;
-        dx = isThrowArm && throwPunch > 0.01 ? -punchAngle : runSwing;
+        dx = isThrowArm && armPunch > 0.01 ? -punchAngle : runSwing;
         out = hurt ? 0.35 : 0;
       }
       arm.rotation.set(b.rotation.x + dx, b.rotation.y, b.rotation.z + out * side);
@@ -738,7 +747,7 @@ export function WarriorShell({
       ctx.hurt = hurt;
       ctx.speedNorm = speedNorm;
       ctx.strafe = strafe;
-      ctx.throwPunch = throwPunch;
+      ctx.throwPunch = armPunch;
       ctx.jumpProg = jumpProg;
       fn(ctx);
     }

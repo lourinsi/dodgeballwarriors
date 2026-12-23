@@ -31,7 +31,7 @@ export const BOAR_RAGE_SHIELD = 15;
 /** Raging Boar swells up: body and hitbox this many times larger (dash in, hold, dash home) */
 export const BOAR_RAGE_SIZE_MULT = 2.5;
 /** ...and stays that big this long once he is home again (no shield, no immunity: punish him) */
-export const BOAR_RAGE_SWELL_AFTER_SEC = 2.5;
+export const BOAR_RAGE_SWELL_AFTER_SEC = 2.0;
 /** Dash speed to the midline and back (immune to damage, slows and knockbacks while dashing) */
 export const BOAR_RAGE_DASH_SPEED = 16;
 /**
@@ -44,9 +44,9 @@ export const BOAR_RAGE_HOLD_GAP_Z = 1.0;
 /** Where a raging Boar holds: this far from the center line, on his own side */
 export const BOAR_RAGE_HOLD_Z = BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z;
 /** Mud ball radius while raging (2x the standard 0.45) */
-export const BOAR_RAGE_MUD_RADIUS = 0.75;
+export const BOAR_RAGE_MUD_RADIUS = 0.7;
 /** ...and hits this much harder (15 -> 20) */
-export const BOAR_RAGE_MUD_DAMAGE_BONUS = 0;
+export const BOAR_RAGE_MUD_DAMAGE_BONUS = 3;
 /**
  * Boar vs Boar: two raging Boars holding the midline lock up and brawl like wild bears
  * (once per Rage each). Both rage clocks pause; at the end each takes this much damage

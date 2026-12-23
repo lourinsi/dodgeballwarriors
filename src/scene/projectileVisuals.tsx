@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
 import {
   BufferGeometry,
   CatmullRomCurve3,
@@ -8,6 +9,8 @@ import {
   Matrix4,
   Quaternion,
   Vector3,
+  type Group,
+  type Object3D,
 } from 'three';
 import { STANDARD_ATTACK_RADIUS, getTeamPalette } from '../engine/constants';
 import type { Team } from '../engine/types';
@@ -749,30 +752,120 @@ function BoltCore({ team }: { team: Team }) {
   );
 }
 
-/** Fastboy Homing Ball: orange seeker core in a cyan cage with a lock-on fin ring */
-function HomingCore({ team }: { team: Team }) {
+/** Volt Ball lightning: arcs wrapped round the ball, each re-struck at a fresh angle this often (Hz) */
+const VOLT_RESTRIKE_HZ = 14;
+const VOLT_ARC_COUNT = 4;
+const VOLT_ARC_POINTS = 6;
+const X_AXIS = new Vector3(1, 0, 0);
+/** Each arc: a zigzag hugging the ball in one plane (the re-strike turns it to a fresh angle) */
+const VOLT_ARCS = Array.from({ length: VOLT_ARC_COUNT }, (_, arc) => {
+  const span = Math.PI * (0.62 + arc * 0.07);
+  const pts = Array.from({ length: VOLT_ARC_POINTS }, (__, k) => {
+    const a = -span / 2 + (k / (VOLT_ARC_POINTS - 1)) * span;
+    const r = BALL_R * (k === 0 || k === VOLT_ARC_POINTS - 1 ? 0.9 : k % 2 ? 1.24 : 1.02);
+    return new Vector3(Math.cos(a) * r, Math.sin(a) * r, 0);
+  });
+  return pts.slice(1).map((b, k) => {
+    const a = pts[k];
+    const dir = new Vector3().subVectors(b, a);
+    const len = dir.length();
+    return {
+      pos: new Vector3().addVectors(a, b).multiplyScalar(0.5),
+      quat: new Quaternion().setFromUnitVectors(X_AXIS, dir.normalize()),
+      len,
+    };
+  });
+});
+
+function voltHash(a: number, b: number): number {
+  const s = Math.sin(a * 91.7 + b * 47.3) * 24634.6345;
+  return s - Math.floor(s);
+}
+
+/** Shown on screen: it and every parent visible (pooled variants stay mounted while hidden) */
+function isShown(obj: Object3D): boolean {
+  for (let o: Object3D | null = obj; o; o = o.parent) if (!o.visible) return false;
+  return true;
+}
+
+/**
+ * Fastboy's Volt Ball (Quick Step's counter-shot, a lightning-charged Dash Ball): a bright gold core
+ * with a white-hot band, wrapped in lightning arcs that crackle (re-strike at fresh angles, some
+ * fizzling out between strikes)
+ */
+function VoltCore({ team }: { team: Team }) {
   const c = teamTint(team);
+  const arcRefs = useRef<(Group | null)[]>([]);
+  useFrame(({ clock }) => {
+    const first = arcRefs.current[0];
+    if (!first || !isShown(first)) return;
+    const strike = Math.floor(clock.elapsedTime * VOLT_RESTRIKE_HZ);
+    arcRefs.current.forEach((g, i) => {
+      if (!g) return;
+      const h = voltHash(i + 1, strike);
+      g.visible = h < 0.8;
+      g.rotation.set(h * Math.PI * 2, voltHash(i + 11, strike) * Math.PI * 2, voltHash(i + 23, strike) * Math.PI * 2);
+    });
+  });
   return (
     <group>
       <mesh castShadow>
-        <sphereGeometry args={[BALL_R * 0.74, 22, 18]} />
-        <meshStandardMaterial color="#ff8a1f" emissive="#ff5a00" emissiveIntensity={1.6} roughness={0.3} />
+        <sphereGeometry args={[BALL_R * 0.84, 22, 18]} />
+        <meshStandardMaterial color="#ffe14d" emissive="#f5b400" emissiveIntensity={1.7} roughness={0.28} />
       </mesh>
-      {[0, Math.PI / 2, Math.PI / 4].map((ry, i) => (
-        <mesh key={i} rotation={[i === 2 ? Math.PI / 2 : 0, ry, 0]}>
-          <torusGeometry args={[BALL_R * 0.95, BALL_R * 0.045, 6, 28]} />
-          <meshStandardMaterial color="#67e8f9" emissive="#22d3ee" emissiveIntensity={1.5} />
-        </mesh>
+      <mesh rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[BALL_R * 0.86, BALL_R * 0.1, 8, 6]} />
+        <meshStandardMaterial color="#fffbe6" emissive="#fde047" emissiveIntensity={1.8} roughness={0.3} flatShading />
+      </mesh>
+      {VOLT_ARCS.map((segs, i) => (
+        <group
+          key={i}
+          ref={(el) => {
+            arcRefs.current[i] = el;
+          }}
+        >
+          {segs.map((s, k) => (
+            <mesh key={k} position={s.pos} quaternion={s.quat}>
+              <boxGeometry args={[s.len + BALL_R * 0.05, BALL_R * 0.075, BALL_R * 0.075]} />
+              <meshBasicMaterial color={i % 2 === 0 ? '#ffffff' : '#fef08a'} toneMapped={false} />
+            </mesh>
+          ))}
+        </group>
       ))}
-      {[0, 1, 2, 3].map((i) => (
-        <mesh key={i} position={[Math.cos((i / 4) * Math.PI * 2) * BALL_R * 1.02, 0, Math.sin((i / 4) * Math.PI * 2) * BALL_R * 1.02]} rotation={[0, -(i / 4) * Math.PI * 2, 0]}>
-          <boxGeometry args={[BALL_R * 0.1, BALL_R * 0.42, BALL_R * 0.22]} />
-          <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.2} />
-        </mesh>
-      ))}
+      <mesh position={[0, BALL_R * 0.8, 0]}>
+        <octahedronGeometry args={[BALL_R * 0.16, 0]} />
+        <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.6} />
+      </mesh>
     </group>
   );
 }
+
+// Homing Ball retired (archived in skillBank.ts): its model is kept
+// commented, not deleted, so it can be restored.
+// /** Fastboy Homing Ball: orange seeker core in a cyan cage with a lock-on fin ring */
+// function HomingCore({ team }: { team: Team }) {
+//   const c = teamTint(team);
+//   return (
+//     <group>
+//       <mesh castShadow>
+//         <sphereGeometry args={[BALL_R * 0.74, 22, 18]} />
+//         <meshStandardMaterial color="#ff8a1f" emissive="#ff5a00" emissiveIntensity={1.6} roughness={0.3} />
+//       </mesh>
+//       {[0, Math.PI / 2, Math.PI / 4].map((ry, i) => (
+//         <mesh key={i} rotation={[i === 2 ? Math.PI / 2 : 0, ry, 0]}>
+//           <torusGeometry args={[BALL_R * 0.95, BALL_R * 0.045, 6, 28]} />
+//           <meshStandardMaterial color="#67e8f9" emissive="#22d3ee" emissiveIntensity={1.5} />
+//         </mesh>
+//       ))}
+//       {[0, 1, 2, 3].map((i) => (
+//         <mesh key={i} position={[Math.cos((i / 4) * Math.PI * 2) * BALL_R * 1.02, 0, Math.sin((i / 4) * Math.PI * 2) * BALL_R * 1.02]} rotation={[0, -(i / 4) * Math.PI * 2, 0]}>
+//           <boxGeometry args={[BALL_R * 0.1, BALL_R * 0.42, BALL_R * 0.22]} />
+//           <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.2} />
+//         </mesh>
+//       ))}
+//     </group>
+//   );
+// }
 
 // Hellfire column flame tongues: [x, z, height, radius, layer] (layer 0 = dark crimson shell, 1 = hot core)
 // Authored HELLFIRE_MODEL_HALF_WIDTH across the court and ~1.4 deep; ProjectilesLayer stretches
@@ -936,8 +1029,10 @@ export function ProjectileCore({ visualType, team }: { visualType: string; team:
       return <InkSplashCore team={team} />;
     case 'fastboy_bolt':
       return <BoltCore team={team} />;
-    case 'fastboy_homing':
-      return <HomingCore team={team} />;
+    case 'fastboy_volt':
+      return <VoltCore team={team} />;
+    // case 'fastboy_homing': (Homing Ball retired, archived in skillBank.ts)
+    //   return <HomingCore team={team} />;
     case 'boar_boulder':
       return <BoulderCore team={team} />;
     case 'boar_poop':
@@ -983,13 +1078,23 @@ export function ProjectileAura({ visualType, team }: { visualType: string; team:
           <SpeedLines color="#fde68a" />
         </>
       );
-    case 'fastboy_homing':
+    case 'fastboy_volt':
+      // Volt Ball: a hot gold glow inside a faint electric-blue halo, gold speed lines behind
       return (
         <>
-          <GlowShell color="#fb923c" opacity={0.25} scale={1.35} />
-          <SpeedLines color="#67e8f9" />
+          <GlowShell color="#fde047" opacity={0.34} scale={1.45} />
+          <GlowShell color="#7dd3fc" opacity={0.1} scale={1.8} />
+          <SpeedLines color="#fef08a" />
         </>
       );
+    // Homing Ball retired, archived in skillBank.ts (kept commented, not deleted):
+    // case 'fastboy_homing':
+    //   return (
+    //     <>
+    //       <GlowShell color="#fb923c" opacity={0.25} scale={1.35} />
+    //       <SpeedLines color="#67e8f9" />
+    //     </>
+    //   );
     case 'boar_boulder':
       return <Droplets color="#a8906f" count={3} />;
     case 'boar_poop':

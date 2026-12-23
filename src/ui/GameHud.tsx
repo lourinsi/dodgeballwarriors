@@ -14,6 +14,11 @@ import { getTeamPalette } from '../engine/constants';
 import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR, IRON_HIDE_UP_MOVE_MULT } from '../engine/warriors/constants/boar_skills';
 import { SIPHON_GROWTH_PER_STACK, SIPHON_MAX_STACKS } from '../engine/warriors/constants/demzo_skills';
 import {
+  QUICK_STEP_COOLDOWN_SEC,
+  QUICK_STEP_DODGE_DIST,
+  QUICK_STEP_SHOT_NAME,
+} from '../engine/warriors/constants/fastboy_skills';
+import {
   WITCH_RITUAL_CD_SPEED_MULT,
   WITCH_RITUAL_DRAIN_HP,
   WITCH_RITUAL_DRAIN_SEC,
@@ -99,6 +104,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   if (fighter.sunWindArmed) items.push(fighter.sunWindLeft > 0
     ? <Badge key="wind" className="bg-amber-200/95 text-amber-950 ring-1 ring-amber-50/80" title="Solar Wind: incoming balls are slowed and curved toward the sidelines">🌬️ {fighter.sunWindLeft.toFixed(1)}s</Badge>
     : <Badge key="wind" className="bg-amber-200/70 text-amber-950">🌬️ WIND</Badge>);
+  if (fighter.quickStepArmed) items.push(<Badge key="step" className="bg-yellow-300/90 text-yellow-950 ring-1 ring-sky-200/80" title={`Quick Step armed: the instant a dodgeable attack reaches him he blinks ${QUICK_STEP_DODGE_DIST} units left or right out of its way (no damage, knockback, slow or stun), sends every Skeleton on him to heaven and fires a free ${QUICK_STEP_SHOT_NAME}. Unblockable attacks (God's Hand) still hit. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink`}>🌩️ ARMED</Badge>);
   if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀️ RAY</Badge>);
   if (fighter.witchRitualActive) {
     items.push(
@@ -488,7 +494,7 @@ function buildSkills(f: FighterHud, classic: boolean, mobile: boolean): { q: Ski
     icon: f.wIcon,
     slot: 'W',
     label: f.wShortLabel || f.wName,
-    remaining: f.gkShieldUp || f.sunWindArmed || f.gulpingSunray || f.digesting ? 0 : f.wCooldown,
+    remaining: f.gkShieldUp || f.sunWindArmed || f.quickStepArmed || f.gulpingSunray || f.digesting ? 0 : f.wCooldown,
     max: f.wMaxCooldown,
     // Classic: a gated skill (Soul Siphon) is disabled while it can't be armed (digesting, full HP)
     lockedText: classic && !f.gulpingSunray && f.wCooldown <= 0 && f.wGateReason !== null ? skillGateTag(f.wGateReason) : undefined,
@@ -506,7 +512,7 @@ function buildSkills(f: FighterHud, classic: boolean, mobile: boolean): { q: Ski
         ? f.sunWindLeft > 0
           ? `WIND ${f.sunWindLeft.toFixed(1)}s`
           : 'ARMED'
-      : f.tentacleDeflecting || f.siphonArmed
+      : f.quickStepArmed || f.tentacleDeflecting || f.siphonArmed
         ? 'ARMED'
         : f.warriorId === 'boar' && f.hideState === 'up'
         ? 'ARMORED'

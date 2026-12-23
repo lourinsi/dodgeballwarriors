@@ -72,7 +72,7 @@ import {
   fireOnRageLine,
   isBigShot,
   handEscapeSpots,
-  homingRun,
+  // homingRun, (Homing Ball retired (archived in skillBank.ts))
   hunterAtUs,
   huntersOut,
   isPinned,
@@ -198,7 +198,8 @@ const W_EPUNISH = 50;
 const W_FIRERAGE = 51;
 /**
  * An enemy Homing Ball about to surge at us that stopping would not clear, and the way to run
- * from it when running does (tactics.homingRun; 0 = no run clears it)
+ * from it when running does (tactics.homingRun; 0 = no run clears it). Homing Ball is retired
+ * (archived in skillBank.ts): both slots stay in the vector (the trained net's input layout) and always read 0
  */
 const W_HOMRISK = 52;
 const W_HOMDIR = 53;
@@ -267,11 +268,12 @@ export interface Perception {
   handSeen: boolean;
   /** A Speed of Sound bolt is only seen once it has flown this long (supersonic: the eye picks it up late) */
   boltLateSec: number;
-  /**
-   * An enemy Homing Ball is read as one to keep running from (fixed per ball). Unread, it is
-   * just a ball: a sidestep, which it bends after
-   */
-  homingRead: (proj: Readonly<Projectile>) => boolean;
+  // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted, so it can be restored):
+  // /**
+  //  * An enemy Homing Ball is read as one to keep running from (fixed per ball). Unread, it is
+  //  * just a ball: a sidestep, which it bends after
+  //  */
+  // homingRead: (proj: Readonly<Projectile>) => boolean;
 }
 
 interface ThreatSlot {
@@ -397,7 +399,8 @@ export function captureWorld(
     const tta = ballArrivalSec(proj, me.z) - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
     const passedBy = proj.halfWidth !== undefined ? -(2 * proj.radius) / Math.abs(proj.vz) : -0.05;
     if (tta <= passedBy || tta >= THREAT_HORIZON_SEC) continue;
-    const landX = proj.homingPhase ? proj.x : ballXAfter(proj, tta);
+    // (Homing Ball, now retired, read where it is: `proj.homingPhase ? proj.x : ballXAfter(proj, tta)`)
+    const landX = ballXAfter(proj, tta);
     // (a hidden eyeball's landing spot is a guess from where it was last seen)
     const misread = perception
       ? perception.landError(proj.id) * (proj.isInvisible === true ? perception.stealth.hiddenMisjudge : 1)
@@ -407,16 +410,19 @@ export function captureWorld(
   scratchThreats.sort((a, b) => a.tta - b.tta);
   out[W_EBURN] = flag(burn);
   out[W_ESWORDX] = swordX;
-  const homing = homingRun(
-    state,
-    me,
-    Math.max(0.5, currentMoveSpeed(me)),
-    PLAYER_MIN_X,
-    PLAYER_MAX_X,
-    (p) => perception === null || (!perception.missed(p) && perception.homingRead(p)),
-  );
-  out[W_HOMRISK] = flag(homing !== null);
-  out[W_HOMDIR] = homing !== null && homing.missBy > 0 ? homing.dir : 0;
+  // Homing Ball retired (archived in skillBank.ts): no ball to run from, so both slots read 0 (kept commented, not deleted):
+  // const homing = homingRun(
+  //   state,
+  //   me,
+  //   Math.max(0.5, currentMoveSpeed(me)),
+  //   PLAYER_MIN_X,
+  //   PLAYER_MAX_X,
+  //   (p) => perception === null || (!perception.missed(p) && perception.homingRead(p)),
+  // );
+  // out[W_HOMRISK] = flag(homing !== null);
+  // out[W_HOMDIR] = homing !== null && homing.missBy > 0 ? homing.dir : 0;
+  out[W_HOMRISK] = 0;
+  out[W_HOMDIR] = 0;
 
   // Soul Siphon's view (Demzo): what it would eat (a ball or a skeleton) / gulp right now
   let siphonTarget: Projectile | null = null;
@@ -445,7 +451,8 @@ export function captureWorld(
     out[base + 2] = p.halfWidth !== undefined ? Math.max(p.halfWidth, p.burnShared ? HELLFIRE_END_HALF_WIDTH * (p.sizeMult ?? 1) : 0) : p.radius;
     out[base + 3] = flag(p.halfWidth !== undefined);
     out[base + 4] = p.damage;
-    out[base + 5] = flag(p.homingPhase !== undefined);
+    // (homing: Homing Ball, now retired, was `flag(p.homingPhase !== undefined)`)
+    out[base + 5] = 0;
     out[base + 6] = flag(p.rageMud === true);
     out[base + 7] = flag(p.unblockableByShield === true);
     out[base + 8] = flag(p.isSpecial === true);
@@ -990,7 +997,8 @@ export function buildObservation(
   const barrage = world[W_ESOS] > 0;
   put(flag(barrage));
   put(barrage ? barrageRunDir(me.x, me.vx, speed, lo, hi) : 0);
-  // An enemy Homing Ball about to surge at us: keep running, this way (tactics.homingRun)
+  // An enemy Homing Ball about to surge at us: keep running, this way (tactics.homingRun). Always 0
+  // now that it is retired (archived in skillBank.ts), kept so the net's input layout does not shift
   put(world[W_HOMRISK]);
   put(world[W_HOMDIR]);
   // The God's Hand fist coming down on us: step out this way, the nearer side or up to a wall

@@ -393,7 +393,7 @@ const otherTeam = (team: Team): Team => (team === 0 ? 1 : 0);
 /** The skill a fresh projectile belongs to */
 function slotOfShot(fighter: FighterState, proj: Projectile): Slot {
   if (proj.skillSlot) return proj.skillSlot;
-  if (proj.visualType === 'fastboy_homing') return 'w';
+  // if (proj.visualType === 'fastboy_homing') return 'w'; (Homing Ball retired: archived in src/engine/skillBank.ts)
   if (proj.visualType === 'demzo_hellfire') return 'e';
   if (proj.rageMud) return 'e';
   if (proj.visualType === 'fastboy_bolt' && fighter.speedOfSoundTimer > 0) return 'e';
@@ -650,8 +650,10 @@ function recordEvent(event: SimEvent, warriors: readonly [string, string]): void
       break;
     }
     case 'dodge':
-      // Balls passing under an airborne / dashing fighter: Cat Leap, Boar's Rage dash
-      t[event.team].e.blocks += 1;
+      // A hit Fastboy blinks out of is his W (Quick Step)'s; the rest are balls passing under an
+      // airborne / dashing fighter: Cat Leap, Boar's Rage dash
+      if (event.by === 'quick_step') t[event.team].w.blocks += 1;
+      else t[event.team].e.blocks += 1;
       break;
     case 'shield_deflect':
     case 'tentacle_deflect':
@@ -735,8 +737,10 @@ function playMatch(job: MatchJob): MatchResult {
     }
     const maxSteps = Math.ceil(((COUNTDOWN_SEC + MATCH_DURATION_SEC) / SIMULATION_STEP_SEC) * 4);
     let steps = 0;
-    // Held W skills (they go up and wait for a hit) are counted each time they go up
-    const armed = (f: FighterState) => f.gkShieldUp || f.tentacleFlickArmed || f.sunWindArmed || f.hideState === 'up';
+    // Held W skills (they go up and wait for a hit) are counted each time they go up (an armed Quick
+    // Step that goes off is down again at once: one arm, one cast)
+    const armed = (f: FighterState) =>
+      f.gkShieldUp || f.tentacleFlickArmed || f.sunWindArmed || f.quickStepArmed || f.hideState === 'up';
     const wasArmed = sim.getState().fighters.map(armed);
     while (sim.getState().status === 'playing') {
       if (++steps > maxSteps) throw new Error(`Match #${job.index} (${warriors.join(' vs ')}, ${mode}/${difficulty}) never ended`);

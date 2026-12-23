@@ -1,15 +1,11 @@
 import {
   FIGHTER_MOVE_SPEED,
+  SIMULATION_STEP_SEC,
   STANDARD_ATTACK_DAMAGE,
   STANDARD_ATTACK_SPEED,
-  SLOW_SPEED_MULT,
 } from '../constants';
 import {
-  HOMING_PRE_SPEED,
-  HOMING_STUN_SEC,
   FASTBOY_DASH_BALL_COOLDOWN_SEC,
-  FASTBOY_HOMING_COOLDOWN_SEC,
-  FASTBOY_HOMING_STUN_ENABLED,
   FASTBOY_SOS_COOLDOWN_SEC,
   SOS_CHANNEL_MAX_SEC,
   SOS_CHANNEL_SPEED_MULT,
@@ -18,8 +14,13 @@ import {
   SOS_MIN_CHANNEL_SEC,
   SOS_Q_DAMAGE,
   SOS_Q_SPEED,
+  QUICK_STEP_COOLDOWN_SEC,
+  QUICK_STEP_DODGE_DIST,
+  QUICK_STEP_SHOT_NAME,
+  VOLT_BALL_DAMAGE,
+  VOLT_BALL_SPEED,
 } from './constants/fastboy_skills';
-import type { FighterState, WarriorDefinition } from '../types';
+import type { ArmedSkillHooks, FighterState, Projectile, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 
 /**
@@ -38,20 +39,88 @@ function fireDashBall(fighter: FighterState, sim: GameSimulation): void {
 }
 
 /**
- * W: Homing Ball - drifts at 7, surges to 29 + homes for 0.5s past midline; 15 dmg + 2s
- * stun/85% slow. Against a raging Boar on the midline it turns sideways there and chases him along
- * the line until it hits him or the side wall (run by the sim).
+ * W: Quick Step - arm it, like a Flick / Solar Wind. It waits on him with no time limit (W holds its
+ * cooldown) while he keeps moving, throwing Dash Balls and casting or charging Speed of Sound: no
+ * lockout of any kind. The sim sets it off the instant a dodgeable enemy attack reaches him
+ * (GameSimulation.updateQuickStep's look-ahead for balls, and every dodgeable hit's contact check):
+ * he blinks QUICK_STEP_DODGE_DIST sideways (a coin flip on the sim's RNG, the other way at a side
+ * wall), the attack misses him, and he fires a free Volt Ball (fireVoltBall) angled at the enemy. The
+ * cooldown starts then, so this always returns false.
+ * Classic arms it on a fresh W press (secondary.instant); Standard arms it whenever it is ready.
+ * Retired Ws (Homing Ball, Fartboy, Vibrate) are archived in src/engine/skillBank.ts.
  */
-function fireHomingBall(fighter: FighterState, sim: GameSimulation): boolean {
-  sim.spawnProjectile(fighter, {
-    visualType: 'fastboy_homing',
-    homing: true,
-    speed: HOMING_PRE_SPEED,
-    stunOnHit: FASTBOY_HOMING_STUN_ENABLED ? HOMING_STUN_SEC : undefined,
-    // Mr. Eyeballs: the 1st one it kills halves it, the 2nd stops it
-    winionTough: true,
+function armQuickStep(fighter: FighterState, sim: GameSimulation): boolean {
+  if (fighter.quickStepArmed) return false;
+  fighter.quickStepArmed = true;
+  sim.emitSkillActivated(fighter.team, 'quick_step', fighter.x, fighter.z);
+  // Cooldown starts when it goes off, not now
+  return false;
+}
+
+/** Quick Step's arm toggle hooks: armed = waiting for its first attack */
+const QUICK_STEP_ARMED: ArmedSkillHooks = {
+  isArmed: (fighter) => fighter.quickStepArmed,
+  disarm: (fighter) => {
+    fighter.quickStepArmed = false;
+  },
+};
+
+/**
+ * Quick Step's counter: a free Volt Ball (a yellow lightning-charged Dash Ball) from where he lands,
+ * angled at the enemy's spot at the throw (a straight line, like a Speed of Sound Dash Ball, so it
+ * answers from his new lane instead of flying past them). It costs no Q cooldown and leaves his
+ * throwing hand alone.
+ */
+export function fireVoltBall(fighter: FighterState, sim: GameSimulation): Projectile {
+  return sim.spawnProjectile(fighter, {
+    visualType: 'fastboy_volt',
+    skillSlot: 'w',
+    speed: VOLT_BALL_SPEED,
+    damage: VOLT_BALL_DAMAGE,
+    aimX: sim.getOpponent(fighter).x,
+    offsetX: 0,
+    swapHand: false,
   });
-  return true;
+}
+
+/**
+ * An enemy shot Quick Step steps out of: every one but an unblockable shot (which still hits) and a
+ * flicked Hellfire column (harmless on contact)
+ */
+export function quickStepDodgesShot(p: Readonly<Pick<Projectile, 'unblockableByShield' | 'flickedHellfire'>>): boolean {
+  return p.unblockableByShield !== true && p.flickedHellfire !== true;
+}
+
+/**
+ * The enemy shots Quick Step would step out of that reach `owner`'s body within `lookaheadSec` on
+ * their straight paths, sampled every simulation step with the sim's own body test (a box for a
+ * wide Hellfire column, a circle for everything else). One already stepped out of is not counted
+ * again. Deterministic.
+ */
+export function quickStepThreats(
+  owner: Readonly<Pick<FighterState, 'team' | 'x' | 'z' | 'radius'>>,
+  projectiles: readonly Projectile[],
+  lookaheadSec: number,
+): Projectile[] {
+  const threats: Projectile[] = [];
+  for (const p of projectiles) {
+    if (p.ownerTeam === owner.team || p.quickStepped || !quickStepDodgesShot(p)) continue;
+    const hitRadius = p.radius + owner.radius;
+    for (let i = 0; i * SIMULATION_STEP_SEC <= lookaheadSec + 1e-9; i++) {
+      const t = i * SIMULATION_STEP_SEC;
+      const dx = p.x + p.vx * t - owner.x;
+      const dz = p.z + p.vz * t - owner.z;
+      const touches =
+        p.halfWidth !== undefined
+          ? Math.abs(dx) <= p.halfWidth + owner.radius && Math.abs(dz) <= hitRadius
+          : dx * dx + dz * dz <= hitRadius * hitRadius;
+      if (touches) {
+        threats.push(p);
+        break;
+      }
+    }
+  }
+  return threats;
 }
 
 export const FASTBOY_WARRIOR: WarriorDefinition = {
@@ -61,11 +130,12 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
   baseMoveSpeed: FIGHTER_MOVE_SPEED,
   attackInterval: FASTBOY_DASH_BALL_COOLDOWN_SEC,
   projectileVisual: 'fastboy_bolt',
-  extraProjectileVisuals: ['fastboy_homing'],
+  /** Quick Step's Volt Ball */
+  extraProjectileVisuals: ['fastboy_volt'],
   taunts: ['Fast!', 'Gotta zoom!', 'Catch me!', 'Too slow~'],
   innate: {
-    name: 'Dash Ball & Homing Ball',
-    description: `Auto-throws a Dash Ball every ${FASTBOY_DASH_BALL_COOLDOWN_SEC}s and a Homing Ball every ${FASTBOY_HOMING_COOLDOWN_SEC}s that surges at you past midcourt and slows.`,
+    name: 'Dash Ball & Quick Step',
+    description: `Auto-throws a Dash Ball every ${FASTBOY_DASH_BALL_COOLDOWN_SEC}s. Quick Step arms whenever it is ready; the first enemy attack to reach him makes him blink ${QUICK_STEP_DODGE_DIST} units sideways out of its way and fire a free ${QUICK_STEP_SHOT_NAME}.`,
   },
   primary: {
     name: 'Dash Ball',
@@ -75,13 +145,20 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
   },
   onPrimary: fireDashBall,
   secondary: {
-    name: 'Homing Ball',
-    attackType: 'projectile',
-    shortLabel: 'HOME',
-    icon: '🎯',
-    description: `A slow ball that surges to 4x speed past midcourt and curves at the enemy for 0.5s. Against a raging Boar holding the midline it turns sideways there and chases him along the line until it hits him or the wall. 15 dmg + ${HOMING_STUN_SEC}s stun and ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow. It plows through one Mr. Eyeball (halving its damage and size) and is stopped by a second.`,
-    maxCooldown: FASTBOY_HOMING_COOLDOWN_SEC,
-    onUse: fireHomingBall,
+    name: 'Quick Step',
+    attackType: 'defense',
+    shortLabel: 'STEP',
+    icon: '🌩️',
+    description: `Arm it: lightning crackles around you while it waits for an incoming attack (no time limit), and you keep moving, throwing and casting, even charging Speed of Sound. The instant a dodgeable enemy attack reaches you (a ball, a Hellfire column, a Tentacle Slap, a Sunray, a Skeleton, Tangled Yarn), you blink ${QUICK_STEP_DODGE_DIST} units left or right (at random; away from a side wall) and it misses you completely: no damage, knockback, slow or stun. Every Skeleton on you (latched on, waiting for a slot, or about to grab you) is sent to heaven, leaving no Skull Marker. You land firing a free ${QUICK_STEP_SHOT_NAME}, a lightning-charged Dash Ball (${VOLT_BALL_DAMAGE} dmg), angled straight at the enemy. Unblockable attacks (God's Hand) still hit. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink (none while it waits armed).`,
+    maxCooldown: QUICK_STEP_COOLDOWN_SEC,
+    // The sim starts the cooldown when it goes off (never on arming)
+    cooldownOnEnd: true,
+    // No throw lockout or queue: arming it never staggers his throws (Classic)
+    instant: true,
+    // Armable while he holds a Speed of Sound charge, which carries on untouched
+    castWhileChanneling: true,
+    armed: QUICK_STEP_ARMED,
+    onUse: armQuickStep,
   },
   ultimate: {
     name: 'Speed of Sound',
@@ -89,7 +166,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     extraTags: ['channeling'],
     shortLabel: 'SONIC',
     icon: '⚡',
-    description: `HOLD to charge for at least ${SOS_MIN_CHANNEL_SEC}s (up to ${SOS_CHANNEL_MAX_SEC}s, when it fires by itself): you move at ${Math.round(SOS_CHANNEL_SPEED_MULT * 100)}% speed and cannot cast. Release to go supersonic for as many seconds as you held: 1.85x speed, no Q cooldown, and 2x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy. Let go before ${SOS_MIN_CHANNEL_SEC}s and nothing happens (no cooldown). When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower for ${SOS_CRAMP_SEC}s. The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts when the supersonic run ends; a charge that fizzles or gets interrupted costs no cooldown.`,
+    description: `HOLD to charge for at least ${SOS_MIN_CHANNEL_SEC}s (up to ${SOS_CHANNEL_MAX_SEC}s, when it fires by itself): you move at ${Math.round(SOS_CHANNEL_SPEED_MULT * 100)}% speed and cannot cast (except arming Quick Step). Release to go supersonic for as many seconds as you held: 1.85x speed, no Q cooldown, and 2x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy. Let go before ${SOS_MIN_CHANNEL_SEC}s and nothing happens (no cooldown). When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower for ${SOS_CRAMP_SEC}s. The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts when the supersonic run ends; a charge that fizzles or gets interrupted costs no cooldown.`,
     maxCooldown: FASTBOY_SOS_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'channel',

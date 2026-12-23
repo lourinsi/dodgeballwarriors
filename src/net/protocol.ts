@@ -11,8 +11,12 @@ import type {
  * Realtime Broadcast payload on the room channel and carries its sender's peerId.
  */
 
-/** Bumped whenever messages or snapshots change shape: mismatched peers never pair */
-export const NET_PROTOCOL_VERSION = 8;
+/**
+ * Bumped whenever messages or snapshots change shape: mismatched peers never pair
+ * (10: fighters swapped vibrateArmed / vibrateTimer for quickStepArmed and projectiles gained
+ * quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
+ */
+export const NET_PROTOCOL_VERSION = 10;
 
 // ------------------------------------------------------------------ timing
 

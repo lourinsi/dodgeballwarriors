@@ -36,7 +36,7 @@ export const INK_GLOB_RADIUS = 0.45;
  */
 export const TENTACLE_DEFLECT_COOLDOWN_SEC = 5.0;
 /** A flicked projectile flies this much faster... */
-export const TENTACLE_DEFLECT_SPEED_MULT = 1.5;
+export const TENTACLE_DEFLECT_SPEED_MULT = 1.0;
 /** ...and this much larger than it came in */
 export const FLICK_SIZE_MULT = 1.0;
 /** How long the C-curve hitbox is live (reflects everything entering it) */
@@ -83,7 +83,7 @@ export const FLICK_SKELETON_REACH = 1.25;
  */
 export const TENTACLE_SLAP_COOLDOWN_SEC = 4.0;
 /** Thrust contact damage */
-export const TENTACLE_SLAP_DAMAGE = 10;
+export const TENTACLE_SLAP_DAMAGE = 15;
 /** The sweep is a second attack: it hits for this even when the thrust already landed */
 export const TENTACLE_SWEEP_DAMAGE = 5;
 /** Thrust out to the far end (a slow, readable wind-out) */

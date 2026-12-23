@@ -122,7 +122,7 @@ export function CombatPopups({
                 break;
               }
               case 'dodge': {
-                show('💨 DODGE!', 'dodge', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                show(event.by === 'quick_step' ? '🌩️ QUICK STEP!' : '💨 DODGE!', 'dodge', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }
               case 'ink_stack': {

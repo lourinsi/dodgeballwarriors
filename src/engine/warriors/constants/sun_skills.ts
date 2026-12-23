@@ -45,7 +45,7 @@ export const SOLAR_WIND_SHRINK_MULT = 0.85;
 export const SOLAR_WIND_BURN_SIZE = 0.22;
 
 /** E Sunray: a steerable beam; cooldown starts when Sunray ends (3.0s channel + 7.0s CD = 10.0s cycle) */
-export const SUNRAY_COOLDOWN_SEC = 7.0;
+export const SUNRAY_COOLDOWN_SEC = 6.0;
 export const SUNRAY_DURATION_SEC = 3.0;
 /** Earliest time (s) after casting Sunray that pressing E again can cancel it */
 export const SUNRAY_CANCEL_DELAY_SEC = 0.5;
@@ -63,7 +63,7 @@ export const SUNRAY_TICK_SEC = 0.25;
  */
 export const SUNRAY_TICK_DAMAGE = 3;
 export const SUNRAY_TICK_DAMAGE_INCREMENT = 1;
-export const SUNRAY_STEER_SPEED = 6.0;
+export const SUNRAY_STEER_SPEED = 6.5;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */
 export const SUNRAY_HALF_WIDTH = 0.75;
 /** How far in front of Sun's center the beam starts (his hands) */

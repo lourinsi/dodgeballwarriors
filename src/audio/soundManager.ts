@@ -254,6 +254,7 @@ export class SoundManager {
           else if (ev.skillId === 'skelly_requiem') this.playCue('requiem_start', undefined, ev.team);
           else if (ev.skillId === 'skelly_requiem_empty') this.playCue('requiem_empty', undefined, ev.team);
           else if (ev.skillId === 'skelly_requiem_end') this.playCue('requiem_end', undefined, ev.team);
+          else if (ev.skillId === 'quick_step') this.playCue('quick_step_arm', undefined, ev.team);
           break;
         }
 
@@ -401,6 +402,12 @@ export class SoundManager {
         case 'solar_wind': {
           this.playCue('solar_wind', undefined, ev.team);
           this.vibrate(12);
+          break;
+        }
+
+        case 'quick_step': {
+          this.playCue('quick_step', undefined, ev.team);
+          this.vibrate(18);
           break;
         }
 

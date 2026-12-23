@@ -87,7 +87,7 @@ Every warrior runs at the same base speed (8.0). **Speed** says how mobile the k
 | 🐱 **Cat** | Brawler | Fast | Hairball | Yarnball | Cat Leap |
 | ☀️ **Sun** | Zoner | Slow | Solar Orb | Solar Wind | Sunray |
 | 🐙 **Hentopius** | Control | Medium | Ink | Flick | Tentacle Slap |
-| ⚡ **Fastboy** | Skirmisher | Very fast | Dash Ball | Homing Ball | Speed of Sound |
+| ⚡ **Fastboy** | Skirmisher | Very fast | Dash Ball | Quick Step | Speed of Sound |
 | 🐗 **Boar** | Tank | Slow | Mud Throw | Iron Hide | Rage |
 | 😈 **Demzo** | Zoner | Slow | Ember Toss | Soul Siphon | Hellfire Firestorm |
 | ⚔️ **God's Knight** | Control | Medium | Sacred Sword | Divine Aegis | God's Hand |
@@ -284,7 +284,7 @@ An excerpt (Auto, all four difficulties together; your numbers will differ):
   DEFENSES & UTILITY (W)
   WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G     BLKS/G  HP/G
   Witch         Summon Mr. Eyeball     +40  4        53% → 13%    13.6   11.9      0.9   11%       ·       11.3     ·
-  Fastboy       Homing Ball            +36  3        48% → 12%     4.5   32.8      7.4   59%     5.0          ·     ·
+  Fastboy       Quick Step             +28  3        58% → 30%     4.2    3.6      0.8    8%       ·        4.2     ·
   Demzo         Soul Siphon            +18  3        47% → 29%     6.3      ·        ·     ·       ·        6.3  31.6
 ```
 

@@ -180,7 +180,10 @@ export const CLASSIC_THROW_LOCKOUT = 0.12;
 // Shared combat: slows (there are no stuns: every "stun" is the 85% slowed debuff)
 // =====================================================================================
 
-/** The 'slowed' debuff (God's Hand, Homing Ball, a blocked Tentacle Slap): an 85% slow */
+/**
+ * The 'slowed' debuff (God's Hand, a blocked Tentacle Slap; Fastboy's retired Homing Ball used it,
+ * archived in skillBank.ts): an 85% slow
+ */
 export const SLOW_SPEED_MULT = 0.15;
 /**
  * Hard slow cap: however many slows stack (debuffs, Iron Hide weight, Poop, self-cast
@@ -202,7 +205,7 @@ export const POOP_MAX_SLOW = 0.75;
 
 /**
  * Ultimate-class shots (Hellfire columns, Boar's raging mud boulder) and the Winion-tough ones
- * (God's Knight's Sacred Sword, Fastboy's Homing Ball) are not stopped by the 1st Winion they
+ * (God's Knight's Sacred Sword; Fastboy's retired Homing Ball was one, archived in skillBank.ts) are not stopped by the 1st Winion they
  * destroy: they lose half their damage and are absorbed by the 2nd...
  */
 export const ULT_WINION_ABSORB = 2;

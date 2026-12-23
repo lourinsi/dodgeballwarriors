@@ -82,6 +82,8 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
           addShake(0.12);
         } else if (ev.type === 'solar_wind') {
           addShake(0.05);
+        } else if (ev.type === 'quick_step') {
+          addShake(0.05);
         } else if (ev.type === 'speed_of_sound') {
           addShake(0.08);
         } else if (ev.type === 'hit') {

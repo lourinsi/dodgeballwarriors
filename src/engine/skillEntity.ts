@@ -100,6 +100,16 @@ export type SkillHitbox =
       radius: number;
       halfAngleRad: number;
       halfThickness: number;
+    }
+  | {
+      /**
+       * Wedge / cone footprint: an isosceles triangle centered (halfway along its length) on entity
+       * `position`. Its base, `2 * halfWidth` across, leads `length / 2` ahead along `angle`; its
+       * apex trails `length / 2` behind.
+       */
+      kind: 'triangle';
+      length: number;
+      halfWidth: number;
     };
 
 export interface SkillEntityLinks {
@@ -209,6 +219,11 @@ export interface SkillDefinition {
    * exposed on the definition so spacing and reach can be tuned in one place.
    */
   readonly tuning?: Readonly<Record<string, number | boolean>>;
+  /**
+   * A detached entity that still ends with the round (KO / time-up), like anchored ones do: e.g. a
+   * status effect riding on a target, which must not linger on the end screen
+   */
+  readonly endsWithRound?: boolean;
   onSpawn(entity: SkillEntity, sim: GameSimulation): void;
   onTick(entity: SkillEntity, dt: number, sim: GameSimulation): void;
   onCollideEntity(self: SkillEntity, other: SkillEntity, sim: GameSimulation): void;
@@ -434,7 +449,81 @@ export function hitboxHitsCircle(
       const r = hitbox.halfThickness + radius;
       return dx * dx + dz * dz <= r * r;
     }
+    case 'triangle': {
+      const t = triangleVertices(posX, posZ, angle, hitbox);
+      if (pointInTriangle(cx, cz, t)) return true;
+      const rSq = radius * radius;
+      return (
+        pointToSegmentDistSq(cx, cz, t[0], t[1], t[2], t[3]) <= rSq ||
+        pointToSegmentDistSq(cx, cz, t[0], t[1], t[4], t[5]) <= rSq ||
+        pointToSegmentDistSq(cx, cz, t[2], t[3], t[4], t[5]) <= rSq
+      );
+    }
   }
+}
+
+/**
+ * World corners of a `triangle` hitbox: `[apexX, apexZ, baseLeftX, baseLeftZ, baseRightX, baseRightZ]`
+ * (left / right of the facing seen from above; the order never matters to the tests below).
+ */
+export function triangleVertices(
+  posX: number,
+  posZ: number,
+  angle: number,
+  hitbox: Readonly<Extract<SkillHitbox, { kind: 'triangle' }>>,
+): [number, number, number, number, number, number] {
+  const fx = Math.sin(angle);
+  const fz = Math.cos(angle);
+  const half = hitbox.length * 0.5;
+  const baseX = posX + fx * half;
+  const baseZ = posZ + fz * half;
+  // Lateral axis: the facing turned a quarter (x, z) -> (z, -x)
+  const lx = fz * hitbox.halfWidth;
+  const lz = -fx * hitbox.halfWidth;
+  return [posX - fx * half, posZ - fz * half, baseX + lx, baseZ + lz, baseX - lx, baseZ - lz];
+}
+
+/** Point-in-triangle by edge signs (inclusive of the edges; either winding). */
+function pointInTriangle(px: number, pz: number, t: Readonly<[number, number, number, number, number, number]>): boolean {
+  const d1 = (px - t[2]) * (t[1] - t[3]) - (t[0] - t[2]) * (pz - t[3]);
+  const d2 = (px - t[4]) * (t[3] - t[5]) - (t[2] - t[4]) * (pz - t[5]);
+  const d3 = (px - t[0]) * (t[5] - t[1]) - (t[4] - t[0]) * (pz - t[1]);
+  const hasNeg = d1 < 0 || d2 < 0 || d3 < 0;
+  const hasPos = d1 > 0 || d2 > 0 || d3 > 0;
+  return !(hasNeg && hasPos);
+}
+
+/** Separating-axis test: a triangle vs an axis-aligned box `(rx, rz, halfW, halfD)`. */
+function triangleHitsBox(
+  t: Readonly<[number, number, number, number, number, number]>,
+  rx: number,
+  rz: number,
+  halfW: number,
+  halfD: number,
+): boolean {
+  // Box axes (x, z)
+  if (Math.max(t[0], t[2], t[4]) < rx - halfW || Math.min(t[0], t[2], t[4]) > rx + halfW) return false;
+  if (Math.max(t[1], t[3], t[5]) < rz - halfD || Math.min(t[1], t[3], t[5]) > rz + halfD) return false;
+  // The triangle's three edge normals
+  for (let i = 0; i < 3; i++) {
+    const ax = t[i * 2];
+    const az = t[i * 2 + 1];
+    const bx = t[((i + 1) % 3) * 2];
+    const bz = t[((i + 1) % 3) * 2 + 1];
+    const nx = bz - az;
+    const nz = -(bx - ax);
+    let triMin = Infinity;
+    let triMax = -Infinity;
+    for (let k = 0; k < 3; k++) {
+      const p = t[k * 2] * nx + t[k * 2 + 1] * nz;
+      if (p < triMin) triMin = p;
+      if (p > triMax) triMax = p;
+    }
+    const center = rx * nx + rz * nz;
+    const extent = halfW * Math.abs(nx) + halfD * Math.abs(nz);
+    if (triMax < center - extent || triMin > center + extent) return false;
+  }
+  return true;
 }
 
 /**
@@ -528,6 +617,8 @@ export function hitboxHitsRect(
       const closestZ = clamp(q.z, rz - halfD, rz + halfD);
       return hitboxHitsCircle(posX, posZ, angle, hitbox, closestX, closestZ, 0.01);
     }
+    case 'triangle':
+      return triangleHitsBox(triangleVertices(posX, posZ, angle, hitbox), rx, rz, halfW, halfD);
   }
 }
 
@@ -613,6 +704,20 @@ function sampleHitboxPoints(entity: Readonly<SkillEntity>): Array<{ x: number; z
     }
     return out;
   }
+  if (hb.kind === 'triangle') {
+    // Apex to base along the centerline, each sample as wide as the wedge is there
+    const out: Array<{ x: number; z: number; r: number }> = [];
+    const fx = Math.sin(entity.angle);
+    const fz = Math.cos(entity.angle);
+    const half = hb.length * 0.5;
+    const n = 6;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const along = -half + hb.length * t;
+      out.push({ x: entity.position.x + fx * along, z: entity.position.z + fz * along, r: hb.halfWidth * t });
+    }
+    return out;
+  }
   return [{ x: entity.position.x, z: entity.position.z, r: hb.kind === 'cone' ? hb.radius * 0.5 : 0.5 }];
 }
 
@@ -679,6 +784,9 @@ export function skillEntityBoundingCircle(entity: Readonly<SkillEntity>): { x: n
       const mz = (hb.startZ + hb.endZ) * 0.5;
       return { x: mx, z: mz, radius: Math.abs(hb.endZ - hb.startZ) * 0.5 + Math.abs(hb.toTipX - hb.fromTipX) + hb.halfThickness };
     }
+    case 'triangle':
+      // Centered halfway along it: the base corners are the farthest points
+      return { x: entity.position.x, z: entity.position.z, radius: Math.hypot(hb.length * 0.5, hb.halfWidth) };
   }
 }
 
@@ -932,7 +1040,11 @@ export class SkillEntityManager {
     for (let i = 0; i < this.entities.length; i++) {
       const entity = this.entities[i];
       if (entity.state === 'expired') continue;
-      if (entity.anchor.mode === 'offsetFromOwner' || entity.anchor.mode === 'attachedToOwner') {
+      if (
+        entity.anchor.mode === 'offsetFromOwner' ||
+        entity.anchor.mode === 'attachedToOwner' ||
+        this.definitions.get(entity.skillId)?.endsWithRound === true
+      ) {
         this.cancelEntity(entity.id, 'round_reset', sim);
       } else {
         this.teardownForSourceEntity(entity.id);
@@ -1075,11 +1187,16 @@ export class SkillEntityManager {
   /** Step 4: Advance SkillEntity velocity, elapsed time, and `onTick` in ascending `id` order. */
   public tickEntities(dt: number, sim: GameSimulation): void {
     for (let i = 0; i < this.entities.length; i++) {
+      // A damage tick in an onTick can end the round mid-pass (KO): nothing after it ticks on
+      if (sim.getState().status !== 'playing') return;
       const entity = this.entities[i];
       if (entity.state === 'expired') continue;
 
       if (entity.anchor.mode === 'detached') {
-        const speedMult = this.getSpeedMultiplier('entity', entity.id);
+        // Scoped speed modifiers, times every enemy slow field it is moving through
+        const moving = entity.velocity.x !== 0 || entity.velocity.y !== 0 || entity.velocity.z !== 0;
+        const speedMult =
+          this.getSpeedMultiplier('entity', entity.id) * (moving ? this.entitySlowFieldMultiplier(entity) : 1);
         entity.position.x += entity.velocity.x * speedMult * dt;
         entity.position.y += entity.velocity.y * speedMult * dt;
         entity.position.z += entity.velocity.z * speedMult * dt;
@@ -1204,6 +1321,57 @@ export class SkillEntityManager {
       ...modifier,
       armorLayers: modifier.armorLayers?.map((l) => ({ ...l })),
     });
+  }
+
+  /** True while `sourceEntityId` holds any modifier on that warrior / entity. */
+  public hasModifier(sourceEntityId: number, targetKind: ModifierTargetKind, targetId: number): boolean {
+    for (let i = 0; i < this.modifiers.length; i++) {
+      const m = this.modifiers[i];
+      if (m.sourceEntityId === sourceEntityId && m.targetKind === targetKind && m.targetId === targetId) return true;
+    }
+    return false;
+  }
+
+  /** Strips the modifiers `sourceEntityId` holds on one warrior / entity (its others stay). */
+  public removeModifiers(sourceEntityId: number, targetKind: ModifierTargetKind, targetId: number): void {
+    this.modifiers = this.modifiers.filter(
+      (m) => !(m.sourceEntityId === sourceEntityId && m.targetKind === targetKind && m.targetId === targetId),
+    );
+  }
+
+  /**
+   * How fast something of `team` moves at `(x, z)`: the product of every enemy slow field (an
+   * `active` entity whose `data.slowFieldMult` is a number below 1) its footprint overlaps there, a
+   * circle of `radius` or, given `halfWidth`, an axis-aligned box `halfWidth` x `radius`. 1 = none.
+   * Read every step, so the slow lasts exactly as long as the overlap.
+   */
+  public enemySlowFieldMultiplier(team: Team, x: number, z: number, radius: number, halfWidth?: number): number {
+    let mult = 1;
+    for (let i = 0; i < this.entities.length; i++) {
+      const field = this.entities[i];
+      if (field.ownerId === team || field.state !== 'active') continue;
+      const fieldMult = field.data.slowFieldMult;
+      if (typeof fieldMult !== 'number' || fieldMult >= 1) continue;
+      const touches =
+        halfWidth !== undefined
+          ? hitboxHitsRect(field.position.x, field.position.z, field.angle, field.hitbox, x, z, halfWidth, radius)
+          : hitboxHitsCircle(field.position.x, field.position.z, field.angle, field.hitbox, x, z, radius);
+      if (touches) mult *= fieldMult;
+    }
+    return mult;
+  }
+
+  /** The same for a moving SkillEntity: every enemy slow field its hitbox overlaps. */
+  public entitySlowFieldMultiplier(entity: Readonly<SkillEntity>): number {
+    let mult = 1;
+    for (let i = 0; i < this.entities.length; i++) {
+      const field = this.entities[i];
+      if (field === entity || field.ownerId === entity.ownerId || field.state !== 'active') continue;
+      const fieldMult = field.data.slowFieldMult;
+      if (typeof fieldMult !== 'number' || fieldMult >= 1) continue;
+      if (skillEntitiesOverlap(field, entity)) mult *= fieldMult;
+    }
+    return mult;
   }
 
   public setLock(lock: {
@@ -1554,6 +1722,9 @@ export class SkillEntityManager {
       hb.radius *= multiplier;
     } else if (hb.kind === 'crescent') {
       hb.halfThickness *= multiplier;
+    } else if (hb.kind === 'triangle') {
+      hb.halfWidth *= multiplier;
+      hb.length *= multiplier;
     }
     return true;
   }

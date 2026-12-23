@@ -34,11 +34,12 @@ import {
   CAT_YARN_PATCH_TICK_SEC,
 } from '../warriors/constants/cat_skills';
 import {
-  HOMING_MAX_STEER_SPEED,
-  HOMING_SLOW_SPEED,
-  HOMING_SPEED,
-  HOMING_STEER_ACCEL,
-  HOMING_WINDOW_SEC,
+  // Homing Ball retired (archived in skillBank.ts) (its AI read below is commented out with these):
+  // HOMING_MAX_STEER_SPEED,
+  // HOMING_SLOW_SPEED,
+  // HOMING_SPEED,
+  // HOMING_STEER_ACCEL,
+  // HOMING_WINDOW_SEC,
   SOS_CHANNEL_SPEED_MULT,
   SOS_Q_SPEED,
 } from '../warriors/constants/fastboy_skills';
@@ -297,15 +298,15 @@ export function abilityLockTime(fighter: Readonly<FighterState>): number {
 }
 
 /**
- * A big shot: ultimate-class (Hellfire, a raging boulder), or one that stuns (the Homing
- * Ball). A leap is saved for these (the teacher's saveLeap).
+ * A big shot: ultimate-class (Hellfire, a raging boulder), or one that stuns. A leap is saved
+ * for these (the teacher's saveLeap). (The Homing Ball counted too; it is retired, archived in skillBank.ts.)
  */
 export function isBigShot(p: Readonly<Projectile>): boolean {
   return (
     p.isUltimate === true ||
     p.isSpecial === true ||
     p.rageMud === true ||
-    p.homingPhase !== undefined ||
+    // p.homingPhase !== undefined || (Homing Ball retired (archived in skillBank.ts))
     (p.stunOnHit ?? 0) > 0
   );
 }
@@ -317,9 +318,10 @@ export function isSupersonicBolt(p: Readonly<Projectile>): boolean {
 
 /**
  * Seconds until `foe`'s big hit can come at us (0 = it is on its way or under way): its E
- * (Sunray, Speed of Sound, God's Hand, Tentacle Slap, Rage) or the Homing Ball. A Cat Leap or
- * the Witch's Cursed Ritual Circle deals no damage, and Hellfire's slow, deep columns are walked around (they
- * outlast any escape), so none of those count.
+ * (Sunray, Speed of Sound, God's Hand, Tentacle Slap, Rage). A Cat Leap or the Witch's Cursed
+ * Ritual Circle deals no damage, Hellfire's slow, deep columns are walked around (they outlast any
+ * escape), and Fastboy's Quick Step only answers with a plain Volt Ball, so none of those count.
+ * (His retired Homing Ball counted too; see src/engine/skillBank.ts.)
  */
 export function bigHitIn(state: Readonly<GameState>, foe: Readonly<FighterState>): number {
   if (state.projectiles.some((p) => p.ownerTeam === foe.team && isBigShot(p) && p.isSpecial !== true)) return 0;
@@ -328,9 +330,11 @@ export function bigHitIn(state: Readonly<GameState>, foe: Readonly<FighterState>
     case 'sunray':
       return foe.sunrayTimer > 0 ? 0 : castReady(foe.ultCooldown);
     case 'speed_of_sound':
+      // (With the retired Homing Ball his W counted as a big hit too: Math.min(foe.ultCooldown,
+      // foe.wCooldown). Quick Step, his W now, is no big hit)
       return foe.sosChanneling || foe.speedOfSoundTimer > 0
         ? 0
-        : Math.max(abilityLockTime(foe), Math.min(foe.ultCooldown, foe.wCooldown));
+        : Math.max(abilityLockTime(foe), foe.ultCooldown);
     case 'gods_hand':
       return hasFighterCastLock(state, foe.team) || findActiveCancelerThreat(state, foe.team) !== null
         ? 0
@@ -401,7 +405,7 @@ export function timedLane(
   return { a, b, from: Math.max(0, timeToArrival - 0.06), to: timeToArrival + staySec, cost, tick };
 }
 
-/** On top of its damage, what a hit that slows (Homing Ball) or inks (a permanent stack) is worth avoiding */
+/** On top of its damage, what a hit that slows (it stuns: stunOnHit) or inks (a permanent stack) is worth avoiding */
 const SLOW_HIT_COST = 15;
 const INK_HIT_COST = 6;
 
@@ -620,118 +624,121 @@ export function handEscapeSpots(
 /** The teacher's steering eases this share of the way to the wanted speed each tick in an emergency */
 export const URGENT_STEER_EASE = 0.55;
 
-/** A Homing Ball still drifting this close (in seconds) to the midline, or already surging, is run from */
-export const HOMING_RUN_LEAD_SEC = 0.25;
+// Homing Ball retired (archived in skillBank.ts): the AI's run from it (kept commented, not deleted, so it can be restored).
+// /** A Homing Ball still drifting this close (in seconds) to the midline, or already surging, is run from */
+// export const HOMING_RUN_LEAD_SEC = 0.25;
 
 /**
- * Seconds until an enemy ball reaches the line at `lineZ`. A Homing Ball drifting toward the
- * midline counts its surge too (it crosses the rest at HOMING_SPEED), not its slow drift.
+ * Seconds until an enemy ball reaches the line at `lineZ`. (A Homing Ball drifting toward the
+ * midline counted its surge too; Homing Ball is retired (archived in skillBank.ts), its branch kept commented.)
  */
 export function ballArrivalSec(p: Readonly<Projectile>, lineZ: number): number {
-  if (p.homingPhase === 'pre_midline' && p.vz !== 0) {
-    const toMidline = Math.max(0, -p.z * Math.sign(p.vz)) / Math.abs(p.vz);
-    return toMidline + Math.abs(lineZ) / HOMING_SPEED;
-  }
+  // if (p.homingPhase === 'pre_midline' && p.vz !== 0) {
+  //   const toMidline = Math.max(0, -p.z * Math.sign(p.vz)) / Math.abs(p.vz);
+  //   return toMidline + Math.abs(lineZ) / HOMING_SPEED;
+  // }
   return (lineZ - p.z) / p.vz;
 }
 
-/**
- * How far an enemy Homing Ball will pass from us (between the edges: 0 or less is a hit) if from
- * now on we run along our line at `lineZ` in `dir` (-1 left, 0 stop, 1 right) at `speed`, turning
- * as the teacher steers (URGENT_STEER_EASE a tick) and stopping at `lo` / `hi`. It flies the ball
- * the way the engine does (simulation.steerHoming): straight to the midline, then the surge that
- * bends after where we are for HOMING_WINDOW_SEC, then the slow straight drift.
- */
-export function homingMissBy(
-  p: Readonly<Projectile>,
-  me: Readonly<FighterState>,
-  lineZ: number,
-  speed: number,
-  dir: number,
-  lo: number,
-  hi: number,
-): number {
-  const dt = 1 / 60;
-  const zDir = p.vz < 0 ? -1 : 1;
-  const hitR = p.radius + me.radius;
-  let { x, z, vx, vz } = p;
-  let phase = p.homingPhase;
-  let timer = p.homingTimer ?? 0;
-  let meX = me.x;
-  let meVx = me.vx;
-  let closest = Infinity;
-  for (let i = 0; i < 150; i++) {
-    meVx += (dir * speed - meVx) * URGENT_STEER_EASE;
-    meX = Math.max(lo, Math.min(hi, meX + meVx * dt));
-    if (phase === 'pre_midline' && z * zDir >= 0) {
-      phase = 'homing';
-      timer = HOMING_WINDOW_SEC;
-      vz = zDir * HOMING_SPEED;
-    }
-    if (phase === 'homing') {
-      const ahead = (lineZ - z) * zDir;
-      if (ahead > 0) {
-        const reachIn = Math.max(0.08, ahead / Math.abs(vz));
-        const want = Math.max(-HOMING_MAX_STEER_SPEED, Math.min(HOMING_MAX_STEER_SPEED, (meX - x) / reachIn));
-        vx += Math.max(-HOMING_STEER_ACCEL * dt, Math.min(HOMING_STEER_ACCEL * dt, want - vx));
-      }
-      timer -= dt;
-      if (timer <= 0) {
-        phase = 'post_homing';
-        vx = 0;
-        vz = zDir * HOMING_SLOW_SPEED;
-      }
-    }
-    x += vx * dt;
-    z += vz * dt;
-    closest = Math.min(closest, Math.hypot(x - meX, z - lineZ) - hitR);
-    if ((z - lineZ) * zDir > hitR) break;
-  }
-  return closest;
-}
-
-/** Running from a Homing Ball: which way, and how far it then passes us (0 or less: it still hits) */
-export interface HomingRun {
-  dir: number;
-  missBy: number;
-}
-
-/**
- * The enemy Homing Ball about to surge (or surging) at us that would hit us if we stopped:
- * the way to run from it, the side that leaves it furthest off (the way we already run when
- * that is about as good: no dithering). A step aside is not enough, as it bends after us: only
- * a run that keeps going clears it. null: none coming, or stopping clears it already. (A raging
- * Boar on the midline gets the ball sideways along his line instead: not covered.)
- */
-export function homingRun(
-  state: Readonly<GameState>,
-  me: Readonly<FighterState>,
-  speed: number,
-  lo: number,
-  hi: number,
-  seen: (p: Readonly<Projectile>) => boolean = () => true,
-): HomingRun | null {
-  if (state.fightersHud[me.team].boarRaging) return null;
-  let ball: Readonly<Projectile> | null = null;
-  let soonest = Infinity;
-  for (const p of state.projectiles) {
-    if (p.ownerTeam === me.team || p.vz === 0 || (p.homingPhase !== 'pre_midline' && p.homingPhase !== 'homing')) continue;
-    if ((me.z - p.z) * p.vz <= 0 || !seen(p)) continue;
-    if (p.homingPhase === 'pre_midline' && Math.abs(p.z / p.vz) > HOMING_RUN_LEAD_SEC) continue;
-    const t = ballArrivalSec(p, me.z);
-    if (t < soonest) {
-      soonest = t;
-      ball = p;
-    }
-  }
-  if (!ball || homingMissBy(ball, me, me.z, speed, 0, lo, hi) > 0.1) return null;
-  const left = homingMissBy(ball, me, me.z, speed, -1, lo, hi);
-  const right = homingMissBy(ball, me, me.z, speed, 1, lo, hi);
-  let dir = right > left ? 1 : -1;
-  const running = Math.abs(me.vx) > 0.5 ? Math.sign(me.vx) : 0;
-  if (running !== 0 && running !== dir && (running > 0 ? right : left) > Math.max(left, right) - 0.1) dir = running;
-  return { dir, missBy: dir > 0 ? right : left };
-}
+// Homing Ball retired (archived in skillBank.ts): the AI's run from it (kept commented, not deleted, so it can be restored).
+//
+// /**
+//  * How far an enemy Homing Ball will pass from us (between the edges: 0 or less is a hit) if from
+//  * now on we run along our line at `lineZ` in `dir` (-1 left, 0 stop, 1 right) at `speed`, turning
+//  * as the teacher steers (URGENT_STEER_EASE a tick) and stopping at `lo` / `hi`. It flies the ball
+//  * the way the engine does (simulation.steerHoming): straight to the midline, then the surge that
+//  * bends after where we are for HOMING_WINDOW_SEC, then the slow straight drift.
+//  */
+// export function homingMissBy(
+//   p: Readonly<Projectile>,
+//   me: Readonly<FighterState>,
+//   lineZ: number,
+//   speed: number,
+//   dir: number,
+//   lo: number,
+//   hi: number,
+// ): number {
+//   const dt = 1 / 60;
+//   const zDir = p.vz < 0 ? -1 : 1;
+//   const hitR = p.radius + me.radius;
+//   let { x, z, vx, vz } = p;
+//   let phase = p.homingPhase;
+//   let timer = p.homingTimer ?? 0;
+//   let meX = me.x;
+//   let meVx = me.vx;
+//   let closest = Infinity;
+//   for (let i = 0; i < 150; i++) {
+//     meVx += (dir * speed - meVx) * URGENT_STEER_EASE;
+//     meX = Math.max(lo, Math.min(hi, meX + meVx * dt));
+//     if (phase === 'pre_midline' && z * zDir >= 0) {
+//       phase = 'homing';
+//       timer = HOMING_WINDOW_SEC;
+//       vz = zDir * HOMING_SPEED;
+//     }
+//     if (phase === 'homing') {
+//       const ahead = (lineZ - z) * zDir;
+//       if (ahead > 0) {
+//         const reachIn = Math.max(0.08, ahead / Math.abs(vz));
+//         const want = Math.max(-HOMING_MAX_STEER_SPEED, Math.min(HOMING_MAX_STEER_SPEED, (meX - x) / reachIn));
+//         vx += Math.max(-HOMING_STEER_ACCEL * dt, Math.min(HOMING_STEER_ACCEL * dt, want - vx));
+//       }
+//       timer -= dt;
+//       if (timer <= 0) {
+//         phase = 'post_homing';
+//         vx = 0;
+//         vz = zDir * HOMING_SLOW_SPEED;
+//       }
+//     }
+//     x += vx * dt;
+//     z += vz * dt;
+//     closest = Math.min(closest, Math.hypot(x - meX, z - lineZ) - hitR);
+//     if ((z - lineZ) * zDir > hitR) break;
+//   }
+//   return closest;
+// }
+//
+// /** Running from a Homing Ball: which way, and how far it then passes us (0 or less: it still hits) */
+// export interface HomingRun {
+//   dir: number;
+//   missBy: number;
+// }
+//
+// /**
+//  * The enemy Homing Ball about to surge (or surging) at us that would hit us if we stopped:
+//  * the way to run from it, the side that leaves it furthest off (the way we already run when
+//  * that is about as good: no dithering). A step aside is not enough, as it bends after us: only
+//  * a run that keeps going clears it. null: none coming, or stopping clears it already. (A raging
+//  * Boar on the midline gets the ball sideways along his line instead: not covered.)
+//  */
+// export function homingRun(
+//   state: Readonly<GameState>,
+//   me: Readonly<FighterState>,
+//   speed: number,
+//   lo: number,
+//   hi: number,
+//   seen: (p: Readonly<Projectile>) => boolean = () => true,
+// ): HomingRun | null {
+//   if (state.fightersHud[me.team].boarRaging) return null;
+//   let ball: Readonly<Projectile> | null = null;
+//   let soonest = Infinity;
+//   for (const p of state.projectiles) {
+//     if (p.ownerTeam === me.team || p.vz === 0 || (p.homingPhase !== 'pre_midline' && p.homingPhase !== 'homing')) continue;
+//     if ((me.z - p.z) * p.vz <= 0 || !seen(p)) continue;
+//     if (p.homingPhase === 'pre_midline' && Math.abs(p.z / p.vz) > HOMING_RUN_LEAD_SEC) continue;
+//     const t = ballArrivalSec(p, me.z);
+//     if (t < soonest) {
+//       soonest = t;
+//       ball = p;
+//     }
+//   }
+//   if (!ball || homingMissBy(ball, me, me.z, speed, 0, lo, hi) > 0.1) return null;
+//   const left = homingMissBy(ball, me, me.z, speed, -1, lo, hi);
+//   const right = homingMissBy(ball, me, me.z, speed, 1, lo, hi);
+//   let dir = right > left ? 1 : -1;
+//   const running = Math.abs(me.vx) > 0.5 ? Math.sign(me.vx) : 0;
+//   if (running !== 0 && running !== dir && (running > 0 ? right : left) > Math.max(left, right) - 0.1) dir = running;
+//   return { dir, missBy: dir > 0 ? right : left };
+// }
 
 /**
  * Legacy network observation: whether a normal Cat throw would occur during a leap and no ball

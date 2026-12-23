@@ -38,7 +38,9 @@ export type SoundCueId =
   | 'fastboy_hurt'
   | 'fastboy_taunt'
   | 'sonic_boom'
-  | 'homing_launch'
+  // | 'homing_launch' (Homing Ball retired (archived in skillBank.ts))
+  | 'quick_step_arm'
+  | 'quick_step'
   | 'stun'
   | 'demzo_hurt'
   | 'demzo_taunt'
@@ -480,17 +482,38 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     volume: 0.85,
   },
 
-  /** Homing Ball launch */
-  homing_launch: {
-    id: 'homing_launch',
+  // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted, so it can be restored):
+  // /** Homing Ball launch */
+  // homing_launch: {
+  //   id: 'homing_launch',
+  //   bus: 'sfx',
+  //   clips: ['/sfx/FastBoy_BallBoost.wav'],
+  //   volume: 0.7,
+  //   pitchJitter: 0.03,
+  //   minGapSec: 0.5,
+  // },
+
+  /** Quick Step armed: he winds up, lightning crackling, waiting for an attack */
+  quick_step_arm: {
+    id: 'quick_step_arm',
     bus: 'sfx',
-    clips: ['/sfx/FastBoy_BallBoost.wav'],
-    volume: 0.7,
+    clips: ['/sfx/FastBoy_DodgePreparation.wav'],
+    volume: 0.6,
     pitchJitter: 0.03,
     minGapSec: 0.5,
   },
 
-  /** Fastboy Homing Ball / God's Hand stun */
+  /** Quick Step set off: the lightning blink out of the first attack's way */
+  quick_step: {
+    id: 'quick_step',
+    bus: 'sfx',
+    clips: ['/sfx/FastBoy_Dodging.wav'],
+    volume: 0.8,
+    pitchJitter: 0.04,
+    minGapSec: 0.5,
+  },
+
+  /** God's Hand stun (Fastboy's retired Homing Ball used it too) */
   stun: {
     id: 'stun',
     bus: 'sfx',
@@ -932,7 +955,9 @@ export const PRELOAD_COMBAT_CUE_IDS: readonly SoundCueId[] = [
   'fastboy_hurt',
   'fastboy_taunt',
   'sonic_boom',
-  'homing_launch',
+  // 'homing_launch', (Homing Ball retired (archived in skillBank.ts))
+  'quick_step_arm',
+  'quick_step',
   'stun',
   'demzo_hurt',
   'demzo_taunt',
@@ -980,13 +1005,14 @@ export const WARRIOR_VOICE: Readonly<Record<string, { hurt: SoundCueId; taunt: S
 /** Throw cue by projectile visual (skills sound different from the basic toss) */
 export const THROW_CUE_BY_VISUAL: Readonly<Record<string, SoundCueId>> = {
   hentopius_ink: 'ink_spit',
-  fastboy_homing: 'homing_launch',
+  // fastboy_homing: 'homing_launch', (Homing Ball retired, archived in skillBank.ts)
   demzo_ember: 'demzo_ember',
   gk_sword: 'gk_sword_throw',
   winion_eyeball: 'winion_eyeball',
   cat_hairball: 'cat_yarn',
   cat_yarn: 'cat_yarn',
   fastboy_bolt: 'fastboy_bolt',
+  fastboy_volt: 'fastboy_bolt',
   witch_hex: 'witch_hex',
   skelly_ball: 'skelly_ball_throw',
 };

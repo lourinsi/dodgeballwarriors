@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { computeHeuristicAiInput } from '../src/engine/ai';
 import { computePolicyPlayerInput, getTrainedNet, loadTrainedWeights } from '../src/engine/ai/policyNet';
@@ -67,6 +67,16 @@ import {
   isFlickWindowLive,
   sweepReachesBehindDefense,
 } from '../src/engine/skills/pass1Skills';
+import {
+  QUICK_STEP_AUTO_TRIGGER_LEAD_SEC,
+  QUICK_STEP_COOLDOWN_SEC,
+  QUICK_STEP_DODGE_DIST,
+  QUICK_STEP_SHOT_NAME,
+  VOLT_BALL_DAMAGE,
+  VOLT_BALL_SPEED,
+} from '../src/engine/warriors/constants/fastboy_skills';
+import { FARTBOY, HOMING_BALL, SKILL_BANK, VIBRATE } from '../src/engine/skillBank';
+import { getWarriorDefinition } from '../src/engine/warriors/registry';
 import {
   BONE_WALL_ALLY_BOAR_OFFSET,
   BONE_WALL_MAX_HP,
@@ -468,8 +478,9 @@ function verifyPass1LifecyclesAndEdgeCases(): string {
     }
     assert.equal(sawSweeping, true, 'Tentacle Slap must enter sweeping state');
     assert.equal(sawRetracting, true, 'Tentacle Slap must enter retracting state');
-    // Thrust (10) + Sweep (5) = 15 damage (never double-hitting within extending or sweeping)
-    assert.equal(cat.hp, cat.maxHp - 15, `Expected 15 total thrust+sweep damage, got ${cat.maxHp - cat.hp}`);
+    // Thrust + Sweep, once each (never double-hitting within extending or sweeping)
+    const slapTotal = TENTACLE_SLAP_DAMAGE + TENTACLE_SWEEP_DAMAGE;
+    assert.equal(cat.hp, cat.maxHp - slapTotal, `Expected ${slapTotal} total thrust+sweep damage, got ${cat.maxHp - cat.hp}`);
     assert.equal(sim.skillEntities.getEntities().length, 0, 'Tentacle Slap must expire cleanly');
   }
 
@@ -8008,7 +8019,7 @@ function verifySunrayPerTargetRamp(): string {
 
   // 29i. Snapshots carry every ramp (copied, never aliased); an older one without them starts none;
   //      the guest's next ticks are the host's. The protocol moved to 8.
-  assert.equal(NET_PROTOCOL_VERSION, 8, 'NET_PROTOCOL_VERSION 8 (the snapshot gained sunrayStacks)');
+  assert.ok(NET_PROTOCOL_VERSION >= 8, 'NET_PROTOCOL_VERSION 8 or later (8: the snapshot gained sunrayStacks)');
   {
     const host = sunRig('witch', 0, 0, 81);
     const eye = sturdyEye(host.sim, host.enemy, 2.0);
@@ -8200,6 +8211,906 @@ function verifyProportionalBounceArcs(): string {
   return `peaks: ${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX} hops ${hopLo.toFixed(2)}-${hopHi.toFixed(2)}, ${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN}-${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX} ricochets ${wallLo.toFixed(2)}-${wallHi.toFixed(2)}, a 0.4 baseline hop ${held.toFixed(2)}; one arc for ball / skull`;
 }
 
+// =====================================================================================
+// Fastboy W Quick Step (replaced Vibrate, which replaced Fartboy and Homing Ball): an armed
+// reactive lightning-blink dodge that answers with a free Volt Ball
+// =====================================================================================
+
+const QS_STEP = SIMULATION_STEP_SEC;
+type QsProj = ReturnType<GameSimulation['spawnStandardAttack']>;
+type HitEvent = Extract<SimEvent, { type: 'hit' }>;
+type QuickStepEvent = Extract<SimEvent, { type: 'quick_step' }>;
+const hitsOn = (events: readonly SimEvent[], target: 0 | 1): HitEvent[] =>
+  events.filter((e): e is HitEvent => e.type === 'hit' && e.target === target);
+const quickSteps = (events: readonly SimEvent[], team: 0 | 1): QuickStepEvent[] =>
+  events.filter((e): e is QuickStepEvent => e.type === 'quick_step' && e.team === team);
+const qsDodges = (events: readonly SimEvent[], team: 0 | 1) =>
+  events.filter((e) => e.type === 'dodge' && e.team === team && e.by === 'quick_step');
+const voltBalls = (sim: Sim, team: 0 | 1): QsProj[] =>
+  sim.getState().projectiles.filter((p) => p.ownerTeam === team && p.visualType === 'fastboy_volt');
+
+/** The sim's RNG (mulberry32 on state.rngState): the next draw from `state`, and the state after it */
+function rngDraw(state: number): { value: number; next: number } {
+  const a = (state + 0x6d2b79f5) >>> 0;
+  let t = Math.imul(a ^ (a >>> 15), a | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return { value: ((t ^ (t >>> 14)) >>> 0) / 4294967296, next: a };
+}
+
+/** Fastboy (team 0, z = +6.2, facing -z) at `x` vs `foe` (team 1, z = -6.2) at x = 0, W ready */
+function qsRig(foe: string, mode: GameplayMode = 'classic', x = 0): { sim: Sim; fastboy: Fighter; enemy: Fighter } {
+  const sim = new GameSimulation(['fastboy', foe]);
+  sim.reset(['fastboy', foe], 'playing', mode);
+  const fastboy = sim.getFighterById(0);
+  const enemy = sim.getFighterById(1);
+  fastboy.x = x;
+  fastboy.z = P1_BASELINE_Z;
+  enemy.x = 0;
+  enemy.z = P2_BASELINE_Z;
+  fastboy.wCooldown = 0;
+  sim.drainEvents();
+  return { sim, fastboy, enemy };
+}
+
+/** One Classic tick of W: arms Quick Step */
+function armQuickStep(sim: Sim, fastboy: Fighter): SimEvent[] {
+  sim.stepWithInputs([PRESS_W, IDLE], QS_STEP);
+  assert.equal(fastboy.quickStepArmed, true, 'W arms Quick Step');
+  return sim.drainEvents();
+}
+
+/** A plain enemy ball flying straight down Fastboy's lane at him, `gap` in front of his body */
+function ballAt(sim: Sim, enemy: Fighter, fastboy: Fighter, gap = 4): QsProj {
+  const proj = sim.spawnStandardAttack(enemy);
+  proj.x = fastboy.x;
+  proj.z = fastboy.z - fastboy.radius - proj.radius - gap;
+  proj.vx = 0;
+  proj.vz = Math.abs(proj.vz);
+  proj.homingPhase = undefined;
+  assert.ok(proj.vz > 0, 'The ball flies at him');
+  return proj;
+}
+
+/** Steps `inputs` until `pred` holds after a tick (or `max` ticks), returning every event */
+function stepUntil(sim: Sim, max: number, pred: () => boolean, inputs: [PlayerInput, PlayerInput] = [IDLE, IDLE]): SimEvent[] {
+  const all: SimEvent[] = [];
+  for (let i = 0; i < max; i++) {
+    sim.stepWithInputs(inputs, QS_STEP);
+    all.push(...sim.drainEvents());
+    if (pred()) break;
+  }
+  return all;
+}
+
+/** The tick a Quick Step went off, and what that tick did */
+interface Blink {
+  tick: number;
+  event: QuickStepEvent;
+  events: SimEvent[];
+  rngBefore: number;
+  rngAfter: number;
+  qBefore: number;
+  idsBefore: ReadonlySet<number>;
+}
+
+/** Steps idle until Quick Step goes off (armed every tick before), returning that tick's details */
+function stepToBlink(sim: Sim, fastboy: Fighter, max = 240, onTick?: () => void): Blink {
+  const pre: SimEvent[] = [];
+  for (let i = 0; i < max; i++) {
+    const rngBefore = sim.getState().rngState;
+    const qBefore = fastboy.qCooldown;
+    const idsBefore = new Set(sim.getState().projectiles.map((p) => p.id));
+    sim.stepWithInputs([IDLE, IDLE], QS_STEP);
+    const events = sim.drainEvents();
+    onTick?.();
+    const steps = quickSteps(events, 0);
+    if (steps.length > 0) {
+      assert.equal(steps.length, 1, 'One blink');
+      assert.equal(hitsOn(pre, 0).length, 0, 'Nothing landed on him while armed');
+      return { tick: i, event: steps[0], events, rngBefore, rngAfter: sim.getState().rngState, qBefore, idsBefore };
+    }
+    pre.push(...events);
+    assert.equal(fastboy.quickStepArmed, true, `Armed until it goes off (tick ${i})`);
+  }
+  throw new Error('Quick Step never went off');
+}
+
+/** Armed Quick Step, set off by a ball: returns once it has gone off (that ball still in flight) */
+function setOffQuickStep(sim: Sim, fastboy: Fighter, enemy: Fighter): { ball: QsProj; blink: Blink } {
+  armQuickStep(sim, fastboy);
+  const ball = ballAt(sim, enemy, fastboy);
+  const blink = stepToBlink(sim, fastboy);
+  return { ball, blink };
+}
+
+/** What a dodged hit may not touch (the blink only moves him sideways): HP, depth, knock-back, statuses */
+function untouchedBody(f: Fighter): string {
+  return JSON.stringify([f.hp, f.z, f.vx, f.knockbackTimer, f.statuses, f.throwLockout]);
+}
+
+/**
+ * The blink tick's checks: he moved exactly QUICK_STEP_DODGE_DIST sideways, inside the court, the
+ * way the sim's own RNG said (one draw on state.rngState: left below 0.5, right otherwise; the other
+ * way if that would leave the court); one Quick Step dodge, W's cooldown from now, disarmed, and the
+ * Volt Ball fired the same tick from where he landed, angled in a straight line at the enemy's spot
+ * at the throw. Returns the ball.
+ */
+function assertBlink(sim: Sim, fastboy: Fighter, blink: Blink, fromX: number): QsProj {
+  const { event } = blink;
+  assert.equal(event.fromX, fromX, 'Blinks from where he stood');
+  assert.ok(Math.abs(Math.abs(event.toX - event.fromX) - QUICK_STEP_DODGE_DIST) < 1e-9, `A ${QUICK_STEP_DODGE_DIST}-unit blink`);
+  assert.equal(fastboy.x, event.toX, 'He is where he blinked to');
+  assert.ok(fastboy.x >= PLAYER_MIN_X - 1e-9 && fastboy.x <= PLAYER_MAX_X + 1e-9, 'Inside the court');
+  const draw = rngDraw(blink.rngBefore);
+  assert.equal(blink.rngAfter, draw.next, 'The coin flip is exactly one draw on state.rngState');
+  const rolled = draw.value < 0.5 ? -1 : 1;
+  const fits = (dir: number) => {
+    const x = fromX + dir * QUICK_STEP_DODGE_DIST;
+    return x >= PLAYER_MIN_X - 1e-9 && x <= PLAYER_MAX_X + 1e-9;
+  };
+  const expected = fits(rolled) ? rolled : -rolled;
+  assert.equal(Math.sign(event.toX - event.fromX), expected, 'The way the RNG rolled (the other way at a side wall)');
+  assert.equal(event.z, fastboy.z);
+  assert.equal(fastboy.quickStepArmed, false, 'Disarmed by the blink');
+  assert.equal(sim.getState().fightersHud[0].quickStepArmed, false, 'HUD: armed no more');
+  assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_COOLDOWN_SEC) < 1e-9, `${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink`);
+  const dodges = qsDodges(blink.events, 0);
+  assert.equal(dodges.length, 1, 'One Quick Step dodge');
+  assert.equal((dodges[0] as Extract<SimEvent, { type: 'dodge' }>).x, fromX, 'The dodge shows where he was');
+  assert.equal(hitsOn(blink.events, 0).length, 0, 'That attack missed him');
+  // Q untouched: it only ticked down
+  assert.ok(Math.abs(fastboy.qCooldown - Math.max(0, blink.qBefore - QS_STEP)) < 1e-9, 'Q cooldown untouched by the Volt Ball');
+  // The Volt Ball: spawned this tick from his new spot, angled at the enemy
+  const fresh = voltBalls(sim, 0).filter((p) => !blink.idsBefore.has(p.id));
+  assert.equal(fresh.length, 1, 'One Volt Ball, the same tick');
+  const volt = fresh[0];
+  assert.equal(volt.skillSlot, 'w', "The Volt Ball is W's");
+  assert.ok(volt.vz < 0, 'Toward the enemy');
+  assert.ok(Math.abs(Math.abs(volt.vz) - VOLT_BALL_SPEED) < 1e-9, 'At VOLT_BALL_SPEED down the court');
+  assert.equal(volt.damage, VOLT_BALL_DAMAGE);
+  // Back along its line to its spawn (it may have flown one step already this tick)
+  assert.ok(Math.abs(volt.x - volt.vx * volt.age - event.toX) < 1e-6, 'From where he landed');
+  const foe = sim.getFighterById(fastboy.team === 0 ? 1 : 0);
+  const reachSec = Math.abs(sim.skillTargetZ(foe) - volt.z) / Math.abs(volt.vz);
+  assert.ok(Math.abs(volt.x + volt.vx * reachSec - foe.x) < 1e-6, "Its straight line ends on the enemy's spot");
+  if (Math.abs(foe.x - event.toX) > 1e-9) assert.equal(Math.sign(volt.vx), Math.sign(foe.x - event.toX), 'Angled toward them');
+  const throws = blink.events.filter((e) => e.type === 'throw' && e.team === 0);
+  assert.equal(throws.length, 1, 'One throw (the Volt Ball)');
+  assert.equal((throws[0] as Extract<SimEvent, { type: 'throw' }>).visualType, 'fastboy_volt', 'Thrown as a Volt Ball');
+  return volt;
+}
+
+/**
+ * Quick Step 1: its own numbers, and the arm. Every Quick Step / Volt Ball number is a literal in
+ * fastboy_skills.ts (nothing borrowed, Vibrate's only in the Skill Bank); W arms it with no cooldown
+ * spent and no lockout of any kind: he strafes, throws Dash Balls and charges / releases Speed of
+ * Sound exactly as if he had not pressed it (the RNG untouched too); it waits armed (cooldown held at
+ * 0) with no time limit, nothing set off by his own shots; a fresh press unarms it like every armed
+ * W; Classic arms it mid-charge, Standard arms it the tick it is ready.
+ */
+function verifyQuickStepArm(): string {
+  const constSrc = readFileSync(resolve(process.cwd(), 'src/engine/warriors/constants/fastboy_skills.ts'), 'utf8');
+  const consts = new Map<string, string>();
+  for (const m of constSrc.matchAll(/export const ((?:QUICK_STEP|VOLT_BALL)_\w+)\s*=\s*([^;]+);/g)) consts.set(m[1], m[2].trim());
+  for (const name of ['QUICK_STEP_COOLDOWN_SEC', 'QUICK_STEP_DODGE_DIST', 'QUICK_STEP_AUTO_TRIGGER_LEAD_SEC', 'VOLT_BALL_SPEED', 'VOLT_BALL_DAMAGE']) {
+    assert.ok(consts.has(name), `${name} lives in fastboy_skills.ts`);
+    assert.match(consts.get(name)!, /^\d+(\.\d+)?$/, `${name} is its own literal, not another skill's constant`);
+  }
+  assert.match(consts.get('QUICK_STEP_SHOT_NAME') ?? '', /^'[^']+'$/, 'QUICK_STEP_SHOT_NAME is its own literal');
+  assert.doesNotMatch(constSrc, /export const (VIBRATE|FARTBOY|HOMING|FASTBOY_HOMING)_/, "The retired Ws' numbers live in the Skill Bank only");
+  assert.ok(QUICK_STEP_COOLDOWN_SEC > 0 && QUICK_STEP_DODGE_DIST > 0 && QUICK_STEP_AUTO_TRIGGER_LEAD_SEC >= 0);
+  assert.ok(VOLT_BALL_SPEED > 0 && VOLT_BALL_DAMAGE > 0 && QUICK_STEP_SHOT_NAME.length > 0);
+  assert.ok(QUICK_STEP_DODGE_DIST * 2 <= PLAYER_MAX_X - PLAYER_MIN_X, 'One way or the other always fits on the court');
+  const def = getWarriorDefinition('fastboy');
+  assert.equal(def.secondary?.name, 'Quick Step');
+  assert.equal(def.secondary?.maxCooldown, QUICK_STEP_COOLDOWN_SEC);
+  assert.equal(def.secondary?.cooldownOnEnd, true, 'No cooldown on arming (the blink starts it)');
+  assert.equal(def.secondary?.instant, true, 'No throw lockout or queue');
+  assert.equal(def.secondary?.castWhileChanneling, true, 'Armable mid Speed of Sound charge');
+  assert.ok(def.secondary?.armed, 'An armed skill (arm toggle, disarmed by stuns / KO)');
+  const text = def.secondary?.description ?? '';
+  assert.ok(text.includes(QUICK_STEP_SHOT_NAME) && text.includes(`${QUICK_STEP_DODGE_DIST} units`) && text.includes(`${QUICK_STEP_COOLDOWN_SEC}s`), 'Tooltip reads its constants');
+  assert.ok(def.extraProjectileVisuals?.includes('fastboy_volt'), 'The Volt Ball has its own pre-mounted visual');
+
+  // Arm with no lockout: strafe, Dash Ball, Speed of Sound charge + release, all as if never pressed
+  const HOLD_E = [20, 60] as const;
+  const run = (cast: boolean) => {
+    const { sim, fastboy } = qsRig('witch');
+    fastboy.qCooldown = 0;
+    fastboy.ultCooldown = 0;
+    const trace: string[] = [];
+    let armEvents = 0;
+    for (let i = 0; i < 160; i++) {
+      const input: PlayerInput = {
+        moveX: i % 40 < 20 ? 1 : -1,
+        ult: i >= HOLD_E[0] && i < HOLD_E[1],
+        taunt: null,
+        q: i === 5 || i === 100,
+        w: cast && i === 0,
+      };
+      sim.stepWithInputs([input, IDLE], QS_STEP);
+      const events = sim.drainEvents();
+      armEvents += events.filter((e) => e.type === 'skill' && e.skillId === 'quick_step').length;
+      assert.equal(quickSteps(events, 0).length, 0, 'Nothing sets it off (his own shots included)');
+      if (cast && i === 0) {
+        assert.equal(fastboy.wCooldown, 0, 'No cooldown spent on arming');
+        assert.equal(sim.hasCastLock(0), false, 'No cast lock');
+        assert.equal(sim.skillEntities.hasMoveLock(0), false, 'No move lock');
+        assert.equal(fastboy.throwLockout, 0, 'No throw lockout');
+      }
+      if (cast) assert.equal(fastboy.quickStepArmed && fastboy.wCooldown === 0, true, `Still armed, cooldown held (tick ${i})`);
+      const own = sim.getState().projectiles.filter((p) => p.ownerTeam === 0);
+      trace.push(JSON.stringify([sim.getState().rngState, fastboy.x, fastboy.z, fastboy.qCooldown, fastboy.ultCooldown, fastboy.sosChanneling, fastboy.sosCharge, fastboy.speedOfSoundTimer, own.map((p) => [p.x, p.z, p.vx, p.vz])]));
+    }
+    return { trace, armEvents };
+  };
+  const control = run(false);
+  const cast = run(true);
+  assert.deepEqual(cast.trace, control.trace, 'Moving, Dash Balls, Speed of Sound (and the RNG) go exactly as if W had not been pressed');
+  assert.ok(control.trace.some((t) => JSON.parse(t)[5] === true), 'Speed of Sound was charged in the run');
+  assert.equal(cast.armEvents, 1, 'One arm cue');
+  assert.equal(control.armEvents, 0);
+
+  // Waits armed with no time limit; a fresh press after the toggle cooldown unarms it (no cooldown)
+  {
+    const { sim, fastboy } = qsRig('witch');
+    armQuickStep(sim, fastboy);
+    const waited = stepIdle(sim, 900);
+    assert.equal(quickSteps(waited, 0).length, 0, 'Nothing sets it off with no attack coming');
+    assert.equal(fastboy.quickStepArmed && fastboy.wCooldown === 0, true, 'Waits armed 15s, cooldown held');
+    assert.equal(sim.getState().fightersHud[0].quickStepArmed, true, 'HUD shows it armed');
+    sim.stepWithInputs([PRESS_W, IDLE], QS_STEP);
+    assert.equal(fastboy.quickStepArmed, false, 'A fresh press unarms it');
+    assert.equal(fastboy.wCooldown, 0, 'Unarming spends no cooldown');
+  }
+
+  // Classic: armed mid Speed of Sound charge, the charge carries on bit-identically
+  const CAST_AT = 30;
+  const charge = (cast: boolean) => {
+    const { sim, fastboy } = qsRig('witch');
+    fastboy.ultCooldown = 0;
+    const trace: Array<[boolean, number, number]> = [];
+    for (let i = 0; i < 90; i++) {
+      sim.stepWithInputs([{ moveX: 1, ult: true, taunt: null, q: false, w: cast && i === CAST_AT }, IDLE], QS_STEP);
+      if (i === CAST_AT) assert.equal(fastboy.sosChanneling, true, 'Mid-charge when W is pressed');
+      trace.push([fastboy.sosChanneling, fastboy.sosCharge, fastboy.x]);
+    }
+    sim.stepWithInputs([IDLE, IDLE], QS_STEP);
+    return { trace, armed: fastboy.quickStepArmed, sos: fastboy.speedOfSoundTimer };
+  };
+  const chargeControl = charge(false);
+  const chargeCast = charge(true);
+  assert.equal(chargeCast.armed, true, 'W mid-charge arms it');
+  assert.deepEqual(chargeCast.trace, chargeControl.trace, 'The charge (and his strafing) carries on exactly as without');
+  assert.ok(chargeCast.sos > 0 && chargeCast.sos === chargeControl.sos, 'Same Speed of Sound after release');
+
+  // Standard: armed the tick it is ready (and never before)
+  const { sim, fastboy } = qsRig('witch', 'standard');
+  fastboy.wCooldown = 0.25;
+  let armedTick = -1;
+  for (let i = 0; i < 40 && armedTick < 0; i++) {
+    sim.stepWithInputs([IDLE, IDLE], QS_STEP);
+    if (fastboy.quickStepArmed) armedTick = i;
+    else assert.ok(fastboy.wCooldown > 0 || i === 0, 'Standard: arms once it is ready');
+  }
+  const readyTick = Math.round(0.25 / QS_STEP) - 1;
+  assert.ok(Math.abs(armedTick - readyTick) <= 1, `Standard: armed the tick it is ready (tick ${armedTick})`);
+  return `own literals (cooldown ${QUICK_STEP_COOLDOWN_SEC}s, blink ${QUICK_STEP_DODGE_DIST}, lead ${QUICK_STEP_AUTO_TRIGGER_LEAD_SEC}s, ${QUICK_STEP_SHOT_NAME} ${VOLT_BALL_DAMAGE} dmg @ ${VOLT_BALL_SPEED}); 0 cooldown / lockout on arming (strafe, Dash Balls, Speed of Sound, RNG identical over 160 ticks); waits 15s; unarm toggle; mid-charge arm; Standard auto-arm at tick ${armedTick}`;
+}
+
+/**
+ * Quick Step 2: the blink and the Volt Ball. An enemy ball sets it off just before it reaches his
+ * body (at most QUICK_STEP_AUTO_TRIGGER_LEAD_SEC early): he blinks QUICK_STEP_DODGE_DIST left or
+ * right on one draw of state.rngState (both ways come up across seeds; the other way at a side wall,
+ * always inside the court), the ball misses (no damage, knock-back, slow or stun) and flies on past,
+ * and the Volt Ball goes out the same tick from where he landed, angled at the enemy, and hits them
+ * though they stand outside his new lane.
+ * The cooldown starts on the blink; after it, attacks hit him again, and W re-arms once it is up. A
+ * wide shot he cannot fully clear still misses him; a Sunray, a Skeleton and a Tentacle Slap set it
+ * off on contact the same way.
+ */
+function verifyQuickStepBlinkAndVoltBall(): string {
+  const leadTicks = Math.ceil(QUICK_STEP_AUTO_TRIGGER_LEAD_SEC / QS_STEP - 1e-9);
+  const report: string[] = [];
+
+  // 2a. A ball: the blink, the miss, the Volt Ball, the cooldown
+  {
+    // Control: when the ball would have hit an unarmed Fastboy
+    const control = qsRig('witch');
+    const controlBall = ballAt(control.sim, control.enemy, control.fastboy);
+    let hitTick = -1;
+    for (let i = 0; i < 240 && hitTick < 0; i++) {
+      control.sim.stepWithInputs([IDLE, IDLE], QS_STEP);
+      if (hitsOn(control.sim.drainEvents(), 0).length > 0) hitTick = i;
+    }
+    assert.ok(hitTick >= 0 && !control.sim.getState().projectiles.includes(controlBall), 'Unarmed, the ball hits him');
+
+    const { sim, fastboy, enemy } = qsRig('witch');
+    armQuickStep(sim, fastboy);
+    const body = untouchedBody(fastboy);
+    const dodgesBefore = fastboy.dodgesCount;
+    const ball = ballAt(sim, enemy, fastboy);
+    const blink = stepToBlink(sim, fastboy);
+    // Both runs count from the tick after the ball's spawn
+    assert.ok(blink.tick <= hitTick, 'Never after the ball would have hit him');
+    assert.ok(hitTick - blink.tick <= leadTicks + 1, `At most the ${QUICK_STEP_AUTO_TRIGGER_LEAD_SEC}s lead before contact (${hitTick - blink.tick} ticks)`);
+    const volt = assertBlink(sim, fastboy, blink, 0);
+    assert.equal(fastboy.dodgesCount, dodgesBefore + 1, 'One dodge counted');
+    assert.equal(untouchedBody(fastboy), body, 'No damage, knock-back, slow or stun');
+    assert.equal(ball.dodgedBy, true, 'The ball is marked dodged');
+    const flown = stepIdle(sim, 30);
+    assert.equal(hitsOn(flown, 0).length, 0, 'The ball flew on past him');
+    assert.ok(!sim.getState().projectiles.includes(ball) || ball.z > fastboy.z + fastboy.radius, 'Past him or off the court');
+    assert.ok(!ball.quickStepped || !sim.getState().projectiles.includes(ball), 'Once past him it is a live ball again');
+    assert.equal(fastboy.hp, fastboy.maxHp, 'Untouched');
+
+    // The Volt Ball, angled at the enemy, hits them where they stood (outside his new lane)
+    assert.ok(Math.abs(enemy.x - blink.event.toX) >= QUICK_STEP_DODGE_DIST - 1e-9, 'The enemy is not in his new lane');
+    assert.notEqual(volt.vx, 0, 'So it flies angled');
+    const enemyHp = enemy.hp;
+    const voltEvents = stepUntil(sim, 240, () => !sim.getState().projectiles.includes(volt));
+    assert.equal(hitsOn(voltEvents, 1).length, 1, 'The Volt Ball hits the enemy it was aimed at');
+    assert.equal(enemyHp - enemy.hp, VOLT_BALL_DAMAGE, `${VOLT_BALL_DAMAGE} damage`);
+
+    // After it: hit again, and W re-arms only once the cooldown is up
+    sim.drainEvents();
+    const after = ballAt(sim, enemy, fastboy, 1);
+    const hpBefore = fastboy.hp;
+    const afterEvents = stepUntil(sim, 120, () => !sim.getState().projectiles.includes(after));
+    assert.equal(hitsOn(afterEvents, 0).length, 1, 'Disarmed, a ball hits him');
+    assert.ok(fastboy.hp < hpBefore);
+    assert.equal(quickSteps(afterEvents, 0).length, 0);
+    sim.stepWithInputs([PRESS_W, IDLE], QS_STEP);
+    assert.equal(fastboy.quickStepArmed, false, 'No arming on cooldown');
+    stepUntil(sim, Math.ceil(QUICK_STEP_COOLDOWN_SEC / QS_STEP) + 5, () => fastboy.wCooldown <= 0);
+    sim.stepWithInputs([IDLE, IDLE], QS_STEP);
+    sim.stepWithInputs([PRESS_W, IDLE], QS_STEP);
+    assert.equal(fastboy.quickStepArmed, true, 'Re-arms once the cooldown is up');
+    report.push(`ball: blinked ${hitTick - blink.tick} ticks before contact, ${QUICK_STEP_SHOT_NAME} -${VOLT_BALL_DAMAGE}`);
+  }
+
+  // 2b. Left or right on the RNG: both come up across seeds; at a side wall always away from it
+  {
+    const ways = new Map<number, number>();
+    let flipped = 0;
+    const starts = [0, PLAYER_MAX_X - 0.5, PLAYER_MIN_X + 0.5, PLAYER_MAX_X, PLAYER_MIN_X, PLAYER_MAX_X - QUICK_STEP_DODGE_DIST + 0.01];
+    for (const x0 of starts) {
+      for (let seed = 1; seed <= 24; seed++) {
+        const { sim, fastboy, enemy } = qsRig('witch', 'classic', x0);
+        (sim.getState() as { rngState: number }).rngState = seed * 7919;
+        armQuickStep(sim, fastboy);
+        ballAt(sim, enemy, fastboy);
+        const blink = stepToBlink(sim, fastboy);
+        assertBlink(sim, fastboy, blink, x0);
+        const dir = Math.sign(blink.event.toX - x0);
+        if (x0 === 0) ways.set(dir, (ways.get(dir) ?? 0) + 1);
+        if ((rngDraw(blink.rngBefore).value < 0.5 ? -1 : 1) !== dir) flipped += 1;
+        if (x0 + QUICK_STEP_DODGE_DIST > PLAYER_MAX_X + 1e-9) assert.equal(dir, -1, `At x ${x0} he blinks away from the right wall`);
+        if (x0 - QUICK_STEP_DODGE_DIST < PLAYER_MIN_X - 1e-9) assert.equal(dir, 1, `At x ${x0} he blinks away from the left wall`);
+      }
+    }
+    assert.ok((ways.get(-1) ?? 0) > 0 && (ways.get(1) ?? 0) > 0, 'Both ways come up from mid-court');
+    assert.ok(flipped > 0, 'A roll toward a side wall flipped the other way');
+    report.push(`RNG: ${ways.get(-1)} left / ${ways.get(1)} right from mid-court, ${flipped} wall flips over ${starts.length * 24} blinks`);
+  }
+
+  // 2c. A shot wider than the blink: he cannot clear it, it still misses him all the way past
+  {
+    const { sim, fastboy, enemy } = qsRig('witch');
+    armQuickStep(sim, fastboy);
+    const wide = ballAt(sim, enemy, fastboy, 2);
+    wide.halfWidth = QUICK_STEP_DODGE_DIST + 1;
+    wide.damage = 40;
+    const blink = stepToBlink(sim, fastboy);
+    assertBlink(sim, fastboy, blink, 0);
+    const events = stepUntil(sim, 120, () => !sim.getState().projectiles.includes(wide) || wide.z > fastboy.z + 2);
+    assert.equal(hitsOn(events.concat(blink.events), 0).length, 0, 'The wide shot never lands');
+    assert.equal(fastboy.hp, fastboy.maxHp);
+    report.push('wide shot: missed');
+  }
+
+  // 2d. A Sunray (no projectile: its contact sets it off): that tick misses him
+  {
+    const { sim, fastboy, enemy: sun } = qsRig('sun');
+    armQuickStep(sim, fastboy);
+    sun.ultCooldown = 0;
+    sim.stepWithInputs([IDLE, CAST_E], QS_STEP);
+    assert.ok(sun.sunrayTimer > 0, 'Sunray cast');
+    const blink = stepToBlink(sim, fastboy, Math.round((SUNRAY_DURATION_SEC + 0.5) / QS_STEP));
+    assertBlink(sim, fastboy, blink, 0);
+    assert.equal(fastboy.hp, fastboy.maxHp, 'No Sunray tick landed up to the blink');
+    report.push(`Sunray: blinked at tick ${blink.tick}`);
+  }
+
+  // 2e. A Skeleton walking up to swing at him: reaching him sets it off before any swing lands (and
+  // takes it to heaven: Quick Step 5)
+  {
+    const { sim, fastboy } = qsRig('skelly_belly');
+    armQuickStep(sim, fastboy);
+    const skel = privates(sim).spawnSkeleton(1, fastboy.x, fastboy.z - 2.5, 'q', false, 0);
+    const blink = stepToBlink(sim, fastboy, 600);
+    assertBlink(sim, fastboy, blink, 0);
+    assert.equal(skel.active, false, 'The skeleton that set it off is gone');
+    assert.equal(fastboy.hp, fastboy.maxHp, 'No swing landed');
+    report.push(`Skeleton: blinked at tick ${blink.tick}`);
+  }
+
+  // 2f. A Tentacle Slap reaching him: blinks out of it, no slap damage
+  {
+    const { sim, fastboy, enemy: hen } = qsRig('hentopius');
+    armQuickStep(sim, fastboy);
+    hen.ultCooldown = 0;
+    sim.stepWithInputs([IDLE, CAST_E], QS_STEP);
+    assert.ok(sim.skillEntities.findActiveByOwnerAndSkill(1, 'tentacle_slap'), 'Hentopius slaps');
+    const blink = stepToBlink(sim, fastboy, 240);
+    assertBlink(sim, fastboy, blink, 0);
+    assert.equal(fastboy.hp, fastboy.maxHp, 'The slap missed him');
+    report.push(`Tentacle Slap: blinked at tick ${blink.tick}`);
+  }
+  return report.join('; ');
+}
+
+/**
+ * Quick Step 3: unblockable attacks still hit. God's Hand lands on an armed Fastboy without setting
+ * Quick Step off (no blink, no Volt Ball); a shot flagged `unblockableByShield` does the same, and
+ * the look-ahead never reads it as a threat.
+ */
+function verifyQuickStepUnblockables(): string {
+  const { sim, fastboy, enemy: gk } = qsRig('gods_knight');
+  armQuickStep(sim, fastboy);
+  gk.ultCooldown = 0;
+  const hp = fastboy.hp;
+  sim.stepWithInputs([IDLE, CAST_E], QS_STEP);
+  assert.ok(sim.skillEntities.findActiveByOwnerAndSkill(1, 'gods_hand'), "GK casts God's Hand");
+  const events = stepUntil(sim, Math.round((GODS_HAND_TELEGRAPH_SEC + 0.5) / QS_STEP), () => fastboy.hp < hp);
+  assert.ok(fastboy.hp < hp, "God's Hand hits an armed Fastboy");
+  assert.ok(hitsOn(events, 0).length >= 1);
+  assert.equal(quickSteps(events, 0).length, 0, "God's Hand never sets Quick Step off");
+  assert.equal(voltBalls(sim, 0).length, 0, 'No Volt Ball');
+  const handDamage = hp - fastboy.hp;
+
+  const shotRig = qsRig('witch');
+  armQuickStep(shotRig.sim, shotRig.fastboy);
+  const shot = ballAt(shotRig.sim, shotRig.enemy, shotRig.fastboy, 0.6);
+  shot.unblockableByShield = true;
+  assert.equal(shotRig.sim.quickStepThreatImminent(shotRig.fastboy), false, 'The look-ahead ignores an unblockable shot');
+  const shotHp = shotRig.fastboy.hp;
+  const shotEvents = stepUntil(shotRig.sim, 120, () => !shotRig.sim.getState().projectiles.includes(shot));
+  assert.equal(hitsOn(shotEvents, 0).length, 1, 'An unblockable shot hits an armed Fastboy');
+  assert.ok(shotRig.fastboy.hp < shotHp);
+  assert.equal(quickSteps(shotEvents, 0).length, 0, 'It never sets Quick Step off');
+  assert.equal(qsDodges(shotEvents, 0).length, 0, 'Not dodged');
+  assert.equal(shotRig.fastboy.x, 0, 'No blink');
+  assert.equal(voltBalls(shotRig.sim, 0).length, 0, 'No Volt Ball');
+  assert.equal(shotRig.fastboy.quickStepArmed, true, 'Still armed after it');
+  return `God's Hand hits armed (-${handDamage}), no blink; unblockable shot hits armed, never read as a threat`;
+}
+
+/** Every number a Quick Step replay could drift on */
+function qsDigest(sim: Sim, events: readonly SimEvent[]): string {
+  const st = sim.getState();
+  return JSON.stringify({
+    tick: st.tick,
+    rng: st.rngState,
+    status: st.status,
+    fighters: st.fighters.map((f) => [
+      f.x, f.z, f.vx, f.hp, f.qCooldown, f.wCooldown, f.ultCooldown, f.quickStepArmed,
+      f.knockbackTimer, f.statuses, f.sosChanneling, f.speedOfSoundTimer, f.dodgesCount,
+    ]),
+    projectiles: st.projectiles.map((p) => [p.id, p.visualType, p.x, p.z, p.vx, p.vz, p.damage, p.dodgedBy ?? false, p.quickStepped ?? false]),
+    hud: st.fightersHud.map((h) => h.quickStepArmed),
+    events,
+  });
+}
+
+/** An AI match (scripted, sweaty) as Quick Step digests, from a fresh reset */
+function runQuickStepMatch(sim: Sim, warriors: [string, string], mode: GameplayMode, ticks: number): string[] {
+  sim.reset(warriors, 'playing', mode);
+  const frames: string[] = [];
+  for (let t = 0; t < ticks; t++) {
+    const pre = sim.getState();
+    if (pre.status !== 'playing') break;
+    const i0 = computeHeuristicAiInput(pre, 0, QS_STEP, 'sweaty');
+    const i1 = computeHeuristicAiInput(pre, 1, QS_STEP, 'sweaty');
+    sim.stepWithInputs([i0, i1], QS_STEP);
+    frames.push(qsDigest(sim, sim.drainEvents()));
+  }
+  return frames;
+}
+
+/** Three enemy Q skeletons latched onto Fastboy (left / center / right) while W cooled down; W ready again */
+function latchThreeSkeletons(sim: Sim, fastboy: Fighter): Skeleton[] {
+  fastboy.wCooldown = 9;
+  const skels = [-0.5, 0, 0.5].map((dx) => privates(sim).spawnSkeleton(1, fastboy.x + dx, fastboy.z - 1.2, 'q', false, 0));
+  stepUntil(sim, 120, () => skels.every((s) => s.latched));
+  assert.deepEqual(skels.map((s) => s.frontSlot).sort(), ['center', 'left', 'right'], 'All three latched on, one per front slot');
+  assert.ok(skels.every((s) => s.latchTargetId === 0), 'On him, not on a guard');
+  fastboy.wCooldown = 0;
+  sim.drainEvents();
+  return skels;
+}
+
+/** Steps until no latched skeleton's swing lands on the next tick (so W's own tick arms it cleanly) */
+function clearOfSwings(sim: Sim, skels: readonly Skeleton[]): void {
+  stepUntil(sim, 60, () => skels.every((s) => s.swingTimer > 2 * QS_STEP));
+  sim.drainEvents();
+}
+
+const activeSkulls = (sim: Sim) => sim.getState().skulls.filter((s) => s.active);
+
+/**
+ * The blink tick took every one of `gone` to heaven where it stood: each inactive, one Heaven Ascension
+ * at its spot (Skelly Belly's), no skeleton_death, and no Skull Marker left by any of them
+ */
+function assertTakenToHeaven(sim: Sim, blink: Blink, gone: readonly Skeleton[], skullsBefore: number, label: string): void {
+  assert.ok(gone.every((s) => !s.active && !s.latched && s.frontSlot === null), `${label}: all gone and let go the blink tick`);
+  const ups = eventsOfType(blink.events, 'heaven_ascension');
+  assert.equal(ups.length, gone.length, `${label}: one Heaven Ascension each`);
+  for (const s of gone) {
+    assert.ok(
+      ups.some((e) => e.team === 1 && Math.abs(e.x - s.x) < 1e-9 && Math.abs(e.z - s.z) < 1e-9),
+      `${label}: skeleton ${s.id} ascends where it stood`,
+    );
+  }
+  assert.equal(eventsOfType(blink.events, 'skeleton_death').length, 0, `${label}: no ordinary death`);
+  assert.equal(activeSkulls(sim).length, skullsBefore, `${label}: no Skull Marker from them`);
+}
+
+/** Every number a skeleton-clearing replay could drift on */
+function qsSkeletonDigest(sim: Sim, events: readonly SimEvent[]): string {
+  const st = sim.getState();
+  return JSON.stringify([
+    qsDigest(sim, events),
+    st.skeletons.map((s) => [s.id, s.active, s.x, s.z, s.latched, s.latchTargetId, s.frontSlot, s.queueLane, s.swingTimer, s.hitCount]),
+    st.skulls.map((s) => [s.id, s.active, s.x, s.z]),
+  ]);
+}
+
+/** Three latched on Fastboy, then he arms: digests from the arm on (the next swing sets it off), and its blinks */
+function runQuickStepLatchWipe(sim: Sim, seed: number, ticks: number): { frames: string[]; blinks: number } {
+  sim.reset(['fastboy', 'skelly_belly'], 'playing', 'classic');
+  const fastboy = sim.getFighterById(0);
+  const enemy = sim.getFighterById(1);
+  fastboy.x = 0;
+  fastboy.z = P1_BASELINE_Z;
+  enemy.x = 0;
+  enemy.z = P2_BASELINE_Z;
+  (sim.getState() as { rngState: number }).rngState = seed;
+  sim.drainEvents();
+  const skels = latchThreeSkeletons(sim, fastboy);
+  clearOfSwings(sim, skels);
+  const frames: string[] = [];
+  let blinks = 0;
+  for (let t = 0; t < ticks; t++) {
+    sim.stepWithInputs([t === 0 ? PRESS_W : IDLE, IDLE], QS_STEP);
+    const events = sim.drainEvents();
+    blinks += quickSteps(events, 0).length;
+    frames.push(qsSkeletonDigest(sim, events));
+  }
+  return { frames, blinks };
+}
+
+/**
+ * Quick Step 5: it clears every enemy skeleton on him. Three latched on (left / center / right) when he
+ * arms: the next swing sets it off, he blinks QUICK_STEP_DODGE_DIST, and all three are taken to heaven
+ * that tick (none left holding on beside where he lands, either way he blinks), with no Skull Marker
+ * and no hit after (every seed). Whatever sets it off, a queued one goes too, while a skeleton not on
+ * him walks on. A lone walking skeleton still sets it off and goes to heaven with it. A Skeleton Ball it
+ * dodges still shatters on the back wall and leaves its Skull Marker. Bit-identical replays (fresh vs
+ * reset, and a snapshot taken latched and armed).
+ */
+function verifyQuickStepClearsSkeletons(): string {
+  const report: string[] = [];
+  const swingTicks = Math.ceil(SKELETON_SWING_SEC / QS_STEP);
+
+  // 5a. Control: unarmed, the three latched on hack at him
+  {
+    const { sim, fastboy } = qsRig('skelly_belly');
+    latchThreeSkeletons(sim, fastboy);
+    const hp = fastboy.hp;
+    const events = stepIdle(sim, 180);
+    assert.ok(hitsOn(events, 0).length >= 3, 'Unarmed, the latched skeletons hit him');
+    assert.ok(fastboy.hp < hp);
+    report.push(`unarmed control -${hp - fastboy.hp} in 3s`);
+  }
+
+  // 5b. Three latched, then armed: the next swing sets it off and all three go to heaven, every seed
+  {
+    const ways = new Set<number>();
+    const seeds = 12;
+    for (let seed = 1; seed <= seeds; seed++) {
+      const { sim, fastboy } = qsRig('skelly_belly');
+      (sim.getState() as { rngState: number }).rngState = seed * 7919;
+      const skels = latchThreeSkeletons(sim, fastboy);
+      clearOfSwings(sim, skels);
+      const skullsBefore = activeSkulls(sim).length;
+      const fromX = fastboy.x;
+      armQuickStep(sim, fastboy);
+      const hpArmed = fastboy.hp;
+      const blink = stepToBlink(sim, fastboy, swingTicks + 2);
+      assert.ok(blink.tick <= swingTicks, `seed ${seed}: the next swing sets it off (tick ${blink.tick})`);
+      assertBlink(sim, fastboy, blink, fromX);
+      assertTakenToHeaven(sim, blink, skels, skullsBefore, `seed ${seed}`);
+      assert.equal(liveSkeletons(sim, 1).length, 0, `seed ${seed}: no skeleton left in reach where he landed`);
+      assert.equal(fastboy.hp, hpArmed, `seed ${seed}: that swing missed`);
+      const after = stepIdle(sim, 180);
+      assert.equal(hitsOn(after, 0).length, 0, `seed ${seed}: no follow-up hit`);
+      assert.equal(fastboy.hp, hpArmed, `seed ${seed}: 0 follow-up damage`);
+      assert.equal(activeSkulls(sim).length, skullsBefore, `seed ${seed}: still no Skull Marker`);
+      ways.add(Math.sign(blink.event.toX - blink.event.fromX));
+    }
+    assert.ok(ways.has(-1) && ways.has(1), 'Blinked both ways across the seeds');
+    report.push(`3 latched: all 3 to heaven on the blink, 0 follow-up damage, 0 skulls (${seeds} seeds, both ways)`);
+  }
+
+  // 5c. Set off by a ball instead (no swing due): a queued fourth goes too; a skeleton not on him walks on
+  {
+    const { sim, fastboy, enemy } = qsRig('skelly_belly');
+    fastboy.wCooldown = 9;
+    const skels = [-0.5, 0, 0.5].map((dx) => privates(sim).spawnSkeleton(1, fastboy.x + dx, fastboy.z - 1.2, 'q', false, 0));
+    skels.push(privates(sim).spawnSkeleton(1, fastboy.x, fastboy.z - 2.4, 'q', false, 0));
+    stepUntil(sim, 120, () => skels.filter((s) => s.latched).length === 3 && skels.some((s) => s.frontSlot === 'queue'));
+    assert.equal(skels.filter((s) => s.latched).length, 3, 'Three latched on');
+    assert.equal(skels.filter((s) => s.frontSlot === 'queue').length, 1, 'A fourth queued for a slot');
+    for (const s of skels) s.swingTimer = 5;
+    fastboy.wCooldown = 0;
+    sim.drainEvents();
+    armQuickStep(sim, fastboy);
+    const bystander = privates(sim).spawnSkeleton(1, fastboy.x, fastboy.z - 7, 'q', false, 0);
+    const ball = ballAt(sim, enemy, fastboy, 1);
+    const blink = stepToBlink(sim, fastboy, 60);
+    assertBlink(sim, fastboy, blink, 0);
+    assert.equal(ball.quickStepped, true, 'The ball set it off');
+    assertTakenToHeaven(sim, blink, skels, 0, 'ball');
+    assert.equal(bystander.active, true, 'A skeleton not on him is left alone');
+    assert.equal(bystander.latched, false);
+    report.push('ball-set: 3 latched + 1 queued to heaven, a far skeleton walks on');
+  }
+
+  // 5d. A lone walking skeleton still sets it off, and goes to heaven with the blink (no skull)
+  {
+    const { sim, fastboy } = qsRig('skelly_belly');
+    armQuickStep(sim, fastboy);
+    const skel = privates(sim).spawnSkeleton(1, fastboy.x, fastboy.z - 2.5, 'q', false, 0);
+    const blink = stepToBlink(sim, fastboy, 600);
+    assertBlink(sim, fastboy, blink, 0);
+    assertTakenToHeaven(sim, blink, [skel], 0, 'walker');
+    const after = stepIdle(sim, 120);
+    assert.equal(hitsOn(after, 0).length, 0, 'Walker: never swung');
+    assert.equal(fastboy.hp, fastboy.maxHp);
+    report.push(`walker: set it off at tick ${blink.tick}, to heaven, no skull`);
+  }
+
+  // 5e. A Skeleton Ball it dodges still shatters on the back wall and leaves its Skull Marker
+  {
+    const { sim, fastboy, enemy: skelly } = qsRig('skelly_belly');
+    armQuickStep(sim, fastboy);
+    const ball = sim.spawnSkeletonBall(skelly);
+    ball.x = fastboy.x;
+    ball.vx = 0;
+    const blink = stepToBlink(sim, fastboy);
+    assertBlink(sim, fastboy, blink, 0);
+    assert.equal(ball.quickStepped, true, 'The Skeleton Ball is dodged');
+    const events = blink.events.concat(stepUntil(sim, 240, () => !sim.getState().projectiles.includes(ball)));
+    assert.equal(hitsOn(events, 0).length, 0, 'It never lands');
+    assert.equal(eventsOfType(events, 'skelly_ball_shatter').length, 1, 'It shatters on the back wall');
+    const skulls = activeSkulls(sim);
+    assert.equal(skulls.length, 1, 'Its Skull Marker drops');
+    assert.equal(skulls[0].ownerTeam, 1, "Skelly Belly's");
+    assert.equal(liveSkeletons(sim, 1).length, 0, 'No skeleton out of a shatter');
+    assert.equal(fastboy.hp, fastboy.maxHp);
+    report.push('Skeleton Ball dodged: back-wall shatter, 1 Skull Marker');
+  }
+
+  // 5f. Replays: fresh vs reset, and a snapshot taken latched and armed, through the blink
+  {
+    const shared = new GameSimulation(['cat', 'cat']);
+    for (const seed of [7919, 15838]) {
+      const a = runQuickStepLatchWipe(new GameSimulation(['fastboy', 'skelly_belly']), seed, 240);
+      const b = runQuickStepLatchWipe(shared, seed, 240);
+      assert.equal(a.frames.length, b.frames.length);
+      for (let i = 0; i < a.frames.length; i++) assert.equal(a.frames[i], b.frames[i], `seed ${seed}: fresh vs reset drift at frame ${i}`);
+      assert.equal(a.blinks, 1, `seed ${seed}: it went off once in the replay`);
+    }
+    const { sim: host, fastboy } = qsRig('skelly_belly');
+    const skels = latchThreeSkeletons(host, fastboy);
+    clearOfSwings(host, skels);
+    armQuickStep(host, fastboy);
+    const guest = new GameSimulation(['fastboy', 'skelly_belly']);
+    guest.reset(['fastboy', 'skelly_belly'], 'playing', 'classic');
+    guest.applySnapshot(host.exportSnapshot());
+    assert.equal(guest.getFighterById(0).quickStepArmed, true, 'Armed state travels');
+    let blinks = 0;
+    for (let i = 0; i < 240; i++) {
+      host.stepWithInputs([IDLE, IDLE], QS_STEP);
+      guest.stepWithInputs([IDLE, IDLE], QS_STEP);
+      const he = host.drainEvents();
+      const ge = guest.drainEvents();
+      blinks += quickSteps(he, 0).length;
+      assert.equal(qsSkeletonDigest(guest, ge), qsSkeletonDigest(host, he), `Latched snapshot: guest drifted from host at step ${i}`);
+    }
+    assert.equal(blinks, 1, 'The snapshot replay blinked once');
+    report.push('replays bit-identical (fresh vs reset, latched snapshot)');
+  }
+  return report.join('; ');
+}
+
+/**
+ * Quick Step 4: determinism and cleanup. AI matches with Quick Step replay bit-identically fresh vs
+ * reset (both modes, mirror too) with blinks both ways; snapshots taken armed (a ball inbound) and
+ * just after a blink (the dodged ball and the Volt Ball in flight) replay bit-identically on a guest,
+ * which blinks the same way; a KO, a time-up or a reset leave nothing armed.
+ */
+function verifyQuickStepDeterminismAndCleanup(): string {
+  const pairs: Array<[string, string]> = [
+    ['fastboy', 'skelly_belly'],
+    ['witch', 'fastboy'],
+    ['fastboy', 'gods_knight'],
+    ['fastboy', 'fastboy'],
+  ];
+  const shared = new GameSimulation(['cat', 'cat']);
+  let frames = 0;
+  let blinks = 0;
+  let volts = 0;
+  const ways = new Set<number>();
+  for (const mode of ['standard', 'classic'] as GameplayMode[]) {
+    for (const pair of pairs) {
+      const a = runQuickStepMatch(new GameSimulation(pair), pair, mode, 900);
+      const b = runQuickStepMatch(shared, pair, mode, 900);
+      assert.equal(a.length, b.length, `${pair.join(' vs ')} (${mode}): same length`);
+      for (let i = 0; i < a.length; i++) assert.equal(a[i], b[i], `${pair.join(' vs ')} (${mode}): fresh vs reset drift at frame ${i}`);
+      frames += a.length;
+      for (const f of a) {
+        const d = JSON.parse(f) as { events: SimEvent[] };
+        for (const e of d.events) {
+          if (e.type === 'quick_step') {
+            blinks += 1;
+            ways.add(Math.sign(e.toX - e.fromX));
+          }
+          if (e.type === 'throw' && e.visualType === 'fastboy_volt') volts += 1;
+        }
+      }
+    }
+  }
+  assert.ok(blinks > 0 && volts === blinks, `Quick Step went off in the replays, a Volt Ball each time (${blinks} blinks, ${volts} Volt Balls)`);
+  assert.ok(ways.has(-1) && ways.has(1), 'Blinks both ways in the replays');
+
+  // Snapshots: armed with a ball inbound, and just after a blink -> the guest replays them bit-identically
+  const replay = (host: Sim, label: string) => {
+    const guest = new GameSimulation(['fastboy', 'witch']);
+    guest.reset(['fastboy', 'witch'], 'playing', 'classic');
+    guest.applySnapshot(host.exportSnapshot());
+    const hf = host.getFighterById(0);
+    const gf = guest.getFighterById(0);
+    assert.equal(guest.getState().rngState, host.getState().rngState, `${label}: rng`);
+    assert.equal(gf.quickStepArmed, hf.quickStepArmed, `${label}: armed state travels`);
+    assert.deepEqual(
+      guest.getState().projectiles.map((p) => [p.id, p.quickStepped ?? false, p.dodgedBy ?? false]),
+      host.getState().projectiles.map((p) => [p.id, p.quickStepped ?? false, p.dodgedBy ?? false]),
+      `${label}: dodged balls travel`,
+    );
+    host.drainEvents();
+    guest.drainEvents();
+    let steps = 0;
+    for (let i = 0; i < 300; i++) {
+      const input: [PlayerInput, PlayerInput] = [
+        { ...IDLE, moveX: Math.floor(i / 7) % 2 === 0 ? 1 : -1, q: i % 50 === 10 },
+        { ...IDLE, moveX: Math.floor(i / 11) % 2 === 0 ? -1 : 1, q: i % 40 === 5 },
+      ];
+      host.stepWithInputs(input, QS_STEP);
+      guest.stepWithInputs(input, QS_STEP);
+      const he = host.drainEvents();
+      const ge = guest.drainEvents();
+      steps += quickSteps(he, 0).length;
+      assert.equal(qsDigest(guest, ge), qsDigest(host, he), `${label}: guest drifted from host at step ${i}`);
+    }
+    return steps;
+  };
+  const armedSnap = (() => {
+    const { sim: host, fastboy, enemy } = qsRig('witch');
+    armQuickStep(host, fastboy);
+    ballAt(host, enemy, fastboy, 3);
+    stepIdle(host, 3);
+    assert.equal(fastboy.quickStepArmed, true, 'Snapshot taken armed, ball inbound');
+    return replay(host, 'Armed snapshot');
+  })();
+  assert.ok(armedSnap >= 1, 'The inbound ball set it off on both, the same way');
+  (() => {
+    const { sim: host, fastboy, enemy } = qsRig('witch');
+    const { ball } = setOffQuickStep(host, fastboy, enemy);
+    assert.ok(ball.quickStepped && voltBalls(host, 0).length === 1, 'Snapshot taken just after a blink');
+    replay(host, 'Post-blink snapshot');
+  })();
+
+  // KO, time-up and reset: nothing left armed (HUD included)
+  const assertClean = (sim: Sim, label: string) => {
+    for (const team of [0, 1] as const) {
+      assert.equal(sim.getFighterById(team).quickStepArmed, false, `${label}: not armed`);
+      assert.equal(sim.getState().fightersHud[team].quickStepArmed, false, `${label}: HUD armed off`);
+    }
+  };
+  {
+    const { sim, fastboy, enemy } = qsRig('witch');
+    armQuickStep(sim, fastboy);
+    fastboy.hp = 1;
+    const shot = ballAt(sim, enemy, fastboy, 0.6);
+    shot.unblockableByShield = true;
+    stepUntil(sim, 120, () => sim.getState().status !== 'playing');
+    assert.equal(sim.getState().status, 'ko', 'KO');
+    assertClean(sim, 'KO while armed');
+  }
+  {
+    const { sim, fastboy, enemy } = qsRig('fastboy');
+    enemy.wCooldown = 0;
+    armQuickStep(sim, fastboy);
+    sim.stepWithInputs([IDLE, PRESS_W], QS_STEP);
+    assert.equal(enemy.quickStepArmed, true, 'Both armed');
+    (sim.getState() as { timeRemaining: number }).timeRemaining = QS_STEP * 2;
+    stepUntil(sim, 10, () => sim.getState().status !== 'playing');
+    assert.equal(sim.getState().status, 'timeup');
+    assertClean(sim, 'Time-up while armed');
+  }
+  {
+    const { sim, fastboy } = qsRig('witch');
+    armQuickStep(sim, fastboy);
+    sim.reset(['fastboy', 'witch'], 'playing', 'classic');
+    assertClean(sim, 'Reset while armed');
+    const again = qsRig('witch');
+    setOffQuickStep(again.sim, again.fastboy, again.enemy);
+    again.sim.reset(['fastboy', 'witch'], 'playing', 'classic');
+    assertClean(again.sim, 'Reset after a blink');
+    assert.equal(again.sim.getState().projectiles.length, 0, 'Reset: no Volt Ball or dodged ball left');
+  }
+  return `${pairs.length * 2} AI matchups (${frames} frames, ${blinks} blinks both ways, a Volt Ball each) bit-identical; armed & post-blink snapshots replayed 300 ticks; KO / time-up / reset clean`;
+}
+
+/**
+ * The Skill Bank: Fastboy's retired Ws (Homing Ball, Fartboy, Vibrate) archived as pure data that
+ * nothing in the game imports (zero runtime cost), each with its numbers, flags, text and restore
+ * notes; Vibrate exactly as it last shipped.
+ */
+function verifySkillBankArchive(): string {
+  const srcRoot = resolve(process.cwd(), 'src');
+  const importsBank = /(?:from\s*|import\s*\(\s*|require\s*\(\s*)['"][^'"]*skillBank(?:\.ts)?['"]/;
+  const files = (readdirSync(srcRoot, { recursive: true }) as string[]).filter((f) => /\.(ts|tsx)$/.test(f));
+  const importers = files.filter((f) => importsBank.test(readFileSync(resolve(srcRoot, f), 'utf8')));
+  assert.deepEqual(importers, [], 'Nothing in src/ imports the Skill Bank');
+  const bankSrc = readFileSync(resolve(srcRoot, 'engine/skillBank.ts'), 'utf8');
+  assert.doesNotMatch(bankSrc, /^\s*import\s/m, 'The Skill Bank imports nothing: pure data');
+  assert.deepEqual(SKILL_BANK, [HOMING_BALL, FARTBOY, VIBRATE]);
+  assert.equal(new Set(SKILL_BANK.map((s) => s.skillId)).size, SKILL_BANK.length, 'Unique ids');
+  const live = getWarriorDefinition('fastboy').secondary?.name;
+  for (const skill of SKILL_BANK) {
+    assert.equal(skill.warriorId, 'fastboy');
+    assert.equal(skill.slot, 'W');
+    assert.notEqual(skill.name, live, `${skill.name} is retired, not live`);
+    assert.ok(Object.keys(skill.constants).length > 0, `${skill.name} keeps its numbers`);
+    for (const [name, value] of Object.entries(skill.constants)) {
+      assert.ok(typeof value === 'boolean' || Number.isFinite(value), `${skill.name}: ${name} is a real value`);
+    }
+    assert.ok(skill.description && skill.blurb && skill.mechanics.length > 0 && skill.restore.length > 0, `${skill.name} keeps its text and restore notes`);
+  }
+  for (const name of ['FARTBOY_COOLDOWN_SEC', 'FARTBOY_START_HALF_WIDTH', 'FARTBOY_END_HALF_WIDTH', 'FARTBOY_ENEMY_SLOW_MULT', 'FARTBOY_DOT_DPS']) {
+    assert.equal(typeof FARTBOY.constants[name], 'number', `Fartboy keeps ${name}`);
+  }
+  assert.ok(Number(FARTBOY.constants.FARTBOY_END_HALF_WIDTH) > Number(FARTBOY.constants.FARTBOY_START_HALF_WIDTH), 'Fartboy widened as it went');
+  assert.equal(FARTBOY.definition.castWhileChanneling, true, 'Castable while channeling');
+  assert.ok(FARTBOY.skillEntityTags?.includes('unblockable') && FARTBOY.skillEntityTags.includes('undodgeable'), 'Its bypass tags');
+  assert.ok(FARTBOY.mechanics.some((m) => /summon/i.test(m)) && FARTBOY.mechanics.some((m) => /linger/i.test(m)), 'Summon wipe and no-linger rules kept');
+  // Vibrate, untouched: its three numbers as it last shipped, its flags, its rules
+  assert.deepEqual(
+    VIBRATE.constants,
+    { VIBRATE_COOLDOWN_SEC: 6.0, VIBRATE_DURATION_SEC: 2.0, VIBRATE_AUTO_TRIGGER_LEAD_SEC: 0.12 },
+    'Vibrate keeps exactly its last-shipped numbers',
+  );
+  assert.equal(VIBRATE.name, 'Vibrate');
+  assert.equal(VIBRATE.definition.cooldownOnEnd, true, 'Its cooldown waited for the vibration to end');
+  assert.equal(VIBRATE.definition.castWhileChanneling, true, 'Armable while channeling');
+  assert.ok(VIBRATE.mechanics.some((m) => /phas/i.test(m)) && VIBRATE.mechanics.some((m) => /God's Hand/.test(m)), 'Phasing and unblockable rules kept');
+  assert.ok(VIBRATE.restore.some((r) => /45bfa4cb7440f8120525c1dab89776aad1436c7a/.test(r)), 'Points at its full code');
+  return `${SKILL_BANK.map((s) => s.name).join(' & ')} archived (${SKILL_BANK.map((s) => Object.keys(s.constants).length).join(' / ')} constants); imported by none of ${files.length} src files`;
+}
+
 export async function main(): Promise<number> {
   console.log('\n  DODGEBALL WARRIORS · SKILL ENTITY VERIFICATION SUITE\n');
   // The Requiem AI suite plays the trained network too
@@ -8217,6 +9128,21 @@ export async function main(): Promise<number> {
     runTest('Flick rework: armed trigger, 0.25s window, back-to-sender returns, no wall bounce, no re-reflection', verifyFlickRework);
     runTest('Armed W: Solar Wind waits for its trigger (the model Flick follows)', verifyArmedSolarWind);
     runTest('Arm toggle: 0.2s per-slot toggle cooldown, instant firing, armed Soul Siphon, clean resets', verifyArmToggle);
+    runTest(
+      'Quick Step: own literals; W arms it with no cooldown and no move / Q / E lockout (Speed of Sound charge untouched), waits armed, unarm toggle, Standard auto-arm',
+      verifyQuickStepArm,
+    );
+    runTest(
+      `Quick Step: a dodgeable attack (ball look-ahead, wide shot, Sunray / Skeleton / Tentacle Slap contact) sets off a ${QUICK_STEP_DODGE_DIST}-unit blink left or right on state.rngState (flipped at a side wall), no damage / knock-back / CC, a ${QUICK_STEP_SHOT_NAME} from the new spot angled at the enemy the same tick, cooldown from the blink`,
+      verifyQuickStepBlinkAndVoltBall,
+    );
+    runTest("Quick Step: unblockables still hit (God's Hand, unblockable shots), never set it off", verifyQuickStepUnblockables);
+    runTest('Quick Step: deterministic AI replays (fresh vs reset), armed & post-blink snapshots, KO / time-up / reset cleanup', verifyQuickStepDeterminismAndCleanup);
+    runTest(
+      'Quick Step: clears every enemy skeleton on him to heaven (3 latched on the next swing, any seed; a queued one; the walker that set it off), no Skull Markers, 0 follow-up damage; a dodged Skeleton Ball still shatters with its skull; bit-identical replays',
+      verifyQuickStepClearsSkeletons,
+    );
+    runTest('Skill Bank: Homing Ball, Fartboy & Vibrate archived as pure data, imported by nothing in src/', verifySkillBankArchive);
     runTest(
       `Skeleton Ball: straight throw, hit / side wall knocked back ${hop} into its Skeleton, passing through enemy shots, back-wall shatter (skull bounce ${bounce}), Flick & Aegis returns`,
       verifySkeletonBallRework,
