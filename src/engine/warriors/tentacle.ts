@@ -1,5 +1,10 @@
 import { PLAYER_MAX_X } from '../constants';
-import { TENTACLE_SWEEP_LENGTH, TENTACLE_SWEEP_SEC, TENTACLE_WHIP_APEX_SEC } from './constants/hentopius_skills';
+import {
+  TENTACLE_RETRACT_SEC,
+  TENTACLE_SWEEP_LENGTH,
+  TENTACLE_SWEEP_SEC,
+  TENTACLE_WHIP_APEX_SEC,
+} from './constants/hentopius_skills';
 
 /**
  * Hentopius's Tentacle Slap (E), shared by the sim and the scene:
@@ -7,19 +12,38 @@ import { TENTACLE_SWEEP_LENGTH, TENTACLE_SWEEP_SEC, TENTACLE_WHIP_APEX_SEC } fro
  *   APEX .. APEX + SWEEP   sweep: fully extended, the tip slides a fixed length along the far
  *                          end, toward where the enemy stood when it got there (no homing)
  *   then                   retract: it slithers home (as slowly as it wound out)
- * A tentacle stopped early (Winion / shield / Flick) skips the sweep and retracts from there.
+ * A blocked thrust (Divine Aegis, Flick, the stopping Winion, a Bone Wall) halts at the contact,
+ * is knocked back TENTACLE_BLOCK_KNOCKBACK and sweeps from there right away (stop-and-sweep). A
+ * thrust hard-cancelled by God's Hand skips (or cuts) the sweep and retracts from there.
  */
 
-/** How far (0..1 of the way to the far end) the tentacle reaches `elapsed` seconds into the slap */
-export function tentacleWhipReach(elapsed: number, duration: number, blockedAt = -1): number {
+/**
+ * How far (0..1 of the way to the far end) the tentacle reaches `elapsed` seconds into the slap.
+ *
+ * Stop-and-sweep: a thrust halted early by a spatial defense (Divine Aegis / Flick) holds at
+ * `maxReach` (the contact offset) and starts its sweep at `sweepStartAt` instead of the apex.
+ * The defaults (`sweepStartAt = APEX`, `maxReach = 1`) are the unhalted slap.
+ */
+export function tentacleWhipReach(
+  elapsed: number,
+  duration: number,
+  blockedAt = -1,
+  sweepStartAt: number = TENTACLE_WHIP_APEX_SEC,
+  maxReach = 1,
+): number {
   // Stopped short: the whip duration was cut so the time left mirrors the way out from
   // the block point, i.e. it slithers home from where it stopped
   if (blockedAt >= 0 && elapsed >= blockedAt) return tentacleExtendReach(Math.max(0, duration - elapsed));
-  if (elapsed < TENTACLE_WHIP_APEX_SEC) return tentacleExtendReach(elapsed);
-  const sweepEnd = TENTACLE_WHIP_APEX_SEC + TENTACLE_SWEEP_SEC;
-  if (elapsed < sweepEnd) return 1;
+  if (elapsed < sweepStartAt) return Math.min(maxReach, tentacleExtendReach(elapsed));
+  const sweepEnd = sweepStartAt + TENTACLE_SWEEP_SEC;
+  if (elapsed < sweepEnd) return maxReach;
   const back = Math.min(1, (elapsed - sweepEnd) / Math.max(0.01, duration - sweepEnd));
-  return 1 - back * back;
+  return maxReach * (1 - back * back);
+}
+
+/** Seconds to slither home from `reach` after the sweep (mirrors the way out; full reach = TENTACLE_RETRACT_SEC) */
+export function tentacleRetractTime(reach: number): number {
+  return (TENTACLE_RETRACT_SEC * tentacleExtendTime(reach)) / TENTACLE_WHIP_APEX_SEC;
 }
 
 /** Reach (0..1) after `t` seconds of the way out (ease-out, full at the apex) */
@@ -33,9 +57,9 @@ export function tentacleExtendTime(reach: number): number {
   return TENTACLE_WHIP_APEX_SEC * (1 - Math.sqrt(1 - Math.min(1, Math.max(0, reach))));
 }
 
-/** Sweep progress (0..1, eased in and out) `elapsed` seconds into the slap */
-export function tentacleSweepProgress(elapsed: number): number {
-  const p = Math.min(1, Math.max(0, (elapsed - TENTACLE_WHIP_APEX_SEC) / TENTACLE_SWEEP_SEC));
+/** Sweep progress (0..1, eased in and out) `elapsed` seconds into the slap (sweep begins at `sweepStartAt`) */
+export function tentacleSweepProgress(elapsed: number, sweepStartAt: number = TENTACLE_WHIP_APEX_SEC): number {
+  const p = Math.min(1, Math.max(0, (elapsed - sweepStartAt) / TENTACLE_SWEEP_SEC));
   return p * p * (3 - 2 * p);
 }
 

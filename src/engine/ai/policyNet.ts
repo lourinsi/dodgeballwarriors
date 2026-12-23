@@ -11,7 +11,8 @@
  *   (reaction time) and misread a little, ready skills get hesitated on, and the stick is less
  *   precise. Every difficulty moves at full speed and never presses a skill at random. One
  *   exception, by design: Skelly Belly's Bone Wall and Requiem are a plan, not a reaction, and
- *   are never hesitated on (see skellyPlannedPress).
+ *   are never hesitated on (see skellyPlannedPress); his Requiem also goes off on that plan, read
+ *   off the live state, the same at every difficulty (skellyRequiemUlt).
  */
 import {
   createEmptyPlayerInput,
@@ -22,14 +23,24 @@ import {
   type Team,
 } from '../types';
 import { PLAYABLE_WARRIOR_IDS } from '../warriors/registry';
-import { buildObservation, captureWorld, OBS_SIZE, WORLD_SIZE, type Perception } from './observation';
+import {
+  buildObservation,
+  captureWorld,
+  OBS_SIZE,
+  WORLD_SIZE,
+  type ObservationReads,
+  type Perception,
+} from './observation';
 import {
   eyeballFollowed,
+  findActiveCancelerThreat,
   huntersOut,
   ownBoneWall,
   requiemArmyAt,
   requiemWorthKeeping,
   requiemWorthStarting,
+  revivableSkulls,
+  soonestSkullExpiry,
   STEALTH_SENSE,
   type StealthSense,
 } from './tactics';
@@ -360,8 +371,8 @@ const MAX_REACTION_TICKS = 24;
 /**
  * Skelly Belly plays his Bone Wall and Requiem as a plan at every difficulty, as Sweaty does
  * (stated design): the wall goes up whenever it is ready (what Auto does by itself), the army
- * is called the moment the fresh wall it waited for rises, and the crawl ends once every skull
- * is up. Hesitating on those is no human limit, just a lost plan: a wall guards a Requiem only
+ * is called the moment the fresh wall it waited for rises, and the crawl ends the moment nothing
+ * is left for it (skellyRequiemUlt). Hesitating on those is no human limit, just a lost plan: a wall guards a Requiem only
  * through its first moments (tactics.REQUIEM_COVER_SEC), so a hesitant Chill call missed it and
  * sat on a full army until the next wall, or crawled on with nothing left to raise. Dropping the
  * crawl early to step out of a ball is a reaction and keeps the difficulty's hesitation, and so
@@ -373,15 +384,41 @@ function skellyPlannedPress(state: Readonly<GameState>, team: Team, slot: 'w' | 
   const me = state.fighters[team];
   if (me.warriorId !== 'skelly_belly') return false;
   if (slot === 'w') return true;
-  const skulls = state.fightersHud[team].skullCount;
-  if (me.skellyRequiem) return !requiemWorthKeeping(skulls);
+  const hud = state.fightersHud[team];
+  const skulls = hud.skullCount;
+  const wall = ownBoneWall(state, team, me.x);
+  if (me.skellyRequiem) return !requiemWorthKeeping(skulls, wall !== null);
   return requiemWorthStarting(
     skulls,
     huntersOut(state, team),
     state.timeRemaining,
-    ownBoneWall(state, team, me.x),
+    wall,
     requiemArmyAt(me.hp),
+    soonestSkullExpiry(state, team),
+    me.x,
+    revivableSkulls(state, team),
   );
+}
+
+/**
+ * Skelly Belly's E while his Requiem plays, on the plan (stated design), the same at every
+ * difficulty: read off the live state, so no difficulty sees it late, and whatever the network's
+ * E says. The first tick nothing is left that it pays for (no skull to raise, flying or burying
+ * ones included; no Bone Wall of his standing; his skeletons alone never keep it on) it goes
+ * off, a fresh press (the toggle flips once per press: holding never flips it back, and its
+ * REQUIEM_COOLDOWN_SEC keeps it from flicking straight back on). Before that it is never
+ * cancelled, except to drop the crawl for a hit or a fist (`drop`): that is a reaction, so it keeps
+ * the difficulty's late look and hesitation (the network's own press). Other warriors and a
+ * Requiem that is not playing: the network's press as it is.
+ */
+function skellyRequiemUlt(state: Readonly<GameState>, team: Team, ult: boolean, drop: boolean): boolean {
+  const me = state.fighters[team];
+  if (me.warriorId !== 'skelly_belly' || !me.skellyRequiem) return ult;
+  const hud = state.fightersHud[team];
+  if (!requiemWorthKeeping(hud.skullCount, ownBoneWall(state, team, me.x) !== null)) {
+    return !me.ultWasDown;
+  }
+  return ult && drop;
 }
 
 /**
@@ -406,6 +443,7 @@ function hash01(a: number, b: number, c: number): number {
 class AgentMemory {
   readonly frames: Float32Array[] = Array.from({ length: MAX_REACTION_TICKS + 1 }, () => new Float32Array(WORLD_SIZE));
   readonly obs = new Float32Array(OBS_SIZE);
+  readonly reads: ObservationReads = { requiemDrop: false };
   readonly logits = new Float32Array(POLICY_OUTPUTS);
   hiddenOut = new Float32Array(POLICY_HIDDEN);
   head = 0;
@@ -439,7 +477,9 @@ function memoryFor(state: Readonly<GameState>, team: Team): AgentMemory {
 
 function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel): Perception {
   const glance = Math.floor(state.tick / 20);
-  const foe = state.fighters[team === 0 ? 1 : 0];
+  const foeTeam: Team = team === 0 ? 1 : 0;
+  const foeCanceler = findActiveCancelerThreat(state, foeTeam, true);
+  const foeHandAge = foeCanceler ? foeCanceler.age : 0;
   const spawnKey = (id: number) => {
     const proj = state.projectiles.find((p) => p.id === id);
     return proj ? Math.round(state.tick - proj.age * 60) : 0;
@@ -456,7 +496,9 @@ function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel
     barrageRead: hash01(state.tick >> 5, team, 201) < model.barrageRead,
     beatRead: hash01(state.tick >> 5, team, 211) < model.beatRead,
     // Once per cast (keyed to the tick it started): noticed or not, and from how far into the tell
-    handSeen: foe.gkHandAge >= model.handLateSec && hash01(state.tick - Math.round(foe.gkHandAge * 60), team, 223) < model.handRead,
+    handSeen:
+      foeHandAge >= model.handLateSec &&
+      hash01(state.tick - Math.round(foeHandAge * 60), team, 223) < model.handRead,
     boltLateSec: model.boltLateSec,
     homingRead: (proj) => hash01(proj.id, spawnKey(proj.id), 227 + team) < model.homingRead,
   };
@@ -494,7 +536,7 @@ export function runPolicy(
   mem.lastTime = state.timeRemaining;
 
   // Think
-  buildObservation(state, team, world, mem.obs);
+  buildObservation(state, team, world, mem.obs, mem.reads);
   const logits = forwardNet(net, mem.obs, mem.logits, mem.hiddenOut);
 
   // Act. Noise is coherent over short windows (no 60Hz flicker) and keyed to the tick, so a
@@ -537,7 +579,12 @@ export function runPolicy(
     if (held || !skill || !model || model.pressRate >= 1) return true;
     return hash01(skillWindow, team, salt) < model.pressRate;
   };
-  const ult = press(OUT_ULT, me.ultWasDown, 37, !skellyPlannedPress(state, team, 'e'));
+  const ult = skellyRequiemUlt(
+    state,
+    team,
+    press(OUT_ULT, me.ultWasDown, 37, !skellyPlannedPress(state, team, 'e')),
+    mem.reads.requiemDrop,
+  );
   if (state.gameplayMode !== 'classic') {
     return { moveX, ult, taunt, q: false, w: false };
   }

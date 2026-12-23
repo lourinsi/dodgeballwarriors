@@ -16,12 +16,12 @@ import {
 import type { SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { ProjectilesLayer } from './ProjectilesLayer';
-import { GodsHandLayer } from './GodsHandLayer';
+import { SkillEntityLayer } from './SkillEntityLayer';
 import { SunrayLayer } from './SunrayLayer';
-import { TentacleSlapLayer } from './TentacleSlapLayer';
 import { WinionLayer } from './WinionLayer';
 import { CursedRitualLayer } from './CursedRitualLayer';
 import { SkellyLayer } from './SkellyLayer';
+import { SkeletonBallLayer } from './SkeletonBallLayer';
 import { WarriorRig } from './warriors/WarriorRig';
 
 /** Which teams need Winion figurines (only Witch teams) */
@@ -245,7 +245,7 @@ function SceneOverlayProjector({
           (-vec.y * 0.5 + 0.5) * frameSize.height,
           fighter.hp,
           fighter.maxHp,
-          showsUltReady(fighter),
+          showsUltReady(fighter, state),
           vec.z < 1,
           caption,
           fighter.hideState === 'up' ? fighter.hideArmor : 0,
@@ -311,13 +311,16 @@ export function BattleEntities({
         />
       ))}
       <ProjectilesLayer simulation={session.simulation} roster={roster} />
+      {/* Ahead of SkellyLayer: it reads the balls this layer tracks, to drop each rider off as its Skeleton */}
+      {(roster[0] === 'skelly_belly' || roster[1] === 'skelly_belly') && (
+        <SkeletonBallLayer
+          key={`skelly-ball-${roster[0]}-${roster[1]}`}
+          simulation={session.simulation}
+          teams={roster[0] === 'skelly_belly' ? (roster[1] === 'skelly_belly' ? BOTH_TEAMS : TEAM_0) : TEAM_1}
+        />
+      )}
+      <SkillEntityLayer simulation={session.simulation} />
       {(roster[0] === 'sun' || roster[1] === 'sun') && <SunrayLayer simulation={session.simulation} />}
-      {(roster[0] === 'hentopius' || roster[1] === 'hentopius') && (
-        <TentacleSlapLayer simulation={session.simulation} />
-      )}
-      {(roster[0] === 'gods_knight' || roster[1] === 'gods_knight') && (
-        <GodsHandLayer simulation={session.simulation} />
-      )}
       {(roster[0] === 'witch' || roster[1] === 'witch') && (
         <WinionLayer
           key={`${roster[0]}-${roster[1]}`}

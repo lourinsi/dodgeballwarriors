@@ -12,7 +12,7 @@ import type {
  */
 
 /** Bumped whenever messages or snapshots change shape: mismatched peers never pair */
-export const NET_PROTOCOL_VERSION = 3;
+export const NET_PROTOCOL_VERSION = 8;
 
 // ------------------------------------------------------------------ timing
 

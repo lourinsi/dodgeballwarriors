@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
   AdditiveBlending,
@@ -17,12 +17,38 @@ import {
   SKULL_BURN_SEC,
   SKULL_MAX_PER_TEAM,
   SKULL_TRANSITION_SEC,
+  SKULL_WARNING_SEC,
 } from '../engine/warriors/constants/skelly_belly_skills';
+import { skullWarningPulse } from '../engine/warriors/skellyBelly';
 import { SOLAR_WIND_RADIUS } from '../engine/warriors/constants/sun_skills';
 import type { GameSimulation } from '../engine/simulation';
 import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
+import {
+  MINI_ARM_L_REST_Z,
+  MINI_ARM_R_REST_Z,
+  MINI_SCALE,
+  emptyMiniSkeletonJoints,
+  storeMiniSkeletonJoint,
+  type MiniSkeletonJoints,
+} from './miniSkeletonJoints';
+import { MiniSkeletonModel } from './miniSkeletonModel';
+import {
+  clashLandingFrame,
+  createClashLandingFrame,
+  createDropOffFrame,
+  // (projectile clashing disabled: its airborne flight, createFlyingSkeletonPose / flyingSkeletonPose,
+  // is commented out in skeletonBallVisuals)
+  createRiderPose,
+  createSkeletonLandingStart,
+  dropOffFrame,
+  riderPose,
+  skeletonBallTracker,
+  skeletonLandingStart,
+  skullArcPose,
+  type SkullArcPose,
+} from './skeletonBallVisuals';
 
 const TEAMS = [0, 1] as const;
 
@@ -42,12 +68,24 @@ const WALL_SLOTS = TEAMS.flatMap((team) =>
   Array.from({ length: BONE_WALL_MAX_PER_TEAM }, (_, k) => ({ team, slot: team * BONE_WALL_MAX_PER_TEAM + k })),
 );
 
-const MINI_SCALE = 0.72;
 const WALL_BONE_XS = [-1.0, -0.5, 0, 0.5, 1.0] as const;
 const WALL_BONE_HEIGHTS = [0.96, 1.12, 1.2, 1.1, 0.98] as const;
 const WALL_CRUMBLE_SHARDS = 7;
 const WALL_CRUMBLE_SEC = 0.55;
+/** Where Ink globs stick on a Bone Wall's bones ([x, y]), in the order they show up (render only) */
+const WALL_INK_BLOBS: readonly (readonly [number, number])[] = [
+  [0.08, 0.78],
+  [-0.52, 0.5],
+  [0.55, 0.62],
+  [-0.95, 0.72],
+  [0.98, 0.42],
+  [-0.12, 0.34],
+];
+/** Ink stacks per extra glob shown (all of them by INK_MAX_STACKS) */
+const WALL_INK_STACKS_PER_BLOB = 10 / WALL_INK_BLOBS.length;
 const SKULL_REVIVE_SEC = 0.52;
+/** Scratch pose for a bouncing skull's arc (skullArcPose), reused every frame */
+const skullArc: SkullArcPose = { p: 0, dx: 0, dz: 0, lift: 0 };
 const SKEL_DEATH_SHARDS = 5;
 const SKEL_DEATH_SEC = 0.46;
 const ASCEND_SEC = 1.35;
@@ -57,8 +95,24 @@ const BONE_LIGHT = '#faf4e6';
 const BONE_SHADE = '#dfd1b5';
 const SOCKET = '#141822';
 const BURY_PUFF_COUNT = 5;
-const WALL_HP_BAR_WIDTH = 1.32;
-const WALL_HP_BAR_HEIGHT = 0.1;
+/** Bone Wall bar: smaller/thinner than fighter bars so it reads as a structure (render-only) */
+const WALL_HP_BAR_WIDTH = 0.9;
+const WALL_HP_BAR_HEIGHT = 0.055;
+/** Border thickness (world units, ~1-2px at default camera) */
+const WALL_HP_BAR_BORDER = 0.016;
+/** Divider tick every this many HP (segments derived from the wall's maxHp) */
+const WALL_HP_TICK_EVERY = 5;
+const WALL_HP_TICK_POOL = 16;
+/** Opacity at full HP (set WALL_HP_FULL_VISIBLE=false to hide full-HP bars) and once damaged */
+const WALL_HP_FULL_VISIBLE = true;
+const WALL_HP_FULL_OPACITY = 0.75;
+const WALL_HP_DAMAGED_OPACITY = 1.0;
+/** Fill is the team color darkened toward this share of black, so fighters keep priority */
+const WALL_HP_FILL_DARKEN = 0.8;
+const WALL_HP_FLASH_SEC = 0.1;
+const WALL_HP_BURN_GLOW = new Color('#fb923c');
+const WALL_HP_FLASH_COLOR = new Color('#ffffff');
+const WALL_HP_WORK = new Color();
 
 const SKULL_IVORY = new Color('#f8eed6');
 const SKULL_JAW_IVORY = new Color('#f3e5c8');
@@ -71,32 +125,68 @@ const BURN_ORANGE = new Color('#fb923c');
 const BURN_CHARRED = new Color('#5c1d15');
 const BURN_WORK = new Color();
 const BURN_BASE_WORK = new Color();
-const WALL_HP_HIGH = new Color('#86efac');
-const WALL_HP_MID = new Color('#facc15');
-const WALL_HP_LOW = new Color('#ef4444');
+/** Expiry warning crackle: a cold soul-white fracture glow on each 1s beat (render only) */
+const CRACKLE_GLOW = new Color('#e0f2fe');
+const CRACKLE_WORK = new Color();
+/** Hairline fractures on the cranium surface (radius ~0.175): [x, y, z, rotX, rotY, rotZ, length], skull-local */
+const SKULL_CRACKS: readonly (readonly [number, number, number, number, number, number, number])[] = [
+  [0.0, 0.15, 0.08, 0.9, 0, 0.4, 0.13],
+  [-0.09, 0.11, 0.1, 0.6, -0.5, -0.8, 0.11],
+  [0.1, 0.09, 0.11, 0.5, 0.6, 0.9, 0.1],
+  [0.05, 0.16, -0.04, 1.4, 0.3, -0.3, 0.12],
+  [-0.06, 0.15, -0.05, 1.3, -0.4, 0.6, 0.1],
+];
+const CRACKLE_SPARK_COUNT = 6;
+/** Shake burst: peak sideways jitter (world units) and wobble (rad); the final beat plays 1.5x */
+const SKULL_SHAKE_AMP = 0.05;
+const SKULL_WOBBLE_RAD = 0.24;
+const SKULL_FINAL_BEAT_MULT = 1.5;
 
 function popScale(p: number): number {
   if (p >= 1) return 1;
   return 1 - Math.cos(p * Math.PI * 2.1) * Math.exp(-p * 5.2) * (1 - p);
 }
 
-interface MiniSkelRefs {
+interface MiniSkelRefs extends MiniSkeletonJoints {
   root: Group | null;
-  body: Group | null;
-  head: Group | null;
-  armL: Group | null;
-  armR: Group | null;
-  legL: Group | null;
-  legR: Group | null;
-  fastEyes: Group | null;
-  /** Purple eye glow: raised by Requiem, on its second (last) life */
-  ghostEyes: Group | null;
-  speedLines: Group | null;
-  slashArc: Mesh | null;
-  slashMat: MeshBasicMaterial | null;
   reviveAura: Mesh | null;
   reviveMat: MeshBasicMaterial | null;
   ringMat: MeshBasicMaterial | null;
+}
+
+/**
+ * A Q Skeleton's drop-off (render only): its Skeleton Ball's rider hops off the bursting ball and
+ * lands as this Skeleton, which the sim already has running from the burst spot. A Soul Siphon's
+ * Skeleton instead pops out of its cracked-open ball right on the turf: no ball top to drop from,
+ * just a squash-stretch into its run (clashLandingFrame). (While projectile clashing ran, a clash's
+ * Skeleton touched down the same way out of its airborne flight; that flight is commented out.)
+ */
+interface SkelDrop {
+  /** Seconds into the drop-off or the clash landing (-1: none playing) */
+  age: number;
+  /** This Skeleton came off a ball's rider: no pop-in, ever */
+  fromBall: boolean;
+  /** Popped out of a cracked-open ball (a Soul Siphon's) on the turf (clashLandingFrame), not a rider stepping off (dropOffFrame) */
+  clash: boolean;
+  /** Where the rider was drawn, relative to the Skeleton's sim spot when it appeared */
+  gapX: number;
+  gapZ: number;
+  /** Rider height on the ball top (a cracked-open ball's: 0, on the turf) */
+  lift: number;
+  heading: number;
+  stride: number;
+  seed: number;
+  // (projectile clashing disabled) A clash's: seconds it had flown since the crack, its airborne pose
+  // carrying on from there
+  // flyAge: number;
+}
+
+/** Shortest-way blend between two yaws */
+function lerpYaw(from: number, to: number, k: number): number {
+  let d = (to - from) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  else if (d < -Math.PI) d += Math.PI * 2;
+  return from + d * k;
 }
 
 interface SkullRefs {
@@ -117,15 +207,25 @@ interface SkullRefs {
   reviveRing: Mesh | null;
   reviveRingMat: MeshBasicMaterial | null;
   reviveBeamMat: MeshBasicMaterial | null;
+  /** Expiry warning: glowing fracture lines on the skull, and the sparks each crackle throws off */
+  crackleGroup: Group | null;
+  crackMats: (MeshBasicMaterial | null)[];
+  crackleSparks: (Mesh | null)[];
 }
 
 interface BoneWallRefs {
   root: Group | null;
   liveGroup: Group | null;
   fireGroup: Group | null;
+  /** Ink globs stuck on the bones, one more showing as its Ink stacks grow */
+  inkBlobs: (Mesh | null)[];
   hpBarGroup: Group | null;
   hpFillMesh: Mesh | null;
   hpFillMat: MeshBasicMaterial | null;
+  hpFrameMat: MeshBasicMaterial | null;
+  hpTrackMat: MeshBasicMaterial | null;
+  hpGlowMat: MeshBasicMaterial | null;
+  hpTicks: (Mesh | null)[];
   bones: (Group | null)[];
   topCaps: (Group | null)[];
   cracks: (Group | null)[];
@@ -163,18 +263,8 @@ interface AscendRefs {
 
 function emptySkelRefs(): MiniSkelRefs {
   return {
+    ...emptyMiniSkeletonJoints(),
     root: null,
-    body: null,
-    head: null,
-    armL: null,
-    armR: null,
-    legL: null,
-    legR: null,
-    fastEyes: null,
-    ghostEyes: null,
-    speedLines: null,
-    slashArc: null,
-    slashMat: null,
     reviveAura: null,
     reviveMat: null,
     ringMat: null,
@@ -200,6 +290,9 @@ function emptySkullRefs(): SkullRefs {
     reviveRing: null,
     reviveRingMat: null,
     reviveBeamMat: null,
+    crackleGroup: null,
+    crackMats: [],
+    crackleSparks: [],
   };
 }
 
@@ -208,9 +301,14 @@ function emptyWallRefs(): BoneWallRefs {
     root: null,
     liveGroup: null,
     fireGroup: null,
+    inkBlobs: Array.from({ length: WALL_INK_BLOBS.length }, () => null),
     hpBarGroup: null,
     hpFillMesh: null,
     hpFillMat: null,
+    hpFrameMat: null,
+    hpTrackMat: null,
+    hpGlowMat: null,
+    hpTicks: [],
     bones: [],
     topCaps: [],
     cracks: [],
@@ -252,6 +350,29 @@ export function SkellyLayer({
   const skelRefs = useRef<MiniSkelRefs[]>(Array.from({ length: SKEL_SLOT_COUNT }, emptySkelRefs));
   /** Walk-cycle phase per skeleton slot (accumulated, so a slower stride never jumps) */
   const stridePhase = useRef<number[]>(new Array<number>(SKEL_SLOT_COUNT).fill(0));
+  /** Skeleton id each slot last drew: a new id is a fresh summon */
+  const slotSkelId = useRef<number[]>(new Array<number>(SKEL_SLOT_COUNT).fill(0));
+  const skelDrops = useRef<SkelDrop[]>(
+    Array.from({ length: SKEL_SLOT_COUNT }, () => ({
+      age: -1,
+      fromBall: false,
+      clash: false,
+      gapX: 0,
+      gapZ: 0,
+      lift: 0,
+      heading: 0,
+      stride: 0,
+      seed: 0,
+      // flyAge: 0, (projectile clashing disabled)
+    })),
+  );
+  const dropFrameRef = useRef(createDropOffFrame());
+  const riderPoseRef = useRef(createRiderPose());
+  const landFrameRef = useRef(createClashLandingFrame());
+  // const flyPoseRef = useRef(createFlyingSkeletonPose()); (projectile clashing disabled)
+  const landStartRef = useRef(createSkeletonLandingStart());
+  /** Skeleton Balls as SkeletonBallLayer draws them: where a burst Skeleton's rider was */
+  const ballTracker = useMemo(() => skeletonBallTracker(simulation), [simulation]);
   const skullRefs = useRef<SkullRefs[]>(Array.from({ length: SKULL_SLOT_COUNT }, emptySkullRefs));
   const wallRefs = useRef<BoneWallRefs[]>(Array.from({ length: WALL_SLOT_COUNT }, emptyWallRefs));
 
@@ -265,6 +386,9 @@ export function SkellyLayer({
 
   const wallWasActive = useRef<boolean[]>(new Array<boolean>(WALL_SLOT_COUNT).fill(false));
   const wallCrumbleAge = useRef<number[]>(new Array<number>(WALL_SLOT_COUNT).fill(-1));
+  /** Render-only HP-bar state: last seen HP (hit detection) and remaining white-flash time */
+  const wallBarPrevHp = useRef<number[]>(new Array<number>(WALL_SLOT_COUNT).fill(-1));
+  const wallBarFlash = useRef<number[]>(new Array<number>(WALL_SLOT_COUNT).fill(0));
   const wallLastPos = useRef<[number, number][]>(
     Array.from({ length: WALL_SLOT_COUNT }, (): [number, number] => [0, 0]),
   );
@@ -332,32 +456,114 @@ export function SkellyLayer({
       r.root.visible = skel.active;
       if (!skel.active) continue;
 
+      // A fresh Q Skeleton whose ball was drawn rolling (or flying its knock-back arc): its rider hops off
+      // where it came down (render only; the sim Skeleton is already running from the burst spot and
+      // never waits for this). A Soul Siphon's ball cracked open where Demzo grabbed it: its skeleton
+      // pops out right there on the turf, no ball top to drop from.
+      const drop = skelDrops.current[slot];
+      if (slotSkelId.current[slot] !== skel.id) {
+        slotSkelId.current[slot] = skel.id;
+        drop.age = -1;
+        drop.fromBall = false;
+        drop.clash = false;
+        const ball = skel.sourceSlot === 'q' && skel.sourceProjId > 0 ? ballTracker.get(skel.sourceProjId) : undefined;
+        if (ball) {
+          // (a rider steps off its ball's top, about 0.75 up; a clash's skeleton is already down: no drop)
+          const start = skeletonLandingStart(ball, landStartRef.current);
+          drop.age = 0;
+          drop.fromBall = true;
+          drop.clash = start.clash;
+          drop.gapX = start.x - skel.x;
+          drop.gapZ = start.z - skel.z;
+          drop.lift = start.lift;
+          // drop.flyAge = start.flyAge; (projectile clashing disabled)
+          drop.heading = ball.heading;
+          drop.stride = ball.stride;
+          drop.seed = ball.id * 1.7;
+        }
+      }
+      const df = drop.age >= 0 && !drop.clash ? dropOffFrame(drop.age, drop.lift, dropFrameRef.current) : null;
+      const dropping = df !== null && !df.done;
+      const lf = drop.age >= 0 && drop.clash ? clashLandingFrame(drop.age, drop.lift, landFrameRef.current) : null;
+      const landing = lf !== null && !lf.done;
+      // How much of its pop out of the cracked ball is left (the ball's heading easing into its run)
+      const air = landing ? lf.air : 0;
+      // (projectile clashing disabled) The airborne pose a clash's skeleton landed out of:
+      // const flying = landing ? flyingSkeletonPose(drop.flyAge + drop.age, 1, drop.seed, lessAnim, flyPoseRef.current) : null;
+      const ride = dropping ? df.ride : 0;
+      const rider = dropping ? riderPose(t, drop.stride + drop.age * 34, drop.seed, lessAnim, riderPoseRef.current) : null;
+      if (drop.age >= 0) drop.age = dropping || landing ? drop.age + dt : -1;
+
       const owner = state.fighters[skel.ownerTeam];
       const boosted = owner.skellyRequiem && owner.hp > 0;
       // Inside its target's Solar Wind it crawls (85% slower): a slow, straining stride
       const foe = state.fighters[skel.ownerTeam === 0 ? 1 : 0];
       const inWind =
         foe.sunWindArmed && foe.hp > 0 && Math.hypot(skel.x - foe.x, skel.z - foe.z) <= SOLAR_WIND_RADIUS;
-      const pop = popScale(Math.min(1, skel.age / 0.25));
+      // A dropped-off rider is already full size: no pop-in
+      const pop = drop.fromBall ? 1 : popScale(Math.min(1, skel.age / 0.25));
       const strideRate = (boosted ? 22 : 11.5) * (inWind ? 0.3 : 1);
       stridePhase.current[slot] = (stridePhase.current[slot] + dt * strideRate) % (Math.PI * 200);
       const runPhase = stridePhase.current[slot] + slot * 1.7;
       const running = !skel.latched;
       const hop = lessAnim || !running ? 0 : Math.abs(Math.sin(runPhase)) * (boosted ? 0.09 : 0.055);
 
-      r.root.position.set(skel.x, 0, skel.z);
+      if (dropping) {
+        r.root.position.set(skel.x + drop.gapX * df.offset, 0, skel.z + drop.gapZ * df.offset);
+      } else if (landing) {
+        r.root.position.set(skel.x + drop.gapX * lf.offset, 0, skel.z + drop.gapZ * lf.offset);
+      } else {
+        r.root.position.set(skel.x, 0, skel.z);
+      }
 
       if (r.body) {
-        r.body.position.y = hop;
-        r.body.rotation.y = Math.atan2(skel.dirX, skel.dirZ);
-        r.body.rotation.x = running ? (inWind ? 0.32 : boosted ? 0.24 : 0.14) : 0.06;
-        r.body.scale.setScalar(Math.max(0.01, pop) * MINI_SCALE * (skel.sizeMult ?? 1));
+        const runYaw = Math.atan2(skel.dirX, skel.dirZ);
+        const runLean = running ? (inWind ? 0.32 : boosted ? 0.24 : 0.14) : 0.06;
+        const s = Math.max(0.01, pop) * MINI_SCALE * (skel.sizeMult ?? 1);
+        if (dropping && rider) {
+          r.body.position.y = df.lift + rider.bob * ride + hop * (1 - ride);
+          r.body.rotation.set(runLean + (rider.lean - runLean) * ride, lerpYaw(drop.heading, runYaw, 1 - ride), rider.tilt * ride);
+          r.body.scale.set(s, s * df.squash, s);
+        } else if (landing) {
+          // Popped out on the turf: squash-stretch on its feet, the ball's heading easing into its run
+          r.body.position.y = lf.lift + hop * (1 - air);
+          r.body.rotation.set(runLean, lerpYaw(drop.heading, runYaw, 1 - air), 0);
+          r.body.scale.set(s * lf.squashXZ, s * lf.squashY, s * lf.squashXZ);
+          // (projectile clashing disabled) A clash's flight's pitch, tumble and twist eased into its run:
+          // r.body.rotation.set(
+          //   runLean + (flying.pitch - runLean) * air,
+          //   lerpYaw(drop.heading + flying.spin, runYaw, 1 - air),
+          //   flying.roll * air,
+          // );
+        } else {
+          r.body.position.y = hop;
+          r.body.rotation.set(runLean, runYaw, 0);
+          r.body.scale.setScalar(s);
+        }
       }
 
       const legSwing = running && !lessAnim ? Math.sin(runPhase) * (boosted ? 1.05 : 0.78) : 0;
-      if (r.legL) r.legL.rotation.x = legSwing;
-      if (r.legR) r.legR.rotation.x = -legSwing;
-      if (r.armL) r.armL.rotation.x = -legSwing * 0.85 - 0.2;
+      // (projectile clashing disabled: a clash's flying legs, `flying.legL * air + legSwing * (1 - air)`
+      // and `flying.legR * air - legSwing * (1 - air)`, no longer blend in here or on the arms and hands)
+      if (r.legL) {
+        r.legL.rotation.x = rider ? rider.legL * ride + legSwing * (1 - ride) : legSwing;
+      }
+      if (r.legR) {
+        r.legR.rotation.x = rider ? rider.legR * ride - legSwing * (1 - ride) : -legSwing;
+      }
+      if (r.armL) {
+        const runX = -legSwing * 0.85 - 0.2;
+        if (rider) {
+          r.armL.rotation.x = rider.armForwardL * ride + runX * (1 - ride);
+          r.armL.rotation.z = -rider.armSpreadL * ride + MINI_ARM_L_REST_Z * (1 - ride);
+        // } else if (flying) {
+        //   r.armL.rotation.x = flying.armForwardL * air + runX * (1 - air);
+        //   r.armL.rotation.z = -flying.armSpreadL * air + MINI_ARM_L_REST_Z * (1 - air);
+        } else {
+          r.armL.rotation.x = runX;
+          r.armL.rotation.z = MINI_ARM_L_REST_Z;
+        }
+      }
 
       const slashP = skel.swingAnimTimer > 0 ? 1 - skel.swingAnimTimer / SKELETON_SWING_ANIM_SEC : -1;
       if (r.armR) {
@@ -367,9 +573,32 @@ export function SkellyLayer({
           r.armR.rotation.x = chop;
           r.armR.rotation.z = 0.18;
         } else {
-          r.armR.rotation.x = legSwing * 0.7 - (boosted ? 0.75 : 0.45);
-          r.armR.rotation.z = 0.24;
+          const runX = legSwing * 0.7 - (boosted ? 0.75 : 0.45);
+          if (rider) {
+            r.armR.rotation.x = rider.armForwardR * ride + runX * (1 - ride);
+            r.armR.rotation.z = rider.armSpreadR * ride + MINI_ARM_R_REST_Z * (1 - ride);
+          // } else if (flying) {
+          //   r.armR.rotation.x = flying.armForwardR * air + runX * (1 - air);
+          //   r.armR.rotation.z = flying.armSpreadR * air + MINI_ARM_R_REST_Z * (1 - air);
+          } else {
+            r.armR.rotation.x = runX;
+            r.armR.rotation.z = MINI_ARM_R_REST_Z;
+          }
         }
+      }
+      // The rider's open hands close on a sword drawn on the way down (a cracked-open ball's, as it pops out)
+      if (r.sword) {
+        r.sword.scale.setScalar(dropping ? Math.max(0.001, df.sword) : landing ? Math.max(0.001, lf.sword) : 1);
+      }
+      const openHands = rider !== null && ride > 0.35;
+      // (projectile clashing disabled) `|| (flying !== null && air > 0.35)`, curling `flying.curlL / curlR`
+      if (r.fingersL) {
+        r.fingersL.visible = openHands;
+        if (rider) r.fingersL.rotation.x = rider.curlL * 1.2;
+      }
+      if (r.fingersR) {
+        r.fingersR.visible = openHands;
+        if (rider) r.fingersR.rotation.x = rider.curlR * 1.2;
       }
 
       if (r.slashArc && r.slashMat) {
@@ -470,16 +699,57 @@ export function SkellyLayer({
 
       const transitioning = sk.state === 'transitioning';
       const burning = sk.state === 'burning';
+      // Bounced (every drop: off a skeleton killed or crumbled where it stood, or off the back wall a
+      // Skeleton Ball shattered on): a lone skull, no skeleton body to bury
+      const bounced = sk.airSec > 0;
+
+      if (transitioning && sk.airTimer > 0) {
+        // Still in the air: a tumbling skull on a render-only arc (skullArcPose) from where it took off
+        // (launchX, launchZ: its fallen skeleton, or the back wall) down to its landing spot (the sim's
+        // x, z), its sideways scatter included, peaking in proportion to that flight (a 2-3 unit hop off
+        // a skeleton stays low, a 4-5 unit back-wall ricochet flies high); a faint shadow grows where it
+        // lands
+        const arc = skullArcPose(sk, skullArc);
+        const p = arc.p;
+        if (r.buryGroup) r.buryGroup.visible = false;
+        if (r.buryMound) r.buryMound.visible = false;
+        for (const puff of r.buryPuffs) if (puff) puff.visible = false;
+        if (r.burnGroup) r.burnGroup.visible = false;
+        if (r.crackleGroup) r.crackleGroup.visible = false;
+        if (r.skull) {
+          r.skull.position.set(arc.dx, 0.56 + arc.lift, arc.dz);
+          r.skull.rotation.set(lessAnim ? 0 : p * Math.PI * 3 * Math.sign(sk.z - sk.launchZ || 1), Math.atan2(sk.dirX, sk.dirZ), 0);
+          r.skull.scale.setScalar(1);
+        }
+        if (r.craniumMat) {
+          r.craniumMat.color.copy(SKULL_IVORY);
+          r.craniumMat.emissive.copy(SKULL_GOLD_EMISSIVE);
+          r.craniumMat.emissiveIntensity = 0.12;
+        }
+        if (r.jawMat) {
+          r.jawMat.color.copy(SKULL_JAW_IVORY);
+          r.jawMat.emissive.copy(SKULL_JAW_GOLD_EMISSIVE);
+          r.jawMat.emissiveIntensity = 0.1;
+        }
+        if (r.ringMat) r.ringMat.opacity = 0;
+        if (r.discMat) {
+          r.discMat.color.copy(SKULL_DISC_GOLD);
+          r.discMat.opacity = 0.16 * p;
+        }
+        for (const sp of r.sparks) if (sp) sp.visible = false;
+        continue;
+      }
 
       if (transitioning) {
         // 0.5s burying/sinking transition: torso sinks into the ground with brief dirt/dust puffs
-        // while the skull settles smoothly down onto the court surface.
+        // while the skull settles smoothly down onto the court surface (a bounced skull has no torso:
+        // it just thuds down in its dust).
         const p = Math.min(1, Math.max(0, 1 - sk.transitionTimer / SKULL_TRANSITION_SEC));
         const sink = p * p * (3 - 2 * p);
         const facingYaw = Math.atan2(sk.dirX, sk.dirZ);
 
         if (r.buryGroup) {
-          r.buryGroup.visible = p < 0.96;
+          r.buryGroup.visible = !bounced && p < 0.96;
           r.buryGroup.position.y = -0.58 * sink;
           r.buryGroup.rotation.y = facingYaw;
           r.buryGroup.rotation.z = lessAnim ? 0 : Math.sin(p * Math.PI * 5) * 0.14 * (1 - p);
@@ -505,10 +775,12 @@ export function SkellyLayer({
           }
         }
         if (r.burnGroup) r.burnGroup.visible = false;
+        if (r.crackleGroup) r.crackleGroup.visible = false;
         if (r.skull) {
-          r.skull.position.y = 0.56 * (1 - sink) + 0.19 * sink;
+          r.skull.position.set(0, 0.56 * (1 - sink) + 0.19 * sink, 0);
           r.skull.rotation.y = facingYaw;
           r.skull.rotation.x = -0.22 * sink;
+          r.skull.rotation.z = 0;
           r.skull.scale.setScalar(1);
         }
         if (r.craniumMat) {
@@ -537,12 +809,13 @@ export function SkellyLayer({
       if (r.buryMound) r.buryMound.visible = false;
       for (const p of r.buryPuffs) if (p) p.visible = false;
 
-      const pop = popScale(Math.min(1, Math.max(0, sk.age - SKULL_TRANSITION_SEC) / 0.18));
+      const pop = popScale(Math.min(1, Math.max(0, sk.age - sk.airSec - SKULL_TRANSITION_SEC) / 0.18));
       const bob = lessAnim ? 0 : Math.sin(t * (burning ? 14 : 3.4) + slot * 1.1) * (burning ? 0.02 : 0.03);
       if (r.skull) {
-        r.skull.position.y = 0.19 + bob;
+        r.skull.position.set(0, 0.19 + bob, 0);
         r.skull.rotation.x = -0.22;
         r.skull.rotation.y = (sk.ownerTeam === 0 ? Math.PI : 0) + Math.sin(t * 1.4 + slot) * 0.16;
+        r.skull.rotation.z = 0;
         r.skull.scale.setScalar(Math.max(0.01, pop));
       }
 
@@ -607,6 +880,47 @@ export function SkellyLayer({
         }
       }
 
+      // Expiry warning (last SKULL_WARNING_SEC of its lifespan): a crackle-and-shake burst on every
+      // 1s beat, the last one stronger. Render-only: the shake moves the skull mesh inside its marker,
+      // never the sim's (x, z), and comes straight from the remaining lifespan.
+      const warn = skullWarningPulse(sk.lifeTimer);
+      const burst = warn.envelope * (warn.final ? SKULL_FINAL_BEAT_MULT : 1);
+      if (warn.beat >= 0) {
+        // Between beats the soul glow dims toward the end
+        const fade = 0.55 + 0.45 * Math.min(1, Math.max(0, sk.lifeTimer / SKULL_WARNING_SEC));
+        if (r.ringMat) r.ringMat.opacity *= fade;
+        if (r.discMat) r.discMat.opacity *= fade;
+      }
+      if (r.skull && burst > 0 && !lessAnim) {
+        r.skull.position.x = Math.sin(t * 97 + slot * 1.3) * SKULL_SHAKE_AMP * burst;
+        r.skull.position.z = Math.cos(t * 83 + slot * 1.7) * SKULL_SHAKE_AMP * 0.8 * burst;
+        r.skull.rotation.z = Math.sin(t * 71 + slot) * SKULL_WOBBLE_RAD * burst;
+      }
+      if (burst > 0) {
+        CRACKLE_WORK.copy(r.craniumMat?.emissive ?? SKULL_GOLD_EMISSIVE).lerp(CRACKLE_GLOW, Math.min(1, warn.envelope));
+        if (r.craniumMat) {
+          r.craniumMat.emissive.copy(CRACKLE_WORK);
+          r.craniumMat.emissiveIntensity += 1.6 * burst;
+        }
+        if (r.jawMat) r.jawMat.emissiveIntensity += 0.9 * burst;
+      }
+      if (r.crackleGroup) {
+        r.crackleGroup.visible = burst > 0;
+        if (burst > 0) {
+          for (const cm of r.crackMats) if (cm) cm.opacity = Math.min(1, 0.35 + 0.65 * warn.envelope);
+          for (let si = 0; si < r.crackleSparks.length; si++) {
+            const spark = r.crackleSparks[si];
+            if (!spark) continue;
+            spark.visible = !lessAnim;
+            if (!spark.visible) continue;
+            const a = (si / CRACKLE_SPARK_COUNT) * Math.PI * 2 + warn.beat * 0.9 + slot;
+            const out = 0.16 + (1 - warn.envelope) * (warn.final ? 0.34 : 0.26);
+            spark.position.set(Math.cos(a) * out, 0.04 + Math.sin(a * 2.3) * 0.05 + (1 - warn.envelope) * 0.12, Math.sin(a) * out);
+            spark.scale.setScalar(0.035 * warn.envelope * (warn.final ? 1.3 : 1));
+          }
+        }
+      }
+
       for (let i = 0; i < r.sparks.length; i++) {
         const sp = r.sparks[i];
         if (!sp) continue;
@@ -667,8 +981,10 @@ export function SkellyLayer({
       const hpRatio = Math.max(0, Math.min(1, wall.hp / Math.max(1, wall.maxHp)));
       const damaged = hpRatio < 0.75;
       const heavilyDamaged = hpRatio <= 0.5;
+      // Burning: a Hellfire column in contact (ignited) or the lingering burn once it has passed
+      const wallBurning = wall.hellfireBurnTimer > 0 || wall.hellfireIgnited;
       if (r.fireGroup) {
-        const burning = wall.hellfireBurnTimer > 0;
+        const burning = wallBurning;
         r.fireGroup.visible = burning;
         if (burning) {
           r.fireGroup.rotation.y = lessAnim ? 0 : t * 1.2 + slot;
@@ -683,12 +999,51 @@ export function SkellyLayer({
       // World-space billboarded HP bar floating above the Bone Wall
       if (r.hpBarGroup) {
         r.hpBarGroup.quaternion.copy(camera.quaternion);
+        const full = wall.hp >= wall.maxHp;
+        r.hpBarGroup.visible = !(full && !WALL_HP_FULL_VISIBLE);
       }
+      // Hit flash: render-side detection of an HP drop (HP is read-only here)
+      const prevHp = wallBarPrevHp.current[slot];
+      if (prevHp >= 0 && wall.hp < prevHp) wallBarFlash.current[slot] = WALL_HP_FLASH_SEC;
+      wallBarPrevHp.current[slot] = wall.hp;
+      wallBarFlash.current[slot] = Math.max(0, wallBarFlash.current[slot] - dt);
+      const flashing = wallBarFlash.current[slot] > 0;
+      const barOpacity = wall.hp >= wall.maxHp ? WALL_HP_FULL_OPACITY : WALL_HP_DAMAGED_OPACITY;
       if (r.hpFillMesh && r.hpFillMat) {
         const fillScale = Math.max(0.001, hpRatio);
         r.hpFillMesh.scale.set(fillScale, 1, 1);
         r.hpFillMesh.position.x = -WALL_HP_BAR_WIDTH * 0.5 + (WALL_HP_BAR_WIDTH * fillScale) * 0.5;
-        r.hpFillMat.color.copy(hpRatio > 0.5 ? WALL_HP_HIGH : hpRatio > 0.25 ? WALL_HP_MID : WALL_HP_LOW);
+        // Team color (muted) always; DOTs never recolor the fill
+        const wallTeam = WALL_SLOTS.find((s) => s.slot === slot)?.team ?? 0;
+        if (flashing) {
+          r.hpFillMat.color.copy(WALL_HP_FLASH_COLOR);
+        } else {
+          WALL_HP_WORK.set(getTeamPalette(wallTeam).primary).multiplyScalar(WALL_HP_FILL_DARKEN);
+          r.hpFillMat.color.copy(WALL_HP_WORK);
+        }
+        r.hpFillMat.opacity = barOpacity;
+      }
+      if (r.hpTrackMat) r.hpTrackMat.opacity = 0.95 * barOpacity;
+      if (r.hpFrameMat) r.hpFrameMat.opacity = 0.95 * barOpacity;
+      // Ink splashed on it: one more glob of ink on the bones as the stacks grow
+      for (let bi = 0; bi < r.inkBlobs.length; bi++) {
+        const blob = r.inkBlobs[bi];
+        if (blob) blob.visible = wall.inkStacks > bi * WALL_INK_STACKS_PER_BLOB;
+      }
+      if (r.hpGlowMat) {
+        const burning = wallBurning;
+        r.hpGlowMat.visible = burning;
+        if (burning) r.hpGlowMat.opacity = 0.55 + (lessAnim ? 0 : Math.sin(t * 11 + slot) * 0.2);
+      }
+      // Segment ticks every WALL_HP_TICK_EVERY HP, derived from maxHp
+      const tickCount = Math.min(WALL_HP_TICK_POOL, Math.max(0, Math.ceil(wall.maxHp / WALL_HP_TICK_EVERY) - 1));
+      for (let ti = 0; ti < WALL_HP_TICK_POOL; ti++) {
+        const tk = r.hpTicks[ti];
+        if (!tk) continue;
+        tk.visible = ti < tickCount;
+        if (ti < tickCount) {
+          tk.position.x = -WALL_HP_BAR_WIDTH * 0.5 + ((ti + 1) * WALL_HP_TICK_EVERY / wall.maxHp) * WALL_HP_BAR_WIDTH;
+        }
       }
       for (let b = 0; b < WALL_BONE_XS.length; b++) {
         const bone = r.bones[b];
@@ -837,214 +1192,11 @@ export function SkellyLayer({
               />
             </mesh>
 
-            <group
-              ref={(el) => {
-                skelRefs.current[slot].body = el;
+            <MiniSkeletonModel
+              onJoint={(joint, el) => {
+                storeMiniSkeletonJoint(skelRefs.current[slot], joint, el);
               }}
-              scale={MINI_SCALE}
-            >
-              {/* Requiem +100% speed golden wind streaks trailing behind (-Z) */}
-              <group
-                ref={(el) => {
-                  skelRefs.current[slot].speedLines = el;
-                }}
-                position={[0, 0.48, -0.34]}
-                visible={false}
-              >
-                {[
-                  [-0.22, 0.16, 0.52],
-                  [0.22, 0.16, 0.52],
-                  [-0.16, -0.1, 0.42],
-                  [0.16, -0.1, 0.42],
-                ].map(([lx, ly, len], li) => (
-                  <mesh key={li} position={[lx, ly, -len * 0.4]} rotation={[Math.PI / 2, 0, 0]}>
-                    <capsuleGeometry args={[0.02, len, 4, 6]} />
-                    <meshBasicMaterial
-                      color={li < 2 ? '#fde047' : '#fbbf24'}
-                      transparent
-                      opacity={0.78}
-                      depthWrite={false}
-                      blending={AdditiveBlending}
-                    />
-                  </mesh>
-                ))}
-              </group>
-
-              {/* Legs */}
-              {([-1, 1] as const).map((side) => (
-                <group
-                  key={`leg-${side}`}
-                  ref={(el) => {
-                    if (side === -1) skelRefs.current[slot].legL = el;
-                    else skelRefs.current[slot].legR = el;
-                  }}
-                  position={[side * 0.11, 0.28, 0]}
-                >
-                  <mesh position={[0, -0.11, 0]} castShadow>
-                    <capsuleGeometry args={[0.032, 0.14, 4, 8]} />
-                    <meshStandardMaterial color={BONE} roughness={0.52} />
-                  </mesh>
-                  <mesh position={[0, -0.23, 0.045]} scale={[0.9, 0.65, 1.45]}>
-                    <sphereGeometry args={[0.052, 10, 8]} />
-                    <meshStandardMaterial color={BONE_LIGHT} roughness={0.5} />
-                  </mesh>
-                </group>
-              ))}
-
-              {/* Pelvis + Spine + 3 Cute Rib Pairs */}
-              <mesh position={[0, 0.31, 0]} scale={[1.25, 0.7, 0.9]}>
-                <sphereGeometry args={[0.11, 12, 10]} />
-                <meshStandardMaterial color={BONE} roughness={0.52} />
-              </mesh>
-              <mesh position={[0, 0.46, -0.02]} castShadow>
-                <cylinderGeometry args={[0.036, 0.04, 0.26, 8]} />
-                <meshStandardMaterial color={BONE_SHADE} roughness={0.55} />
-              </mesh>
-              {[0.4, 0.48, 0.55].map((ry, ri) => (
-                <mesh key={ri} position={[0, ry, 0.01]} rotation={[Math.PI / 2 + 0.12, 0, 0]} scale={[1.1, 0.85, 1]}>
-                  <torusGeometry args={[0.13 - ri * 0.008, 0.024, 6, 16]} />
-                  <meshStandardMaterial color={BONE_LIGHT} roughness={0.5} />
-                </mesh>
-              ))}
-
-              {/* Left Arm */}
-              <group
-                ref={(el) => {
-                  skelRefs.current[slot].armL = el;
-                }}
-                position={[-0.18, 0.56, 0]}
-                rotation={[0, 0, -0.26]}
-              >
-                <mesh position={[0, -0.11, 0]}>
-                  <capsuleGeometry args={[0.028, 0.14, 4, 8]} />
-                  <meshStandardMaterial color={BONE} roughness={0.52} />
-                </mesh>
-                <mesh position={[0, -0.22, 0.02]}>
-                  <sphereGeometry args={[0.042, 8, 8]} />
-                  <meshStandardMaterial color={BONE_LIGHT} roughness={0.5} />
-                </mesh>
-              </group>
-
-              {/* Right Arm + Iron Short-Sword */}
-              <group
-                ref={(el) => {
-                  skelRefs.current[slot].armR = el;
-                }}
-                position={[0.18, 0.56, 0]}
-                rotation={[-0.45, 0, 0.24]}
-              >
-                <mesh position={[0, -0.11, 0]}>
-                  <capsuleGeometry args={[0.028, 0.14, 4, 8]} />
-                  <meshStandardMaterial color={BONE} roughness={0.52} />
-                </mesh>
-                <mesh position={[0, -0.22, 0.02]}>
-                  <sphereGeometry args={[0.042, 8, 8]} />
-                  <meshStandardMaterial color={BONE_LIGHT} roughness={0.5} />
-                </mesh>
-                {/* Cute cartoon short-sword */}
-                <group position={[0, -0.23, 0.06]} rotation={[1.25, 0, 0]}>
-                  <mesh position={[0, -0.04, 0]}>
-                    <cylinderGeometry args={[0.02, 0.022, 0.11, 8]} />
-                    <meshStandardMaterial color="#7c4a24" roughness={0.7} />
-                  </mesh>
-                  <mesh position={[0, 0.02, 0]}>
-                    <boxGeometry args={[0.15, 0.032, 0.045]} />
-                    <meshStandardMaterial color="#b45309" metalness={0.35} roughness={0.5} />
-                  </mesh>
-                  <mesh position={[0, 0.19, 0]} castShadow>
-                    <boxGeometry args={[0.078, 0.31, 0.024]} />
-                    <meshStandardMaterial color="#dbeafe" metalness={0.65} roughness={0.28} />
-                  </mesh>
-                  <mesh position={[0, 0.39, 0]} rotation={[0, Math.PI / 4, 0]} scale={[1, 1, 0.32]}>
-                    <coneGeometry args={[0.056, 0.11, 4]} />
-                    <meshStandardMaterial color="#eff6ff" metalness={0.65} roughness={0.28} />
-                  </mesh>
-                </group>
-              </group>
-
-              {/* Sword Slash Crescent Arc */}
-              <mesh
-                ref={(el) => {
-                  skelRefs.current[slot].slashArc = el;
-                }}
-                position={[0.12, 0.52, 0.32]}
-                rotation={[0.35, Math.PI / 2, 0]}
-                visible={false}
-              >
-                <torusGeometry args={[0.34, 0.035, 6, 16, Math.PI * 0.85]} />
-                <meshBasicMaterial
-                  ref={(el) => {
-                    skelRefs.current[slot].slashMat = el;
-                  }}
-                  color="#fef08a"
-                  transparent
-                  opacity={0.85}
-                  depthWrite={false}
-                  blending={AdditiveBlending}
-                />
-              </mesh>
-
-              {/* Oversized Cute Mini Skull Head */}
-              <group
-                ref={(el) => {
-                  skelRefs.current[slot].head = el;
-                }}
-                position={[0, 0.78, 0.02]}
-              >
-                <mesh castShadow scale={[1.05, 0.98, 0.96]}>
-                  <sphereGeometry args={[0.23, 20, 16]} />
-                  <meshStandardMaterial color={BONE_LIGHT} roughness={0.46} />
-                </mesh>
-                <mesh position={[0, -0.15, 0.09]} scale={[0.78, 0.45, 0.65]}>
-                  <sphereGeometry args={[0.18, 14, 10]} />
-                  <meshStandardMaterial color={BONE} roughness={0.48} />
-                </mesh>
-                {([-1, 1] as const).map((side) => (
-                  <mesh key={side} position={[side * 0.088, 0.01, 0.19]} scale={[1, 1.08, 0.5]}>
-                    <sphereGeometry args={[0.068, 12, 10]} />
-                    <meshStandardMaterial color={SOCKET} roughness={0.85} />
-                  </mesh>
-                ))}
-                {/* Glowing cyan eye fire when Requiem +100% speed buff is active */}
-                <group
-                  ref={(el) => {
-                    skelRefs.current[slot].fastEyes = el;
-                  }}
-                  visible={false}
-                >
-                  {([-1, 1] as const).map((side) => (
-                    <mesh key={side} position={[side * 0.088, 0.01, 0.215]}>
-                      <sphereGeometry args={[0.034, 10, 8]} />
-                      <meshBasicMaterial color="#5eead4" toneMapped={false} />
-                    </mesh>
-                  ))}
-                </group>
-                {/* Purple ghost-fire eyes on a raised skeleton: its next death sends it to heaven */}
-                <group
-                  ref={(el) => {
-                    skelRefs.current[slot].ghostEyes = el;
-                  }}
-                  visible={false}
-                >
-                  {([-1, 1] as const).map((side) => (
-                    <mesh key={side} position={[side * 0.088, 0.01, 0.215]}>
-                      <sphereGeometry args={[0.034, 10, 8]} />
-                      <meshBasicMaterial color="#c084fc" toneMapped={false} />
-                    </mesh>
-                  ))}
-                </group>
-                <mesh position={[0, -0.055, 0.215]} rotation={[0, 0, Math.PI]}>
-                  <coneGeometry args={[0.026, 0.045, 3]} />
-                  <meshStandardMaterial color={SOCKET} />
-                </mesh>
-                {[-1, 0, 1].map((ti) => (
-                  <mesh key={ti} position={[ti * 0.042, -0.135, 0.195]}>
-                    <boxGeometry args={[0.032, 0.036, 0.025]} />
-                    <meshStandardMaterial color="#ffffff" roughness={0.35} />
-                  </mesh>
-                ))}
-              </group>
-            </group>
+            />
           </group>
         );
       })}
@@ -1238,6 +1390,41 @@ export function SkellyLayer({
                 <coneGeometry args={[0.02, 0.035, 3]} />
                 <meshStandardMaterial color={SOCKET} />
               </mesh>
+              {/* Expiry warning crackle: glowing hairline fractures + sparks thrown off on each beat */}
+              <group
+                ref={(el) => {
+                  skullRefs.current[slot].crackleGroup = el;
+                }}
+                visible={false}
+              >
+                {SKULL_CRACKS.map(([cx, cy, cz, rx, ry, rz, len], ci) => (
+                  <mesh key={`crack-${ci}`} position={[cx, cy, cz]} rotation={[rx, ry, rz]}>
+                    <boxGeometry args={[0.012, 0.012, len]} />
+                    <meshBasicMaterial
+                      ref={(el) => {
+                        skullRefs.current[slot].crackMats[ci] = el;
+                      }}
+                      color="#e0f2fe"
+                      transparent
+                      opacity={0.9}
+                      depthWrite={false}
+                      blending={AdditiveBlending}
+                      toneMapped={false}
+                    />
+                  </mesh>
+                ))}
+                {Array.from({ length: CRACKLE_SPARK_COUNT }).map((_, si) => (
+                  <mesh
+                    key={`crackle-spark-${si}`}
+                    ref={(el) => {
+                      skullRefs.current[slot].crackleSparks[si] = el;
+                    }}
+                  >
+                    <octahedronGeometry args={[1, 0]} />
+                    <meshBasicMaterial color={si % 2 === 0 ? '#bae6fd' : '#fef9c3'} toneMapped={false} />
+                  </mesh>
+                ))}
+              </group>
             </group>
 
             {/* Requiem revive purple spectral pillar */}
@@ -1336,22 +1523,69 @@ export function SkellyLayer({
                 ))}
               </group>
 
-              {/* World-space billboarded HP bar floating above the 20 HP Bone Wall */}
+              {/* Ink globs (Hentopius Ink): glossy purple-black blobs wrapped round the bones, one per few stacks */}
+              {WALL_INK_BLOBS.map(([x, y], bi) => (
+                <mesh
+                  key={`ink-${bi}`}
+                  ref={(el) => {
+                    wallRefs.current[slot].inkBlobs[bi] = el;
+                  }}
+                  position={[x, y, 0]}
+                  rotation={[0, 0, bi * 0.9]}
+                  scale={[1.25, 0.8, 1.7]}
+                  visible={false}
+                >
+                  <sphereGeometry args={[0.13, 10, 8]} />
+                  <meshPhysicalMaterial color="#2a0f3d" emissive="#3b0764" emissiveIntensity={0.3} roughness={0.12} clearcoat={1} />
+                </mesh>
+              ))}
+
+              {/* World-space billboarded HP bar floating above the BONE_WALL_MAX_HP Bone Wall */}
               <group
                 ref={(el) => {
                   wallRefs.current[slot].hpBarGroup = el;
                 }}
-                position={[0, 1.56, 0]}
+                position={[0, 1.5, 0]}
               >
-                {/* Outer border frame */}
-                <mesh renderOrder={10}>
-                  <planeGeometry args={[WALL_HP_BAR_WIDTH + 0.12, WALL_HP_BAR_HEIGHT + 0.09]} />
-                  <meshBasicMaterial color="#0f172a" transparent opacity={0.92} depthWrite={false} />
+                {/* Burn glow (amber) behind the frame; shown only while Hellfire burns the wall */}
+                <mesh position={[0, 0, -0.002]} renderOrder={9}>
+                  <planeGeometry args={[WALL_HP_BAR_WIDTH + WALL_HP_BAR_BORDER * 2 + 0.07, WALL_HP_BAR_HEIGHT + WALL_HP_BAR_BORDER * 2 + 0.07]} />
+                  <meshBasicMaterial
+                    ref={(el) => {
+                      wallRefs.current[slot].hpGlowMat = el;
+                    }}
+                    color={WALL_HP_BURN_GLOW}
+                    transparent
+                    opacity={0.6}
+                    depthWrite={false}
+                    visible={false}
+                  />
                 </mesh>
-                {/* Inner track */}
+                {/* Outer dark border frame */}
+                <mesh renderOrder={10}>
+                  <planeGeometry args={[WALL_HP_BAR_WIDTH + WALL_HP_BAR_BORDER * 2, WALL_HP_BAR_HEIGHT + WALL_HP_BAR_BORDER * 2]} />
+                  <meshBasicMaterial
+                    ref={(el) => {
+                      wallRefs.current[slot].hpFrameMat = el;
+                    }}
+                    color="#0b0e14"
+                    transparent
+                    opacity={0.95}
+                    depthWrite={false}
+                  />
+                </mesh>
+                {/* Charcoal backing behind the missing HP */}
                 <mesh position={[0, 0, 0.002]} renderOrder={11}>
-                  <planeGeometry args={[WALL_HP_BAR_WIDTH + 0.03, WALL_HP_BAR_HEIGHT + 0.02]} />
-                  <meshBasicMaterial color="#1e293b" transparent opacity={0.95} depthWrite={false} />
+                  <planeGeometry args={[WALL_HP_BAR_WIDTH, WALL_HP_BAR_HEIGHT]} />
+                  <meshBasicMaterial
+                    ref={(el) => {
+                      wallRefs.current[slot].hpTrackMat = el;
+                    }}
+                    color="#2a2d33"
+                    transparent
+                    opacity={0.95}
+                    depthWrite={false}
+                  />
                 </mesh>
                 {/* Live HP fill */}
                 <mesh
@@ -1366,16 +1600,25 @@ export function SkellyLayer({
                     ref={(el) => {
                       wallRefs.current[slot].hpFillMat = el;
                     }}
-                    color="#86efac"
+                    color={palette.primary}
                     toneMapped={false}
+                    transparent
                     depthWrite={false}
                   />
                 </mesh>
-                {/* 5-HP segment notches at 25%, 50%, 75% */}
-                {[-0.25, 0, 0.25].map((frac, ni) => (
-                  <mesh key={`wall-tick-${ni}`} position={[frac * WALL_HP_BAR_WIDTH, 0, 0.006]} renderOrder={13}>
-                    <planeGeometry args={[0.022, WALL_HP_BAR_HEIGHT + 0.01]} />
-                    <meshBasicMaterial color="#0f172a" transparent opacity={0.75} depthWrite={false} />
+                {/* Faint divider ticks every WALL_HP_TICK_EVERY HP (positioned/shown per frame from maxHp) */}
+                {Array.from({ length: WALL_HP_TICK_POOL }, (_, ni) => (
+                  <mesh
+                    key={`wall-tick-${ni}`}
+                    ref={(el) => {
+                      wallRefs.current[slot].hpTicks[ni] = el;
+                    }}
+                    position={[0, 0, 0.006]}
+                    renderOrder={13}
+                    visible={false}
+                  >
+                    <planeGeometry args={[0.012, WALL_HP_BAR_HEIGHT]} />
+                    <meshBasicMaterial color="#0b0e14" transparent opacity={0.5} depthWrite={false} />
                   </mesh>
                 ))}
               </group>

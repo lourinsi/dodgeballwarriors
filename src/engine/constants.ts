@@ -119,6 +119,13 @@ export const TAUNT_DURATION_SEC = 1.3;
 /** Classic: seconds a "can't use that right now" line stays over a fighter who pressed a gated skill */
 export const SKILL_DENIED_HINT_SEC = 1.4;
 
+/**
+ * Pre-cast armed skills (Divine Aegis, Flick, Solar Wind, Soul Siphon): their key toggles them
+ * armed / unarmed. After arming or unarming, that same key ignores further toggles for this long
+ * (per slot), so a double tap doesn't flip it straight back. Firing on the trigger is never delayed.
+ */
+export const ARM_TOGGLE_COOLDOWN_SEC = 0.2;
+
 /** Feedback & animation durations (seconds) */
 export const HIT_FLASH_DURATION_SEC = 0.22;
 export const THROW_ANIM_DURATION_SEC = 0.24;

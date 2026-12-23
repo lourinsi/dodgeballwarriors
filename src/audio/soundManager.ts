@@ -257,7 +257,8 @@ export class SoundManager {
           break;
         }
 
-        case 'skelly_ball_land': {
+        case 'skelly_ball_land':
+        case 'skelly_ball_shatter': {
           this.playCue('skelly_ball_land', undefined, ev.team);
           break;
         }

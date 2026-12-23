@@ -1,5 +1,14 @@
 import { useMemo } from 'react';
-import { BufferGeometry, CatmullRomCurve3, Color, DoubleSide, Float32BufferAttribute, Quaternion, Vector3 } from 'three';
+import {
+  BufferGeometry,
+  CatmullRomCurve3,
+  Color,
+  DoubleSide,
+  Float32BufferAttribute,
+  Matrix4,
+  Quaternion,
+  Vector3,
+} from 'three';
 import { STANDARD_ATTACK_RADIUS, getTeamPalette } from '../engine/constants';
 import type { Team } from '../engine/types';
 import { INK_GLOB_HALF_WIDTH, INK_GLOB_RADIUS } from '../engine/warriors/constants/hentopius_skills';
@@ -821,83 +830,91 @@ function HellfireWave() {
 }
 
 /**
- * Skelly Belly Q — Skeleton Ball: dark hollow core wrapped in interlocking cartoon ivory
- * bones with a cute cartoon skull emblem on the front (+Z).
+ * Skelly Belly Q — Skeleton Ball: a dark marrow-maroon core bound by two pink fleshy bands, cartoon
+ * femurs strapped along the bands and in between, and a thin team-colored ring. It rolls along the
+ * turf (SkeletonBallLayer) with a tiny skeleton balancing on top; the same ball sits in his hand.
  */
-const SKELLY_BONE_DIRS = sphereDirections(10, 0.45).map((d, i) => {
-  const spin = new Quaternion().setFromAxisAngle(UP, i * 1.15 + 0.4);
-  const tangent = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
-  return {
-    pos: d.clone().multiplyScalar(BALL_R * 0.86),
-    quat: new Quaternion().setFromUnitVectors(UP, d).multiply(spin).multiply(tangent),
+const SKELLY_FEMURS = (() => {
+  const out: { pos: Vector3; quat: Quaternion }[] = [];
+  // Lies flat on the ball at normal `n`, its shaft along `t` (projected onto the surface), condyles side by side
+  const lay = (n: Vector3, t: Vector3) => {
+    const normal = n.clone().normalize();
+    const along = t.clone().sub(normal.clone().multiplyScalar(t.dot(normal))).normalize();
+    const across = new Vector3().crossVectors(along, normal);
+    out.push({
+      pos: normal.clone().multiplyScalar(BALL_R * 0.9),
+      quat: new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(across, along, normal)),
+    });
   };
-});
+  // Band A (XY plane), clear of where band B crosses it (+-Y)
+  for (const a of [0, 0.85, 2.3, 3.14, 3.99, 5.44]) {
+    lay(new Vector3(Math.cos(a), Math.sin(a), 0), new Vector3(-Math.sin(a), Math.cos(a), 0));
+  }
+  // Band B (YZ plane)
+  for (const a of [0.4, 2.75, 3.55, 5.9]) {
+    lay(new Vector3(0, Math.sin(a), Math.cos(a)), new Vector3(0, Math.cos(a), -Math.sin(a)));
+  }
+  // Between the bands
+  for (const [x, y, z] of [
+    [1, 1, 1],
+    [-1, -1, 1],
+    [1, -1, -1],
+  ] as const) {
+    lay(new Vector3(x, y, z), new Vector3(-y, x, 0.4));
+  }
+  return out;
+})();
+
+/** Fleshy pink bands: [rotation x, rotation y] of each torus (band A in the XY plane, band B in YZ) */
+const SKELLY_FLESH_BANDS: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [0, Math.PI / 2],
+];
 
 function SkellyBallCore({ team }: { team: Team }) {
   const c = teamTint(team);
   const bone = '#f3ead7';
-  const boneShade = '#dfd2b8';
+  const boneShade = '#e4d6bc';
   return (
     <group>
-      {/* Dark hollow interior */}
+      {/* Dark marrow-maroon core */}
       <mesh castShadow>
-        <sphereGeometry args={[BALL_R * 0.78, 20, 16]} />
-        <meshStandardMaterial color="#2a2019" emissive={c.dark} emissiveIntensity={0.22} roughness={0.9} />
+        <sphereGeometry args={[BALL_R * 0.8, 20, 16]} />
+        <meshStandardMaterial color="#5b1e2c" emissive="#2a0710" emissiveIntensity={0.4} roughness={0.5} />
       </mesh>
-      {/* Interlocking cartoon bones wrapping the sphere */}
-      {SKELLY_BONE_DIRS.map((b, i) => {
+      {/* Pink fleshy bands binding the bones on */}
+      {SKELLY_FLESH_BANDS.map(([rx, ry], i) => (
+        <mesh key={i} rotation={[rx, ry, 0]}>
+          <torusGeometry args={[BALL_R * 0.8, BALL_R * 0.15, 10, 32]} />
+          <meshStandardMaterial
+            color={i === 0 ? '#f2a1b3' : '#f6b5c3'}
+            emissive="#e57b91"
+            emissiveIntensity={0.14}
+            roughness={0.42}
+          />
+        </mesh>
+      ))}
+      {/* Cartoon femurs strapped on: a shaft with a fat condyle at each end */}
+      {SKELLY_FEMURS.map((b, i) => {
         const col = i % 2 === 0 ? bone : boneShade;
         return (
           <group key={i} position={b.pos} quaternion={b.quat}>
             <mesh castShadow={i < 3}>
-              <cylinderGeometry args={[BALL_R * 0.11, BALL_R * 0.11, BALL_R * 0.56, 8]} />
+              <cylinderGeometry args={[BALL_R * 0.1, BALL_R * 0.1, BALL_R * 0.5, 8]} />
               <meshStandardMaterial color={col} roughness={0.55} />
             </mesh>
-            {([-1, 1] as const).map((end) =>
-              ([-1, 1] as const).map((knob) => (
-                <mesh
-                  key={`${end}-${knob}`}
-                  position={[knob * BALL_R * 0.085, end * BALL_R * 0.3, 0]}
-                >
-                  <sphereGeometry args={[BALL_R * 0.135, 10, 8]} />
-                  <meshStandardMaterial color={col} roughness={0.55} />
-                </mesh>
-              )),
-            )}
+            {([-1, 1] as const).map((end) => (
+              <mesh key={end} position={[0, end * BALL_R * 0.27, 0]} scale={[1.55, 0.9, 0.95]}>
+                <sphereGeometry args={[BALL_R * 0.13, 10, 8]} />
+                <meshStandardMaterial color={col} roughness={0.55} />
+              </mesh>
+            ))}
           </group>
         );
       })}
-      {/* Cute cartoon skull emblem on the front (+Z) */}
-      <group position={[0, 0.02 * BALL_R, BALL_R * 0.76]}>
-        <mesh scale={[1.05, 0.96, 0.72]} castShadow>
-          <sphereGeometry args={[BALL_R * 0.42, 18, 14]} />
-          <meshStandardMaterial color="#f8f1e1" roughness={0.48} />
-        </mesh>
-        {/* Jaw + teeth */}
-        <mesh position={[0, -BALL_R * 0.28, BALL_R * 0.04]} scale={[0.78, 0.45, 0.58]}>
-          <sphereGeometry args={[BALL_R * 0.34, 14, 10]} />
-          <meshStandardMaterial color="#f8f1e1" roughness={0.48} />
-        </mesh>
-        {[-1, 1].map((side) => (
-          <mesh key={side} position={[side * BALL_R * 0.15, BALL_R * 0.04, BALL_R * 0.26]}>
-            <sphereGeometry args={[BALL_R * 0.105, 10, 8]} />
-            <meshStandardMaterial color="#151821" roughness={0.3} />
-          </mesh>
-        ))}
-        <mesh position={[0, -BALL_R * 0.11, BALL_R * 0.28]} rotation={[0, 0, Math.PI]}>
-          <coneGeometry args={[BALL_R * 0.065, BALL_R * 0.11, 3]} />
-          <meshStandardMaterial color="#151821" roughness={0.3} />
-        </mesh>
-        {[-1, 0, 1].map((t) => (
-          <mesh key={t} position={[t * BALL_R * 0.1, -BALL_R * 0.26, BALL_R * 0.24]}>
-            <boxGeometry args={[BALL_R * 0.065, BALL_R * 0.09, BALL_R * 0.05]} />
-            <meshStandardMaterial color="#ffffff" roughness={0.4} />
-          </mesh>
-        ))}
-      </group>
-      {/* Subtle team-colored spectral ring */}
+      {/* Thin team-colored spectral ring */}
       <mesh rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[BALL_R * 0.92, BALL_R * 0.045, 6, 24]} />
+        <torusGeometry args={[BALL_R * 0.98, BALL_R * 0.035, 6, 28]} />
         <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.1} transparent opacity={0.75} />
       </mesh>
     </group>

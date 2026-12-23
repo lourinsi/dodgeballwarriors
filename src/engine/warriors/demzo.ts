@@ -21,11 +21,14 @@ import {
   HELLFIRE_GUARD_ABSORB,
   HELLFIRE_GUARD_SHRINK_MULT,
   HELLFIRE_HALF_DEPTH,
+  HELLFIRE_START_OFFSET,
   HELLFIRE_START_HALF_WIDTH,
   HELLFIRE_START_SPACING,
   HELLFIRE_SPEED,
   HELLFIRE_TICK_DAMAGE,
   HELLFIRE_TICK_SEC,
+  HELLFIRE_WALL_BURN_SEC,
+  HELLFIRE_WALL_TICK_SEC,
   SIPHON_BEAM_HEAL,
   SIPHON_COOLDOWN_SEC,
   SIPHON_GROWTH_PER_STACK,
@@ -37,7 +40,7 @@ import {
 } from './constants/demzo_skills';
 import { CAT_YARN_PATCH_LOB_DURATION_SEC } from './constants/cat_skills';
 import type { GameSimulation } from '../simulation';
-import type { FighterState, Projectile, Skeleton, WarriorDefinition } from '../types';
+import type { ArmedSkillHooks, FighterState, Projectile, Skeleton, WarriorDefinition } from '../types';
 import { resolveClosestEnemy } from '../combatHooks';
 import { closestPointOnSunray, fighterSunrayBeam, type SunrayBeam } from './sunray';
 
@@ -156,8 +159,8 @@ export function findSiphonTarget(
 ): Projectile | null {
   const candidates: Projectile[] = [];
   for (const proj of projectiles) {
-    // Only real projectiles: planted swords, summon-lob balls and Hellfire columns (a Special) can't be eaten
-    if (proj.ownerTeam === fighter.team || proj.isStuckSword || proj.stuckWallId !== undefined || proj.isSpecial || proj.isSkeletonBall) continue;
+    // Only real projectiles: planted swords and Hellfire columns (a Special) can't be eaten
+    if (proj.ownerTeam === fighter.team || proj.isStuckSword || proj.stuckWallId !== undefined || proj.isSpecial) continue;
     if (!onOwnHalf(fighter.team, proj.z)) continue;
     if (Math.hypot(proj.x - fighter.x, proj.z - fighter.z) <= range) candidates.push(proj);
   }
@@ -220,38 +223,62 @@ export function findSiphonMeal(
 }
 
 /**
- * Soul Siphon cast gate (Classic: W is disabled until this is null): still digesting,
- * already gulping, or nothing valid within reach. An active enemy Sunray within
- * `SIPHON_RANGE` on his half can always be grabbed (even at full HP and with no ball in range).
+ * Soul Siphon arming gate (Classic: W is disabled while this is non-null): still digesting,
+ * already gulping, or at full HP with no enemy Sunray up. Nothing has to be in reach: an armed
+ * Siphon waits for its meal. An active enemy Sunray can always be armed for (even at full HP).
  */
 export function siphonGate(
   fighter: Readonly<FighterState>,
-  projectiles: readonly Projectile[],
+  _projectiles: readonly Projectile[],
   opponent?: Readonly<FighterState>,
-  skeletons: readonly Skeleton[] = [],
+  _skeletons: readonly Skeleton[] = [],
 ): string | null {
   if (fighter.demzoGulpingSunray) return 'gulping';
   if (fighter.demzoDigestTimer > 0) return 'digesting';
-  if (opponent && findSunrayGulpTarget(fighter, opponent)) return null;
-  const yarnCat = opponent?.warriorId === 'cat' ? opponent : undefined;
-  const hasBall = findSiphonMeal(fighter, projectiles, skeletons, SIPHON_RANGE, yarnCat) !== null;
-  if (opponent && opponent.sunrayTimer > 0 && (!hasBall || fighter.hp >= fighter.maxHp)) {
-    return 'too_far';
-  }
+  if (opponent && opponent.sunrayTimer > 0) return null;
   if (fighter.hp >= fighter.maxHp) return 'full';
-  if (!hasBall) return 'too_far';
   return null;
 }
 
 /**
- * W: Soul Siphon - if an enemy Sunray is active within reach (Classic SIPHON_RANGE,
- * Standard's auto-cast SIPHON_AUTO_RANGE; his own half only), grab the beam and
- * pull it into Demzo's mouth (channeled gulp: cooldown & digest wait until the gulp ends).
- * Otherwise stretch out, eat an enemy ball, skeleton, or airborne Cat Yarnball, +8 HP,
- * grow, digest for 2s.
+ * W: Soul Siphon - arm it (like the Divine Aegis): it waits, with its cooldown held, until
+ * something is in reach (Classic SIPHON_RANGE, Standard's auto-arm SIPHON_AUTO_RANGE; his own
+ * half only), then fires by itself (see soulSiphonTrigger). Pressing W again unarms it.
  */
-function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
-  if (fighter.demzoGulpingSunray || fighter.demzoDigestTimer > 0) return false;
+function armSoulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
+  if (fighter.demzoSiphonArmed || fighter.demzoGulpingSunray || fighter.demzoDigestTimer > 0) return false;
+  fighter.demzoSiphonArmed = true;
+  sim.emitEvent({
+    type: 'skill',
+    team: fighter.team,
+    warriorId: fighter.warriorId,
+    skillId: 'soul_siphon_armed',
+    x: fighter.x,
+    z: fighter.z,
+  });
+  // Nothing is spent until it fires (the trigger check runs this same tick)
+  return false;
+}
+
+/** Soul Siphon's arm toggle hooks: unarming costs nothing (the cooldown only starts after a meal) */
+const SOUL_SIPHON_ARMED: ArmedSkillHooks = {
+  isArmed: (fighter) => fighter.demzoSiphonArmed,
+  disarm: (fighter) => {
+    fighter.demzoSiphonArmed = false;
+  },
+  trigger: (fighter, sim) => soulSiphonTrigger(fighter, sim),
+};
+
+/**
+ * Armed Soul Siphon's trigger, checked every tick while armed: if an enemy Sunray is active
+ * within reach (Classic SIPHON_RANGE, Standard's SIPHON_AUTO_RANGE; his own half only), grab the
+ * beam and pull it into Demzo's mouth (channeled gulp: cooldown & digest wait until the gulp
+ * ends). Otherwise stretch out, eat an enemy ball, skeleton, or airborne Cat Yarnball, +8 HP,
+ * grow, digest for 2s. Returns true when it ate (the sim counts the cast); either way it is
+ * no longer armed once it fired. Nothing in reach (or full HP): it keeps waiting.
+ */
+function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean {
+  if (!fighter.demzoSiphonArmed || fighter.demzoGulpingSunray || fighter.demzoDigestTimer > 0) return false;
   // Standard's automatic Siphon only fires on something closer than Classic's reach
   const range = siphonRangeFor(sim.isClassicMode());
 
@@ -259,6 +286,7 @@ function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
   const opponent = sim.getOpponent(fighter);
   const sunrayTarget = findSunrayGulpTarget(fighter, opponent, range);
   if (sunrayTarget) {
+    fighter.demzoSiphonArmed = false;
     sim.startSunrayGulp(fighter, opponent, sunrayTarget.grabX, sunrayTarget.grabZ);
     // Cooldown and digest stay paused until the gulp ends
     return false;
@@ -266,17 +294,22 @@ function soulSiphon(fighter: FighterState, sim: GameSimulation): boolean {
 
   // Standard mode: only auto-eat a ball when HP is 95 or below
   if (!sim.isClassicMode() && fighter.hp > SIPHON_STANDARD_MAX_HP) return false;
-  // Projectile siphon: declined (no cooldown spent) at full HP or with no ball in reach
+  // Projectile siphon: it keeps waiting (no cooldown spent) at full HP or with no ball in reach
   if (fighter.hp >= fighter.maxHp) return false;
   const state = sim.getState();
   const yarnCat = opponent.warriorId === 'cat' ? opponent : undefined;
   const target = findSiphonMeal(fighter, state.projectiles, state.skeletons, range, yarnCat);
   if (!target) return false;
 
+  fighter.demzoSiphonArmed = false;
   fighter.demzoGrabX = target.x;
   fighter.demzoGrabZ = target.z;
   fighter.demzoGrabTimer = DEMZO_GRAB_SEC;
-  if (target.proj) sim.removeProjectile(target.proj);
+  if (target.proj) {
+    sim.removeProjectile(target.proj);
+    // Eating a Skeleton Ball stops it without sending it back: it bursts open right where it was grabbed
+    if (target.proj.isSkeletonBall) sim.burstSkeletonBall(target.proj, target.x, target.z, 'siphon');
+  }
   if (target.skel) sim.eatSkeleton(target.skel);
   if (target.yarnCat) sim.consumeYarnLob(target.yarnCat.team);
 
@@ -326,6 +359,8 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
       vx: 0,
       speed: HELLFIRE_SPEED,
       radius: HELLFIRE_HALF_DEPTH,
+      // The firestorm starts at Demzo's base, not out in front of him
+      forwardOffset: HELLFIRE_START_OFFSET,
       halfWidth: HELLFIRE_START_HALF_WIDTH,
       damage: HELLFIRE_TICK_DAMAGE,
       damageType: 'burn',
@@ -369,7 +404,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
   innate: {
     name: 'Ember Toss & Soul Siphon',
     description:
-      `Auto-throws an ember every ${DEMZO_EMBER_COOLDOWN_SEC}s. Soul Siphon fires by itself on anything within ${SIPHON_AUTO_RANGE} units on his half: at ${SIPHON_STANDARD_MAX_HP} HP or below it eats enemy projectiles, skeletons and airborne Cat Yarnballs (+${SIPHON_HEAL} HP), and at any HP it grabs an active Sunray into his mouth (+1 Soul & +${SIPHON_BEAM_HEAL} HP per tick, up to ${SIPHON_MAX_STACKS} souls).`,
+      `Auto-throws an ember every ${DEMZO_EMBER_COOLDOWN_SEC}s. Soul Siphon arms itself whenever it is ready and fires on anything within ${SIPHON_AUTO_RANGE} units on his half: at ${SIPHON_STANDARD_MAX_HP} HP or below it eats enemy projectiles, skeletons and airborne Cat Yarnballs (+${SIPHON_HEAL} HP), and at any HP it grabs an active Sunray into his mouth (+1 Soul & +${SIPHON_BEAM_HEAL} HP per tick, up to ${SIPHON_MAX_STACKS} souls).`,
   },
   primary: {
     name: 'Ember Toss',
@@ -386,11 +421,12 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'SOUL',
     icon: '👻',
     description:
-      `Stretchy arms eat the nearest enemy projectile, skeleton, or airborne Cat Yarnball within ${SIPHON_RANGE} units of you on your half (Standard: fires by itself within ${SIPHON_AUTO_RANGE} units) (+${SIPHON_HEAL} HP and +${Math.round(SIPHON_GROWTH_PER_STACK * 100)}% size, up to ${SIPHON_MAX_STACKS} souls); skeletons ascend immediately without leaving a Skull Marker, and eating a Yarnball removes it before it lands. A landed Yarn Patch cannot be eaten. Or physically grab an active Sunray within that reach and put it in your mouth—rooting Demzo until the beam ends or he is interrupted while granting 1 Soul and ${SIPHON_BEAM_HEAL} HP per ${SUNRAY_TICK_SEC}s tick (0 beam damage), then ${DEMZO_DIGEST_SEC}s digesting (you move and cast normally; only Soul Siphon waits). ${SIPHON_COOLDOWN_SEC}s cooldown once digestion ends.`,
+      `Arm it (press again to unarm; nothing is spent): it waits until something is in reach, then stretchy arms eat the nearest enemy projectile, skeleton, or airborne Cat Yarnball within ${SIPHON_RANGE} units of you on your half (Standard: arms itself and fires within ${SIPHON_AUTO_RANGE} units) (+${SIPHON_HEAL} HP and +${Math.round(SIPHON_GROWTH_PER_STACK * 100)}% size, up to ${SIPHON_MAX_STACKS} souls); skeletons ascend immediately without leaving a Skull Marker, and eating a Yarnball removes it before it lands. A landed Yarn Patch cannot be eaten. Or physically grab an active Sunray within that reach and put it in your mouth—rooting Demzo until the beam ends or he is interrupted while granting 1 Soul and ${SIPHON_BEAM_HEAL} HP per ${SUNRAY_TICK_SEC}s tick (0 beam damage), then ${DEMZO_DIGEST_SEC}s digesting (you move and cast normally; only Soul Siphon waits). ${SIPHON_COOLDOWN_SEC}s cooldown once digestion ends.`,
     maxCooldown: SIPHON_COOLDOWN_SEC,
     cooldownOnEnd: true,
     castGate: siphonGate,
-    onUse: soulSiphon,
+    armed: SOUL_SIPHON_ARMED,
+    onUse: armSoulSiphon,
   },
   ultimate: {
     name: 'Hellfire Firestorm',
@@ -398,7 +434,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'FIRE',
     icon: '🔥',
     description:
-      `Demzo spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is ${HELLFIRE_END_GAP_FIGHTERS} fighter widths across. ${HELLFIRE_TICK_DAMAGE} dmg per ${HELLFIRE_TICK_SEC}s of contact (immune to block/wall damage reduction). Mr. Eyeballs, Bone Walls and Divine Aegis shrink a column to ${Math.round(HELLFIRE_GUARD_SHRINK_MULT * 100)}% per hit/tick and flame it out on the ${HELLFIRE_GUARD_ABSORB}rd. Continuously burning exposed Skelly Belly skulls for 1s leaves them Cremated. Flicking a column returns it toward Demzo but burns Hentopius for ${HELLFIRE_FLICKED_TICK_DAMAGE} dmg every ${HELLFIRE_FLICKED_TICK_SEC}s for ${HELLFIRE_FLICKED_BURN_SEC}s. Hide in a gap or leap over. ${HELLFIRE_COOLDOWN_SEC}s cooldown once the cast finishes.`,
+      `Demzo spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is ${HELLFIRE_END_GAP_FIGHTERS} fighter widths across. ${HELLFIRE_TICK_DAMAGE} dmg per ${HELLFIRE_TICK_SEC}s of contact (immune to block/wall damage reduction). Mr. Eyeballs, Bone Walls and Divine Aegis shrink a column to ${Math.round(HELLFIRE_GUARD_SHRINK_MULT * 100)}% per hit/tick and flame it out on the ${HELLFIRE_GUARD_ABSORB}rd. A Bone Wall it passes through keeps burning for ${HELLFIRE_WALL_BURN_SEC}s once the column is past (${HELLFIRE_FLICKED_TICK_DAMAGE} dmg every ${HELLFIRE_WALL_TICK_SEC}s). Continuously burning exposed Skelly Belly skulls for 1s leaves them Cremated. Flicking a column returns it toward Demzo but burns Hentopius for ${HELLFIRE_FLICKED_TICK_DAMAGE} dmg every ${HELLFIRE_FLICKED_TICK_SEC}s for ${HELLFIRE_FLICKED_BURN_SEC}s. Hide in a gap or leap over. ${HELLFIRE_COOLDOWN_SEC}s cooldown once the cast finishes.`,
     maxCooldown: HELLFIRE_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'skill',

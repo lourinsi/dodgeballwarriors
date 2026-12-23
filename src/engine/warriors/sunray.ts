@@ -1,6 +1,24 @@
 import { ARENA_HALF_LENGTH, ARENA_HALF_WIDTH, P1_BASELINE_Z } from '../constants';
-import { SUNRAY_HALF_WIDTH, SUNRAY_LENGTH, SUNRAY_MUZZLE_OFFSET } from './constants/sun_skills';
+import {
+  SUNRAY_HALF_WIDTH,
+  SUNRAY_LENGTH,
+  SUNRAY_MUZZLE_OFFSET,
+  SUNRAY_TICK_DAMAGE,
+  SUNRAY_TICK_DAMAGE_INCREMENT,
+} from './constants/sun_skills';
 import type { FighterState } from '../types';
+
+/**
+ * One Sunray tick's damage on a target carrying `stacks` of its per-target ramp (the ticks it has
+ * already taken from this cast): SUNRAY_TICK_DAMAGE on its first, +SUNRAY_TICK_DAMAGE_INCREMENT for
+ * each before it. Every target (the enemy fighter, each Winion, each Bone Wall) counts its own; the
+ * beam's own age never adds anything. No cap constant: a cast's own ticks (SUNRAY_DURATION_SEC /
+ * SUNRAY_TICK_SEC) bound any target's stacks, as they bounded the old beam-wide count, and every
+ * stack is cleared when the cast ends. Shared by the sim and the AI.
+ */
+export function sunrayTickDamage(stacks: number): number {
+  return SUNRAY_TICK_DAMAGE + Math.max(0, stacks) * SUNRAY_TICK_DAMAGE_INCREMENT;
+}
 
 /** The drawn Sunray: a straight beam from Sun's hands to a tip (shared by sim, AI and scene) */
 export interface SunrayBeam {

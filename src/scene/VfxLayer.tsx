@@ -326,6 +326,14 @@ export function VfxLayer({ session }: { session: GameSession }) {
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.8, 0.4, '#4ade80');
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.015, ev.z, 0.3, 1.4, 0.34, '#a855f7');
               if (!lessAnim) spawnSparks(ev.x, 0.7, ev.z, 8, 0.8, 1.8, 2.6, 0.1, 0.5, ['#86efac', '#c084fc', '#f0abfc']);
+            } else if (ev.skillId === 'flick_armed') {
+              // Flick armed: a coiled cyan ink ring settles around Hentopius
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.3, 0.3, '#22d3ee');
+              if (!lessAnim) spawnSparks(ev.x, 0.8, ev.z, 5, 1.0, 2.0, 2.2, 0.08, 0.32, ['#67e8f9', '#1e293b']);
+            } else if (ev.skillId === 'soul_siphon_armed') {
+              // Soul Siphon armed: a hungry rose ring licks out around Demzo
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.4, 0.3, '#fb7185');
+              if (!lessAnim) spawnSparks(ev.x, 0.8, ev.z, 5, 1.0, 2.0, 2.2, 0.08, 0.32, ['#fda4af', '#4c0519']);
             } else if (ev.skillId === 'divine_aegis') {
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.6, 0.3, '#ffd54a');
               if (!lessAnim) spawnSparks(ev.x, 0.9, ev.z, 6, 1.4, 2.6, 2.4, 0.1, 0.36, ['#ffe066', '#ffffff']);
@@ -500,11 +508,13 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'tentacle_deflect': {
-            // Splashy parry flash: cyan for a batted projectile, gold-cyan for a shoved Sunray
+            // Splashy flash at the exact contact point on Flick's C: cyan for a batted attack,
+            // gold-cyan for a shoved Sunray, with a few ink droplets flung off the tentacle
             spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.35, 1.9, 0.26, '#22d3ee');
             spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 1.3, 0.2, ev.kind === 'sunray' ? '#ffd23f' : '#ffffff');
             if (!lessAnim) {
               spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 14, 3.0, 6.0, 3.6, 0.13, 0.42, ['#22d3ee', '#5ccf6a', '#a5f3fc', '#ffffff']);
+              if (ev.segment) spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 5, 1.2, 2.6, 2.2, 0.08, 0.5, ['#1e1b3a', '#312e81', '#0f172a']);
             }
             break;
           }
@@ -554,12 +564,23 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'skelly_ball_land': {
-            // Skeleton Ball bursts open where it lands: golden flash + ivory bone shards + dust puffs
+            // Skeleton Ball bursts open where its knock-back lands (on the spot in a Solar Wind or a Soul
+            // Siphon): golden flash + ivory bone shards + dust puffs
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.3, 1.55, 0.32, '#fde047');
             spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.25, 1.25, 0.3, '#faf4e6');
             if (!lessAnim) {
               spawnSparks(ev.x, 0.35, ev.z, 9, 1.4, 3.2, 3.6, 0.12, 0.42, ['#faf4e6', '#fde047', '#dfd1b5']);
               spawnDustPuffs(ev.x, ev.z, 6, 2.0);
+            }
+            break;
+          }
+
+          case 'skelly_ball_shatter': {
+            // Skeleton Ball smashed on a back wall: a dull crack of bone splinters, no golden burst (no Skeleton)
+            spawnRing('hit', ev.x, HIT_FLASH_Y * 0.8, ev.z, 0.25, 1.2, 0.2, '#e7dcc4');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.6, ev.z, 12, 2.0, 4.4, 4.0, 0.1, 0.36, ['#faf4e6', '#dfd1b5', '#a8906f']);
+              spawnDustPuffs(ev.x, ev.z, 4, 1.6);
             }
             break;
           }

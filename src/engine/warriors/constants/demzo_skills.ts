@@ -56,6 +56,12 @@ export const HELLFIRE_SPEED = 2.0;
  * between two columns is HELLFIRE_END_GAP_FIGHTERS fighter widths across.
  */
 export const HELLFIRE_HALF_DEPTH = 1.4;
+/**
+ * Where the columns start: forward distance from Demzo to the columns' center at the cast.
+ * 0 = the firestorm rises right at his base (it used to start ~2.06 ahead: body radius +
+ * half-depth + a small gap). HELLFIRE_HALF_DEPTH puts the columns' back edge at his feet.
+ */
+export const HELLFIRE_START_OFFSET = 0;
 export const HELLFIRE_START_HALF_WIDTH = 0.3;
 export const HELLFIRE_START_SPACING = 0.75;
 export const HELLFIRE_END_HALF_WIDTH = 0.7;

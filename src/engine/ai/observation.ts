@@ -64,6 +64,11 @@ import {
   enemySkeletons,
   enemyYarnPatch,
   eyeballBeatSec,
+  fighterCastLockRemaining,
+  findActiveBlockerEntity,
+  findActiveCancelerThreat,
+  findActiveExtendingSweepEntity,
+  findActiveReflectorEntity,
   fireOnRageLine,
   isBigShot,
   handEscapeSpots,
@@ -75,6 +80,7 @@ import {
   laneStaySec,
   leapDurationOf,
   leapThrowWindow,
+  loadoutOf,
   mustSaveEscape,
   nextSpitIn,
   pickDodgeSpot,
@@ -87,11 +93,13 @@ import {
   requiemWallFirst,
   requiemWorthKeeping,
   requiemWorthStarting,
+  revivableSkulls,
   rootPunishIn,
   SKELETON_HORIZON_SEC,
   skeletonEscapeX,
   skeletonLane,
   skeletonsOnTheirWay,
+  soonestSkullExpiry,
   slapLeapNow,
   slapSoakedBy,
   stealthInView,
@@ -298,7 +306,7 @@ export function captureWorld(
   out[W_ERAD] = enemy.radius;
   out[W_EJUMP] = enemy.jumpTimer;
   out[W_EINV] = flag(enemy.statuses.invulnerable > 0 || enemy.boarDashingMid || enemy.boarDashingHome);
-  out[W_ESLOW] = flag(isSlowed(enemy));
+  out[W_ESLOW] = flag(isSlowed(enemy, state.fighterHooks?.[enemyTeam]));
   out[W_EULTCD] = enemy.ultCooldown;
   out[W_EWCD] = enemy.wCooldown;
   out[W_EQCD] = classic ? enemy.qCooldown : enemy.attackTimer;
@@ -313,27 +321,30 @@ export function captureWorld(
     enemy.sunrayTimer > 0 ? closestPointOnSunray(fighterSunrayBeam(enemy, me), me.x, me.z).distance - me.radius : 9;
   out[W_ERAYPUSH] = enemy.sunrayPushTimer;
   out[W_EWIND] = flag(enemy.sunWindArmed);
-  out[W_ESHIELD] = flag(enemy.gkShieldUp);
+  const enemyBlocker = findActiveBlockerEntity(state, enemyTeam);
+  const enemyReflector = findActiveReflectorEntity(state, enemyTeam);
+  const enemyCancelerAny = findActiveCancelerThreat(state, enemyTeam, true);
+  const enemyCancelerLive = enemyCancelerAny && !enemyCancelerAny.resolved ? enemyCancelerAny : null;
+  const enemyHandResolved = Boolean(enemyCancelerAny?.resolved);
+  const enemySlap = findActiveExtendingSweepEntity(state, enemyTeam);
+
+  out[W_ESHIELD] = flag(enemyBlocker !== null);
   // The God's Hand tell, when noticed (a fist that has landed is seen by everyone)
-  const castSeen = perception === null || perception.handSeen || enemy.gkHandResolved;
-  out[W_EGKCAST] = castSeen ? enemy.gkCastTimer : 0;
-  const handUp = enemy.gkHandActive && !enemy.gkHandResolved && castSeen;
+  const castSeen = perception === null || perception.handSeen || enemyHandResolved;
+  out[W_EGKCAST] = castSeen ? fighterCastLockRemaining(state, enemyTeam) : 0;
+  const handUp = enemyCancelerLive !== null && castSeen;
   out[W_EHAND] = flag(handUp);
-  out[W_EHANDX] = handUp ? enemy.gkHandX + aimError : NONE_X;
-  out[W_EHANDAGE] = handUp ? enemy.gkHandAge : 0;
-  out[W_EHANDEDGE] = handUp ? enemy.gkHandEdge : 0;
-  out[W_EFLICK] = flag(enemy.tentacleFlickArmed);
-  const slap =
-    enemy.warriorId === 'hentopius' &&
-    enemy.tentacleWhipTimer > 0 &&
-    enemy.tentacleWhipBlockedAt < 0 &&
-    !enemy.tentacleSweepHit;
+  out[W_EHANDX] = handUp && enemyCancelerLive ? enemyCancelerLive.x + aimError : NONE_X;
+  out[W_EHANDAGE] = handUp && enemyCancelerLive ? enemyCancelerLive.age : 0;
+  out[W_EHANDEDGE] = handUp && enemyCancelerLive ? enemyCancelerLive.edge : 0;
+  out[W_EFLICK] = flag(enemyReflector !== null);
+  const slap = enemySlap !== null && enemySlap.activeThreat;
   out[W_ESLAP] = flag(slap);
-  out[W_ESLAPLANE] = slap ? enemy.tentacleLaneX + aimError : NONE_X;
-  out[W_ESLAPEL] = slap ? enemy.tentacleWhipDuration - enemy.tentacleWhipTimer : 0;
-  out[W_ESLAPRES] = flag(enemy.tentacleWhipResolved);
-  out[W_ESLAPTIP] = slap ? enemy.tentacleTipX + aimError : NONE_X;
-  if (slap) out[W_ESLAPSOAK] = flag(slapSoakedBy(state, team, enemy));
+  out[W_ESLAPLANE] = slap && enemySlap ? enemySlap.laneX + aimError : NONE_X;
+  out[W_ESLAPEL] = slap && enemySlap ? enemySlap.elapsed : 0;
+  out[W_ESLAPRES] = flag(enemySlap ? enemySlap.thrustResolved : true);
+  out[W_ESLAPTIP] = slap && enemySlap ? enemySlap.tipX + aimError : NONE_X;
+  if (slap) out[W_ESLAPSOAK] = flag(slapSoakedBy(state, team, enemySlap));
   out[W_EGULP] = flag(enemy.demzoGulpingSunray);
   out[W_EGULPT] = enemy.demzoGulpTime;
   out[W_EHELL] = enemy.demzoHellfireCastTimer;
@@ -345,8 +356,8 @@ export function captureWorld(
   // Their Speed of Sound, when read as a barrage (weaker players see the balls, not the pattern)
   out[W_ESOS] = perception === null || perception.barrageRead ? enemy.speedOfSoundTimer : 0;
   out[W_EBIG] = Math.min(9, bigHitIn(state, enemy));
-  out[W_EPINNED] = flag(isPinned(state, castSeen ? enemy : { ...enemy, gkCastTimer: 0 }));
-  out[W_ESTOP] = Math.min(9, ballStopperDownFor(enemy));
+  out[W_EPINNED] = flag(isPinned(state, enemy, !castSeen));
+  out[W_ESTOP] = Math.min(9, ballStopperDownFor(enemy, state));
   out[W_EPUNISH] = Math.min(9, rootPunishIn(state, enemy));
   out[W_FIRERAGE] = flag(fireOnRageLine(state, team, me.radius));
 
@@ -366,8 +377,8 @@ export function captureWorld(
       if (Math.abs(proj.z - me.z) < 1.4 && Math.abs(proj.x - me.x) < Math.abs(swordX - me.x)) swordX = proj.x;
       continue;
     }
-    // (a Skeleton Ball lands short of our baseline: the skeleton it lets out is tracked below)
-    if (proj.vz === 0 || proj.isSkeletonBall) continue;
+    // (a Skeleton Ball is a plain 5-dmg straight shot like any other; its skeleton is tracked below)
+    if (proj.vz === 0) continue;
     if (proj.isStealthEyeball === true && (perception === null || perception.followsEyeball(proj))) {
       scratchFollowed.add(proj);
     }
@@ -646,11 +657,21 @@ const fine = (dx: number) => clamp(dx / AIM_SCALE, -1.5, 1.5);
  * The network input for `team`: its own fighter read from `state` now, everything else from
  * `world` (a `captureWorld` frame, possibly late and misread).
  */
+/** What buildObservation worked out on the way, for the trained AI's planned presses (policyNet.ts) */
+export interface ObservationReads {
+  /**
+   * A crawl (Requiem) should drop early, as a reaction: a hit only full speed outruns, or a God's
+   * Hand fist coming down on us (both seen through `world`, the human model's late look)
+   */
+  requiemDrop: boolean;
+}
+
 export function buildObservation(
   state: Readonly<GameState>,
   team: Team,
   world: Float32Array,
   out: Float32Array = new Float32Array(OBS_SIZE),
+  reads?: ObservationReads,
 ): Float32Array {
   const me = state.fighters[team];
   const myHud = state.fightersHud[team];
@@ -666,13 +687,18 @@ export function buildObservation(
   for (const id of PLAYABLE_WARRIOR_IDS) put(flag(id === enemyId));
 
   // Self (58)
+  const myHooks = state.fighterHooks?.[team];
+  const myBlocker = findActiveBlockerEntity(state, team);
+  const myReflector = findActiveReflectorEntity(state, team);
+  const mySlap = findActiveExtendingSweepEntity(state, team);
   const elapsed = MATCH_DURATION_SEC - state.timeRemaining;
   const qTimer = classic ? me.qCooldown : me.attackTimer;
+  const mySpeed = currentMoveSpeed(me, myHooks);
   put(me.x / XS);
   put(me.vx / FIGHTER_MOVE_SPEED);
-  put(currentMoveSpeed(me) / FIGHTER_MOVE_SPEED);
+  put(mySpeed / FIGHTER_MOVE_SPEED);
   // How hard we are moving, against the speed we can reach right now (steering eases from it)
-  put(clamp(me.vx / Math.max(0.01, currentMoveSpeed(me)), -1, 1));
+  put(clamp(me.vx / Math.max(0.01, mySpeed), -1, 1));
   put(me.hp / 100);
   put(me.hp / Math.max(1, me.maxHp));
   put(me.maxHp / 100);
@@ -690,7 +716,7 @@ export function buildObservation(
   put(Math.min(1, me.jumpTimer / 0.6));
   put(flag(me.ultWasDown));
   put(flag(me.wWasDown));
-  put(flag(isSlowed(me)));
+  put(flag(isSlowed(me, myHooks)));
   put(Math.min(1, elapsed / 1.5));
   put(state.timeRemaining / MATCH_DURATION_SEC);
   put(flag(state.timeRemaining < 12));
@@ -711,19 +737,19 @@ export function buildObservation(
   put(me.boarRageShield / BOAR_RAGE_SHIELD);
   put(flag(me.boarDashingMid || me.boarDashingHome));
   put(Math.min(1, me.boarSwellTimer / 3));
-  put(flag(me.gkShieldUp));
-  put(Math.min(1, me.gkParryTimer / 2));
-  put(Math.min(1, me.gkCastTimer / 1.5));
+  put(flag(myBlocker !== null));
+  put(Math.min(1, (myBlocker ? myBlocker.parryTimer : 0) / 2));
+  put(Math.min(1, fighterCastLockRemaining(state, team) / 1.5));
   let mySwordX = NONE_X;
-  if (me.warriorId === 'gods_knight') {
+  if (loadoutOf(me).Q === 'sacred_sword') {
     for (const p of state.projectiles) if (p.ownerTeam === team && p.isSword && Math.abs(p.x) >= 1.8) mySwordX = p.x;
   }
   put(flag(mySwordX !== NONE_X));
   put(mySwordX === NONE_X ? 0 : mySwordX / XS);
-  put(flag(me.tentacleFlickArmed));
-  put(flag(me.tentacleWhipTimer > 0));
-  put(flag(me.tentacleWhipResolved));
-  put(flag(me.tentacleWhipBlockedAt >= 0));
+  put(flag(myReflector !== null));
+  put(flag(mySlap !== null));
+  put(flag(mySlap ? mySlap.thrustResolved : true));
+  put(flag(mySlap ? mySlap.blockedAt >= 0 : false));
   put(Math.min(1, me.demzoDigestTimer / DEMZO_DIGEST_SEC));
   put(flag(me.demzoHellfireCastTimer > 0));
   put(me.siphonStacks / SIPHON_MAX_STACKS);
@@ -1038,19 +1064,32 @@ export function buildObservation(
   const myWallHp = myWall ? myWall.hp : 0;
   const myWallLife = myWall ? myWall.maxDuration - myWall.age : 0;
   let latchedOn = false;
-  if (skelly) for (const sk of state.skeletons) if (sk.active && sk.ownerTeam === team && sk.latched) latchedOn = true;
+  if (skelly) {
+    for (const sk of state.skeletons) {
+      if (sk.active && sk.ownerTeam === team && sk.latched && sk.latchTargetId === 0) latchedOn = true;
+    }
+  }
   const hunters = skelly && huntersOut(state, team);
   const cover = skelly ? coveringBoneWall(state, me) : null;
   const onTheirWay = skelly ? skeletonsOnTheirWay(state, team) : 0;
   const army = requiemArmyAt(me.hp, REQUIEM_ARMY_SKULLS);
-  const armyReady = skelly && requiemArmyReady(skulls, hunters, state.timeRemaining, army);
+  const expiry = skelly ? soonestSkullExpiry(state, team) : Infinity;
+  const revivable = skelly ? revivableSkulls(state, team) : 0;
+  const armyReady = skelly && requiemArmyReady(skulls, hunters, state.timeRemaining, army, expiry, revivable);
   const wallFirst =
-    skelly && !me.skellyRequiem && requiemWallFirst(skulls, hunters, state.timeRemaining, myWall, me.wCooldown, army);
-  const startWorth = skelly && !me.skellyRequiem && requiemWorthStarting(skulls, hunters, state.timeRemaining, myWall, army);
-  const keep = me.skellyRequiem && requiemWorthKeeping(skulls);
-  // The teacher's E press (ai.ts): off once every skull is up, or early to run out of a hit or a
-  // fist; on once the army is ready behind a fresh wall, ready, and not into a raging Boar, a
-  // ball about to land, a crawl it could not leave in time or a fist coming down
+    skelly &&
+    !me.skellyRequiem &&
+    requiemWallFirst(skulls, hunters, state.timeRemaining, myWall, me.wCooldown, army, expiry, me.x, revivable);
+  const startWorth =
+    skelly &&
+    !me.skellyRequiem &&
+    requiemWorthStarting(skulls, hunters, state.timeRemaining, myWall, army, expiry, me.x, revivable);
+  const keep = me.skellyRequiem && requiemWorthKeeping(skulls, myWall !== null);
+  if (reads) reads.requiemDrop = dropCrawl || handSpots.length > 0;
+  // The teacher's E press (ai.ts): off once nothing is left for it (no skull, no wall of his: his
+  // skeletons alone never keep it on), or early to run out of a hit or a fist; on once it pays (his
+  // wall up, or the army), ready, and not into a raging Boar, a ball about to land, a crawl it could
+  // not leave in time or a fist coming down
   const toggleNow = me.skellyRequiem
     ? !keep || dropCrawl || handSpots.length > 0
     : startWorth &&

@@ -4,6 +4,21 @@
  */
 
 import type { GameSimulation } from './simulation';
+import type {
+  FighterHookSummary,
+  SkillEntitySnapshot,
+  SkillEntityTag,
+  SkillHooksSnapshot,
+  SkillSlot,
+} from './skillEntity';
+
+export type {
+  FighterHookSummary,
+  SkillEntitySnapshot,
+  SkillEntityTag,
+  SkillHooksSnapshot,
+  SkillSlot,
+};
 
 export type Team = 0 | 1;
 
@@ -77,9 +92,75 @@ export type SkullState = 'transitioning' | 'skull' | 'burning' | 'cremated';
 
 export type FighterStatuses = Record<FighterStatusType, number>;
 
-export interface FighterState {
+export interface FighterLoadout {
+  Q: string;
+  W: string | null;
+  E: string;
+}
+
+export interface WarriorLoadoutEntry {
+  readonly skillId: string;
+  readonly name: string;
+  readonly slot: SkillSlot;
+  readonly attackType: AttackType;
+  readonly maxCooldown: number;
+  readonly tags: readonly SkillEntityTag[];
+  readonly usesSkillEntity: boolean;
+}
+
+export interface WarriorLoadout {
+  readonly Q: WarriorLoadoutEntry;
+  readonly W: WarriorLoadoutEntry | null;
+  readonly E: WarriorLoadoutEntry;
+}
+
+/**
+ * Read-only legacy compatibility getters backed by `SkillEntityManager` (non-enumerable on
+ * `FighterState` instances so zero warrior-body booleans/timers are stored or serialized for
+ * the 4 Pass 1 migrated skills, while unmigrated callers keep working seamlessly).
+ */
+export interface FighterLegacySkillCompatGetters {
+  readonly aegisActive: boolean;
+  readonly gkShieldUp: boolean;
+  readonly gkParryTimer: number;
+  readonly gkParryHits: number;
+  readonly gkParrySwingTimer: number;
+  readonly gkParrySwingDirX: number;
+  readonly gkParrySwingDirZ: number;
+  readonly gkCastTimer: number;
+  readonly gkHandActive: boolean;
+  readonly gkHandAge: number;
+  readonly gkHandX: number;
+  readonly gkHandZ: number;
+  readonly gkHandEdge: -1 | 0 | 1;
+  readonly gkHandResolved: boolean;
+  readonly gkHandHit: boolean;
+  readonly tentacleFlickArmed: boolean;
+  readonly tentacleFlickTimer: number;
+  readonly tentacleFlickDir: number;
+  readonly tentacleWhipTimer: number;
+  readonly tentacleWhipDuration: number;
+  readonly tentacleWhipResolved: boolean;
+  readonly tentacleWhipHit: boolean;
+  readonly tentacleSweepHit: boolean;
+  readonly tentacleWhipBlockedAt: number;
+  readonly tentacleWinionsKilled: number;
+  readonly tentacleWallPassedId: number;
+  readonly tentacleLaneX: number;
+  readonly tentacleTargetZ: number;
+  readonly tentacleSweepDir: number;
+  readonly tentacleTipX: number;
+  readonly tentacleWindSkew: number;
+  readonly tentacleWindSide: number;
+  readonly tentacleSizeMult: number;
+  readonly tentacleWindShrinkTimer: number;
+}
+
+export interface FighterCoreState {
+  id: Team;
   team: Team;
   warriorId: string;
+  loadout: FighterLoadout;
   x: number;
   /** Vertical height above the court floor (0 on ground, > 0 while airborne) */
   y: number;
@@ -129,11 +210,23 @@ export interface FighterState {
    */
   sunWindArmed: boolean;
   sunWindTimer: number;
-  /** Sun: Sunray channel remaining, beam lane x, time to the next damage tick, and ticks fired so far */
+  /** Demzo: Soul Siphon armed (waiting for something to eat within reach) */
+  demzoSiphonArmed: boolean;
+  /**
+   * Pre-cast arm toggle, per slot (W / E): seconds before that key may toggle again
+   * (ARM_TOGGLE_COOLDOWN_SEC), whether its skill was armed at the end of the last input pass,
+   * and a latch held from an unarm until the key is released (holding it never re-arms)
+   */
+  wArmToggleTimer: number;
+  eArmToggleTimer: number;
+  wArmedLast: boolean;
+  eArmedLast: boolean;
+  wArmHoldLatch: boolean;
+  eArmHoldLatch: boolean;
+  /** Sun: Sunray channel remaining, beam lane x, and time to the next damage tick */
   sunrayTimer: number;
   sunrayX: number;
   sunrayTickTimer: number;
-  sunrayTicks: number;
   /** Sunray: blocking Bone Wall or Winion and distance from the beam start to its front */
   sunrayWallId: number;
   sunrayWallDistance: number;
@@ -151,36 +244,16 @@ export interface FighterState {
   sunraySlideToX: number;
   /** Ink stacks on this fighter: permanent (never expire or get used up), max 10; every hit on it deals +1 per stack */
   inkStacks: number;
+  /**
+   * Sunray's per-target ramp on this fighter: the enemy Sun's ticks that have landed on it in the
+   * current cast. Its next tick there deals SUNRAY_TICK_DAMAGE + this x SUNRAY_TICK_DAMAGE_INCREMENT,
+   * then adds one. 0 until that beam ticks on it (sweeping anything else, or empty court, never
+   * ramps it); cleared when that cast ends, cancelled or cut, and on a KO
+   */
+  sunrayStacks: number;
   /** Hentopius Q Ink: follow-up globs of the burst still queued, and time to the next */
   inkBurstRemaining: number;
   inkBurstTimer: number;
-  /** Hentopius E Tentacle Slap: whip time left / total, and whether the thrust phase is over */
-  tentacleWhipTimer: number;
-  tentacleWhipDuration: number;
-  tentacleWhipResolved: boolean;
-  /** The thrust already resolved on the target (hit, or parried by a shield / Flick) */
-  tentacleWhipHit: boolean;
-  /** Tentacle Slap: the sweep already resolved (hit, dodged or parried); separate from the thrust */
-  tentacleSweepHit: boolean;
-  /** Whip time (s) at which a Winion / shield / Flick stopped the tentacle (-1 = not); it retracts from there, no sweep */
-  tentacleWhipBlockedAt: number;
-  /** Enemy guards this Tentacle Slap has met so far: Winions killed, Bone Walls hit (1 = half damage, 2 = stopped) */
-  tentacleWinionsKilled: number;
-  /** The enemy Bone Wall this Tentacle Slap already went through (0 = none; it never hits it twice) */
-  tentacleWallPassedId: number;
-  /** Slap lane x (locked at the cast), sweep direction (-1 / 1, toward that side wall) and live tip x */
-  tentacleLaneX: number;
-  /** Tentacle Slap: the z its far end reaches, locked at the cast (sim.skillTargetZ) */
-  tentacleTargetZ: number;
-  /** Tentacle Slap sweep direction (+1 / -1), picked as the tip reaches the far end; 0 until then */
-  tentacleSweepDir: number;
-  tentacleTipX: number;
-  /** Tentacle Slap pushed by an enemy Solar Wind: lane offset from Hentopius, and its side (0 = not caught) */
-  tentacleWindSkew: number;
-  tentacleWindSide: number;
-  /** Tentacle Slap size (lane / body width) left after Solar Wind shrinks, and time toward the next shrink */
-  tentacleSizeMult: number;
-  tentacleWindShrinkTimer: number;
   /** Fastboy after Speed of Sound: cramp (85% slow) left, and how many cramps so far (rotates the caption) */
   sosCrampTimer: number;
   /** Boar Iron Hide: armor left (soaks damage while the hide is on; kept while toggled off) */
@@ -188,11 +261,6 @@ export interface FighterState {
   /** Boar: the stagger (85% slow) left after Iron Hide shattered */
   hideBreakSlowTimer: number;
   sosCrampCount: number;
-  /** Hentopius W Flick toggled on: flicks the first enemy attack that touches him, then switches off */
-  tentacleFlickArmed: boolean;
-  /** Hentopius Flick snap animation left, and which way (world x sign) the ball went */
-  tentacleFlickTimer: number;
-  tentacleFlickDir: number;
   /** Fastboy: Speed of Sound remaining */
   speedOfSoundTimer: number;
   /** Fastboy E channel: holding (rooted, cannot cast) and seconds charged so far */
@@ -245,28 +313,6 @@ export interface FighterState {
   yarnPatchBurnTimer: number;
   /** Standing in an enemy Cat's Tangled Yarn Patch this tick: slowed (CAT_YARN_PATCH_SLOW_MULT) */
   yarnTangled: boolean;
-  /** God's Knight: Divine Aegis raised, and the God's Hand cast lock */
-  gkShieldUp: boolean;
-  /** Divine Aegis active parry left: starts at the first hit, the shield drops when it runs out (0 = waiting for a hit) */
-  gkParryTimer: number;
-  /** Divine Aegis: hits blocked since the shield went up (it breaks at GK_PARRY_MAX_HITS) */
-  gkParryHits: number;
-  /**
-   * Divine Aegis parry swing, visual only (nothing in play reads it): seconds left of the shield
-   * swinging toward where the last parried attack was sent, and that way (world-space unit vector)
-   */
-  gkParrySwingTimer: number;
-  gkParrySwingDirX: number;
-  gkParrySwingDirZ: number;
-  gkCastTimer: number;
-  /** God's Hand in flight: target spot, 0 = vertical slam / -1 or +1 = sideways punch from that edge */
-  gkHandActive: boolean;
-  gkHandAge: number;
-  gkHandX: number;
-  gkHandZ: number;
-  gkHandEdge: -1 | 0 | 1;
-  gkHandResolved: boolean;
-  gkHandHit: boolean;
   /** Witch E: a persistent Cursed Ritual Circle is still on the floor */
   witchRitualActive: boolean;
   witchRitualX: number;
@@ -326,6 +372,8 @@ export interface FighterState {
   specialsUsed: number;
 }
 
+export type FighterState = FighterCoreState & FighterLegacySkillCompatGetters;
+
 export interface FighterHud {
   team: Team;
   warriorId: string;
@@ -383,6 +431,8 @@ export interface FighterHud {
   gkCasting: boolean;
   hellfireCasting: boolean;
   tentacleDeflecting: boolean;
+  /** Demzo: Soul Siphon armed, waiting for something to eat within reach */
+  siphonArmed: boolean;
   /** Witch: the Cursed Ritual Circle remains on the court */
   witchRitualActive: boolean;
   /** Witch: whether she currently stands inside her circle */
@@ -463,9 +513,11 @@ export interface Projectile {
   rageMud?: boolean;
   /** Hentopius Ink glob: deals 1 + the target's Ink stacks, then adds a stack */
   isInk?: boolean;
-  /** Flicked by Hentopius: side-wall bounces left, and the projectile age it was flicked at */
+  /** Flicked by Hentopius / parried by an Aegis: side-wall bounces left, and the projectile age it was sent back at */
   flickBounces?: number;
   flickedAt?: number;
+  /** Never ricochets off the side walls (a Flick-reflected ball flies straight along its new line) */
+  noWallBounce?: boolean;
   /** Box hitbox half-width on x (Hellfire wall); `radius` is then the half-depth on z */
   halfWidth?: number;
   /**
@@ -540,10 +592,67 @@ export interface Projectile {
   revealedAt?: number;
   /** Winion eyeball: id of the Winion that spat it */
   winionId?: number;
-  /** Skelly Belly Q Skeleton Ball: lobs to lobTargetZ (past midcourt, the raging-Boar line) and bursts open to spawn a Skeleton */
+  /**
+   * Skelly Belly Q Skeleton Ball: a straight throw that ends in a Skeleton: stopped unblocked (a
+   * fighter, an enemy projectile, a Bone Wall or a Mr. Eyeball, a side wall) it leaves the court as a
+   * knock-back (SkeletonBallBounce) that bursts open where it lands; a Solar Wind or a Soul Siphon
+   * bursts it on the spot; a back wall shatters it
+   */
   isSkeletonBall?: boolean;
-  lobStartZ?: number;
-  lobTargetZ?: number;
+  /**
+   * Team its Skeleton fights for: always the caster's (Skelly Belly's), kept apart from `ownerTeam`
+   * so a ball a Flick sends back still bursts into one of his skeletons (even off a hit on him)
+   */
+  skeletonTeam?: Team;
+}
+
+/**
+ * What burst a Skeleton Ball open: a fighter it hit, a side wall, or a defense that stops it without
+ * sending it back (the last four). An unblocked hit (a fighter, a side wall, a Bone Wall, a Mr.
+ * Eyeball) knocks it back first: it lands SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along the court and
+ * bursts open there (SkeletonBallBounce); a Solar Wind or a Soul Siphon bursts it on the spot (a
+ * Siphon's cracks open, render only). 'clash' (an enemy projectile it clashed with) is never produced
+ * while projectile clashing is disabled (see SKELLY_BALL_CLASH_BOUNCE_MIN); kept in the union so
+ * snapshots and events keep their shape. A Divine Aegis or a Flick sends it back intact instead.
+ */
+export type SkeletonBallBurstCause =
+  | 'hit'
+  | 'clash'
+  | 'side_wall'
+  | 'bone_wall'
+  | 'winion'
+  | 'solar_wind'
+  | 'siphon';
+
+/**
+ * A Skeleton Ball knocked back off an unblocked hit (a fighter, a Bone Wall, a Mr. Eyeball, a side
+ * wall), its impact already dealt: it flies `distance` (the match's seeded RNG,
+ * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX) back along the court against its travel, in its lane,
+ * at SKELLY_BALL_SPEED (airSec 0 for a 0 flight, landing on the next tick), then lands and bursts open into its Skeleton
+ * (the 'skelly_ball_land' event with `cause`). In the air it is no projectile: inert (no damage, block, parry, flick or clash),
+ * nothing can destroy it, and it holds no skeleton slot.
+ */
+export interface SkeletonBallBounce {
+  /** The ball's projectile id: its Skeleton is credited to it (Skeleton.sourceProjId, Q) */
+  ballId: number;
+  /** Skelly Belly's side (the ball's skeletonTeam): the Skeleton's, even off a reflect that hit him */
+  team: Team;
+  /** Where it was stopped: the arc's start */
+  fromX: number;
+  fromZ: number;
+  /** Where it lands, its Skeleton's spot: the lane kept inside the side walls, z between the baselines */
+  x: number;
+  z: number;
+  /** The seeded bounce drawn (it flies less only where a baseline holds it) */
+  distance: number;
+  /** Flight time: the distance it flies at SKELLY_BALL_SPEED */
+  airSec: number;
+  /** Seconds of flight left (ticked with dt on live ticks); it lands at 0 */
+  airTimer: number;
+  /** What stopped it, carried on its 'skelly_ball_land' event */
+  cause: SkeletonBallBurstCause;
+  /** A clash: the enemy projectile that burst it, which its Skeleton spares (0 = none; always 0 while projectile clashing is disabled, kept for the snapshot shape) */
+  sparedProjId: number;
 }
 
 /** Which Skelly Belly skill spawned a Skeleton (used for match stats and skill-sim attribution) */
@@ -566,11 +675,19 @@ export interface Skeleton {
   dirZ: number;
   hp: number;
   radius: number;
-  /** True once it has entered melee engage range of the enemy fighter */
+  /** True once it has entered melee engage range of its target (see latchTargetId) and holds on */
   latched: boolean;
+  /**
+   * What it is latched onto (or queued for): 0 = the enemy fighter (also while unlatched), otherwise
+   * the entity id of the enemy guard it hacks at (a Mr. Eyeball or a Bone Wall)
+   */
+  latchTargetId: number;
   /** Seconds until the next melee sword swing while latched */
   swingTimer: number;
-  /** Sword hits landed so far: straight to heaven once it reaches SKELETON_MAX_HITS */
+  /**
+   * Sword hits landed so far: it crumbles once it reaches SKELETON_MAX_HITS (its Skull Marker bouncing
+   * back toward his side on its first life; taken to heaven on its second, or if it is a Bone Wall's)
+   */
   hitCount: number;
   /** Cosmetic countdown after each sword swing (drives the 3D slash pose) */
   swingAnimTimer: number;
@@ -578,6 +695,12 @@ export interface Skeleton {
   age: number;
   /** Raised by E Requiem: its second life, so its next death sends it to heaven (no skull) */
   revived: boolean;
+  /**
+   * A Bone Wall's skeleton (W's, released on its break or expiry, and Requiem's pops): it never leaves a
+   * Skull Marker, whatever ends it (an enemy attack, its last sword hit crumbling it, a Divine Aegis,
+   * the far baseline), going to heaven instead
+   */
+  noSkull: boolean;
   /** Front C-pocket slot, or queue behind a waiter; null until the melee swarm assigns it */
   frontSlot: SkeletonFrontSlot | null;
   /** Midcourt-size lane for a queued skeleton: left, center, or right */
@@ -585,6 +708,12 @@ export interface Skeleton {
   /** Solar Wind visual/collision shrink, independent for every live skeleton */
   sizeMult: number;
   windShrinkTimer: number;
+  /**
+   * The enemy projectile that burst its Skeleton Ball open in a clash (0 = none): that one shot
+   * flies through it without killing it, every other attack still does. Always 0 while projectile
+   * clashing is disabled (see SKELLY_BALL_CLASH_BOUNCE_MIN); kept for the snapshot shape.
+   */
+  sparedProjId: number;
 }
 
 /** Persistent skull marker left on the court where an allied Skeleton died for the first time */
@@ -597,18 +726,36 @@ export interface SkullMarker {
   z: number;
   /** Seconds on the court (cosmetic bob / pulse) */
   age: number;
-  /** Lifecycle state: transitioning (0.5s) -> skull -> burning (1.0s Hellfire exposure) -> cremated */
+  /** Lifecycle state: transitioning (0.5s) -> skull -> burning (SKULL_BURN_SEC Hellfire exposure) -> cremated */
   state: SkullState;
   /** Seconds remaining in 'transitioning' before entering 'skull' */
   transitionTimer: number;
+  /**
+   * Seconds of revivable life left (SKULL_LIFESPAN_SEC once the burying transition ends; it does not
+   * run while transitioning). At 0 an unrevived skull is taken to heaven.
+   */
+  lifeTimer: number;
   /** Seconds of continuous Hellfire exposure accumulated while 'burning' */
   burnTimer: number;
   /** Dying skeleton facing direction (drives the 0.5s burying animation) */
   dirX: number;
   dirZ: number;
+  /**
+   * Every drop bounces (popped back off a first-life Q skeleton killed or crumbled where it stood, or off
+   * the back wall a Skeleton Ball shattered on): seconds of flight left before it lands at (x, z) and
+   * starts burying (0 = on the ground). Airborne it is still 'transitioning': unrevivable, unburnable,
+   * its lifespan not started.
+   */
+  airTimer: number;
+  /** That whole flight (0 = never airborne): the renderer's arc runs over it */
+  airSec: number;
+  /** Where it took off, its fallen skeleton or the shattered ball at the back wall: the arc's start (x)... */
+  launchX: number;
+  /** ...and along the court's length (z); it lands at (x, z) */
+  launchZ: number;
 }
 
-/** Skelly Belly's W Bone Wall: 20 HP barrier lasting up to maxDuration, then spawns 2 Skeletons */
+/** Skelly Belly's W Bone Wall: BONE_WALL_MAX_HP HP barrier lasting up to maxDuration, then spawns BONE_WALL_SPAWN_SKELETONS Skeleton(s) */
 export interface BoneWall {
   id: number;
   active: boolean;
@@ -625,9 +772,29 @@ export interface BoneWall {
   maxDuration: number;
   /** Cosmetic flash timer when chipped by a hit */
   hitFlashTimer: number;
-  /** Demzo Hellfire: cosmetic flame timer while burning against the wall */
+  /**
+   * Demzo Hellfire's lingering burn: seconds of it left (HELLFIRE_WALL_BURN_SEC once a column that
+   * touched it has gone; 0 = not burning)...
+   */
   hellfireBurnTimer: number;
+  /** ...and seconds until its next burn tick (every HELLFIRE_WALL_TICK_SEC) */
   hellfireBurnTickTimer: number;
+  /** A Hellfire column is in contact (as of `hellfireContactTick`): no burn ticks until it has passed */
+  hellfireIgnited: boolean;
+  /** The last tick an enemy Hellfire column touched it (-1 = never) */
+  hellfireContactTick: number;
+  /** Hentopius Ink splashed on it: +1 dmg per stack on every damaging hit (cleared when it falls) */
+  inkStacks: number;
+  /** E Requiem: seconds of Requiem left before it pops its next Skeleton (runs only while Requiem is ON) */
+  requiemSpawnTimer: number;
+  /** E Requiem: the side its next Skeleton pops out on, -1 = Skelly Belly's left, 1 = his right */
+  requiemSpawnSide: number;
+  /**
+   * Sunray's per-target ramp on this wall: the enemy Sun's ticks it has taken in the current cast (as
+   * FighterState.sunrayStacks, its own count; Ink still adds on top). Cleared when the cast ends and
+   * whenever the wall rises, breaks or expires
+   */
+  sunrayStacks: number;
 }
 
 /** Witch's Winion: a 1 HP immobile turret that tanks one enemy projectile and spits stealth eyeballs */
@@ -646,6 +813,12 @@ export interface Winion {
   age: number;
   /** Counts down after each spit (cosmetic: recoil) */
   spitTimer: number;
+  /**
+   * Sunray's per-target ramp on this Winion: the enemy Sun's ticks it has taken in the current cast
+   * (as FighterState.sunrayStacks, its own count). Cleared when the cast ends and when it is
+   * summoned or dies
+   */
+  sunrayStacks: number;
 }
 
 export type ProjectileState = Projectile;
@@ -702,10 +875,16 @@ export interface WarriorDefinition {
     extraTags?: readonly AttackType[];
     maxCooldown: number;
     /**
-     * A toggle (Iron Hide, Flick): in Classic onUse runs once per fresh W press (no throw
+     * A toggle (Iron Hide): in Classic onUse runs once per fresh W press (no throw
      * lockout or queue), so one tap flips it; Standard mode calls it whenever W is ready
      */
     toggle?: boolean;
+    /**
+     * An instant reflex (Flick): like a toggle, Classic runs onUse once per fresh W press with no
+     * throw lockout or queue, but there is nothing to switch off; Standard mode calls it whenever
+     * W is ready and the skill decides itself whether to fire
+     */
+    instant?: boolean;
     /** Can be used while channeling the Sunray (Solar Wind); every other W is locked then */
     castWhileChanneling?: boolean;
     /**
@@ -722,6 +901,8 @@ export interface WarriorDefinition {
     ) => string | null;
     /** Cooldown starts when the skill ends (e.g. after digestion), not on cast */
     cooldownOnEnd?: boolean;
+    /** A pre-cast armed skill: onUse arms it, the key toggles it, and it fires on its own trigger */
+    armed?: ArmedSkillHooks;
     onUse: (fighter: FighterState, sim: GameSimulation) => boolean;
   };
   ultimate: {
@@ -744,11 +925,36 @@ export interface WarriorDefinition {
      * 'stance': onUseUltimate runs once per press, even mid-stance, and owns its cooldown.
      */
     kind?: 'leap' | 'skill' | 'channel' | 'stance';
+    /** A pre-cast armed skill (see the W slot's `armed`) */
+    armed?: ArmedSkillHooks;
   };
   /** Runs every `attackInterval` while playing (spawns the first shot, queues bursts) */
   onAutoAttackCycle: (fighter: FighterState, sim: GameSimulation) => void;
   /** Returns true if the ultimate fired (cooldown is then started by the sim) */
   onUseUltimate: (fighter: FighterState, sim: GameSimulation) => boolean;
+  /** Standardized slot-indexed loadout map `{ Q, W, E }` */
+  loadout?: WarriorLoadout;
+}
+
+/** Why an armed skill is being unarmed (none of them spends its real cooldown) */
+export type DisarmReason = 'toggle_off' | 'interrupted' | 'owner_death';
+
+/**
+ * A pre-cast armed skill (Divine Aegis, Flick, Solar Wind, Soul Siphon): pressing its key arms
+ * it, and it then waits for its trigger and fires itself. In Classic the key is a toggle: a fresh
+ * press while it is armed unarms it, with ARM_TOGGLE_COOLDOWN_SEC between toggles of that key.
+ */
+export interface ArmedSkillHooks {
+  /** Armed and still waiting for its trigger (false once it has fired) */
+  isArmed: (fighter: Readonly<FighterState>, sim: GameSimulation) => boolean;
+  /** Unarm cleanly: no cooldown spent and no cast flash or sound */
+  disarm: (fighter: FighterState, sim: GameSimulation, reason: DisarmReason) => void;
+  /**
+   * Optional trigger check, run by the sim every input pass while armed. Returns true when it
+   * fired as a cast (the sim then counts it and starts the cooldown unless `cooldownOnEnd`).
+   * Skills whose trigger lives elsewhere (SkillEntity ticks, collision hooks) leave it out.
+   */
+  trigger?: (fighter: FighterState, sim: GameSimulation) => boolean;
 }
 
 /** Result state of the current match ('playing' until a KO or time-up) */
@@ -819,7 +1025,15 @@ export type SimEvent =
   /** Hentopius E: the thrust reaches the far end / the sweep connects at (x, z) */
   | { type: 'tentacle_slap'; team: Team; x: number; z: number; hit: boolean; damage: number }
   /** Hentopius E: a projectile was batted back ('projectile') or a Sunray shoved away ('sunray') */
-  | { type: 'tentacle_deflect'; team: Team; x: number; z: number; kind: 'projectile' | 'sunray' }
+  /** Flick contact: (x, z) is the exact contact point on the C-curve; `segment` the part of the C it touched */
+  | {
+      type: 'tentacle_deflect';
+      team: Team;
+      x: number;
+      z: number;
+      kind: 'projectile' | 'sunray';
+      segment?: 'left' | 'center' | 'right';
+    }
   /** Boar regen tick (Iron Hide toggled off); `label` names the source for the popup */
   | { type: 'regen'; team: Team; x: number; z: number; amount: number; label: string }
   /** A flicked ball ricocheted off a side wall */
@@ -882,15 +1096,33 @@ export type SimEvent =
   | { type: 'hp_cost'; team: Team; x: number; z: number; amount: number; label: string }
   /** Fastboy's Speed of Sound ran out and he cramps up (85% slow for `duration`); `count` rotates the gag line */
   | { type: 'sos_cramp'; team: Team; x: number; z: number; duration: number; count: number }
-  /** Skelly Belly Q: Skeleton Ball landed past midcourt and burst open into a Skeleton */
-  | { type: 'skelly_ball_land'; team: Team; x: number; z: number }
+  /**
+   * Skelly Belly Q: Skeleton Ball burst open into a Skeleton at (x, z) (`team` = the Skeleton's side),
+   * and what stopped it; off an unblocked hit it lands there after its bounce back. `sparedProjId`: a
+   * clash's enemy projectile, which that Skeleton spares (never set while projectile clashing is
+   * disabled; kept for the event shape)
+   */
+  | {
+      type: 'skelly_ball_land';
+      team: Team;
+      x: number;
+      z: number;
+      cause: SkeletonBallBurstCause;
+      sparedProjId?: number;
+    }
+  /** Skelly Belly Q: Skeleton Ball shattered on a back wall (no Skeleton); `team` = Skelly Belly's side */
+  | { type: 'skelly_ball_shatter'; team: Team; x: number; z: number }
   /** Skelly Belly W: Bone Wall burst up from the turf */
   | { type: 'bone_wall_up'; team: Team; x: number; z: number }
   /** Skelly Belly W: Bone Wall took damage without breaking */
   | { type: 'bone_wall_hit'; team: Team; x: number; z: number; hpLeft: number; damage: number }
-  /** Skelly Belly W: Bone Wall broke or expired and released 2 Skeletons */
+  /** Skelly Belly W: Bone Wall broke or expired and released its Skeleton(s) */
   | { type: 'bone_wall_break'; team: Team; x: number; z: number; expired: boolean }
-  /** A Skeleton died to an enemy attack and dropped a Skull Marker at (x, z) */
+  /**
+   * A first-life Skeleton died at (x, z), killed by an enemy attack or crumbling after its last sword
+   * hit, and dropped a Skull Marker: it pops from there back toward its side, scattered across (every
+   * drop bounces; it lands at the SkullMarker's x, z)
+   */
   | { type: 'skeleton_death'; team: Team; x: number; z: number }
   /** A Skull Marker was burned to completion by Hellfire -> Cremated (terminal state) */
   | { type: 'skull_cremated'; team: Team; x: number; z: number }
@@ -915,10 +1147,18 @@ export interface GameStateSnapshot {
   status: MatchStatus;
   winner: Team | 'draw' | null;
   nextEntityId: number;
+  nextSkillEntityId: number;
+  /**
+   * The simulation's seeded RNG (mulberry32 state): the only source of randomness in a match, so the
+   * same seed and inputs replay bit-identically
+   */
+  rngState: number;
   /** Remaining impact-freeze time; simulation movement pauses while > 0 */
   hitstopTimer: number;
   fighters: [FighterState, FighterState];
   fightersHud: [FighterHud, FighterHud];
+  fighterHooks: [FighterHookSummary, FighterHookSummary];
+  skillEntities: SkillEntitySnapshot[];
   projectiles: Projectile[];
   impacts: ImpactEffectState[];
   /**
@@ -932,6 +1172,11 @@ export interface GameStateSnapshot {
   skulls: SkullMarker[];
   /** Pre-allocated Bone Wall pool: BONE_WALL_MAX_PER_TEAM slots per team */
   boneWalls: BoneWall[];
+  /**
+   * Skeleton Balls knocked back off an unblocked hit and still in the air, in the order they were
+   * stopped: inert (no projectiles), each lands and bursts open into its Skeleton (SkeletonBallBounce)
+   */
+  skellyBounces: SkeletonBallBounce[];
 }
 
 export type GameState = GameStateSnapshot;
@@ -971,14 +1216,22 @@ export interface NetMatchSnapshot {
   status: MatchStatus;
   winner: Team | 'draw' | null;
   nextEntityId: number;
+  nextSkillEntityId?: number;
+  /** The host's seeded RNG state (GameStateSnapshot.rngState) */
+  rngState?: number;
   /** Both fighters with every warrior-specific field, statuses and match stats */
   fighters: [FighterState, FighterState];
+  /** Active SkillEntity snapshots & sourceEntityId-scoped hooks */
+  skillEntities?: SkillEntitySnapshot[];
+  skillHooks?: SkillHooksSnapshot;
   /** Live projectiles: balls, planted swords, stealth eyeballs, homing balls, Hellfire walls */
   projectiles: Projectile[];
   winions: NetWinion[];
   skeletons?: NetSkeleton[];
   skulls?: NetSkullMarker[];
   boneWalls?: NetBoneWall[];
+  /** Skeleton Balls still bouncing back to land (GameStateSnapshot.skellyBounces) */
+  skellyBounces?: SkeletonBallBounce[];
   impacts: ImpactEffectState[];
   /** The inputs each fighter last stepped with (taunts stripped): lets a guest extrapolate */
   lastInputs: [PlayerInput, PlayerInput];

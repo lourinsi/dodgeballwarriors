@@ -3,67 +3,143 @@
  * Passive / shared pools, then Q, then W, then E; every skill lists its cooldown first, then its numbers
  * (damage, duration, speed, size...). Rules every warrior shares live in src/engine/constants.ts.
  */
-import { FIGHTER_MOVE_SPEED } from '../../constants';
-import { BOAR_RAGE_HOLD_Z } from './boar_skills';
+import { FIGHTER_MOVE_SPEED, STANDARD_ATTACK_RADIUS } from '../../constants';
 
 /** Base movement speed: the roster-wide FIGHTER_MOVE_SPEED (8.0); nothing in his kit slows him */
 export const SKELLY_BASE_MOVE_SPEED = FIGHTER_MOVE_SPEED;
 
 /**
  * Passive — Skull Markers & Heaven Ascension + pre-allocated per-team entity pool capacities.
- * Every skeleton gets one second life: its first death (an enemy attack, or crumbling after its last
- * sword hit) leaves a persistent Skull Marker at the spot for Requiem to raise. A raised skeleton hunts:
- * it walks straight at its target, never walks off, and lets go only to chase again; when it dies (hit,
- * or after its last swing) it is taken to heaven (no skull).
- * A Q / W skeleton reaching the far baseline past SKELETON_ASCEND_Z unlatched — or losing a latched target
- * (e.g. Cat Leap or escaping SKELETON_LATCH_BREAK_DIST) — also triggers Heaven Ascension with NO skull marker.
+ * A Q skeleton gets one second life: the first time it dies, killed by an enemy attack or crumbling once
+ * it has landed its last sword hit (SKELETON_MAX_HITS, on a fighter, a Mr. Eyeball or a Bone Wall), it
+ * leaves a persistent Skull Marker for Requiem to raise, popped back SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX
+ * toward his own side and up to SKULL_BOUNCE_LATERAL_SPREAD to either side of where it fell (every skull
+ * drop bounces; a back-wall shatter's further). A Bone Wall's skeletons never leave one (Skeleton.noSkull):
+ * the one its break or expiry spawns (W) and the ones it pops under Requiem are taken to heaven however
+ * they end. A raised skeleton (revived from a skull, or
+ * popped by a Bone Wall under Requiem) hunts: it walks straight at its target, never walks off, and lets
+ * go only to chase again; when it dies or crumbles it is taken to heaven (no skull). Straight to heaven
+ * with NO skull marker, whatever its life: a Q / W skeleton walking past SKELETON_ASCEND_Z unlatched, and
+ * the Sacred Sword, a Flick or a Divine Aegis it touches. Losing a latched target (e.g. Cat Leap, escaping
+ * SKELETON_LATCH_BREAK_DIST, or the Mr. Eyeball or Bone Wall it hacked at going down) only makes it let go:
+ * it marches on, latching on again whoever it reaches (the enemy fighter first), its sword hits kept.
  */
-export const SKELETON_MAX_PER_TEAM = 16;
+export const SKELETON_MAX_PER_TEAM = 10;
 /**
  * At most this many Skull Markers (dead skeletons) lie on the field per team: one more and the skull
  * nearest his own baseline (deepest in his half, by court length only; the new one included) flies to
  * heaven to make room
  */
 export const SKULL_MAX_PER_TEAM = 10;
-/** Skull lifecycle: 0.5s burying transition (blocks revive & Hellfire burn), then 1.0s continuous Hellfire burn to Cremated */
+/** Skull lifecycle: 0.5s burying transition (blocks revive & Hellfire burn), then SKULL_BURN_SEC of continuous Hellfire burn to Cremated */
 export const SKULL_TRANSITION_SEC = 0.5;
-export const SKULL_BURN_SEC = 1.0;
+export const SKULL_BURN_SEC = 0.8;
 export const SKULL_RADIUS = 0.25;
+/**
+ * A Skull Marker stays revivable this long once its burying transition ends; unrevived by then it is
+ * taken to heaven (Heaven Ascension, not Cremated). Hellfire burning it first still cremates it.
+ */
+export const SKULL_LIFESPAN_SEC = 12.0;
+/** The last this-many seconds of a skull's lifespan: it crackles and shakes as a warning (render only) */
+export const SKULL_WARNING_SEC = 3.0;
+/** One crackle-and-shake pulse this often through the warning (at 3s, 2s and 1s left) */
+export const SKULL_WARNING_PULSE_INTERVAL_SEC = 1.0;
 export const BONE_WALL_MAX_PER_TEAM = 4;
 /** Past the opponent's 6.2 baseline without latching: a Q / W skeleton ascends to heaven (no skull) */
 export const SKELETON_ASCEND_Z = 6.75;
 
 /**
- * Q Skeleton Ball: lobs along Skelly Belly's lane past the center line into the enemy half and bursts
- * open into 1 Skeleton where it lands. Coming down on the enemy (a raging Boar holding that line) it also
- * deals SKELLY_BALL_DAMAGE, and the Skeleton is still summoned.
+ * Q Skeleton Ball: a regular straight throw down Skelly Belly's lane that ends in 1 Skeleton (always on
+ * Skelly Belly's side, even after a reflect, even when it hits him). It passes straight through enemy
+ * projectiles like any other shot (projectile clashing is disabled: see SKELLY_BALL_CLASH_BOUNCE_MIN
+ * below). Stopped unblocked (hitting a fighter, for SKELLY_BALL_DAMAGE; a Bone Wall or a Mr. Eyeball
+ * taking the hit; reaching a side wall), it lands that impact at once, then is knocked back
+ * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX (seeded) against its travel, in its lane, kept between the
+ * baselines, flying there at SKELLY_BALL_SPEED. Inert in the air (it deals no damage; nothing blocks,
+ * parries, flicks or destroys it; it holds no skeleton slot), it bursts open into its Skeleton where it
+ * lands. A Solar Wind or a Soul Siphon stops it where it is: it bursts there (a Siphon cracks it open,
+ * render only). A returning block (Flick, Divine Aegis) sends it back intact. A back wall (the far one, or his
+ * own once sent back) shatters it with no Skeleton, but one Skull Marker for his side bounces out of
+ * the bones back into the court (SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX), scattered to either side
+ * (see below).
  */
 export const SKELLY_BALL_COOLDOWN_SEC = 1.0;
-export const SKELLY_BALL_SPEED = 11.0;
-export const SKELLY_BALL_RADIUS = 0.45;
-export const SKELLY_BALL_DAMAGE = 5;
-/** Landing line, this far past the center line: exactly where a raging Boar holds (tied to Boar's value) */
-export const SKELLY_BALL_LAND_Z = BOAR_RAGE_HOLD_Z;
-/** Peak height of the lob above the court (visual only: same flight time, same landing spot) */
-export const SKELLY_BALL_LOB_HEIGHT = 3.5;
+export const SKELLY_BALL_SPEED = 9.0;
+/** The standard ball's size (STANDARD_ATTACK_RADIUS), hitbox and drawn ball alike */
+export const SKELLY_BALL_RADIUS = STANDARD_ATTACK_RADIUS;
+export const SKELLY_BALL_DAMAGE = 10;
+/**
+ * Every Skull Marker drop bounces (seeded, never a skull dropped flat where it fell). This range is the
+ * back-wall shatter's alone: its skull pops this far inward from the wall the ball broke on, along the
+ * court's length (uniform between MIN and MAX, from the simulation's seeded RNG; kept between the
+ * baselines), scattered up to SKULL_BOUNCE_LATERAL_SPREAD to either side of its lane. It flies there at
+ * SKELLY_BALL_SPEED, then buries (SKULL_TRANSITION_SEC): unrevivable and unburnable until it has landed
+ * and buried, its SKULL_LIFESPAN_SEC only starting after that. Every other bounce is a shorter hop
+ * (SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back, below). The ranges: 4-5 back-wall skull · 2-3 back
+ * everything else (the 0-1 forward clash pop is disabled with projectile clashing, below).
+ */
+export const SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN = 4.0;
+export const SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX = 5.0;
+/**
+ * Every bounce but the back-wall shatter's, drawn the same way (uniform between MIN and
+ * MAX, seeded): a Skeleton Ball knocked back off an unblocked hit before its Skeleton (a fighter, a
+ * Bone Wall, a Mr. Eyeball, a side wall; see above), straight back down its lane against its travel
+ * with no scatter, and a first-life Q skeleton's Skull Marker, killed or crumbling, popped this far
+ * back toward his own side from where it stood (scattered up to SKULL_BOUNCE_LATERAL_SPREAD, flying
+ * and burying as above). Both are kept between the baselines, flying there at SKELLY_BALL_SPEED.
+ */
+export const SKELLY_NON_BACKWALL_BOUNCE_MIN = 2.0;
+export const SKELLY_NON_BACKWALL_BOUNCE_MAX = 3.0;
+// PROJECTILE CLASHING DISABLED (kept commented, not deleted, in case it returns). In Standard's auto-fire
+// an enemy shot intercepted nearly every Q mid-court: the ball was spent for 0 hero damage while the
+// enemy shot flew on unimpeded, so the Skeleton Ball now passes straight through enemy projectiles like
+// every other shot. With it go the clash's forward pop below, the sim's clash pass
+// (GameSimulation.resolveSkeletonBallClashes), its spared shot (sparedProjId, always 0 now) and the
+// airborne clash flight (skeletonBallVisuals' flyingSkeletonPose). The crack-open VFX it used now plays
+// when a Soul Siphon eats the ball.
+// /**
+//  * A Skeleton Ball clashing with an enemy projectile (cause 'clash'; the enemy shot flies on unharmed
+//  * and spares the Skeleton) cracks open where it was stopped and its Skeleton pops this far FORWARD,
+//  * the way the ball was travelling at the clash (a reflected ball's new way included; two clashing
+//  * Skeleton Balls pop past each other), uniform between MIN and MAX (seeded, one draw), straight down
+//  * its lane, kept between the baselines, flying there at SKELLY_BALL_SPEED (0 lands it on the spot).
+//  */
+// export const SKELLY_BALL_CLASH_BOUNCE_MIN = 0.0;
+// export const SKELLY_BALL_CLASH_BOUNCE_MAX = 1.0;
+/**
+ * A Skull Marker bounce's sideways scatter: uniform within this either side of the lane it took off in
+ * (a second seeded draw, after its distance, which it never changes), a landing past a side wall's
+ * limit (SKELETON_RADIUS inside it) reflected back in off that limit. Not the Skeleton Ball's knock-back.
+ */
+export const SKULL_BOUNCE_LATERAL_SPREAD = 2.0;
 
 /**
  * Summoned Skeleton minion (shared by Q Skeleton Ball, W Bone Wall destruction/expiry, and E Requiem revive).
- * Dies in 1 hit to any enemy attack WITHOUT blocking, stopping, or deflecting that attack, and crumbles
- * right after its SKELETON_MAX_HITS-th sword hit.
+ * Dies in 1 hit to any enemy attack WITHOUT blocking, stopping, or deflecting that attack (a Mr. Eyeball's
+ * eyeball included), and crumbles right after its SKELETON_MAX_HITS-th sword hit. It latches onto the enemy
+ * fighter, or an enemy Mr. Eyeball or Bone Wall it walks into: the fighter always first when in reach (on
+ * the first engage and every re-latch), else the nearest of the others by surface gap (a tie to the lower
+ * entity id). It survives the contact and hacks at it with the same swings (each one counts toward
+ * SKELETON_MAX_HITS); a Bone Wall never lets it through (with its front slots all taken it waits there).
  */
 export const SKELETON_HP = 1;
 export const SKELETON_DAMAGE = 5;
 export const SKELETON_SWING_SEC = 1.0;
-/** Sword hits a skeleton lands before it crumbles (it dies the moment its last swing connects) */
+/**
+ * Sword hits a skeleton lands before it crumbles (it dies the moment its last swing connects). On a Q
+ * skeleton's first life its Skull Marker bounces SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along
+ * the court toward his own side, as when it is killed (seeded, up to SKULL_BOUNCE_LATERAL_SPREAD to
+ * either side, kept between the baselines; flying at SKELLY_BALL_SPEED, then burying where it lands); on
+ * its second, or a Bone Wall's skeleton, it is taken to heaven
+ */
 export const SKELETON_MAX_HITS = 2;
-export const SKELETON_FIRST_SWING_SEC = 0.18;
+export const SKELETON_FIRST_SWING_SEC = 0.2;
 export const SKELETON_SWING_ANIM_SEC = 0.32;
-export const SKELETON_SPEED = 2.5;
+export const SKELETON_SPEED = 3.5;
 export const SKELETON_RADIUS = 0.36;
 /** Live skeletons caught by Sun's Solar Wind shrink over time and burn below this radius */
 export const SKELETON_SOLAR_WIND_MIN_RADIUS = 0.22;
-/** Bowling-swarm / frontal pocket: at most 3 active skeletons may latch on one victim */
+/** Bowling-swarm / frontal pocket: at most 3 active skeletons may latch on one victim (a fighter, a Mr. Eyeball or a Bone Wall) */
 export const SKELETON_MAX_FRONT_SLOTS = 3;
 export const SKELETON_FRONT_DEPTH = 0.88;
 export const SKELETON_FRONT_X_SPREAD = 0.50;
@@ -75,18 +151,39 @@ export const SKELETON_QUEUE_DEPTH = 0.48;
  */
 export const SKELETON_MAX_CHARGE_DEG = 24;
 export const SKELETON_TURN_RAD_PER_SEC = 0.22;
-export const SKELETON_LOCK_AHEAD_Z = 1.8;
+export const SKELETON_LOCK_AHEAD_Z = 2.0;
 /** Extra reach beyond (skel.radius + target.radius) at which a charging skeleton latches into melee */
 export const SKELETON_ENGAGE_RANGE = 0.18;
-/** Center-to-center leash: if the target sprints beyond this distance (or goes airborne), latch breaks -> Heaven Ascension (a raised skeleton chases again) */
+/**
+ * Center-to-center leash: if the target sprints beyond this distance (or goes airborne), the latch breaks:
+ * a Q / W skeleton lets go and marches on toward the far baseline (re-latching whoever it reaches, its
+ * windup back to SKELETON_FIRST_SWING_SEC), a raised skeleton chases again
+ */
 export const SKELETON_LATCH_BREAK_DIST = 2.15;
 
-/** W Bone Wall: 20 HP barrier lasting up to BONE_WALL_DURATION_SEC; spawns 2 Skeletons on break or expiration */
-export const BONE_WALL_COOLDOWN_SEC = 5.0;
+/**
+ * W Bone Wall: a BONE_WALL_MAX_HP HP barrier lasting up to BONE_WALL_DURATION_SEC; spawns
+ * BONE_WALL_SPAWN_SKELETONS Skeleton(s) on break or expiration. Ink splashed on it amplifies every hit
+ * like on a fighter (+1 dmg per stack), and a Hellfire column leaves it burning once it has passed.
+ * Enemy skeletons can't walk through it: they latch onto it and hack at it (SKELETON_DAMAGE a swing).
+ */
+export const BONE_WALL_COOLDOWN_SEC = 6.0;
 export const BONE_WALL_MAX_HP = 20;
-export const BONE_WALL_SPAWN_SKELETONS = 2;
+/**
+ * Skeletons a breaking or expiring Bone Wall spawns: W-credited and marching forward like a Q one (its
+ * HP and SKELETON_MAX_HITS, counted toward the cap, latching the enemy fighter first), but it never
+ * leaves a Skull Marker: killed, crumbled, touched by a Divine Aegis or past the far baseline, it is
+ * taken to heaven (Skeleton.noSkull)
+ */
+export const BONE_WALL_SPAWN_SKELETONS = 1;
 export const BONE_WALL_DURATION_SEC = 3.0;
-export const BONE_WALL_FORWARD_OFFSET = 1.75;
+/**
+ * It always rises on one fixed line across the court, wherever he stands: this far in front of where a
+ * raging Boar of his own team would hold its line (BOAR_RAGE_HOLD_Z from the center line, on his own
+ * side), toward the enemy. Every cast, Boar ally or not; boneWallLineZ (skellyBelly.ts) mirrors it per
+ * team and keeps it between the baselines. In his lane (x kept inside the playable lane).
+ */
+export const BONE_WALL_ALLY_BOAR_OFFSET = 1.0;
 export const BONE_WALL_HALF_WIDTH = 1.25;
 export const BONE_WALL_HALF_DEPTH = 0.34;
 /**
@@ -98,9 +195,9 @@ export const BONE_WALL_SURVIVING_HIT_DEFLECT_DISTANCE = 0.5;
 export const BONE_WALL_SURVIVING_HIT_DEFLECT_DEG = 35;
 
 /**
- * E Requiem (toggle, "aura farming"): no cooldown; ON he moves at 40% speed and OFF at full speed.
- * While ON his arms are spread wide, so he cannot cast Q or W. He revives 1 dead skeleton every
- * REQUIEM_REVIVE_INTERVAL_SEC (closest skull first), and every allied skeleton moves
+ * E Requiem (toggle, "aura farming"): no cooldown; ON he moves at REQUIEM_SPEED_MULT of his speed and OFF
+ * at full speed. While ON his arms are spread wide, so he cannot cast Q or W. He revives 1 dead skeleton
+ * every REQUIEM_REVIVE_INTERVAL_SEC (closest skull first), and every allied skeleton moves
  * REQUIEM_SKELETON_SPEED_MULT times as fast.
  * Toggled OFF or interrupted (e.g. God's Hand): Q and W stay locked another REQUIEM_QW_UNLOCK_SEC while
  * his arms come down. Their cooldowns keep ticking.
@@ -112,3 +209,11 @@ export const REQUIEM_REVIVE_INTERVAL_SEC = 0.5;
 export const REQUIEM_SKELETON_SPEED_MULT = 1.5;
 export const REQUIEM_QW_UNLOCK_SEC = 1.0;
 export const REQUIEM_SPEED_MULT = 0.5;
+/**
+ * ...and each Bone Wall of his standing pops 1 Skeleton every this long while it plays: just outside
+ * its left edge first (his left), then its right, strictly alternating, kept inside the side walls.
+ * Raised by the Requiem and a Bone Wall's (no skull however it ends), counted in the skeleton pool. Each wall's
+ * countdown runs only while ON, keeps its progress across toggles and never starts ready; a wall that
+ * breaks or expires takes its countdown and its side with it.
+ */
+export const REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC = 1.0;

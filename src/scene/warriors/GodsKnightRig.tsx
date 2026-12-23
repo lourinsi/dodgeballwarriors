@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import type { Group, Mesh, MeshBasicMaterial } from 'three';
+import type { Group, Mesh } from 'three';
 import { getTeamPalette } from '../../engine/constants';
 import {
   GK_PARRY_SWING_SEC,
@@ -9,7 +9,7 @@ import {
   GODS_HAND_TELEGRAPH_SEC,
 } from '../../engine/warriors/constants/gods_knight_skills';
 import type { GameSimulation } from '../../engine/simulation';
-import type { Team } from '../../engine/types';
+import type { SkillEntitySnapshot, Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
 import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Chain, Cloth, Cylinder, Torus } from './rigParts';
@@ -20,20 +20,14 @@ const GOLD = '#f2c14e';
 const GOLD_DARK = '#c98a00';
 const AEGIS_FACE = '#1f2440';
 
-/** Aegis held out front (rig space: +z is where he faces) */
-const AEGIS_X = -0.05;
-const AEGIS_Y = 0.72;
-const AEGIS_REACH = 0.5;
-/** A parry swing pushes the shield this much further out... */
-const AEGIS_SWING_REACH = 0.16;
-/** ...and turns it at most this far off straight ahead (rad), toward where the parried attack goes */
+/** Max yaw turn of the left brace arm during a parry swing (rad) */
 const AEGIS_SWING_MAX_YAW = 1.3;
 
 const gold = { color: GOLD, metalness: 0.75, roughness: 0.25, emissive: GOLD_DARK, emissiveIntensity: 0.18 } as const;
 const silver = { color: SILVER, metalness: 0.55, roughness: 0.22 } as const;
 
 /** Divine Aegis: dark round shield with a golden sunburst cross and rim */
-function AegisShield() {
+export function AegisShield() {
   return (
     <group>
       <Cylinder radiusTop={0.42} height={0.06} radialSegments={28} rotation={[Math.PI / 2, 0, 0]} color={AEGIS_FACE} roughness={0.4} castShadow />
@@ -64,10 +58,7 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
   const palette = getTeamPalette(team);
   const capeRef = useRef<(Group | null)[]>([]);
   const visorGlowRef = useRef<Group>(null);
-  const aegisRef = useRef<Group>(null);
   const aegisScaleRef = useRef(0);
-  const aegisGlowRef = useRef<Mesh>(null);
-  const aegisGlowMatRef = useRef<MeshBasicMaterial>(null);
   const bucklerRef = useRef<Group>(null);
   const haloRef = useRef<Group>(null);
   const handGlowRefs = useRef<(Mesh | null)[]>([]);
@@ -75,7 +66,7 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
 
   const animate = useCallback(
     (ctx: RigAnimContext) => {
-      const { t, dt, fighter, isKo, speedNorm, airborne } = ctx;
+      const { t, dt, state, fighter, isKo, speedNorm, airborne } = ctx;
 
       // Cape billows with speed
       capeRef.current.forEach((seg, i) => {
@@ -83,58 +74,45 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
       });
       if (visorGlowRef.current) visorGlowRef.current.visible = !isKo;
 
-      // ---- Parry swing: on each parry the shield snaps out toward where the attack is sent
-      // (the sim keeps that way on the fighter), holds a beat, then eases back to the front ----
-      const swingLeft = isKo ? 0 : (fighter.gkParrySwingTimer ?? 0);
+      // Inspect owned SkillEntities & caster hooks (world Divine Aegis mesh is drawn by SkillEntityLayer)
+      const hooks = state.fighterHooks[fighter.team];
+      let aegisEntity: SkillEntitySnapshot | null = null;
+      let handEntity: SkillEntitySnapshot | null = null;
+      for (const e of state.skillEntities) {
+        if (e.ownerId !== fighter.team || e.state === 'expired') continue;
+        if (e.skillId === 'divine_aegis') aegisEntity = e;
+        else if (e.skillId === 'gods_hand') handEntity = e;
+      }
+
+      const swingLeft = isKo || !aegisEntity ? 0 : Number(aegisEntity.data.swingTimer ?? 0);
       let swing = 0;
       let swingYaw = 0;
-      if (swingLeft > 0) {
+      if (aegisEntity && swingLeft > 0) {
         const p = 1 - swingLeft / GK_PARRY_SWING_SEC;
         const back = Math.min(1, Math.max(0, (p - 0.45) / 0.55));
         swing = p < 0.3 ? 1 - (1 - p / 0.3) ** 3 : 1 - back * back * (3 - 2 * back);
-        // World way into rig space (team 0's rig is turned around: it faces -Z)
         const flip = fighter.team === 0 ? -1 : 1;
-        const yaw = Math.atan2((fighter.gkParrySwingDirX ?? 0) * flip, (fighter.gkParrySwingDirZ ?? 1) * flip);
+        const sdx = Number(aegisEntity.data.swingDirX ?? 0);
+        const sdz = Number(aegisEntity.data.swingDirZ ?? fighter.facingZ);
+        const yaw = Math.atan2(sdx * flip, sdz * flip);
         swingYaw = Math.max(-AEGIS_SWING_MAX_YAW, Math.min(AEGIS_SWING_MAX_YAW, yaw)) * swing;
       }
 
-      // ---- Divine Aegis: big shield raised forward while it is up (and through a parry swing
-      // that broke it, before it drops) ----
-      const shieldUp = fighter.gkShieldUp && !isKo;
-      const shieldShown = shieldUp || swing > 0;
+      const blocking = (hooks.pose === 'block' || aegisEntity !== null) && !isKo;
+      const shieldShown = blocking || swing > 0;
       aegisScaleRef.current += ((shieldShown ? 1 : 0) - aegisScaleRef.current) * Math.min(1, dt * 14);
       const k = aegisScaleRef.current;
-      if (aegisRef.current) {
-        const reach = AEGIS_REACH + AEGIS_SWING_REACH * swing;
-        aegisRef.current.visible = k > 0.03;
-        aegisRef.current.scale.setScalar(k);
-        aegisRef.current.position.set(
-          AEGIS_X + Math.sin(swingYaw) * reach,
-          AEGIS_Y + Math.sin(t * 3) * 0.015 + 0.05 * swing,
-          Math.cos(swingYaw) * reach,
-        );
-        // Face turned to the parry way, rolled into the swing
-        aegisRef.current.rotation.set(-0.12 * swing, swingYaw, -swingYaw * 0.3);
-      }
-      if (aegisGlowRef.current && aegisGlowMatRef.current) {
-        // Active parry window: the glow blazes and throbs fast until the shield drops (eased off
-        // through a swing, so the shield itself reads as it moves)
-        const parrying = shieldUp && fighter.gkParryTimer > 0 ? 1 : 0;
-        aegisGlowMatRef.current.opacity =
-          (0.18 + Math.sin(t * 6) * 0.06 + parrying * (0.4 + Math.sin(t * 24) * 0.12) - swing * 0.15) * k;
-        aegisGlowRef.current.scale.setScalar(1 + Math.sin(t * 6) * 0.04 + parrying * (0.22 + Math.sin(t * 24) * 0.05) - swing * 0.1);
-      }
       if (bucklerRef.current) bucklerRef.current.visible = k < 0.5;
       const armL = refs.armL.current;
       if (armL && k > 0.03) {
-        // Brace the shield arm forward (and swing it with the shield)
         armL.rotation.set(-1.25 * k - 0.2 * swing, 0.35 * k + swingYaw * 0.85, -0.25 + 0.1 * (1 - k));
       }
 
-      // ---- God's Hand: 1) both arms rise slowly overhead, halo swelling; 2) the hand is launched ----
-      const casting = fighter.gkCastTimer > 0 && !isKo;
-      // Seconds into the cast (the sim keeps this on the fighter; fully raised if unknown)
-      const castAge = fighter.gkHandActive ? fighter.gkHandAge : GODS_HAND_CAST_SEC - fighter.gkCastTimer;
+      // ---- Caster prayer pose (God's Hand): driven by generic caster hooks + owned SkillEntity ----
+      const casting = (hooks.castLock || hooks.pose === 'cast') && !isKo;
+      const castAge = handEntity
+        ? handEntity.elapsed
+        : Math.max(0, GODS_HAND_CAST_SEC - hooks.castLockRemaining);
       const raiseP = Math.min(1, castAge / GODS_HAND_RAISE_SEC);
       const launchP = Math.max(0, Math.min(1, (castAge - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
       const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / (GODS_HAND_CAST_SEC - GODS_HAND_TELEGRAPH_SEC)));
@@ -151,8 +129,6 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
         if (glow.visible) glow.scale.setScalar((0.3 + raiseP * 0.9) * (1 + Math.sin(t * 24) * 0.12) * (1 - recoverP));
       }
       if (casting) {
-        // Raise: arms sweep up to a high V over the head (ease-out, a little tremble as they charge).
-        // Launch: they snap forward and down, throwing the hand. Recover: relax.
         const easeOut = 1 - (1 - raiseP) ** 3;
         const thrust = launchP * launchP;
         const raiseX = -2.95 * easeOut;
@@ -160,7 +136,6 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
         const tremble = Math.sin(t * 38) * 0.035 * raiseP * (1 - launchP);
         for (const [ref, side] of [[refs.armL, -1], [refs.armR, 1]] as const) {
           const a = ref.current;
-          // Wide V overhead so the raised arms read clearly beside the helm, closing as they throw
           if (a) a.rotation.set(armX + tremble, 0, side * (0.25 + 0.75 * easeOut * (1 - launchP)));
         }
         if (refs.head.current) refs.head.current.rotation.x = -0.45 * easeOut * (1 - launchP) + 0.2 * thrust * (1 - recoverP);
@@ -220,15 +195,6 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
       {/* Spare sword on the back */}
       <group ref={backSwordRef} position={[0.12, 0.66, -0.26]} rotation={[0.1, 0, 0.55]} scale={0.7}>
         <ProjectileCore visualType="gk_sword" team={team} />
-      </group>
-
-      {/* ===================== DIVINE AEGIS (raised forward) ===================== */}
-      <group ref={aegisRef} position={[AEGIS_X, AEGIS_Y, AEGIS_REACH]} visible={false}>
-        <AegisShield />
-        <mesh ref={aegisGlowRef} position={[0, 0, 0.02]}>
-          <circleGeometry args={[0.62, 32]} />
-          <meshBasicMaterial ref={aegisGlowMatRef} color="#ffe066" transparent opacity={0.2} depthWrite={false} />
-        </mesh>
       </group>
 
       {/* ===================== ARMS ===================== */}

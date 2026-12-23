@@ -28,24 +28,51 @@ export const INK_GLOB_HALF_WIDTH = 0.9;
 export const INK_GLOB_RADIUS = 0.45;
 
 /**
- * W Flick is a toggle: once armed it stays ready until the first enemy attack touches
- * Hentopius, which it flicks away (pressing W again disarms it). The cooldown starts on
- * the flick.
+ * W Flick: armed like a Divine Aegis / Solar Wind. W arms it (no time limit, the cooldown is held);
+ * the first reflectable attack about to reach the C triggers a quick 0.25s C-curve tentacle sweep in
+ * front of Hentopius (along his facing). Its hitbox is live for FLICK_ACTIVE_SEC only: every
+ * reflectable enemy attack that enters the C in that window is flicked back (each one once). The
+ * cooldown starts when the C is cast.
  */
 export const TENTACLE_DEFLECT_COOLDOWN_SEC = 5.0;
-/** A flicked projectile flies 1.25x faster... */
+/** A flicked projectile flies this much faster... */
 export const TENTACLE_DEFLECT_SPEED_MULT = 1.5;
-/** ...and 1.5x larger than it came in */
+/** ...and this much larger than it came in */
 export const FLICK_SIZE_MULT = 1.0;
+/** How long the C-curve hitbox is live (reflects everything entering it) */
+export const FLICK_ACTIVE_SEC = 0.25;
+/** Then a purely cosmetic ink smear fades along the swept arc (no hitbox, no reflection) */
+export const FLICK_INK_SMEAR_SEC = 0.4;
+/** Forward distance from Hentopius to the apex (middle) of the C-curve */
+export const FLICK_OFFSET_DISTANCE = 0.95;
 /**
- * The ball is batted straight at where the opponent stands at that moment (aimed once, not
- * homing). A flicked ball (or a Divine Aegis parry) ricochets off the side walls this many
- * times.
+ * Radius of curvature of the C. Its pivot sits this far behind the apex, so when it equals
+ * FLICK_OFFSET_DISTANCE the C is a ring arc centered on Hentopius
+ */
+export const FLICK_CURVE_RADIUS = 0.95;
+/** Half the angular span of the C, each side of facing */
+export const FLICK_CURVE_HALF_ANGLE_DEG = 70;
+/** Half-thickness of the C band (the attack's own radius is added on top) */
+export const FLICK_CURVE_HALF_THICKNESS = 0.28;
+/**
+ * Contacts within this angle of the C's middle count as its center segment (else left / right).
+ * The segment only shapes the contact flash; it does not steer the return.
+ */
+export const FLICK_CENTER_HALF_ANGLE_DEG = 20;
+/**
+ * A flicked attack goes back to sender: it flies on a straight, angled line from where it was
+ * flicked toward the enemy who threw it (where they stand at that moment, no homing). The line is
+ * clamped to at most this angle off Hentopius's facing.
+ */
+export const FLICK_RETURN_MAX_ANGLE_DEG = 55;
+/**
+ * Flicked projectiles fly straight along their new line: no side-wall ricochets (they leave
+ * the court or hit something). A Divine Aegis parry still ricochets this many times.
  */
 export const FLICK_MAX_BOUNCES = 4;
-/** Length of the flick snap animation */
-export const FLICK_ANIM_SEC = 0.34;
-/** Reach around Hentopius within which Flick sends the nearest enemy skeleton to heaven */
+/** An armed Flick casts its C when an attack will reach the C within this lead (its trigger) */
+export const FLICK_AUTO_TRIGGER_LEAD_SEC = 0.12;
+/** Reach around the C's apex within which casting Flick sends the nearest enemy skeleton to heaven */
 export const FLICK_SKELETON_REACH = 1.25;
 
 /**
@@ -74,12 +101,26 @@ export const TENTACLE_SLAP_HALF_WIDTH = 0.85;
 /** Half-thickness of the sweeping tentacle body (target radius is added on top) */
 export const TENTACLE_SWEEP_HALF_WIDTH = 0.45;
 /**
- * Winions vs the thrust, like Hellfire: the 1st one in the lane dies and the thrust goes on at
- * half damage (halves round up); the 2nd one dies and stops it there (no sweep). Winions only
- * block the initial thrust: once it sweeps, they cannot block or weaken it
+ * Winions vs the thrust: the 1st one in the lane dies and the thrust goes on (nudged aside);
+ * the 2nd one dies and blocks it like any other stop (knocked back, then it sweeps). Tentacle Slap ignores Winion damage and
+ * size reduction (combatHooks WINION mitigation immunity): it always lands at full damage and
+ * full size. Once it sweeps, Winions cannot block it at all
  */
 export const TENTACLE_WINION_ABSORB = 2;
+/** Winion mitigation a thrust would take; Tentacle Slap is immune to it (kept for the immunity check) */
 export const TENTACLE_WINION_DAMAGE_MULT = 0.5;
-/** Hentopius is stunned and slowed this long when his Tentacle Slap is parried or stopped by a sturdy Bone Wall */
+/**
+ * Hentopius is stunned and slowed this long when his Tentacle Slap is stopped by a spatial
+ * defense or a sturdy Bone Wall. (Stop-and-sweep: a blocked thrust halts at the contact, is
+ * knocked back TENTACLE_BLOCK_KNOCKBACK and sweeps from there at full damage.)
+ */
 export const TENTACLE_BLOCKED_STUN_SEC = 0.0;
+/**
+ * Every block (Divine Aegis, Flick, the Winion that stops it, a Bone Wall) knocks the halted
+ * tentacle back this far (world units along its lane) before it sweeps, so the sweep plays out
+ * short of whatever stood behind the block and never reaches the defender
+ */
+export const TENTACLE_BLOCK_KNOCKBACK = 1.0;
+/** Cosmetic: the drawn tentacle recoils from the contact point to its knocked-back reach over this long */
+export const TENTACLE_BLOCK_RECOIL_SEC = 0.1;
 export const TENTACLE_BLOCKED_STUN_ENABLED = false;

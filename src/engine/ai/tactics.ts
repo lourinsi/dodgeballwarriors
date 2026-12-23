@@ -13,7 +13,18 @@ import {
   ULT_WINION_ABSORB,
 } from '../constants';
 import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
-import type { AiDifficulty, BoneWall, FighterState, GameState, Projectile, Skeleton, Team, Winion } from '../types';
+import type {
+  AiDifficulty,
+  BoneWall,
+  FighterLoadout,
+  FighterState,
+  GameState,
+  Projectile,
+  Skeleton,
+  SkillEntitySnapshot,
+  Team,
+  Winion,
+} from '../types';
 import { BOAR_RAGE_HOLD_Z, BOAR_RAGE_SIZE_MULT } from '../warriors/constants/boar_skills';
 import { SOLAR_WIND_RADIUS, SOLAR_WIND_SPEED_MULT } from '../warriors/constants/sun_skills';
 import {
@@ -54,9 +65,10 @@ import {
   WITCH_RITUAL_CD_SPEED_MULT,
   witchRitualContains,
 } from '../warriors/constants/witch_skills';
-import { SUNRAY_TICK_DAMAGE, SUNRAY_TICK_DAMAGE_INCREMENT, SUNRAY_TICK_SEC } from '../warriors/constants/sun_skills';
+import { SUNRAY_TICK_SEC } from '../warriors/constants/sun_skills';
 import { getAbilityId } from '../combatHooks';
 import {
+  REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_REVIVE_INTERVAL_SEC,
   REQUIEM_SKELETON_SPEED_MULT,
   REQUIEM_SPEED_MULT,
@@ -66,10 +78,218 @@ import {
   SKELETON_SPEED,
   SKULL_MAX_PER_TEAM,
 } from '../warriors/constants/skelly_belly_skills';
-import { getWarriorDefinition } from '../warriors/registry';
+import { getWarriorDefinition, getWarriorLoadout } from '../warriors/registry';
 import { STANDARD_LEAP_DURATION_SEC } from '../warriors/standardKit';
 import { tentacleWhipEndZ, tentacleWhipStartZ } from '../warriors/tentacle';
-import { sunrayBeam, sunrayHitsBody } from '../warriors/sunray';
+import { sunrayBeam, sunrayHitsBody, sunrayTickDamage } from '../warriors/sunray';
+
+// =====================================================================================
+// Loadout & SkillEntity Sensing Helpers (Tag + Position Driven)
+// =====================================================================================
+
+/** Canonical `{ Q, W, E }` skillId loadout for a fighter (reads `fighter.loadout` or registry definition). */
+export function loadoutOf(fighter: Readonly<FighterState>): FighterLoadout {
+  if (fighter.loadout) return fighter.loadout;
+  const w = getWarriorLoadout(fighter.warriorId);
+  return { Q: w.Q.skillId, W: w.W ? w.W.skillId : null, E: w.E.skillId };
+}
+
+/** True when `team` currently holds a `sourceEntityId`-scoped `castLock`. */
+export function hasFighterCastLock(state: Readonly<GameState>, team: Team): boolean {
+  return Boolean(state.fighterHooks?.[team]?.castLock);
+}
+
+/** Remaining duration (s) on `team`'s `sourceEntityId`-scoped `castLock` (0 when unlocked). */
+export function fighterCastLockRemaining(state: Readonly<GameState>, team: Team): number {
+  const hooks = state.fighterHooks?.[team];
+  return hooks?.castLock ? Math.max(0, hooks.castLockRemaining) : 0;
+}
+
+export interface BlockerEntityRead {
+  readonly entity: SkillEntitySnapshot;
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+  readonly parryTimer: number;
+}
+
+/** Inspects `state.skillEntities` for an active `'blocker'` SkillEntity owned by `ownerTeam`. */
+export function findActiveBlockerEntity(
+  state: Readonly<GameState>,
+  ownerTeam: Team,
+): BlockerEntityRead | null {
+  const entities = state.skillEntities;
+  if (!entities) return null;
+  for (const e of entities) {
+    if (e.ownerId !== ownerTeam || e.state !== 'active' || !e.tags.includes('blocker')) continue;
+    const radius =
+      e.hitbox.kind === 'circle'
+        ? e.hitbox.radius
+        : e.hitbox.kind === 'rect'
+          ? e.hitbox.halfWidth
+          : state.fighters[ownerTeam].radius;
+    return {
+      entity: e,
+      x: e.position.x,
+      z: e.position.z,
+      radius,
+      parryTimer: Math.max(0, Number(e.data.parryTimer ?? 0)),
+    };
+  }
+  return null;
+}
+
+export interface ReflectorEntityRead {
+  readonly entity: SkillEntitySnapshot;
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+}
+
+/** Inspects `state.skillEntities` for an active `'reflector'` SkillEntity owned by `ownerTeam`. */
+export function findActiveReflectorEntity(
+  state: Readonly<GameState>,
+  ownerTeam: Team,
+): ReflectorEntityRead | null {
+  const entities = state.skillEntities;
+  if (!entities) return null;
+  for (const e of entities) {
+    if (e.ownerId !== ownerTeam || e.state !== 'active' || !e.tags.includes('reflector')) continue;
+    const radius =
+      e.hitbox.kind === 'circle'
+        ? e.hitbox.radius
+        : e.hitbox.kind === 'rect'
+          ? e.hitbox.halfWidth
+          : state.fighters[ownerTeam].radius;
+    return { entity: e, x: e.position.x, z: e.position.z, radius };
+  }
+  return null;
+}
+
+export interface CancelerThreatRead {
+  readonly entity: SkillEntitySnapshot;
+  readonly x: number;
+  readonly z: number;
+  readonly age: number;
+  readonly edge: -1 | 0 | 1;
+  readonly halfExtentX: number;
+  readonly resolved: boolean;
+}
+
+/**
+ * Inspects `state.skillEntities` for a telegraphed `'canceler'` SkillEntity owned by `ownerTeam`.
+ * When `includeResolved` is false (default), returns only threats that have not yet landed.
+ */
+export function findActiveCancelerThreat(
+  state: Readonly<GameState>,
+  ownerTeam: Team,
+  includeResolved = false,
+): CancelerThreatRead | null {
+  const entities = state.skillEntities;
+  if (!entities) return null;
+  for (const e of entities) {
+    if (e.ownerId !== ownerTeam || e.state === 'expired' || !e.tags.includes('canceler')) continue;
+    const resolved = Boolean(e.data.resolved) || e.state === 'fading';
+    if (resolved && !includeResolved) continue;
+    const rawEdge = Number(e.data.edge ?? 0);
+    const edge: -1 | 0 | 1 =
+      rawEdge < 0
+        ? -1
+        : rawEdge > 0
+          ? 1
+          : e.hitbox.kind === 'rect'
+            ? e.position.x < 0
+              ? -1
+              : 1
+            : 0;
+    const halfExtentX =
+      e.hitbox.kind === 'circle'
+        ? e.hitbox.radius
+        : e.hitbox.kind === 'rect'
+          ? e.hitbox.halfWidth
+          : edge === 0
+            ? GODS_HAND_RADIUS
+            : GODS_HAND_PUNCH_HALF_WIDTH;
+    return {
+      entity: e,
+      x: e.position.x,
+      z: e.position.z,
+      age: e.elapsed,
+      edge,
+      halfExtentX,
+      resolved,
+    };
+  }
+  return null;
+}
+
+export interface ExtendingSweepThreatRead {
+  readonly entity: SkillEntitySnapshot;
+  readonly laneX: number;
+  readonly tipX: number;
+  readonly elapsed: number;
+  readonly duration: number;
+  readonly thrustResolved: boolean;
+  readonly sweepHit: boolean;
+  readonly blockedAt: number;
+  readonly sizeMult: number;
+  readonly halfWidth: number;
+  readonly winionsKilled: number;
+  readonly wallPassedId: number;
+  readonly activeThreat: boolean;
+}
+
+/**
+ * Inspects `state.skillEntities` for an owned `'extending'` / `'sweep'` (or retracting whip)
+ * SkillEntity by tag, lifecycle state, and hitbox geometry.
+ */
+export function findActiveExtendingSweepEntity(
+  state: Readonly<GameState>,
+  ownerTeam: Team,
+): ExtendingSweepThreatRead | null {
+  const entities = state.skillEntities;
+  if (!entities) return null;
+  for (const e of entities) {
+    if (e.ownerId !== ownerTeam || e.state === 'expired') continue;
+    const isWhipEntity =
+      e.tags.includes('extending') ||
+      e.tags.includes('sweep') ||
+      e.state === 'extending' ||
+      e.state === 'sweeping' ||
+      (e.state === 'retracting' && e.skillId === 'tentacle_slap');
+    if (!isWhipEntity) continue;
+    const sizeMult = Number(e.data.sizeMult ?? 1);
+    const laneX = Number(e.data.laneX ?? e.position.x);
+    const tipX = Number(e.data.tipX ?? laneX);
+    const blockedAt = Number(e.data.blockedAt ?? -1);
+    const sweepHit = Boolean(e.data.sweepHit);
+    const thrustResolved = Boolean(e.data.thrustResolved);
+    const halfWidth =
+      e.hitbox.kind === 'ray'
+        ? e.hitbox.halfWidth
+        : e.hitbox.kind === 'arc'
+          ? e.hitbox.halfThickness
+          : TENTACLE_SLAP_HALF_WIDTH * sizeMult;
+    const activeThreat =
+      (e.tags.includes('extending') || e.tags.includes('sweep')) && blockedAt < 0 && !sweepHit;
+    return {
+      entity: e,
+      laneX,
+      tipX,
+      elapsed: e.elapsed,
+      duration: e.duration,
+      thrustResolved,
+      sweepHit,
+      blockedAt,
+      sizeMult,
+      halfWidth,
+      winionsKilled: Number(e.data.winionsKilled ?? 0),
+      wallPassedId: Number(e.data.wallPassedId ?? 0),
+      activeThreat,
+    };
+  }
+  return null;
+}
 
 /** Remaining time before a fighter can use any cast ability again. */
 export function abilityLockTime(fighter: Readonly<FighterState>): number {
@@ -104,18 +324,20 @@ export function isSupersonicBolt(p: Readonly<Projectile>): boolean {
 export function bigHitIn(state: Readonly<GameState>, foe: Readonly<FighterState>): number {
   if (state.projectiles.some((p) => p.ownerTeam === foe.team && isBigShot(p) && p.isSpecial !== true)) return 0;
   const castReady = (cooldown: number) => Math.max(cooldown, abilityLockTime(foe));
-  switch (foe.warriorId) {
-    case 'sun':
+  switch (loadoutOf(foe).E) {
+    case 'sunray':
       return foe.sunrayTimer > 0 ? 0 : castReady(foe.ultCooldown);
-    case 'fastboy':
+    case 'speed_of_sound':
       return foe.sosChanneling || foe.speedOfSoundTimer > 0
         ? 0
         : Math.max(abilityLockTime(foe), Math.min(foe.ultCooldown, foe.wCooldown));
-    case 'gods_knight':
-      return foe.gkCastTimer > 0 || (foe.gkHandActive && !foe.gkHandResolved) ? 0 : castReady(foe.ultCooldown);
-    case 'hentopius':
-      return foe.tentacleWhipTimer > 0 ? 0 : castReady(foe.ultCooldown);
-    case 'boar':
+    case 'gods_hand':
+      return hasFighterCastLock(state, foe.team) || findActiveCancelerThreat(state, foe.team) !== null
+        ? 0
+        : castReady(foe.ultCooldown);
+    case 'tentacle_slap':
+      return findActiveExtendingSweepEntity(state, foe.team) !== null ? 0 : castReady(foe.ultCooldown);
+    case 'rage':
       return foe.boarRageTimer > 0 || foe.boarDashingMid || foe.boarDashingHome ? 0 : castReady(foe.ultCooldown);
     default:
       return Infinity;
@@ -127,13 +349,18 @@ export function bigHitIn(state: Readonly<GameState>, foe: Readonly<FighterState>
  * under half speed (a channel's crawl, a slow, a cramp) - so shots lined up on them land. A
  * raging Boar is his own case (the AI melts or avoids him).
  */
-export function isPinned(state: Readonly<GameState>, foe: Readonly<FighterState>): boolean {
+export function isPinned(
+  state: Readonly<GameState>,
+  foe: Readonly<FighterState>,
+  ignoreCastLock = false,
+): boolean {
   if (state.fightersHud[foe.team].boarRaging) return false;
+  const hooks = state.fighterHooks?.[foe.team];
   return (
     foe.sunrayTimer > 0 ||
-    foe.gkCastTimer > 0 ||
+    (!ignoreCastLock && hasFighterCastLock(state, foe.team)) ||
     foe.demzoGulpingSunray ||
-    currentMoveSpeed(foe) < getWarriorDefinition(foe.warriorId).baseMoveSpeed * 0.45
+    currentMoveSpeed(foe, hooks) < getWarriorDefinition(foe.warriorId).baseMoveSpeed * 0.45
   );
 }
 
@@ -377,8 +604,10 @@ export function handEscapeSpots(
   bodyRadius: number,
   lo: number,
   hi: number,
+  halfExtentOverride?: number,
 ): number[] {
-  const reach = (edge === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH) + bodyRadius;
+  const reach =
+    (halfExtentOverride ?? (edge === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH)) + bodyRadius;
   if (Math.abs(meX - handX) >= reach + HAND_ESCAPE_PAD) return [];
   const spots: number[] = [];
   for (const side of [-1, 1]) {
@@ -641,26 +870,27 @@ const AEGIS_STEP_IN = 0.8;
  */
 export function predictedParries(state: Readonly<GameState>, team: Team): Array<{ proj: Projectile; tta: number }> {
   const me = state.fighters[team];
-  const gk = state.fighters[team === 0 ? 1 : 0];
+  const enemyTeam: Team = team === 0 ? 1 : 0;
+  const blocker = findActiveBlockerEntity(state, enemyTeam);
   const out: Array<{ proj: Projectile; tta: number }> = [];
-  if (gk.warriorId !== 'gods_knight' || !gk.gkShieldUp) return out;
+  if (!blocker) return out;
   for (const p of state.projectiles) {
     if (p.ownerTeam !== team || p.vz === 0 || p.flickedAt !== undefined || p.isStuckSword || p.isSpecial) continue;
-    // A Skeleton Ball lands short of his baseline and never reaches him
+    // A Skeleton Ball is never parried back: the Aegis blocks it and it bursts open in front of the shield
     if (p.unblockableByShield || p.isSkeletonBall) continue;
-    const contactZ = gk.z - Math.sign(p.vz) * (gk.radius + p.radius);
+    const contactZ = blocker.z - Math.sign(p.vz) * (blocker.radius + p.radius);
     const tIn = (contactZ - p.z) / p.vz;
     if (tIn < 0) continue;
     const hitX = ballXAfter(p, tIn);
-    if (Math.abs(hitX - gk.x) > gk.radius + p.radius + AEGIS_STEP_IN) continue;
+    if (Math.abs(hitX - blocker.x) > blocker.radius + p.radius + AEGIS_STEP_IN) continue;
     const speed = Math.hypot(p.vx, p.vz) * GK_DEFLECT_SPEED_MULT;
-    const back = predictAegisParryX(gk.x, hitX, contactZ, me.z, p.radius);
+    const back = predictAegisParryX(blocker.x, hitX, contactZ, me.z, p.radius);
     const vz = -Math.sign(p.vz) * Math.max(0.1, speed * back.cos);
     const tta = tIn + Math.abs(me.z - contactZ) / Math.abs(vz);
     out.push({
       proj: {
         ...p,
-        ownerTeam: gk.team,
+        ownerTeam: enemyTeam,
         x: back.x,
         z: me.z - vz * tta,
         vx: 0,
@@ -761,13 +991,13 @@ export const STEALTH_SENSE: Readonly<Record<AiDifficulty, StealthSense>> = {
 
 /**
  * Enemy attacks flying at `team` right now, hidden eyeballs included: what splits a player's
- * attention (a Skeleton Ball lands short of the baseline, a planted sword stays put: neither counts)
+ * attention (a planted sword stays put: it does not count)
  */
 export function attacksAt(state: Readonly<GameState>, team: Team): number {
   const lineZ = state.fighters[team].z;
   let n = 0;
   for (const p of state.projectiles) {
-    if (p.ownerTeam === team || p.vz === 0 || p.isStuckSword || p.isSkeletonBall) continue;
+    if (p.ownerTeam === team || p.vz === 0 || p.isStuckSword) continue;
     if ((lineZ - p.z) / p.vz > 0) n += 1;
   }
   return n;
@@ -850,9 +1080,10 @@ export function nextSpitIn(w: Readonly<Winion>, owner: Readonly<FighterState>): 
 
 /**
  * Which of `balls` (sorted by arrival) our own Bone Walls stop before they reach us.
- * Models the 20 HP wall pool: standard shots with damage <= remainingHp are stopped/consumed;
+ * Models the BONE_WALL_MAX_HP wall pool: standard shots with damage <= remainingHp are stopped/consumed;
  * shots with damage > remainingHp break through unreduced; GK Sword sticks when damage < remainingHp;
- * Hellfire ticks and only flames out on its 3rd guard tick.
+ * Hellfire ticks and only flames out on its 3rd guard tick. Ink on a wall amplifies every hit on it
+ * (+1 per stack), as on a fighter.
  */
 export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): Set<Projectile> {
   const guarded = new Set<Projectile>();
@@ -878,23 +1109,25 @@ export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: r
       const remainingHp = wall.hp - (usedHp.get(wall.id) ?? 0);
       if (remainingHp <= 0) continue;
       if (abilityId === 'hellfire') {
+        const tickDamage = inkedWallHit(wall, p.damage);
         const ticksLeft = Math.max(1, HELLFIRE_GUARD_ABSORB - guardsPassed);
-        const ticksNeededToBreak = Math.ceil(remainingHp / Math.max(1, p.damage));
+        const ticksNeededToBreak = Math.ceil(remainingHp / Math.max(1, tickDamage));
         const ticksApplied = Math.min(ticksLeft, ticksNeededToBreak);
-        usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + ticksApplied * p.damage);
+        usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + ticksApplied * tickDamage);
         guardsPassed += ticksApplied;
         if (guardsPassed >= HELLFIRE_GUARD_ABSORB) {
           guarded.add(p);
           break;
         }
       } else if (abilityId === 'gk_sword') {
-        usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + Math.min(remainingHp, p.damage));
-        if (p.damage < remainingHp) {
+        const impact = inkedWallHit(wall, p.damage);
+        usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + Math.min(remainingHp, impact));
+        if (impact < remainingHp) {
           guarded.add(p);
           break;
         }
       } else {
-        const hitDamage = p.isInk ? 1 : p.damage;
+        const hitDamage = inkedWallHit(wall, p.isInk ? 1 : p.damage);
         usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + Math.min(remainingHp, hitDamage));
         if (hitDamage <= remainingHp) {
           guarded.add(p);
@@ -906,9 +1139,16 @@ export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: r
   return guarded;
 }
 
+/** A hit's damage on a Bone Wall, its Ink stacks included (+1 each on any damaging hit) */
+export function inkedWallHit(wall: Readonly<BoneWall>, damage: number): number {
+  return damage > 0 ? damage + wall.inkStacks : damage;
+}
+
 /**
  * Whether every Winion/Bone Wall on a Sunray lane will expire naturally before the beam can
- * burn through it. Skilled Sun AIs can wait for those blockers rather than spend a ray.
+ * burn through it. Skilled Sun AIs can wait for those blockers rather than spend a ray. Sunray
+ * ramps per target, so a wall's ticks count up from its own stacks (none before the beam reaches
+ * it: base damage first), never from how long the beam has been on.
  */
 export function sunrayBlockerWillExpireBeforeBreak(
   state: Readonly<GameState>,
@@ -934,7 +1174,7 @@ export function sunrayBlockerWillExpireBeforeBreak(
     let remaining = wall.hp;
     let ticks = 0;
     while (remaining > 0 && ticks < 20) {
-      remaining -= SUNRAY_TICK_DAMAGE + ticks * SUNRAY_TICK_DAMAGE_INCREMENT;
+      remaining -= inkedWallHit(wall, sunrayTickDamage(wall.sunrayStacks + ticks));
       ticks += 1;
     }
     if (wall.maxDuration - wall.age > Math.max(1, ticks) * SUNRAY_TICK_SEC) return false;
@@ -955,30 +1195,38 @@ export function tentacleWouldBeStunnedByWall(
   const endZ = tentacleWhipEndZ(targetZ, dir);
   const span = Math.abs(endZ - startZ);
   if (span <= 1e-3) return false;
+  const activeSlap = findActiveExtendingSweepEntity(state, hen.team);
+  const sizeMult = activeSlap ? activeSlap.sizeMult : 1;
   for (const wall of state.boneWalls) {
     if (!wall.active || wall.ownerTeam === hen.team) continue;
-    if (Math.abs(wall.x - laneX) > TENTACLE_SLAP_HALF_WIDTH * hen.tentacleSizeMult + wall.halfWidth) continue;
+    if (Math.abs(wall.x - laneX) > TENTACLE_SLAP_HALF_WIDTH * sizeMult + wall.halfWidth) continue;
     const nearWall = ((wall.z - dir * wall.halfDepth) - startZ) * dir;
     if (nearWall < 0 || nearWall > span) continue;
-    if (wall.hp > TENTACLE_SLAP_DAMAGE) return true;
+    if (wall.hp > inkedWallHit(wall, TENTACLE_SLAP_DAMAGE)) return true;
   }
   return false;
 }
 
 /**
- * An enemy Tentacle Slap thrust (by `hen`) gets stopped by `team`'s guards before it lands: each
- * of our Winions and Bone Walls in its lane guards it once, Mr. Eyeball style (the 1st halves it,
- * the 2nd stops it), counted on top of the guards it already went through
+ * An enemy `'extending'` / `'sweep'` SkillEntity thrust gets blocked by `team`'s guards before it
+ * lands: the 2nd of our Winions in its lane blocks it (counted on top of the ones it already went
+ * through), and any Bone Wall in its lane blocks it outright. A blocked thrust is knocked back
+ * before it sweeps, so it reaches neither us nor our sweep zone behind the block.
  */
-export function slapSoakedBy(state: Readonly<GameState>, team: Team, hen: Readonly<FighterState>): boolean {
-  const laneHalf = TENTACLE_SLAP_HALF_WIDTH * hen.tentacleSizeMult;
-  let guards = hen.tentacleWinionsKilled;
+export function slapSoakedBy(
+  state: Readonly<GameState>,
+  team: Team,
+  slap: Readonly<ExtendingSweepThreatRead> | null,
+): boolean {
+  if (!slap) return false;
+  const laneHalf = TENTACLE_SLAP_HALF_WIDTH * slap.sizeMult;
+  let guards = slap.winionsKilled;
   for (const w of state.winions) {
-    if (w.active && w.ownerTeam === team && Math.abs(w.x - hen.tentacleLaneX) <= laneHalf + w.radius) guards += 1;
+    if (w.active && w.ownerTeam === team && Math.abs(w.x - slap.laneX) <= laneHalf + w.radius) guards += 1;
   }
   for (const bw of state.boneWalls) {
-    if (!bw.active || bw.ownerTeam !== team || bw.id === hen.tentacleWallPassedId) continue;
-    if (Math.abs(bw.x - hen.tentacleLaneX) <= laneHalf + bw.halfWidth) guards += 1;
+    if (!bw.active || bw.ownerTeam !== team || bw.id === slap.wallPassedId) continue;
+    if (Math.abs(bw.x - slap.laneX) <= laneHalf + bw.halfWidth) return true;
   }
   return guards >= TENTACLE_WINION_ABSORB;
 }
@@ -1015,7 +1263,8 @@ export const SKELETON_HORIZON_SEC = 2.5;
 /**
  * An enemy skeleton, read like a ball: where it crosses our line and when (`tta` 0: within
  * reach or latched), how wide its latch reach is there, and how long it takes to pass. A latched
- * one gives up (taken to heaven) once we get `escapeHalf` away from it on our line. A `hunter`
+ * one lets go once we get `escapeHalf` away from it on our line, then marches on like any other
+ * (out of its path it walks off past our baseline; back in it, it latches on again). A `hunter`
  * (raised by Requiem) walks straight at us instead: it arrives wherever we are, and never gives
  * up or walks off, so there is no lane to leave and no running it off (shoot it, or stop it).
  */
@@ -1041,7 +1290,8 @@ export function enemySkeletons(state: Readonly<GameState>, me: Readonly<FighterS
     const breakDist = SKELETON_LATCH_BREAK_DIST + Math.max(0, me.radius - FIGHTER_RADIUS);
     const escapeHalf = Math.sqrt(Math.max(0.01, breakDist * breakDist - dz * dz)) + 0.2;
     const hunter = s.revived;
-    if (s.latched) {
+    // Latched on us (one hacking at a Mr. Eyeball of ours is read as on its way: it comes on once that is gone)
+    if (s.latched && s.latchTargetId === 0) {
       out.push({ id: s.id, x: s.x, arrivalX: s.x, tta: 0, half: reach, stay: Infinity, latched: true, escapeHalf, hunter });
       continue;
     }
@@ -1066,7 +1316,7 @@ export function enemySkeletons(state: Readonly<GameState>, me: Readonly<FighterS
   return out.sort((a, b) => a.tta - b.tta);
 }
 
-/** A skeleton lane as a timed lane (latched: the stretch it chases us within until it gives up) */
+/** A skeleton lane as a timed lane (latched: the stretch it chases us within until it lets go) */
 export function skeletonLane(r: Readonly<SkeletonRead>, soft: boolean): TimedLane {
   const lane = r.latched
     ? { a: r.x - r.escapeHalf, b: r.x + r.escapeHalf, from: 0, to: Infinity, cost: SKELETON_DAMAGE, tick: 0 }
@@ -1087,8 +1337,8 @@ export function hunterAtUs(reads: readonly SkeletonRead[]): boolean {
 
 /**
  * Getting clear of enemy skeletons when no ball needs dodging: run from one latched on us (it
- * gives up once we are far enough: taken to heaven, no skull left), or step out of the lane of
- * one about to latch, to the best spot that also keeps out of the balls' lanes (`ballLanes`).
+ * lets go once we are far enough and marches on, its lane then kept clear like any other), or step
+ * out of the lane of one about to latch, to the best spot that also keeps out of the balls' lanes (`ballLanes`).
  * Hunters are left out: they follow us anywhere. Returns the x to go to, or null (no skeleton needs it).
  */
 export function skeletonEscapeX(
@@ -1130,10 +1380,17 @@ export function skeletonEscapeX(
 //
 // The plan is an army call, not a trickle, and the same in Auto and Classic: farm skulls first
 // (Skeleton Balls on cooldown while he dodges, and he hides behind the Bone Wall whenever it
-// stands; the wall goes up whenever W is ready, as Auto casts it), and only once the field holds
-// an army of skulls raise it all at once, right after a fresh Bone Wall rises to guard him while
-// he crawls. Once on, it plays until every skull is up: stopping early costs the arms-down lock
-// and a fresh start (the revive countdown never starts ready), more than the crawl does.
+// stands; the wall goes up whenever W is ready, as Auto casts it). It only goes on when it pays:
+// a Bone Wall of his standing in his lane (it pops a Skeleton every
+// REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC while it plays, and covers the crawl), or REQUIEM_PAYOFF_SKULLS
+// skulls ready to raise once the army is there (or the clock, or a skull timing out, calls it).
+// One or two skulls never do, about to time out or not: they are not worth the crawl and the tied
+// hands. Once on, it plays while it pays (skulls left to raise, or a wall of his standing):
+// stopping early costs the arms-down lock and a fresh start (the countdowns never start ready).
+// His skeletons alone never keep it on: they fight on without it (a raised hunter still chases),
+// only without its REQUIEM_SKELETON_SPEED_MULT boost, while he gets his full speed and Skeleton Balls
+// back. With neither left it goes off at once, the same at every difficulty (a plan, read off the
+// live state: no late look, no hesitation); only dropping the crawl for a hit or a fist is a reaction.
 // =====================================================================================
 
 /**
@@ -1147,6 +1404,14 @@ export const REQUIEM_LOW_HP = 50;
 export const REQUIEM_LOW_HP_ARMY = 4;
 /** Hunters still out (an army raised a moment ago, the Requiem dropped to dodge) and this many skulls left: finish raising it */
 export const REQUIEM_RESUME_SKULLS = 2;
+/**
+ * A Requiem with no wall of his to pop Skeletons pays for its crawl and tied hands only with at least
+ * this many skulls ready to raise (buried, see revivableSkulls): one or two never start it, about to
+ * time out or not
+ */
+export const REQUIEM_PAYOFF_SKULLS = 3;
+/** A Bone Wall of his pays for a Requiem while it stands long enough for this many of its pops */
+export const REQUIEM_WALL_PAYOFF_POPS = 2;
 /** Skulls are worth nothing at the buzzer: late in the match, raise what lies there (at least this many)... */
 export const REQUIEM_LATE_MIN_SKULLS = 2;
 /** ...once the clock is down to the raising itself plus this long (the hunters still have to walk and swing) */
@@ -1188,6 +1453,34 @@ export function wallCoversRequiem(wall: Readonly<BoneWall> | null): boolean {
 }
 
 /**
+ * Our skulls a Requiem could raise right now: on the ground and buried (not still flying off a back
+ * wall or burying), not cremated
+ */
+export function revivableSkulls(state: Readonly<GameState>, team: Team): number {
+  let n = 0;
+  for (const sk of state.skulls) {
+    if (sk.active && sk.ownerTeam === team && sk.state !== 'transitioning' && sk.state !== 'cremated') n++;
+  }
+  return n;
+}
+
+/**
+ * A Bone Wall of ours pays for a Requiem started now, with safe spacing: it can still take a hit,
+ * stands long enough for REQUIEM_WALL_PAYOFF_POPS of its pops (the first comes
+ * REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC after the call), and he stands in its lane (`x`), behind it
+ * for the crawl
+ */
+export function wallPaysRequiem(wall: Readonly<BoneWall> | null, x: number): boolean {
+  return (
+    wall !== null &&
+    wall.active &&
+    wall.hp > 0 &&
+    wall.maxDuration - wall.age >= REQUIEM_WALL_PAYOFF_POPS * REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC &&
+    Math.abs(x - wall.x) <= wall.halfWidth
+  );
+}
+
+/**
  * Skulls the army waits for at `hp`: `army` (REQUIEM_ARMY_SKULLS at full skill; the scripted
  * Chill / Normal call theirs sooner), down to REQUIEM_LOW_HP_ARMY once he is at REQUIEM_LOW_HP
  * or less (skulls are worth nothing to a beaten Skelly Belly)
@@ -1196,49 +1489,66 @@ export function requiemArmyAt(hp: number, army = REQUIEM_ARMY_SKULLS): number {
   return hp <= REQUIEM_LOW_HP ? Math.min(army, REQUIEM_LOW_HP_ARMY) : army;
 }
 
-/**
- * Skelly Belly has no straight shot: his Skeleton Ball lands past midcourt (the raging-Boar line)
- * and the skeleton walks in at an angle (up to SKELETON_MAX_CHARGE_DEG off straight: it still
- * latches on from ~3 lanes away). So he never needs to share the opponent's lane, where their straight balls fly (a ball's
- * reach is ~1.15 either side of the thrower). With no Bone Wall to stand behind he keeps this far
- * off it, and the balls he would have had to dodge go past (dodging is what sloppy players can't do).
- */
-export const SKELLY_OFF_LANE = 2.2;
-
-/**
- * Where Skelly Belly stands off the opponent's lane: SKELLY_OFF_LANE to our side of them, or the
- * other side when the wall is in the way (crossing once beats being pinned against the wall in
- * their lane). `lo` / `hi`: the court edges he may stand at.
- */
-export function offLaneX(myX: number, foeX: number, lo: number, hi: number): number {
-  const side = myX >= foeX ? 1 : -1;
-  const spot = foeX + side * SKELLY_OFF_LANE;
-  if (spot >= lo && spot <= hi) return spot;
-  const other = foeX - side * SKELLY_OFF_LANE;
-  if (other >= lo && other <= hi) return other;
-  return side > 0 ? hi : lo;
-}
-
 /** Late enough that whatever skulls lie on the field are raised now, wall or no wall */
 export function requiemLate(skulls: number, timeRemaining: number): boolean {
   return skulls >= REQUIEM_LATE_MIN_SKULLS && timeRemaining <= skulls * REQUIEM_REVIVE_INTERVAL_SEC + REQUIEM_LATE_SLACK_SEC;
 }
 
 /**
- * Enough skulls lie on the field to call the army: `army` of them (see requiemArmyAt; capped by
- * what the field can hold), the rest of an army whose hunters are still out, or whatever is
- * there once the clock is running out
+ * Slack on top of the raising itself before a skull would time out (SKULL_LIFESPAN_SEC): the
+ * Requiem goes on once the soonest skull to ascend has no more than this left past the time it
+ * takes to raise them all (the revive countdown never starts ready, and nearest skulls go first)
  */
-export function requiemArmyReady(skulls: number, hunters: boolean, timeRemaining: number, army = REQUIEM_ARMY_SKULLS): boolean {
-  if (skulls >= Math.min(army, SKULL_MAX_PER_TEAM)) return true;
-  if (hunters && skulls >= REQUIEM_RESUME_SKULLS) return true;
-  return requiemLate(skulls, timeRemaining);
+export const REQUIEM_EXPIRY_SLACK_SEC = 1.5;
+
+/**
+ * Seconds until the first of `team`'s revivable Skull Markers times out unrevived (its
+ * `lifeTimer`), Infinity with none. Skulls still being buried have not started their lifespan.
+ */
+export function soonestSkullExpiry(state: Readonly<GameState>, team: Team): number {
+  let soonest = Infinity;
+  for (const sk of state.skulls) {
+    if (!sk.active || sk.ownerTeam !== team || sk.state === 'transitioning' || sk.state === 'cremated') continue;
+    if (sk.lifeTimer < soonest) soonest = sk.lifeTimer;
+  }
+  return soonest;
 }
 
 /**
- * A Requiem worth starting now: the army is ready and a fresh Bone Wall guards him through the
- * crawl. With no such wall it waits for the next one (Auto raises it the moment W is ready,
- * Classic presses it), farming on meanwhile; only the clock running out starts it bare.
+ * A skull will ascend unrevived unless the Requiem starts now: raise what lies there, wall or no wall
+ * (once it pays: requiemArmyReady wants REQUIEM_PAYOFF_SKULLS ready to raise, so one or two never do)
+ */
+export function requiemExpiring(skulls: number, soonestExpiry: number): boolean {
+  return skulls >= 1 && soonestExpiry <= skulls * REQUIEM_REVIVE_INTERVAL_SEC + REQUIEM_EXPIRY_SLACK_SEC;
+}
+
+/**
+ * Enough skulls lie on the field to call the army: `army` of them (see requiemArmyAt; capped by
+ * what the field can hold), the rest of an army whose hunters are still out, whatever is there
+ * once the clock is running out, or before a skull times out (`soonestExpiry`, soonestSkullExpiry).
+ * Never under REQUIEM_PAYOFF_SKULLS ready to raise (`revivable`, revivableSkulls): one or two
+ * skulls are not worth it, about to time out or not.
+ */
+export function requiemArmyReady(
+  skulls: number,
+  hunters: boolean,
+  timeRemaining: number,
+  army = REQUIEM_ARMY_SKULLS,
+  soonestExpiry = Infinity,
+  revivable = skulls,
+): boolean {
+  if (revivable < REQUIEM_PAYOFF_SKULLS) return false;
+  if (skulls >= Math.min(army, SKULL_MAX_PER_TEAM)) return true;
+  if (hunters && skulls >= REQUIEM_RESUME_SKULLS) return true;
+  return requiemLate(skulls, timeRemaining) || requiemExpiring(skulls, soonestExpiry);
+}
+
+/**
+ * A Requiem worth starting now: a Bone Wall of his pays for it (wallPaysRequiem: it pops Skeletons
+ * while it plays and guards him through the crawl, skulls or none), or, with no such wall, the army
+ * of skulls is ready (REQUIEM_PAYOFF_SKULLS at the very least) and the clock running out or a skull
+ * about to time out calls it now. Otherwise it waits for the next wall (Auto raises it the moment W
+ * is ready, Classic presses it), farming on meanwhile. `x`: where he stands (the wall's lane).
  */
 export function requiemWorthStarting(
   skulls: number,
@@ -1246,12 +1556,19 @@ export function requiemWorthStarting(
   timeRemaining: number,
   wall: Readonly<BoneWall> | null,
   army = REQUIEM_ARMY_SKULLS,
+  soonestExpiry = Infinity,
+  x = wall?.x ?? 0,
+  revivable = skulls,
 ): boolean {
-  if (!requiemArmyReady(skulls, hunters, timeRemaining, army)) return false;
-  return wallCoversRequiem(wall) || requiemLate(skulls, timeRemaining);
+  if (wallPaysRequiem(wall, x)) return true;
+  if (!requiemArmyReady(skulls, hunters, timeRemaining, army, soonestExpiry, revivable)) return false;
+  return requiemLate(skulls, timeRemaining) || requiemExpiring(skulls, soonestExpiry);
 }
 
-/** The army is ready and W is up with no fresh wall standing: raise the wall first, then the Requiem */
+/**
+ * The army is ready and W is up with no wall of his paying for the Requiem: raise the wall first,
+ * then the Requiem (it only holds the call for the tick the wall takes to rise)
+ */
 export function requiemWallFirst(
   skulls: number,
   hunters: boolean,
@@ -1259,13 +1576,24 @@ export function requiemWallFirst(
   wall: Readonly<BoneWall> | null,
   wCooldown: number,
   army = REQUIEM_ARMY_SKULLS,
+  soonestExpiry = Infinity,
+  x = wall?.x ?? 0,
+  revivable = skulls,
 ): boolean {
-  return wCooldown <= 0 && !wallCoversRequiem(wall) && requiemArmyReady(skulls, hunters, timeRemaining, army);
+  return (
+    wCooldown <= 0 &&
+    !wallPaysRequiem(wall, x) &&
+    requiemArmyReady(skulls, hunters, timeRemaining, army, soonestExpiry, revivable)
+  );
 }
 
-/** A running Requiem worth keeping on: skulls left to raise (once they are all up, back to Skeleton Balls) */
-export function requiemWorthKeeping(skulls: number): boolean {
-  return skulls > 0;
+/**
+ * A running Requiem worth keeping on: skulls left to raise (flying and still burying ones included)
+ * or a Bone Wall of his standing to pop Skeletons. His skeletons alone never keep it on (they fight
+ * on without it, only slower); with neither left, straight back to Skeleton Balls
+ */
+export function requiemWorthKeeping(skulls: number, wallUp = false): boolean {
+  return skulls > 0 || wallUp;
 }
 
 /** Skelly Belly's hands are busy: Requiem on, or his arms still coming down after it (no Q / W) */
@@ -1283,9 +1611,20 @@ export function skellyHandsBusy(me: Readonly<FighterState>): boolean {
  * ball right now; Infinity = no stopper worth waiting for (the Divine Aegis is held for the
  * Rage itself, so it is dodged, not waited out; a Soul Siphon eats one boulder at most).
  */
-export function ballStopperDownFor(foe: Readonly<FighterState>): number {
-  if (foe.warriorId === 'sun') return foe.sunWindArmed ? 0 : Math.max(foe.wCooldown, abilityLockTime(foe));
-  if (foe.warriorId === 'hentopius') return foe.tentacleFlickArmed ? 0 : Math.max(foe.wCooldown, abilityLockTime(foe));
+export function ballStopperDownFor(
+  foe: Readonly<FighterState>,
+  state?: Readonly<GameState>,
+): number {
+  const wSkillId = loadoutOf(foe).W ?? getWarriorLoadout(foe.warriorId).W?.skillId ?? null;
+  if (wSkillId === 'solar_wind') return foe.sunWindArmed ? 0 : Math.max(foe.wCooldown, abilityLockTime(foe));
+  if (wSkillId === 'flick') {
+    // Armed (waiting for its trigger) or live: either way the next ball gets flicked
+    const activeReflector = state
+      ? findActiveReflectorEntity(state, foe.team) !== null ||
+        (state.skillEntities ?? []).some((e) => e.ownerId === foe.team && e.skillId === 'flick_armed' && e.state === 'active')
+      : foe.tentacleFlickArmed;
+    return activeReflector ? 0 : Math.max(foe.wCooldown, abilityLockTime(foe));
+  }
   return Infinity;
 }
 
@@ -1297,7 +1636,7 @@ export const RAGE_WINDOW_SEC = 2.0;
  * their ball stopper stays down long enough for the boulders to get through
  */
 export function rageWindowOpen(state: Readonly<GameState>, foe: Readonly<FighterState>): boolean {
-  return isPinned(state, foe) || ballStopperDownFor(foe) >= RAGE_WINDOW_SEC;
+  return isPinned(state, foe) || ballStopperDownFor(foe, state) >= RAGE_WINDOW_SEC;
 }
 
 /**
@@ -1306,11 +1645,12 @@ export function rageWindowOpen(state: Readonly<GameState>, foe: Readonly<Fighter
  * channel short). 0 = right now (a Rage already running counts too); Infinity = no such punish.
  */
 export function rootPunishIn(state: Readonly<GameState>, foe: Readonly<FighterState>): number {
-  if (foe.warriorId === 'boar') {
+  const eSkillId = loadoutOf(foe).E;
+  if (eSkillId === 'rage') {
     return state.fightersHud[foe.team].boarRaging ? 0 : Math.max(foe.ultCooldown, abilityLockTime(foe));
   }
-  if (foe.warriorId === 'gods_knight') {
-    return foe.gkCastTimer > 0 ? 0 : Math.max(foe.ultCooldown, abilityLockTime(foe));
+  if (eSkillId === 'gods_hand') {
+    return hasFighterCastLock(state, foe.team) ? 0 : Math.max(foe.ultCooldown, abilityLockTime(foe));
   }
   return Infinity;
 }

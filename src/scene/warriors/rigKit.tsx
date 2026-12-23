@@ -21,7 +21,7 @@ import {
   getTeamPalette,
 } from '../../engine/constants';
 import type { GameSimulation } from '../../engine/simulation';
-import type { FighterState, Team } from '../../engine/types';
+import type { FighterState, GameState, Team } from '../../engine/types';
 import { isSlowed } from '../../engine/movement';
 import { showsUltReady } from '../../engine/ultReady';
 import { siphonScale } from '../../engine/warriors/demzo';
@@ -78,6 +78,7 @@ export function useRigRefs(): RigRefs {
 export interface RigAnimContext {
   t: number;
   dt: number;
+  state: Readonly<GameState>;
   fighter: Readonly<FighterState>;
   airborne: boolean;
   isKo: boolean;
@@ -279,6 +280,7 @@ export function WarriorShell({
   const ctxRef = useRef<RigAnimContext>({
     t: 0,
     dt: 0,
+    state: simulation.getState(),
     fighter: simulation.getState().fighters[team],
     airborne: false,
     isKo: false,
@@ -644,7 +646,7 @@ export function WarriorShell({
     // ---- Ultimate ready: glowing parts, floor ring + rune ring, motes, halo ----
     if (ultSignal) {
       const live = state.phase === 'playing' || state.phase === 'countdown';
-      const ready = live && !isKo && showsUltReady(fighter);
+      const ready = live && !isKo && showsUltReady(fighter, state);
       ultAmtRef.current += ((ready ? 1 : 0) - ultAmtRef.current) * Math.min(1, delta * 6);
       const amt = ultAmtRef.current < 0.01 && !ready ? 0 : ultAmtRef.current;
       const pulse = 0.5 + Math.sin(t * 4.2) * 0.5;
@@ -727,6 +729,7 @@ export function WarriorShell({
       const ctx = ctxRef.current;
       ctx.t = t;
       ctx.dt = delta;
+      ctx.state = state;
       ctx.fighter = fighter;
       ctx.airborne = airborne;
       ctx.isKo = isKo;

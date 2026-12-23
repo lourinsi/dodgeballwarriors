@@ -502,7 +502,11 @@ function installHooks(): void {
       if (rec) {
         if (credit) {
           creditDamage(credit, unclaimed);
-          if (!touched.has(proj) && !returned.has(proj)) rec.tallies[credit.team][credit.slot].shotsHit += 1;
+          if (!touched.has(proj) && !returned.has(proj)) {
+            rec.tallies[credit.team][credit.slot].shotsHit += 1;
+            // A Skeleton Ball that hit already counts: the Skeleton it bursts into striking later is the same shot
+            if (proj.isSkeletonBall) skeletonBallHits.add(proj.id);
+          }
           touched.add(proj);
         } else rec.unattributed += unclaimed;
         unclaimed = 0;
@@ -634,6 +638,12 @@ function recordEvent(event: SimEvent, warriors: readonly [string, string]): void
     case 'bone_wall_break':
       // The hit that broke it (a wall that just ran out of time stopped nothing more)
       if (!event.expired) t[event.team].w.blocks += 1;
+      break;
+    case 'skelly_ball_land':
+      // A Skeleton Ball stopped by a Solar Wind (no other event counts that block; a Bone Wall, a Mr.
+      // Eyeball and a Soul Siphon count theirs on their own events, and a Divine Aegis sends it back
+      // through the counted parry hook). `team` is Skelly's side.
+      if (event.cause === 'solar_wind') t[otherTeam(event.team)].w.blocks += 1;
       break;
     case 'skull_cremated': {
       const demzo = otherTeam(event.team);

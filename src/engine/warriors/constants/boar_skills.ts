@@ -41,10 +41,7 @@ export const BOAR_RAGE_DASH_SPEED = 16;
 export const BOAR_RAGE_MID_Z = 1;
 /** ...he stops just short of it, this far further back (two raging Boars can trade mud) */
 export const BOAR_RAGE_HOLD_GAP_Z = 1.0;
-/**
- * Where a raging Boar holds: this far from the center line, on his own side. Skelly Belly's
- * Skeleton Ball lands on this same line (SKELLY_BALL_LAND_Z), so it follows any change here.
- */
+/** Where a raging Boar holds: this far from the center line, on his own side */
 export const BOAR_RAGE_HOLD_Z = BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z;
 /** Mud ball radius while raging (2x the standard 0.45) */
 export const BOAR_RAGE_MUD_RADIUS = 0.75;

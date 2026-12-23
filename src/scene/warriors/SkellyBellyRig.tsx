@@ -9,14 +9,14 @@ import {
   type MeshBasicMaterial,
   type MeshStandardMaterial,
 } from 'three';
-import { getTeamPalette } from '../../engine/constants';
+import { getTeamPalette, THROW_ANIM_DURATION_SEC } from '../../engine/constants';
 import {
   BONE_WALL_COOLDOWN_SEC,
   REQUIEM_QW_UNLOCK_SEC,
   REQUIEM_REVIVE_INTERVAL_SEC,
 } from '../../engine/warriors/constants/skelly_belly_skills';
 import type { GameSimulation } from '../../engine/simulation';
-import type { Team } from '../../engine/types';
+import type { GameState, Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
 import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Chain, Cloth, Cone, Cylinder, KoEye, SquintEye, Torus } from './rigParts';
@@ -56,6 +56,36 @@ const ease = (x: number): number => {
   const k = Math.max(0, Math.min(1, x));
   return k * k * (3 - 2 * k);
 };
+
+/**
+ * Q unleash: instead of the overhead pitch, both arms swing low and forward together, open palms
+ * pushing the ball of bones off along the turf (arm pivot pitch, rest -0.14), held, then relaxed
+ */
+const UNLEASH_ARM_X = -0.9;
+/** Arms drawn in from their splay (rest side * 0.32), the hands either side of his belly */
+const UNLEASH_ARM_Z = 0.08;
+/** The wrists open back so the palms face the ball they just let go */
+const UNLEASH_WRIST_X = 0.6;
+/** He crouches into it: a forward lean and a squash */
+const UNLEASH_LEAN = 0.14;
+const UNLEASH_SQUASH = 0.06;
+/** Share of the throw anim the push swings out over, and where it starts relaxing */
+const UNLEASH_SWING = 0.25;
+const UNLEASH_RELAX = 0.68;
+
+/** 0..1..0 over the throw anim: a fast low swing forward, held, then eased back to rest */
+const unleashCurve = (throwAnimTimer: number): number => {
+  const u = 1 - throwAnimTimer / THROW_ANIM_DURATION_SEC;
+  return ease(u / UNLEASH_SWING) * (1 - ease((u - UNLEASH_RELAX) / (1 - UNLEASH_RELAX)));
+};
+
+/** A Skeleton Ball of this team just left his hands (the W summon plays the same throw anim) */
+function rolledSkeletonBall(state: Readonly<GameState>, team: Team): boolean {
+  for (const p of state.projectiles) {
+    if (p.isSkeletonBall && p.ownerTeam === team && p.age <= THROW_ANIM_DURATION_SEC + 0.05) return true;
+  }
+  return false;
+}
 
 /** E ready: red pirate bandana & skull buckle flush spectral violet-gold (never shown: Requiem has no cooldown) */
 const SKELLY_ULT: UltSignalStyle = {
@@ -112,6 +142,9 @@ export function SkellyBellyRig({ simulation, team }: { simulation: GameSimulatio
   const fxAmtRef = useRef(0);
   /** 0..1 the arms-lift each revive gives */
   const pulseRef = useRef(0);
+  /** The throw anim timer last frame, and whether the throw anim playing rolled out a Skeleton Ball */
+  const lastThrowTimerRef = useRef(0);
+  const unleashingRef = useRef(false);
 
   const animate = useCallback(
     (ctx: RigAnimContext) => {
@@ -135,6 +168,16 @@ export function SkellyBellyRig({ simulation, team }: { simulation: GameSimulatio
       const wElapsed = BONE_WALL_COOLDOWN_SEC * f.wCdMult - f.wCooldown;
       const wCast = f.wCooldown > 0 && wElapsed >= 0 && wElapsed < 0.42 ? Math.sin((wElapsed / 0.42) * Math.PI) : 0;
 
+      // Q: every throw anim but the Bone Wall summon's rolls a Skeleton Ball out low, never pitched
+      // (a ball of his just let go settles it when both come at once)
+      if (f.throwAnimTimer > lastThrowTimerRef.current + 1e-4) {
+        const wallJustRaised = f.wCooldown > 0 && wElapsed >= 0 && wElapsed < 0.1;
+        unleashingRef.current = !wallJustRaised || rolledSkeletonBall(ctx.state, f.team);
+      }
+      lastThrowTimerRef.current = f.throwAnimTimer;
+      const unleash =
+        unleashingRef.current && f.throwAnimTimer > 0 && !ctx.isKo ? unleashCurve(f.throwAnimTimer) * (1 - pose) : 0;
+
       // Bandana tails flutter in the breeze, and stream upward in the aura's wind
       const flutter = 0.14 + ctx.speedNorm * 0.42 + fx * 0.32 + (ctx.airborne ? 0.25 : 0);
       bandanaTailRefs.current.forEach((tail, i) => {
@@ -154,9 +197,12 @@ export function SkellyBellyRig({ simulation, team }: { simulation: GameSimulatio
         const hop = idle ? Math.abs(Math.sin(ctx.t * 3.4)) * 0.028 * (1 - pose) : 0;
         const hover = pose * (0.13 + Math.sin(ctx.t * 2.4) * 0.035);
         bodyBounceRef.current.position.y = hop + hover;
-        bodyBounceRef.current.rotation.x = -0.1 * pose - wCast * 0.12;
+        bodyBounceRef.current.rotation.x = -0.1 * pose - wCast * 0.12 + unleash * UNLEASH_LEAN;
         // Gliding: banks into the way he drifts, and sways to his own beat
         bodyBounceRef.current.rotation.z = pose * (-ctx.strafe * 0.12 + Math.sin(ctx.t * 1.8) * 0.04);
+        // Q: crouched low into the push (squashed from the turf up, so his sneakers stay put)
+        const squash = unleash * UNLEASH_SQUASH;
+        bodyBounceRef.current.scale.set(1 + squash * 0.7, 1 - squash, 1 + squash * 0.7);
       }
 
       // ---- Oversized Bone Belly: jiggles, or (aura) puffed out, breathing slow and proud ----
@@ -178,7 +224,7 @@ export function SkellyBellyRig({ simulation, team }: { simulation: GameSimulatio
         const laugh = ctx.taunting ? Math.abs(Math.sin(ctx.t * 14)) * 0.22 : 0;
         // Aura: mouth open, bellowing at his bellies (wider on each revive)
         const bellow = pose * (0.14 + Math.abs(Math.sin(ctx.t * 7.5)) * 0.06) + pulse * 0.12;
-        jawRef.current.rotation.x = 0.06 + laugh + bellow + wCast * 0.14;
+        jawRef.current.rotation.x = 0.06 + laugh + bellow + wCast * 0.14 + unleash * 0.1;
       }
 
       // ---- Eyes: glowing cyan, burning hotter in the aura ----
@@ -187,6 +233,22 @@ export function SkellyBellyRig({ simulation, team }: { simulation: GameSimulatio
         mat.color.copy(EYE_CYAN).lerp(EYE_AURA, fx);
         mat.emissive.copy(EYE_CYAN_EMISSIVE).lerp(EYE_AURA_EMISSIVE, fx);
         mat.emissiveIntensity = 1.6 + fx * (2.2 + pulse * 1.2) + Math.sin(ctx.t * (6 + fx * 10)) * (0.15 + fx * 0.25);
+      }
+
+      // ---- Q Skeleton Ball unleashed: both arms swing low and forward, open palms pushing it off ----
+      // (replaces the base throw's punch while it plays; the ball itself already rolls in the sim)
+      if (unleash > 0.005) {
+        for (const [arm, side] of [
+          [refs.armR.current, 1],
+          [refs.armL.current, -1],
+        ] as const) {
+          if (!arm) continue;
+          arm.rotation.x += (UNLEASH_ARM_X - arm.rotation.x) * unleash;
+          arm.rotation.y -= arm.rotation.y * unleash;
+          arm.rotation.z += (side * UNLEASH_ARM_Z - arm.rotation.z) * unleash;
+        }
+        // Eyes kept on the ball as he leans in after it
+        if (refs.head.current) refs.head.current.rotation.x -= unleash * UNLEASH_LEAN * 1.4;
       }
 
       // ---- W Bone Wall summon gesture on left arm ----
@@ -210,8 +272,8 @@ export function SkellyBellyRig({ simulation, team }: { simulation: GameSimulatio
       handRefs.current.forEach((hand, i) => {
         if (!hand) return;
         const side = i === 1 ? 1 : -1;
-        // Rolled about the arm so the open palms face the sky
-        hand.rotation.set(-0.15 - pose * 0.2, side * 1.45 * pose, 0);
+        // Rolled about the arm so the open palms face the sky (Q: wrists opened back after the ball)
+        hand.rotation.set(-0.15 - pose * 0.2 + unleash * UNLEASH_WRIST_X, side * 1.45 * pose, 0);
       });
       if (refs.head.current && pose > 0.005) {
         refs.head.current.rotation.x += -0.3 * pose;

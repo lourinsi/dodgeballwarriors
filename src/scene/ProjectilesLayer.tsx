@@ -29,7 +29,6 @@ import { HELLFIRE_HALF_DEPTH } from '../engine/warriors/constants/demzo_skills';
 import { INK_GLOB_RADIUS } from '../engine/warriors/constants/hentopius_skills';
 import { GK_SWORD_GROUND_SEC } from '../engine/warriors/constants/gods_knight_skills';
 import { WINION_EYEBALL_STEALTH_SEC } from '../engine/warriors/constants/witch_skills';
-import { SKELLY_BALL_LOB_HEIGHT } from '../engine/warriors/constants/skelly_belly_skills';
 import type { GameSimulation } from '../engine/simulation';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import { gameSettings } from '../game/settings';
@@ -492,7 +491,8 @@ export function ProjectilesLayer({
       if (!root) continue;
 
       const proj = state.projectiles[i];
-      if (!proj) {
+      // A Skeleton Ball rolls along the turf with its tiny rider: SkeletonBallLayer draws it
+      if (!proj || proj.isSkeletonBall) {
         root.visible = false;
         continue;
       }
@@ -508,16 +508,10 @@ export function ProjectilesLayer({
       const swordFadeEased = swordFadeFrac * swordFadeFrac * (3 - 2 * swordFadeFrac);
       const catToy =
         proj.visualType === 'cat_hairball' || proj.visualType === 'cat_yarn' || proj.visualType === 'cat_jingle';
-      const skellyLob = proj.isSkeletonBall === true;
-      // Subtle parabolic flight arc above the pinned ground shadow (a sky-high lob past midcourt for Skeleton Ball)
-      const lobStart = proj.lobStartZ ?? proj.z;
-      const lobTarget = proj.lobTargetZ ?? 0;
-      const lobSpan = Math.max(0.5, Math.abs(lobTarget - lobStart));
-      const flightProgress = skellyLob
-        ? Math.min(1, Math.max(0, Math.abs(proj.z - lobStart) / lobSpan))
-        : Math.min(1, proj.age / NOMINAL_FLIGHT_SEC);
-      const arc = stuck || stuckWall ? 0 : Math.sin(flightProgress * Math.PI) * (skellyLob ? SKELLY_BALL_LOB_HEIGHT : 0.36);
-      const visualY = skellyLob ? proj.y * (1 - flightProgress * 0.78) + arc : proj.y + arc;
+      // Subtle parabolic flight arc above the pinned ground shadow (every throw, Skeleton Ball included)
+      const flightProgress = Math.min(1, proj.age / NOMINAL_FLIGHT_SEC);
+      const arc = stuck || stuckWall ? 0 : Math.sin(flightProgress * Math.PI) * 0.36;
+      const visualY = proj.y + arc;
 
       // Wide projectiles (Tentacle Slap, Hellfire) get a matching shadow / trail footprint
       const sizeRatio = proj.radius / STANDARD_ATTACK_RADIUS;
@@ -750,15 +744,9 @@ export function ProjectilesLayer({
           gMesh.scale.setScalar(sizeRatio * (g === 0 ? 0.9 : 1 + g * 0.25 + heat * 0.3));
           continue;
         }
-        const lagProg = skellyLob
-          ? Math.min(1, Math.max(0, Math.abs(proj.z - proj.vz * lagSec - lobStart) / lobSpan))
-          : Math.min(1, Math.max(0, proj.age - lagSec) / NOMINAL_FLIGHT_SEC);
+        const lagProg = Math.min(1, Math.max(0, proj.age - lagSec) / NOMINAL_FLIGHT_SEC);
         gMesh.visible = true;
-        gMesh.position.set(
-          -proj.vx * lagSec,
-          (skellyLob ? proj.y * (1 - lagProg * 0.78) : proj.y) + Math.sin(lagProg * Math.PI) * (skellyLob ? SKELLY_BALL_LOB_HEIGHT : 0.36),
-          -proj.vz * lagSec,
-        );
+        gMesh.position.set(-proj.vx * lagSec, proj.y + Math.sin(lagProg * Math.PI) * 0.36, -proj.vz * lagSec);
         gMat.color.copy(g % 2 === 0 ? tc.glow : tc.light);
         gMesh.scale.setScalar(sizeRatio);
       }

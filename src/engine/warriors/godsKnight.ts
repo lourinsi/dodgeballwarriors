@@ -19,19 +19,19 @@ import {
 } from './constants/gods_knight_skills';
 import { HELLFIRE_GUARD_ABSORB, HELLFIRE_GUARD_SHRINK_MULT } from './constants/demzo_skills';
 import type { GameSimulation } from '../simulation';
-import type { FighterState, WarriorDefinition } from '../types';
+import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types';
 
 /**
- * Q is locked only while God's Hand is being cast. Divine Aegis does not block it, and
+ * Q is locked only while God's Hand is being cast (`castLock`). Divine Aegis does not block it, and
  * swords already out (flying or planted) do not either: several can be on the court at once.
  */
-function canThrowSword(fighter: FighterState): boolean {
-  return fighter.gkCastTimer <= 0;
+function canThrowSword(fighter: FighterState, sim: GameSimulation): boolean {
+  return !sim.hasCastLock(fighter.team);
 }
 
 /** Q: Sacred Sword - pierces (10 dmg on its first hit, then 3 dmg / 1s contact), then plants at the far baseline */
 function throwSword(fighter: FighterState, sim: GameSimulation): void {
-  if (!canThrowSword(fighter)) return;
+  if (!canThrowSword(fighter, sim)) return;
   sim.spawnProjectile(fighter, {
     visualType: 'gk_sword',
     speed: GK_SWORD_SPEED,
@@ -46,30 +46,42 @@ function throwSword(fighter: FighterState, sim: GameSimulation): void {
 }
 
 /**
- * W: Divine Aegis - raise the shield. It stays up (and W holds its cooldown) until the
- * first hit; that starts a 2s active parry (broken early by its 3rd blocked hit) in which every ball is launched diagonally
- * across the court (bouncing off the side walls). The shield drops when the window ends
- * and the cooldown starts then (both run in the sim).
+ * W: Divine Aegis - raise the shield as an `offsetFromOwner` SkillEntity (`blocker` tag). It stays up
+ * (and W holds its cooldown) until the first hit; that starts a 2s active parry (broken early by its
+ * 3rd blocked hit) in which every ball is launched diagonally across the court.
  */
 function raiseAegis(fighter: FighterState, sim: GameSimulation): boolean {
-  if (fighter.gkShieldUp || fighter.gkCastTimer > 0) return false;
-  fighter.gkShieldUp = true;
-  fighter.gkParryHits = 0;
-  sim.emitEvent({
-    type: 'skill',
-    team: fighter.team,
-    warriorId: fighter.warriorId,
-    skillId: 'divine_aegis',
-    x: fighter.x,
-    z: fighter.z,
-  });
-  // Cooldown starts when the shield deflects, not now
+  if (
+    sim.skillEntities.findActiveByOwnerAndSkill(fighter.team, 'divine_aegis') ||
+    sim.hasCastLock(fighter.team)
+  ) {
+    return false;
+  }
+  sim.spawnDivineAegis(fighter);
+  // Cooldown starts when the shield drops, not now
   return false;
 }
 
-/** E: God's Hand - no slow: raise both arms, then launch the hand; the fist strikes the enemy baseline at his x */
+/** The Divine Aegis while it is still waiting for its first hit (a parry in progress has fired) */
+function waitingAegis(fighter: Readonly<FighterState>, sim: GameSimulation) {
+  const aegis = sim.skillEntities.findActiveByOwnerAndSkill(fighter.team, 'divine_aegis');
+  if (!aegis || aegis.state !== 'active') return undefined;
+  if (Number(aegis.data.parryHits ?? 0) > 0 || Number(aegis.data.parryTimer ?? 0) > 0) return undefined;
+  return aegis;
+}
+
+/** Divine Aegis's arm toggle hooks: lowering a shield that never parried costs no cooldown */
+const DIVINE_AEGIS_ARMED: ArmedSkillHooks = {
+  isArmed: (fighter, sim) => waitingAegis(fighter, sim) !== undefined,
+  disarm: (fighter, sim, reason) => {
+    const aegis = waitingAegis(fighter, sim);
+    if (aegis) sim.skillEntities.cancelEntity(aegis.id, reason, sim);
+  },
+};
+
+/** E: God's Hand - spawns a `detached` SkillEntity (`canceler` tag) at the enemy baseline at his x */
 function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
-  if (fighter.gkCastTimer > 0 || fighter.jumpTimer > 0) return false;
+  if (sim.hasCastLock(fighter.team) || fighter.jumpTimer > 0) return false;
   sim.startGodsHand(fighter);
   return true;
 }
@@ -116,6 +128,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     icon: '🛡️',
     description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry (it breaks early once it has blocked ${GK_PARRY_MAX_HITS} hits, the first one included): balls are launched diagonally across the court, away from the side you stand on, and bounce off the side walls. Hellfire is not returned: the shield deflects it sideways, halves its damage and shrinks it to ${Math.round(HELLFIRE_GUARD_SHRINK_MULT * 100)}%; its ${HELLFIRE_GUARD_ABSORB}th guard hit consumes it. The shield also blocks a Sunray (knocking the beam just off you) and a Tentacle Slap. Skelly Belly skeletons activate the parry and are sent to heaven when they reach you, without counting as parry hits. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
     maxCooldown: GK_AEGIS_COOLDOWN_SEC,
+    armed: DIVINE_AEGIS_ARMED,
     onUse: raiseAegis,
   },
   ultimate: {

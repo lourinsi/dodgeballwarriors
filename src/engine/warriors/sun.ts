@@ -12,7 +12,7 @@ import {
   SUNRAY_TICK_SEC,
 } from './constants/sun_skills';
 import { FIGHTER_MOVE_SPEED } from '../constants';
-import type { FighterState, WarriorDefinition } from '../types';
+import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 
 /** Q: Solar Orb (the shared standard ball with a sun visual) */
@@ -35,13 +35,21 @@ function armSolarWind(fighter: FighterState, sim: GameSimulation): boolean {
   return false;
 }
 
+/** Solar Wind's arm toggle hooks: armed = waiting for its first ball (a blowing wind has fired) */
+const SOLAR_WIND_ARMED: ArmedSkillHooks = {
+  isArmed: (fighter) => fighter.sunWindArmed && fighter.sunWindTimer <= 0,
+  disarm: (fighter) => {
+    fighter.sunWindArmed = false;
+    fighter.sunWindTimer = 0;
+  },
+};
+
 /** E: Sunray - rooted beam (cooldown starts when it ends; cancellable after 0.5s), steered with move input */
 function castSunray(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.sunrayTimer > 0 || fighter.jumpTimer > 0) return false;
   fighter.sunrayTimer = SUNRAY_DURATION_SEC;
   fighter.sunrayX = fighter.x;
   fighter.sunrayTickTimer = SUNRAY_TICK_SEC;
-  fighter.sunrayTicks = 0;
   fighter.sunrayPushTimer = 0;
   fighter.sunraySlideTimer = 0;
   fighter.sunrayWallId = 0;
@@ -82,6 +90,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball, Hellfire column or Tentacle Slap inside it is slowed 85% and bent out toward the sidelines, and shrinks every ${SOLAR_WIND_SHRINK_SEC}s it stays in. Anything that shrinks too small burns up and is gone (Mr. Eyeball's eyeballs burn at the first shrink). A Skelly Belly skeleton that walks in sets it off too, and crawls along 85% slower while it stays inside (the wind does it no damage). Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
     maxCooldown: SOLAR_WIND_COOLDOWN_SEC,
     castWhileChanneling: true,
+    armed: SOLAR_WIND_ARMED,
     onUse: armSolarWind,
   },
   ultimate: {
@@ -90,7 +99,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     extraTags: ['dps'],
     shortLabel: 'RAY',
     icon: '☀️',
-    description: `Root yourself and fire a beam for ${SUNRAY_DURATION_SEC}s (${SUNRAY_TICK_DAMAGE} base dmg, +${SUNRAY_TICK_DAMAGE_INCREMENT} per ${SUNRAY_TICK_SEC}s tick). Move to steer it. Bone Walls stop the beam and take scaling DPS until broken. Press again after ${SUNRAY_CANCEL_DELAY_SEC}s to cancel early (disabled once tethered by Demzo's Soul Siphon). The beam is a little shorter than the court diagonal, so from mid-court it cannot reach the far left or right edge: hide there. ${SUNRAY_COOLDOWN_SEC}s cooldown once the beam ends.`,
+    description: `Root yourself and fire a beam for ${SUNRAY_DURATION_SEC}s that ticks every ${SUNRAY_TICK_SEC}s: ${SUNRAY_TICK_DAMAGE} dmg on the first tick it lands on a target, +${SUNRAY_TICK_DAMAGE_INCREMENT} for each tick that same target has already taken this cast (the enemy, each Mr. Eyeball and each Bone Wall ramp on their own; sweeping empty court never ramps it, and every ramp resets when the beam ends). Move to steer it. Bone Walls stop the beam and take its ramping DPS until broken. Press again after ${SUNRAY_CANCEL_DELAY_SEC}s to cancel early (disabled once tethered by Demzo's Soul Siphon). The beam is a little shorter than the court diagonal, so from mid-court it cannot reach the far left or right edge: hide there. ${SUNRAY_COOLDOWN_SEC}s cooldown once the beam ends.`,
     maxCooldown: SUNRAY_COOLDOWN_SEC,
     toggle: true,
     cooldownOnEnd: true,

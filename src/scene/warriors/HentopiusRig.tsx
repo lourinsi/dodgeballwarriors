@@ -1,9 +1,9 @@
 import { useCallback, useRef, type ReactNode, type RefObject } from 'react';
 import { AdditiveBlending, DoubleSide, type Group, type MeshBasicMaterial } from 'three';
 import { getTeamPalette } from '../../engine/constants';
-import { FLICK_ANIM_SEC, INK_BURST_COUNT, INK_BURST_DELAY_SEC } from '../../engine/warriors/constants/hentopius_skills';
+import { FLICK_ACTIVE_SEC, INK_BURST_COUNT, INK_BURST_DELAY_SEC } from '../../engine/warriors/constants/hentopius_skills';
 import type { GameSimulation } from '../../engine/simulation';
-import type { Team } from '../../engine/types';
+import type { SkillEntitySnapshot, Team } from '../../engine/types';
 import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
 import {
   Blob,
@@ -29,7 +29,7 @@ const LEG_CURL = [0.05, 0.25, 0.35, 0.45, 0.55];
 const ARM_SEGMENTS = 4;
 /** Whip window of an Ink burst (Q): the whole burst plus a short recoil */
 const SPIT_WHIP_SEC = (INK_BURST_COUNT - 1) * INK_BURST_DELAY_SEC + 0.12;
-/** Flick (W) parry wheel: radius of the giant spinning tentacle ring, its arc and spin speed */
+/** Armed Flick (W) wheel: radius of the giant spinning tentacle ring, its arc and spin speed */
 const PARRY_RADIUS = 0.95;
 const PARRY_ARC = Math.PI * 1.4;
 const PARRY_SPIN = 15;
@@ -104,16 +104,34 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
   const armChainR = useRef<(Group | null)[]>([]);
   const pupilsRef = useRef<Group>(null);
   const whipRefs = useRef<(Group | null)[]>([]);
-  const parryRef = useRef<Group>(null);
-  /** Parry wheel unfurl amount (0..1), eased in / out around the armed flag */
+  /** Arm cock unfurl amount (0..1), eased in / out around active Flick SkillEntity */
   const parryAmtRef = useRef(0);
+  /** Armed-Flick wheel unfurl amount (0..1): unfurls in 0.15s when armed, curls away over 0.2s */
+  const wheelAmtRef = useRef(0);
+  const parryRef = useRef<Group>(null);
   const parryGlowRef = useRef<MeshBasicMaterial>(null);
   const parryZoneRef = useRef<MeshBasicMaterial>(null);
   const flickRef = useRef<Group>(null);
   const flickMatRef = useRef<MeshBasicMaterial>(null);
 
   const animate = useCallback((ctx: RigAnimContext) => {
-    const { t, dt, speedNorm, airborne, taunting, isKo, fighter: f } = ctx;
+    const { t, dt, state, speedNorm, airborne, taunting, isKo, fighter: f } = ctx;
+
+    // Inspect owned SkillEntities (the world Flick wheel/swoosh & Tentacle Slap whip are drawn by SkillEntityLayer)
+    const hooks = state.fighterHooks[f.team];
+    let activeFlick: SkillEntitySnapshot | null = null;
+    let flickArmed = false;
+    let slapEntity: SkillEntitySnapshot | null = null;
+    for (const e of state.skillEntities) {
+      if (e.ownerId !== f.team || e.state === 'expired') continue;
+      if (e.skillId === 'flick') {
+        if (e.state === 'active') activeFlick = e;
+      } else if (e.skillId === 'flick_armed') {
+        if (e.state === 'active') flickArmed = true;
+      } else if (e.skillId === 'tentacle_slap') {
+        slapEntity = e;
+      }
+    }
 
     // Skill flourishes: an Ink burst (Q) whips the front tentacles, Tentacle Slap (E) whips everything
     const spitSince =
@@ -122,34 +140,43 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
         : -1;
     const spit = isKo ? 0 : whipCurve(spitSince, SPIT_WHIP_SEC);
     const slap =
-      isKo || f.tentacleWhipTimer <= 0
+      isKo || !slapEntity || slapEntity.duration <= 0
         ? 0
-        : Math.sin(Math.min(1, (f.tentacleWhipDuration - f.tentacleWhipTimer) / f.tentacleWhipDuration) * Math.PI);
+        : Math.sin(Math.min(1, slapEntity.elapsed / slapEntity.duration) * Math.PI);
     const lash = Math.max(spit, slap);
 
-    // Flick (W): while it is armed a giant glowing tentacle whirls around him; the throwing
-    // arm stays cocked and snaps when it flicks. The wheel unfurls in 0.15s and curls away
-    // over 0.2s once it is spent or disarmed.
-    const armed = f.tentacleFlickArmed && !isKo;
+    // Flick: the throwing arm whips around the C for the live window (SkillEntityLayer draws the
+    // sweep itself), then relaxes while the ink smear fades; the arm stays cocked while Flick is armed
+    const armed = (hooks.pose === 'block' || activeFlick !== null || flickArmed) && !isKo;
     parryAmtRef.current = armed
-      ? Math.min(1, parryAmtRef.current + dt / 0.15)
+      ? Math.min(1, parryAmtRef.current + dt / 0.06)
       : Math.max(0, parryAmtRef.current - dt / 0.2);
     const guard = isKo ? 0 : parryAmtRef.current;
-    const cock = armed ? guard : 0;
-    const snapP = f.tentacleFlickTimer > 0 && !isKo ? 1 - f.tentacleFlickTimer / FLICK_ANIM_SEC : -1;
-    const snap = snapP >= 0 ? whipCurve(snapP * FLICK_ANIM_SEC, FLICK_ANIM_SEC) : 0;
-    const flickDir = f.tentacleFlickDir * (f.team === 0 ? -1 : 1); // rig-local x
+    const liveSince = activeFlick && !isKo ? activeFlick.elapsed : -1;
+    const snap = liveSince >= 0 ? whipCurve(liveSince, FLICK_ACTIVE_SEC) : 0;
+    const cock = armed ? guard * (1 - snap) : 0;
+    const rawFlickDir = activeFlick ? (Number(activeFlick.data.flickDir ?? 1) >= 0 ? 1 : -1) : 1;
+    const flickDir = rawFlickDir * (f.team === 0 ? -1 : 1); // rig-local x
+
+    // Armed Flick (cosmetic only): a giant glowing tentacle whirls around him while it waits for
+    // its trigger; it kicks wider and curls away as the live C-curve casts
+    const wheelOn = flickArmed && !isKo;
+    wheelAmtRef.current = wheelOn
+      ? Math.min(1, wheelAmtRef.current + dt / 0.15)
+      : Math.max(0, wheelAmtRef.current - dt / 0.2);
+    const wheel = isKo ? 0 : wheelAmtRef.current;
     if (parryRef.current) {
-      parryRef.current.visible = guard > 0;
-      if (guard > 0) {
-        // Kicks wider on the flick
-        parryRef.current.scale.setScalar(Math.max(0.05, guard) * (1 + snap * 0.18));
+      parryRef.current.visible = wheel > 0;
+      if (wheel > 0) {
+        parryRef.current.scale.setScalar(Math.max(0.05, wheel) * (1 + snap * 0.18));
         parryRef.current.rotation.y = -t * PARRY_SPIN;
         parryRef.current.position.y = 0.72 + Math.sin(t * 7) * 0.04;
         if (parryGlowRef.current) parryGlowRef.current.opacity = 0.3 + Math.sin(t * 22) * 0.08 + snap * 0.35;
         if (parryZoneRef.current) parryZoneRef.current.opacity = 0.1 + snap * 0.2;
       }
     }
+    // Snap swoosh: a cyan crescent sweeping the way the flick went, over the live window
+    const snapP = liveSince >= 0 ? Math.min(1, liveSince / FLICK_ACTIVE_SEC) : -1;
     if (flickRef.current) {
       flickRef.current.visible = snapP >= 0 && snapP < 0.85;
       if (flickRef.current.visible) {
@@ -295,7 +322,7 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
       ))}
 
       {/* ===================== FLICK (W) ===================== */}
-      {/* Parry wheel: a giant, thick tentacle whirling flat around him in a glowing ring */}
+      {/* Armed wheel: a giant, thick tentacle whirling flat around him in a glowing ring */}
       <group ref={parryRef} position={[0, 0.72, 0]} visible={false}>
         {/* Faint bioluminescent disc marking the parry zone */}
         <mesh rotation={[-Math.PI / 2, 0, 0]}>
@@ -318,7 +345,7 @@ export function HentopiusRig({ simulation, team }: { simulation: GameSimulation;
             const r = PARRY_RADIUS - 0.11;
             return <Blob key={k} radius={0.045} position={[Math.cos(a) * r, Math.sin(a) * r, 0]} scale={[1, 1, 0.6]} color={SUCKER} roughness={0.5} />;
           })}
-          {/* Bioluminescent glow sheath (pulses, flares on each parry) */}
+          {/* Bioluminescent glow sheath (pulses, flares on the flick) */}
           <Torus radius={PARRY_RADIUS} tube={0.27} arc={PARRY_ARC * 1.25} radialSegments={10} tubularSegments={48}>
             <meshBasicMaterial ref={parryGlowRef} color="#5eead4" transparent opacity={0.3} blending={AdditiveBlending} depthWrite={false} toneMapped={false} />
           </Torus>
