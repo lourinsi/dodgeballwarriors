@@ -31,7 +31,7 @@ export const BOAR_RAGE_SHIELD = 15;
 /** Raging Boar swells up: body and hitbox this many times larger (dash in, hold, dash home) */
 export const BOAR_RAGE_SIZE_MULT = 2.5;
 /** ...and stays that big this long once he is home again (no shield, no immunity: punish him) */
-export const BOAR_RAGE_SWELL_AFTER_SEC = 2.0;
+export const BOAR_RAGE_SWELL_AFTER_SEC = 2.5;
 /** Dash speed to the midline and back (immune to damage, slows and knockbacks while dashing) */
 export const BOAR_RAGE_DASH_SPEED = 16;
 /**

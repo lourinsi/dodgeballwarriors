@@ -102,9 +102,12 @@ import {
 } from '../src/engine/warriors/constants/skelly_belly_skills';
 import { boneWallLineZ, skullBounceLandingX, skullWarningPulse } from '../src/engine/warriors/skellyBelly';
 import {
+  SOLAR_WIND_BURN_SIZE,
   SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_DURATION_SEC,
   SOLAR_WIND_RADIUS,
+  SOLAR_WIND_SHRINK_MULT,
+  SOLAR_WIND_SPEED_MULT,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_DURATION_SEC,
   SUNRAY_TICK_DAMAGE,
@@ -152,11 +155,13 @@ import {
   riderStandHeight,
   skeletonBallDrawRadius,
   skeletonBallExitFx,
+  skeletonBallHeat,
   // skeletonBallLook, (projectile clashing disabled: every ball is drawn intact)
   SIPHON_GRAB_MATCH_DIST,
   SkeletonBallVisualTracker,
   skeletonLandingStart,
   skullArcPose,
+  WIND_BURN_MATCH_DIST,
   // type SkeletonBallLook, (projectile clashing disabled)
   type SkeletonBallSource,
   type SkeletonBallVisual,
@@ -4931,8 +4936,10 @@ function verifyRequiemCancelAllDifficulties(): string {
  *     deeper than the baselines, at SKELLY_BALL_SPEED. In the air it is inert: no projectile, nothing
  *     hits, blocks, parries, Flicks or clashes with it, it deals nothing and holds no skeleton slot.
  *     Landing, it bursts open into 1 first-life Q Skeleton for its side (the cap enforced, Q's credit).
- *     A Solar Wind or a Soul Siphon still bursts it on the spot; a reset or a KO clears it and a KO-ing
- *     hit knocks nothing back; same seed: bit-identical (fresh, reset, snapshots).
+ *     A Solar Wind slows, bends and shrinks it like any ball until it burns away, its Skeleton popping out
+ *     right there at full size (a shrunk ball the wind lets go of still lands a full-size Skeleton); a Soul
+ *     Siphon still bursts it on the spot; a reset or a KO clears it and a KO-ing hit knocks nothing back;
+ *     same seed: bit-identical (fresh, reset, snapshots).
  */
 function verifySkeletonBallKnockBack(): string {
   const report: string[] = [];
@@ -5360,30 +5367,95 @@ function verifySkeletonBallKnockBack(): string {
   // }
   // report.push('forward in front of him, 0 at their baseline, 0 draw on the spot (no NaN), either side; lane guard');
 
-  // 25h. Unchanged: a Solar Wind or a Soul Siphon stops it and it bursts open on the spot (no knock-back)
+  // 25h. A Solar Wind catches it like any ball: SOLAR_WIND_SPEED_MULT of its speed, bent outward, one
+  //      SOLAR_WIND_SHRINK_MULT step at a time (no Skeleton while it burns), until it is under
+  //      SOLAR_WIND_BURN_SIZE: it burns away ('wind_burn'), and its Skeleton pops out that same tick right
+  //      where it burned ('solar_wind', no knock-back), at full size. A Soul Siphon still eats it and it
+  //      bursts open on the spot (no knock-back).
+  const windRig = (seed: number) => {
+    const rig = knockRig(seed, 'sun');
+    rig.enemy.wCooldown = 0;
+    rig.sim.stepWithInputs([IDLE, PRESS_W], dt);
+    assert.equal(rig.enemy.sunWindArmed, true, 'Solar Wind armed');
+    rig.sim.drainEvents();
+    return { ...rig, sun: rig.enemy, ball: rig.sim.spawnSkeletonBall(rig.skelly) };
+  };
+  const windSteps = Math.ceil(Math.log(SOLAR_WIND_BURN_SIZE / SKELLY_BALL_RADIUS) / Math.log(SOLAR_WIND_SHRINK_MULT));
   {
-    const { sim, skelly, enemy: sun } = knockRig(3, 'sun');
-    sun.wCooldown = 0;
-    sim.stepWithInputs([IDLE, PRESS_W], dt);
-    assert.equal(sun.sunWindArmed, true, 'Solar Wind armed');
-    sim.drainEvents();
-    const ball = sim.spawnSkeletonBall(skelly);
-    let lastZ = ball.z;
+    const { sim, ball } = windRig(3);
+    let last = { x: ball.x, z: ball.z };
+    let lastRadius = ball.radius;
+    let shrinks = 0;
+    let caught = false;
+    let bent = false;
     let gone: SimEvent[] = [];
-    stepIdle(sim, 240, (ev) => {
-      if (ballAlive(sim, ball)) {
-        lastZ = ball.z;
-        return false;
+    stepIdle(sim, 600, (ev) => {
+      if (!ballAlive(sim, ball)) {
+        gone = ev;
+        return true;
       }
-      gone = ev;
-      return true;
+      assert.equal(bursts(ev).length, 0, 'Solar Wind: no Skeleton while it burns');
+      if (ball.windBaseSpeed !== undefined) {
+        caught = true;
+        bent ||= Math.abs(ball.vx) > 1e-6;
+        assert.ok(
+          Math.abs(Math.hypot(ball.vx, ball.vz) - SKELLY_BALL_SPEED * SOLAR_WIND_SPEED_MULT) < 1e-9,
+          'Solar Wind: slowed like any ball',
+        );
+      }
+      if (ball.radius < lastRadius - 1e-12) {
+        shrinks += 1;
+        assert.ok(Math.abs(ball.radius - lastRadius * SOLAR_WIND_SHRINK_MULT) < 1e-9, 'Solar Wind: one shrink step at a time');
+        lastRadius = ball.radius;
+      }
+      last = { x: ball.x, z: ball.z };
+      return false;
     });
+    assert.ok(caught && bent, 'Solar Wind: caught, slowed and bent outward');
+    assert.ok(!ballAlive(sim, ball), 'Solar Wind: burned away');
+    assert.ok(lastRadius >= SOLAR_WIND_BURN_SIZE && ball.radius < SOLAR_WIND_BURN_SIZE, 'Solar Wind: burned past the burn size');
+    assert.equal(shrinks + 1, windSteps, `Solar Wind: burned on its ${windSteps}th shrink step`);
+    const burnAt = gone.findIndex((e) => e.type === 'wind_burn');
+    assert.ok(burnAt >= 0, "Solar Wind: its 'wind_burn'");
     const lands = bursts(gone);
-    assert.equal(lands.length, 1, 'Solar Wind: bursts the tick it is stopped');
+    assert.equal(lands.length, 1, 'Solar Wind: its Skeleton pops out the tick it burns');
     assert.equal(lands[0].cause, 'solar_wind');
+    assert.ok(gone.indexOf(lands[0]) > burnAt, 'Burned, then its Skeleton');
     assert.equal(bouncesOf(sim).length, 0, 'Solar Wind: no knock-back');
-    assert.ok(Math.abs(lands[0].z - lastZ) <= SKELLY_BALL_SPEED * dt + 1e-9, 'Solar Wind: on the spot');
-    assert.equal(liveSkeletons(sim, 0).length, 1, 'Solar Wind: its Skeleton');
+    assert.ok(Math.abs(lands[0].x - last.x) < 1e-9 && Math.abs(lands[0].z - last.z) < 1e-9, 'Solar Wind: right where it burned');
+    const skels = liveSkeletons(sim, 0);
+    assert.equal(skels.length, 1, 'Solar Wind: its Skeleton');
+    assert.equal(skels[0].sourceProjId, ball.id, "Solar Wind: the ball's own Skeleton (Q's credit)");
+    assert.ok(skels[0].radius === SKELETON_RADIUS && skels[0].sizeMult === 1, 'Solar Wind: its Skeleton at full size');
+    report.push(
+      `Solar Wind: burned away on shrink step ${windSteps} (radius ${ball.radius.toFixed(3)}), its Skeleton popping out there at full size`,
+    );
+  }
+  // 25h'. A ball the wind lets go of before it burns flies on shrunk at its full speed; stopped by a hit,
+  //       it is knocked back like any and lands into a full-size Skeleton
+  {
+    const { sim, sun, ball } = windRig(5);
+    stepIdle(sim, 600, () => ball.radius < SKELLY_BALL_RADIUS * SOLAR_WIND_SHRINK_MULT ** 2 + 1e-9);
+    assert.ok(ballAlive(sim, ball) && ball.windBaseSpeed !== undefined, 'Shrunk twice, still in the wind');
+    const shrunk = ball.radius;
+    sun.sunWindTimer = 1e-9; // the wind ends next tick
+    stepIdle(sim, 10, () => ball.windBaseSpeed === undefined);
+    assert.equal(sun.sunWindArmed, false, 'The wind ended');
+    assert.ok(ballAlive(sim, ball) && ball.windBaseSpeed === undefined, 'Let go of');
+    assert.ok(Math.abs(Math.hypot(ball.vx, ball.vz) - SKELLY_BALL_SPEED) < 1e-9, 'Its full speed back');
+    assert.equal(ball.radius, shrunk, 'Still shrunk');
+    // Straight down at Sun from here
+    ball.vx = 0;
+    ball.vz = -SKELLY_BALL_SPEED;
+    sun.x = ball.x;
+    const events = stepIdle(sim, 240, () => !ballAlive(sim, ball));
+    assert.equal(bursts(events).length, 0, 'Let go of: no Skeleton where it was stopped');
+    assert.ok(!events.some((e) => e.type === 'wind_burn'), 'Let go of: never burned');
+    const b = bounceOfBall(sim, ball, 'let go of');
+    assertKnockBack(b, -1, 'hit', 'let go of');
+    const { skel } = flyKnockBack(sim, b, 'let go of');
+    assert.ok(skel.radius === SKELETON_RADIUS && skel.sizeMult === 1, 'Let go of: a full-size Skeleton off the shrunk ball');
+    report.push(`let go of by the wind at radius ${shrunk.toFixed(3)}: knocked back off a hit, a full-size Skeleton`);
   }
   {
     const { sim, skelly, enemy: demzo } = knockRig(4, 'demzo');
@@ -5406,7 +5478,7 @@ function verifySkeletonBallKnockBack(): string {
     assert.equal(bouncesOf(sim).length, 0, 'Soul Siphon: no knock-back');
     assert.equal(liveSkeletons(sim, 0).length, 1, 'Soul Siphon: its Skeleton');
   }
-  report.push('Solar Wind / Soul Siphon: burst on the spot');
+  report.push('Soul Siphon: burst on the spot');
 
   // 25i. A reset clears it in the air; a KO clears it, and a KO-ing hit knocks nothing back
   {
@@ -6464,10 +6536,13 @@ function verifySkullBounceEverywhere(): string {
  *     grabbed it (SkeletonBallLayer's crack over CLASH_CRACK_SEC: shards, shell halves, a team flare and
  *     flecks, plus a puff of dust), never an intact ball over its Skeleton: its Skeleton pops out on the
  *     turf (lift 0) with clashLandingFrame's squash-stretch into its run over CLASH_LAND_SEC, no
- *     RIDER_DROP_SEC drop off a ball top. Every other stop (a hit, a Bone Wall, a Mr. Eyeball, a side
- *     wall, a Solar Wind) is the intact ball and its rider as before, and a back wall still dissolves it.
+ *     RIDER_DROP_SEC drop off a ball top. A Solar Wind draws it shrinking and smouldering until it burns
+ *     away, then cracks it open the same way right where it burned (charred), its full-size Skeleton
+ *     popping out on the turf. Every other stop (a hit, a Bone Wall, a Mr. Eyeball, a side wall) is the
+ *     intact ball and its rider as before, and a back wall still dissolves it.
  *     A reset, a KO or the time running out leaves no cracked ball behind. All of it reads the sim and
- *     never writes it: AI matches with Siphons in them play bit-identical with and without it.
+ *     never writes it: AI matches with Siphons and Solar Winds in them play bit-identical with and
+ *     without it.
  *     (It replaces the Round 9 clash visuals, kept commented below: projectile clashing is disabled.)
  */
 function verifySkeletonBallSiphonVisuals(): string {
@@ -6646,9 +6721,11 @@ function verifySkeletonBallSiphonVisuals(): string {
   }
 
   // 28b. Every other stop is unchanged: the intact ball and its rider fly the (proportional) arc, burst
-  //      open in bone shards where they land, and the rider steps off the ball top over RIDER_DROP_SEC;
-  //      a Solar Wind bursts it on the spot the same way (never cracked); a back wall still shatters it
-  //      and its rider, dissolving over BALL_DISSOLVE_SEC
+  //      open in bone shards where they land, and the rider steps off the ball top over RIDER_DROP_SEC; a
+  //      back wall still shatters it and its rider, dissolving over BALL_DISSOLVE_SEC. A Solar Wind draws
+  //      it rolling on intact, shrinking with its hitbox and smouldering hotter (skeletonBallHeat), until it
+  //      burns away: then it cracks open right where it burned (marked burned: charred), its full-size
+  //      Skeleton popping out on the turf over CLASH_LAND_SEC, as off a Siphon
   const intact: Array<{ cause: SkeletonBallBurstCause; rig: () => { sim: Sim; ball: Proj } }> = [
     {
       cause: 'hit',
@@ -6721,15 +6798,53 @@ function verifySkeletonBallSiphonVisuals(): string {
     const ball = sim.spawnSkeletonBall(skelly);
     const tracker = new SkeletonBallVisualTracker();
     tracker.sync(frozenSource(sim.getState()), dt);
+    let lastRadius = skeletonBallDrawRadius(SKELLY_BALL_RADIUS);
+    let lastHeat = 0;
+    let shrinks = 0;
+    let windFrames = 0;
+    let last = { x: ball.x, z: ball.z };
     let events: SimEvent[] = [];
-    for (let i = 0; i < 300 && ballAlive(sim, ball); i++) events = watchStep(sim, tracker);
-    assert.equal(bursts(events)[0]?.cause, 'solar_wind', 'Solar Wind: burst on the spot');
+    for (let i = 0; i < 600 && ballAlive(sim, ball); i++) {
+      events = watchStep(sim, tracker);
+      if (!ballAlive(sim, ball)) break;
+      const cur = tracker.get(ball.id);
+      assert.ok(cur && cur.outcome === 'rolling', 'Solar Wind: rolling while it burns');
+      assert.equal(cur.cracked, false, 'Solar Wind: intact while it burns');
+      assert.ok(keepSkeletonBallDrawn(cur) && skeletonBallExitFx(cur) === 'none', 'Solar Wind: drawn rolling, nothing thrown yet');
+      assert.equal(cur.inWind, ball.windBaseSpeed !== undefined, 'Solar Wind: in the wind when the sim has it');
+      assert.equal(cur.drawRadius, skeletonBallDrawRadius(ball.radius), 'Solar Wind: drawn at its shrunk hitbox');
+      assert.equal(cur.heat, skeletonBallHeat(ball), 'Solar Wind: smouldering by how far it shrank');
+      assert.ok(cur.heat >= lastHeat && cur.drawRadius <= lastRadius, 'Solar Wind: only ever smaller and hotter');
+      if (cur.drawRadius < lastRadius - 1e-12) shrinks += 1;
+      if (cur.inWind) windFrames += 1;
+      lastRadius = cur.drawRadius;
+      lastHeat = cur.heat;
+      last = { x: cur.x, z: cur.z };
+    }
+    assert.ok(windFrames > 0 && shrinks >= 2 && lastHeat > 0.5, `Solar Wind: shrank ${shrinks} times, smouldering (heat ${lastHeat.toFixed(2)})`);
+    assert.ok(events.some((e) => e.type === 'wind_burn'), 'Solar Wind: burned away');
+    assert.equal(bursts(events)[0]?.cause, 'solar_wind', 'Solar Wind: its Skeleton popping out where it burned (the sim)');
+    assert.equal(bouncesOf(sim).length, 0, 'Solar Wind: no knock-back');
+    const skel = liveSkeletons(sim, 0).find((s) => s.sourceSlot === 'q' && s.sourceProjId === ball.id);
+    assert.ok(skel, "Solar Wind: its Skeleton, the sim's");
+    assert.ok(skel.radius === SKELETON_RADIUS && skel.sizeMult === 1, 'Solar Wind: its Skeleton at full size');
     const v = tracker.get(ball.id);
-    assert.ok(v && v.outcome === 'burst', 'Solar Wind: burst');
-    assert.equal(v.cracked, false, 'Solar Wind: never cracked');
-    assert.equal(skeletonBallExitFx(v), 'bones', 'Solar Wind: its bone burst');
-    const start = skeletonLandingStart(v, createSkeletonLandingStart());
-    assert.ok(!start.clash && start.sec === RIDER_DROP_SEC && Math.abs(start.lift - riderTop) < 1e-12, 'Solar Wind: its rider dropping off the ball top');
+    assert.ok(v && v.outcome === 'burst', 'Solar Wind: burst open into its Skeleton');
+    assert.equal(v.cracked, true, 'Solar Wind: cracked open, like a Siphon');
+    assert.equal(v.burned, true, 'Solar Wind: burned open (charred), not eaten');
+    assert.ok(v.crackX === last.x && v.crackZ === last.z, 'Solar Wind: cracked right where it was last drawn burning');
+    assert.ok(Math.hypot(skel.x - v.crackX, skel.z - v.crackZ) < 1e-9, 'Solar Wind: its Skeleton right at the crack');
+    assert.ok(WIND_BURN_MATCH_DIST < SKELLY_NON_BACKWALL_BOUNCE_MIN, "Solar Wind: a knock-back's landing never reads as a burn");
+    assert.equal(v.crackAge, 0, 'Solar Wind: its crack starts this frame');
+    assert.equal(v.lift, 0, 'Solar Wind: on the turf');
+    assert.equal(skeletonBallExitFx(v), 'crack_open', "Solar Wind: the layer's crack-open burst, not its bone shards");
+    assert.equal(keepSkeletonBallDrawn(v), false, 'Solar Wind: no intact ball kept over its Skeleton');
+    const start = { ...skeletonLandingStart(v, createSkeletonLandingStart()) };
+    assert.ok(start.clash && start.x === v.crackX && start.z === v.crackZ, 'Solar Wind: its Skeleton popping out of the crack');
+    assert.ok(start.lift === 0 && start.sec === CLASH_LAND_SEC, 'Solar Wind: on the turf over CLASH_LAND_SEC, no drop-off');
+    report.push(
+      `solar wind: shrank ${shrinks}x to ${lastRadius.toFixed(2)} (heat ${lastHeat.toFixed(2)}), cracked where it burned, a full-size Skeleton on the turf`,
+    );
   }
   {
     // (a hit's knock-back flown out between two drawn frames: still the bone burst and the drop-off)
@@ -6779,7 +6894,7 @@ function verifySkeletonBallSiphonVisuals(): string {
     }
     assert.ok(Math.abs(kept * dt - BALL_DISSOLVE_SEC) <= 2 * dt, `Dissolving over BALL_DISSOLVE_SEC (${kept} frames)`);
   }
-  report.push(`intact (bones + ${riderTop.toFixed(2)}u drop-off): ${intactPeaks.join(', ')}, solar wind, unseen hit; back wall dissolves`);
+  report.push(`intact (bones + ${riderTop.toFixed(2)}u drop-off): ${intactPeaks.join(', ')}, unseen hit; back wall dissolves`);
 
   // 28c. Nothing outlives the match or the round: a reset forgets the cracked ball (and bumps the
   //      tracker's epoch, which drops the layer's cracks); a KO or the time running out drops it at once
@@ -6829,16 +6944,20 @@ function verifySkeletonBallSiphonVisuals(): string {
   }
   report.push('reset / KO / time-up: no cracked ball left (epoch bumped)');
 
-  // 28d. AI matches with Siphons in them play bit-identical with and without the tracker (synced on the
-  //      live state and on a deep-frozen copy every frame): it only ever reads
+  // 28d. AI matches with Siphons and Solar Winds in them play bit-identical with and without the tracker
+  //      (synced on the live state and on a deep-frozen copy every frame): it only ever reads, and a ball
+  //      is drawn cracked only on a Siphon's burst, or burned only on a Solar Wind's
   {
     let cracks = 0;
+    let burns = 0;
     let frames = 0;
     for (const [pair, seed] of [
       [['skelly_belly', 'demzo'], 3],
       [['demzo', 'skelly_belly'], 4],
       [['skelly_belly', 'demzo'], 7],
       [['skelly_belly', 'skelly_belly'], 5],
+      [['skelly_belly', 'sun'], 3],
+      [['sun', 'skelly_belly'], 6],
     ] as Array<[[string, string], number]>) {
       const play = (watch: boolean) => {
         const sim = new GameSimulation(pair, { seed });
@@ -6846,6 +6965,7 @@ function verifySkeletonBallSiphonVisuals(): string {
         const live = new SkeletonBallVisualTracker();
         const frozen = new SkeletonBallVisualTracker();
         const cracked = new Set<number>();
+        const burned = new Set<number>();
         const hashes: string[] = [];
         for (let t = 0; t < 3600; t++) {
           const pre = sim.getState();
@@ -6864,25 +6984,28 @@ function verifySkeletonBallSiphonVisuals(): string {
               assert.deepEqual(frozen.get(v.id), v, `Same visuals off a frozen copy (ball ${v.id})`);
               if (v.cracked && !cracked.has(v.id)) {
                 cracked.add(v.id);
+                if (v.burned) burned.add(v.id);
+                const cause = v.burned ? 'solar_wind' : 'siphon';
                 assert.ok(
-                  events.some((e) => e.type === 'skelly_ball_land' && e.cause === 'siphon'),
-                  `Cracked only on a Siphon's burst (ball ${v.id})`,
+                  events.some((e) => e.type === 'skelly_ball_land' && e.cause === cause),
+                  `Cracked only on a ${v.burned ? 'Solar Wind burn' : "Siphon's burst"} (ball ${v.id})`,
                 );
               }
             }
           }
           hashes.push(createHash('sha1').update(json).update(JSON.stringify(events)).digest('hex'));
         }
-        return { hashes, cracks: cracked.size };
+        return { hashes, cracks: cracked.size - burned.size, burns: burned.size };
       };
       const plain = play(false);
       const watched = play(true);
       assert.deepEqual(watched.hashes, plain.hashes, `${pair.join(' vs ')}: bit-identical with the ball visuals on`);
       cracks += watched.cracks;
+      burns += watched.burns;
       frames += plain.hashes.length;
     }
     assert.ok(cracks >= 1, `Siphon cracks in the AI matches (${cracks})`);
-    report.push(`${frames} AI frames bit-identical with/without (${cracks} siphon cracks)`);
+    report.push(`${frames} AI frames bit-identical with/without (${cracks} siphon cracks, ${burns} wind burns)`);
   }
   return report.join('; ');
 }
@@ -8149,7 +8272,7 @@ export async function main(): Promise<number> {
       verifyRequiemCancelAllDifficulties,
     );
     runTest(
-      `Skeleton Ball knock-back: hit / Bone Wall / Mr. Eyeball / side wall land at once, ${hop} back (through each other ball vs ball; seeded, its lane, baselines, 0 flights on the spot), inert in the air, its Skeleton on landing; Wind / Siphon / Flick / Aegis / back wall unchanged; reset / KO; same-seed replays`,
+      `Skeleton Ball knock-back: hit / Bone Wall / Mr. Eyeball / side wall land at once, ${hop} back (through each other ball vs ball; seeded, its lane, baselines, 0 flights on the spot), inert in the air, its Skeleton on landing; Solar Wind shrinks it until it burns, a full-size Skeleton popping out there; Siphon / Flick / Aegis / back wall unchanged; reset / KO; same-seed replays`,
       verifySkeletonBallKnockBack,
     );
     runTest(
@@ -8161,7 +8284,7 @@ export async function main(): Promise<number> {
       verifySkullBounceEverywhere,
     );
     runTest(
-      'Skeleton Ball Siphon visuals: cracked open at the Siphon point, its Skeleton on the turf (clashLandingFrame, no rider drop); other stops intact (Solar Wind, unseen hit too); reset / KO / time-up clean; read-only (AI replays bit-identical)',
+      'Skeleton Ball Siphon / Solar Wind visuals: cracked open at the Siphon point, or shrunk and smouldering until it burns open where it burned, its full-size Skeleton on the turf (clashLandingFrame, no rider drop); other stops intact (unseen hit too); reset / KO / time-up clean; read-only (AI replays bit-identical)',
       verifySkeletonBallSiphonVisuals,
     );
     runTest(

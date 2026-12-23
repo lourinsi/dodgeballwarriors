@@ -3392,7 +3392,8 @@ export class GameSimulation {
    * 85% slower and curves outward toward the sideline (away from Sun's line). Hellfire
    * columns are caught too (they stop fanning out and keep their width, like an Aegis parry);
    * planted swords are not flying and stay put. Everything inside also shrinks, and burns up
-   * past the burn threshold: returns true then (the caller drops it).
+   * past the burn threshold: returns true then (the caller drops it; a Skeleton Ball's Skeleton
+   * pops out there).
    */
   private applySolarWind(proj: Projectile, dt: number): boolean {
     const sun = this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
@@ -4536,11 +4537,11 @@ export class GameSimulation {
         activeProjectiles.push(proj);
         continue;
       } else {
-        // Shrunk past the burn threshold by a Solar Wind: burned up, gone
-        if (this.applySolarWind(proj, dt)) continue;
-        // A Skeleton Ball caught by a Solar Wind (it stops it, never sends it back) bursts open at the field's edge
-        if (proj.isSkeletonBall && proj.windBaseSpeed !== undefined) {
-          this.burstSkeletonBall(proj, proj.x, proj.z, 'solar_wind');
+        // Shrunk past the burn threshold by a Solar Wind: burned up, gone. A Skeleton Ball (slowed, bent
+        // out and shrinking in the wind like any ball) burns away around its rider, who pops out right
+        // there as its Skeleton, full size: the shrink only ever took the ball
+        if (this.applySolarWind(proj, dt)) {
+          if (proj.isSkeletonBall) this.burstSkeletonBall(proj, proj.x, proj.z, 'solar_wind');
           continue;
         }
         if (proj.homingPhase) this.steerHoming(proj, dt);
@@ -5042,8 +5043,9 @@ export class GameSimulation {
   /**
    * Skelly Belly Q: throws a bone-cluster Skeleton Ball straight down his lane like any dodgeball.
    * It bursts open into 1 Skeleton for `skeletonTeam` (his side, even once a Flick or a Divine Aegis
-   * sends it back): stopped by an unblocked hit it is knocked back 2-3 first and bursts open where it lands (see `bounceSkeletonBall`), a Solar Wind or a Soul Siphon
-   * bursts it on the spot (`burstSkeletonBall`), and it shatters on a back wall with none, a Skull Marker bouncing out of it instead (see
+   * sends it back): stopped by an unblocked hit it is knocked back 2-3 first and bursts open where it lands (see `bounceSkeletonBall`), a Soul Siphon
+   * bursts it on the spot, and so does a Solar Wind once the ball has shrunk past its burn threshold (`burstSkeletonBall`; slowed, bent
+   * out and shrinking in the wind like any ball until then), and it shatters on a back wall with none, a Skull Marker bouncing out of it instead (see
    * `shatterSkeletonBall`).
    */
   public spawnSkeletonBall(fighter: FighterState): Projectile {
@@ -5060,8 +5062,10 @@ export class GameSimulation {
   }
 
   /**
-   * A Skeleton Ball bursts open on the spot (a Solar Wind or a Soul Siphon stops it there; an unblocked
-   * hit knocks it back first, see `bounceSkeletonBall`): 1 Skeleton for its `skeletonTeam` at (x, z),
+   * A Skeleton Ball bursts open on the spot (a Soul Siphon eats it there; a Solar Wind burns it up there
+   * once it has shrunk past the burn threshold; an unblocked hit knocks it back first, see
+   * `bounceSkeletonBall`): 1 Skeleton for its `skeletonTeam` at (x, z), always full size (the wind's
+   * shrink only ever took the ball, never its rider),
    * kept inside the court (between the side walls, and no deeper than the baselines). The caller removes
    * the ball. `cause`: what stopped it (carried on the 'skelly_ball_land' event). Nothing is spared
    * (projectile clashing, the only source of a spared shot, is disabled: see SKELLY_BALL_CLASH_BOUNCE_MIN).

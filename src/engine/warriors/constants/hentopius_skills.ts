@@ -10,7 +10,7 @@ export const INK_MAX_STACKS = 10;
  * ...and each stack also slows the inked fighter's movement by 10%, permanently (a raging Boar
  * shrugs it off while raging, like every slow), capped at INK_MAX_SLOW in total
  */
-export const INK_SLOW_PER_STACK = 0.1;
+export const INK_SLOW_PER_STACK = 0.12;
 export const INK_MAX_SLOW = 0.5;
 
 /** Q Ink: a burst of INK_BURST_COUNT globs every INK_SPIT_COOLDOWN_SEC */
@@ -24,7 +24,7 @@ export const INK_GLOB_SPEED = 15.5;
  * Each glob is a wide U-shaped splash: a box hitbox INK_GLOB_HALF_WIDTH to each side (a
  * standard ball is 0.45) and INK_GLOB_RADIUS deep (front to back, each way)
  */
-export const INK_GLOB_HALF_WIDTH = 0.9;
+export const INK_GLOB_HALF_WIDTH = 1.25;
 export const INK_GLOB_RADIUS = 0.45;
 
 /**
@@ -81,7 +81,7 @@ export const FLICK_SKELETON_REACH = 1.25;
  * moment (picked once: no homing), then slithers home. No slow, no interrupt.
  * The cooldown starts when the tentacle finishes (2.15s whip + 4.85s CD = 7.0s cycle).
  */
-export const TENTACLE_SLAP_COOLDOWN_SEC = 4.5;
+export const TENTACLE_SLAP_COOLDOWN_SEC = 4.0;
 /** Thrust contact damage */
 export const TENTACLE_SLAP_DAMAGE = 10;
 /** The sweep is a second attack: it hits for this even when the thrust already landed */

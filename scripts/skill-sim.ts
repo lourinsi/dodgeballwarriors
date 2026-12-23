@@ -624,7 +624,9 @@ function recordEvent(event: SimEvent, warriors: readonly [string, string]): void
       t[event.team][event.label === 'RITUAL' ? 'e' : 'w'].hp -= event.amount;
       break;
     case 'wind_burn': {
-      // `team` owns what burned up: the Sun is the other side
+      // `team` owns what burned up: the Sun is the other side. A Skeleton Ball the wind burns away
+      // counts here once (its Skeleton popping out after, 'skelly_ball_land' cause 'solar_wind', is no
+      // second block)
       const sun = otherTeam(event.team);
       if (warriors[sun] === 'sun') t[sun].w.blocks += 1;
       break;
@@ -639,12 +641,9 @@ function recordEvent(event: SimEvent, warriors: readonly [string, string]): void
       // The hit that broke it (a wall that just ran out of time stopped nothing more)
       if (!event.expired) t[event.team].w.blocks += 1;
       break;
-    case 'skelly_ball_land':
-      // A Skeleton Ball stopped by a Solar Wind (no other event counts that block; a Bone Wall, a Mr.
-      // Eyeball and a Soul Siphon count theirs on their own events, and a Divine Aegis sends it back
-      // through the counted parry hook). `team` is Skelly's side.
-      if (event.cause === 'solar_wind') t[otherTeam(event.team)].w.blocks += 1;
-      break;
+    // (A Skeleton Ball's 'skelly_ball_land' counts no block: a Solar Wind's burn counts on its
+    // 'wind_burn', a Bone Wall, a Mr. Eyeball and a Soul Siphon on their own events, and a Divine Aegis
+    // sends it back through the counted parry hook)
     case 'skull_cremated': {
       const demzo = otherTeam(event.team);
       if (warriors[demzo] === 'demzo') t[demzo].e.blocks += 1;

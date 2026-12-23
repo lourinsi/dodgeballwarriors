@@ -595,8 +595,9 @@ export interface Projectile {
   /**
    * Skelly Belly Q Skeleton Ball: a straight throw that ends in a Skeleton: stopped unblocked (a
    * fighter, an enemy projectile, a Bone Wall or a Mr. Eyeball, a side wall) it leaves the court as a
-   * knock-back (SkeletonBallBounce) that bursts open where it lands; a Solar Wind or a Soul Siphon
-   * bursts it on the spot; a back wall shatters it
+   * knock-back (SkeletonBallBounce) that bursts open where it lands; a Soul Siphon bursts it on the
+   * spot, and so does a Solar Wind once it has shrunk the ball past its burn threshold (slowed, bent
+   * out and shrinking like any ball until then; its Skeleton pops out full size); a back wall shatters it
    */
   isSkeletonBall?: boolean;
   /**
@@ -610,8 +611,8 @@ export interface Projectile {
  * What burst a Skeleton Ball open: a fighter it hit, a side wall, or a defense that stops it without
  * sending it back (the last four). An unblocked hit (a fighter, a side wall, a Bone Wall, a Mr.
  * Eyeball) knocks it back first: it lands SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along the court and
- * bursts open there (SkeletonBallBounce); a Solar Wind or a Soul Siphon bursts it on the spot (a
- * Siphon's cracks open, render only). 'clash' (an enemy projectile it clashed with) is never produced
+ * bursts open there (SkeletonBallBounce); a Soul Siphon bursts it on the spot, and so does a Solar
+ * Wind where the ball burns up (both crack open, render only). 'clash' (an enemy projectile it clashed with) is never produced
  * while projectile clashing is disabled (see SKELLY_BALL_CLASH_BOUNCE_MIN); kept in the union so
  * snapshots and events keep their shape. A Divine Aegis or a Flick sends it back intact instead.
  */
@@ -1003,7 +1004,8 @@ export type SimEvent =
   | { type: 'solar_wind'; team: Team; x: number; z: number }
   /**
    * Solar Wind shrank something past the burn threshold: it burned up and is gone (`team` =
-   * its owner; `size` = its last hitbox radius, for the size of the flash)
+   * its owner; `size` = its last hitbox radius, for the size of the flash). A Skeleton Ball's
+   * Skeleton pops out where it burned: a 'skelly_ball_land' (cause 'solar_wind') follows at once
    */
   | { type: 'wind_burn'; team: Team; x: number; z: number; size: number; kind: 'projectile' | 'tentacle' }
   /** Hentopius ink glob landed: `stacks` = target's new ink stack count */

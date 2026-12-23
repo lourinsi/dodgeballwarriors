@@ -156,8 +156,8 @@ interface MiniSkelRefs extends MiniSkeletonJoints {
 
 /**
  * A Q Skeleton's drop-off (render only): its Skeleton Ball's rider hops off the bursting ball and
- * lands as this Skeleton, which the sim already has running from the burst spot. A Soul Siphon's
- * Skeleton instead pops out of its cracked-open ball right on the turf: no ball top to drop from,
+ * lands as this Skeleton, which the sim already has running from the burst spot. A Soul Siphon's (or
+ * a Solar Wind's burn's) Skeleton instead pops out of its cracked-open ball right on the turf: no ball top to drop from,
  * just a squash-stretch into its run (clashLandingFrame). (While projectile clashing ran, a clash's
  * Skeleton touched down the same way out of its airborne flight; that flight is commented out.)
  */
@@ -166,7 +166,7 @@ interface SkelDrop {
   age: number;
   /** This Skeleton came off a ball's rider: no pop-in, ever */
   fromBall: boolean;
-  /** Popped out of a cracked-open ball (a Soul Siphon's) on the turf (clashLandingFrame), not a rider stepping off (dropOffFrame) */
+  /** Popped out of a cracked-open ball (a Soul Siphon's, or a Solar Wind's burn) on the turf (clashLandingFrame), not a rider stepping off (dropOffFrame) */
   clash: boolean;
   /** Where the rider was drawn, relative to the Skeleton's sim spot when it appeared */
   gapX: number;
@@ -458,8 +458,8 @@ export function SkellyLayer({
 
       // A fresh Q Skeleton whose ball was drawn rolling (or flying its knock-back arc): its rider hops off
       // where it came down (render only; the sim Skeleton is already running from the burst spot and
-      // never waits for this). A Soul Siphon's ball cracked open where Demzo grabbed it: its skeleton
-      // pops out right there on the turf, no ball top to drop from.
+      // never waits for this). A Soul Siphon's ball cracked open where Demzo grabbed it, a Solar Wind's
+      // where it burned: its skeleton pops out right there on the turf, no ball top to drop from.
       const drop = skelDrops.current[slot];
       if (slotSkelId.current[slot] !== skel.id) {
         slotSkelId.current[slot] = skel.id;

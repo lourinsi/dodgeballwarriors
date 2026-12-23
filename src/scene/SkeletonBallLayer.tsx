@@ -65,7 +65,19 @@ const BURST_INDICES = Array.from({ length: FRAG_BURSTS }, (_, i) => i);
 const CRACK_INDICES = Array.from({ length: CRACK_BURSTS }, (_, i) => i);
 
 const FLECK_COLORS = ['#f9a8d4', '#fbcfe8', '#f472b6'] as const;
+const FLECK_BASE = FLECK_COLORS.map((c) => new Color(c));
 const WISP_COLOR = '#f5efe3';
+/** A Flick's flare on the ball */
+const FLARE_FLICK = new Color('#22d3ee');
+/** Smouldering in a Solar Wind: the flare runs orange to white-hot (the colors every other burning ball shows)... */
+const FLARE_BURN = new Color('#ff6a00');
+const FLARE_BURN_HOT = new Color('#fff1a8');
+/** ...its echo trail turns to smoke and its flecks to embers */
+const SMOKE = new Color('#57534e');
+const EMBERS = [new Color('#ffb020'), new Color('#ff6a00'), new Color('#e63b0a')];
+/** A cracked shell's halves, and charred when a Solar Wind burned it open */
+const SHELL_COLOR = new Color('#fdf2f8');
+const SHELL_CHAR = new Color('#3f2a1d');
 const BONE = '#f3ead7';
 const BONE_SHADE = '#e4d6bc';
 const DUST = '#e9dfcc';
@@ -179,6 +191,8 @@ interface CrackBurst {
   age: number;
   seed: number;
   team: Team;
+  /** Burnt open by a Solar Wind: charred halves, a white-hot flare and embers instead of team flecks */
+  burned: boolean;
   /** Drawn radius of the cracked ball */
   radius: number;
   /** Unit split axis over the ground: across the ball's line */
@@ -202,6 +216,7 @@ function emptyCrack(): CrackBurst {
     age: 0,
     seed: 0,
     team: 0,
+    burned: false,
     radius: 0,
     sideX: 1,
     sideZ: 0,
@@ -236,7 +251,10 @@ function easeOutBack(p: number): number {
  * Skeleton (SkellyLayer plays the drop-off). A Soul Siphon is different: the ball cracks open right
  * where Demzo grabbed it (bone shards, the bubble shell splitting in halves, a team flare, dust,
  * team-tinted flecks, all fading in place over CLASH_CRACK_SEC) and its mini skeleton pops out on the
- * turf in a puff of dust (SkellyLayer squashes it into its run: no drop off a ball top). (Projectile
+ * turf in a puff of dust (SkellyLayer squashes it into its run: no drop off a ball top). Caught in a
+ * Solar Wind the ball shrinks and smoulders (a flare running orange to white-hot, its trail turning to
+ * smoke, its flecks to embers) while its rider keeps its full size, and when the wind burns it away it
+ * cracks open the same way where it burned (charred halves, a white-hot flare, embers). (Projectile
  * clashing, which first used the crack and flew the skeleton on a forward hop, is disabled; its flight,
  * drawFlyingSkeleton, is commented out below.) On a back wall ball and rider dissolve into bone shards.
  * A reflected ball keeps Skelly Belly's colors and its rider turns to face the new way. A reset or the
@@ -297,8 +315,10 @@ export function SkeletonBallLayer({
   };
 
   /**
-   * A Soul Siphon just cracked this ball open: bone shards and dust out of it, its shell splitting, its
-   * team's flare and flecks, where Demzo grabbed it (the crack as old as the tracker says)
+   * A Soul Siphon just cracked this ball open (bone shards and dust out of it, its shell splitting, its
+   * team's flare and flecks, where Demzo grabbed it), or a Solar Wind just burned it open where it
+   * burned (the same, its halves charred, a white-hot flare and embers); the crack as old as the
+   * tracker says
    */
   const spawnCrack = (v: Readonly<SkeletonBallVisual>) => {
     spawnBurst(v.crackX, v.drawRadius, v.crackZ, v.id, 1.1, 1.2, true, false, v.crackAge);
@@ -311,6 +331,7 @@ export function SkeletonBallLayer({
     c.age = v.crackAge;
     c.seed = v.id;
     c.team = v.team;
+    c.burned = v.burned;
     c.radius = v.drawRadius;
     // Split across the ball's line (it rolled straight down the court)
     const len = Math.hypot(v.dirX, v.dirZ);
@@ -351,8 +372,8 @@ export function SkeletonBallLayer({
       const wasOnCourt = slot.seen === 'rolling' || slot.seen === 'bouncing';
       const exitFx = v && wasOnCourt && slot.root?.visible ? skeletonBallExitFx(v) : 'none';
       if (v && exitFx === 'crack_open') {
-        // Eaten by a Soul Siphon: it cracks open where Demzo grabbed it (never an intact ball over its
-        // Skeleton, never a rider dropping off its top)...
+        // Eaten by a Soul Siphon, or burnt away by a Solar Wind: it cracks open where Demzo grabbed it, or
+        // where it burned (never an intact ball over its Skeleton, never a rider dropping off its top)...
         if (!slot.cracked) {
           slot.cracked = true;
           spawnCrack(v);
@@ -505,18 +526,30 @@ export function SkeletonBallLayer({
       slot.shadow.scale.setScalar(r * (1 - Math.min(0.45, lift * 0.3)));
     }
     if (slot.ring) slot.ring.visible = false;
+    // Caught and shrinking in a Solar Wind: the ball smoulders, hotter the smaller it gets (r already
+    // follows its shrunk hitbox), until the wind burns it away and its rider pops out
+    const heat = shattering ? 0 : v.heat;
+    const burning = heat > 0;
     if (slot.flash && slot.flashMat) {
-      const flashing = !shattering && v.flickAgo < FLICK_FLASH_SEC;
-      slot.flash.visible = flashing;
-      if (flashing) {
+      const flicking = !shattering && v.flickAgo < FLICK_FLASH_SEC;
+      slot.flash.visible = burning || flicking;
+      if (burning) {
+        const flicker = lessAnim ? 0 : Math.sin(t * 37 + v.id) * 0.5 + Math.sin(t * 61 + v.id * 0.7) * 0.5;
+        slot.flash.position.set(0, r + lift, 0);
+        slot.flash.scale.setScalar(r * (1.25 + heat * 0.45 + flicker * 0.08));
+        slot.flashMat.color.copy(FLARE_BURN).lerp(FLARE_BURN_HOT, heat * 0.7);
+        slot.flashMat.opacity = 0.3 + heat * 0.45 + flicker * 0.08;
+      } else if (flicking) {
         const k = v.flickAgo / FLICK_FLASH_SEC;
         slot.flash.position.set(0, r + lift, 0);
         slot.flash.scale.setScalar(r * (1.5 + (1 - k) * 0.9));
+        slot.flashMat.color.copy(FLARE_FLICK);
         slot.flashMat.opacity = 0.55 * (1 - k);
       }
     }
 
-    // The rider: on the topmost curve, facing where the ball goes, arms out, feet scurrying
+    // The rider: on the topmost curve, facing where the ball goes, arms out, feet scurrying. Always its
+    // full size: a Solar Wind shrinks the ball under it, never the rider (it rides lower on the smaller ball)
     const rider = slot.rider;
     const j = slot.joints;
     if (rider) {
@@ -560,7 +593,8 @@ export function SkeletonBallLayer({
       if (!echo.visible) continue;
       echo.position.set(-v.dirX * lag, r + lift, -v.dirZ * lag);
       echo.scale.setScalar(r * (0.95 - k * 0.12));
-      mat.color.copy(k % 2 === 0 ? tc.light : tc.glow);
+      // Burning, the trail turns to smoke
+      mat.color.copy(k % 2 === 0 ? tc.light : tc.glow).lerp(SMOKE, Math.min(1, heat * 1.4));
     }
     for (let k = 0; k < FLECK_COUNT; k++) {
       const fleck = slot.flecks[k];
@@ -580,6 +614,8 @@ export function SkeletonBallLayer({
       );
       fleck.rotation.set(a * 9, a * 7 + k, 0);
       fleck.scale.setScalar(0.034 + hash01(cycle, k + 3) * 0.028);
+      // Burning, the pink flecks turn to embers
+      mat.color.copy(FLECK_BASE[k % FLECK_BASE.length]).lerp(EMBERS[k % EMBERS.length], Math.min(1, heat * 1.6));
       mat.opacity = 0.85 * (1 - a / FLECK_LIFE_SEC);
     }
     for (let k = 0; k < WISP_COUNT; k++) {
@@ -661,7 +697,10 @@ export function SkeletonBallLayer({
   //   }
   // }
 
-  /** One frame of a crack-open (a Soul Siphon's), where the ball cracked (its shards and dust are a FragBurst) */
+  /**
+   * One frame of a crack-open (a Soul Siphon's, or a Solar Wind's burn: charred halves, a white-hot
+   * flare, embers), where the ball cracked (its shards and dust are a FragBurst)
+   */
   function drawCrack(c: CrackBurst, colors: { light: Color; glow: Color }, lessAnim: boolean): void {
     if (!c.group) return;
     c.group.position.set(c.x, 0, c.z);
@@ -679,20 +718,21 @@ export function SkeletonBallLayer({
       // The half's dome faces away from the split and tips over outward, its open side turning up
       half.rotation.set(pp * 1.1, Math.atan2(c.sideX * side, c.sideZ * side), 0, 'YXZ');
       half.scale.setScalar(c.radius * 1.28 * (1 + pp * 0.15));
-      mat.opacity = 0.3 * fade;
+      mat.color.copy(c.burned ? SHELL_CHAR : SHELL_COLOR);
+      mat.opacity = (c.burned ? 0.55 : 0.3) * fade;
     }
-    // A quick flare in its team's glow
+    // A quick flare in its team's glow (burnt open: white-hot)
     if (c.flash && c.flashMat) {
       const fk = c.age / CRACK_FLASH_SEC;
       c.flash.visible = fk < 1;
       if (fk < 1) {
         c.flash.position.set(0, c.y, 0);
         c.flash.scale.setScalar(c.radius * (1.1 + fk * 1.6));
-        c.flashMat.color.copy(colors.glow);
+        c.flashMat.color.copy(c.burned ? FLARE_BURN_HOT : colors.glow);
         c.flashMat.opacity = 0.5 * (1 - fk);
       }
     }
-    // Team-tinted flecks bursting off and falling
+    // Team-tinted flecks bursting off and falling (burnt open: embers)
     for (let k = 0; k < CRACK_FLECKS; k++) {
       const fleck = c.flecks[k];
       const mat = c.fleckMats[k];
@@ -705,7 +745,8 @@ export function SkeletonBallLayer({
       fleck.position.set(Math.cos(a) * speed * c.age, y, Math.sin(a) * speed * c.age);
       fleck.rotation.set(c.age * (11 + k), c.age * 8 + k, 0);
       fleck.scale.setScalar(0.05 + hash01(k, c.seed) * 0.035);
-      mat.color.copy(k % 2 === 0 ? colors.light : colors.glow);
+      if (c.burned) mat.color.copy(EMBERS[k % EMBERS.length]);
+      else mat.color.copy(k % 2 === 0 ? colors.light : colors.glow);
       mat.opacity = 0.9 * fade;
     }
   }
@@ -789,7 +830,7 @@ export function SkeletonBallLayer({
             <meshBasicMaterial color="#fdf2f8" transparent opacity={0.16} depthWrite={false} />
           </mesh>
 
-          {/* Flick flare */}
+          {/* Flick flare, or its smoulder in a Solar Wind (colored per frame) */}
           <mesh
             ref={(el) => {
               slots.current[si].flash = el;

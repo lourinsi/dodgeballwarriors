@@ -57,17 +57,19 @@ export const SKELETON_ASCEND_Z = 6.75;
  * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX (seeded) against its travel, in its lane, kept between the
  * baselines, flying there at SKELLY_BALL_SPEED. Inert in the air (it deals no damage; nothing blocks,
  * parries, flicks or destroys it; it holds no skeleton slot), it bursts open into its Skeleton where it
- * lands. A Solar Wind or a Soul Siphon stops it where it is: it bursts there (a Siphon cracks it open,
- * render only). A returning block (Flick, Divine Aegis) sends it back intact. A back wall (the far one, or his
+ * lands. A Solar Wind slows, bends and shrinks it like any ball (the ball alone: its rider keeps its
+ * size) and, once it has shrunk past SOLAR_WIND_BURN_SIZE, burns the ball away: its Skeleton pops out
+ * right there, full size. A Soul Siphon stops it where it is: it bursts there. Both crack it open
+ * (render only). A returning block (Flick, Divine Aegis) sends it back intact. A back wall (the far one, or his
  * own once sent back) shatters it with no Skeleton, but one Skull Marker for his side bounces out of
  * the bones back into the court (SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX), scattered to either side
  * (see below).
  */
 export const SKELLY_BALL_COOLDOWN_SEC = 1.0;
-export const SKELLY_BALL_SPEED = 9.0;
+export const SKELLY_BALL_SPEED = 7.0;
 /** The standard ball's size (STANDARD_ATTACK_RADIUS), hitbox and drawn ball alike */
 export const SKELLY_BALL_RADIUS = STANDARD_ATTACK_RADIUS;
-export const SKELLY_BALL_DAMAGE = 10;
+export const SKELLY_BALL_DAMAGE = 15;
 /**
  * Every Skull Marker drop bounces (seeded, never a skull dropped flat where it fell). This range is the
  * back-wall shatter's alone: its skull pops this far inward from the wall the ball broke on, along the
@@ -168,14 +170,14 @@ export const SKELETON_LATCH_BREAK_DIST = 2.15;
  * Enemy skeletons can't walk through it: they latch onto it and hack at it (SKELETON_DAMAGE a swing).
  */
 export const BONE_WALL_COOLDOWN_SEC = 6.0;
-export const BONE_WALL_MAX_HP = 20;
+export const BONE_WALL_MAX_HP = 15;
 /**
  * Skeletons a breaking or expiring Bone Wall spawns: W-credited and marching forward like a Q one (its
  * HP and SKELETON_MAX_HITS, counted toward the cap, latching the enemy fighter first), but it never
  * leaves a Skull Marker: killed, crumbled, touched by a Divine Aegis or past the far baseline, it is
  * taken to heaven (Skeleton.noSkull)
  */
-export const BONE_WALL_SPAWN_SKELETONS = 1;
+export const BONE_WALL_SPAWN_SKELETONS = 2;
 export const BONE_WALL_DURATION_SEC = 3.0;
 /**
  * It always rises on one fixed line across the court, wherever he stands: this far in front of where a

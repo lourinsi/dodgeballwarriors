@@ -564,8 +564,8 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'skelly_ball_land': {
-            // Skeleton Ball bursts open where its knock-back lands (on the spot in a Solar Wind or a Soul
-            // Siphon): golden flash + ivory bone shards + dust puffs
+            // Skeleton Ball bursts open where its knock-back lands (on the spot in a Soul Siphon, and where
+            // a Solar Wind burns it up, right after that burn's embers): golden flash + ivory bone shards + dust puffs
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.3, 1.55, 0.32, '#fde047');
             spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.25, 1.25, 0.3, '#faf4e6');
             if (!lessAnim) {

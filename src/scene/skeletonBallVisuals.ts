@@ -4,13 +4,16 @@
  * that rider's drop-off into the Skeleton the ball bursts into where it lands. A Soul Siphon (cause
  * 'siphon') plays differently: Demzo grabs the ball and it cracks open right there (the Round 9 crack:
  * shards, shell halves, flare, flecks), its mini skeleton popping out on the turf (clashLandingFrame),
- * no rider dropping off a ball top. (Projectile clashing, which first used the crack and flew its
+ * no rider dropping off a ball top. A Solar Wind (cause 'solar_wind') slows and shrinks the ball like
+ * any other, smouldering hotter the smaller it gets (skeletonBallHeat) while its rider keeps its full
+ * size; once the wind burns it away it cracks open the same way where it burned, its full-size skeleton
+ * popping out on the turf. (Projectile clashing, which first used the crack and flew its
  * skeleton on a forward hop, flyingSkeletonPose, is disabled: that code is commented out.) Also
  * the arc every dropped Skull Marker flies to where it lands (skullArcPose, played by SkellyLayer).
  * Every one of those arcs peaks in proportion to the ground it covers (bounceArcPeak).
  *
  * Everything here READS the simulation and never writes it. The roll orientation, the rider's balance
- * sway and pedaling, the Siphon's crack, and the drop-off live in renderer state keyed by
+ * sway and pedaling, the cracks (a Siphon's, a Solar Wind's burn), and the drop-off live in renderer state keyed by
  * projectile / skeleton id, so they can never move a sim coordinate or change a collision
  * (scripts/verify-skill-entity.ts checks that the sim runs bit-identical with and without this
  * tracker). Three.js-free on purpose, so it runs headless: SkeletonBallLayer copies the numbers onto
@@ -43,12 +46,12 @@ export const BOUNCE_ARC_MIN_PEAK = 0.35;
 export const BOUNCE_ARC_MAX_PEAK = 1.5;
 /** ...and never above this share of its own length (a short, baseline-held hop scales down, no pop-up) */
 export const BOUNCE_ARC_MAX_RISE = 0.5;
-/** A cracked-open ball (a Soul Siphon's): its shards, shell halves and team flecks fade out in place over this long */
+/** A cracked-open ball (a Soul Siphon's, or a Solar Wind's burn): its shards, shell halves and team flecks fade out in place over this long */
 export const CLASH_CRACK_SEC = 0.45;
 // (projectile clashing disabled, with its airborne flight) A clash: the mini skeleton popped out of the
 // cracked ball to full size this fast
 // export const CLASH_POP_SEC = 0.07;
-/** A cracked-open ball's skeleton (a Soul Siphon's) popping out on the turf: squash-stretch into its run */
+/** A cracked-open ball's skeleton (a Soul Siphon's, or a Solar Wind's burn) popping out on the turf: squash-stretch into its run */
 export const CLASH_LAND_SEC = 0.18;
 /**
  * How near a Skeleton must stand to an enemy Demzo's live grab (demzoGrabX, demzoGrabZ while
@@ -56,6 +59,13 @@ export const CLASH_LAND_SEC = 0.18;
  * the grab and walks only a little before a frame sees it (DEMZO_GRAB_SEC at most)
  */
 export const SIPHON_GRAB_MATCH_DIST = 1.0;
+/**
+ * How near a Skeleton must stand to where its wind-caught ball was last drawn to be the one a Solar
+ * Wind just burned out of it (it pops out right there; a knock-back off a hit lands 2-3 away)
+ */
+export const WIND_BURN_MATCH_DIST = 1.0;
+/** A wind-caught ball's smoulder reaches full heat once it has shrunk this share of its size (as every other ball's does) */
+export const BURN_HEAT_SPAN = 0.6;
 /** Unleash: the ball leaves Skelly Belly's hands this far behind where the sim put it... */
 export const SPAWN_EASE_BACK = 0.45;
 /** ...and catches up to its sim position over this long */
@@ -66,6 +76,17 @@ export function skeletonBallDrawRadius(hitRadius: number): number {
   return hitRadius * SKELETON_BALL_DRAW_SCALE;
 }
 
+/**
+ * How burnt a Skeleton Ball a Solar Wind has caught looks, 0 (untouched) .. 1: nothing before its
+ * first shrink, then hotter the smaller the wind has shrunk it (the smoulder ProjectilesLayer gives
+ * every other ball). Only the ball burns: its rider never shrinks.
+ */
+export function skeletonBallHeat(proj: Readonly<Pick<Projectile, 'windShrinkTimer' | 'sizeMult'>>): number {
+  const size = proj.sizeMult ?? 1;
+  if (proj.windShrinkTimer === undefined || size >= 0.999) return 0;
+  return Math.min(1, (1 - size) / BURN_HEAT_SPAN);
+}
+
 /** The rider stands on the topmost curve, a hair sunk in so its feet sit on the bones */
 export function riderStandHeight(drawRadius: number): number {
   return drawRadius * 2 - 0.02;
@@ -73,7 +94,7 @@ export function riderStandHeight(drawRadius: number): number {
 
 /**
  * rolling: on the court · bouncing: knocked back off a hit, on its arc to where it lands · burst: broke
- * open into its Skeleton (a Soul Siphon's: cracked open) · shatter: gone with no Skeleton (back wall, or
+ * open into its Skeleton (a Soul Siphon's or a Solar Wind's burn: cracked open) · shatter: gone with no Skeleton (back wall, or
  * the match ended mid-bounce)
  */
 export type SkeletonBallOutcome = 'rolling' | 'bouncing' | 'burst' | 'shatter';
@@ -118,11 +139,20 @@ export interface SkeletonBallVisual {
   // (projectile clashing disabled) Knocked back off a clash (its bounce's cause 'clash'): cracked open,
   // only its mini skeleton flies
   // clash: boolean;
-  /** Eaten by a Soul Siphon: cracked open where Demzo grabbed it, its Skeleton popping out on the turf */
+  /**
+   * Eaten by a Soul Siphon (cracked open where Demzo grabbed it) or burnt away by a Solar Wind (cracked
+   * open where it burned): its Skeleton popping out on the turf
+   */
   cracked: boolean;
-  /** Where it cracked open: the Siphon's grab (Demzo's demzoGrabX, demzoGrabZ) */
+  /** Where it cracked open: the Siphon's grab (Demzo's demzoGrabX, demzoGrabZ), or where it burned */
   crackX: number;
   crackZ: number;
+  /** Caught in a blowing Solar Wind at the last sync (the sim's windBaseSpeed is set) */
+  inWind: boolean;
+  /** How burnt the wind has left it, 0..1 (skeletonBallHeat, at the last sync it rolled) */
+  heat: number;
+  /** Cracked open because a Solar Wind burned it away (not a Soul Siphon's) */
+  burned: boolean;
   /** Seconds since it cracked open */
   crackAge: number;
   /** How far through its knock-back flight (0 just stopped .. 1 down), and that arc's ground length */
@@ -296,10 +326,16 @@ export class SkeletonBallVisualTracker {
         const skel = skeletonFromBall(state.skeletons, v.id);
         // Rolling into an enemy Demzo's live grab with its Skeleton standing right there: his Soul Siphon
         // ate it. It cracks open on his grab, its skeleton popping out on the turf (never a rider
-        // dropping off a ball top)
+        // dropping off a ball top). Caught in a Solar Wind with its Skeleton standing right where it
+        // was drawn (no knock-back): the wind burned it away. It cracks open there the same way, its
+        // full-size skeleton popping out on the turf
         if (skel && v.outcome === 'rolling') {
           const grab = siphonGrabOf(state.fighters, skel, v.team);
           if (grab) this.crackOpen(v, grab.x, grab.z);
+          else if (v.inWind && Math.hypot(skel.x - v.x, skel.z - v.z) <= WIND_BURN_MATCH_DIST) {
+            this.crackOpen(v, v.x, v.z);
+            v.burned = true;
+          }
         }
         // (projectile clashing disabled) A clash whose pop no frame saw in the air cracked open where
         // the ball was last drawn (its Skeleton sparing the shot it clashed with):
@@ -329,7 +365,10 @@ export class SkeletonBallVisualTracker {
     }
   }
 
-  /** A rolling ball a Soul Siphon just ate (see sync): cracked open at his grab (x, z), its skeleton on the turf */
+  /**
+   * A rolling ball a Soul Siphon just ate, or a Solar Wind just burned away (see sync): cracked open at
+   * (x, z) (his grab, or where it burned), its skeleton on the turf
+   */
   private crackOpen(v: SkeletonBallVisual, x: number, z: number): void {
     v.cracked = true;
     v.crackX = x;
@@ -389,6 +428,9 @@ export class SkeletonBallVisualTracker {
     v.crackX = proj.x;
     v.crackZ = proj.z;
     v.crackAge = 0;
+    v.inWind = proj.windBaseSpeed !== undefined;
+    v.heat = skeletonBallHeat(proj);
+    v.burned = false;
     v.airP = 0;
     v.arcDist = 0;
     this.byId.set(v.id, v);
@@ -418,6 +460,10 @@ export class SkeletonBallVisualTracker {
     v.reflected = proj.ownerTeam !== v.team;
     v.age = proj.age;
     v.flickAgo = proj.flickedAt !== undefined ? Math.max(0, proj.age - proj.flickedAt) : Infinity;
+    // Shrinking in a Solar Wind: the ball smoulders (its drawRadius already follows the shrunk hitbox;
+    // its rider is drawn at full size whatever the ball's)
+    v.inWind = proj.windBaseSpeed !== undefined;
+    v.heat = skeletonBallHeat(proj);
     v.seenSync = sync;
   }
 
@@ -509,6 +555,9 @@ export class SkeletonBallVisualTracker {
     v.crackX = b.fromX;
     v.crackZ = b.fromZ;
     v.crackAge = 0;
+    v.inWind = false;
+    v.heat = 0;
+    v.burned = false;
     // v.crackAge = Math.max(0, b.airSec - b.airTimer); (a clash's, met mid-flight)
     v.airP = 0;
     v.arcDist = 0;
@@ -614,7 +663,7 @@ export function skeletonBallTracker(simulation: object): SkeletonBallVisualTrack
 /**
  * What a drawn ball throws the frame it is seen leaving the court: 'bones' (burst open into its Skeleton:
  * its rider drops off), 'bones_rider' (smashed on a back wall: its rider comes apart too, then the
- * dissolve), 'crack_open' (eaten by a Soul Siphon: the crack-open burst where Demzo grabbed it, its
+ * dissolve), 'crack_open' (eaten by a Soul Siphon, or burnt away by a Solar Wind: the crack-open burst where Demzo grabbed it, or where it burned, its
  * shards, shell halves, flare and flecks, and a puff of dust as its skeleton pops out on the turf) or
  * 'none' (still on the court). (While projectile clashing ran, 'landing_dust' was a clash's flying
  * skeleton touching down; disabled with it.)
@@ -641,11 +690,11 @@ export function keepSkeletonBallDrawn(v: Readonly<Pick<SkeletonBallVisual, 'crac
 /** How a fresh Q Skeleton the renderer last drew as its ball lands */
 export interface SkeletonLandingStart {
   /**
-   * Popped out of a cracked-open ball (a Soul Siphon's) on the turf (clashLandingFrame), or a rider
+   * Popped out of a cracked-open ball (a Soul Siphon's, or a Solar Wind's burn) on the turf (clashLandingFrame), or a rider
    * stepping off its ball (dropOffFrame)
    */
   clash: boolean;
-  /** Where it starts, over the ground (world x, z): the crack (the Siphon's grab), or where the rider was drawn */
+  /** Where it starts, over the ground (world x, z): the crack (the Siphon's grab, or where the wind burned it), or where the rider was drawn */
   x: number;
   z: number;
   /** The height it lands from: a rider's, on its ball's top (riderStandHeight: about 0.75 up); a cracked ball's, 0 (on the turf) */
@@ -826,7 +875,7 @@ export function dropOffFrame(age: number, startLift: number, out: DropOffFrame):
 }
 
 // =====================================================================================
-// Cracked open (a Soul Siphon's): its mini skeleton pops out on the turf (clashLandingFrame)
+// Cracked open (a Soul Siphon's, or a Solar Wind's burn): its mini skeleton pops out on the turf (clashLandingFrame)
 // =====================================================================================
 
 // PROJECTILE CLASHING DISABLED (kept commented, not deleted, in case it returns: see
@@ -951,7 +1000,7 @@ export function dropOffFrame(age: number, startLift: number, out: DropOffFrame):
 // }
 
 /**
- * One frame of a cracked-open ball's skeleton (a Soul Siphon's) popping out on the turf, layered on the
+ * One frame of a cracked-open ball's skeleton (a Soul Siphon's, or a Solar Wind's burn) popping out on the turf, layered on the
  * Skeleton's own (running) pose (a clash's flying skeleton touched down the same way, while clashing ran)
  */
 export interface ClashLandingFrame {
@@ -974,7 +1023,7 @@ export function createClashLandingFrame(): ClashLandingFrame {
 }
 
 /**
- * A cracked-open ball's skeleton (a Soul Siphon's) popping out `age` seconds after its Skeleton spawned,
+ * A cracked-open ball's skeleton (a Soul Siphon's, or a Solar Wind's burn) popping out `age` seconds after its Skeleton spawned,
  * `startLift` above the turf (0): no RIDER_DROP_SEC drop off a ball top. It squashes on the turf and
  * rebounds, the gap to its sim spot closes, its pop blends into its charging run and its sword comes
  * out, all over CLASH_LAND_SEC; it ends exactly on the Skeleton's own pose: no lift, no gap, no pop
