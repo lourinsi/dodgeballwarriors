@@ -4,7 +4,7 @@ import { CLASSIC_ATTACK_COOLDOWN, getTeamPalette } from '../engine/constants';
 import type { AiDifficulty, AttackType, GameplayMode, Team, WarriorDefinition } from '../engine/types';
 import { WARRIOR_ROSTER, getWarriorDefinition } from '../engine/warriors/registry';
 import type { GameSession } from '../game/session';
-import { ATTACK_TYPE_META, getWarriorMeta, isWarriorUnlocked } from '../game/warriorMeta';
+import { ATTACK_TYPE_META, getWarriorMeta, isWarriorUnlocked, speedIcon } from '../game/warriorMeta';
 import type { OnlineSession, OnlineView } from '../net/onlineSession';
 import { dragTurntable, turntable } from '../scene/turntable';
 import { blurOnClick } from './controls';
@@ -14,6 +14,7 @@ const DIFFICULTIES: readonly { id: AiDifficulty; label: string; icon: string }[]
   { id: 'chill', label: 'Chill', icon: '😌' },
   { id: 'normal', label: 'Normal', icon: '🙂' },
   { id: 'sweaty', label: 'Sweaty', icon: '🥵' },
+  { id: 'perfect', label: 'Perfect', icon: '💯' },
 ];
 
 const COMBAT_MODES: readonly { id: GameplayMode; label: string; hint: string }[] = [
@@ -48,7 +49,7 @@ function formatCd(sec: number): string {
 function kitCards(warrior: WarriorDefinition, classic: boolean): KitCard[] {
   const meta = getWarriorMeta(warrior.id);
   const w = warrior.secondary;
-  const qCd = classic ? (warrior.classicQCooldown ?? CLASSIC_ATTACK_COOLDOWN) : warrior.attackInterval;
+  const qCd = classic && !w ? (warrior.classicQCooldown ?? CLASSIC_ATTACK_COOLDOWN) : warrior.attackInterval;
   const wCd = w ? w.maxCooldown : (warrior.classicWCooldown ?? CLASSIC_ATTACK_COOLDOWN);
   const qName = warrior.primary?.name ?? warrior.innate.name;
   const wFallback = warrior.classicSecondary?.name ?? 'Quick Toss';
@@ -296,9 +297,16 @@ function SideHeader({
       </p>
       {warrior && meta && !info.random ? (
         <div className="mt-0.5 flex flex-wrap justify-center gap-1">
-          <span className="stat-badge">⚡ {meta.speedLabel}</span>
           <span className="stat-badge">
             {meta.role.icon} {meta.role.label}
+          </span>
+          {meta.secondaryRole && (
+            <span className="stat-badge">
+              {meta.secondaryRole.icon} {meta.secondaryRole.label}
+            </span>
+          )}
+          <span className="stat-badge">
+            {speedIcon(meta.speedLabel)} {meta.speedLabel}
           </span>
         </div>
       ) : (
@@ -714,7 +722,7 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
         <SkillsPanel team={p2.team} warriorId={p2Id} random={p2.random} classic={classic} />
       </div>
 
-      {/* ---------------- Tabbed Roster Dock (5x2 grid + inline AI Difficulty) ---------------- */}
+      {/* ---------------- Tabbed Roster Dock (5x2 grid: 9 warriors + Random, + inline AI Difficulty) ---------------- */}
       <div className="pointer-events-auto mt-1.5 flex flex-col">
         {/* Top cockpit tab */}
         <div
@@ -776,14 +784,6 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
               onPickP2={isOnline ? undefined : () => pickSide('p2')}
               onClick={pickRandom}
             />
-            {/* 10th slot placeholder matching the 5x2 tray aesthetic */}
-            <div
-              aria-hidden="true"
-              className="flex min-w-0 flex-col items-center justify-center rounded-xl border border-dashed border-white/12 bg-slate-900/45 px-0.5 py-0.5 opacity-65 select-none"
-            >
-              <span className="flex h-5 w-5 items-center justify-center text-[12px] text-slate-400 sm:h-6 sm:w-6">🔒</span>
-              <span className="mt-0.5 text-[7.5px] font-black uppercase tracking-wider text-slate-400">More</span>
-            </div>
           </div>
 
           {isOnline && <OnlineModePicker online={online} view={onlineView} />}
@@ -793,9 +793,10 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
       {/* ---------------- Footer: Solo (AI Difficulty + FIGHT!) or PvP (READY · FIGHT · READY) ---------------- */}
       {vsAi ? (
         <div className="pointer-events-auto mt-1.5 flex items-stretch gap-1.5">
-          <div className="flex min-w-0 flex-[1.35] flex-col justify-center gap-0.5 rounded-2xl border border-white/15 bg-slate-950/90 px-1.5 py-1">
+          <div className="flex min-w-0 flex-[1.6] flex-col justify-center gap-0.5 rounded-2xl border border-white/15 bg-slate-950/90 px-1 py-1">
             <span className="text-center text-[8px] font-black uppercase tracking-widest text-slate-400">AI Level</span>
-            <div className="flex gap-1">
+            {/* Four levels: emoji stacked over the word so every label fits on a phone */}
+            <div className="flex gap-0.5">
               {DIFFICULTIES.map((d) => (
                 <button
                   key={d.id}
@@ -803,12 +804,12 @@ export function WarriorSelect({ session, online }: { session: GameSession; onlin
                   tabIndex={-1}
                   aria-pressed={aiDifficulty === d.id}
                   onClick={blurOnClick(() => session.input.setAiDifficulty(d.id))}
-                  className={`flex min-w-0 flex-1 items-center justify-center gap-0.5 rounded-xl py-1 text-[9.5px] font-black transition active:scale-95 ${
+                  className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-px rounded-xl px-0.5 py-0.5 text-[8.5px] font-black transition active:scale-95 ${
                     aiDifficulty === d.id ? 'bg-white text-slate-950 shadow' : 'bg-white/5 text-slate-200/85 hover:bg-white/10'
                   }`}
                 >
-                  <span aria-hidden="true" className="text-[11px] leading-none">{d.icon}</span>
-                  <span className="truncate">{d.label}</span>
+                  <span aria-hidden="true" className="text-[12px] leading-none">{d.icon}</span>
+                  <span className="max-w-full truncate leading-tight">{d.label}</span>
                 </button>
               ))}
             </div>

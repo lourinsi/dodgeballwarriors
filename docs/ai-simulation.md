@@ -4,7 +4,11 @@
 
 It runs the same engine and the same AI as the game, with no graphics or sound, spread over your CPU cores. Use it to check a balance change before you play-test it.
 
-[← Back to the main README](../README.md)
+Ritual-aware decisions live in the shared game AI and engine, not in simulator-specific Witch rules, so future runs measure them through the same simulation path.
+
+The AI is the trained one: one network per warrior, each a copy of the same teacher, with a difficulty model that is identical for every warrior (see [AI training](ai-training.md)). **Perfect** has no difficulty model at all: it is the networks' own play, the level they were trained to. So a warrior that wins or loses a lot points at its kit, not at the AI. `--ai scripted` runs the older hand-written AI instead.
+
+[← Back to the main README](../README.md) · [AI training](ai-training.md)
 
 ---
 
@@ -14,41 +18,41 @@ It runs the same engine and the same AI as the game, with no graphics or sound, 
 npm run sim
 ```
 
-By default every **matchup** (a pair of warriors, such as Cat vs Sun) plays **10 games on each difficulty of each mode**. Nothing is split: Cat vs Sun plays 10 games on chill, 10 on normal and 10 on sweaty in Auto, then the same again in Classic. Every other pair does the same.
+By default every **matchup** (a pair of warriors, such as Cat vs Sun) plays **10 games on each difficulty of each mode**. Nothing is split: Cat vs Sun plays 10 games on chill, 10 on normal, 10 on sweaty and 10 on perfect in Auto, then the same again in Classic. Every other pair does the same.
 
 ```
-10 games per matchup: every warrior fights every other warrior 10x (28 matchups × 10 = 280 matches per difficulty)
-Auto     280 chill + 280 normal + 280 sweaty = 840 matches
-Classic  280 chill + 280 normal + 280 sweaty = 840 matches
-Total 1,680 matches · 8 warriors · seed 1 · 15 threads
+10 games per matchup: every warrior fights every other warrior 10x (36 matchups × 10 = 360 matches per difficulty)
+Auto     360 chill + 360 normal + 360 sweaty + 360 perfect = 1,440 matches
+Classic  360 chill + 360 normal + 360 sweaty + 360 perfect = 1,440 matches
+Total 2,880 matches · 9 warriors · seed 1 · 15 threads
 ```
 
-With 8 warriors there are 28 matchups, so each warrior plays 70 games per difficulty (10 against each of the other 7).
+With 9 warriors there are 36 matchups, so each warrior plays 80 games per difficulty (10 against each of the other 8).
 
 To see only one game mode:
 
 ```bash
-npm run sim --standard   # only Auto (Standard) results: 840 matches
-npm run sim --classic    # only Classic results: 840 matches
+npm run sim --standard   # only Auto (Standard) results: 1,440 matches
+npm run sim --classic    # only Classic results: 1,440 matches
 ```
 
 For more games per matchup, use `-n`. Put any option other than `--standard` / `--classic` after `--` so npm hands it to the simulator:
 
 ```bash
-npm run sim -- -n 100    # 100 games per matchup: 16,800 matches
+npm run sim -- -n 100    # 100 games per matchup: 28,800 matches
 ```
 
 You can also call the script directly: `node scripts/ai-sim.mjs -n 100`.
 
 ### How long it takes
 
-One CPU core plays about 100 matches a second. The simulator uses all your cores but one (`-t` changes that). Measured on a 16-core PC:
+One CPU core plays about 12 matches a second with the trained AI (`--ai scripted` is several times faster). The simulator uses all your cores but one (`-t` changes that). On a 16-core PC (measured with the 8-warrior roster and scaled up to 9 warriors' match counts):
 
 | Run | Matches | 15 threads (default there) | One core (`-t 1`) |
 |---|---|---|---|
-| `npm run sim` (10 per matchup) | 1,680 | about 8 s | about 17 s |
-| `npm run sim --classic` | 840 | about 5 s | about 8 s |
-| `npm run sim -- -n 100` | 16,800 | about 40 s | about 3 min |
+| `npm run sim` (10 per matchup) | 2,880 | about 35 s | about 4 min |
+| `npm run sim --classic` | 1,440 | about 18 s | about 2 min |
+| `npm run sim -- -n 100` | 28,800 | about 6 min | about 40 min |
 
 A slower machine with fewer cores can take several times longer, especially with a big `-n`.
 
@@ -62,11 +66,12 @@ A slower machine with fewer cores can take several times longer, especially with
 | `--standard` (or `--auto`) | Only play and show Auto (Standard) mode. Same as `-m standard`. | |
 | `--classic` | Only play and show Classic mode. Same as `-m classic`. | |
 | `-m`, `--modes <list>` | `auto`, `classic` (`standard` also means Auto) | all |
-| `-d`, `--difficulties <list>` | `chill`, `normal`, `sweaty` | all |
-| `-w`, `--warriors <list>` | Warrior pool: `cat`, `sun`, `hentopius`, `fastboy`, `boar`, `demzo`, `gods_knight`, `witch` | all |
+| `-d`, `--difficulties <list>` | `chill`, `normal`, `sweaty`, `perfect` | all |
+| `-w`, `--warriors <list>` | Warrior pool: `cat`, `sun`, `hentopius`, `fastboy`, `boar`, `demzo`, `gods_knight`, `witch`, `skelly_belly` | all |
 | `-s`, `--seed <n>` | Which set of matches to play. The same seed always plays the same matches. | `1` |
 | `-t`, `--threads <n>` | CPU threads to use. `-t 1` runs everything on one core. | cores − 1 (max 16) |
 | `--mirrors` | Also play mirror matches (Cat vs Cat...) | off |
+| `--ai <which>` | `game`: what the game runs (the trained networks if `trainedWeights.json` has them, else the scripted AI). `trained`: always the networks (an error without weights). `scripted`: the hand-written AI with its own difficulty settings. | `game` |
 | `--exact` | Turn off the AI noise shift, so each pairing plays exactly as in-game AI vs AI does (see [Determinism](#determinism-and-the-noise-shift)) | off |
 | `--log` | Print one line per match (after the run, in order) | off |
 | `--json <file>` | Also save every match to a JSON file | off |
@@ -87,7 +92,7 @@ About the mode flags:
 
 ```bash
 npm run sim > before.txt
-# ...edit src/engine/constants.ts...
+# ...edit src/engine/warriors/constants/<warrior>_skills.ts...
 npm run sim > after.txt
 ```
 
@@ -153,34 +158,35 @@ The report has one section per game mode, then a combined section:
 Every section has the same four parts:
 
 1. **Overview**: one row per difficulty (one row per mode in the All modes section), then a bold **TOTAL** row.
-2. **Warrior win rate**: one column per difficulty (or mode), then **TOTAL**.
+2. **Warrior win rate**: one column per difficulty (or mode), then **TOTAL**, then **TOTAL W/O PERFECT**.
 3. **Per-game averages**: for the section's total.
 4. **Matchups**: one grid per difficulty, then the section's total grid. The All modes section only shows the grand-total grid, because each mode's grids are already in that mode's section.
 
 If you play a single difficulty, the TOTAL row and column are left out because they would repeat the same numbers. When you narrow the run, the labels say what was played, for example `TOTAL (chill + sweaty)` instead of `TOTAL (all difficulties)`.
 
-The examples below come from a default run (seed 1).
+The examples below come from default runs (seed 1) of the 8-warrior roster, before Skelly Belly joined: a 9-warrior run has 360 matches per difficulty and one more row and column.
 
 ### 1. Overview
 
 ```
-AUTO (STANDARD) RESULTS  840 matches · chill, normal, sweaty
+AUTO (STANDARD) RESULTS  1,120 matches · chill, normal, sweaty, perfect
 
 DIFFICULTY                MATCHES    KO  TIME-UP  DRAWS  AVG LENGTH  P1 SIDE WINS
-chill                         280  100%       0%      0       18.5s           48%
-normal                        280   86%      14%      5       34.6s           45%
-sweaty                        280   63%      38%      4       43.8s           54%
-TOTAL (all difficulties)      840   83%      17%      9       32.3s           49%
+chill                         280  100%       0%      0       19.8s           45%
+normal                        280   90%      10%      1       31.4s           49%
+sweaty                        280   72%      28%      0       37.7s           50%
+perfect                       280   74%      26%      2       38.6s           56%
+TOTAL (all difficulties)    1,120   84%      16%      3       31.9s           50%
 ```
 
 | Column | Meaning |
 |---|---|
-| MATCHES | Matches played (28 matchups × 10 games = 280 per difficulty) |
+| MATCHES | Matches played (36 matchups × 10 games = 360 per difficulty) |
 | KO | Matches that ended with a fighter at 0 HP |
 | TIME-UP | Matches where the 60-second clock ran out (more HP wins; equal HP is a draw) |
 | DRAWS | Matches with no winner |
 | AVG LENGTH | Average match length in seconds (60.0s = the full clock) |
-| P1 SIDE WINS | How often the bottom-side fighter (team 0) won, draws left out. Every matchup plays half its games on each side, so this should sit near 50%. Over 280 matches, about 44% to 56% is normal noise. |
+| P1 SIDE WINS | How often the bottom-side fighter (team 0) won, draws left out. Every matchup plays half its games on each side, so this should sit near 50%. Over 360 matches, about 45% to 55% is normal noise. |
 
 ### 2. Warrior win rate
 
@@ -189,24 +195,26 @@ Each warrior's win rate for each difficulty and for the section's total, sorted 
 In a mode section:
 
 ```
-WARRIOR       CHILL  NORMAL  SWEATY  TOTAL      W-L-D
-Cat             70%     69%     61%    67%   140-67-3
-Boar            73%     47%     44%    55%   115-92-3
-Hentopius       17%     41%     53%    37%   78-129-3
+WARRIOR       CHILL  NORMAL  SWEATY  PERFECT  TOTAL  TOTAL W/O PERFECT      W-L-D
+Cat             59%     49%     41%      81%    57%                50%  161-116-3
+Boar            89%     74%     37%       4%    51%                67%  143-135-2
+God's Knight    27%     64%     49%      33%    43%                47%  121-159-0
 ```
 
 In the All modes section, the columns are the modes:
 
 ```
-WARRIOR       AUTO  CLASSIC  TOTAL      W-L-D
-Cat            67%      53%    60%  252-159-9
-Boar           55%      57%    56%  235-182-3
-Hentopius      37%      43%    40%  169-246-5
+WARRIOR       AUTO  CLASSIC  TOTAL  TOTAL W/O PERFECT      W-L-D
+Cat            57%      53%    55%                49%  309-244-7
+Hentopius      51%      54%    53%                48%  294-264-2
+Sun            48%      43%    46%                41%  255-301-4
 ```
 
 - Win rate = wins ÷ games. A draw is not a win.
 - **Green** means 55% or more, **red** means 45% or less.
-- `W-L-D` = wins, losses and draws in the section's total.
+- `TOTAL W/O PERFECT` = the total without Perfect: Chill, Normal and Sweaty, the levels most players meet. Above, Cat wins 57% of all its games but 50% once Perfect is left out, and Boar goes from 51% to 67%.
+- The column needs Perfect plus two other difficulties in a mode section (with one, it would repeat that difficulty's column) and Perfect plus one other in the All modes section. Otherwise it is left out.
+- `W-L-D` = wins, losses and draws in the section's total (with Perfect).
 - Every warrior plays the same number of games, because every matchup plays the same number of games.
 
 ### 3. Per-game averages
@@ -229,23 +237,23 @@ Averages per match for the section's total.
 Each grid shows the row warrior's win rate against the column warrior. The heading says how many games each cell is based on.
 
 ```
-MATCHUPS · TOTAL (all modes & difficulties)  (row warrior's win rate vs column warrior, 60 games each)
+MATCHUPS · TOTAL (all modes & difficulties)  (row warrior's win rate vs column warrior, 80 games each)
 
-VS →          Cat  Boar  Demzo  Sun   GK  Fastboy  Witch  Hentop.
-Cat             ·   55%    43%  68%  43%      83%    68%      58%
-Boar          45%     ·    20%  58%  80%      90%    58%      40%
-Demzo         53%   80%      ·  60%  17%      35%    55%      58%
+VS →          Demzo  Cat  Fastboy  Sun   GK  Hentop.  Boar  Witch
+Demzo             ·  90%      59%  48%  46%      64%   85%    71%
+Cat             10%    ·      73%  84%  21%      89%   84%    85%
+Fastboy         41%  28%        ·  30%  75%      57%   54%    73%
 ```
 
-Read across a row: Cat beat Fastboy in 83% of their 60 games and lost to Demzo a bit more often than it won. A pair adds up to 100% unless some of their games were draws.
+Read across a row: Demzo beat Cat in 90% of their 80 games and lost to God's Knight a little more often than it won (46%). Cat's row shows the other side of that pair: 10% against Demzo. A pair adds up to 100% unless some of their games were draws.
 
 Games per cell with the default `-n 10`:
 
 | Grid | Games per cell |
 |---|---|
 | `Auto · chill`, `Classic · sweaty`, ... (one per mode × difficulty) | 10 |
-| `Auto · TOTAL (all difficulties)`, `Classic · TOTAL (...)` | 30 |
-| `TOTAL (all modes & difficulties)` | 60 |
+| `Auto · TOTAL (all difficulties)`, `Classic · TOTAL (...)` | 40 |
+| `TOTAL (all modes & difficulties)` | 80 |
 
 With `-n 100` those become 100, 300 and 600.
 
@@ -258,11 +266,11 @@ Win rates from a limited number of games are noisy. A rough 95% margin of error 
 | What you're reading | Games (`-n 10`) | Margin | Games (`-n 100`) | Margin |
 |---|---|---|---|---|
 | One matchup cell in one mode × difficulty | 10 | ±32% | 100 | ±10% |
-| One matchup cell in one mode's total | 30 | ±18% | 300 | ±6% |
-| One matchup cell in the all-modes total | 60 | ±13% | 600 | ±4% |
-| One warrior in one mode × difficulty | 70 | ±12% | 700 | ±4% |
-| One warrior in one mode's total | 210 | ±7% | 2,100 | ±2% |
-| One warrior in the all-modes total | 420 | ±5% | 4,200 | ±1.5% |
+| One matchup cell in one mode's total | 40 | ±16% | 400 | ±5% |
+| One matchup cell in the all-modes total | 80 | ±11% | 800 | ±3.5% |
+| One warrior in one mode × difficulty | 80 | ±11% | 800 | ±3.5% |
+| One warrior in one mode's total | 320 | ±6% | 3,200 | ±2% |
+| One warrior in the all-modes total | 640 | ±4% | 6,400 | ±1.5% |
 
 So the default run is good for overall and per-mode win rates. For single matchups, especially per difficulty, use `-n 100`. Before acting on a result, check it on a second seed.
 
@@ -327,8 +335,8 @@ The engine imports TypeScript files without extensions (bundler style), which pl
   "options": {
     "games": 10,
     "modes": ["standard", "classic"],
-    "difficulties": ["chill", "normal", "sweaty"],
-    "warriors": ["cat", "sun", "hentopius", "fastboy", "boar", "demzo", "gods_knight", "witch"],
+    "difficulties": ["chill", "normal", "sweaty", "perfect"],
+    "warriors": ["cat", "sun", "hentopius", "fastboy", "boar", "demzo", "gods_knight", "witch", "skelly_belly"],
     "seed": 1,
     "mirrors": false,
     "exact": false

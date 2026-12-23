@@ -7,6 +7,7 @@ import { DEMZO_WARRIOR } from './demzo';
 import { GODS_KNIGHT_WARRIOR } from './godsKnight';
 import { WITCH_WARRIOR } from './witch';
 import { SUN_WARRIOR } from './sun';
+import { SKELLY_BELLY_WARRIOR } from './skellyBelly';
 
 export const DEFAULT_WARRIOR_ID = 'cat';
 
@@ -20,6 +21,7 @@ export const WARRIOR_ROSTER: readonly WarriorDefinition[] = [
   DEMZO_WARRIOR,
   GODS_KNIGHT_WARRIOR,
   WITCH_WARRIOR,
+  SKELLY_BELLY_WARRIOR,
 ];
 
 /** Warriors with finished kits: selectable, and the pool for a Random AI opponent */
@@ -32,6 +34,7 @@ export const PLAYABLE_WARRIOR_IDS: readonly string[] = [
   'demzo',
   'gods_knight',
   'witch',
+  'skelly_belly',
 ];
 
 export const WARRIOR_REGISTRY: Readonly<Record<string, WarriorDefinition>> =

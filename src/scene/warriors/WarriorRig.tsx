@@ -9,6 +9,7 @@ import { HentopiusRig } from './HentopiusRig';
 import { GodsKnightRig } from './GodsKnightRig';
 import { SunRig } from './SunRig';
 import { WitchRig } from './WitchRig';
+import { SkellyBellyRig } from './SkellyBellyRig';
 
 export interface WarriorRigProps {
   simulation: GameSimulation;
@@ -25,6 +26,7 @@ const RIGS: Readonly<Record<string, ComponentType<WarriorRigProps>>> = {
   fastboy: FastBoyRig,
   gods_knight: GodsKnightRig,
   witch: WitchRig,
+  skelly_belly: SkellyBellyRig,
 };
 
 export function WarriorRig({ warriorId, ...props }: WarriorRigProps & { warriorId: string }) {

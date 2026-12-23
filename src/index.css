@@ -157,6 +157,48 @@ body,
   to { transform: scale(1) rotate(0deg); }
 }
 
+/* Skelly Belly's Requiem barks: big gold comic letters on a glowing violet aura */
+.overhead-caption[data-tone="aura"] {
+  font-size: 13px;
+  line-height: 18px;
+  padding: 1px 10px;
+  letter-spacing: 0.05em;
+  color: #fde047;
+  background: linear-gradient(90deg, #3b0764, #7e22ce 50%, #3b0764);
+  box-shadow: 0 0 0 1.5px #1e0b3a, 0 0 10px 1px rgba(192, 132, 252, 0.8), 0 2px 6px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 1px 0 #1e0b3a, 0 0 6px rgba(253, 224, 71, 0.7);
+  animation: overhead-caption-hype 0.45s ease-in-out infinite;
+}
+
+.overhead-caption.is-new[data-tone="aura"] {
+  animation: overhead-caption-pop 0.22s ease-out, overhead-caption-hype 0.45s ease-in-out 0.22s infinite;
+}
+
+/* ...and aura farming for nobody: small, grey and deflated */
+.overhead-caption[data-tone="awkward"] {
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: #ddd6fe;
+  background: #3f3a52;
+  box-shadow: 0 0 0 1.5px #1c1830, 0 2px 6px rgba(0, 0, 0, 0.55);
+  animation: overhead-caption-droop 2.4s ease-in-out infinite;
+}
+
+.overhead-caption.is-new[data-tone="awkward"] {
+  animation: overhead-caption-pop 0.22s ease-out, overhead-caption-droop 2.4s ease-in-out 0.22s infinite;
+}
+
+@keyframes overhead-caption-hype {
+  0%, 100% { transform: scale(1) rotate(-2deg); }
+  50% { transform: scale(1.07) rotate(2deg) translateY(-2px); }
+}
+
+@keyframes overhead-caption-droop {
+  0%, 100% { transform: rotate(-1deg) translateY(0); }
+  50% { transform: rotate(-4deg) translateY(2px); }
+}
+
 .overhead-hold {
   white-space: nowrap;
   border-radius: 999px;
@@ -216,6 +258,42 @@ body,
   -webkit-text-stroke: 0;
   text-shadow: 0 2px 0 #2e1065;
   box-shadow: 0 0 14px rgba(249, 115, 22, 0.55);
+}
+
+.combat-popup[data-variant="bone"] {
+  font-size: 20px;
+  color: #fbf3dc;
+  -webkit-text-stroke: 5px #44301a;
+  paint-order: stroke fill;
+  text-shadow: 0 2px 0 #24180b, 0 0 12px rgba(231, 220, 192, 0.7);
+}
+
+.combat-popup[data-variant="revive"] {
+  font-size: 19px;
+  color: #f5e8ff;
+  background: linear-gradient(180deg, #a21caf, #3b0764);
+  border: 2px solid #67e8f9;
+  border-radius: 999px;
+  padding: 2px 10px;
+  -webkit-text-stroke: 0;
+  text-shadow: 0 2px 0 #2e1065;
+  box-shadow: 0 0 14px rgba(192, 38, 211, 0.6);
+}
+
+.combat-popup[data-variant="heaven"] {
+  font-size: 20px;
+  color: #fffbea;
+  -webkit-text-stroke: 5px #a16207;
+  paint-order: stroke fill;
+  text-shadow: 0 0 14px rgba(254, 240, 138, 0.95), 0 0 24px rgba(255, 255, 255, 0.7);
+}
+
+.combat-popup[data-variant="cremated"] {
+  font-size: 20px;
+  color: #fed7aa;
+  -webkit-text-stroke: 5px #7f1d1d;
+  paint-order: stroke fill;
+  text-shadow: 0 0 14px rgba(249, 115, 22, 0.95), 0 0 24px rgba(220, 38, 38, 0.85);
 }
 
 .combat-popup[data-variant="digest"] {
@@ -857,6 +935,8 @@ body,
   .overhead-ult-badge,
   .overhead-caption,
   .overhead-caption.is-new,
+  .overhead-caption[data-tone],
+  .overhead-caption.is-new[data-tone],
   .settings-pop-in {
     animation: none;
   }

@@ -12,7 +12,7 @@ import type {
  */
 
 /** Bumped whenever messages or snapshots change shape: mismatched peers never pair */
-export const NET_PROTOCOL_VERSION = 1;
+export const NET_PROTOCOL_VERSION = 3;
 
 // ------------------------------------------------------------------ timing
 
@@ -197,7 +197,8 @@ function diffFighter(prev: FighterState, next: FighterState): FighterDelta {
     if (key === 'statuses') {
       if (
         prev.statuses.invulnerable !== next.statuses.invulnerable ||
-        prev.statuses.slowed !== next.statuses.slowed
+        prev.statuses.slowed !== next.statuses.slowed ||
+        prev.statuses.stunned !== next.statuses.stunned
       ) {
         out.statuses = next.statuses;
       }

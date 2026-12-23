@@ -17,8 +17,15 @@ export interface WarriorMeta {
   qIcon: string;
   color: string;
   tagline: string;
-  speedLabel: 'Slow' | 'Medium' | 'Fast' | 'Very Fast';
+  /**
+   * How mobile the warrior plays, from the kit: leaps and speed bursts push it up; self-slows,
+   * roots and growing bigger push it down. Not the base speed: every warrior runs at
+   * FIGHTER_MOVE_SPEED.
+   */
+  speedLabel: 'Very Slow' | 'Slow' | 'Medium' | 'Fast' | 'Very Fast';
   role: WarriorRole;
+  /** Optional second role chip (Skelly Belly is a Summoner and a Defender) */
+  secondaryRole?: WarriorRole;
   /** Short Warrior Select card text per slot (the full rules live in the kit descriptions) */
   blurbs: { q: string; w: string; e: string };
 }
@@ -29,6 +36,13 @@ const ROLE_BRAWLER: WarriorRole = { icon: '👊', label: 'Brawler' };
 const ROLE_ZONER: WarriorRole = { icon: '🔥', label: 'Zoner' };
 const ROLE_SKIRMISH: WarriorRole = { icon: '💨', label: 'Skirmisher' };
 const ROLE_SUMMONER: WarriorRole = { icon: '🔮', label: 'Summoner' };
+const ROLE_BONE_SUMMONER: WarriorRole = { icon: '💀', label: 'Summoner' };
+const ROLE_DEFENDER: WarriorRole = { icon: '🛡️', label: 'Defender' };
+
+/** Speed chip glyph on Warrior Select (the very slow get a turtle) */
+export function speedIcon(label: WarriorMeta['speedLabel']): string {
+  return label === 'Very Slow' ? '🐢' : '⚡';
+}
 
 export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
   cat: {
@@ -39,9 +53,9 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     speedLabel: 'Fast',
     role: ROLE_BRAWLER,
     blurbs: {
-      q: 'Hurls a hairball straight at your face.',
-      w: 'Flicks a yarn ball. Double trouble.',
-      e: 'Leaps sky-high. Mid-air throws never miss.',
+      q: 'Hairball straight down her lane. Gross, but honest.',
+      w: 'Yarnball right behind the Hairball. One-two, meow-meow.',
+      e: 'Leaps over everything, +2 HP per attack dodged, and lobs a Yarnball that tangles your feet.',
     },
   },
   demzo: {
@@ -49,12 +63,12 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🔥',
     color: '#ef4444',
     tagline: 'Soul-eating hellfire imp',
-    speedLabel: 'Medium',
+    speedLabel: 'Slow',
     role: ROLE_ZONER,
     blurbs: {
       q: 'Flicks a red-hot coal at your face. Rude.',
       w: 'Eats your balls to heal & grow. Slurps lasers too.',
-      e: 'Breathes out 3 levels of hell.',
+      e: 'Breathes 3 levels of hell.',
     },
   },
   hentopius: {
@@ -62,11 +76,11 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🖋️',
     color: '#22c55e',
     tagline: 'Ink-stacking tentacle brawler',
-    speedLabel: 'Fast',
+    speedLabel: 'Medium',
     role: ROLE_CONTROL,
     blurbs: {
-      q: 'Three gross ink globs. Stains never wash out.',
-      w: 'Tentacle reflexes. Return to sender.',
+      q: 'Three big U-shaped ink splashes. Every stain: +1 dmg to every hit, and 10% slower legs.',
+      w: 'Flicks the next hit back bigger & faster.',
       e: 'Giant tentacle slaps, then sweeps for seconds.',
     },
   },
@@ -79,8 +93,8 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_TANK,
     blurbs: {
       q: 'Lobs a "mud" boulder. Don\'t ask.',
-      w: 'Crusty mud armor. Heavy, smelly, effective.',
-      e: 'Snorts, charges mid, and refuses to leave.',
+      w: 'Crusty mud armor soaks hits. Heavy, smelly, slow.',
+      e: 'Swells 3x, camps mid with a shield. Every boulder aimed at your face.',
     },
   },
   sun: {
@@ -88,11 +102,11 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🔆',
     color: '#facc15',
     tagline: 'Wind-warded solar beam caster',
-    speedLabel: 'Medium',
+    speedLabel: 'Slow',
     role: ROLE_ZONER,
     blurbs: {
       q: 'Throws a tiny sun. Hot to the touch.',
-      w: 'Hot air rises. So do your throws.',
+      w: 'Hot air slows, bends & shrinks your throws. Some just melt.',
       e: 'Lasers the whole court. Wiggle to steer.',
     },
   },
@@ -105,8 +119,8 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_SKIRMISH,
     blurbs: {
       q: 'Thrown faster than you can blink.',
-      w: 'Dawdles to midcourt, then remembers where you live.',
-      e: 'Wind up, go supersonic. Leg cramps sold separately.',
+      w: 'Dawdles to midcourt, then remembers where you live. Slows on hit.',
+      e: 'Hold to wind up, go supersonic, spam balls. Leg cramps included.',
     },
   },
   gods_knight: {
@@ -117,22 +131,36 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     speedLabel: 'Medium',
     role: ROLE_CONTROL,
     blurbs: {
-      q: 'Throws a holy sword. Don\'t step on it.',
-      w: 'Golden shield swats everything right back.',
-      e: 'Calls upstairs. A giant fist answers.',
+      q: 'Throws a holy sword that sticks around. Don\'t step on it.',
+      w: 'Golden shield swats up to 2 hits right back. Rude.',
+      e: 'Calls upstairs. A giant fist answers and you get sloooow.',
     },
   },
   witch: {
     emoji: '🧙',
     qIcon: '🔮',
     color: '#8b5cf6',
-    tagline: 'Hexes, healing & a loyal Mr. Eyeball',
+    tagline: 'Hexes, lifesteal & a loyal Mr. Eyeball',
     speedLabel: 'Medium',
     role: ROLE_SUMMONER,
     blurbs: {
       q: 'Straight-up arcane zap. Zero nonsense.',
-      w: 'Summons a sneaky eyeball buddy to spit & block.',
-      e: 'Spooky trance. Casts way too fast.',
+      w: 'Free Mr. Eyeballs; their hits heal her for 5 HP.',
+      e: '5s circle: 2x cooldowns and 1 HP drain every 0.5s inside.',
+    },
+  },
+  skelly_belly: {
+    emoji: '💀',
+    qIcon: '☠️',
+    color: '#e7dcc0',
+    tagline: 'Bone-bellied pirate summoner',
+    speedLabel: 'Medium',
+    role: ROLE_BONE_SUMMONER,
+    secondaryRole: ROLE_DEFENDER,
+    blurbs: {
+      q: 'Lobs bones sky-high. A tiny swordsman pops out, swings twice at your ankles, then falls apart.',
+      w: 'A fence of femurs. Eats a ball, halves the big stuff. Three hits and it becomes one more guy.',
+      e: 'Aura farming at full speed. Skulls get up once more and hunt you down, twice as fast. Hands busy: no Q or W.',
     },
   },
 };

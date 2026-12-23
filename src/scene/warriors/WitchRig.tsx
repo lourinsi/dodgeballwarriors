@@ -1,6 +1,10 @@
 import { useCallback, useRef } from 'react';
 import { DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three';
-import { WITCH_RITUAL_DRAIN_SEC, getTeamPalette } from '../../engine/constants';
+import { getTeamPalette } from '../../engine/constants';
+import {
+  WITCH_RITUAL_DRAIN_SEC,
+  witchRitualContains,
+} from '../../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
@@ -15,11 +19,13 @@ const HAIR = '#eef2f7';
 const GOLD_CHAIN = '#f2c14e';
 const RUNE_GREEN = '#4ade80';
 const RUNE_VIOLET = '#c084fc';
+const RUNE_RED = '#ff304f';
+const RUNE_PINK = '#f472d0';
 
 const RUNE_COUNT = 6;
 const RUNE_RADIUS = 0.92;
-/** Ritual brightness floor while it fades in (witchBrewActive tracks the channel) */
-const IDLE_BREW_DIM = 0.22;
+/** Ritual brightness while Witch stands inside her circle */
+const RITUAL_OUTSIDE_DIM = 0.22;
 
 /** E ready: the navy hat flushes glowing magenta-pink; purple-gold sparkles + "ULT READY" floor ring */
 const WITCH_ULT: UltSignalStyle = { glow: '#ff2fc8', tint: '#ff5fd7', tintMix: 0.82, glowIntensity: 1.5, ring: '#e879f9', spark: '#c084fc', spark2: '#fcd34d', motion: 'orbit', height: 1.75 };
@@ -41,24 +47,24 @@ export function WitchRig({ simulation, team }: { simulation: GameSimulation; tea
   const runesRef = useRef<Group>(null);
   const runeTabletRefs = useRef<(Group | null)[]>([]);
   const runeMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
-  const circleMatRef = useRef<MeshBasicMaterial>(null);
   const auraRef = useRef<Mesh>(null);
   const auraMatRef = useRef<MeshBasicMaterial>(null);
-  const channelAmt = useRef(0);
-  const brewAmt = useRef(0);
+  const ritualAmt = useRef(0);
+  const circleAmt = useRef(0);
   const ultParts = useUltParts();
 
   const animate = useCallback((ctx: RigAnimContext) => {
     const f = ctx.fighter;
-    const channeling = f.witchChanneling && !ctx.isKo;
-    const brewing = channeling && f.witchBrewActive;
+    const ritualActive = f.witchRitualActive && !ctx.isKo;
+    const insideCircle =
+      ritualActive &&
+      witchRitualContains(f.x, f.z, f.witchRitualX, f.witchRitualZ);
     const ease = Math.min(1, ctx.dt * 7);
-    channelAmt.current += ((channeling ? 1 : 0) - channelAmt.current) * ease;
-    brewAmt.current += ((brewing ? 1 : 0) - brewAmt.current) * Math.min(1, ctx.dt * 9);
-    const ch = channelAmt.current;
-    const br = brewAmt.current;
-    // Pops right after each 1 HP blood-price tick of the Ritual
-    const healPulse = brewing
+    ritualAmt.current += ((ritualActive ? 1 : 0) - ritualAmt.current) * ease;
+    circleAmt.current += ((insideCircle ? 1 : 0) - circleAmt.current) * Math.min(1, ctx.dt * 9);
+    const ch = ritualAmt.current;
+    const br = circleAmt.current;
+    const drainPulse = insideCircle
       ? Math.max(0, 1 - f.witchTickTimer / (WITCH_RITUAL_DRAIN_SEC * 0.3))
       : 0;
 
@@ -67,13 +73,13 @@ export function WitchRig({ simulation, team }: { simulation: GameSimulation; tea
         seg.rotation.z =
           -0.45 -
           i * 0.1 +
-          Math.sin(ctx.t * (brewing ? 6 : 3) + i) * (0.08 + ch * 0.06) -
+          Math.sin(ctx.t * (insideCircle ? 6 : 3) + i) * (0.08 + ch * 0.06) -
           (ctx.airborne ? 0.3 : 0);
       }
     });
     if (amuletRef.current) amuletRef.current.rotation.y += ctx.dt * (2 + ch * 3 + br * 6);
 
-    // ---- Low hover while channeling (she still walks, so keep it shallow) ----
+    // ---- Low hover while the circle is active (she still walks, so keep it shallow) ----
     const float = floatRef.current;
     if (float) {
       float.position.y = ch * (0.1 + Math.sin(ctx.t * 2.2) * 0.03);
@@ -92,75 +98,59 @@ export function WitchRig({ simulation, team }: { simulation: GameSimulation; tea
       arm.rotation.x += -1.3 * ch + Math.sin(ctx.t * 5 + side) * 0.04 * ch;
       arm.rotation.z += -side * 0.62 * ch;
     }
-    // ---- Head: serene up-tilt while channeling ----
+    // ---- Head: serene up-tilt while the circle is active ----
     const head = refs.head.current;
     if (head) head.rotation.x += -0.12 * ch;
 
-    // ---- Floating spellbook: hovers at her side, flips open before her while channeling ----
+    // ---- Floating spellbook: hovers at her side, flips open before her while the circle is active ----
     const book = bookRef.current;
     if (book) {
       book.visible = !ctx.isKo;
-      // Idle: half-open at her side. Channeling: floats before her chest, pages up and spread
+      // Idle: half-open at her side. Ritual active: floats before her chest, pages up and spread
       book.position.set(-0.5 + ch * 0.5, 0.92 + ch * 0.06 + Math.sin(ctx.t * 2.6) * 0.04, 0.08 + ch * 0.36);
       book.rotation.set(-0.25 - ch * 0.95, 0.75 * (1 - ch), Math.sin(ctx.t * 1.9) * 0.08);
-      // Hinge half-angle: ~closed (PI/2) -> wide open; it flutters on each heal tick
-      const hinge = 0.85 - ch * 0.6 - healPulse * 0.12;
+      // Hinge half-angle: ~closed (PI/2) -> wide open; it flutters on each drain tick
+      const hinge = 0.85 - ch * 0.6 - drainPulse * 0.12;
       bookCoverRefs.current.forEach((cover, i) => {
         if (cover) cover.rotation.y = (i === 0 ? 1 : -1) * hinge;
       });
     }
 
-    // ---- Ritual runes: bright while she brews (moving), dimmed when she stands still ----
+    // ---- Ritual runes: bright while she is inside the circle, dimmed outside it ----
     const runes = runesRef.current;
-    const lit = ch * (IDLE_BREW_DIM + (1 - IDLE_BREW_DIM) * br);
+    const lit = ch * (RITUAL_OUTSIDE_DIM + (1 - RITUAL_OUTSIDE_DIM) * br);
     if (runes) {
       runes.visible = ch > 0.02;
       if (runes.visible) {
         runes.rotation.y += ctx.dt * (0.4 + br * 2.2);
-        runes.scale.setScalar(0.6 + ch * 0.25 + br * 0.15 + healPulse * 0.08);
+        runes.scale.setScalar(0.6 + ch * 0.25 + br * 0.15 + drainPulse * 0.08);
         runeTabletRefs.current.forEach((tab, i) => {
           if (!tab) return;
           tab.position.y = 0.62 + Math.sin(ctx.t * 3 + i * 1.1) * 0.1 * (0.3 + br * 0.7);
           tab.rotation.y = -runes.rotation.y * 2 + i;
         });
         runeMatRefs.current.forEach((m) => {
-          if (m) m.opacity = (0.6 + healPulse * 0.4) * lit;
+          if (m) {
+            m.color.set(insideCircle ? RUNE_RED : RUNE_PINK);
+            m.opacity = (0.6 + drainPulse * 0.4) * lit;
+          }
         });
-        if (circleMatRef.current) {
-          circleMatRef.current.opacity = (0.65 + healPulse * 0.35) * lit;
-        }
       }
     }
 
-    // ---- Green-violet aura column: only really there while the brew is live ----
+    // ---- The ritual aura stays pink outside the circle and turns red inside ----
     if (auraRef.current && auraMatRef.current) {
-      auraRef.current.visible = ch * br > 0.02;
+      auraRef.current.visible = ch > 0.02;
       auraRef.current.rotation.y = -ctx.t * 0.8;
-      auraMatRef.current.opacity = ch * br * (0.16 + healPulse * 0.14);
-      auraMatRef.current.color.set(healPulse > 0.3 ? RUNE_VIOLET : RUNE_GREEN);
+      auraMatRef.current.opacity = ch * (insideCircle ? 0.2 + drainPulse * 0.14 : 0.1);
+      auraMatRef.current.color.set(insideCircle ? RUNE_RED : RUNE_PINK);
     }
   }, [refs]);
 
   return (
     <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={WITCH_ULT} ultParts={ultParts}>
-      {/* Ritual circle + orbiting rune tablets (ground level, does not float) */}
+      {/* Orbiting rune tablets */}
       <group ref={runesRef} visible={false}>
-        <mesh position={[0, 0.035, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[RUNE_RADIUS - 0.07, RUNE_RADIUS + 0.05, 6, 1]} />
-          <meshBasicMaterial ref={circleMatRef} color={RUNE_GREEN} transparent opacity={0.4} depthWrite={false} />
-        </mesh>
-        <mesh position={[0, 0.036, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 6]}>
-          <ringGeometry args={[RUNE_RADIUS - 0.2, RUNE_RADIUS - 0.14, 6, 1]} />
-          <meshBasicMaterial
-            ref={(el) => {
-              runeMatRefs.current[RUNE_COUNT] = el;
-            }}
-            color={RUNE_VIOLET}
-            transparent
-            opacity={0.4}
-            depthWrite={false}
-          />
-        </mesh>
         {Array.from({ length: RUNE_COUNT }).map((_, i) => {
           const a = (i / RUNE_COUNT) * Math.PI * 2;
           const color = i % 2 === 0 ? RUNE_GREEN : RUNE_VIOLET;
@@ -195,10 +185,10 @@ export function WitchRig({ simulation, team }: { simulation: GameSimulation; tea
         })}
       </group>
 
-      {/* Soft green-violet healing aura column while channeling */}
+      {/* Soft green-violet ritual aura column while she stands inside the circle */}
       <mesh ref={auraRef} position={[0, 0.7, 0]} visible={false}>
         <cylinderGeometry args={[0.62, 0.7, 1.4, 24, 1, true]} />
-        <meshBasicMaterial ref={auraMatRef} color={RUNE_GREEN} transparent opacity={0.14} depthWrite={false} side={DoubleSide} />
+        <meshBasicMaterial ref={auraMatRef} color={RUNE_PINK} transparent opacity={0.14} depthWrite={false} side={DoubleSide} />
       </mesh>
 
       <group ref={floatRef}>

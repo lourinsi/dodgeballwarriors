@@ -1,8 +1,10 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
   BackSide,
+  CanvasTexture,
   Color,
+  SRGBColorSpace,
   type Group,
   type Mesh,
   type MeshBasicMaterial,
@@ -10,16 +12,24 @@ import {
 } from 'three';
 import {
   FIGHTER_RADIUS,
-  GK_SWORD_GROUND_SEC,
-  HELLFIRE_HALF_DEPTH,
-  HOMING_ALERT_DIST,
   P1_BASELINE_Z,
   P2_BASELINE_Z,
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
-  WINION_EYEBALL_STEALTH_SEC,
   getTeamPalette,
 } from '../engine/constants';
+import {
+  CAT_YARN_PATCH_DEPTH,
+  CAT_YARN_PATCH_DURATION_SEC,
+  CAT_YARN_PATCH_HALF_WIDTH,
+  CAT_YARN_PATCH_LOB_DURATION_SEC,
+} from '../engine/warriors/constants/cat_skills';
+import { HOMING_ALERT_DIST } from '../engine/warriors/constants/fastboy_skills';
+import { HELLFIRE_HALF_DEPTH } from '../engine/warriors/constants/demzo_skills';
+import { INK_GLOB_RADIUS } from '../engine/warriors/constants/hentopius_skills';
+import { GK_SWORD_GROUND_SEC } from '../engine/warriors/constants/gods_knight_skills';
+import { WINION_EYEBALL_STEALTH_SEC } from '../engine/warriors/constants/witch_skills';
+import { SKELLY_BALL_LOB_HEIGHT } from '../engine/warriors/constants/skelly_belly_skills';
 import type { GameSimulation } from '../engine/simulation';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import { gameSettings } from '../game/settings';
@@ -45,6 +55,56 @@ const VANISH_SHIMMER_SEC = 0.2;
 const REVEAL_FLASH_SEC = 0.26;
 /** Hitbox radius the Sacred Sword model is drawn for: a bigger GK_SWORD_RADIUS draws a bigger sword */
 const SWORD_MODEL_RADIUS = 0.52;
+/** Final expiration fade-out window for a planted GK Sword (opacity, scale, emissive dissolve) */
+const SWORD_FADE_WINDOW_SEC = 0.45;
+
+interface SwordMatEntry {
+  mat: MeshStandardMaterial;
+  baseEmissive: number;
+}
+
+const swordMatCache = new WeakMap<Group, SwordMatEntry[]>();
+
+function getSwordMaterials(group: Group): SwordMatEntry[] {
+  let cached = swordMatCache.get(group);
+  if (!cached) {
+    cached = [];
+    group.traverse((obj) => {
+      const mesh = obj as Mesh;
+      if (!mesh.isMesh) return;
+      const mat = mesh.material as MeshStandardMaterial | undefined;
+      if (mat && mat.isMeshStandardMaterial) {
+        cached!.push({ mat, baseEmissive: mat.emissiveIntensity });
+      }
+    });
+    swordMatCache.set(group, cached);
+  }
+  return cached;
+}
+
+function paintSwordFade(group: Group, fadeFrac: number): void {
+  const entries = getSwordMaterials(group);
+  const fading = fadeFrac < 0.999;
+  const eased = fadeFrac * fadeFrac * (3 - 2 * fadeFrac);
+  for (let i = 0; i < entries.length; i++) {
+    const { mat, baseEmissive } = entries[i];
+    if (fading) {
+      if (!mat.transparent) {
+        mat.transparent = true;
+        mat.needsUpdate = true;
+      }
+      mat.opacity = eased;
+      mat.emissiveIntensity = (baseEmissive + (1 - fadeFrac) * 1.6) * eased;
+    } else {
+      if (mat.transparent) {
+        mat.transparent = false;
+        mat.needsUpdate = true;
+      }
+      mat.opacity = 1;
+      mat.emissiveIntensity = baseEmissive;
+    }
+  }
+}
 /** Homing Ball "!" warning: height above the ball's ground point, and how fast it pops in */
 const ALERT_Y = 1.55;
 const ALERT_POP_DIST = 0.45;
@@ -54,11 +114,272 @@ const TRAIL_GHOST_COUNT = 4;
 const TEAMS = [0, 1] as const;
 const MAX_VARIANTS = 8;
 
+const YARN_PATCH_MAX_OPACITY = 0.94;
+const YARN_TRAIL_DOT_COUNT = 3;
+const YARN_GUIDE_DOT_COUNT = 5;
+const YARN_TOTAL_DOTS = YARN_TRAIL_DOT_COUNT + YARN_GUIDE_DOT_COUNT;
+const YARN_TELEGRAPH_PARTS = 7;
+
+const YARN_RIM_BALLS = [
+  { x: -0.62, z: 0.24, rotY: 0.4, scale: 0.56 },
+  { x: 0.66, z: 0.28, rotY: 2.1, scale: 0.52 },
+  { x: -0.14, z: -0.38, rotY: 4.0, scale: 0.5 },
+] as const;
+
+const STICKY_YARN_RINGS: readonly [number, number, number][] = [
+  [0.25, 0.15, 0],
+  [1.25, 0.55, 0.4],
+  [2.1, -0.5, 0.9],
+  [0.85, 1.45, -0.6],
+  [1.8, 2.15, 0.3],
+  [-0.5, 0.95, 1.3],
+];
+
+const STICKY_GOO_BLOBS: readonly [number, number, number, number][] = [
+  [0.72, 0.55, 0.35, 0.24],
+  [-0.68, 0.42, -0.45, 0.21],
+  [0.32, -0.74, 0.52, 0.22],
+  [-0.4, -0.5, 0.68, 0.19],
+  [0.12, 0.82, -0.48, 0.2],
+];
+
 const COURT_BASELINE_SPAN = Math.abs(P1_BASELINE_Z - P2_BASELINE_Z);
 const NOMINAL_FLIGHT_SEC = COURT_BASELINE_SPAN / STANDARD_ATTACK_SPEED;
 
 function makeGrid<T>(rows: number, cols: number, fill: T): T[][] {
   return Array.from({ length: rows }, () => Array.from({ length: cols }, () => fill));
+}
+
+/**
+ * Procedural sticky yellow goo & tangled yarn puddle texture (transparent edges, zero box border).
+ * Deterministic seed so the splash pattern stays crisp and consistent across matches.
+ */
+function createStickyYarnPatchTexture(): CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  let seed = 133791;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  // 1. Irregular organic goo splash base (no rectangular outline)
+  const lobeCount = 28;
+  const pts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < lobeCount; i++) {
+    const a = (i / lobeCount) * Math.PI * 2;
+    const wave =
+      Math.sin(a * 3 + 0.5) * 18 +
+      Math.cos(a * 5 - 0.8) * 14 +
+      (rand() - 0.5) * 26;
+    const rx = 168 + wave;
+    const ry = 152 + wave * 0.9;
+    pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  for (let i = 0; i < lobeCount; i++) {
+    const curr = pts[i];
+    const next = pts[(i + 1) % lobeCount];
+    const mx = (curr.x + next.x) * 0.5;
+    const my = (curr.y + next.y) * 0.5;
+    if (i === 0) {
+      const prev = pts[lobeCount - 1];
+      ctx.moveTo((prev.x + curr.x) * 0.5, (prev.y + curr.y) * 0.5);
+    }
+    ctx.quadraticCurveTo(curr.x, curr.y, mx, my);
+  }
+  ctx.closePath();
+
+  const grad = ctx.createRadialGradient(cx, cy, 18, cx, cy, 205);
+  grad.addColorStop(0, 'rgba(254, 240, 138, 0.96)');
+  grad.addColorStop(0.58, 'rgba(250, 204, 21, 0.92)');
+  grad.addColorStop(0.88, 'rgba(234, 179, 8, 0.84)');
+  grad.addColorStop(1, 'rgba(202, 138, 4, 0.72)');
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Warm sticky edge rim
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = 'rgba(202, 138, 4, 0.55)';
+  ctx.stroke();
+  ctx.restore();
+
+  // 2. Stretched sticky goo tendrils & detached droplets around the perimeter
+  const tendrilCount = 11;
+  for (let i = 0; i < tendrilCount; i++) {
+    const a = (i / tendrilCount) * Math.PI * 2 + (rand() - 0.5) * 0.35;
+    const startR = 135 + rand() * 20;
+    const endR = 198 + rand() * 44;
+    const sx = cx + Math.cos(a) * startR;
+    const sy = cy + Math.sin(a) * startR * 0.9;
+    const ex = cx + Math.cos(a) * endR;
+    const ey = cy + Math.sin(a) * endR * 0.9;
+    const perp = a + Math.PI * 0.5;
+    const bend = (rand() - 0.5) * 28;
+    const cpx = (sx + ex) * 0.5 + Math.cos(perp) * bend;
+    const cpy = (sy + ey) * 0.5 + Math.sin(perp) * bend;
+
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.quadraticCurveTo(cpx, cpy, ex, ey);
+    ctx.lineWidth = 10 + rand() * 7;
+    ctx.strokeStyle = 'rgba(234, 179, 8, 0.86)';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.quadraticCurveTo(cpx, cpy, ex, ey);
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.85)';
+    ctx.stroke();
+
+    // Rounded goo tip bulb
+    const bulbR = 7 + rand() * 6;
+    ctx.beginPath();
+    ctx.arc(ex, ey, bulbR, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.92)';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(ex - bulbR * 0.25, ey - bulbR * 0.25, bulbR * 0.38, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 240, 0.8)';
+    ctx.fill();
+  }
+
+  for (let i = 0; i < 16; i++) {
+    const a = rand() * Math.PI * 2;
+    const dist = 185 + rand() * 52;
+    const dx = cx + Math.cos(a) * dist;
+    const dy = cy + Math.sin(a) * dist * 0.9;
+    const r = 3.5 + rand() * 6.5;
+    ctx.beginPath();
+    ctx.arc(dx, dy, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.88)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(dx - r * 0.25, dy - r * 0.25, r * 0.35, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 245, 0.78)';
+    ctx.fill();
+  }
+
+  // 3. Messy tangled yellow yarn strands & coiled loops woven over the goo
+  for (let i = 0; i < 34; i++) {
+    const a1 = rand() * Math.PI * 2;
+    const a2 = a1 + 0.9 + rand() * 3.4;
+    const r1 = 30 + rand() * 155;
+    const r2 = 30 + rand() * 155;
+    const x1 = cx + Math.cos(a1) * r1;
+    const y1 = cy + Math.sin(a1) * r1 * 0.88;
+    const x2 = cx + Math.cos(a2) * r2;
+    const y2 = cy + Math.sin(a2) * r2 * 0.88;
+    const cp1x = cx + (rand() - 0.5) * 320;
+    const cp1y = cy + (rand() - 0.5) * 290;
+    const cp2x = cx + (rand() - 0.5) * 320;
+    const cp2y = cy + (rand() - 0.5) * 290;
+    const w = 3.5 + rand() * 3.2;
+
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x2, y2);
+    ctx.lineWidth = w + 2.4;
+    ctx.strokeStyle = 'rgba(161, 98, 7, 0.62)';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x2, y2);
+    ctx.lineWidth = w;
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(254, 240, 138, 0.95)' : 'rgba(250, 204, 21, 0.95)';
+    ctx.stroke();
+  }
+
+  // 4. Glossy wet honey/slime specular highlights
+  for (let i = 0; i < 14; i++) {
+    const a = rand() * Math.PI * 2;
+    const dist = 30 + rand() * 125;
+    const hx = cx + Math.cos(a) * dist;
+    const hy = cy + Math.sin(a) * dist * 0.86;
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.rotate(rand() * Math.PI);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 12 + rand() * 16, 4 + rand() * 4.5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 240, 0.62)';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** Glossy sticky yellow yarnball used for Cat's E lob and rim patch props */
+function StickyYarnBall() {
+  const r = STANDARD_ATTACK_RADIUS;
+  return (
+    <group>
+      <mesh>
+        <sphereGeometry args={[r * 0.9, 16, 14]} />
+        <meshStandardMaterial
+          color="#facc15"
+          emissive="#ca8a04"
+          emissiveIntensity={0.28}
+          roughness={0.22}
+          metalness={0.05}
+        />
+      </mesh>
+      {STICKY_YARN_RINGS.map(([rx, ry, rz], idx) => (
+        <mesh key={`sy-ring-${idx}`} rotation={[rx, ry, rz]}>
+          <torusGeometry args={[r * 0.86, r * 0.16, 8, 22]} />
+          <meshStandardMaterial
+            color={idx % 2 === 0 ? '#fde047' : '#eab308'}
+            emissive="#eab308"
+            emissiveIntensity={0.2}
+            roughness={0.24}
+          />
+        </mesh>
+      ))}
+      <mesh>
+        <sphereGeometry args={[r * 1.05, 14, 12]} />
+        <meshStandardMaterial
+          color="#fef08a"
+          emissive="#fde047"
+          emissiveIntensity={0.22}
+          roughness={0.08}
+          metalness={0.05}
+          transparent
+          opacity={0.3}
+          depthWrite={false}
+        />
+      </mesh>
+      {STICKY_GOO_BLOBS.map(([bx, by, bz, br], idx) => (
+        <mesh key={`sy-blob-${idx}`} position={[bx * r, by * r, bz * r]}>
+          <sphereGeometry args={[br * r, 8, 8]} />
+          <meshStandardMaterial
+            color="#fde047"
+            emissive="#facc15"
+            emissiveIntensity={0.3}
+            roughness={0.1}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
 }
 
 /**
@@ -112,6 +433,11 @@ export function ProjectilesLayer({
     [roster],
   );
 
+  const yarnPatchTexture = useMemo(() => createStickyYarnPatchTexture(), []);
+  useEffect(() => () => {
+    yarnPatchTexture?.dispose();
+  }, [yarnPatchTexture]);
+
   const rootRefs = useRef<(Group | null)[]>([]);
   const shadowRefs = useRef<(Mesh | null)[]>([]);
   const shadowMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
@@ -131,6 +457,17 @@ export function ProjectilesLayer({
   const flareMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   const impactMeshRefs = useRef<(Mesh | null)[]>([]);
   const impactMatRefs = useRef<(MeshStandardMaterial | null)[]>([]);
+
+  const yarnLobRefs = useRef<(Group | null)[]>([null, null]);
+  const yarnTrailRefs = useRef<(Mesh | null)[][]>(makeGrid(2, YARN_TOTAL_DOTS, null));
+  const yarnTrailMatRefs = useRef<(MeshBasicMaterial | null)[][]>(makeGrid(2, YARN_TOTAL_DOTS, null));
+  const yarnTelegraphRefs = useRef<(Group | null)[]>([null, null]);
+  const yarnTelegraphMatRefs = useRef<(MeshBasicMaterial | null)[][]>(
+    makeGrid(2, YARN_TELEGRAPH_PARTS, null),
+  );
+  const yarnPatchRefs = useRef<(Group | null)[]>([null, null]);
+  const yarnPatchMatRefs = useRef<(MeshStandardMaterial | null)[]>([null, null]);
+  const yarnRimBallRefs = useRef<(Group | null)[][]>(makeGrid(2, YARN_RIM_BALLS.length, null));
 
   const teamColors = useMemo(
     () =>
@@ -164,17 +501,29 @@ export function ProjectilesLayer({
       root.position.set(proj.x, 0, proj.z);
 
       const stuck = proj.isStuckSword === true;
+      const stuckWall = proj.stuckWallId !== undefined;
       const sword = proj.visualType === 'gk_sword';
-      // Subtle parabolic flight arc above the pinned ground shadow
-      const flightProgress = Math.min(1, proj.age / NOMINAL_FLIGHT_SEC);
-      const arc = stuck ? 0 : Math.sin(flightProgress * Math.PI) * 0.36;
-      const visualY = proj.y + arc;
+      const swordFadeFrac =
+        sword && stuck ? Math.max(0, Math.min(1, (proj.groundTimer ?? 0) / SWORD_FADE_WINDOW_SEC)) : 1;
+      const swordFadeEased = swordFadeFrac * swordFadeFrac * (3 - 2 * swordFadeFrac);
+      const catToy =
+        proj.visualType === 'cat_hairball' || proj.visualType === 'cat_yarn' || proj.visualType === 'cat_jingle';
+      const skellyLob = proj.isSkeletonBall === true;
+      // Subtle parabolic flight arc above the pinned ground shadow (a sky-high lob past midcourt for Skeleton Ball)
+      const lobStart = proj.lobStartZ ?? proj.z;
+      const lobTarget = proj.lobTargetZ ?? 0;
+      const lobSpan = Math.max(0.5, Math.abs(lobTarget - lobStart));
+      const flightProgress = skellyLob
+        ? Math.min(1, Math.max(0, Math.abs(proj.z - lobStart) / lobSpan))
+        : Math.min(1, proj.age / NOMINAL_FLIGHT_SEC);
+      const arc = stuck || stuckWall ? 0 : Math.sin(flightProgress * Math.PI) * (skellyLob ? SKELLY_BALL_LOB_HEIGHT : 0.36);
+      const visualY = skellyLob ? proj.y * (1 - flightProgress * 0.78) + arc : proj.y + arc;
 
       // Wide projectiles (Tentacle Slap, Hellfire) get a matching shadow / trail footprint
       const sizeRatio = proj.radius / STANDARD_ATTACK_RADIUS;
-      const noSpin = NON_SPINNING_VISUALS.has(proj.visualType) || stuck;
+      const noSpin = NON_SPINNING_VISUALS.has(proj.visualType) || stuck || stuckWall;
 
-      // Planted Sacred Sword: pulsing golden hazard ring for its 2.5s on the ground
+      // Planted Sacred Sword: pulsing golden hazard ring for its time on the ground
       const hazard = hazardRefs.current[i];
       const hazardMat = hazardMatRefs.current[i];
       if (hazard && hazardMat) {
@@ -183,8 +532,8 @@ export function ProjectilesLayer({
           const left = proj.groundTimer ?? 0;
           const pulse = 1 + Math.sin(proj.age * 9) * 0.06;
           const grow = Math.min(1, (GK_SWORD_GROUND_SEC - left) / 0.15);
-          hazard.scale.setScalar((proj.radius + FIGHTER_RADIUS) * pulse * (0.4 + grow * 0.6));
-          hazardMat.opacity = 0.75 * Math.min(1, left / 0.45);
+          hazard.scale.setScalar((proj.radius + FIGHTER_RADIUS) * pulse * (0.4 + grow * 0.6) * (0.55 + 0.45 * swordFadeEased));
+          hazardMat.opacity = 0.75 * swordFadeEased;
         }
       }
 
@@ -203,7 +552,7 @@ export function ProjectilesLayer({
         // Box-hitbox walls (Hellfire) stretch their shadow to the full width
         const wide = proj.halfWidth !== undefined ? proj.halfWidth / proj.radius : 1;
         shadow.scale.set(s * wide, s, 1);
-        shadowMat.opacity = 0.38 * s;
+        shadowMat.opacity = 0.38 * s * swordFadeEased;
       }
 
       // Flicked by Hentopius: a pop + frantic tumble + cyan flare right after the flick
@@ -217,12 +566,14 @@ export function ProjectilesLayer({
       if (elevated) {
         // The slow stealth eyeball floats with an eerie bob instead of a thrown arc
         elevated.position.y = stuck
-          ? 0.5
-          : noSpin
-            ? 0.22
-            : proj.isStealthEyeball
-              ? proj.y + 0.12 + Math.sin(proj.age * 5 + i) * 0.08
-              : visualY;
+          ? 0.5 - (1 - swordFadeEased) * 0.16
+          : stuckWall
+            ? 0.68
+            : noSpin
+              ? 0.22
+              : proj.isStealthEyeball
+                ? proj.y + 0.12 + Math.sin(proj.age * 5 + i) * 0.08
+                : visualY;
         // The eyeball model is drawn at its hitbox size (WINION_EYEBALL_RADIUS); Boar's
         // mud boulder grows with its hitbox (2x while he rages); Hellfire's depth / height
         // follow its hitbox depth (its width is stretched below)
@@ -232,8 +583,11 @@ export function ProjectilesLayer({
             ? sizeRatio
             : proj.visualType === 'demzo_hellfire'
               ? proj.radius / HELLFIRE_HALF_DEPTH
-              : sword
-                ? proj.radius / SWORD_MODEL_RADIUS
+              : // The Ink splash is drawn at its hitbox (it grows when flicked, shrinks in a Solar Wind)
+                proj.visualType === 'hentopius_ink'
+                ? proj.radius / INK_GLOB_RADIUS
+                : sword
+                ? (proj.radius / SWORD_MODEL_RADIUS) * (0.45 + 0.55 * swordFadeEased)
                 : // Shrunk by Solar Wind (the radius-driven models above shrink with their hitbox)
                   (proj.sizeMult ?? 1);
         elevated.scale.setScalar(
@@ -268,7 +622,7 @@ export function ProjectilesLayer({
       if (flare && flareMat) {
         const flickGlow = flickAge >= 0 && flickAge < 0.55;
         const shimmer = vanishAge >= 0 && vanishAge < VANISH_SHIMMER_SEC;
-        flare.visible = homing || flickGlow || shimmer || revealPop > 0 || burning;
+        flare.visible = !catToy && (homing || flickGlow || shimmer || revealPop > 0 || burning);
         if (burning) {
           const flicker = lessAnim ? 0 : Math.sin(proj.age * 37 + i) * 0.5 + Math.sin(proj.age * 61) * 0.5;
           flare.scale.setScalar(1.25 + heat * 0.45 + flicker * 0.08);
@@ -313,9 +667,14 @@ export function ProjectilesLayer({
         const spin = spinRefs.current[i][v];
         if (!active || !spin) continue;
         if (sword) {
+          paintSwordFade(spin, swordFadeFrac);
           if (stuck) {
-            // Planted point-down, with a faint holy quiver
-            spin.rotation.set(Math.PI, Math.sin(proj.age * 30) * 0.03, 0);
+            // Planted point-down, with a faint holy quiver and final expiration fade-out
+            spin.rotation.set(Math.PI, Math.sin(proj.age * 30) * 0.03 * swordFadeEased, 0);
+          } else if (stuckWall) {
+            // Embedded horizontally into the Bone Wall with a faint quiver (duration paused)
+            const embedDir = (proj.savedVz ?? (proj.ownerTeam === 0 ? -1 : 1)) < 0 ? -1 : 1;
+            spin.rotation.set(embedDir * (Math.PI / 2), 0, Math.sin(proj.age * 30) * 0.03);
           } else {
             // End over end around the lateral axis
             spin.rotation.set(spin.rotation.x + dir * delta * (flickedBall ? 34 : 22), 0, 0);
@@ -339,6 +698,23 @@ export function ProjectilesLayer({
             const wide = (proj.halfWidth ?? HELLFIRE_MODEL_HALF_WIDTH) / HELLFIRE_MODEL_HALF_WIDTH / depthScale;
             variant.scale.set(wide * (1 + flick * 0.3), 1 + flick, 1);
           }
+        } else if (proj.visualType === 'hentopius_ink') {
+          // The U-shaped splash flies curve first, lined up with its box hitbox, with a wobble
+          if (variant) variant.rotation.y = 0;
+          const wobble = lessAnim ? 0 : Math.sin(proj.age * 14 + i) * (flickedBall ? 0.3 : 0.12);
+          spin.rotation.set(wobble * 0.5, proj.vz >= 0 ? 0 : Math.PI, wobble);
+        } else if (proj.visualType === 'cat_yarn') {
+          // Yarnball: turn the yarn (and its loose tail) along its flight so it rolls the way it
+          // travels (a straight throw keeps the authored pose; a flicked or parried one angles off)
+          const natural = variants[v].team === 0 ? -1 : 1;
+          if (variant) variant.rotation.y = Math.atan2(natural * proj.vx, natural * proj.vz);
+          spin.rotation.x += natural * delta * 11;
+          spin.rotation.y = 0;
+          spin.rotation.z = 0;
+        } else if (catToy) {
+          spin.rotation.x += dir * delta * 11;
+          spin.rotation.y = 0;
+          spin.rotation.z = 0;
         } else if (!noSpin) {
           const tumble = flickedBall ? 2.6 : 1;
           spin.rotation.x += dir * delta * 15 * tumble;
@@ -355,7 +731,7 @@ export function ProjectilesLayer({
         if (!gMesh || !gMat) continue;
 
         const lagSec = (g + 1) * 0.021;
-        if (lessAnim || noSpin || hidden || proj.age < lagSec * 0.65) {
+        if (lessAnim || noSpin || hidden || catToy || proj.age < lagSec * 0.65) {
           gMesh.visible = false;
           continue;
         }
@@ -374,15 +750,130 @@ export function ProjectilesLayer({
           gMesh.scale.setScalar(sizeRatio * (g === 0 ? 0.9 : 1 + g * 0.25 + heat * 0.3));
           continue;
         }
-        const lagProg = Math.min(1, Math.max(0, proj.age - lagSec) / NOMINAL_FLIGHT_SEC);
+        const lagProg = skellyLob
+          ? Math.min(1, Math.max(0, Math.abs(proj.z - proj.vz * lagSec - lobStart) / lobSpan))
+          : Math.min(1, Math.max(0, proj.age - lagSec) / NOMINAL_FLIGHT_SEC);
         gMesh.visible = true;
         gMesh.position.set(
           -proj.vx * lagSec,
-          proj.y + Math.sin(lagProg * Math.PI) * 0.36,
+          (skellyLob ? proj.y * (1 - lagProg * 0.78) : proj.y) + Math.sin(lagProg * Math.PI) * (skellyLob ? SKELLY_BALL_LOB_HEIGHT : 0.36),
           -proj.vz * lagSec,
         );
         gMat.color.copy(g % 2 === 0 ? tc.glow : tc.light);
         gMesh.scale.setScalar(sizeRatio);
+      }
+    }
+
+    // Cat's E: sticky yellow airborne yarnball lob + dashed trajectory + crosshair + goo puddle
+    for (const team of TEAMS) {
+      const cat = state.fighters[team];
+      const lob = yarnLobRefs.current[team];
+      const trailDots = yarnTrailRefs.current[team];
+      const trailMats = yarnTrailMatRefs.current[team];
+      const telegraph = yarnTelegraphRefs.current[team];
+      const telegraphMats = yarnTelegraphMatRefs.current[team];
+      const patch = yarnPatchRefs.current[team];
+      const patchMat = yarnPatchMatRefs.current[team];
+      const rimBalls = yarnRimBallRefs.current[team];
+      if (!lob || !telegraph || !patch) continue;
+
+      if (cat.warriorId !== 'cat') {
+        lob.visible = false;
+        telegraph.visible = false;
+        patch.visible = false;
+        for (let d = 0; d < YARN_TOTAL_DOTS; d++) {
+          const dot = trailDots[d];
+          if (dot) dot.visible = false;
+        }
+        continue;
+      }
+
+      const inFlight = cat.yarnLobTimer > 0;
+      lob.visible = inFlight;
+      telegraph.visible = inFlight;
+      if (inFlight) {
+        const progress = Math.min(1, Math.max(0, 1 - cat.yarnLobTimer / CAT_YARN_PATCH_LOB_DURATION_SEC));
+        const arcX = (t: number) => cat.yarnLobFromX + (cat.yarnPatchX - cat.yarnLobFromX) * t;
+        const arcY = (t: number) => cat.yarnLobFromY * (1 - t) + Math.sin(t * Math.PI) * 1.35 + 0.18 * t;
+        const arcZ = (t: number) => cat.yarnLobFromZ + (cat.yarnPatchZ - cat.yarnLobFromZ) * t;
+
+        lob.position.set(arcX(progress), arcY(progress), arcZ(progress));
+        if (lessAnim) {
+          lob.rotation.set(0, 0, 0);
+        } else {
+          lob.rotation.set(progress * Math.PI * 3, 0, progress * Math.PI * 4);
+        }
+
+        // Sticky goo droplets trailing behind the airborne lob
+        for (let d = 0; d < YARN_TRAIL_DOT_COUNT; d++) {
+          const dot = trailDots[d];
+          const mat = trailMats[d];
+          if (!dot || !mat) continue;
+          const t = progress - (d + 1) * 0.065;
+          if (lessAnim || t <= 0.02) {
+            dot.visible = false;
+            continue;
+          }
+          dot.visible = true;
+          dot.position.set(arcX(t), arcY(t), arcZ(t));
+          dot.scale.setScalar(0.14 - d * 0.028);
+          mat.opacity = 0.85 - d * 0.22;
+        }
+
+        // Dashed yellow ground guide beads leading to the landing crosshair
+        for (let g = 0; g < YARN_GUIDE_DOT_COUNT; g++) {
+          const idx = YARN_TRAIL_DOT_COUNT + g;
+          const dot = trailDots[idx];
+          const mat = trailMats[idx];
+          if (!dot || !mat) continue;
+          const t = (g + 1) / (YARN_GUIDE_DOT_COUNT + 1);
+          if (lessAnim || t <= progress + 0.04) {
+            dot.visible = false;
+            continue;
+          }
+          dot.visible = true;
+          dot.position.set(arcX(t), 0.06, arcZ(t));
+          dot.scale.setScalar(0.085);
+          mat.opacity = 0.78;
+        }
+
+        telegraph.position.set(cat.yarnPatchX, 0.045, cat.yarnPatchZ);
+        const pulse = lessAnim ? 0.82 : 0.72 + Math.sin(progress * Math.PI * 6) * 0.14;
+        for (let k = 0; k < YARN_TELEGRAPH_PARTS; k++) {
+          const tMat = telegraphMats[k];
+          if (tMat) tMat.opacity = k === 0 ? pulse * 0.52 : pulse;
+        }
+      } else {
+        for (let d = 0; d < YARN_TOTAL_DOTS; d++) {
+          const dot = trailDots[d];
+          if (dot) dot.visible = false;
+        }
+      }
+
+      const patchActive = cat.yarnPatchTimer > 0 && !inFlight;
+      patch.visible = patchActive;
+      if (patchActive) {
+        patch.position.set(cat.yarnPatchX, 0.04, cat.yarnPatchZ);
+        const elapsed = Math.max(0, CAT_YARN_PATCH_DURATION_SEC - cat.yarnPatchTimer);
+        const splatT = Math.min(1, elapsed / 0.12);
+        const splat = lessAnim
+          ? 1
+          : splatT < 1
+            ? 0.35 + 0.65 * (1 - (1 - splatT) * (1 - splatT) * (1 - splatT)) + Math.sin(splatT * Math.PI) * 0.14
+            : 1;
+        const fadeT = Math.min(1, Math.max(0, cat.yarnPatchTimer / 0.4));
+        const fade = fadeT * fadeT * (3 - 2 * fadeT);
+
+        patch.scale.set(splat, 1, splat);
+        if (patchMat) {
+          patchMat.opacity = YARN_PATCH_MAX_OPACITY * fade;
+        }
+        for (let r = 0; r < YARN_RIM_BALLS.length; r++) {
+          const ball = rimBalls[r];
+          if (!ball) continue;
+          const s = YARN_RIM_BALLS[r].scale * fade;
+          ball.scale.set(s, s * 0.76, s);
+        }
       }
     }
 
@@ -410,6 +901,155 @@ export function ProjectilesLayer({
 
   return (
     <group name="projectiles-and-impacts">
+      {TEAMS.map((team) => (
+        <group key={`cat-yarn-${team}`}>
+          {/* Airborne sticky yellow yarnball */}
+          <group
+            ref={(el) => {
+              yarnLobRefs.current[team] = el;
+            }}
+            visible={false}
+          >
+            <group scale={0.85}>
+              <StickyYarnBall />
+            </group>
+          </group>
+
+          {/* Sticky trail droplets + dashed guide beads */}
+          {Array.from({ length: YARN_TOTAL_DOTS }).map((_, d) => (
+            <mesh
+              key={`yarn-dot-${team}-${d}`}
+              ref={(el) => {
+                yarnTrailRefs.current[team][d] = el;
+              }}
+              visible={false}
+            >
+              <sphereGeometry args={[1, 10, 8]} />
+              <meshBasicMaterial
+                ref={(el) => {
+                  yarnTrailMatRefs.current[team][d] = el;
+                }}
+                color={d < YARN_TRAIL_DOT_COUNT ? '#facc15' : '#fef08a'}
+                transparent
+                opacity={0.8}
+                depthWrite={false}
+              />
+            </mesh>
+          ))}
+
+          {/* Landing yellow crosshair reticle + patch footprint outline */}
+          <group
+            ref={(el) => {
+              yarnTelegraphRefs.current[team] = el;
+            }}
+            rotation={[-Math.PI / 2, 0, 0]}
+            visible={false}
+          >
+            <mesh scale={[CAT_YARN_PATCH_HALF_WIDTH, CAT_YARN_PATCH_DEPTH / 2, 1]}>
+              <ringGeometry args={[0.93, 1, 48]} />
+              <meshBasicMaterial
+                ref={(el) => {
+                  yarnTelegraphMatRefs.current[team][0] = el;
+                }}
+                color="#facc15"
+                transparent
+                opacity={0.42}
+                depthWrite={false}
+              />
+            </mesh>
+            <mesh>
+              <ringGeometry args={[0.42, 0.54, 32]} />
+              <meshBasicMaterial
+                ref={(el) => {
+                  yarnTelegraphMatRefs.current[team][1] = el;
+                }}
+                color="#fde047"
+                transparent
+                opacity={0.82}
+                depthWrite={false}
+              />
+            </mesh>
+            <mesh>
+              <circleGeometry args={[0.11, 16]} />
+              <meshBasicMaterial
+                ref={(el) => {
+                  yarnTelegraphMatRefs.current[team][2] = el;
+                }}
+                color="#fef9c3"
+                transparent
+                opacity={0.88}
+                depthWrite={false}
+              />
+            </mesh>
+            {(
+              [
+                [0.58, 0, 0],
+                [-0.58, 0, 0],
+                [0, 0.58, Math.PI / 2],
+                [0, -0.58, Math.PI / 2],
+              ] as const
+            ).map(([tx, ty, rot], idx) => (
+              <mesh key={`yarn-tick-${idx}`} position={[tx, ty, 0.002]} rotation={[0, 0, rot]}>
+                <planeGeometry args={[0.28, 0.065]} />
+                <meshBasicMaterial
+                  ref={(el) => {
+                    yarnTelegraphMatRefs.current[team][3 + idx] = el;
+                  }}
+                  color="#fde047"
+                  transparent
+                  opacity={0.85}
+                  depthWrite={false}
+                />
+              </mesh>
+            ))}
+          </group>
+
+          {/* Landed sticky yellow goo & tangled yarn puddle + 3 small rim yarnballs */}
+          <group
+            ref={(el) => {
+              yarnPatchRefs.current[team] = el;
+            }}
+            visible={false}
+          >
+            <mesh rotation={[-Math.PI / 2, 0, 0]} renderOrder={1}>
+              <planeGeometry args={[CAT_YARN_PATCH_HALF_WIDTH * 2 * 1.14, CAT_YARN_PATCH_DEPTH * 1.2]} />
+              <meshStandardMaterial
+                ref={(el) => {
+                  yarnPatchMatRefs.current[team] = el;
+                }}
+                map={yarnPatchTexture ?? undefined}
+                color="#ffffff"
+                emissive="#facc15"
+                emissiveIntensity={0.32}
+                roughness={0.16}
+                metalness={0.05}
+                transparent
+                opacity={YARN_PATCH_MAX_OPACITY}
+                depthWrite={false}
+                polygonOffset
+                polygonOffsetFactor={-1}
+              />
+            </mesh>
+            {YARN_RIM_BALLS.map((ball, idx) => (
+              <group
+                key={`yarn-rim-ball-${team}-${idx}`}
+                ref={(el) => {
+                  yarnRimBallRefs.current[team][idx] = el;
+                }}
+                position={[
+                  ball.x * CAT_YARN_PATCH_HALF_WIDTH,
+                  0.13,
+                  ball.z * CAT_YARN_PATCH_DEPTH,
+                ]}
+                rotation={[0, ball.rotY, 0]}
+                scale={[ball.scale, ball.scale * 0.76, ball.scale]}
+              >
+                <StickyYarnBall />
+              </group>
+            ))}
+          </group>
+        </group>
+      ))}
       {Array.from({ length: MAX_RENDERED_PROJECTILES }).map((_, idx) => (
         <group
           key={`proj-pool-${idx}`}

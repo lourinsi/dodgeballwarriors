@@ -1,7 +1,8 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Vector3 } from 'three';
-import { SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC, WITCH_RITUAL_LOW_HP } from '../engine/constants';
+import { SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC } from '../engine/warriors/constants/fastboy_skills';
+import { WITCH_RITUAL_DURATION_SEC } from '../engine/warriors/constants/witch_skills';
 import { showsUltReady } from '../engine/ultReady';
 import { boarSizeMult } from '../engine/warriors/boar';
 import { siphonScale } from '../engine/warriors/demzo';
@@ -9,9 +10,8 @@ import {
   boarSwellCaption,
   crampCaption,
   skillDeniedCaption,
+  skellyRequiemBark,
   sunrayEndCaption,
-  witchBledDryCaption,
-  witchLowBloodCaption,
 } from '../ui/crampLines';
 import type { SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
@@ -20,6 +20,8 @@ import { GodsHandLayer } from './GodsHandLayer';
 import { SunrayLayer } from './SunrayLayer';
 import { TentacleSlapLayer } from './TentacleSlapLayer';
 import { WinionLayer } from './WinionLayer';
+import { CursedRitualLayer } from './CursedRitualLayer';
+import { SkellyLayer } from './SkellyLayer';
 import { WarriorRig } from './warriors/WarriorRig';
 
 /** Which teams need Winion figurines (only Witch teams) */
@@ -46,6 +48,7 @@ const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
   'stun',
   'wall_slam',
   'witch_heal',
+  'cat_leap_heal',
   'hp_cost',
   'winion_death',
   'rage_shield',
@@ -53,6 +56,11 @@ const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
   'boar_brawl',
   'interrupt',
   'sos_cramp',
+  'bone_wall_hit',
+  'bone_wall_break',
+  'requiem_revive',
+  'heaven_ascension',
+  'skull_cremated',
 ]);
 
 export type TauntBubbleProjectHandler = (
@@ -83,14 +91,32 @@ export type OverheadPlateProjectHandler = (
   hold: string | null,
   /** 'charge' = still under the minimum hold, 'ready' = past it, 'warn' = let go too early */
   holdKind: OverheadHoldKind | null,
+  /** How the caption is dressed: null = the usual gag pill */
+  captionTone: OverheadCaptionTone | null,
 ) => void;
 
 export type OverheadHoldKind = 'charge' | 'ready' | 'warn';
+
+/** Skelly Belly's Requiem barks: 'aura' = raising / commanding, 'awkward' = aura farming for nobody */
+export type OverheadCaptionTone = 'aura' | 'awkward';
 
 /** Height above the fighter's feet where the overhead plate stack sits (world units) */
 const OVERHEAD_PLATE_Y = 2.0;
 /** Taunt bubbles float above the overhead plate stack (screen px) */
 const TAUNT_ABOVE_PLATE_PX = 40;
+const WITCH_RITUAL_QUOTES = [
+  'Blood for the circle!',
+  'Dance in my hex!',
+  'Eye see you!',
+  'Hex marks the spot!',
+] as const;
+
+function witchRitualQuote(timeRemaining: number): string {
+  const elapsed = Math.max(0, WITCH_RITUAL_DURATION_SEC - timeRemaining);
+  const quoteDuration = WITCH_RITUAL_DURATION_SEC / WITCH_RITUAL_QUOTES.length;
+  const index = Math.min(WITCH_RITUAL_QUOTES.length - 1, Math.floor(elapsed / quoteDuration));
+  return WITCH_RITUAL_QUOTES[index];
+}
 
 export interface ProjectedCombatEvent {
   readonly event: SimEvent;
@@ -154,11 +180,14 @@ function SceneOverlayProjector({
           ev.type === 'sunray_gulp_end' ||
           ev.type === 'stun' ||
           ev.type === 'witch_heal' ||
+          ev.type === 'cat_leap_heal' ||
           ev.type === 'hp_cost'
             ? 2.1
-            : ev.type === 'ko' || ev.type === 'solar_wind' || ev.type === 'boar_brawl'
+            : ev.type === 'ko' || ev.type === 'solar_wind' || ev.type === 'boar_brawl' || ev.type === 'heaven_ascension'
               ? 1.8
-              : 1.45;
+              : ev.type === 'bone_wall_hit' || ev.type === 'bone_wall_break' || ev.type === 'requiem_revive' || ev.type === 'skull_cremated'
+                ? 1.15
+                : 1.45;
         vec.set(ev.x, worldY, ev.z).project(cam);
         const px = (vec.x * 0.5 + 0.5) * sz.width;
         const py = (-vec.y * 0.5 + 0.5) * sz.height;
@@ -171,7 +200,7 @@ function SceneOverlayProjector({
     });
   }, [session, onProjectWorldPoint]);
 
-  useFrame(({ camera: frameCam, size: frameSize, clock }) => {
+  useFrame(({ camera: frameCam, size: frameSize }) => {
     if (!onProjectTaunt && !onProjectOverhead) return;
 
     const state = session.simulation.getState();
@@ -187,14 +216,14 @@ function SceneOverlayProjector({
             : OVERHEAD_PLATE_Y;
       if (onProjectOverhead) {
         vec.set(fighter.x, fighter.y + plateY, fighter.z).project(frameCam);
-        onProjectOverhead(
-          team,
-          (vec.x * 0.5 + 0.5) * frameSize.width,
-          (-vec.y * 0.5 + 0.5) * frameSize.height,
-          fighter.hp,
-          fighter.maxHp,
-          showsUltReady(fighter),
-          vec.z < 1,
+        // Skelly Belly's Requiem barks, by what it is doing (raising, commanding, or nobody at all)
+        const requiemState =
+          fighter.skellyRequiem && fighter.hp > 0 ? (state.fightersHud[team]?.skellyRequiemState ?? null) : null;
+        const bark =
+          requiemState !== null
+            ? skellyRequiemBark(requiemState, fighter.skellyRequiemTime, fighter.skellyRequiemCount)
+            : null;
+        const caption =
           fighter.sosCrampTimer > 0
             ? crampCaption(fighter.sosCrampCount, SOS_CRAMP_SEC - fighter.sosCrampTimer)
             : fighter.skillDeniedTimer > 0
@@ -203,11 +232,22 @@ function SceneOverlayProjector({
               ? sunrayEndCaption(fighter.sunrayEndCount)
             : fighter.boarSwellTimer > 0 && fighter.hp > 0
               ? boarSwellCaption(fighter.boarSwellCount)
-            : fighter.warriorId === 'witch' && fighter.hp > 0 && fighter.witchChanneling && fighter.witchLowBlood
-              ? witchLowBloodCaption(fighter.witchRitualTime)
-            : fighter.warriorId === 'witch' && fighter.hp > 0 && !fighter.witchChanneling && fighter.hp < WITCH_RITUAL_LOW_HP
-              ? witchBledDryCaption(clock.elapsedTime)
-              : null,
+            : bark !== null
+              ? bark
+            : fighter.warriorId === 'witch' && fighter.hp > 0 && fighter.witchRitualActive
+              ? witchRitualQuote(fighter.witchRitualTime)
+              : null;
+        const captionTone: OverheadCaptionTone | null =
+          bark !== null && caption === bark ? (requiemState === 'empty' ? 'awkward' : 'aura') : null;
+        onProjectOverhead(
+          team,
+          (vec.x * 0.5 + 0.5) * frameSize.width,
+          (-vec.y * 0.5 + 0.5) * frameSize.height,
+          fighter.hp,
+          fighter.maxHp,
+          showsUltReady(fighter),
+          vec.z < 1,
+          caption,
           fighter.hideState === 'up' ? fighter.hideArmor : 0,
           fighter.boarRageShield,
           fighter.sosChanneling
@@ -222,6 +262,7 @@ function SceneOverlayProjector({
             : fighter.sosTooShortTimer > 0
               ? 'warn'
               : null,
+          captionTone,
         );
       }
       if (!onProjectTaunt) continue;
@@ -282,6 +323,20 @@ export function BattleEntities({
           key={`${roster[0]}-${roster[1]}`}
           simulation={session.simulation}
           teams={roster[0] === 'witch' ? (roster[1] === 'witch' ? BOTH_TEAMS : TEAM_0) : TEAM_1}
+        />
+      )}
+      {(roster[0] === 'witch' || roster[1] === 'witch') && (
+        <CursedRitualLayer
+          simulation={session.simulation}
+          teams={roster[0] === 'witch' ? (roster[1] === 'witch' ? BOTH_TEAMS : TEAM_0) : TEAM_1}
+        />
+      )}
+      {(roster[0] === 'skelly_belly' || roster[1] === 'skelly_belly') && (
+        <SkellyLayer
+          key={`skelly-${roster[0]}-${roster[1]}`}
+          simulation={session.simulation}
+          session={session}
+          teams={roster[0] === 'skelly_belly' ? (roster[1] === 'skelly_belly' ? BOTH_TEAMS : TEAM_0) : TEAM_1}
         />
       )}
       <SceneOverlayProjector

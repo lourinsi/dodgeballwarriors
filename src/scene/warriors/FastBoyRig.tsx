@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { AdditiveBlending, type Group, type Mesh, type MeshBasicMaterial } from 'three';
-import { SOS_CHANNEL_MAX_SEC, getTeamPalette } from '../../engine/constants';
+import { getTeamPalette } from '../../engine/constants';
+import { SOS_CHANNEL_MAX_SEC } from '../../engine/warriors/constants/fastboy_skills';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';

@@ -1,58 +1,65 @@
 import {
   ARENA_HALF_LENGTH,
   ARENA_HALF_WIDTH,
-  HOMING_MAX_STEER_SPEED,
-  HOMING_SLOW_SPEED,
-  HOMING_SPEED,
-  HOMING_SIDEWAYS_SPEED,
-  HOMING_STEER_ACCEL,
-  HOMING_WINDOW_SEC,
-  GK_DEFLECT_SPEED_MULT,
-  GK_PARRY_BASE_DEG,
-  GK_PARRY_EDGE_DEG,
-  GK_PARRY_OFFSET_DEG,
-  GK_PARRY_MAX_HITS,
-  GK_PARRY_SEC,
-  FLICK_SIZE_MULT,
-  GK_SWORD_GROUND_SEC,
-  GK_SWORD_STICK_Z,
-  GK_SWORD_TICK_DAMAGE,
-  GK_SWORD_TICK_SEC,
-  GODS_HAND_CAST_SEC,
-  GODS_HAND_DAMAGE,
-  GODS_HAND_EDGE_X,
-  GODS_HAND_PUNCH_HALF_WIDTH,
-  GODS_HAND_PUNCH_X,
-  GODS_HAND_LINGER_SEC,
-  GODS_HAND_RADIUS,
-  GODS_HAND_STUN_SEC,
-  GODS_HAND_TELEGRAPH_SEC,
-  GODS_HAND_THROW_SEC,
-  GODS_HAND_THROW_X,
-  GODS_HAND_WALL_DAMAGE,
-  GK_AEGIS_COOLDOWN_SEC,
-  HELLFIRE_TICK_SEC,
-  HELLFIRE_END_HALF_WIDTH,
-  HELLFIRE_END_SPACING,
-  HELLFIRE_HALF_DEPTH,
-  HELLFIRE_START_HALF_WIDTH,
-  HELLFIRE_START_SPACING,
   POOP_MAX_SLOW,
-  INK_BURST_DELAY_SEC,
-  INK_GLOB_RADIUS,
-  INK_GLOB_SPEED,
-  INK_BASE_DAMAGE,
-  INK_MAX_STACKS,
-  SOS_CHANNEL_MAX_SEC,
-  SOS_MIN_CHANNEL_SEC,
-  SOS_TOO_SHORT_HINT_SEC,
   SKILL_DENIED_HINT_SEC,
-  SOS_MOVE_MULT,
-  SOS_Q_INTERVAL_SEC,
-  SOS_CRAMP_SEC,
+  CLASSIC_ATTACK_COOLDOWN,
+  CLASSIC_THROW_LOCKOUT,
+  POOP_MAX_STACKS,
+  POOP_SLOW_PER_STACK,
+  SECONDARY_INITIAL_COOLDOWN_SEC,
+  TAUNT_COOLDOWN_SEC,
+  TAUNT_DURATION_SEC,
+  COUNTDOWN_SEC,
+  FIRST_ATTACK_DELAY_SEC,
+  FIGHTER_RADIUS,
+  HIT_FLASH_DURATION_SEC,
+  HITSTOP_HIT_SEC,
+  HITSTOP_KO_SEC,
+  IMPACT_EFFECT_DURATION_SEC,
+  MATCH_DURATION_SEC,
+  P1_BASELINE_Z,
+  P2_BASELINE_Z,
+  PLAYER_MAX_X,
+  PLAYER_MIN_X,
+  PROJECTILE_SPAWN_Y,
+  SIMULATION_STEP_SEC,
+  STANDARD_ATTACK_DAMAGE,
+  STANDARD_ATTACK_RADIUS,
+  STANDARD_ATTACK_SPEED,
+  THROW_ANIM_DURATION_SEC,
+  ULT_WINION_ABSORB,
+  ULT_WINION_SHRINK_MULT,
+  roundHalfUp,
+} from './constants';
+import {
+  applyProjectileDamageReduction,
+  applyProjectileSizeReduction,
+  getAbilityId,
+  isDamageReductionImmune,
+  isSizeReductionImmune,
+  resolveClosestEnemy,
+  TickHitGuard,
+  type PositionedTeamEntity,
+} from './combatHooks';
+export { isDamageReductionImmune, isSizeReductionImmune, resolveClosestEnemy };
+import {
   IRON_HIDE_BREAK_SLOW_SEC,
   IRON_HIDE_DOWN_MOVE_MULT,
   IRON_HIDE_UP_MOVE_MULT,
+  IRON_HIDE_ARMOR,
+  IRON_HIDE_COOLDOWN_SEC,
+  BOAR_RAGE_DASH_SPEED,
+  BOAR_RAGE_DURATION_SEC,
+  BOAR_RAGE_HOLD_Z,
+  BOAR_RAGE_SIZE_MULT,
+  BOAR_RAGE_SWELL_AFTER_SEC,
+  BOAR_RAGE_SHIELD,
+  BOAR_BRAWL_DAMAGE,
+  BOAR_BRAWL_GAP_Z,
+  BOAR_BRAWL_SEC,
+} from './warriors/constants/boar_skills';
+import {
   SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_DURATION_SEC,
   SOLAR_WIND_MAX_TURN_DEG,
@@ -72,9 +79,24 @@ import {
   SUNRAY_BLOCK_CLEARANCE,
   SUNRAY_STEER_SPEED,
   SUNRAY_TICK_DAMAGE,
+  SUNRAY_TICK_DAMAGE_INCREMENT,
   SUNRAY_TICK_SEC,
+  SUNRAY_MUZZLE_OFFSET,
+  SUNRAY_HALF_WIDTH,
+} from './warriors/constants/sun_skills';
+import {
+  FLICK_SIZE_MULT,
+  INK_BURST_DELAY_SEC,
+  INK_GLOB_HALF_WIDTH,
+  INK_GLOB_RADIUS,
+  INK_GLOB_SPEED,
+  INK_BASE_DAMAGE,
+  INK_MAX_SLOW,
+  INK_MAX_STACKS,
+  INK_SLOW_PER_STACK,
   FLICK_ANIM_SEC,
   FLICK_MAX_BOUNCES,
+  FLICK_SKELETON_REACH,
   TENTACLE_DEFLECT_COOLDOWN_SEC,
   TENTACLE_DEFLECT_SPEED_MULT,
   TENTACLE_SWEEP_DAMAGE,
@@ -84,56 +106,83 @@ import {
   TENTACLE_SLAP_DAMAGE,
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_WHIP_APEX_SEC,
-  CAT_LEAP_PEAK_HEIGHT,
-  CLASSIC_ATTACK_COOLDOWN,
-  CLASSIC_THROW_LOCKOUT,
-  IRON_HIDE_ARMOR,
-  IRON_HIDE_COOLDOWN_SEC,
-  BOAR_RAGE_DASH_SPEED,
-  BOAR_RAGE_DURATION_SEC,
-  BOAR_RAGE_HOLD_GAP_Z,
-  BOAR_RAGE_MID_Z,
-  BOAR_RAGE_SIZE_MULT,
-  BOAR_RAGE_SWELL_AFTER_SEC,
-  BOAR_RAGE_MUD_SEEK_ACCEL,
-  BOAR_RAGE_MUD_SEEK_SPEED,
-  BOAR_RAGE_SHIELD,
-  BOAR_BRAWL_DAMAGE,
-  BOAR_BRAWL_GAP_Z,
-  BOAR_BRAWL_SEC,
   TENTACLE_BLOCKED_STUN_SEC,
-  POOP_MAX_STACKS,
-  POOP_SLOW_PER_STACK,
-  SECONDARY_INITIAL_COOLDOWN_SEC,
-  TAUNT_COOLDOWN_SEC,
-  TAUNT_DURATION_SEC,
-  COUNTDOWN_SEC,
+  TENTACLE_BLOCKED_STUN_ENABLED,
+} from './warriors/constants/hentopius_skills';
+import {
+  HOMING_MAX_STEER_SPEED,
+  HOMING_SLOW_SPEED,
+  HOMING_SPEED,
+  HOMING_SIDEWAYS_SPEED,
+  HOMING_STEER_ACCEL,
+  HOMING_WINDOW_SEC,
+  SOS_CHANNEL_MAX_SEC,
+  SOS_MIN_CHANNEL_SEC,
+  SOS_TOO_SHORT_HINT_SEC,
+  SOS_MOVE_MULT,
+  SOS_Q_INTERVAL_SEC,
+  SOS_CRAMP_SEC,
+} from './warriors/constants/fastboy_skills';
+import {
+  CAT_LEAP_DODGE_HEAL,
+  CAT_LEAP_PEAK_HEIGHT,
+  CAT_YARNBALL_START_DELAY_SEC,
+  CAT_YARN_PATCH_DEPTH,
+  CAT_YARN_PATCH_DURATION_SEC,
+  CAT_YARN_PATCH_HALF_WIDTH,
+  CAT_YARN_PATCH_LOB_DURATION_SEC,
+  CAT_YARN_PATCH_TICK_SEC,
+} from './warriors/constants/cat_skills';
+import {
+  HELLFIRE_FLICKED_BURN_SEC,
+  HELLFIRE_FLICKED_TICK_DAMAGE,
+  HELLFIRE_FLICKED_TICK_SEC,
+  HELLFIRE_GUARD_ABSORB,
+  HELLFIRE_GUARD_SHRINK_MULT,
+  HELLFIRE_TICK_SEC,
+  HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_END_SPACING,
+  HELLFIRE_HALF_DEPTH,
+  HELLFIRE_START_HALF_WIDTH,
+  HELLFIRE_START_SPACING,
   DEMZO_DIGEST_SEC,
-  FIRST_ATTACK_DELAY_SEC,
-  FIGHTER_RADIUS,
-  HIT_FLASH_DURATION_SEC,
-  HITSTOP_HIT_SEC,
-  HITSTOP_KO_SEC,
-  IMPACT_EFFECT_DURATION_SEC,
-  MATCH_DURATION_SEC,
-  P1_BASELINE_Z,
-  P2_BASELINE_Z,
-  PLAYER_MAX_X,
-  PLAYER_MIN_X,
-  PROJECTILE_SPAWN_Y,
-  SIMULATION_STEP_SEC,
   SIPHON_BEAM_HEAL,
   SIPHON_COOLDOWN_SEC,
   SIPHON_MAX_STACKS,
-  STANDARD_ATTACK_DAMAGE,
-  STANDARD_ATTACK_RADIUS,
-  STANDARD_ATTACK_SPEED,
-  SUNRAY_MUZZLE_OFFSET,
-  THROW_ANIM_DURATION_SEC,
-  ULT_WINION_ABSORB,
-  ULT_WINION_SHRINK_MULT,
+} from './warriors/constants/demzo_skills';
+import {
+  GK_DEFLECT_SPEED_MULT,
+  GK_PARRY_BASE_DEG,
+  GK_PARRY_EDGE_DEG,
+  GK_PARRY_OFFSET_DEG,
+  GK_PARRY_MAX_HITS,
+  GK_PARRY_SEC,
+  GK_PARRY_SWING_SEC,
+  GK_SWORD_GROUND_SEC,
+  GK_SWORD_SPEED,
+  GK_SWORD_STICK_Z,
+  GK_SWORD_TICK_DAMAGE,
+  GK_SWORD_TICK_SEC,
+  GODS_HAND_CAST_SEC,
+  GODS_HAND_DAMAGE,
+  GODS_HAND_EDGE_X,
+  GODS_HAND_PUNCH_HALF_WIDTH,
+  GODS_HAND_PUNCH_X,
+  GODS_HAND_LINGER_SEC,
+  GODS_HAND_RADIUS,
+  GODS_HAND_STUN_SEC,
+  GODS_HAND_STUN_ENABLED,
+  GODS_HAND_TELEGRAPH_SEC,
+  GODS_HAND_THROW_SEC,
+  GODS_HAND_THROW_X,
+  GODS_HAND_WALL_DAMAGE,
+  GK_AEGIS_COOLDOWN_SEC,
+} from './warriors/constants/gods_knight_skills';
+import {
   WINION_LIFESPAN_SEC,
+  WINION_EYEBALL_COOLDOWN_SEC,
   WINION_EYEBALL_DAMAGE,
+  WINION_EYEBALL_HEAL,
   WINION_EYEBALL_RADIUS,
   WINION_EYEBALL_REVEAL_DIST,
   WINION_EYEBALL_SPEED,
@@ -142,19 +191,61 @@ import {
   WINION_MAX_PER_TEAM,
   WINION_HP,
   WINION_RADIUS,
-  WITCH_RITUAL_CD_MULT,
-  WITCH_RITUAL_COOLDOWN_SEC,
-  roundHalfUp,
+  WINION_SURVIVING_HIT_DEFLECT_DEG,
+  WINION_SURVIVING_HIT_DEFLECT_DISTANCE,
+  WITCH_RITUAL_CIRCLE_WIDTH_FRAC,
+  WITCH_RITUAL_COOLDOWN_MULT,
+  WITCH_RITUAL_DURATION_SEC,
   WITCH_RITUAL_DRAIN_SEC,
-  WITCH_RITUAL_CAST_HP_COST,
-  WITCH_RITUAL_LOW_HP,
-  WITCH_RITUAL_LOW_REGEN_HP,
-  WITCH_RITUAL_LOW_REGEN_SEC,
-  WITCH_RITUAL_RECOVER_HP,
-  WITCH_WINION_HP_COST,
-} from './constants';
+  WITCH_RITUAL_DRAIN_HP,
+  witchRitualContains,
+} from './warriors/constants/witch_skills';
+import {
+  BONE_WALL_DURATION_SEC,
+  BONE_WALL_FORWARD_OFFSET,
+  BONE_WALL_HALF_DEPTH,
+  BONE_WALL_HALF_WIDTH,
+  BONE_WALL_MAX_HP,
+  BONE_WALL_MAX_PER_TEAM,
+  BONE_WALL_SPAWN_SKELETONS,
+  BONE_WALL_SURVIVING_HIT_DEFLECT_DEG,
+  BONE_WALL_SURVIVING_HIT_DEFLECT_DISTANCE,
+  REQUIEM_COOLDOWN_SEC,
+  REQUIEM_QW_UNLOCK_SEC,
+  REQUIEM_REVIVE_INTERVAL_SEC,
+  REQUIEM_SKELETON_SPEED_MULT,
+  SKELETON_FRONT_DEPTH,
+  SKELETON_FRONT_X_SPREAD,
+  SKELETON_QUEUE_DEPTH,
+  SKELETON_ASCEND_Z,
+  SKELETON_DAMAGE,
+  SKELETON_ENGAGE_RANGE,
+  SKELETON_FIRST_SWING_SEC,
+  SKELETON_HP,
+  SKELETON_LATCH_BREAK_DIST,
+  SKELETON_LOCK_AHEAD_Z,
+  SKELETON_MAX_CHARGE_DEG,
+  SKELETON_MAX_HITS,
+  SKELETON_MAX_PER_TEAM,
+  SKELETON_RADIUS,
+  SKELETON_MAX_FRONT_SLOTS,
+  SKELETON_SOLAR_WIND_MIN_RADIUS,
+  SKELETON_SPEED,
+  SKELETON_SWING_ANIM_SEC,
+  SKELETON_SWING_SEC,
+  SKELETON_TURN_RAD_PER_SEC,
+  SKELLY_BALL_DAMAGE,
+  SKELLY_BALL_LAND_Z,
+  SKELLY_BALL_RADIUS,
+  SKELLY_BALL_SPEED,
+  SKULL_BURN_SEC,
+  SKULL_MAX_PER_TEAM,
+  SKULL_RADIUS,
+  SKULL_TRANSITION_SEC,
+} from './warriors/constants/skelly_belly_skills';
 import {
   createEmptyPlayerInput,
+  type BoneWall,
   type DamageType,
   type FighterHud,
   type FighterState,
@@ -163,13 +254,19 @@ import {
   type GameStateSnapshot,
   type ImpactEffectState,
   type MatchPhase,
+  type NetBoneWall,
   type NetMatchSnapshot,
+  type NetSkeleton,
+  type NetSkullMarker,
   type NetWinion,
   type OpponentChoice,
   type PlayerInput,
   type ProjectileEffect,
   type Projectile,
   type SimEvent,
+  type Skeleton,
+  type SkeletonSourceSlot,
+  type SkullMarker,
   type SnapshotPrediction,
   type Team,
   type Winion,
@@ -190,6 +287,7 @@ import {
 import { isUltActive, isUltReady } from './ultReady';
 import { currentMoveSpeed, isSlowed } from './movement';
 import { boarSizeMult, isBoarRaging } from './warriors/boar';
+import { skellyRequiemStateOf } from './warriors/skellyBelly';
 import {
   tentacleExtendTime,
   tentacleSweepDir,
@@ -230,7 +328,7 @@ function countdownBeat(secondsLeft: number): number {
   return clamp(Math.ceil(secondsLeft / (COUNTDOWN_SEC / 3) - 1e-6), 1, 3);
 }
 
-function createInitialFighter(team: Team, warriorId: string): FighterState {
+function createInitialFighter(team: Team, warriorId: string, mode: GameplayMode): FighterState {
   const warrior = getWarriorDefinition(warriorId);
   const isTeam0 = team === 0;
 
@@ -253,7 +351,14 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     tauntCount: 0,
     throwHand: 1,
     qCooldown: 0,
-    wCooldown: warrior.secondary ? SECONDARY_INITIAL_COOLDOWN_SEC : 0,
+    // Cat's Yarnball (W) follows her Hairball (Q) 0.2s later, so the two fire in a 1-2 rhythm
+    wCooldown: warrior.secondary
+      ? warrior.id === 'cat'
+        ? mode === 'classic'
+          ? CAT_YARNBALL_START_DELAY_SEC
+          : FIRST_ATTACK_DELAY_SEC + CAT_YARNBALL_START_DELAY_SEC
+        : SECONDARY_INITIAL_COOLDOWN_SEC
+      : 0,
     throwLockout: 0,
     queuedThrow: null,
     tauntCooldown: 0,
@@ -275,6 +380,11 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     sunrayTimer: 0,
     sunrayX: 0,
     sunrayTickTimer: 0,
+    sunrayTicks: 0,
+    sunrayWallId: 0,
+    sunrayWallDistance: 0,
+    sunrayWinionId: 0,
+    sunrayWinionDistance: 0,
     sunrayEndTimer: 0,
     sunrayEndCaptionTimer: 0,
     sunrayEndCount: 0,
@@ -292,6 +402,7 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     tentacleSweepHit: false,
     tentacleWhipBlockedAt: -1,
     tentacleWinionsKilled: 0,
+    tentacleWallPassedId: 0,
     tentacleFlickArmed: false,
     tentacleFlickTimer: 0,
     tentacleFlickDir: 1,
@@ -325,9 +436,25 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     demzoMouthZ: (isTeam0 ? P1_BASELINE_Z : P2_BASELINE_Z) + (isTeam0 ? -1 : 1) * DEMZO_MOUTH_LOCAL_Z,
     demzoHellfireCastTimer: 0,
     hellfireTickTimer: 0,
+    hellfireBurnTimer: 0,
+    hellfireBurnTickTimer: 0,
+    hellfireBurnOwnerTeam: team,
+    yarnLobTimer: 0,
+    yarnLobFromX: 0,
+    yarnLobFromY: 0,
+    yarnLobFromZ: 0,
+    yarnPatchTimer: 0,
+    yarnPatchX: 0,
+    yarnPatchZ: 0,
+    yarnPatchSeq: 0,
+    yarnPatchBurnTimer: 0,
+    yarnTangled: false,
     gkShieldUp: false,
     gkParryTimer: 0,
     gkParryHits: 0,
+    gkParrySwingTimer: 0,
+    gkParrySwingDirX: 0,
+    gkParrySwingDirZ: 0,
     gkCastTimer: 0,
     gkHandActive: false,
     gkHandAge: 0,
@@ -336,19 +463,24 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     gkHandEdge: 0,
     gkHandResolved: false,
     gkHandHit: false,
-    witchChanneling: false,
+    witchRitualActive: false,
+    witchRitualX: 0,
+    witchRitualZ: 0,
     witchTickTimer: 0,
     witchRitualTime: 0,
-    witchRegenTimer: 0,
-    witchBrewActive: false,
-    witchLowBlood: false,
     qCdMult: 1,
     wCdMult: 1,
+    skellyRequiem: false,
+    skellyReviveTimer: 0,
+    skellyRequiemTime: 0,
+    skellyHandsLockTimer: 0,
+    skellyRequiemCount: 0,
     knockbackTimer: 0,
     knockbackFromX: 0,
     knockbackTargetX: 0,
     ultWasDown: false,
     wWasDown: false,
+    qWasDown: false,
     attackTimer: FIRST_ATTACK_DELAY_SEC,
     attackInterval: warrior.attackInterval,
     burstShotsRemaining: 0,
@@ -360,6 +492,7 @@ function createInitialFighter(team: Team, warriorId: string): FighterState {
     statuses: {
       invulnerable: 0,
       slowed: 0,
+      stunned: 0,
     },
     hitsLanded: 0,
     dodgesCount: 0,
@@ -408,15 +541,114 @@ function createWinionPool(): Winion[] {
   );
 }
 
+function createSkeleton(team: Team): Skeleton {
+  return {
+    id: 0,
+    active: false,
+    ownerTeam: team,
+    sourceSlot: 'q',
+    sourceProjId: 0,
+    x: 0,
+    z: 0,
+    dirX: 0,
+    dirZ: team === 0 ? -1 : 1,
+    hp: 0,
+    radius: SKELETON_RADIUS,
+    latched: false,
+    swingTimer: 0,
+    hitCount: 0,
+    swingAnimTimer: 0,
+    age: 0,
+    revived: false,
+    frontSlot: null,
+    queueLane: null,
+    sizeMult: 1,
+    windShrinkTimer: 0,
+  };
+}
+
+function createSkeletonPool(): Skeleton[] {
+  return Array.from({ length: SKELETON_MAX_PER_TEAM * 2 }, (_, i) =>
+    createSkeleton(i < SKELETON_MAX_PER_TEAM ? 0 : 1),
+  );
+}
+
+function createSkullMarker(team: Team): SkullMarker {
+  return {
+    id: 0,
+    active: false,
+    ownerTeam: team,
+    x: 0,
+    z: 0,
+    age: 0,
+    state: 'skull',
+    transitionTimer: 0,
+    burnTimer: 0,
+    dirX: 0,
+    dirZ: team === 0 ? -1 : 1,
+  };
+}
+
+function createSkullPool(): SkullMarker[] {
+  return Array.from({ length: SKULL_MAX_PER_TEAM * 2 }, (_, i) =>
+    createSkullMarker(i < SKULL_MAX_PER_TEAM ? 0 : 1),
+  );
+}
+
+function createBoneWall(team: Team): BoneWall {
+  return {
+    id: 0,
+    active: false,
+    ownerTeam: team,
+    x: 0,
+    z: 0,
+    halfWidth: BONE_WALL_HALF_WIDTH,
+    halfDepth: BONE_WALL_HALF_DEPTH,
+    hp: 0,
+    maxHp: BONE_WALL_MAX_HP,
+    wallBroken: false,
+    age: 0,
+    maxDuration: BONE_WALL_DURATION_SEC,
+    hitFlashTimer: 0,
+    hellfireBurnTimer: 0,
+    hellfireBurnTickTimer: 0,
+  };
+}
+
+function createBoneWallPool(): BoneWall[] {
+  return Array.from({ length: BONE_WALL_MAX_PER_TEAM * 2 }, (_, i) =>
+    createBoneWall(i < BONE_WALL_MAX_PER_TEAM ? 0 : 1),
+  );
+}
+
 function buildFighterHud(
   fighter: FighterState,
   opponent: Readonly<FighterState>,
   projectiles: readonly Projectile[],
   winions: readonly Winion[],
+  skeletons: readonly Skeleton[],
+  skulls: readonly SkullMarker[],
+  boneWalls: readonly BoneWall[],
 ): FighterHud {
   const warrior = getWarriorDefinition(fighter.warriorId);
   let winionCount = 0;
   for (const w of winions) if (w.active && w.ownerTeam === fighter.team) winionCount++;
+  let skeletonCount = 0;
+  for (const s of skeletons) if (s.active && s.ownerTeam === fighter.team) skeletonCount++;
+  let skullCount = 0;
+  for (const sk of skulls) if (sk.active && sk.ownerTeam === fighter.team && sk.state !== 'cremated') skullCount++;
+  let boneWallActive = false;
+  let boneWallHp = 0;
+  let boneWallMaxHp = BONE_WALL_MAX_HP;
+  for (const bw of boneWalls) {
+    if (bw.active && bw.ownerTeam === fighter.team) {
+      boneWallActive = true;
+      if (bw.hp > boneWallHp) {
+        boneWallHp = bw.hp;
+        boneWallMaxHp = bw.maxHp;
+      }
+    }
+  }
   return {
     team: fighter.team,
     warriorId: warrior.id,
@@ -440,8 +672,7 @@ function buildFighterHud(
     regenerating:
       fighter.hp > 0 &&
       fighter.hp < fighter.maxHp &&
-      ((fighter.warriorId === 'boar' && fighter.hideState !== 'up') ||
-        (fighter.warriorId === 'witch' && !fighter.witchChanneling)),
+      fighter.warriorId === 'boar' && fighter.hideState !== 'up',
     boarRaging: fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome,
     boarRageLeft: fighter.boarRageTimer,
     rageShield: fighter.boarRageShield,
@@ -452,6 +683,7 @@ function buildFighterHud(
     sunrayActive: fighter.sunrayTimer > 0,
     sunrayCanCancel:
       fighter.sunrayTimer > 0 &&
+      !opponent.demzoGulpingSunray &&
       SUNRAY_DURATION_SEC - fighter.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6,
     sunrayX: fighter.sunrayX,
     inkStacks: fighter.inkStacks,
@@ -470,23 +702,37 @@ function buildFighterHud(
     gkCasting: fighter.gkCastTimer > 0,
     hellfireCasting: fighter.demzoHellfireCastTimer > 0,
     tentacleDeflecting: fighter.tentacleFlickArmed,
-    witchChannelActive: fighter.witchChanneling,
-    witchBrewActive: fighter.witchChanneling && fighter.witchBrewActive,
-    witchLowBlood: fighter.witchChanneling && fighter.witchLowBlood,
-    witchRitualTime: fighter.witchChanneling ? fighter.witchRitualTime : 0,
+    witchRitualActive: fighter.witchRitualActive,
+    witchRitualInside:
+      fighter.witchRitualActive &&
+      witchRitualContains(fighter.x, fighter.z, fighter.witchRitualX, fighter.witchRitualZ),
+    witchRitualTime: fighter.witchRitualTime,
+    witchRitualX: fighter.witchRitualX,
+    witchRitualZ: fighter.witchRitualZ,
     winionActive: winionCount > 0,
     winionCount,
+    skellyRequiem: fighter.skellyRequiem,
+    skellyRequiemTime: fighter.skellyRequiem ? fighter.skellyRequiemTime : 0,
+    skellyRequiemState: fighter.skellyRequiem ? skellyRequiemStateOf(skullCount, skeletonCount) : null,
+    skellyHandsLockLeft: Math.max(0, fighter.skellyHandsLockTimer),
+    skeletonCount,
+    skullCount,
+    boneWallActive,
+    boneWallHp,
+    boneWallMaxHp,
     tentacleOut: fighter.tentacleWhipTimer > 0,
     gkParryLeft: fighter.gkShieldUp ? Math.max(0, fighter.gkParryTimer) : 0,
     gkParryHitsLeft: fighter.gkShieldUp ? Math.max(0, GK_PARRY_MAX_HITS - fighter.gkParryHits) : 0,
     slowed: isSlowed(fighter),
+    stunned: fighter.statuses.stunned > 0,
+    hellfireBurning: fighter.hellfireBurnTimer > 0,
     qName: warrior.primary?.shortLabel ?? 'Toss',
     qFullName: warrior.primary?.name ?? 'Toss',
     hasSecondary: warrior.secondary !== undefined,
-    wGateReason: warrior.secondary?.castGate ? warrior.secondary.castGate(fighter, projectiles, opponent) : null,
+    wGateReason: warrior.secondary?.castGate ? warrior.secondary.castGate(fighter, projectiles, opponent, skeletons) : null,
     wName: warrior.secondary?.name ?? warrior.classicSecondary?.name ?? 'Quick',
     wShortLabel: warrior.secondary?.shortLabel ?? warrior.classicSecondary?.shortLabel ?? 'QUICK',
-    // Max = the cooldown the last cast actually got (halved if cast during the Ritual)
+    // Max = the cooldown the last cast actually got
     wMaxCooldown: (warrior.secondary?.maxCooldown ?? warrior.classicWCooldown ?? CLASSIC_ATTACK_COOLDOWN) * fighter.wCdMult,
     qMaxCooldown: (warrior.secondary ? fighter.attackInterval : warrior.classicQCooldown ?? CLASSIC_ATTACK_COOLDOWN) * fighter.qCdMult,
     isAirborne: fighter.jumpTimer > 0 || fighter.y > 0.05,
@@ -514,18 +760,32 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
     hitstopTimer: source.hitstopTimer,
     fighters: [f0, f1],
     fightersHud: [
-      buildFighterHud(f0, f1, source.projectiles, source.winions),
-      buildFighterHud(f1, f0, source.projectiles, source.winions),
+      buildFighterHud(f0, f1, source.projectiles, source.winions, source.skeletons, source.skulls, source.boneWalls),
+      buildFighterHud(f1, f0, source.projectiles, source.winions, source.skeletons, source.skulls, source.boneWalls),
     ],
     projectiles: source.projectiles.map((p) => ({ ...p })),
     impacts: source.impacts.map((imp) => ({ ...imp })),
     winions: source.winions.map((w) => ({ ...w })),
+    skeletons: source.skeletons.map((s) => ({ ...s })),
+    skulls: source.skulls.map((sk) => ({ ...sk })),
+    boneWalls: source.boneWalls.map((bw) => ({ ...bw })),
   };
 }
 
 /** Where a raging Boar holds: short of the center line, on his own side (team 0 owns +z) */
 function boarRageHoldZ(team: Team): number {
-  return (team === 0 ? 1 : -1) * (BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z);
+  return (team === 0 ? 1 : -1) * BOAR_RAGE_HOLD_Z;
+}
+
+/**
+ * Permanent stack slows on a fighter's move speed: Poop (25% a stack, max 75%) and Ink (10% a
+ * stack, max INK_MAX_SLOW). Callers skip it for a raging Boar.
+ */
+function stackSlowMult(fighter: Readonly<FighterState>): number {
+  return (
+    (1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks)) *
+    (1 - Math.min(INK_MAX_SLOW, INK_SLOW_PER_STACK * fighter.inkStacks))
+  );
 }
 
 /**
@@ -548,6 +808,12 @@ export class GameSimulation {
   private events: SimEvent[] = [];
   /** Prevents double-decrementing W / digest timers on the same tick a Sunray Gulp ends */
   private readonly gulpEndedAtTick: [number, number] = [-1, -1];
+  /** Single-tick guard per (projectileId, targetId, hookType) */
+  private readonly hitGuard = new TickHitGuard();
+  /** Enemy attacks already healed by each Cat's current leap */
+  private readonly catLeapDodgedAttacks: [Set<string>, Set<string>] = [new Set(), new Set()];
+  /** Lobs the Tangled Yarn once at the apex of each Cat Leap */
+  private readonly catLeapApexThrown: [boolean, boolean] = [false, false];
   /** Inputs of the latest combat tick (no taunts): online snapshots carry them for extrapolation */
   private readonly lastInputs: [PlayerInput, PlayerInput] = [
     createEmptyPlayerInput(),
@@ -562,8 +828,12 @@ export class GameSimulation {
   }
 
   private createInitialState(): GameStateSnapshot {
-    const f0 = createInitialFighter(0, this.warriorIds[0]);
-    const f1 = createInitialFighter(1, this.warriorIds[1]);
+    const f0 = createInitialFighter(0, this.warriorIds[0], this.gameplayMode);
+    const f1 = createInitialFighter(1, this.warriorIds[1], this.gameplayMode);
+    const winions = createWinionPool();
+    const skeletons = createSkeletonPool();
+    const skulls = createSkullPool();
+    const boneWalls = createBoneWallPool();
     return {
       tick: 0,
       phase: 'countdown',
@@ -575,10 +845,16 @@ export class GameSimulation {
       nextEntityId: 1,
       hitstopTimer: 0,
       fighters: [f0, f1],
-      fightersHud: [buildFighterHud(f0, f1, [], []), buildFighterHud(f1, f0, [], [])],
+      fightersHud: [
+        buildFighterHud(f0, f1, [], winions, skeletons, skulls, boneWalls),
+        buildFighterHud(f1, f0, [], winions, skeletons, skulls, boneWalls),
+      ],
       projectiles: [],
       impacts: [],
-      winions: createWinionPool(),
+      winions,
+      skeletons,
+      skulls,
+      boneWalls,
     };
   }
 
@@ -599,8 +875,13 @@ export class GameSimulation {
     }
     this.state = this.createInitialState();
     this.events = [];
+    this.hitGuard.reset();
     this.gulpEndedAtTick[0] = -1;
     this.gulpEndedAtTick[1] = -1;
+    this.catLeapDodgedAttacks[0].clear();
+    this.catLeapDodgedAttacks[1].clear();
+    this.catLeapApexThrown[0] = false;
+    this.catLeapApexThrown[1] = false;
     const idle = createEmptyPlayerInput();
     copyInputInto(this.lastInputs[0], idle);
     copyInputInto(this.lastInputs[1], idle);
@@ -647,6 +928,43 @@ export class GameSimulation {
     return this.state.fighters[fighter.team === 0 ? 1 : 0];
   }
 
+  /**
+   * Shared enemy lookup routing through `resolveClosestEnemy(actor, entities)`.
+   * Evaluates active enemy fighters, skeletons, winions, and bone walls.
+   * When `forwardOnly` is true, filters non-fighter targets to those ahead of the actor.
+   */
+  public resolveClosestEnemyFor(
+    actor: PositionedTeamEntity & { readonly facingZ?: -1 | 1 },
+    forwardOnly = false,
+  ): { x: number; z: number; team: Team } | null {
+    const actorTeam = actor.ownerTeam ?? actor.team;
+    if (actorTeam === undefined) return null;
+    const enemyTeam: Team = actorTeam === 0 ? 1 : 0;
+    const forward = actor.facingZ ?? (actorTeam === 0 ? -1 : 1);
+    const candidates: Array<{ x: number; z: number; team: Team; hp: number; id: number }> = [];
+
+    const opp = this.state.fighters[enemyTeam];
+    if (opp.hp > 0) {
+      candidates.push({ x: opp.x, z: this.skillTargetZ(opp), team: opp.team, hp: opp.hp, id: opp.team });
+    }
+    for (const skel of this.state.skeletons) {
+      if (!skel.active || skel.ownerTeam !== enemyTeam) continue;
+      if (forwardOnly && (skel.z - actor.z) * forward <= 0.05) continue;
+      candidates.push({ x: skel.x, z: skel.z, team: skel.ownerTeam, hp: skel.hp, id: skel.id });
+    }
+    for (const w of this.state.winions) {
+      if (!w.active || w.ownerTeam !== enemyTeam) continue;
+      if (forwardOnly && (w.z - actor.z) * forward <= 0.05) continue;
+      candidates.push({ x: w.x, z: w.z, team: w.ownerTeam, hp: w.hp, id: w.id });
+    }
+    for (const bw of this.state.boneWalls) {
+      if (!bw.active || bw.ownerTeam !== enemyTeam || bw.hp <= 0) continue;
+      if (forwardOnly && (bw.z - actor.z) * forward <= 0.05) continue;
+      candidates.push({ x: bw.x, z: bw.z, team: bw.ownerTeam, hp: bw.hp, id: bw.id });
+    }
+    return resolveClosestEnemy(actor, candidates);
+  }
+
   public isInvulnerable(fighter: FighterState): boolean {
     return (
       fighter.statuses.invulnerable > 0 ||
@@ -655,6 +973,19 @@ export class GameSimulation {
       fighter.boarDashingMid ||
       fighter.boarDashingHome
     );
+  }
+
+  private healCatLeapDodge(target: FighterState, attackId: string): void {
+    if (target.warriorId !== 'cat' || target.jumpTimer <= 0) return;
+    const dodgedAttacks = this.catLeapDodgedAttacks[target.team];
+    if (dodgedAttacks.has(attackId)) return;
+    dodgedAttacks.add(attackId);
+    const hpBefore = target.hp;
+    target.hp = Math.min(target.maxHp, target.hp + CAT_LEAP_DODGE_HEAL);
+    const amount = target.hp - hpBefore;
+    if (amount > 0) {
+      this.emit({ type: 'cat_leap_heal', team: target.team, x: target.x, z: target.z, amount });
+    }
   }
 
   /**
@@ -799,6 +1130,10 @@ export class GameSimulation {
 
   /** Starts an airborne jump with invulnerability and emits 'jump_start' */
   public startJump(fighter: FighterState, durationSec: number): void {
+    if (fighter.warriorId === 'cat') {
+      this.catLeapDodgedAttacks[fighter.team].clear();
+      this.catLeapApexThrown[fighter.team] = false;
+    }
     fighter.jumpDuration = durationSec;
     fighter.jumpTimer = durationSec;
     this.applyStatus(fighter, 'invulnerable', durationSec);
@@ -867,6 +1202,21 @@ export class GameSimulation {
       const w = s.winions[slot];
       if (w.active) winions.push({ ...w, slot });
     }
+    const skeletons: NetSkeleton[] = [];
+    for (let slot = 0; slot < s.skeletons.length; slot++) {
+      const skel = s.skeletons[slot];
+      if (skel.active) skeletons.push({ ...skel, slot });
+    }
+    const skulls: NetSkullMarker[] = [];
+    for (let slot = 0; slot < s.skulls.length; slot++) {
+      const sk = s.skulls[slot];
+      if (sk.active) skulls.push({ ...sk, slot });
+    }
+    const boneWalls: NetBoneWall[] = [];
+    for (let slot = 0; slot < s.boneWalls.length; slot++) {
+      const bw = s.boneWalls[slot];
+      if (bw.active) boneWalls.push({ ...bw, slot });
+    }
     return {
       tick: s.tick,
       phase: s.phase,
@@ -880,6 +1230,9 @@ export class GameSimulation {
       fighters: [cloneFighter(s.fighters[0]), cloneFighter(s.fighters[1])],
       projectiles: s.projectiles.map((p) => ({ ...p })),
       winions,
+      skeletons,
+      skulls,
+      boneWalls,
       impacts: s.impacts.map((imp) => ({ ...imp })),
       lastInputs: [{ ...this.lastInputs[0], taunt: null }, { ...this.lastInputs[1], taunt: null }],
     };
@@ -912,6 +1265,37 @@ export class GameSimulation {
       const { slot, ...winion } = w;
       winions[slot] = winion;
     }
+    const skeletons = createSkeletonPool();
+    for (const s of snapshot.skeletons ?? []) {
+      if (!Number.isInteger(s.slot) || s.slot < 0 || s.slot >= skeletons.length) continue;
+      const { slot, ...skel } = s;
+      skeletons[slot] = { ...skel, hitCount: skel.hitCount ?? 0 };
+    }
+    const skulls = createSkullPool();
+    for (const sk of snapshot.skulls ?? []) {
+      if (!Number.isInteger(sk.slot) || sk.slot < 0 || sk.slot >= skulls.length) continue;
+      const { slot, ...skull } = sk;
+      skulls[slot] = {
+        ...skull,
+        state: skull.state ?? 'skull',
+        transitionTimer: skull.transitionTimer ?? 0,
+        burnTimer: skull.burnTimer ?? 0,
+        dirX: skull.dirX ?? 0,
+        dirZ: skull.dirZ ?? (skull.ownerTeam === 0 ? -1 : 1),
+      };
+    }
+    const boneWalls = createBoneWallPool();
+    for (const bw of snapshot.boneWalls ?? []) {
+      if (!Number.isInteger(bw.slot) || bw.slot < 0 || bw.slot >= boneWalls.length) continue;
+      const { slot, ...wall } = bw;
+      boneWalls[slot] = {
+        ...wall,
+        hp: wall.hp ?? BONE_WALL_MAX_HP,
+        maxHp: wall.maxHp ?? BONE_WALL_MAX_HP,
+        wallBroken: wall.wallBroken ?? false,
+      };
+    }
+    this.hitGuard.reset();
     const projectiles = snapshot.projectiles.map((p) => ({ ...p }));
 
     this.state = {
@@ -925,10 +1309,16 @@ export class GameSimulation {
       nextEntityId: snapshot.nextEntityId,
       hitstopTimer: snapshot.hitstopTimer,
       fighters: [f0, f1],
-      fightersHud: [buildFighterHud(f0, f1, projectiles, winions), buildFighterHud(f1, f0, projectiles, winions)],
+      fightersHud: [
+        buildFighterHud(f0, f1, projectiles, winions, skeletons, skulls, boneWalls),
+        buildFighterHud(f1, f0, projectiles, winions, skeletons, skulls, boneWalls),
+      ],
       projectiles,
       impacts: snapshot.impacts.map((imp) => ({ ...imp })),
       winions,
+      skeletons,
+      skulls,
+      boneWalls,
     };
 
     if (!prediction || !predicted || !wasPlaying || snapshot.phase !== 'playing') return 0;
@@ -1022,7 +1412,7 @@ export class GameSimulation {
     demzo.moveSpeed =
       getWarriorDefinition(demzo.warriorId).baseMoveSpeed *
       (demzo.speedOfSoundTimer > 0 ? SOS_MOVE_MULT : 1) *
-      (raging ? 1 : 1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * demzo.poopStacks));
+      (raging ? 1 : stackSlowMult(demzo));
     demzo.demzoDigestTimer = DEMZO_DIGEST_SEC;
     this.gulpEndedAtTick[demzo.team] = this.state.tick;
     const mouth = computeDemzoMouth(demzo, null);
@@ -1045,12 +1435,10 @@ export class GameSimulation {
 
   /**
    * Shared auto-attack projectile spawner used by every warrior's attack cycle
-   * (and Cat's Double Paw follow-up). Identical hitbox, speed, and damage.
+   * (and any standard-kit follow-up shots). Identical hitbox, speed, and damage.
    */
   public spawnStandardAttack(fighter: FighterState): Projectile {
-    // Mid-leap (Cat Leap): the ball is aimed at where the opponent stands right now
-    const leapAimed = getWarriorDefinition(fighter.warriorId).leapAimsAttacks === true && fighter.jumpTimer > 0;
-    return this.spawnProjectile(fighter, leapAimed ? { aimX: this.getOpponent(fighter).x } : {});
+    return this.spawnProjectile(fighter, { skillSlot: 'q' });
   }
 
   /**
@@ -1063,6 +1451,8 @@ export class GameSimulation {
       offsetX?: number;
       /** World X the ball should arrive at (it homes laterally in a straight line) */
       aimX?: number;
+      /** Optional world Z of the target when aiming toward a non-baseline entity */
+      aimZ?: number;
       damage?: number;
       speed?: number;
       effect?: ProjectileEffect;
@@ -1070,15 +1460,18 @@ export class GameSimulation {
       swapHand?: boolean;
       radius?: number;
       homing?: boolean;
-      /** Bends toward the target's current x while the target is still ahead (raging mud) */
-      seeking?: boolean;
+      /** Boar's raging mud boulder (the AI reads it; aim it with aimX) */
+      rageMud?: boolean;
       isInk?: boolean;
       /** Box hitbox half-width on x (radius is then the half-depth) */
       halfWidth?: number;
       /** Fixed sideways drift (Hellfire spread); ignored when aimX is given */
       vx?: number;
+      /** Explicit forward velocity for angled, non-homing throws */
+      vz?: number;
       damageType?: DamageType;
       stunOnHit?: number;
+      skillSlot?: 'q' | 'w' | 'e';
       pierce?: boolean;
       burnShared?: boolean;
       unblockableByShield?: boolean;
@@ -1089,6 +1482,7 @@ export class GameSimulation {
       /** Not a real projectile (Hellfire columns): a Special in the stats, immune to Soul Siphon */
       isSpecial?: boolean;
       isSword?: boolean;
+      remainingPlants?: number;
     },
   ): Projectile {
     const warrior = getWarriorDefinition(fighter.warriorId);
@@ -1104,19 +1498,29 @@ export class GameSimulation {
     const spawnOffsetZ = fighter.facingZ * (fighter.radius + radius + 0.12);
     const spawnZ = fighter.z + spawnOffsetZ;
     const speed = opts.speed ?? STANDARD_ATTACK_SPEED;
-    const vz = fighter.facingZ * speed;
-
     let vx = opts.vx ?? 0;
+    let vz = opts.vz ?? fighter.facingZ * speed;
     if (opts.aimX !== undefined) {
-      const opponent = this.state.fighters[fighter.team === 0 ? 1 : 0];
-      const travelSec = Math.max(0.2, Math.abs(this.skillTargetZ(opponent) - spawnZ) / speed);
-      vx = (opts.aimX - spawnX) / travelSec;
+      if (opts.aimZ !== undefined) {
+        const dx = opts.aimX - spawnX;
+        let dz = opts.aimZ - spawnZ;
+        const forward = fighter.facingZ;
+        if (dz * forward <= 0.15) dz = forward * Math.max(0.5, Math.abs(dz));
+        const len = Math.hypot(dx, dz) || 1;
+        vx = (dx / len) * speed;
+        vz = (dz / len) * speed;
+      } else {
+        const opponent = this.state.fighters[fighter.team === 0 ? 1 : 0];
+        const travelSec = Math.max(0.2, Math.abs(this.skillTargetZ(opponent) - spawnZ) / speed);
+        vx = (opts.aimX - spawnX) / travelSec;
+      }
     }
 
     const projectile: Projectile = {
       id: this.state.nextEntityId++,
       ownerTeam: fighter.team,
       visualType: opts.visualType ?? warrior.projectileVisual,
+      skillSlot: opts.skillSlot,
       x: spawnX,
       y: PROJECTILE_SPAWN_Y + fighter.y * 0.35,
       z: spawnZ,
@@ -1132,7 +1536,7 @@ export class GameSimulation {
       projectile.homingPhase = 'pre_midline';
       projectile.homingTimer = 0;
     }
-    if (opts.seeking) projectile.seeking = true;
+    if (opts.rageMud) projectile.rageMud = true;
     if (opts.isInk) projectile.isInk = true;
     if (opts.halfWidth) projectile.halfWidth = opts.halfWidth;
     if (opts.stunOnHit) projectile.stunOnHit = opts.stunOnHit;
@@ -1149,6 +1553,10 @@ export class GameSimulation {
     if (opts.isSword) {
       projectile.isSword = true;
       projectile.swordOf = fighter.team;
+      projectile.remainingPlants = opts.remainingPlants ?? 1;
+    }
+    if (opts.visualType === 'demzo_hellfire') {
+      projectile.wallTickTimer = 0;
     }
 
     this.state.projectiles.push(projectile);
@@ -1169,6 +1577,11 @@ export class GameSimulation {
     if (i >= 0) this.state.projectiles.splice(i, 1);
   }
 
+  /** Demzo's Soul Siphon sends an enemy skeleton straight to Heaven without leaving a skull */
+  public eatSkeleton(skel: Skeleton): void {
+    this.ascendSkeleton(skel);
+  }
+
   /** Classic mode (manual Q / W) rather than Standard (auto-cast) */
   public isClassicMode(): boolean {
     return this.gameplayMode === 'classic';
@@ -1176,24 +1589,23 @@ export class GameSimulation {
 
 
   /**
-   * There are no stuns: this slows the fighter to 10% of their current speed for the given
-   * time and announces it (popup / VFX). Nothing is interrupted: a Sunray keeps channeling,
-   * Speed of Sound keeps charging, the Witch Ritual keeps going. (Only a God's Hand hit
-   * stops channels: see interruptChannels.)
+   * A stun prevents new ability casts and also retains the existing movement slow.
    */
   public stun(target: FighterState, durationSec: number, x: number, z: number): void {
     // Boar's Rage dashes shrug off slows too
     if (target.boarDashingMid || target.boarDashingHome) return;
+    this.applyStatus(target, 'stunned', durationSec);
     this.applyStatus(target, 'slowed', durationSec);
-    this.emit({ type: 'stun', team: target.team, x, z, duration: durationSec });
+    this.emit({ type: 'stun', team: target.team, x, z, duration: durationSec, stunned: true });
   }
 
-  /** Hentopius Ink glob: on hit deals 1 + the target's Ink stacks, then adds a stack */
+  /** Hentopius Ink glob (a wide U-shaped splash): on hit deals 1 + the target's Ink stacks, then adds a stack */
   public spawnInkGlob(fighter: FighterState): Projectile {
     return this.spawnProjectile(fighter, {
       damage: INK_BASE_DAMAGE,
       speed: INK_GLOB_SPEED,
       radius: INK_GLOB_RADIUS,
+      halfWidth: INK_GLOB_HALF_WIDTH,
       visualType: 'hentopius_ink',
       isInk: true,
     });
@@ -1251,14 +1663,14 @@ export class GameSimulation {
     copyInputInto(this.lastInputs[0], inputs[0]);
     copyInputInto(this.lastInputs[1], inputs[1]);
 
+    // Cat's Tangled Yarn: lands lobs, tangles (slows) and burns the enemy standing in a patch
+    this.updateYarnPatches(dt);
+
     // 1. Update fighter timers, jump arcs, movement, and auto-attacks, and the ultimate
     for (const team of [0, 1] as const) {
       const fighter = this.state.fighters[team];
       const input = inputs[team];
 
-      // Witch Ritual: Q / W cast while it runs get 50% CDR (see castCooldownMult)
-      // (Out of blood the cut is off and she cannot cast: see syncWitchBlood)
-      this.syncWitchBlood(fighter);
       this.updateFighterTimersAndJump(fighter, dt);
       const warrior = getWarriorDefinition(fighter.warriorId);
 
@@ -1266,10 +1678,8 @@ export class GameSimulation {
       // Q + W (+ E, already on CD) but he keeps moving
       const channeling = fighter.sunrayTimer > 0;
       const casting = fighter.gkCastTimer > 0;
-      // Witch Ritual: she moves at 40% speed (60% slow) and can cast throughout (Q / W cast during it
-      // get 50% CDR); it drains her HP instead of healing (updateWitchRitual)
-      // Only the Sunray (and a knockback shove) holds a fighter in place; self-casts just slow
-      // (currentMoveSpeed)
+      const stunned = fighter.statuses.stunned > 0;
+      // Only the Sunray (and a knockback shove) holds a fighter in place.
       // A Boar vs Boar brawl or Sunray Gulp locks the fighter in place
       const rooted = fighter.knockbackTimer > 0 || fighter.boarBrawlTimer > 0 || fighter.demzoGulpingSunray;
       if (channeling) {
@@ -1294,6 +1704,13 @@ export class GameSimulation {
         fighter.vx = 0;
       }
 
+      if (fighter.warriorId === 'witch') {
+        const cooldownDt = dt * this.witchCooldownSpeedMult(fighter);
+        fighter.qCooldown = Math.max(0, fighter.qCooldown - cooldownDt);
+        fighter.wCooldown = Math.max(0, fighter.wCooldown - cooldownDt);
+        this.updateWitchRitual(fighter, dt);
+      }
+
       if (fighter.warriorId === 'demzo' && !fighter.demzoGulpingSunray) {
         const mouth = computeDemzoMouth(fighter, null);
         fighter.demzoMouthX = mouth.x;
@@ -1305,17 +1722,25 @@ export class GameSimulation {
         // Charging Speed of Sound or gulping Sunray: no casting at all until the channel ends
         const brawling = fighter.boarBrawlTimer > 0;
         const gulping = fighter.demzoGulpingSunray;
-        // Witch's Ritual out of blood: no casting at all until it has refilled her
-        const lowBlood = fighter.witchChanneling && fighter.witchLowBlood;
+        // Skelly Belly's Requiem keeps his arms spread wide: no Q / W while it plays, nor for
+        // REQUIEM_QW_UNLOCK_SEC after it ends while they come down (their cooldowns keep ticking)
+        const handsBusy = fighter.skellyRequiem || fighter.skellyHandsLockTimer > 0;
         const qBlocked =
           casting ||
           brawling ||
           gulping ||
-          lowBlood ||
+          stunned ||
+          handsBusy ||
           fighter.sosChanneling ||
           (warrior.canPrimary !== undefined && !warrior.canPrimary(fighter, this));
-        const wBlocked = casting || brawling || gulping || lowBlood || fighter.sosChanneling;
+        const wBlocked = casting || brawling || gulping || stunned || handsBusy || fighter.sosChanneling;
         if (this.gameplayMode === 'classic') {
+          if (handsBusy) {
+            // A fresh Q / W press only gets his "hands busy" line and the denied sound
+            const reason = fighter.skellyRequiem ? 'aura' : 'arms_down';
+            if (input.q && !fighter.qWasDown) this.denySkill(fighter, 'q', reason);
+            else if (input.w && !fighter.wWasDown) this.denySkill(fighter, 'w', reason);
+          }
           if (fighter.queuedThrow && fighter.throwLockout <= 0) {
             const queued = fighter.queuedThrow;
             fighter.queuedThrow = null;
@@ -1326,7 +1751,7 @@ export class GameSimulation {
           // gets the warrior's "can't" line and the denied sound
           const wGate =
             input.w && !wBlocked && fighter.wCooldown <= 0 && warrior.secondary?.castGate
-              ? warrior.secondary.castGate(fighter, this.state.projectiles, this.getOpponent(fighter))
+              ? warrior.secondary.castGate(fighter, this.state.projectiles, this.getOpponent(fighter), this.state.skeletons)
               : null;
           if (wGate !== null) {
             if (!fighter.wWasDown) this.denySkill(fighter, 'w', wGate);
@@ -1343,27 +1768,32 @@ export class GameSimulation {
         } else {
           this.tickAutoAttack(fighter, dt, qBlocked, wBlocked);
         }
+        const ultimateEnabled = warrior.ultimate.enabled !== false;
         if (warrior.ultimate.kind === 'channel') {
-          this.updateSosChannel(fighter, input.ult, dt, casting || gulping);
+          this.updateSosChannel(fighter, ultimateEnabled && input.ult, dt, casting || gulping || stunned);
         } else if (warrior.ultimate.kind === 'stance') {
           // One action per press (start / cancel); the kit owns its cooldown
-          if (input.ult && !fighter.ultWasDown && !casting && !gulping && warrior.onUseUltimate(fighter, this)) {
+          if (ultimateEnabled && input.ult && !fighter.ultWasDown && !casting && !gulping && !stunned && warrior.onUseUltimate(fighter, this)) {
             this.noteSkillCast(fighter, 'e');
           }
-        } else if (input.ult && !casting && !gulping) {
+        } else if (ultimateEnabled && input.ult && !casting && !gulping && !stunned) {
           this.tryUseUltimate(fighter);
         }
       } else {
-        // Sunray can be cancelled by pressing E again once SUNRAY_CANCEL_DELAY_SEC has elapsed
+        // Sunray can be cancelled by pressing E again once SUNRAY_CANCEL_DELAY_SEC has elapsed,
+        // unless tethered onto Demzo's Soul Siphon (manual cancel disabled while gulped)
         if (
           input.ult &&
           !fighter.ultWasDown &&
+          !stunned &&
+          !this.getOpponent(fighter).demzoGulpingSunray &&
           SUNRAY_DURATION_SEC - fighter.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6
         ) {
           this.endSunray(fighter, true);
         }
         if (
           fighter.sunrayTimer > 0 &&
+          !stunned &&
           warrior.secondary?.castWhileChanneling &&
           fighter.wCooldown <= 0 &&
           (this.gameplayMode !== 'classic' || input.w)
@@ -1373,6 +1803,7 @@ export class GameSimulation {
         }
       }
       fighter.wWasDown = input.w;
+      fighter.qWasDown = input.q;
       fighter.ultWasDown = input.ult;
       if (input.taunt !== null) {
         this.tryTaunt(fighter, input.taunt);
@@ -1385,8 +1816,11 @@ export class GameSimulation {
     // 1b. Boar vs Boar: two raging Boars on the midline brawl
     if (this.state.status === 'playing') this.updateBoarBrawl(dt);
 
-    // 2. Winion turrets spit, then projectiles advance & resolve collisions
+    // 2. Winion turrets, Bone Walls & Skeletons advance, then projectiles advance & resolve collisions
     this.updateWinions(dt);
+    this.updateBoneWalls(dt);
+    this.updateSkulls(dt);
+    this.updateSkeletons(dt);
     this.updateProjectiles(dt);
 
     // 3. Resolve match timer expiration
@@ -1420,25 +1854,40 @@ export class GameSimulation {
     });
   }
 
-  /** Share of the normal Q / W cooldown a cast made right now gets (Witch Ritual: 50% CDR) */
-  private castCooldownMult(fighter: FighterState): number {
-    return fighter.witchChanneling && !fighter.witchLowBlood ? WITCH_RITUAL_CD_MULT : 1;
+  /** 50% CDR (cooldownMultiplier = 0.5) while Witch stands inside her active Ritual Circle. */
+  public witchCooldownMultiplier(fighter: FighterState): number {
+    return fighter.warriorId === 'witch' &&
+      fighter.witchRitualActive &&
+      witchRitualContains(fighter.x, fighter.z, fighter.witchRitualX, fighter.witchRitualZ)
+      ? WITCH_RITUAL_COOLDOWN_MULT
+      : 1;
+  }
+
+  /** Cooldowns tick twice as fast (1 / cooldownMultiplier) while Witch stands inside her Ritual Circle. */
+  private witchCooldownSpeedMult(fighter: FighterState): number {
+    return 1 / this.witchCooldownMultiplier(fighter);
   }
 
   private updateFighterTimersAndJump(fighter: FighterState, dt: number): void {
     fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
     fighter.throwAnimTimer = Math.max(0, fighter.throwAnimTimer - dt);
-    // Cooldowns always tick at normal speed; the Ritual's CDR is applied when a skill is cast
+    this.updateHellfireBurn(fighter, dt);
+    // Witch accelerates already-running Q / W cooldowns while she stands inside her circle.
     fighter.ultCooldown = Math.max(0, fighter.ultCooldown - dt);
-    fighter.qCooldown = Math.max(0, fighter.qCooldown - dt);
+    if (fighter.warriorId !== 'witch') {
+      fighter.qCooldown = Math.max(0, fighter.qCooldown - dt);
+    }
     // While gulping Sunray, Soul Siphon's cooldown and digest timer stay paused until the gulp ends
     if (!fighter.demzoGulpingSunray && this.gulpEndedAtTick[fighter.team] !== this.state.tick) {
-      fighter.wCooldown = Math.max(0, fighter.wCooldown - dt);
+      fighter.wCooldown = Math.max(
+        0,
+        fighter.wCooldown - (fighter.warriorId === 'witch' ? 0 : dt),
+      );
       if (fighter.demzoDigestTimer > 0) {
         fighter.demzoDigestTimer = Math.max(0, fighter.demzoDigestTimer - dt);
         if (fighter.demzoDigestTimer <= 0) {
-          fighter.wCdMult = this.castCooldownMult(fighter);
-          fighter.wCooldown = SIPHON_COOLDOWN_SEC * fighter.wCdMult;
+          fighter.wCdMult = 1;
+          fighter.wCooldown = SIPHON_COOLDOWN_SEC;
         }
       }
     }
@@ -1461,6 +1910,7 @@ export class GameSimulation {
     fighter.sunrayEndCaptionTimer = Math.max(0, fighter.sunrayEndCaptionTimer - dt);
     fighter.boarSwellTimer = Math.max(0, fighter.boarSwellTimer - dt);
     fighter.tentacleFlickTimer = Math.max(0, fighter.tentacleFlickTimer - dt);
+    fighter.gkParrySwingTimer = Math.max(0, fighter.gkParrySwingTimer - dt);
     if (fighter.knockbackTimer > 0) this.updateKnockback(fighter, dt);
 
     // A shattered Iron Hide is gone for good once W is ready again (W re-arms it)
@@ -1479,7 +1929,7 @@ export class GameSimulation {
               ? IRON_HIDE_DOWN_MOVE_MULT
               : 1
           : 1) *
-        (raging ? 1 : 1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks));
+        (raging ? 1 : stackSlowMult(fighter));
     fighter.throwLockout = Math.max(0, fighter.throwLockout - dt);
     fighter.tauntCooldown = Math.max(0, fighter.tauntCooldown - dt);
 
@@ -1494,13 +1944,129 @@ export class GameSimulation {
       0,
       fighter.statuses.invulnerable - dt,
     );
+    fighter.statuses.stunned = Math.max(0, fighter.statuses.stunned - dt);
     fighter.sosTooShortTimer = Math.max(0, fighter.sosTooShortTimer - dt);
     fighter.skillDeniedTimer = Math.max(0, fighter.skillDeniedTimer - dt);
+    fighter.skellyHandsLockTimer = Math.max(0, fighter.skellyHandsLockTimer - dt);
     // Rage pauses every slow on Boar: the time left comes back once he is home
     if (!raging) {
       fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
       fighter.sosCrampTimer = Math.max(0, fighter.sosCrampTimer - dt);
       fighter.hideBreakSlowTimer = Math.max(0, fighter.hideBreakSlowTimer - dt);
+    }
+  }
+
+  private updateHellfireBurn(fighter: FighterState, dt: number): void {
+    if (fighter.hellfireBurnTimer <= 0) return;
+    const burnStep = Math.min(dt, fighter.hellfireBurnTimer);
+    fighter.hellfireBurnTimer = Math.max(0, fighter.hellfireBurnTimer - dt);
+    fighter.hellfireBurnTickTimer -= burnStep;
+    while (fighter.hellfireBurnTickTimer <= 1e-6 && burnStep > 0) {
+      const attacker = this.state.fighters[fighter.hellfireBurnOwnerTeam];
+      this.dealDamage(attacker, fighter, HELLFIRE_FLICKED_TICK_DAMAGE, 'burn', fighter.x, fighter.z, true);
+      fighter.hellfireBurnTickTimer += HELLFIRE_FLICKED_TICK_SEC;
+      if (this.state.status !== 'playing') break;
+    }
+    if (fighter.hellfireBurnTimer <= 0) fighter.hellfireBurnTickTimer = 0;
+  }
+
+  private igniteHellfire(target: FighterState, attacker: FighterState): void {
+    const wasBurning = target.hellfireBurnTimer > 0;
+    target.hellfireBurnTimer = Math.max(target.hellfireBurnTimer, HELLFIRE_FLICKED_BURN_SEC);
+    target.hellfireBurnOwnerTeam = attacker.team;
+    if (!wasBurning) target.hellfireBurnTickTimer = HELLFIRE_FLICKED_TICK_SEC;
+  }
+
+  /**
+   * Cat Leap (E): the Tangled Yarn lobbed from the top of the leap. It arcs over everything
+   * toward where the enemy stands at release (x pulled inward by half the patch width, so the
+   * whole patch stays in the arena) and lands CAT_YARN_PATCH_LOB_DURATION_SEC later. It ignores
+   * court props; defender-level parries, Flick, and Soul Siphon can still clear it.
+   */
+  private throwCatYarnLob(cat: FighterState): void {
+    const opponent = this.getOpponent(cat);
+    const maxX = ARENA_HALF_WIDTH - CAT_YARN_PATCH_HALF_WIDTH;
+    cat.throwAnimTimer = THROW_ANIM_DURATION_SEC;
+    cat.yarnLobTimer = CAT_YARN_PATCH_LOB_DURATION_SEC;
+    cat.yarnPatchTimer = 0;
+    cat.yarnPatchBurnTimer = 0;
+    cat.yarnLobFromX = cat.x;
+    cat.yarnLobFromY = PROJECTILE_SPAWN_Y + cat.y;
+    cat.yarnLobFromZ = cat.z;
+    cat.yarnPatchX = clamp(opponent.x, -maxX, maxX);
+    cat.yarnPatchZ = opponent.z;
+    cat.yarnPatchSeq += 1;
+    this.emit({ type: 'yarn_lob', team: cat.team, x: cat.yarnPatchX, z: cat.yarnPatchZ });
+  }
+
+  /** Soul Siphon can consume an in-flight yarnball, but not its landed patch. */
+  public consumeYarnLob(catTeam: Team): void {
+    const cat = this.state.fighters[catTeam];
+    cat.yarnLobTimer = 0;
+  }
+
+  /**
+   * Cat's Tangled Yarn: lands the lob, then runs the patch. A new lob replaces the old patch
+   * at once. The enemy inside it (not airborne, not invulnerable) is tangled: 50% slower (in
+   * currentMoveSpeed; a raging Boar ignores it) and takes CAT_YARN_PATCH_DPS as 1-HP ticks.
+   */
+  private updateYarnPatches(dt: number): void {
+    for (const cat of this.state.fighters) {
+      const enemy = this.getOpponent(cat);
+      enemy.yarnTangled = false;
+      let justLanded = false;
+      if (cat.yarnLobTimer > 0) {
+        cat.yarnLobTimer = Math.max(0, cat.yarnLobTimer - dt);
+        if (cat.yarnLobTimer > 0) {
+          cat.yarnPatchTimer = 0;
+          continue;
+        }
+        cat.yarnPatchTimer = CAT_YARN_PATCH_DURATION_SEC;
+        cat.yarnPatchBurnTimer = CAT_YARN_PATCH_TICK_SEC;
+        justLanded = true;
+      } else if (cat.yarnPatchTimer > 0) {
+        cat.yarnPatchTimer = Math.max(0, cat.yarnPatchTimer - dt);
+      }
+      if (cat.yarnPatchTimer <= 0 || enemy.hp <= 0) continue;
+      const enemyInside =
+        Math.abs(enemy.x - cat.yarnPatchX) <= CAT_YARN_PATCH_HALF_WIDTH &&
+        Math.abs(enemy.z - cat.yarnPatchZ) <= CAT_YARN_PATCH_DEPTH / 2;
+      if (justLanded && enemyInside && !this.isInvulnerable(enemy) && this.blockYarnLob(cat, enemy)) continue;
+      if (justLanded) this.emit({ type: 'yarn_patch', team: cat.team, x: cat.yarnPatchX, z: cat.yarnPatchZ });
+      if (enemyInside && !this.isInvulnerable(enemy)) {
+        this.yarnPatchTangle(cat, enemy, dt);
+      }
+    }
+  }
+
+  /** A fighter-level parry can intercept the lob at impact; court props cannot intercept it. */
+  private blockYarnLob(cat: FighterState, target: FighterState): boolean {
+    if (target.tentacleFlickArmed) {
+      target.tentacleFlickDir = cat.x >= target.x ? 1 : -1;
+      target.tentacleFlickTimer = FLICK_ANIM_SEC;
+      this.spendFlick(target);
+      this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+      this.emit({ type: 'tentacle_deflect', team: target.team, x: target.x, z: target.z, kind: 'projectile' });
+    } else if (target.gkShieldUp) {
+      this.startAegisParry(target);
+      this.swingAegis(target, cat.x - target.x, cat.z - target.z);
+      this.emit({ type: 'shield_deflect', team: target.team, x: target.x, z: target.z });
+    } else {
+      return false;
+    }
+    cat.yarnPatchTimer = 0;
+    cat.yarnPatchBurnTimer = 0;
+    return true;
+  }
+
+  /** One tick of the enemy standing in Cat's Tangled Yarn (skill-sim hooks this) */
+  private yarnPatchTangle(cat: FighterState, target: FighterState, dt: number): void {
+    target.yarnTangled = true;
+    cat.yarnPatchBurnTimer -= dt;
+    while (cat.yarnPatchBurnTimer <= 1e-6) {
+      cat.yarnPatchBurnTimer += CAT_YARN_PATCH_TICK_SEC;
+      this.dealDamage(cat, target, 1, 'lingering', target.x, target.z, true);
+      if (this.state.status !== 'playing') break;
     }
   }
 
@@ -1510,6 +2076,10 @@ export class GameSimulation {
     if (fighter.jumpTimer > 0 && fighter.jumpDuration > 0) {
       const p = 1 - fighter.jumpTimer / fighter.jumpDuration;
       fighter.y = Math.sin(p * Math.PI) * CAT_LEAP_PEAK_HEIGHT;
+      if (fighter.warriorId === 'cat' && p >= 0.5 && !this.catLeapApexThrown[fighter.team]) {
+        this.catLeapApexThrown[fighter.team] = true;
+        if (this.state.status === 'playing') this.throwCatYarnLob(fighter);
+      }
       return;
     }
     if (fighter.jumpDuration > 0) {
@@ -1540,7 +2110,7 @@ export class GameSimulation {
       if (fighter.sunWindTimer <= 1e-6) this.endSolarWind(fighter);
     }
 
-    if (fighter.warriorId === 'witch') this.updateWitchRitual(fighter, dt);
+    if (fighter.warriorId === 'skelly_belly') this.updateSkellyRequiem(fighter, dt);
 
     if (fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome) {
       this.updateBoarRage(fighter, dt);
@@ -1653,7 +2223,10 @@ export class GameSimulation {
           const ease = 1 - (1 - p) * (1 - p) * (1 - p);
           fighter.sunrayX = fighter.sunraySlideFromX + (fighter.sunraySlideToX - fighter.sunraySlideFromX) * ease;
         }
-        this.checkSunrayDeflect(fighter);
+        this.checkSunrayBlockers(fighter);
+        if (fighter.sunraySlideTimer <= 0) {
+          this.killSkeletonsInSunray(fighter, foe);
+        }
       }
       fighter.sunrayTimer -= dt;
       fighter.sunrayTickTimer -= dt;
@@ -1670,8 +2243,15 @@ export class GameSimulation {
   /** Sunray over (natural finish, manual cancel, or interrupt): clears the beam, plays shrink-to-mouth anim + caption, and starts cooldown */
   private endSunray(fighter: FighterState, cancelled = false): void {
     if (fighter.sunrayTimer <= 0) return;
+    const foe = this.getOpponent(fighter);
+    if (cancelled && foe.demzoGulpingSunray) return;
     fighter.sunrayTimer = 0;
     fighter.sunrayTickTimer = 0;
+    fighter.sunrayTicks = 0;
+    fighter.sunrayWallId = 0;
+    fighter.sunrayWallDistance = 0;
+    fighter.sunrayWinionId = 0;
+    fighter.sunrayWinionDistance = 0;
     fighter.sunrayPushTimer = 0;
     fighter.sunraySlideTimer = 0;
     fighter.sunrayEndTimer = SUNRAY_END_ANIM_SEC;
@@ -1685,7 +2265,6 @@ export class GameSimulation {
       z: fighter.z,
       cancelled,
     });
-    const foe = this.getOpponent(fighter);
     if (foe.demzoGulpingSunray) {
       this.endSunrayGulp(foe, false);
     }
@@ -1729,14 +2308,27 @@ export class GameSimulation {
       tentacleSweepTipX(hen.tentacleLaneX, hen.tentacleSweepDir, tentacleSweepProgress(elapsed - dt));
     const tip = clamp(prevTip + this.solarWindSweepStep(hen, prevTip, step, dt), -PLAYER_MAX_X, PLAYER_MAX_X);
     hen.tentacleTipX = tip;
-    // The sweep is its own attack: it can land even when the thrust already did
-    if (hen.tentacleSweepHit || tip === prevTip) return;
+    if (tip === prevTip) return;
     const target = this.getOpponent(hen);
-    if (Math.abs(target.z - hen.tentacleTargetZ) > target.radius + 0.3) return;
-    // Where the tentacle crosses the target's z, before and after this tick's slide
     const dir = hen.facingZ;
     const startZ = tentacleWhipStartZ(hen.z, dir);
     const endZ = tentacleWhipEndZ(hen.tentacleTargetZ, dir);
+    // Enemy skeletons in the sweep arc die in 1 hit without stopping or weakening the sweep
+    for (const skel of this.state.skeletons) {
+      if (!skel.active || skel.ownerTeam !== target.team) continue;
+      if ((skel.z - startZ) * dir < -skel.radius || (skel.z - endZ) * dir > skel.radius + 0.3) continue;
+      const sFrac = Math.abs(endZ - startZ) < 1e-3 ? 1 : clamp((skel.z - startZ) / (endZ - startZ), 0, 1);
+      const sFrom = hen.x + (prevTip - hen.x) * sFrac;
+      const sTo = hen.x + (tip - hen.x) * sFrac;
+      const sReach = TENTACLE_SWEEP_HALF_WIDTH * hen.tentacleSizeMult + skel.radius;
+      if (skel.x >= Math.min(sFrom, sTo) - sReach && skel.x <= Math.max(sFrom, sTo) + sReach) {
+        this.killSkeleton(skel);
+      }
+    }
+    // The sweep is its own attack: it can land even when the thrust already did
+    if (hen.tentacleSweepHit) return;
+    if (Math.abs(target.z - hen.tentacleTargetZ) > target.radius + 0.3) return;
+    // Where the tentacle crosses the target's z, before and after this tick's slide
     const frac = Math.abs(endZ - startZ) < 1e-3 ? 1 : clamp((target.z - startZ) / (endZ - startZ), 0, 1);
     const from = hen.x + (prevTip - hen.x) * frac;
     const to = hen.x + (tip - hen.x) * frac;
@@ -1756,6 +2348,8 @@ export class GameSimulation {
     if (this.isInvulnerable(target)) {
       if (sweep) hen.tentacleSweepHit = true;
       target.dodgesCount += 1;
+      const attackStartTick = this.state.tick - Math.round(elapsed * 60);
+      this.healCatLeapDodge(target, `attack:tentacle:${hen.team}:${sweep ? 'sweep' : 'thrust'}:${attackStartTick}`);
       this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
       return;
     }
@@ -1792,10 +2386,25 @@ export class GameSimulation {
     hen.throwAnimTimer = Math.min(hen.throwAnimTimer, back);
   }
 
+  /** A thrust that survives its first guard is shoved sideways and continues on the new lane. */
+  private deflectTentacleSlapAtGuard(hen: FighterState, guardX: number, distance: number): void {
+    let side = Math.sign(hen.tentacleLaneX - guardX);
+    if (side === 0) side = PLAYER_MAX_X - hen.tentacleLaneX >= hen.tentacleLaneX + PLAYER_MAX_X ? 1 : -1;
+    let laneX = clamp(hen.tentacleLaneX + side * distance, -PLAYER_MAX_X, PLAYER_MAX_X);
+    if (Math.abs(laneX - hen.tentacleLaneX) < 0.05) {
+      side *= -1;
+      laneX = clamp(hen.tentacleLaneX + side * distance, -PLAYER_MAX_X, PLAYER_MAX_X);
+    }
+    hen.tentacleWindSkew = laneX - hen.x;
+    hen.tentacleLaneX = laneX;
+    hen.tentacleTipX = laneX;
+  }
+
   /**
-   * Tentacle Slap vs an enemy Winion: once the tip reaches a Winion standing in the lane,
-   * the slap is spent on it (the Winion dies, the target is untouched) and the tentacle
-   * slithers home from there without sweeping.
+   * Tentacle Slap vs enemy Winions, Bone Walls, and Skeletons:
+   * - Enemy Skeletons reached in the lane die in 1 hit WITHOUT stopping or weakening the slap.
+   * - A Bone Wall always stops the thrust and takes up to 2 hits; it stuns Hentopius only if it
+   *   had at least 2 hits left before impact. Winions weaken the first thrust and stop the second.
    */
   private checkTentacleWinionBlock(hen: FighterState, elapsed: number): void {
     const target = this.getOpponent(hen);
@@ -1804,40 +2413,81 @@ export class GameSimulation {
     const span = Math.abs(tentacleWhipEndZ(hen.tentacleTargetZ, dir) - startZ);
     if (span <= 1e-3) return;
     const reach = tentacleWhipReach(Math.min(elapsed, TENTACLE_WHIP_APEX_SEC), hen.tentacleWhipDuration);
-    // Like Hellfire: every enemy Winion the thrust reaches in its lane dies; the 1st halves
-    // the slap, the 2nd stops it right there. Several can be reached on the same tick.
+    const laneHalf = TENTACLE_SLAP_HALF_WIDTH * hen.tentacleSizeMult;
+
+    let stopReach = reach;
     for (;;) {
-      // The nearest live enemy Winion down the lane (fraction of full reach to its near side)
-      let guard: Winion | null = null;
+      let guardWinion: Winion | null = null;
+      let guardWall: BoneWall | null = null;
       let guardReach = Infinity;
       for (const w of this.state.winions) {
         if (!w.active || w.ownerTeam !== target.team) continue;
-        if (Math.abs(w.x - hen.tentacleLaneX) > TENTACLE_SLAP_HALF_WIDTH * hen.tentacleSizeMult + w.radius) continue;
+        if (Math.abs(w.x - hen.tentacleLaneX) > laneHalf + w.radius) continue;
         const wr = clamp(((w.z - dir * w.radius) - startZ) * dir / span, 0, 1);
         if (wr < guardReach) {
           guardReach = wr;
-          guard = w;
+          guardWinion = w;
+          guardWall = null;
         }
       }
-      if (!guard || reach < guardReach) return;
-      this.killWinion(guard);
-      hen.tentacleWinionsKilled += 1;
-      if (hen.tentacleWinionsKilled >= TENTACLE_WINION_ABSORB) {
+      for (const bw of this.state.boneWalls) {
+        if (!bw.active || bw.ownerTeam !== target.team || bw.id === hen.tentacleWallPassedId) continue;
+        if (Math.abs(bw.x - hen.tentacleLaneX) > laneHalf + bw.halfWidth) continue;
+        const br = clamp(((bw.z - dir * bw.halfDepth) - startZ) * dir / span, 0, 1);
+        if (br < guardReach) {
+          guardReach = br;
+          guardWall = bw;
+          guardWinion = null;
+        }
+      }
+      if ((!guardWinion && !guardWall) || reach < guardReach) break;
+      if (guardWall) {
+        const wallHpBefore = guardWall.hp;
+        hen.tentacleWallPassedId = guardWall.id;
+        this.damageBoneWall(guardWall, TENTACLE_SLAP_DAMAGE);
+        hen.tentacleWinionsKilled += 1;
+        if (wallHpBefore > TENTACLE_SLAP_DAMAGE && TENTACLE_BLOCKED_STUN_ENABLED) {
+          this.stun(hen, TENTACLE_BLOCKED_STUN_SEC, hen.x, hen.z);
+        }
+        stopReach = guardReach;
         hen.tentacleWhipHit = true;
         this.retractTentacleAtReach(hen, elapsed, guardReach);
-        this.emit({ type: 'tentacle_slap', team: hen.team, x: hen.tentacleLaneX, z: guard.z, hit: false, damage: 0 });
-        return;
+        this.emit({ type: 'tentacle_slap', team: hen.team, x: hen.tentacleLaneX, z: guardWall.z, hit: false, damage: 0 });
+        break;
+      }
+      if (guardWinion) {
+        this.killWinion(guardWinion);
+        hen.tentacleWinionsKilled += 1;
+        if (hen.tentacleWinionsKilled >= TENTACLE_WINION_ABSORB) {
+          stopReach = guardReach;
+          hen.tentacleWhipHit = true;
+          this.retractTentacleAtReach(hen, elapsed, guardReach);
+          this.emit({ type: 'tentacle_slap', team: hen.team, x: hen.tentacleLaneX, z: guardWinion.z, hit: false, damage: 0 });
+          break;
+        }
+        this.deflectTentacleSlapAtGuard(hen, guardWinion.x, WINION_SURVIVING_HIT_DEFLECT_DISTANCE);
+      }
+    }
+
+    for (const skel of this.state.skeletons) {
+      if (!skel.active || skel.ownerTeam !== target.team) continue;
+      if (Math.abs(skel.x - hen.tentacleLaneX) > laneHalf + skel.radius) continue;
+      const sr = clamp(((skel.z - dir * skel.radius) - startZ) * dir / span, 0, 1);
+      if (sr <= stopReach) {
+        this.killSkeleton(skel);
       }
     }
   }
 
   /**
-   * An enemy Divine Aegis or armed Flick parries the slap and Hentopius is slowed. The
+   * An enemy Divine Aegis or armed Flick parries the slap and stuns Hentopius. The
    * Aegis starts (or keeps) its active parry; the Flick is spent.
    */
   private blockTentacleSlap(hen: FighterState, target: FighterState): void {
     if (target.gkShieldUp) {
       this.startAegisParry(target);
+      // (Visual) the shield bashes the tentacle back at Hentopius
+      this.swingAegis(target, hen.x - target.x, hen.z - target.z);
       this.emit({ type: 'shield_deflect', team: target.team, x: target.x, z: target.z });
     } else {
       target.tentacleFlickDir = hen.x >= target.x ? 1 : -1;
@@ -1846,7 +2496,7 @@ export class GameSimulation {
       this.emit({ type: 'tentacle_deflect', team: target.team, x: target.x, z: target.z, kind: 'projectile' });
     }
     this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
-    this.stun(hen, TENTACLE_BLOCKED_STUN_SEC, hen.x, hen.z);
+    if (TENTACLE_BLOCKED_STUN_ENABLED) this.stun(hen, TENTACLE_BLOCKED_STUN_SEC, hen.x, hen.z);
   }
 
   /**
@@ -1855,6 +2505,7 @@ export class GameSimulation {
    * of its path. This spends the Flick.
    */
   private flickProjectile(proj: Projectile, hen: FighterState): void {
+    const hellfireCaster = this.state.fighters[proj.ownerTeam];
     proj.radius *= FLICK_SIZE_MULT;
     if (proj.halfWidth !== undefined) proj.halfWidth *= FLICK_SIZE_MULT;
     const speed = Math.hypot(proj.vx, proj.vz) * TENTACLE_DEFLECT_SPEED_MULT;
@@ -1877,12 +2528,47 @@ export class GameSimulation {
     proj.dodgedBy = undefined;
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
-    proj.seeking = undefined;
+    proj.rageMud = undefined;
     proj.flickBounces = FLICK_MAX_BOUNCES;
     proj.flickedAt = proj.age;
-    if (proj.tickTimer !== undefined) proj.tickTimer = 0;
+    if (proj.visualType === 'demzo_hellfire') {
+      proj.burnShared = undefined;
+      proj.flickedHellfire = true;
+      this.igniteHellfire(hen, hellfireCaster);
+    } else if (proj.tickTimer !== undefined) {
+      proj.tickTimer = 0;
+    }
+    if (proj.isSword) {
+      proj.remainingPlants = 1;
+      proj.stuckWallId = undefined;
+      proj.boneWallPassedId = undefined;
+    }
     hen.tentacleFlickDir = side;
     hen.tentacleFlickTimer = FLICK_ANIM_SEC;
+    this.spendFlick(hen);
+  }
+
+  /** Flick only the nearest enemy skeleton within the tentacle's immediate reach (routed via resolveClosestEnemy). */
+  public flickClosestSkeletonInReach(hen: FighterState): void {
+    const inReach: Skeleton[] = [];
+    for (const skel of this.state.skeletons) {
+      if (!skel.active || skel.ownerTeam === hen.team) continue;
+      const distance = Math.hypot(skel.x - hen.x, skel.z - hen.z);
+      if (distance <= FLICK_SKELETON_REACH + skel.radius) inReach.push(skel);
+    }
+    const closestSkeleton = resolveClosestEnemy(hen, inReach);
+    if (!closestSkeleton) return;
+    hen.tentacleFlickDir = closestSkeleton.x >= hen.x ? 1 : -1;
+    hen.tentacleFlickTimer = FLICK_ANIM_SEC;
+    this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+    this.emit({
+      type: 'tentacle_deflect',
+      team: hen.team,
+      x: closestSkeleton.x,
+      z: closestSkeleton.z,
+      kind: 'projectile',
+    });
+    this.ascendSkeleton(closestSkeleton);
     this.spendFlick(hen);
   }
 
@@ -1908,10 +2594,27 @@ export class GameSimulation {
     proj.dodgedBy = undefined;
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
-    proj.seeking = undefined;
+    proj.rageMud = undefined;
     proj.flickBounces = FLICK_MAX_BOUNCES;
     proj.flickedAt = proj.age;
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
+    if (proj.isSword) {
+      proj.remainingPlants = 1;
+      proj.stuckWallId = undefined;
+      proj.boneWallPassedId = undefined;
+    }
+  }
+
+  /**
+   * Visual only: God's Knight swings the Aegis toward (dirX, dirZ), the way the attack he
+   * just parried is sent (the rig plays it; nothing in play reads it)
+   */
+  private swingAegis(gk: FighterState, dirX: number, dirZ: number): void {
+    const len = Math.hypot(dirX, dirZ);
+    if (len < 1e-6) return;
+    gk.gkParrySwingDirX = dirX / len;
+    gk.gkParrySwingDirZ = dirZ / len;
+    gk.gkParrySwingTimer = GK_PARRY_SWING_SEC;
   }
 
   /**
@@ -1920,12 +2623,13 @@ export class GameSimulation {
    * breaks the shield early (cooldown starts). `hitstop` false skips the impact freeze (a
    * Sunray steered back onto the shield re-blocks: only the block that opens the window freezes)
    */
-  private startAegisParry(gk: FighterState, hitstop = true): void {
+  private startAegisParry(gk: FighterState, hitstop = true, countHit = true): void {
     if (gk.gkParryTimer <= 0) {
       gk.gkParryTimer = GK_PARRY_SEC;
       hitstop = true;
     }
     if (hitstop) this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+    if (!countHit) return;
     gk.gkParryHits += 1;
     if (gk.gkParryHits >= GK_PARRY_MAX_HITS) this.endAegis(gk);
   }
@@ -1935,8 +2639,8 @@ export class GameSimulation {
     gk.gkShieldUp = false;
     gk.gkParryTimer = 0;
     gk.gkParryHits = 0;
-    gk.wCdMult = this.castCooldownMult(gk);
-    gk.wCooldown = GK_AEGIS_COOLDOWN_SEC * gk.wCdMult;
+    gk.wCdMult = 1;
+    gk.wCooldown = GK_AEGIS_COOLDOWN_SEC;
   }
 
   /**
@@ -1975,36 +2679,99 @@ export class GameSimulation {
   /** The armed Flick (W) was used up on an attack: it switches off and its cooldown starts */
   private spendFlick(hen: FighterState): void {
     hen.tentacleFlickArmed = false;
-    hen.wCdMult = this.castCooldownMult(hen);
-    hen.wCooldown = TENTACLE_DEFLECT_COOLDOWN_SEC * hen.wCdMult;
+    hen.wCdMult = 1;
+    hen.wCooldown = TENTACLE_DEFLECT_COOLDOWN_SEC;
+  }
+
+  /** Returns the first beam contact distance with the segmented Bone Wall, or null if missed. */
+  private sunrayBoneWallDistance(beam: ReturnType<typeof sunrayBeam>, wall: BoneWall): number | null {
+    const owner = this.state.fighters[wall.ownerTeam];
+    const xs = [-1.0, -0.5, 0, 0.5, 1.0];
+    let firstContact = Infinity;
+    for (const x of xs) {
+      const normalized = Math.abs(x);
+      const segmentX = wall.x + x * (wall.halfWidth / 1.25);
+      const segmentZ = wall.z + owner.facingZ * (0.22 - normalized * 0.16);
+      const halfX = 0.18 * (wall.halfWidth / 1.25) + SUNRAY_HALF_WIDTH;
+      const halfZ = wall.halfDepth + SUNRAY_HALF_WIDTH;
+      let near = 0;
+      let far = beam.length;
+      for (const [origin, direction, center, halfSize] of [
+        [beam.startX, beam.dirX, segmentX, halfX],
+        [beam.startZ, beam.dirZ, segmentZ, halfZ],
+      ]) {
+        if (Math.abs(direction) <= 1e-8) {
+          if (origin < center - halfSize || origin > center + halfSize) {
+            near = Infinity;
+            break;
+          }
+          continue;
+        }
+        const first = (center - halfSize - origin) / direction;
+        const second = (center + halfSize - origin) / direction;
+        near = Math.max(near, Math.min(first, second));
+        far = Math.min(far, Math.max(first, second));
+      }
+      if (near <= far && near <= beam.length) firstContact = Math.min(firstContact, near);
+    }
+    return Number.isFinite(firstContact) ? firstContact : null;
   }
 
   /**
-   * An enemy Sunray that touches a Hentopius with Flick armed or a God's Knight with the
-   * Divine Aegis up is blocked: the beam is knocked just off the blocker (knockSunrayOff)
-   * The Flick is spent; the Aegis starts its active parry.
+   * Winions and Bone Walls stop the beam and are hit on each normal Sunray tick. Flick and
+   * Aegis still deflect it when no earlier blocker is in the beam.
    */
-  private checkSunrayDeflect(sun: FighterState): void {
+  private checkSunrayBlockers(sun: FighterState): void {
     const foe = this.getOpponent(sun);
-    // An enemy Winion in the beam fully parries it, exactly like a Flick: it dies and the beam
-    // is knocked just off it (the first one along the beam, nearest Sun)
-    // Blocking always comes before damage: checked every tick (not just once the steering lock
+    // Blocking comes before fighter damage: checked every tick (not just once the steering lock
     // is over), except while the beam is already sliding off a block
     if (sun.sunraySlideTimer > 0) return;
-    let guard: Winion | null = null;
+    let guardWinion: Winion | null = null;
+    let guardWall: BoneWall | null = null;
+    let guardDist = Infinity;
+    const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX);
+    const distanceAlongBeam = (x: number, z: number): number =>
+      (x - beam.startX) * beam.dirX + (z - beam.startZ) * beam.dirZ;
     {
-      const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX);
       for (const w of this.state.winions) {
         if (!w.active || w.ownerTeam !== foe.team) continue;
         if (!sunrayHitsBody(beam, w.x, w.z, w.radius)) continue;
-        if (!guard || Math.abs(w.z - sun.z) < Math.abs(guard.z - sun.z)) guard = w;
+        const distance = Math.max(0, distanceAlongBeam(w.x, w.z) - w.radius - SUNRAY_HALF_WIDTH);
+        if (distance < guardDist) {
+          guardDist = distance;
+          guardWinion = w;
+          guardWall = null;
+        }
+      }
+      for (const bw of this.state.boneWalls) {
+        if (!bw.active || bw.ownerTeam !== foe.team) continue;
+        const distance = this.sunrayBoneWallDistance(beam, bw);
+        if (distance === null) continue;
+        if (distance < guardDist) {
+          guardDist = distance;
+          guardWall = bw;
+          guardWinion = null;
+        }
       }
     }
-    if (guard) {
-      this.killWinion(guard);
-      this.knockSunrayOff(sun, guard.x, guard.z, guard.radius);
+    if (guardWall) {
+      sun.sunrayWallId = guardWall.id;
+      sun.sunrayWallDistance = Math.max(0, guardDist - 0.02);
+      sun.sunrayWinionId = 0;
+      sun.sunrayWinionDistance = 0;
       return;
     }
+    if (guardWinion) {
+      sun.sunrayWallId = 0;
+      sun.sunrayWallDistance = 0;
+      sun.sunrayWinionId = guardWinion.id;
+      sun.sunrayWinionDistance = Math.max(0, guardDist - 0.02);
+      return;
+    }
+    sun.sunrayWallId = 0;
+    sun.sunrayWallDistance = 0;
+    sun.sunrayWinionId = 0;
+    sun.sunrayWinionDistance = 0;
     const flicking = foe.tentacleFlickArmed;
     if (!flicking && !foe.gkShieldUp) return;
     if (!sunrayHitsBody(sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX), foe.x, foe.z, foe.radius)) return;
@@ -2016,6 +2783,8 @@ export class GameSimulation {
       this.emit({ type: 'tentacle_deflect', team: foe.team, x: foe.x, z: foe.z, kind: 'sunray' });
     } else {
       this.startAegisParry(foe, false);
+      // (Visual) the shield shoves the beam out toward the side it slides off to, back at Sun
+      this.swingAegis(foe, Math.sign(sun.sunraySlideToX - foe.x), Math.sign(sun.z - foe.z));
       this.emit({ type: 'shield_deflect', team: foe.team, x: foe.x, z: foe.z, kind: 'sunray' });
     }
   }
@@ -2026,6 +2795,10 @@ export class GameSimulation {
    * SUNRAY_BLOCK_CLEARANCE, then stays put until the push lock ends.
    */
   private knockSunrayOff(sun: FighterState, bx: number, bz: number, radius: number): void {
+    sun.sunrayWallId = 0;
+    sun.sunrayWallDistance = 0;
+    sun.sunrayWinionId = 0;
+    sun.sunrayWinionDistance = 0;
     const clearsAt = (laneX: number): boolean =>
       !sunrayHitsBody(sunrayBeam(sun.x, sun.z, sun.facingZ, laneX), bx, bz, radius, SUNRAY_BLOCK_CLEARANCE);
     const offset = sun.sunrayX - bx;
@@ -2053,8 +2826,8 @@ export class GameSimulation {
   private endSolarWind(sun: FighterState): void {
     sun.sunWindArmed = false;
     sun.sunWindTimer = 0;
-    sun.wCdMult = this.castCooldownMult(sun);
-    sun.wCooldown = SOLAR_WIND_COOLDOWN_SEC * sun.wCdMult;
+    sun.wCdMult = 1;
+    sun.wCooldown = SOLAR_WIND_COOLDOWN_SEC;
   }
 
   /**
@@ -2119,16 +2892,16 @@ export class GameSimulation {
 
   /**
    * A projectile inside the blowing Solar Wind shrinks one step (hitbox + model) every
-   * SOLAR_WIND_SHRINK_SEC. Once its smallest half-size is under the burn threshold it burns
-   * up. Returns true when it burned (the caller drops it).
+   * SOLAR_WIND_SHRINK_SEC, unless exempt via `isSizeReductionImmune`. Once its smallest
+   * half-size is under the burn threshold it burns up. Returns true when it burned.
    */
   private shrinkProjectileInWind(proj: Projectile, dt: number): boolean {
+    if (isSizeReductionImmune(proj)) return false;
     proj.windShrinkTimer = (proj.windShrinkTimer ?? 0) + dt;
     while (proj.windShrinkTimer >= SOLAR_WIND_SHRINK_SEC - 1e-6) {
       proj.windShrinkTimer -= SOLAR_WIND_SHRINK_SEC;
-      proj.sizeMult = (proj.sizeMult ?? 1) * SOLAR_WIND_SHRINK_MULT;
-      proj.radius *= SOLAR_WIND_SHRINK_MULT;
-      if (proj.halfWidth !== undefined) proj.halfWidth *= SOLAR_WIND_SHRINK_MULT;
+      if (!this.hitGuard.tryAcquire(this.state.tick, proj.id, 0, 'shrink')) break;
+      if (!applyProjectileSizeReduction(proj, SOLAR_WIND_SHRINK_MULT)) return false;
       const size = Math.min(proj.radius, proj.halfWidth ?? proj.radius);
       if (size < SOLAR_WIND_BURN_SIZE) {
         this.emit({ type: 'wind_burn', team: proj.ownerTeam, x: proj.x, z: proj.z, size: proj.radius, kind: 'projectile' });
@@ -2209,7 +2982,7 @@ export class GameSimulation {
       // a Hellfire column stops fanning out (it keeps its current width)
       proj.homingPhase = undefined;
       proj.homingTimer = undefined;
-      proj.seeking = undefined;
+      proj.rageMud = undefined;
       proj.spreadLane = undefined;
     }
     const side = proj.windSide ?? 1;
@@ -2226,6 +2999,8 @@ export class GameSimulation {
 
   /** One Sunray damage tick down the beam lane (or gulp heal + stack tick while grabbed by Demzo) */
   private sunrayTick(sun: FighterState): void {
+    const tickDamage = SUNRAY_TICK_DAMAGE + sun.sunrayTicks * SUNRAY_TICK_DAMAGE_INCREMENT;
+    sun.sunrayTicks += 1;
     const target = this.getOpponent(sun);
     if (target.demzoGulpingSunray) {
       const prevHp = target.hp;
@@ -2249,14 +3024,41 @@ export class GameSimulation {
     }
     // Sliding off a blocker: no damage until it has cleared them
     if (sun.sunraySlideTimer > 0) return;
-    if (this.isInvulnerable(target)) return;
+    if (sun.sunrayWinionId !== 0) {
+      const winion = this.state.winions.find(
+        (candidate) => candidate.id === sun.sunrayWinionId && candidate.active,
+      );
+      if (winion) {
+        this.killWinion(winion);
+        return;
+      }
+      sun.sunrayWinionId = 0;
+      sun.sunrayWinionDistance = 0;
+    }
+    if (sun.sunrayWallId !== 0) {
+      const wall = this.state.boneWalls.find((candidate) => candidate.id === sun.sunrayWallId && candidate.active);
+      if (wall) {
+        this.damageBoneWall(wall, tickDamage, false);
+        if (!wall.active) {
+          sun.sunrayWallId = 0;
+          sun.sunrayWallDistance = 0;
+        }
+        return;
+      }
+      sun.sunrayWallId = 0;
+      sun.sunrayWallDistance = 0;
+    }
     // The hitbox is the drawn beam itself (angled capsule, tip included)
     const beam = fighterSunrayBeam(sun, target);
     if (!sunrayHitsBody(beam, target.x, target.z, target.radius)) return;
     // A raised Divine Aegis (its whole parry window) or an armed Flick blocks the beam instead:
     // a blocker never takes Sunray damage while it is up
     if (target.gkShieldUp || target.tentacleFlickArmed) return;
-    this.dealDamage(sun, target, SUNRAY_TICK_DAMAGE, 'lingering', target.x, target.z, true);
+    if (this.isInvulnerable(target)) {
+      this.healCatLeapDodge(target, `sunray:${sun.team}:${sun.sunrayEndCount + 1}`);
+      return;
+    }
+    this.dealDamage(sun, target, tickDamage, 'lingering', target.x, target.z, true);
   }
 
   /**
@@ -2320,20 +3122,22 @@ export class GameSimulation {
   private resolveGodsHand(gk: FighterState): void {
     const target = this.getOpponent(gk);
     const edge = gk.gkHandEdge;
+    // Any enemy skeletons caught in the God's Hand impact zone are crushed in 1 hit
+    for (const skel of this.state.skeletons) {
+      if (!skel.active || skel.ownerTeam !== target.team) continue;
+      const skelHit =
+        edge !== 0
+          ? Math.abs(skel.x - gk.gkHandX) <= GODS_HAND_PUNCH_HALF_WIDTH + skel.radius &&
+            Math.abs(skel.z - gk.gkHandZ) <= GODS_HAND_RADIUS + skel.radius
+          : Math.hypot(skel.x - gk.gkHandX, skel.z - gk.gkHandZ) <= GODS_HAND_RADIUS + skel.radius;
+      if (skelHit) this.killSkeleton(skel);
+    }
     const inReach =
       edge !== 0
         ? Math.abs(target.x - gk.gkHandX) <= GODS_HAND_PUNCH_HALF_WIDTH + target.radius &&
           Math.abs(target.z - gk.gkHandZ) <= GODS_HAND_RADIUS + target.radius
         : Math.hypot(target.x - gk.gkHandX, target.z - gk.gkHandZ) <= GODS_HAND_RADIUS + target.radius;
-    let hit = false;
-    if (inReach) {
-      if (this.isInvulnerable(target)) {
-        target.dodgesCount += 1;
-        this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
-      } else {
-        hit = true;
-      }
-    }
+    const hit = inReach;
     gk.gkHandHit = hit;
     this.emit({
       type: 'gods_hand_impact',
@@ -2344,11 +3148,12 @@ export class GameSimulation {
       hit,
     });
     if (!hit) return;
+    const leapInterrupted = this.interruptCatLeap(target);
     this.dealDamage(gk, target, GODS_HAND_DAMAGE, 'standard', target.x, target.z, true);
     if (this.state.status !== 'playing') return;
-    this.stun(target, GODS_HAND_STUN_SEC, target.x, target.z);
+    if (GODS_HAND_STUN_ENABLED) this.stun(target, GODS_HAND_STUN_SEC, target.x, target.z);
     // Slam or edge punch alike: a God's Hand hit stops whatever the target is channeling
-    this.interruptChannels(target);
+    this.interruptChannels(target, leapInterrupted);
     if (edge !== 0) {
       target.knockbackFromX = target.x;
       target.knockbackTargetX = edge < 0 ? GODS_HAND_THROW_X : -GODS_HAND_THROW_X;
@@ -2357,15 +3162,33 @@ export class GameSimulation {
   }
 
   /**
-   * God's Hand interrupt: ends every channel / cast the fighter is in. Witch's Ritual ends
-   * normally (cooldown); the Sunray beam cuts off; the Speed of Sound charge
+   * God's Hand interrupt: ends every channel / cast the fighter is in. The Witch's Ritual Circle
+   * persists; the Sunray beam cuts off; the Speed of Sound charge
    * fizzles (no Speed of Sound, no HP cost, no cooldown); the Hellfire cast root ends
    * (its flames are already out); an enemy God's Knight's own unlanded hand is cancelled.
    */
-  private interruptChannels(target: FighterState): void {
-    let interrupted = false;
-    if (target.witchChanneling) {
-      this.endWitchRitual(target);
+  private interruptCatLeap(target: FighterState): boolean {
+    if (target.warriorId !== 'cat' || target.jumpTimer <= 0) return false;
+    target.jumpTimer = 0;
+    target.jumpDuration = 0;
+    target.y = 0;
+    target.statuses.invulnerable = 0;
+    target.ultCooldown = target.ultMaxCooldown;
+    if (!this.catLeapApexThrown[target.team]) target.yarnLobTimer = 0;
+    this.emit({
+      type: 'jump_land',
+      team: target.team,
+      warriorId: target.warriorId,
+      x: target.x,
+      z: target.z,
+    });
+    return true;
+  }
+
+  private interruptChannels(target: FighterState, alreadyInterrupted = false): void {
+    let interrupted = alreadyInterrupted;
+    if (target.skellyRequiem) {
+      this.endSkellyRequiem(target);
       interrupted = true;
     }
     if (target.demzoGulpingSunray) {
@@ -2428,42 +3251,35 @@ export class GameSimulation {
   ): number {
     // Ink: every hit on an inked fighter deals +1 per stack (whoever the attacker is)
     damage = inkAmplified(target, damage);
-    // Boar's Iron Hide armor soaks damage first (only the damage: slows / interrupts still
-    // land); emptied, it shatters
+    // Boar's layer-isolated armor: apply damage ONLY to the active layer (ironHide -> rageArmor -> hp).
+    // Overkill damage never bleeds into the next armor layer or HP on the same hit.
     if (target.hideState === 'up' && target.hideArmor > 0 && damage > 0) {
       const absorbed = Math.min(target.hideArmor, damage);
-      target.hideArmor -= absorbed;
-      damage -= absorbed;
+      target.hideArmor = Math.max(0, target.hideArmor - damage);
       this.emit({ type: 'hide_armor', team: target.team, x, z, absorbed, remaining: target.hideArmor });
       if (target.hideArmor <= 1e-6) this.breakHide(target, x, z);
-      if (damage <= 1e-6) {
-        target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
-        if (emitHit && damageType === 'standard') {
-          attacker.hitsLanded += 1;
-          this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
-        }
-        return 0;
+      target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
+      if (emitHit && damageType === 'standard') {
+        attacker.hitsLanded += 1;
+        this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
       }
+      return 0;
     }
-    // ...then his Rage shield
     if (target.boarRageShield > 0 && damage > 0) {
       const absorbed = Math.min(target.boarRageShield, damage);
-      target.boarRageShield -= absorbed;
-      damage -= absorbed;
+      target.boarRageShield = Math.max(0, target.boarRageShield - damage);
       this.emit({ type: 'rage_shield', team: target.team, x, z, absorbed, remaining: target.boarRageShield });
       // The shield shattering ends the Rage: he charges home next tick
       if (target.boarRageShield <= 1e-6) {
         target.boarRageShield = 0;
         if (target.boarRageTimer > 0) target.boarRageTimer = 1e-6;
       }
-      if (damage <= 1e-6) {
-        target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
-        if (emitHit && damageType === 'standard') {
-          attacker.hitsLanded += 1;
-          this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
-        }
-        return 0;
+      target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
+      if (emitHit && damageType === 'standard') {
+        attacker.hitsLanded += 1;
+        this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
       }
+      return 0;
     }
     const dealt = Math.min(target.hp, damage);
     target.hp = Math.max(0, target.hp - damage);
@@ -2487,6 +3303,10 @@ export class GameSimulation {
       });
     }
     if (target.hp <= 0 && this.state.status === 'playing') {
+      if (target.skellyRequiem) {
+        target.skellyRequiem = false;
+        target.skellyHandsLockTimer = 0;
+      }
       if (target.demzoGulpingSunray) this.endSunrayGulp(target, false);
       if (attacker.demzoGulpingSunray && target.sunrayTimer > 0) {
         target.sunrayTimer = 0;
@@ -2497,22 +3317,6 @@ export class GameSimulation {
       this.emitKo(attacker.team);
     }
     return dealt;
-  }
-
-  /**
-   * Boar's raging mud follows the enemy: while they are still ahead of it, it bends its
-   * sideways speed toward arriving on their current x, capped at BOAR_RAGE_MUD_SEEK_SPEED
-   * and turning at most BOAR_RAGE_MUD_SEEK_ACCEL. Once past them it flies straight on.
-   */
-  private steerSeeking(proj: Projectile, dt: number): void {
-    const dir = proj.vz < 0 ? -1 : 1;
-    const target = this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
-    const ahead = (this.skillTargetZ(target) - proj.z) * dir;
-    if (ahead <= 0) return;
-    const timeToReach = Math.max(0.08, ahead / Math.max(0.5, Math.abs(proj.vz)));
-    const desiredVx = clamp((target.x - proj.x) / timeToReach, -BOAR_RAGE_MUD_SEEK_SPEED, BOAR_RAGE_MUD_SEEK_SPEED);
-    const maxDelta = BOAR_RAGE_MUD_SEEK_ACCEL * dt;
-    proj.vx += clamp(desiredVx - proj.vx, -maxDelta, maxDelta);
   }
 
   /**
@@ -2604,20 +3408,20 @@ export class GameSimulation {
     ) {
       this.noteSkillCast(fighter, 'w');
       if (!warrior.secondary.cooldownOnEnd) {
-        fighter.wCdMult = this.castCooldownMult(fighter);
-        fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
+        fighter.wCdMult = 1;
+        fighter.wCooldown = warrior.secondary.maxCooldown;
       }
     }
 
     // A blocked Q holds its timer at 0 and fires the moment it unlocks
     if (qBlocked) {
-      fighter.attackTimer = Math.max(0, fighter.attackTimer - dt);
+      fighter.attackTimer = Math.max(0, fighter.attackTimer - dt * this.witchCooldownSpeedMult(fighter));
       return;
     }
-    fighter.attackTimer -= dt;
+    fighter.attackTimer -= dt * this.witchCooldownSpeedMult(fighter);
     if (fighter.attackTimer <= 0) {
-      fighter.qCdMult = this.castCooldownMult(fighter);
-      fighter.attackTimer += fighter.attackInterval * fighter.qCdMult;
+      fighter.qCdMult = 1;
+      fighter.attackTimer += fighter.attackInterval;
       warrior.onAutoAttackCycle(fighter, this);
     }
   }
@@ -2635,24 +3439,23 @@ export class GameSimulation {
       if (!warrior.secondary.onUse(fighter, this)) return;
       this.noteSkillCast(fighter, 'w');
       if (!warrior.secondary.cooldownOnEnd) {
-        fighter.wCdMult = this.castCooldownMult(fighter);
-        fighter.wCooldown = warrior.secondary.maxCooldown * fighter.wCdMult;
+        fighter.wCdMult = 1;
+        fighter.wCooldown = warrior.secondary.maxCooldown;
       }
     } else {
       if (warrior.onPrimary) warrior.onPrimary(fighter, this);
       else this.spawnStandardAttack(fighter);
-      const mult = this.castCooldownMult(fighter);
       // Each slot has its own cooldown: Q = the attack interval for a warrior with a W
       // skill; a warrior without one throws plainly from either slot, each with its own
       const base = warrior.secondary
         ? fighter.attackInterval
         : ((slot === 'q' ? warrior.classicQCooldown : warrior.classicWCooldown) ?? CLASSIC_ATTACK_COOLDOWN);
-      const cooldown = base * mult;
+      const cooldown = base;
       if (slot === 'q') {
-        fighter.qCdMult = mult;
+        fighter.qCdMult = 1;
         fighter.qCooldown = cooldown;
       } else {
-        fighter.wCdMult = mult;
+        fighter.wCdMult = 1;
         fighter.wCooldown = cooldown;
       }
     }
@@ -2660,7 +3463,7 @@ export class GameSimulation {
   }
 
   /** Classic: a gated skill was pressed while its gate says no - overhead line + denied sound */
-  private denySkill(fighter: FighterState, slot: 'w', reason: string): void {
+  private denySkill(fighter: FighterState, slot: 'q' | 'w', reason: string): void {
     fighter.skillDeniedTimer = SKILL_DENIED_HINT_SEC;
     fighter.skillDeniedReason = reason;
     this.emit({
@@ -2741,7 +3544,6 @@ export class GameSimulation {
    * Witch W: a 1 HP Winion pops up right in front of her (or beside the ones already
    * standing there). Earlier Winions stay: each lives until killed or its lifespan ends.
    * It never moves and spits its first eyeball right away.
-   * Costs WITCH_WINION_HP_COST (3) HP, but never takes her below 1.
    */
   public summonWinion(witch: FighterState): boolean {
     // Spammable: take a free slot, never replacing a live Winion (all slots full: declined,
@@ -2753,9 +3555,6 @@ export class GameSimulation {
       if (!w.active) winion = w;
     }
     if (!winion) return false;
-    const paid = Math.min(WITCH_WINION_HP_COST, Math.max(0, witch.hp - 1));
-    witch.hp = Math.max(1, witch.hp - WITCH_WINION_HP_COST);
-    if (paid > 0) this.emit({ type: 'hp_cost', team: witch.team, x: witch.x, z: witch.z, amount: paid, label: 'MR. EYEBALL' });
     // "In front" = toward the opponent (team 0 faces -Z, team 1 faces +Z)
     const [x, z] = this.findWinionSpot(witch);
     winion.id = this.state.nextEntityId++;
@@ -2825,51 +3624,109 @@ export class GameSimulation {
   }
 
   /**
-   * Winions stand guard. Each keeps exactly one eyeball in the air: it spits on summon,
-   * and again the moment that eyeball's flight ends (hit, blocked, dodged off the court
-   * or batted back), for as long as the Winion is alive.
+   * Tough shots that survive a guard are knocked off its lane and sent on a sideways-skewed path,
+   * always AWAY from the guard. `clearHalf` (a Bone Wall's half-width): the shot is moved right out
+   * of the guard's footprint, so it leaves beside it instead of flying on through its bones.
    */
+  private deflectSurvivingProjectile(
+    proj: Projectile,
+    guardX: number,
+    distance: number,
+    angleDeg: number,
+    clearHalf = 0,
+  ): void {
+    const halfWidth = proj.halfWidth ?? proj.radius;
+    const minX = -ARENA_HALF_WIDTH + halfWidth;
+    const maxX = ARENA_HALF_WIDTH - halfWidth;
+    const clearance = clearHalf > 0 ? clearHalf + halfWidth + 0.1 : 0;
+    let side = Math.sign(proj.x - guardX);
+    if (side === 0) side = maxX - proj.x >= proj.x - minX ? 1 : -1;
+    const push = (dir: number) =>
+      clamp(proj.x + dir * Math.max(distance, clearance - Math.abs(proj.x - guardX)), minX, maxX);
+    let nextX = push(side);
+    // Against a side wall with no room to clear the guard on this side: leave on its other side
+    if (clearance > 0 && Math.abs(nextX - guardX) < clearance - 0.05) {
+      const otherX = clamp(guardX - side * clearance, minX, maxX);
+      if (Math.abs(otherX - guardX) > Math.abs(nextX - guardX)) {
+        side = -side;
+        nextX = otherX;
+      }
+    }
+    if (Math.abs(nextX - proj.x) < 0.05) {
+      side *= -1;
+      nextX = push(side);
+    }
+    if (Math.abs(nextX - proj.x) >= 0.05) side = Math.sign(nextX - proj.x);
+    proj.x = nextX;
+
+    // Always AWAY from the guard: whatever sideways speed the shot carried (an aimed boulder or a
+    // homing ball heading back toward the fighter behind the guard has it pointing inward), only its
+    // outward share is kept and the skew is added on top, so the shot never bends back across the guard
+    const speed = Math.hypot(proj.vx, proj.vz);
+    const skew = (angleDeg * Math.PI) / 180;
+    if (speed > 1e-6 && Math.abs(proj.vz) > 1e-6) {
+      const maxAngle = (75 * Math.PI) / 180;
+      const outward = Math.max(0, side * Math.atan2(proj.vx, Math.abs(proj.vz)));
+      const angle = side * Math.min(maxAngle, outward + skew);
+      proj.vx = Math.sin(angle) * speed;
+      proj.vz = Math.sign(proj.vz) * Math.cos(angle) * speed;
+    } else if (speed > 1e-6) {
+      // Running sideways along a line (no forward speed): just keep going away from the guard
+      proj.vx = side * Math.max(Math.abs(proj.vx), Math.sin(skew) * speed);
+    }
+
+    proj.homingPhase = undefined;
+    proj.homingTimer = undefined;
+    proj.rageMud = undefined;
+    proj.spreadLane = undefined;
+  }
+
+  /** Winions' spit clocks accelerate only while their Witch stands inside her Ritual Circle. */
   private updateWinions(dt: number): void {
     if (this.state.status !== 'playing') return;
     for (const winion of this.state.winions) {
       if (!winion.active) continue;
       winion.age += dt;
       winion.spitTimer = Math.max(0, winion.spitTimer - dt);
+      winion.attackTimer -= dt * this.witchCooldownSpeedMult(this.state.fighters[winion.ownerTeam]);
       if (winion.age >= WINION_LIFESPAN_SEC) {
         this.killWinion(winion, true);
         continue;
       }
-      if (!this.hasLiveEyeball(winion)) this.spitEyeball(winion);
+      if (winion.attackTimer <= 0) this.spitEyeball(winion);
     }
-  }
-
-  /** Its own eyeball still flying for its side (one batted back no longer counts) */
-  private hasLiveEyeball(winion: Winion): boolean {
-    for (const proj of this.state.projectiles) {
-      if (proj.winionId === winion.id && proj.ownerTeam === winion.ownerTeam) return true;
-    }
-    return false;
   }
 
   /**
-   * Winion eyeball: aimed in a straight line at the opponent's spot right now
-   * (no homing), visible at first, then stealthed mid-flight.
+   * Winion eyeball:
+   * - While Witch's Ritual is active, angle toward `resolveClosestEnemy(actor, entities)`.
+   * - Outside Ritual, spit straight ahead along the facing vector (no auto-angling).
    */
   private spitEyeball(winion: Winion): void {
     const owner = this.state.fighters[winion.ownerTeam];
-    const opponent = this.getOpponent(owner);
     const forward = owner.facingZ;
     const spawnX = winion.x;
     const spawnZ = winion.z + forward * (winion.radius + WINION_EYEBALL_RADIUS + 0.05);
-    let dx = opponent.x - spawnX;
-    let dz = this.skillTargetZ(opponent) - spawnZ;
-    // Never fire backwards (the opponent is always across the net, but stay safe)
-    if (Math.sign(dz) !== forward) dz = forward * Math.max(1, Math.abs(dz));
-    const len = Math.hypot(dx, dz) || 1;
-    dx /= len;
-    dz /= len;
-    // One eyeball in the air at a time: the next spits once this one's flight ends
-    winion.attackTimer = 0;
+    let dx = 0;
+    let dz: number = forward;
+    if (owner.witchRitualActive) {
+      const target = this.resolveClosestEnemyFor(
+        { x: spawnX, z: spawnZ, ownerTeam: winion.ownerTeam, facingZ: forward },
+        true,
+      );
+      if (target) {
+        dx = target.x - spawnX;
+        dz = target.z - spawnZ;
+        // Never fire backwards
+        if (Math.sign(dz) !== forward) dz = forward * Math.max(1, Math.abs(dz));
+        const len = Math.hypot(dx, dz) || 1;
+        dx /= len;
+        dz /= len;
+      }
+    }
+    // Fixed rate: the next one comes WINION_EYEBALL_COOLDOWN_SEC after this one (carrying the
+    // leftover fraction of a tick, so the beat never drifts)
+    winion.attackTimer = Math.min(0, winion.attackTimer) + WINION_EYEBALL_COOLDOWN_SEC;
     winion.spitTimer = 0.35;
     const projectile: Projectile = {
       id: this.state.nextEntityId++,
@@ -2918,123 +3775,72 @@ export class GameSimulation {
     }
   }
 
-  /**
-   * Witch E Ritual: a full toggle (like Iron Hide). Off: start it (once off cooldown). On:
-   * turn it off at once - that starts the cooldown.
-   */
-  public toggleWitchRitual(witch: FighterState): void {
-    if (witch.witchChanneling) {
-      this.endWitchRitual(witch);
-      return;
-    }
-    if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.hp <= 0) return;
-    witch.witchChanneling = true;
-    witch.witchRegenTimer = 0;
-    // Started under the blood line (or still out of blood from the last one): a healing Ritual
-    if (witch.hp < WITCH_RITUAL_LOW_HP) witch.witchLowBlood = true;
-    this.syncWitchBlood(witch);
-    this.noteSkillCast(witch, 'e');
+  /** Witch E: place a persistent Cursed Ritual Circle; the caller starts its cooldown on cast. */
+  public castWitchRitual(witch: FighterState): boolean {
+    if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.hp <= 0) return false;
+    const radius = ((PLAYER_MAX_X - PLAYER_MIN_X) * WITCH_RITUAL_CIRCLE_WIDTH_FRAC) / 2;
+    witch.witchRitualActive = true;
+    witch.witchRitualX = clamp(witch.x, PLAYER_MIN_X + radius, PLAYER_MAX_X - radius);
+    witch.witchRitualZ = witch.z;
     witch.witchTickTimer = 0;
-    witch.witchRitualTime = 0;
+    witch.witchRitualTime = WITCH_RITUAL_DURATION_SEC;
     this.emit({
       type: 'skill',
       team: witch.team,
       warriorId: witch.warriorId,
       skillId: 'witch_ritual',
-      x: witch.x,
-      z: witch.z,
+      x: witch.witchRitualX,
+      z: witch.witchRitualZ,
     });
+    return true;
   }
 
-  /**
-   * Ritual blood price: each Q / W cast while it runs costs WITCH_RITUAL_CAST_HP_COST HP
-   * (never below 1 - she cannot cast once out of blood anyway).
-   */
-  public payWitchRitualCast(witch: FighterState): void {
-    if (!witch.witchChanneling || witch.hp <= 0) return;
-    const paid = Math.min(WITCH_RITUAL_CAST_HP_COST, Math.max(0, witch.hp - 1));
-    if (paid <= 0) return;
-    witch.hp -= paid;
-    this.emit({ type: 'hp_cost', team: witch.team, x: witch.x, z: witch.z, amount: paid, label: 'RITUAL' });
-    this.syncWitchBlood(witch);
-  }
-
-  /**
-   * Ritual blood line: the casting Ritual dropping under WITCH_RITUAL_LOW_HP ends at once (its
-   * cooldown starts) and leaves her out of blood. A Ritual on while she is out of blood heals
-   * (no Q / W, no cooldown cut) until it has refilled her to WITCH_RITUAL_RECOVER_HP, where it
-   * turns back into the casting Ritual; damage taken while healing does not end it.
-   */
-  private syncWitchBlood(witch: FighterState): void {
-    if (!witch.witchChanneling) {
-      witch.witchBrewActive = false;
-      return;
-    }
-    if (!witch.witchLowBlood && witch.hp < WITCH_RITUAL_LOW_HP && witch.hp > 0) {
-      witch.witchLowBlood = true;
-      this.endWitchRitual(witch);
-      return;
-    }
-    if (witch.witchLowBlood && witch.hp >= WITCH_RITUAL_RECOVER_HP) witch.witchLowBlood = false;
-    witch.witchBrewActive = !witch.witchLowBlood;
-  }
-
-  /**
-   * Ritual over (turned off or interrupted): its WITCH_RITUAL_COOLDOWN_SEC cooldown starts
-   * now, like Iron Hide's after it drops.
-   */
-  private endWitchRitual(witch: FighterState): void {
-    if (!witch.witchChanneling) return;
-    witch.witchChanneling = false;
-    witch.witchBrewActive = false;
-    // Ended above the line: the next Ritual starts fresh. Ended under it: still out of blood.
-    if (witch.hp >= WITCH_RITUAL_LOW_HP) witch.witchLowBlood = false;
-    witch.witchTickTimer = 0;
-    witch.witchRitualTime = 0;
-    witch.ultCooldown = WITCH_RITUAL_COOLDOWN_SEC;
-    this.emit({
-      type: 'skill',
-      team: witch.team,
-      warriorId: witch.warriorId,
-      skillId: 'witch_ritual_end',
-      x: witch.x,
-      z: witch.z,
-    });
-  }
-
-  /**
-   * Witch every tick while the Ritual runs. No regen in the casting Ritual (dropping under
-   * WITCH_RITUAL_LOW_HP ends it, see syncWitchBlood); a healing Ritual (started out of blood)
-   * regenerates WITCH_RITUAL_LOW_REGEN_HP every WITCH_RITUAL_LOW_REGEN_SEC until it has refilled
-   * her to WITCH_RITUAL_RECOVER_HP, then carries on as the casting Ritual.
-   */
+  /** Advance the circle's lifetime and pause-preserving blood-drain timer. */
   private updateWitchRitual(witch: FighterState, dt: number): void {
-    if (witch.hp <= 0 || !witch.witchChanneling) return;
-    // The tick timer only paces the visual pulse
-    witch.witchRitualTime += dt;
-    witch.witchTickTimer = (witch.witchTickTimer + dt) % WITCH_RITUAL_DRAIN_SEC;
-    // Regen only in a healing Ritual (out of blood: no casting, no cooldown cut), up to
-    // WITCH_RITUAL_RECOVER_HP (the casting Ritual dropping under the line just ended instead)
-    this.syncWitchBlood(witch);
-    if (!witch.witchChanneling || !witch.witchLowBlood) {
-      witch.witchRegenTimer = 0;
-      return;
-    }
-    witch.witchRegenTimer += dt;
-    if (witch.witchRegenTimer >= WITCH_RITUAL_LOW_REGEN_SEC - 1e-6) {
-      witch.witchRegenTimer = 0;
-      const healed = Math.min(WITCH_RITUAL_LOW_REGEN_HP, witch.maxHp - witch.hp);
-      if (healed > 0) {
-        witch.hp += healed;
-        this.emit({ type: 'witch_heal', team: witch.team, x: witch.x, z: witch.z, amount: healed, label: 'RITUAL' });
+    if (!witch.witchRitualActive) return;
+    const inside = witchRitualContains(witch.x, witch.z, witch.witchRitualX, witch.witchRitualZ);
+    witch.witchRitualTime = Math.max(0, witch.witchRitualTime - dt);
+    if (inside) {
+      witch.witchTickTimer += dt;
+      while (witch.witchTickTimer >= WITCH_RITUAL_DRAIN_SEC - 1e-6) {
+        witch.witchTickTimer = Math.max(0, witch.witchTickTimer - WITCH_RITUAL_DRAIN_SEC);
+        const hpBefore = witch.hp;
+        witch.hp = Math.max(1, witch.hp - WITCH_RITUAL_DRAIN_HP);
+        const amount = hpBefore - witch.hp;
+        if (amount > 0) {
+          this.emit({
+            type: 'hp_cost',
+            team: witch.team,
+            x: witch.x,
+            z: witch.z,
+            amount,
+            label: 'RITUAL',
+          });
+        }
       }
-      this.syncWitchBlood(witch);
+    }
+    if (witch.witchRitualTime <= 0) {
+      witch.witchRitualActive = false;
+      this.emit({
+        type: 'skill',
+        team: witch.team,
+        warriorId: witch.warriorId,
+        skillId: 'witch_ritual_end',
+        x: witch.witchRitualX,
+        z: witch.witchRitualZ,
+      });
     }
   }
 
   private tryUseUltimate(fighter: FighterState): void {
     const warrior = getWarriorDefinition(fighter.warriorId);
-    if (fighter.ultCooldown > 0 || fighter.demzoGulpingSunray || isUltActive(fighter, warrior)) return;
+    if (
+      fighter.ultCooldown > 0 ||
+      warrior.ultimate.enabled === false ||
+      fighter.demzoGulpingSunray ||
+      fighter.statuses.stunned > 0 ||
+      isUltActive(fighter, warrior)
+    ) return;
     if (warrior.onUseUltimate(fighter, this)) {
       if (!warrior.ultimate.cooldownOnEnd) {
         fighter.ultCooldown = fighter.ultMaxCooldown;
@@ -3053,16 +3859,62 @@ export class GameSimulation {
       }
       proj.age += dt;
       if (proj.tickTimer !== undefined) proj.tickTimer = Math.max(0, proj.tickTimer - dt);
+      if (proj.wallTickTimer !== undefined) proj.wallTickTimer = Math.max(0, proj.wallTickTimer - dt);
+
+      if (proj.isSkeletonBall) {
+        proj.x = clamp(proj.x + proj.vx * dt, PLAYER_MIN_X, PLAYER_MAX_X);
+        proj.z += proj.vz * dt;
+        const targetZ = proj.lobTargetZ ?? 0;
+        const landed = proj.vz < 0 ? proj.z <= targetZ : proj.z >= targetZ;
+        if (landed) {
+          this.emit({ type: 'skelly_ball_land', team: proj.ownerTeam, x: proj.x, z: targetZ });
+          this.skeletonBallLandsOn(proj, targetZ);
+          this.spawnSkeleton(proj.ownerTeam, proj.x, targetZ, 'q', false, proj.id);
+        } else {
+          activeProjectiles.push(proj);
+        }
+        continue;
+      }
 
       if (proj.isStuckSword) {
-        // Planted sword: a 2.5s ground hazard
+        // Planted sword: ground hazard whose duration counts down while planted
         proj.groundTimer = (proj.groundTimer ?? 0) - dt;
         if (proj.groundTimer <= 0) continue;
+      } else if (proj.stuckWallId !== undefined) {
+        // GK Sword stuck in a Bone Wall: pause remaining ground/planted duration and apply DPS ticks.
+        const wall = this.state.boneWalls.find(
+          (bw) => bw.active && bw.id === proj.stuckWallId,
+        );
+        if (!wall) {
+          if (this.releaseSwordFromWall(proj)) {
+            activeProjectiles.push(proj);
+          }
+          continue;
+        }
+        // Enemy Skeletons touching the wall-stuck GK Sword go straight to heaven
+        const swordTargetTeam: Team = proj.ownerTeam === 0 ? 1 : 0;
+        for (const skel of this.state.skeletons) {
+          if (!skel.active || skel.ownerTeam !== swordTargetTeam) continue;
+          if (this.projectileTouches(proj, skel.x, skel.z, skel.radius)) {
+            this.ascendSkeleton(skel);
+          }
+        }
+        if ((proj.tickTimer ?? 0) <= 1e-6) {
+          if (this.hitGuard.tryAcquire(this.state.tick, proj.id, wall.id, 'sword_wall_tick')) {
+            proj.tickTimer = GK_SWORD_TICK_SEC;
+            this.damageBoneWall(wall, GK_SWORD_TICK_DAMAGE, false);
+          }
+        }
+        // If damageBoneWall broke the wall, releaseSwordsStuckToWall already restored flight or marked despawn.
+        if (proj.stuckWallId === undefined && (proj.groundTimer ?? GK_SWORD_GROUND_SEC) <= 1e-6) {
+          continue;
+        }
+        activeProjectiles.push(proj);
+        continue;
       } else {
         // Shrunk past the burn threshold by a Solar Wind: burned up, gone
         if (this.applySolarWind(proj, dt)) continue;
         if (proj.homingPhase) this.steerHoming(proj, dt);
-        else if (proj.seeking) this.steerSeeking(proj, dt);
         proj.x += proj.vx * dt;
         if (proj.homingPhase) {
           proj.x = clamp(proj.x, -ARENA_HALF_WIDTH + proj.radius, ARENA_HALF_WIDTH - proj.radius);
@@ -3087,14 +3939,21 @@ export class GameSimulation {
         // Smoothly settle mid-air throws toward standard court flight height
         proj.y += (PROJECTILE_SPAWN_Y - proj.y) * Math.min(1, dt * 7);
 
-        // Sacred Sword plants itself just past the far baseline
-        if (proj.isSword && Math.abs(proj.z) >= GK_SWORD_STICK_Z && Math.sign(proj.z) === Math.sign(proj.vz)) {
+        // Sacred Sword plants itself just past the far baseline if a plant & duration remain
+        if (
+          proj.isSword &&
+          (proj.remainingPlants ?? 1) > 0 &&
+          (proj.groundTimer ?? GK_SWORD_GROUND_SEC) > 1e-6 &&
+          Math.abs(proj.z) >= GK_SWORD_STICK_Z &&
+          Math.sign(proj.z) === Math.sign(proj.vz)
+        ) {
           proj.z = Math.sign(proj.z) * GK_SWORD_STICK_Z;
           proj.vx = 0;
           proj.vz = 0;
           proj.isStuckSword = true;
-          proj.groundTimer = GK_SWORD_GROUND_SEC;
-          // Planted: only the 5 dps hazard is left (the 10-dmg flight hit is spent)
+          proj.remainingPlants = Math.max(0, (proj.remainingPlants ?? 1) - 1);
+          proj.groundTimer = proj.groundTimer ?? GK_SWORD_GROUND_SEC;
+          // Planted: only the tick DPS hazard is left (the flight hit is spent)
           proj.damage = GK_SWORD_TICK_DAMAGE;
           this.emit({ type: 'sword_stuck', team: proj.ownerTeam, x: proj.x, z: proj.z });
         }
@@ -3106,17 +3965,147 @@ export class GameSimulation {
 
       const targetTeam: Team = proj.ownerTeam === 0 ? 1 : 0;
       const target = this.state.fighters[targetTeam];
+      const abilityId = getAbilityId(proj);
+      const isHellfire = abilityId === 'hellfire';
+      const isSword = abilityId === 'gk_sword';
 
       if (proj.isStealthEyeball) this.updateEyeballStealth(proj, target, dt);
+
+      // Bone Wall collision (20 HP barrier with DPS exemptions for Hellfire & GK Sword)
+      let blockingWall: BoneWall | null = null;
+      let wallStopsProjectile = false;
+      if (!proj.isStuckSword && proj.stuckWallId === undefined) {
+        for (const bw of this.state.boneWalls) {
+          if (!bw.active || bw.ownerTeam !== targetTeam || proj.boneWallPassedId === bw.id) continue;
+          const projHalfW = proj.halfWidth ?? proj.radius;
+          if (this.boneWallHitsPoint(bw, proj.x, proj.z, projHalfW, proj.radius)) {
+            blockingWall = bw;
+            if (isHellfire) {
+              wallStopsProjectile = false;
+            } else if (isSword) {
+              wallStopsProjectile = proj.damage < bw.hp;
+            } else {
+              const hitDamage = proj.isInk ? INK_BASE_DAMAGE : proj.damage;
+              wallStopsProjectile = hitDamage <= bw.hp;
+            }
+            break;
+          }
+        }
+      }
+
+      // Enemy Skeletons die in 1 hit to any enemy projectile / hazard WITHOUT blocking or stopping it
+      // (a skeleton standing behind a Bone Wall that stops this projectile on this tick is shielded).
+      // GK Sword passing through alive skeletons sends them straight to heaven.
+      const travelDirZ = Math.sign(proj.vz);
+      for (const skel of this.state.skeletons) {
+        if (!skel.active || skel.ownerTeam !== targetTeam) continue;
+        if (blockingWall && wallStopsProjectile && travelDirZ !== 0 && (skel.z - blockingWall.z) * travelDirZ > 0.05) {
+          continue;
+        }
+        if (this.projectileTouches(proj, skel.x, skel.z, skel.radius)) {
+          if (isSword) this.ascendSkeleton(skel);
+          else this.killSkeleton(skel);
+        }
+      }
+
+      if (blockingWall) {
+        const hitZ = blockingWall.z - Math.sign(proj.vz || 1) * blockingWall.halfDepth;
+        if (isHellfire) {
+          // DPS exemption: Hellfire is not absorbed; no damage reduction, shrinks each tick,
+          // and flames out after the 3rd tick (matching Hellfire vs. Winion logic).
+          if ((proj.wallTickTimer ?? 0) <= 1e-6) {
+            if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockingWall.id, 'hellfire_wall_tick')) {
+              this.state.impacts.push({
+                id: this.state.nextEntityId++,
+                x: clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth),
+                y: PROJECTILE_SPAWN_Y,
+                z: hitZ,
+                team: proj.ownerTeam,
+                timer: IMPACT_EFFECT_DURATION_SEC,
+                maxTimer: IMPACT_EFFECT_DURATION_SEC,
+              });
+              this.damageBoneWall(blockingWall, proj.damage, false);
+              if (blockingWall.active) {
+                blockingWall.hellfireBurnTimer = Math.max(blockingWall.hellfireBurnTimer, HELLFIRE_TICK_SEC + 0.15);
+              }
+              // Centralized immunity hooks: Hellfire is damage-reduction immune, NOT size-reduction immune.
+              applyProjectileDamageReduction(proj, 0.5);
+              if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockingWall.id, 'shrink')) {
+                applyProjectileSizeReduction(proj, HELLFIRE_GUARD_SHRINK_MULT);
+              }
+              proj.winionsDestroyed = (proj.winionsDestroyed ?? 0) + 1;
+              proj.wallTickTimer = HELLFIRE_TICK_SEC;
+              if (proj.winionsDestroyed >= HELLFIRE_GUARD_ABSORB) continue;
+            }
+          }
+        } else if (isSword) {
+          // DPS exemption: GK Sword with impact damage < wall.hp sticks to the Bone Wall,
+          // pauses remaining planted/active duration, and applies unreduced DPS until detached.
+          if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockingWall.id, 'wall_hit')) {
+            const wallHpBefore = blockingWall.hp;
+            const impactDamage = proj.damage;
+            this.state.impacts.push({
+              id: this.state.nextEntityId++,
+              x: clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth),
+              y: PROJECTILE_SPAWN_Y,
+              z: hitZ,
+              team: proj.ownerTeam,
+              timer: IMPACT_EFFECT_DURATION_SEC,
+              maxTimer: IMPACT_EFFECT_DURATION_SEC,
+            });
+            // Centralized immunity hooks: GK Sword is immune to both damage and size reduction.
+            applyProjectileDamageReduction(proj, 0.5);
+            applyProjectileSizeReduction(proj, ULT_WINION_SHRINK_MULT);
+            this.damageBoneWall(blockingWall, impactDamage);
+            if (impactDamage < wallHpBefore && blockingWall.active) {
+              proj.stuckWallId = blockingWall.id;
+              proj.savedVx = proj.vx;
+              proj.savedVz = proj.vz;
+              proj.vx = 0;
+              proj.vz = 0;
+              proj.groundTimer = proj.groundTimer ?? GK_SWORD_GROUND_SEC;
+              proj.remainingPlants = proj.remainingPlants ?? 1;
+              proj.tickTimer = GK_SWORD_TICK_SEC;
+              this.emit({ type: 'sword_stuck', team: proj.ownerTeam, x: proj.x, z: proj.z });
+              activeProjectiles.push(proj);
+              continue;
+            }
+            // Impact >= wall.hp (including exact depletion): DPS-exempt ability continues unreduced
+            proj.boneWallPassedId = blockingWall.id;
+          }
+        } else {
+          // Standard / non-exempt projectile vs wall.hp:
+          // - damage < wall.hp: absorb, wall.hp -= damage, stop projectile
+          // - damage === wall.hp: break wall (clearing pool) and consume projectile
+          // - damage > wall.hp: break wall, wall.hp = 0, continue at unreduced damage and size
+          if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockingWall.id, 'wall_hit')) {
+            const wallHpBefore = blockingWall.hp;
+            const hitDamage = proj.isInk ? INK_BASE_DAMAGE : proj.damage;
+            this.state.impacts.push({
+              id: this.state.nextEntityId++,
+              x: clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth),
+              y: PROJECTILE_SPAWN_Y,
+              z: hitZ,
+              team: proj.ownerTeam,
+              timer: IMPACT_EFFECT_DURATION_SEC,
+              maxTimer: IMPACT_EFFECT_DURATION_SEC,
+            });
+            this.damageBoneWall(blockingWall, hitDamage);
+            if (hitDamage <= wallHpBefore) continue;
+            proj.boneWallPassedId = blockingWall.id;
+          }
+        }
+      }
 
       // An enemy Winion bodyguards its Witch: it absorbs the first BASIC attack that touches
       // it and dies (balls, Hex Bolts...). Ultimate-class shots (Hellfire, a raging Boar's
       // boulder) and Winion-tough ones (the Sacred Sword, the Homing Ball) kill each Winion they
-      // touch, halve their damage and size on the 1st kill and are absorbed by the 2nd.
+      // touch; mitigation hooks enforce centralized damage/size reduction immunities.
       let absorbed = false;
       for (const guard of this.state.winions) {
         if (!guard.active || guard.ownerTeam !== targetTeam) continue;
         if (!this.projectileTouches(proj, guard.x, guard.z, guard.radius)) continue;
+        if (!this.hitGuard.tryAcquire(this.state.tick, proj.id, guard.id, 'winion_hit')) continue;
         this.killWinion(guard);
         if (!proj.isUltimate && !proj.winionTough) {
           absorbed = true;
@@ -3124,16 +4113,25 @@ export class GameSimulation {
         }
         const killed = (proj.winionsDestroyed ?? 0) + 1;
         proj.winionsDestroyed = killed;
-        if (killed >= ULT_WINION_ABSORB) {
+        const guardAbsorb = isHellfire ? HELLFIRE_GUARD_ABSORB : ULT_WINION_ABSORB;
+        if (killed >= guardAbsorb) {
           absorbed = true;
           break;
         }
-        // Each Winion it survives halves the damage (once -> 1/2, twice -> absorbed); halves round up (5 -> 3)
-        proj.damage = roundHalfUp(proj.damage * 0.5);
-        // ...and shrinks the whole shot (width, depth and, in the render, height)
-        proj.sizeMult = (proj.sizeMult ?? 1) * ULT_WINION_SHRINK_MULT;
-        proj.radius *= ULT_WINION_SHRINK_MULT;
-        if (proj.halfWidth !== undefined) proj.halfWidth *= ULT_WINION_SHRINK_MULT;
+        // Centralized immunity-checked mitigation (hellfire & gk_sword exempt from dmg reduction; gk_sword exempt from size reduction)
+        if (this.hitGuard.tryAcquire(this.state.tick, proj.id, guard.id, 'damage')) {
+          applyProjectileDamageReduction(proj, 0.5);
+        }
+        const shrinkMult = isHellfire ? HELLFIRE_GUARD_SHRINK_MULT : ULT_WINION_SHRINK_MULT;
+        if (this.hitGuard.tryAcquire(this.state.tick, proj.id, guard.id, 'shrink')) {
+          applyProjectileSizeReduction(proj, shrinkMult);
+        }
+        this.deflectSurvivingProjectile(
+          proj,
+          guard.x,
+          WINION_SURVIVING_HIT_DEFLECT_DISTANCE,
+          WINION_SURVIVING_HIT_DEFLECT_DEG,
+        );
       }
       if (absorbed) continue;
       const dx = proj.x - target.x;
@@ -3154,6 +4152,7 @@ export class GameSimulation {
         if (!proj.dodgedBy) {
           proj.dodgedBy = true;
           target.dodgesCount += 1;
+          this.healCatLeapDodge(target, `projectile:${proj.id}`);
           this.emit({
             type: 'dodge',
             team: target.team,
@@ -3169,11 +4168,46 @@ export class GameSimulation {
       const attacker = this.state.fighters[proj.ownerTeam];
       const persistent = proj.pierce === true || proj.burnShared === true;
 
+      // Hellfire wears down Aegis like another guard: it is not returned, shrinks per hit
+      // (exempt from damage reduction via centralized immunity hook), and skews aside.
+      if (target.gkShieldUp && isHellfire && !proj.isStuckSword) {
+        if (!this.hitGuard.tryAcquire(this.state.tick, proj.id, target.team, 'aegis_hit')) {
+          activeProjectiles.push(proj);
+          continue;
+        }
+        this.startAegisParry(target);
+        this.emit({ type: 'shield_deflect', team: target.team, x: proj.x, z: proj.z });
+        // (Visual) the shield shoves the column back up the court; a surviving one swings it aside below
+        const shoveZ = target.team === 0 ? -1 : 1;
+        this.swingAegis(target, -proj.vx, shoveZ * Math.max(0.1, Math.abs(proj.vz)));
+        const guardHits = (proj.winionsDestroyed ?? 0) + 1;
+        if (guardHits >= HELLFIRE_GUARD_ABSORB) continue;
+        proj.winionsDestroyed = guardHits;
+        applyProjectileDamageReduction(proj, 0.5);
+        if (this.hitGuard.tryAcquire(this.state.tick, proj.id, target.team, 'shrink')) {
+          applyProjectileSizeReduction(proj, HELLFIRE_GUARD_SHRINK_MULT);
+        }
+        this.deflectSurvivingProjectile(
+          proj,
+          target.x,
+          BONE_WALL_SURVIVING_HIT_DEFLECT_DISTANCE,
+          BONE_WALL_SURVIVING_HIT_DEFLECT_DEG,
+          target.radius,
+        );
+        // (Visual) it carries on past him, knocked to one side: the shield swings out that side
+        this.swingAegis(target, proj.vx, shoveZ * Math.abs(proj.vz));
+        activeProjectiles.push(proj);
+        continue;
+      }
+
+      // Flicking Hellfire burns Hentopius; its returned column does not damage Demzo on impact.
+      if (proj.flickedHellfire) {
+        continue;
+      }
+
       // Armed Flick: bat the first flying projectile (Hellfire included) at the opponent
       if (target.tentacleFlickArmed && !proj.isStuckSword) {
         this.flickProjectile(proj, target);
-        // The original caster can be burned right away
-        if (proj.burnShared) attacker.hellfireTickTimer = 0;
         this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
         this.emit({ type: 'tentacle_deflect', team: target.team, x: proj.x, z: proj.z, kind: 'projectile' });
         activeProjectiles.push(proj);
@@ -3184,8 +4218,7 @@ export class GameSimulation {
       // first hit starts a 2s window in which every ball is parried. Planted swords excepted.
       if (target.gkShieldUp && !proj.unblockableByShield && !proj.isStuckSword) {
         this.aegisParryProjectile(proj, target);
-        // A parried Hellfire column can burn its caster right away
-        if (proj.burnShared) attacker.hellfireTickTimer = 0;
+        this.swingAegis(target, proj.vx, proj.vz);
         this.startAegisParry(target);
         this.emit({ type: 'shield_deflect', team: target.team, x: proj.x, z: proj.z });
         activeProjectiles.push(proj);
@@ -3197,8 +4230,11 @@ export class GameSimulation {
         const ready = proj.burnShared ? target.hellfireTickTimer <= 0 : (proj.tickTimer ?? 0) <= 0;
         activeProjectiles.push(proj);
         if (!ready) continue;
+        if (!this.hitGuard.tryAcquire(this.state.tick, proj.id, target.team, 'damage')) continue;
         if (proj.burnShared) target.hellfireTickTimer = HELLFIRE_TICK_SEC;
         else proj.tickTimer = GK_SWORD_TICK_SEC;
+      } else if (!this.hitGuard.tryAcquire(this.state.tick, proj.id, target.team, 'damage')) {
+        continue;
       }
 
       // Ink glob: 1 dmg (+1 per Ink stack already on the target, like every hit)
@@ -3216,6 +4252,21 @@ export class GameSimulation {
       this.state.impacts.push(impact);
 
       this.dealDamage(attacker, target, damage, proj.damageType, impact.x, impact.z, true);
+      if (proj.isStealthEyeball && attacker.warriorId === 'witch') {
+        const hpBefore = attacker.hp;
+        attacker.hp = Math.min(attacker.maxHp, attacker.hp + WINION_EYEBALL_HEAL);
+        const amount = attacker.hp - hpBefore;
+        if (amount > 0) {
+          this.emit({
+            type: 'witch_heal',
+            team: attacker.team,
+            x: attacker.x,
+            z: attacker.z,
+            amount,
+            label: 'WINION',
+          });
+        }
+      }
       this.applyProjectileEffects(proj, target);
       // Sacred Sword: only its first hit deals the full GK_SWORD_HIT_DAMAGE; then it ticks for 5
       if (proj.isSword) proj.damage = GK_SWORD_TICK_DAMAGE;
@@ -3237,10 +4288,948 @@ export class GameSimulation {
     this.state.impacts = remaining;
   }
 
+  /**
+   * Skelly Belly Q: lobs a bone-cluster Skeleton Ball along his throw lane, high over everything,
+   * past the center line to SKELLY_BALL_LAND_Z in the enemy half (the line a raging Boar holds).
+   * Where it lands it breaks open and spawns 1 Skeleton.
+   */
+  public spawnSkeletonBall(fighter: FighterState): Projectile {
+    const proj = this.spawnProjectile(fighter, {
+      offsetX: 0,
+      visualType: 'skelly_ball',
+      damage: SKELLY_BALL_DAMAGE,
+      speed: SKELLY_BALL_SPEED,
+      radius: SKELLY_BALL_RADIUS,
+    });
+    proj.isSkeletonBall = true;
+    proj.lobStartZ = proj.z;
+    proj.lobTargetZ = fighter.facingZ * SKELLY_BALL_LAND_Z;
+    return proj;
+  }
+
+  /**
+   * A Skeleton Ball coming down on the enemy deals its damage (in practice a raging Boar holding the
+   * line it lands on: everyone else stands at their baseline). The Skeleton is summoned either way.
+   * An immune fighter (a Boar still dashing in) lets it land beside him, like any dodged ball.
+   */
+  private skeletonBallLandsOn(proj: Projectile, landZ: number): void {
+    if (this.state.status !== 'playing') return;
+    const target = this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
+    const dx = proj.x - target.x;
+    const dz = landZ - target.z;
+    const reach = proj.radius + target.radius;
+    if (dx * dx + dz * dz > reach * reach) return;
+    if (this.isInvulnerable(target)) {
+      target.dodgesCount += 1;
+      this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
+      return;
+    }
+    const impact: ImpactEffectState = {
+      id: this.state.nextEntityId++,
+      x: (proj.x + target.x) * 0.5,
+      y: PROJECTILE_SPAWN_Y,
+      z: (landZ + target.z) * 0.5,
+      team: proj.ownerTeam,
+      timer: IMPACT_EFFECT_DURATION_SEC,
+      maxTimer: IMPACT_EFFECT_DURATION_SEC,
+    };
+    this.state.impacts.push(impact);
+    this.dealDamage(this.state.fighters[proj.ownerTeam], target, proj.damage, proj.damageType, impact.x, impact.z, true);
+    this.applyProjectileEffects(proj, target);
+  }
+
+  /**
+   * Skelly Belly W: raises a 20 HP Bone Wall in front of him lasting up to BONE_WALL_DURATION_SEC,
+   * spawning BONE_WALL_SPAWN_SKELETONS (2) Skeletons when destroyed or expired (single trigger).
+   */
+  public summonBoneWall(fighter: FighterState): boolean {
+    const base = fighter.team * BONE_WALL_MAX_PER_TEAM;
+    let wall: BoneWall | null = null;
+    for (let k = 0; k < BONE_WALL_MAX_PER_TEAM; k++) {
+      const candidate = this.state.boneWalls[base + k];
+      if (!candidate.active) {
+        wall = candidate;
+        break;
+      }
+    }
+    if (!wall) return false;
+    const x = clamp(fighter.x, PLAYER_MIN_X, PLAYER_MAX_X);
+    const z = clamp(
+      fighter.z + fighter.facingZ * BONE_WALL_FORWARD_OFFSET,
+      -ARENA_HALF_LENGTH + 0.6,
+      ARENA_HALF_LENGTH - 0.6,
+    );
+    wall.id = this.state.nextEntityId++;
+    wall.active = true;
+    wall.ownerTeam = fighter.team;
+    wall.x = x;
+    wall.z = z;
+    wall.halfWidth = BONE_WALL_HALF_WIDTH;
+    wall.halfDepth = BONE_WALL_HALF_DEPTH;
+    wall.hp = BONE_WALL_MAX_HP;
+    wall.maxHp = BONE_WALL_MAX_HP;
+    wall.wallBroken = false;
+    wall.age = 0;
+    wall.maxDuration = BONE_WALL_DURATION_SEC;
+    wall.hitFlashTimer = 0;
+    wall.hellfireBurnTimer = 0;
+    wall.hellfireBurnTickTimer = 0;
+    fighter.throwAnimTimer = THROW_ANIM_DURATION_SEC;
+    this.emit({ type: 'bone_wall_up', team: fighter.team, x, z });
+    return true;
+  }
+
+  private damageBoneWall(wall: BoneWall, damage: number, hitstop = true): void {
+    if (!wall.active || wall.wallBroken || damage <= 0) return;
+    wall.hp = Math.max(0, wall.hp - damage);
+    wall.hitFlashTimer = 0.22;
+    if (hitstop || wall.hp <= 1e-6) {
+      this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC * 0.65);
+    }
+    if (wall.hp <= 1e-6) {
+      this.destroyBoneWall(wall, false);
+    } else {
+      this.emit({
+        type: 'bone_wall_hit',
+        team: wall.ownerTeam,
+        x: wall.x,
+        z: wall.z,
+        hpLeft: wall.hp,
+        damage,
+      });
+    }
+  }
+
+  /** Detaches a single GK Sword from a broken/expired Bone Wall; returns false if no duration remains. */
+  private releaseSwordFromWall(proj: Projectile): boolean {
+    const wallId = proj.stuckWallId;
+    if (wallId === undefined) return true;
+    proj.stuckWallId = undefined;
+    proj.boneWallPassedId = wallId;
+    const remaining = proj.groundTimer ?? GK_SWORD_GROUND_SEC;
+    if (remaining <= 1e-6) return false;
+    proj.vx = proj.savedVx ?? 0;
+    proj.vz = proj.savedVz ?? (proj.ownerTeam === 0 ? -1 : 1) * GK_SWORD_SPEED;
+    proj.savedVx = undefined;
+    proj.savedVz = undefined;
+    proj.remainingPlants = proj.remainingPlants ?? 1;
+    proj.tickTimer = 0;
+    return true;
+  }
+
+  /** Releases all GK Swords currently stuck on `wallId` without mutating the projectiles array during iteration. */
+  private releaseSwordsStuckToWall(wallId: number): void {
+    for (const proj of this.state.projectiles) {
+      if (proj.stuckWallId !== wallId) continue;
+      if (!this.releaseSwordFromWall(proj)) {
+        // Mark for immediate removal on next projectile pass without splicing mid-loop
+        proj.isStuckSword = true;
+        proj.groundTimer = 0;
+      }
+    }
+  }
+
+  private destroyBoneWall(wall: BoneWall, expired: boolean): void {
+    if (!wall.active || wall.wallBroken) return;
+    if (!this.hitGuard.tryAcquire(this.state.tick, 0, wall.id, 'spawn')) return;
+    wall.wallBroken = true;
+    wall.hp = 0;
+    const { ownerTeam, x, z, id } = wall;
+    wall.active = false;
+    wall.hellfireBurnTimer = 0;
+    wall.hellfireBurnTickTimer = 0;
+    // Clear any Sunray truncation pointing at this wall
+    for (const f of this.state.fighters) {
+      if (f.sunrayWallId === id) {
+        f.sunrayWallId = 0;
+        f.sunrayWallDistance = 0;
+      }
+    }
+    this.releaseSwordsStuckToWall(id);
+    this.emit({ type: 'bone_wall_break', team: ownerTeam, x, z, expired });
+    // Spawn 2 Skeletons across the broken wall footprint
+    const spread = 0.85;
+    for (let i = 0; i < BONE_WALL_SPAWN_SKELETONS; i++) {
+      const offset = BONE_WALL_SPAWN_SKELETONS === 2 ? (i === 0 ? -spread : spread) : 0;
+      this.spawnSkeleton(ownerTeam, x + offset, z, 'w', false, 0);
+    }
+  }
+
+  private updateBoneWalls(dt: number): void {
+    if (this.state.status !== 'playing') return;
+    for (const wall of this.state.boneWalls) {
+      if (!wall.active) continue;
+      wall.hitFlashTimer = Math.max(0, wall.hitFlashTimer - dt);
+      wall.hellfireBurnTimer = Math.max(0, wall.hellfireBurnTimer - dt);
+      wall.age += dt;
+      if (wall.age >= wall.maxDuration) {
+        this.destroyBoneWall(wall, true);
+      }
+    }
+  }
+
+  /**
+   * Drops a Skull Marker for Requiem in the `transitioning` state (0.5s burying transition that
+   * blocks revive and blocks Hellfire burn start). At most SKULL_MAX_PER_TEAM lie on the field per
+   * team: one more and the skull deepest in Skelly Belly's own half flies to heaven to make room.
+   */
+  private spawnSkullMarker(team: Team, x: number, z: number, dirX = 0, dirZ: number = team === 0 ? -1 : 1): void {
+    const base = team * SKULL_MAX_PER_TEAM;
+    const sx = clamp(x, -ARENA_HALF_WIDTH + 0.35, ARENA_HALF_WIDTH - 0.35);
+    const sz = clamp(z, -ARENA_HALF_LENGTH + 0.4, ARENA_HALF_LENGTH - 0.4);
+    let slot: SkullMarker | null = null;
+    for (let k = 0; k < SKULL_MAX_PER_TEAM; k++) {
+      const sk = this.state.skulls[base + k];
+      if (!sk.active) {
+        slot = sk;
+        break;
+      }
+    }
+    if (!slot) {
+      // Depth into his own half: bigger = nearer his baseline
+      const homeSign = Math.sign(team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z);
+      let deepest: SkullMarker | null = null;
+      let deepestDepth = sz * homeSign;
+      for (let k = 0; k < SKULL_MAX_PER_TEAM; k++) {
+        const sk = this.state.skulls[base + k];
+        const depth = sk.z * homeSign;
+        if (depth > deepestDepth) {
+          deepestDepth = depth;
+          deepest = sk;
+        }
+      }
+      if (!deepest) {
+        this.emit({ type: 'heaven_ascension', team, x: sx, z: sz });
+        return;
+      }
+      deepest.active = false;
+      deepest.state = 'skull';
+      deepest.transitionTimer = 0;
+      deepest.burnTimer = 0;
+      this.emit({ type: 'heaven_ascension', team, x: deepest.x, z: deepest.z });
+      slot = deepest;
+    }
+    slot.id = this.state.nextEntityId++;
+    slot.active = true;
+    slot.ownerTeam = team;
+    slot.x = sx;
+    slot.z = sz;
+    slot.age = 0;
+    slot.state = 'transitioning';
+    slot.transitionTimer = SKULL_TRANSITION_SEC;
+    slot.burnTimer = 0;
+    slot.dirX = dirX;
+    slot.dirZ = dirZ;
+  }
+
+  /**
+   * Advances Skull lifecycle:
+   *  - transitioning (0.5s): blocks revive and Hellfire ignition
+   *  - skull: eligible for revive or Hellfire ignition
+   *  - burning (1.0s continuous Hellfire exposure): transitions to terminal 'cremated'
+   *  - cremated: terminal state (active = false, emits 'skull_cremated')
+   */
+  private updateSkulls(dt: number): void {
+    if (this.state.status !== 'playing') return;
+    for (const sk of this.state.skulls) {
+      if (!sk.active || sk.state === 'cremated') continue;
+      sk.age += dt;
+      let burnDt = dt;
+
+      if (sk.state === 'transitioning') {
+        const prevTransition = sk.transitionTimer;
+        sk.transitionTimer = Math.max(0, sk.transitionTimer - dt);
+        if (sk.transitionTimer > 1e-6) continue;
+        sk.transitionTimer = 0;
+        sk.state = 'skull';
+        burnDt = Math.max(0, dt - prevTransition);
+        if (burnDt <= 1e-6) continue;
+      }
+
+      // Check continuous exposure to any enemy Hellfire column (single-tick guarded per skull)
+      let exposedToHellfire = false;
+      for (const proj of this.state.projectiles) {
+        if (proj.ownerTeam === sk.ownerTeam || proj.flickedHellfire) continue;
+        if (getAbilityId(proj) !== 'hellfire') continue;
+        if (this.projectileTouches(proj, sk.x, sk.z, SKULL_RADIUS)) {
+          exposedToHellfire = true;
+          break;
+        }
+      }
+
+      if (exposedToHellfire) {
+        if (!this.hitGuard.tryAcquire(this.state.tick, 0, sk.id, 'hellfire_skull_burn')) continue;
+        sk.state = 'burning';
+        sk.burnTimer += burnDt;
+        if (sk.burnTimer >= SKULL_BURN_SEC - 1e-6) {
+          sk.burnTimer = SKULL_BURN_SEC;
+          sk.state = 'cremated';
+          sk.active = false;
+          this.emit({ type: 'skull_cremated', team: sk.ownerTeam, x: sk.x, z: sk.z });
+        }
+      } else if (sk.state === 'burning') {
+        sk.state = 'skull';
+        sk.burnTimer = 0;
+      }
+    }
+  }
+
+  private spawnSkeleton(
+    team: Team,
+    x: number,
+    z: number,
+    sourceSlot: SkeletonSourceSlot,
+    revived: boolean,
+    sourceProjId: number,
+  ): Skeleton {
+    const base = team * SKELETON_MAX_PER_TEAM;
+    let skel: Skeleton | null = null;
+    for (let k = 0; k < SKELETON_MAX_PER_TEAM; k++) {
+      const candidate = this.state.skeletons[base + k];
+      if (!candidate.active) {
+        skel = candidate;
+        break;
+      }
+    }
+    if (!skel) {
+      // Pool full: recycle oldest active skeleton deterministically without heap allocation
+      let oldest = this.state.skeletons[base];
+      for (let k = 1; k < SKELETON_MAX_PER_TEAM; k++) {
+        const candidate = this.state.skeletons[base + k];
+        if (candidate.id < oldest.id) oldest = candidate;
+      }
+      skel = oldest;
+    }
+
+    const owner = this.state.fighters[team];
+    const opponent = this.getOpponent(owner);
+    const forward = owner.facingZ;
+    const dx = opponent.x - x;
+    const dzAhead = Math.max(1.5, (this.skillTargetZ(opponent) - z) * forward);
+    const maxAngle = (SKELETON_MAX_CHARGE_DEG * Math.PI) / 180;
+    const angle = clamp(Math.atan2(dx, dzAhead), -maxAngle, maxAngle);
+
+    skel.id = this.state.nextEntityId++;
+    skel.active = true;
+    skel.ownerTeam = team;
+    skel.sourceSlot = sourceSlot;
+    skel.sourceProjId = sourceProjId;
+    skel.x = clamp(x, -ARENA_HALF_WIDTH + SKELETON_RADIUS, ARENA_HALF_WIDTH - SKELETON_RADIUS);
+    skel.z = clamp(z, -ARENA_HALF_LENGTH + 0.35, ARENA_HALF_LENGTH - 0.35);
+    skel.dirX = Math.sin(angle);
+    skel.dirZ = forward * Math.cos(angle);
+    skel.hp = SKELETON_HP;
+    skel.radius = SKELETON_RADIUS;
+    skel.latched = false;
+    skel.swingTimer = SKELETON_FIRST_SWING_SEC;
+    skel.hitCount = 0;
+    skel.swingAnimTimer = 0;
+    skel.age = 0;
+    skel.revived = revived;
+    skel.frontSlot = null;
+    skel.queueLane = null;
+    skel.sizeMult = 1;
+    skel.windShrinkTimer = 0;
+    return skel;
+  }
+
+  /**
+   * Slain (an enemy attack, or crumbling after its last sword hit). A first death drops a persistent
+   * Skull Marker at the spot for Requiem; a skeleton Requiem already raised is taken to heaven instead.
+   */
+  private killSkeleton(skel: Skeleton): void {
+    if (!skel.active) return;
+    if (skel.revived) {
+      this.ascendSkeleton(skel);
+      return;
+    }
+    const { ownerTeam, x, z, dirX, dirZ } = skel;
+    skel.hp = 0;
+    skel.active = false;
+    skel.latched = false;
+    skel.frontSlot = null;
+    skel.queueLane = null;
+    this.spawnSkullMarker(ownerTeam, x, z, dirX, dirZ);
+    this.emit({ type: 'skeleton_death', team: ownerTeam, x, z });
+  }
+
+  /** Taken to Heaven (a Q / W skeleton past the far end unlatched, after 2 max hits, GK Sword, Flick, Aegis, or a raised one dying): NO Skull Marker left */
+  private ascendSkeleton(skel: Skeleton): void {
+    if (!skel.active) return;
+    const { ownerTeam, x, z } = skel;
+    skel.hp = 0;
+    skel.active = false;
+    skel.latched = false;
+    skel.frontSlot = null;
+    skel.queueLane = null;
+    this.emit({ type: 'heaven_ascension', team: ownerTeam, x, z });
+  }
+
+  /** Sunray burns through enemy skeletons in 1 hit without deflecting or stopping the beam */
+  private killSkeletonsInSunray(sun: FighterState, foe: FighterState): void {
+    if (foe.demzoGulpingSunray) return;
+    const beam = fighterSunrayBeam(sun, foe);
+    for (const skel of this.state.skeletons) {
+      if (!skel.active || skel.ownerTeam !== foe.team) continue;
+      if (sunrayHitsBody(beam, skel.x, skel.z, skel.radius)) {
+        this.killSkeleton(skel);
+      }
+    }
+  }
+
+  /** Dedicated melee hit point so skill-sim attributes Q / W / E skeleton sword damage cleanly */
+  private skeletonSwingHit(owner: FighterState, target: FighterState, skel: Skeleton): void {
+    const impact: ImpactEffectState = {
+      id: this.state.nextEntityId++,
+      x: (skel.x + target.x) * 0.5,
+      y: PROJECTILE_SPAWN_Y * 0.75,
+      z: (skel.z + target.z) * 0.5,
+      team: skel.ownerTeam,
+      timer: IMPACT_EFFECT_DURATION_SEC,
+      maxTimer: IMPACT_EFFECT_DURATION_SEC,
+    };
+    this.state.impacts.push(impact);
+    this.dealDamage(owner, target, SKELETON_DAMAGE, 'standard', impact.x, impact.z, true);
+    // After 2 max hits, send the Skeleton straight to heaven (no skull marker)
+    skel.hitCount += 1;
+    if (skel.hitCount >= SKELETON_MAX_HITS) this.ascendSkeleton(skel);
+  }
+
+  /** Point-vs-C-shaped Bone Wall collision, using five curved femur segments. */
+  private boneWallHitsPoint(
+    wall: BoneWall,
+    x: number,
+    z: number,
+    radiusX: number,
+    radiusZ: number = radiusX,
+  ): boolean {
+    const owner = this.state.fighters[wall.ownerTeam];
+    const xs = [-1.0, -0.5, 0, 0.5, 1.0];
+    for (let i = 0; i < xs.length; i++) {
+      const normalized = Math.abs(xs[i]) / 1.0;
+      const segmentZ = wall.z + owner.facingZ * (0.22 - normalized * 0.16);
+      const segmentX = wall.x + xs[i] * (wall.halfWidth / 1.25);
+      if (
+        Math.abs(x - segmentX) <= 0.18 * (wall.halfWidth / 1.25) + radiusX &&
+        Math.abs(z - segmentZ) <= wall.halfDepth + radiusZ
+      ) return true;
+    }
+    return false;
+  }
+
+  /**
+   * An enemy guard in front of the skeleton's target stops it like a basic attack (it dies; it is
+   * never sent back): an enemy Bone Wall it walks into (the wall takes a hit), or an enemy Mr.
+   * Eyeball it touches (both die). Returns true when it died.
+   */
+  private stopSkeletonInGuard(skel: Skeleton, target: FighterState): boolean {
+    for (const bw of this.state.boneWalls) {
+      if (!bw.active || bw.ownerTeam !== target.team) continue;
+      if (this.boneWallHitsPoint(bw, skel.x, skel.z, skel.radius)) {
+        this.killSkeleton(skel);
+        this.damageBoneWall(bw, SKELETON_DAMAGE);
+        return true;
+      }
+    }
+    for (const guard of this.state.winions) {
+      if (!guard.active || guard.ownerTeam !== target.team) continue;
+      if (Math.hypot(skel.x - guard.x, skel.z - guard.z) <= guard.radius + skel.radius) {
+        this.killSkeleton(skel);
+        this.killWinion(guard);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * An enemy Solar Wind crawls a skeleton inside its field to SOLAR_WIND_SPEED_MULT of its speed
+   * (no damage). Armed, it is set off by a skeleton walking in, as by a ball. Returns the multiplier.
+   */
+  private skeletonWindMult(skel: Skeleton, target: FighterState, dt: number): number {
+    if (!target.sunWindArmed || target.hp <= 0) return 1;
+    const dx = skel.x - target.x;
+    const dz = skel.z - target.z;
+    if (dx * dx + dz * dz > SOLAR_WIND_RADIUS * SOLAR_WIND_RADIUS) return 1;
+    if (target.sunWindTimer <= 0) {
+      target.sunWindTimer = SOLAR_WIND_DURATION_SEC;
+      this.emit({ type: 'solar_wind', team: target.team, x: target.x, z: target.z });
+    }
+    skel.windShrinkTimer += dt;
+    while (skel.windShrinkTimer >= SOLAR_WIND_SHRINK_SEC - 1e-6) {
+      skel.windShrinkTimer -= SOLAR_WIND_SHRINK_SEC;
+      skel.sizeMult *= SOLAR_WIND_SHRINK_MULT;
+      skel.radius *= SOLAR_WIND_SHRINK_MULT;
+      if (skel.radius < SKELETON_SOLAR_WIND_MIN_RADIUS) {
+        this.emit({
+          type: 'wind_burn',
+          team: skel.ownerTeam,
+          x: skel.x,
+          z: skel.z,
+          size: skel.radius,
+          kind: 'projectile',
+        });
+        this.killSkeleton(skel);
+        break;
+      }
+    }
+    return SOLAR_WIND_SPEED_MULT;
+  }
+
+  /**
+   * A skeleton reaching its target (or latched on it) while an armed Flick or a raised Divine
+   * Aegis is up is batted / parried away and sent to heaven, never back to its owner.
+   * The Flick is spent; the Aegis counts it as a parried hit. Returns true when it died.
+   */
+  private parrySkeleton(skel: Skeleton, target: FighterState): boolean {
+    if (target.tentacleFlickArmed) {
+      target.tentacleFlickDir = skel.x >= target.x ? 1 : -1;
+      target.tentacleFlickTimer = FLICK_ANIM_SEC;
+      this.spendFlick(target);
+      this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
+      this.emit({ type: 'tentacle_deflect', team: target.team, x: skel.x, z: skel.z, kind: 'projectile' });
+      this.ascendSkeleton(skel);
+      return true;
+    }
+    if (target.gkShieldUp) {
+      this.startAegisParry(target, true, false);
+      // (Visual) the shield bats the skeleton away
+      this.swingAegis(target, skel.x - target.x, skel.z - target.z);
+      this.emit({ type: 'shield_deflect', team: target.team, x: skel.x, z: skel.z });
+      this.ascendSkeleton(skel);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * In melee reach of its target: parried away (dies), or it latches on. Its first swing comes
+   * quickly; a Requiem-raised skeleton latching on again keeps the swing rhythm it had.
+   */
+  private engageSkeleton(skel: Skeleton, target: FighterState): void {
+    if (this.parrySkeleton(skel, target)) return;
+    const laneCounts: Record<'center' | 'left' | 'right', number> = { center: 0, left: 0, right: 0 };
+    let frontCount = 0;
+    for (const other of this.state.skeletons) {
+      if (
+        other.active &&
+        other.ownerTeam === skel.ownerTeam &&
+        other.latched &&
+        (other.frontSlot === 'center' || other.frontSlot === 'left' || other.frontSlot === 'right')
+      ) {
+        frontCount++;
+        laneCounts[other.frontSlot]++;
+      }
+    }
+    if (frontCount >= SKELETON_MAX_FRONT_SLOTS) {
+      skel.frontSlot = 'queue';
+      const lanes: ('center' | 'left' | 'right')[] = ['center', 'left', 'right'];
+      lanes.sort((a, b) => laneCounts[a] - laneCounts[b] || (a === 'center' ? -1 : b === 'center' ? 1 : 0));
+      skel.queueLane = lanes[0];
+      skel.latched = false;
+      return;
+    }
+    if (laneCounts.center === 0) skel.frontSlot = 'center';
+    else if (laneCounts.left === 0) skel.frontSlot = 'left';
+    else if (laneCounts.right === 0) skel.frontSlot = 'right';
+    else {
+      const available: ('center' | 'left' | 'right')[] = ['left', 'right', 'center'];
+      skel.frontSlot = available.sort((a, b) => laneCounts[a] - laneCounts[b])[0];
+    }
+    skel.queueLane = null;
+    skel.latched = true;
+    skel.swingTimer = Math.max(skel.swingTimer, SKELETON_FIRST_SWING_SEC);
+  }
+
+  /** A step toward the target, stopping at arm's length (a hunter goes any way it has to) */
+  private stepSkeletonToward(skel: Skeleton, target: FighterState, step: number, forward: number, anyWay: boolean): void {
+    const dx = target.x - skel.x;
+    const dz = target.z - skel.z;
+    const dist = Math.hypot(dx, dz);
+    const standoff = skel.radius + target.radius + 0.04;
+    if (dist <= standoff || dist < 1e-6) return;
+    const move = Math.min(step, dist - standoff);
+    const nx = dx / dist;
+    const nz = dz / dist;
+    skel.x = clamp(skel.x + nx * move, -ARENA_HALF_WIDTH + skel.radius, ARENA_HALF_WIDTH - skel.radius);
+    if (anyWay) {
+      skel.z = clamp(skel.z + nz * move, -ARENA_HALF_LENGTH + 0.35, ARENA_HALF_LENGTH - 0.35);
+      skel.dirX = nx;
+      skel.dirZ = nz;
+      return;
+    }
+    if (nz * forward > 0) {
+      skel.z += nz * move;
+    }
+    const fLen = Math.hypot(nx, Math.max(0.15, nz * forward));
+    skel.dirX = nx / fLen;
+    skel.dirZ = forward * (Math.max(0.15, nz * forward) / fLen);
+  }
+
+  /** Fill vacant frontal slots from the nearest queued skeletons, without exceeding three latches. */
+  private promoteWaitingSkeletons(target: FighterState): void {
+    if (this.isInvulnerable(target) || target.hp <= 0) return;
+    const occupied: Record<'center' | 'left' | 'right', Skeleton | null> = {
+      center: null,
+      left: null,
+      right: null,
+    };
+    for (const skel of this.state.skeletons) {
+      if (
+        skel.active &&
+        skel.ownerTeam !== target.team &&
+        skel.latched &&
+        skel.frontSlot &&
+        skel.frontSlot !== 'queue'
+      ) {
+        occupied[skel.frontSlot] = skel;
+      }
+    }
+    for (const lane of ['center', 'left', 'right'] as const) {
+      if (occupied[lane]) continue;
+      let waiter: Skeleton | null = null;
+      let nearestSq = Infinity;
+      for (const skel of this.state.skeletons) {
+        if (
+          !skel.active ||
+          skel.ownerTeam === target.team ||
+          skel.ownerTeam !== this.getOpponent(target).team ||
+          skel.frontSlot !== 'queue' ||
+          skel.queueLane !== lane
+        ) continue;
+        const d2 = Math.hypot(skel.x - target.x, skel.z - target.z);
+        if (d2 < nearestSq) {
+          nearestSq = d2;
+          waiter = skel;
+        }
+      }
+      if (waiter) {
+        waiter.frontSlot = lane;
+        waiter.queueLane = null;
+        waiter.latched = true;
+        waiter.swingTimer = Math.max(waiter.swingTimer, SKELETON_FIRST_SWING_SEC);
+      }
+    }
+  }
+
+  /**
+   * Skeletons: a Q / W skeleton charges forward (gently drifting toward its target's lane, never
+   * backward), latches in reach and swings, and is taken to heaven past the enemy baseline or once
+   * its target gets away. A Requiem-raised one hunts: it walks straight at its target, lets go and
+   * chases again when the target gets away, and never walks off - it only dies when something hits
+   * it or once it has landed its last swing.
+   */
+  private updateSkeletons(dt: number): void {
+    if (this.state.status !== 'playing') return;
+    const maxAngle = (SKELETON_MAX_CHARGE_DEG * Math.PI) / 180;
+    for (const skel of this.state.skeletons) {
+      if (!skel.active) continue;
+      skel.age += dt;
+      skel.swingAnimTimer = Math.max(0, skel.swingAnimTimer - dt);
+
+      const owner = this.state.fighters[skel.ownerTeam];
+      const target = this.getOpponent(owner);
+      this.promoteWaitingSkeletons(target);
+      const forward = owner.facingZ;
+      const hunter = skel.revived;
+      const isCatLeaping = target.warriorId === 'cat' && target.jumpTimer > 0;
+      const requiemForcedChase = hunter || owner.skellyRequiem;
+
+      // The target's guards stop it too: an enemy Bone Wall, Mr. Eyeball
+      if (this.stopSkeletonInGuard(skel, target)) continue;
+      // Requiem boosts its speed; an enemy Solar Wind crawls it
+      const speed =
+        SKELETON_SPEED * (owner.skellyRequiem ? REQUIEM_SKELETON_SPEED_MULT : 1) * this.skeletonWindMult(skel, target, dt);
+      if (!skel.active) continue;
+
+      if (skel.frontSlot === 'queue') {
+        if (isCatLeaping) {
+          // Cat Leap never clings/holds queued skeletons: detach and continue forward (unless Requiem chases)
+          skel.frontSlot = null;
+          skel.queueLane = null;
+          if (!requiemForcedChase && skel.dirZ * forward <= 0.25) {
+            skel.dirX = 0;
+            skel.dirZ = forward;
+          }
+        } else {
+          const laneX =
+            skel.queueLane === 'left'
+              ? target.x - SKELETON_FRONT_X_SPREAD
+              : skel.queueLane === 'right'
+                ? target.x + SKELETON_FRONT_X_SPREAD
+                : target.x;
+          let behindZ = target.z - target.facingZ * (SKELETON_FRONT_DEPTH + SKELETON_QUEUE_DEPTH);
+          for (const front of this.state.skeletons) {
+            if (
+              front.active &&
+              front.ownerTeam === skel.ownerTeam &&
+              front.latched &&
+              front.frontSlot === skel.queueLane
+            ) {
+              behindZ = front.z - target.facingZ * SKELETON_QUEUE_DEPTH;
+              break;
+            }
+          }
+          const dx = laneX - skel.x;
+          const dz = behindZ - skel.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.05) {
+            const move = Math.min(speed * dt, dist);
+            skel.x = clamp(skel.x + (dx / dist) * move, -ARENA_HALF_WIDTH + skel.radius, ARENA_HALF_WIDTH - skel.radius);
+            skel.z = clamp(skel.z + (dz / dist) * move, -ARENA_HALF_LENGTH + 0.35, ARENA_HALF_LENGTH - 0.35);
+            skel.dirX = dx / dist;
+            skel.dirZ = dz / dist;
+          }
+          continue;
+        }
+      }
+
+      if (skel.latched) {
+        const dist = Math.hypot(target.x - skel.x, target.z - skel.z);
+        const breakDist = SKELETON_LATCH_BREAK_DIST + Math.max(0, target.radius - FIGHTER_RADIUS);
+        if (isCatLeaping) {
+          // Cat Leap removes latching/cling without popping the skeleton to heaven:
+          // it stays grounded and continues forward (unless Requiem forced chase applies).
+          this.healCatLeapDodge(target, `skeleton:${skel.id}`);
+          skel.latched = false;
+          skel.frontSlot = null;
+          skel.queueLane = null;
+          if (!requiemForcedChase && skel.dirZ * forward <= 0.25) {
+            skel.dirX = 0;
+            skel.dirZ = forward;
+          }
+        } else if (this.isInvulnerable(target) || target.hp <= 0 || dist > breakDist) {
+          if (this.isInvulnerable(target)) {
+            this.healCatLeapDodge(target, `skeleton:${skel.id}`);
+          }
+          if (!hunter) {
+            this.ascendSkeleton(skel);
+            continue;
+          }
+          skel.latched = false;
+          skel.frontSlot = null;
+          skel.queueLane = null;
+        } else {
+          // A Flick armed / an Aegis raised with it latched on: batted away
+          if (this.parrySkeleton(skel, target)) continue;
+          if (skel.frontSlot === 'center' || skel.frontSlot === 'left' || skel.frontSlot === 'right') {
+            const desiredX =
+              skel.frontSlot === 'left'
+                ? target.x - SKELETON_FRONT_X_SPREAD
+                : skel.frontSlot === 'right'
+                  ? target.x + SKELETON_FRONT_X_SPREAD
+                  : target.x;
+            const desiredZ =
+              target.z +
+              target.facingZ *
+                (skel.frontSlot === 'center' ? SKELETON_FRONT_DEPTH : SKELETON_FRONT_DEPTH * 0.72);
+            const dx = desiredX - skel.x;
+            const dz = desiredZ - skel.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > 0.035) {
+              const move = Math.min(speed * dt, dist);
+              skel.x = clamp(skel.x + (dx / dist) * move, -ARENA_HALF_WIDTH + skel.radius, ARENA_HALF_WIDTH - skel.radius);
+              skel.z = clamp(skel.z + (dz / dist) * move, -ARENA_HALF_LENGTH + 0.35, ARENA_HALF_LENGTH - 0.35);
+              skel.dirX = dx / dist;
+              skel.dirZ = dz / dist;
+            }
+          }
+          if (!(skel.frontSlot === 'center' || skel.frontSlot === 'left' || skel.frontSlot === 'right')) {
+            this.stepSkeletonToward(skel, target, speed * dt, forward, hunter);
+          }
+          skel.swingTimer -= dt;
+          if (skel.swingTimer <= 1e-6) {
+            skel.swingTimer += SKELETON_SWING_SEC;
+            skel.swingAnimTimer = SKELETON_SWING_ANIM_SEC;
+            this.skeletonSwingHit(owner, target, skel);
+            if (this.state.status !== 'playing') return;
+          }
+          continue;
+        }
+      }
+
+      const engageDist = skel.radius + target.radius + SKELETON_ENGAGE_RANGE;
+      if (Math.hypot(target.x - skel.x, target.z - skel.z) <= engageDist) {
+        if (this.isInvulnerable(target)) {
+          this.healCatLeapDodge(target, `skeleton:${skel.id}`);
+        } else {
+          this.engageSkeleton(skel, target);
+          continue;
+        }
+      }
+
+      if (hunter || (isCatLeaping && owner.skellyRequiem)) {
+        // Requiem forced chase: straight toward its target, whichever way that is
+        this.stepSkeletonToward(skel, target, speed * dt, forward, true);
+      } else {
+        // Gentle forward charge: never redirected by Cat Leap when Requiem is inactive
+        if (!isCatLeaping) {
+          const aheadZ = (target.z - skel.z) * forward;
+          if (aheadZ > SKELETON_LOCK_AHEAD_Z) {
+            const desiredAngle = clamp(Math.atan2(target.x - skel.x, aheadZ), -maxAngle, maxAngle);
+            const currentAngle = Math.atan2(skel.dirX, skel.dirZ * forward);
+            const maxTurn = SKELETON_TURN_RAD_PER_SEC * dt;
+            const nextAngle = clamp(
+              currentAngle + clamp(desiredAngle - currentAngle, -maxTurn, maxTurn),
+              -maxAngle,
+              maxAngle,
+            );
+            skel.dirX = Math.sin(nextAngle);
+            skel.dirZ = forward * Math.cos(nextAngle);
+          }
+        } else if (skel.dirZ * forward <= 0.1) {
+          skel.dirX = 0;
+          skel.dirZ = forward;
+        }
+
+        skel.x = clamp(skel.x + skel.dirX * speed * dt, -ARENA_HALF_WIDTH + skel.radius, ARENA_HALF_WIDTH - skel.radius);
+        skel.z += skel.dirZ * speed * dt;
+      }
+
+      if (Math.hypot(target.x - skel.x, target.z - skel.z) <= engageDist) {
+        if (this.isInvulnerable(target)) {
+          this.healCatLeapDodge(target, `skeleton:${skel.id}`);
+        } else {
+          this.engageSkeleton(skel, target);
+          continue;
+        }
+      }
+
+      // Past the opponent's baseline without latching -> taken to Heaven (no skull marker); a hunter never walks off
+      if (!hunter && skel.z * forward >= SKELETON_ASCEND_Z) {
+        this.ascendSkeleton(skel);
+      }
+    }
+  }
+
+  /**
+   * Skelly Belly E Requiem: toggle the aura-farming pose ON / OFF (no cooldown, full speed).
+   * ON: arms spread wide (no Q / W), revives 1 dead skeleton every REQUIEM_REVIVE_INTERVAL_SEC (closest
+   * skull first), allied skeletons move REQUIEM_SKELETON_SPEED_MULT times as fast. A raised skeleton is
+   * on its second life: its next death sends it to heaven.
+   * OFF: drops the skeleton speed buff; Q / W stay locked REQUIEM_QW_UNLOCK_SEC while his arms come down.
+   */
+  public toggleSkellyRequiem(fighter: FighterState): void {
+    if (fighter.skellyRequiem) {
+      this.endSkellyRequiem(fighter);
+      return;
+    }
+    if (fighter.ultCooldown > 0 || fighter.jumpTimer > 0 || fighter.hp <= 0) return;
+    fighter.skellyRequiem = true;
+    fighter.skellyRequiemTime = 0;
+    fighter.skellyRequiemCount += 1;
+    // The revive countdown keeps what an earlier Requiem built up, but a Requiem never starts ready:
+    // switching it on is never an instant revive, and flicking it on and off never raises skulls faster
+    if (fighter.skellyReviveTimer <= 1e-6) fighter.skellyReviveTimer = REQUIEM_REVIVE_INTERVAL_SEC;
+    this.noteSkillCast(fighter, 'e');
+    this.emit({
+      type: 'skill',
+      team: fighter.team,
+      warriorId: fighter.warriorId,
+      skillId: 'skelly_requiem',
+      x: fighter.x,
+      z: fighter.z,
+    });
+    // Aura farming with nothing to raise and nobody to command: the awkward sting
+    if (skellyRequiemStateOf(this.countSkulls(fighter.team), this.countSkeletons(fighter.team)) === 'empty') {
+      this.emit({
+        type: 'skill',
+        team: fighter.team,
+        warriorId: fighter.warriorId,
+        skillId: 'skelly_requiem_empty',
+        x: fighter.x,
+        z: fighter.z,
+      });
+    }
+  }
+
+  private countSkulls(team: Team): number {
+    let n = 0;
+    for (const sk of this.state.skulls) if (sk.active && sk.ownerTeam === team && sk.state !== 'cremated') n++;
+    return n;
+  }
+
+  private countSkeletons(team: Team): number {
+    let n = 0;
+    for (const s of this.state.skeletons) if (s.active && s.ownerTeam === team) n++;
+    return n;
+  }
+
+  /** Requiem OFF (toggled or interrupted): the revive countdown keeps its progress, the arms come down */
+  private endSkellyRequiem(fighter: FighterState): void {
+    if (!fighter.skellyRequiem) return;
+    fighter.skellyRequiem = false;
+    fighter.skellyRequiemTime = 0;
+    fighter.ultCooldown = REQUIEM_COOLDOWN_SEC;
+    fighter.skellyHandsLockTimer = REQUIEM_QW_UNLOCK_SEC;
+    this.emit({
+      type: 'skill',
+      team: fighter.team,
+      warriorId: fighter.warriorId,
+      skillId: 'skelly_requiem_end',
+      x: fighter.x,
+      z: fighter.z,
+    });
+  }
+
+  private updateSkellyRequiem(fighter: FighterState, dt: number): void {
+    if (fighter.hp <= 0 || !fighter.skellyRequiem) return;
+    fighter.skellyRequiemTime += dt;
+    // Counts down only while ON; ready with no skull to raise, it waits at 0 for the next one to fall
+    fighter.skellyReviveTimer = Math.max(0, fighter.skellyReviveTimer - dt);
+    if (fighter.skellyReviveTimer <= 1e-6 && this.reviveClosestSkull(fighter)) {
+      fighter.skellyReviveTimer = REQUIEM_REVIVE_INTERVAL_SEC;
+    }
+  }
+
+  /** Revives 1 dead skeleton strictly choosing the closest eligible allied Skull Marker (blocks transitioning & cremated). */
+  private reviveClosestSkull(fighter: FighterState): boolean {
+    let best: SkullMarker | null = null;
+    let bestDistSq = Infinity;
+    for (const sk of this.state.skulls) {
+      if (!sk.active || sk.ownerTeam !== fighter.team) continue;
+      if (sk.state === 'transitioning' || sk.state === 'cremated') continue;
+      const dx = sk.x - fighter.x;
+      const dz = sk.z - fighter.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDistSq - 1e-9 || (Math.abs(d2 - bestDistSq) <= 1e-9 && (!best || sk.id < best.id))) {
+        bestDistSq = d2;
+        best = sk;
+      }
+    }
+    if (!best) return false;
+    const { x, z } = best;
+    // Clear burn/transition flags on revive and reset hitCount to 0 on spawned skeleton
+    best.active = false;
+    best.state = 'skull';
+    best.transitionTimer = 0;
+    best.burnTimer = 0;
+    const revived = this.spawnSkeleton(fighter.team, x, z, 'e', true, 0);
+    revived.hitCount = 0;
+    this.emit({ type: 'requiem_revive', team: fighter.team, x, z });
+    return true;
+  }
+
   private syncHudSummary(): void {
     this.state.fightersHud = [
-      buildFighterHud(this.state.fighters[0], this.state.fighters[1], this.state.projectiles, this.state.winions),
-      buildFighterHud(this.state.fighters[1], this.state.fighters[0], this.state.projectiles, this.state.winions),
+      buildFighterHud(
+        this.state.fighters[0],
+        this.state.fighters[1],
+        this.state.projectiles,
+        this.state.winions,
+        this.state.skeletons,
+        this.state.skulls,
+        this.state.boneWalls,
+      ),
+      buildFighterHud(
+        this.state.fighters[1],
+        this.state.fighters[0],
+        this.state.projectiles,
+        this.state.winions,
+        this.state.skeletons,
+        this.state.skulls,
+        this.state.boneWalls,
+      ),
     ];
   }
 }

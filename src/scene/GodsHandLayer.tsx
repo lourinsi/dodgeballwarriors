@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three';
+import { PLAYER_MAX_X } from '../engine/constants';
 import {
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_LINGER_SEC,
@@ -9,8 +10,7 @@ import {
   GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
   GODS_HAND_THROW_SEC,
-  PLAYER_MAX_X,
-} from '../engine/constants';
+} from '../engine/warriors/constants/gods_knight_skills';
 import type { GameSimulation } from '../engine/simulation';
 
 const GOLD = '#f2c14e';

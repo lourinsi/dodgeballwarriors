@@ -276,6 +276,19 @@ export function VfxLayer({ session }: { session: GameSession }) {
             break;
           }
 
+          case 'yarn_lob': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.45, 1.8, 0.28, '#fde047');
+            if (!lessAnim) spawnSparks(ev.x, 0.55, ev.z, 6, 0.45, 1.1, 1.6, 0.08, 0.42, ['#fef08a', '#facc15', '#eab308']);
+            break;
+          }
+
+          case 'yarn_patch': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.016, ev.z, 0.45, 2.2, 0.34, '#facc15');
+            spawnRing('dust', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.35, 1.6, 0.28, '#f59e0b');
+            if (!lessAnim) spawnSparks(ev.x, 0.35, ev.z, 10, 0.8, 1.8, 2.1, 0.09, 0.5, ['#fef08a', '#facc15', '#eab308', '#f59e0b']);
+            break;
+          }
+
           case 'dodge': {
             // Golden + cyan halo flash around the airborne fighter's floor shadow
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.005, ev.z, 0.65, 2.15, 0.34, '#fde047');
@@ -309,13 +322,23 @@ export function VfxLayer({ session }: { session: GameSession }) {
                 spawnSparks(ev.x, 0.9, ev.z, 8, 1.6, 2.8, 2.2, 0.1, 0.4, ['#fff7cc', '#ffe066', '#ffffff']);
               }
             } else if (ev.skillId === 'witch_ritual') {
-              // Ritual circle flares as Witch starts her Ritual
+              // The Cursed Ritual Circle flares into place.
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.8, 0.4, '#4ade80');
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.015, ev.z, 0.3, 1.4, 0.34, '#a855f7');
               if (!lessAnim) spawnSparks(ev.x, 0.7, ev.z, 8, 0.8, 1.8, 2.6, 0.1, 0.5, ['#86efac', '#c084fc', '#f0abfc']);
             } else if (ev.skillId === 'divine_aegis') {
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.6, 0.3, '#ffd54a');
               if (!lessAnim) spawnSparks(ev.x, 0.9, ev.z, 6, 1.4, 2.6, 2.4, 0.1, 0.36, ['#ffe066', '#ffffff']);
+            } else if (ev.skillId === 'skelly_requiem') {
+              // Aura farming starts: a violet & gold shockwave and sparks blown upward
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.45, 2.1, 0.42, '#a855f7');
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.015, ev.z, 0.3, 1.5, 0.34, '#fbbf24');
+              if (!lessAnim) {
+                spawnSparks(ev.x, 0.85, ev.z, 12, 0.7, 1.8, 4.2, 0.1, 0.55, ['#fde68a', '#c084fc', '#fbbf24', '#7c3aed']);
+              }
+            } else if (ev.skillId === 'skelly_requiem_empty') {
+              // ...for nobody: a sad little grey puff
+              if (!lessAnim) spawnSparks(ev.x, 1.55, ev.z, 5, 0.2, 0.6, 0.4, 0.09, 0.7, ['#94a3b8', '#cbd5e1', '#64748b']);
             }
             break;
           }
@@ -421,7 +444,7 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'witch_heal': {
-            // Green-violet motes rise off Witch with each +1 HP
+            // Green-violet motes rise off Witch when a Winion eyeball heals her.
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.3, 1.0, 0.34, ev.team === 0 ? '#4ade80' : '#c084fc');
             if (!lessAnim) spawnSparks(ev.x, 0.8, ev.z, 4, 0.35, 0.9, 2.8, 0.08, 0.55, ['#86efac', '#c084fc', '#bbf7d0']);
             break;
@@ -527,6 +550,79 @@ export function VfxLayer({ session }: { session: GameSession }) {
 
           case 'stun': {
             spawnRing('hit', ev.x, 1.6, ev.z, 0.2, 1.0, 0.22, '#c4b5fd');
+            break;
+          }
+
+          case 'skelly_ball_land': {
+            // Skeleton Ball bursts open where it lands: golden flash + ivory bone shards + dust puffs
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.3, 1.55, 0.32, '#fde047');
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.25, 1.25, 0.3, '#faf4e6');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.35, ev.z, 9, 1.4, 3.2, 3.6, 0.12, 0.42, ['#faf4e6', '#fde047', '#dfd1b5']);
+              spawnDustPuffs(ev.x, ev.z, 6, 2.0);
+            }
+            break;
+          }
+
+          case 'bone_wall_up': {
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.45, 2.05, 0.32, '#f3ead7');
+            if (!lessAnim) {
+              spawnDustPuffs(ev.x, ev.z, 7, 2.5);
+              spawnSparks(ev.x, 0.4, ev.z, 8, 1.2, 2.8, 3.2, 0.11, 0.38, ['#faf4e6', '#a8906f', '#fde68a']);
+            }
+            break;
+          }
+
+          case 'bone_wall_hit': {
+            spawnRing('hit', ev.x, HIT_FLASH_Y * 0.85, ev.z, 0.3, 1.65, 0.24, '#fef3c7');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.8, ev.z, 11, 2.2, 4.8, 3.8, 0.13, 0.42, ['#faf4e6', '#dfd1b5', '#fbbf24']);
+              spawnDustPuffs(ev.x, ev.z, 4, 1.8);
+            }
+            break;
+          }
+
+          case 'bone_wall_break': {
+            spawnRing('hit', ev.x, HIT_FLASH_Y * 0.8, ev.z, 0.35, 1.9, 0.28, '#fde68a');
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.4, 1.8, 0.34, '#e5d8be');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.7, ev.z, 14, 2.4, 5.2, 4.2, 0.14, 0.48, ['#faf4e6', '#dfd1b5', '#a8906f', '#fde047']);
+              spawnDustPuffs(ev.x, ev.z, 6, 2.4);
+            }
+            break;
+          }
+
+          case 'skeleton_death': {
+            spawnRing('dust', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.2, 0.95, 0.34, '#a8906f');
+            if (!lessAnim) {
+              spawnDustPuffs(ev.x, ev.z, 5, 1.55);
+              spawnSparks(ev.x, 0.4, ev.z, 5, 1.0, 2.3, 2.4, 0.09, 0.34, ['#faf4e6', '#a8906f', '#dfd1b5']);
+            }
+            break;
+          }
+
+          case 'skull_cremated': {
+            spawnRing('hit', ev.x, 0.35, ev.z, 0.18, 1.15, 0.28, '#f97316');
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.22, 1.25, 0.38, '#dc2626');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.35, ev.z, 9, 0.8, 2.2, 3.4, 0.09, 0.5, ['#dc2626', '#f97316', '#fb923c', '#3f3a36']);
+            }
+            break;
+          }
+
+          case 'requiem_revive': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.25, 1.45, 0.36, '#c084fc');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.5, ev.z, 9, 0.9, 2.2, 3.4, 0.11, 0.45, ['#e879f9', '#c084fc', '#fde047']);
+            }
+            break;
+          }
+
+          case 'heaven_ascension': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.28, 1.35, 0.45, '#fef08a');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.75, ev.z, 8, 0.5, 1.4, 3.6, 0.1, 0.6, ['#fef9c3', '#fde047', '#ffffff']);
+            }
             break;
           }
 

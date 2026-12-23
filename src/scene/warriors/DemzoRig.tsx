@@ -1,12 +1,8 @@
 import { useCallback, useMemo, useRef } from 'react';
 import { AdditiveBlending, Color, Shape, Vector3, type Group, type Mesh, type MeshStandardMaterial } from 'three';
-import {
-  DEMZO_GRAB_SEC,
-  HELLFIRE_CAST_SEC,
-  SUNRAY_MUZZLE_OFFSET,
-  SUNRAY_TICK_SEC,
-  getTeamPalette,
-} from '../../engine/constants';
+import { getTeamPalette } from '../../engine/constants';
+import { SUNRAY_MUZZLE_OFFSET, SUNRAY_TICK_SEC } from '../../engine/warriors/constants/sun_skills';
+import { DEMZO_GRAB_SEC, HELLFIRE_CAST_SEC } from '../../engine/warriors/constants/demzo_skills';
 import { DEMZO_MOUTH_LOCAL_Y, DEMZO_MOUTH_LOCAL_Z, siphonScale } from '../../engine/warriors/demzo';
 import type { GameSimulation } from '../../engine/simulation';
 import type { Team } from '../../engine/types';

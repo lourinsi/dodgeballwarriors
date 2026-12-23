@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { AdditiveBlending, type Group, type Mesh } from 'three';
-import { TENTACLE_SWEEP_SEC, TENTACLE_WHIP_APEX_SEC } from '../engine/constants';
+import { TENTACLE_SWEEP_SEC, TENTACLE_WHIP_APEX_SEC } from '../engine/warriors/constants/hentopius_skills';
 import { tentacleWhipEndZ, tentacleWhipReach, tentacleWhipStartZ } from '../engine/warriors/tentacle';
 import type { GameSimulation } from '../engine/simulation';
 import { gameSettings } from '../game/settings';

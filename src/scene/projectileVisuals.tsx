@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
-import { DoubleSide, Quaternion, Vector3 } from 'three';
+import { BufferGeometry, CatmullRomCurve3, Color, DoubleSide, Float32BufferAttribute, Quaternion, Vector3 } from 'three';
 import { STANDARD_ATTACK_RADIUS, getTeamPalette } from '../engine/constants';
 import type { Team } from '../engine/types';
+import { INK_GLOB_HALF_WIDTH, INK_GLOB_RADIUS } from '../engine/warriors/constants/hentopius_skills';
 
 /** Visual radius of a thrown ball (slightly inside the gameplay hitbox) */
 export const BALL_R = STANDARD_ATTACK_RADIUS * 0.86;
@@ -42,42 +43,191 @@ function teamTint(team: Team) {
   const p = getTeamPalette(team);
   return { primary: p.primary, light: p.light, dark: p.dark, glow: p.glow };
 }
+type YarnColors = ReturnType<typeof teamTint>;
+const CAT_YARNBALL_COLORS: YarnColors = {
+  primary: '#2563eb',
+  light: '#93c5fd',
+  dark: '#1e3a8a',
+  glow: '#60a5fa',
+};
+const CAT_HAIRBALL_COLORS: YarnColors = {
+  primary: '#ea580c',
+  light: '#fdba74',
+  dark: '#9a3412',
+  glow: '#fb923c',
+};
+
+function createCatHairGeometry() {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const shades = ['#7c2d12', '#9a3412', '#c2410c', '#ea580c', '#fb923c'].map((hex) => new Color(hex));
+  const pushTriangle = (a: Vector3, b: Vector3, c: Vector3, shade: Color) => {
+    for (const point of [a, b, c]) {
+      positions.push(point.x, point.y, point.z);
+      colors.push(shade.r, shade.g, shade.b);
+    }
+  };
+
+  sphereDirections(24, 0.4).forEach((direction, i) => {
+    const tangent = new Vector3(-direction.z, 0, direction.x);
+    if (tangent.lengthSq() < 0.001) tangent.set(1, 0, 0);
+    tangent.normalize();
+    const bitangent = new Vector3().crossVectors(direction, tangent).normalize();
+    const root = direction.clone().multiplyScalar(BALL_R * 0.68);
+    const tip = direction
+      .clone()
+      .multiplyScalar(BALL_R * (0.88 + (i % 4) * 0.025))
+      .addScaledVector(tangent, BALL_R * ((i % 3) - 1) * 0.025);
+    const baseRadius = BALL_R * 0.09;
+    const facets = 5;
+    const shade = shades[i % shades.length];
+    for (let face = 0; face < facets; face++) {
+      const a0 = (face / facets) * Math.PI * 2;
+      const a1 = ((face + 1) / facets) * Math.PI * 2;
+      const a = root
+        .clone()
+        .addScaledVector(tangent, Math.cos(a0) * baseRadius)
+        .addScaledVector(bitangent, Math.sin(a0) * baseRadius);
+      const b = root
+        .clone()
+        .addScaledVector(tangent, Math.cos(a1) * baseRadius)
+        .addScaledVector(bitangent, Math.sin(a1) * baseRadius);
+      pushTriangle(a, b, tip, shade);
+    }
+  });
+
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+const CAT_HAIR_GEOMETRY = createCatHairGeometry();
+
+const CAT_YARN_STRANDS = Array.from({ length: 7 }, (_, i) => {
+  const phase = (i / 7) * Math.PI * 2;
+  const rotationAxis = new Vector3(1, 0.5 + (i % 3) * 0.2, 0.3).normalize();
+  const points = Array.from({ length: 81 }, (_, pointIndex) => {
+    const t = (pointIndex / 80) * Math.PI * 3;
+    const latitude = 0.82 * Math.sin(t / 3 + phase);
+    const point = new Vector3(
+      Math.cos(latitude) * Math.cos(t + phase),
+      Math.sin(latitude),
+      Math.cos(latitude) * Math.sin(t + phase),
+    );
+    return point.multiplyScalar(BALL_R * 0.92).applyAxisAngle(rotationAxis, phase);
+  });
+  return { curve: new CatmullRomCurve3(points), color: i % 3 === 0 ? '#bfdbfe' : i % 3 === 1 ? '#3b82f6' : '#1d4ed8' };
+});
+
+const CAT_YARN_TAIL = new CatmullRomCurve3([
+  new Vector3(BALL_R * 0.76, -BALL_R * 0.08, 0),
+  new Vector3(BALL_R * 0.96, -BALL_R * 0.2, BALL_R * 0.04),
+  new Vector3(BALL_R * 1.08, -BALL_R * 0.42, BALL_R * 0.07),
+  new Vector3(BALL_R * 1.2, -BALL_R * 0.46, BALL_R * 0.09),
+]);
+
+const CAT_JINGLE_BARS = Array.from({ length: 9 }, (_, i) => {
+  const angle = (i / 9) * Math.PI * 2;
+  const points = Array.from({ length: 13 }, (_, j) => {
+    const polar = 0.24 + (j / 12) * (Math.PI - 0.48);
+    return new Vector3(
+      BALL_R * 0.86 * Math.sin(polar) * Math.cos(angle),
+      BALL_R * 0.86 * Math.cos(polar),
+      BALL_R * 0.86 * Math.sin(polar) * Math.sin(angle),
+    );
+  });
+  return new CatmullRomCurve3(points);
+});
 
 // ============================================================================
 // CORES (spin while in flight)
 // ============================================================================
 
-function YarnCore({ team }: { team: Team }) {
-  const c = teamTint(team);
-  const bands: [number, number, number][] = [
-    [0.45, 0.2, 0],
-    [-0.65, 0.85, 0.35],
-    [1.25, -0.35, 0.75],
-    [0.1, 1.15, -0.8],
-    [1.6, 0.6, -0.3],
-    [-1.1, -0.9, 1.2],
-  ];
+function CatHairballCore() {
   return (
     <group>
       <mesh castShadow>
-        <sphereGeometry args={[BALL_R * 0.93, 22, 18]} />
-        <meshStandardMaterial color={c.primary} roughness={0.85} emissive={c.dark} emissiveIntensity={0.3} />
+        <icosahedronGeometry args={[BALL_R * 0.76, 1]} />
+        <meshStandardMaterial color={CAT_HAIRBALL_COLORS.primary} flatShading roughness={0.95} />
       </mesh>
-      {bands.map((rot, i) => (
-        <mesh key={i} rotation={rot}>
-          <torusGeometry args={[BALL_R * (0.95 - (i % 3) * 0.01), BALL_R * 0.075, 8, 30]} />
+      <mesh geometry={CAT_HAIR_GEOMETRY}>
+        <meshStandardMaterial vertexColors side={DoubleSide} flatShading roughness={0.95} />
+      </mesh>
+    </group>
+  );
+}
+
+function YarnCore({ team, colors }: { team: Team; colors?: YarnColors }) {
+  const c = colors ?? teamTint(team);
+  const strandColors = colors
+    ? ['#bfdbfe', '#3b82f6', '#1d4ed8']
+    : [c.light, c.primary, c.dark];
+  return (
+    <group>
+      <mesh castShadow>
+        <icosahedronGeometry args={[BALL_R * 0.78, 1]} />
+        <meshStandardMaterial color={c.dark} flatShading roughness={0.95} />
+      </mesh>
+      {CAT_YARN_STRANDS.map((strand, i) => {
+        const color = colors ? strand.color : strandColors[i % strandColors.length];
+        return (
+          <mesh key={i} castShadow>
+            <tubeGeometry args={[strand.curve, 64, BALL_R * 0.06, 5, false]} />
+            <meshStandardMaterial color={color} flatShading roughness={0.92} />
+          </mesh>
+        );
+      })}
+      <mesh>
+        <tubeGeometry args={[CAT_YARN_TAIL, 20, BALL_R * 0.025, 5, false]} />
+        <meshStandardMaterial color={colors ? '#60a5fa' : c.light} flatShading roughness={0.92} />
+      </mesh>
+    </group>
+  );
+}
+
+function CatJingleBallCore() {
+  const cageRadius = BALL_R * 0.86;
+  const rings = [-0.68, 0, 0.68];
+  return (
+    <group>
+      {CAT_JINGLE_BARS.map((curve, i) => (
+        <mesh key={i} castShadow>
+          <tubeGeometry args={[curve, 24, BALL_R * 0.065, 5, false]} />
           <meshStandardMaterial
-            color={i % 2 === 0 ? c.light : c.primary}
-            roughness={0.9}
-            emissive={c.glow}
-            emissiveIntensity={i % 2 === 0 ? 0.35 : 0.15}
+            color={i % 3 === 0 ? '#fef08a' : i % 3 === 1 ? '#facc15' : '#eab308'}
+            flatShading
+            roughness={0.82}
           />
         </mesh>
       ))}
-      {/* Loose trailing strand */}
-      <mesh position={[BALL_R * 0.55, -BALL_R * 0.7, 0]} rotation={[0.3, 0, 0.9]}>
-        <torusGeometry args={[BALL_R * 0.45, BALL_R * 0.06, 6, 16, Math.PI * 0.9]} />
-        <meshStandardMaterial color={c.light} roughness={0.9} emissive={c.glow} emissiveIntensity={0.3} />
+      {rings.map((fraction) => {
+        const y = cageRadius * fraction;
+        const radius = cageRadius * Math.sqrt(1 - fraction * fraction);
+        return (
+          <mesh key={fraction} position={[0, y, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[radius, BALL_R * 0.07, 6, 24]} />
+            <meshStandardMaterial color="#facc15" flatShading roughness={0.82} />
+          </mesh>
+        );
+      })}
+      <mesh position={[0, cageRadius * 0.97, 0]}>
+        <sphereGeometry args={[BALL_R * 0.12, 12, 10]} />
+        <meshStandardMaterial color="#eab308" roughness={0.42} />
+      </mesh>
+      <mesh position={[0, -cageRadius * 0.97, 0]}>
+        <sphereGeometry args={[BALL_R * 0.12, 12, 10]} />
+        <meshStandardMaterial color="#eab308" roughness={0.42} />
+      </mesh>
+      <mesh castShadow>
+        <sphereGeometry args={[BALL_R * 0.18, 16, 12]} />
+        <meshStandardMaterial color="#cbd5e1" metalness={0.82} roughness={0.3} />
+      </mesh>
+      <mesh position={[0, -BALL_R * 0.13, 0]}>
+        <sphereGeometry args={[BALL_R * 0.045, 10, 8]} />
+        <meshStandardMaterial color="#64748b" metalness={0.55} roughness={0.42} />
       </mesh>
     </group>
   );
@@ -500,34 +650,65 @@ function StinkAura() {
   );
 }
 
-/** Hentopius Ink Spit: wobbly dark glossy purple-black ink glob */
-function InkGlobCore({ team }: { team: Team }) {
+/**
+ * Hentopius Ink: a wide U-shaped splash of glossy purple-black ink, drawn at its box hitbox
+ * (INK_GLOB_HALF_WIDTH to each side, INK_GLOB_RADIUS deep each way). Authored flying toward
+ * +Z: the curve leads, the two dripping tips trail behind.
+ */
+const INK_TUBE = 0.17;
+const INK_RING_R = INK_GLOB_HALF_WIDTH - INK_TUBE;
+/** Flattens the half ring (front to back) to the hitbox depth */
+const INK_DEPTH_SCALE = (2 * INK_GLOB_RADIUS) / (INK_RING_R + 2 * INK_TUBE);
+
+function InkSplashCore({ team }: { team: Team }) {
   const c = teamTint(team);
   return (
-    <group>
-      <mesh castShadow scale={[1, 0.86, 1.08]}>
-        <sphereGeometry args={[BALL_R * 0.82, 22, 16]} />
-        <meshPhysicalMaterial color="#2a0f3d" emissive="#3b0764" emissiveIntensity={0.35} roughness={0.12} clearcoat={1} clearcoatRoughness={0.06} />
-      </mesh>
-      {[
-        [0.62, 0.32, 0.1, 0.34],
-        [-0.55, 0.42, -0.2, 0.28],
-        [0.15, -0.6, 0.35, 0.3],
-        [-0.3, -0.35, -0.6, 0.24],
-      ].map(([x, y, z, r], i) => (
-        <mesh key={i} position={[x * BALL_R, y * BALL_R, z * BALL_R]}>
-          <sphereGeometry args={[BALL_R * r, 12, 10]} />
-          <meshPhysicalMaterial color={i % 2 ? '#1b0a2a' : '#3d1559'} roughness={0.1} clearcoat={1} />
+    <group position={[0, 0, -(INK_RING_R * INK_DEPTH_SCALE) / 2]}>
+      <group scale={[1, 1, INK_DEPTH_SCALE]}>
+        <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
+          <torusGeometry args={[INK_RING_R, INK_TUBE, 12, 30, Math.PI]} />
+          <meshPhysicalMaterial color="#2a0f3d" emissive="#3b0764" emissiveIntensity={0.35} roughness={0.12} clearcoat={1} clearcoatRoughness={0.06} />
+        </mesh>
+      </group>
+      {/* Fat dripping tips */}
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[side * INK_RING_R, -0.02, -0.04]} scale={[1, 0.85, 1.25]}>
+          <sphereGeometry args={[INK_TUBE * 1.2, 14, 10]} />
+          <meshPhysicalMaterial color="#1b0a2a" roughness={0.1} clearcoat={1} />
         </mesh>
       ))}
-      <mesh position={[BALL_R * 0.25, BALL_R * 0.4, BALL_R * 0.55]}>
-        <sphereGeometry args={[BALL_R * 0.12, 8, 6]} />
+      {/* Glossy blobs along the curve */}
+      {[0.3, 0.5, 0.7].map((t, i) => {
+        const a = Math.PI * t;
+        return (
+          <mesh key={i} position={[Math.cos(a) * INK_RING_R, 0.04, Math.sin(a) * INK_RING_R * INK_DEPTH_SCALE]}>
+            <sphereGeometry args={[INK_TUBE * (i === 1 ? 1.3 : 1.1), 12, 10]} />
+            <meshPhysicalMaterial color={i === 1 ? '#3d1559' : '#2a0f3d'} roughness={0.1} clearcoat={1} />
+          </mesh>
+        );
+      })}
+      <mesh position={[0.12, INK_TUBE * 0.9, INK_RING_R * INK_DEPTH_SCALE + 0.02]}>
+        <sphereGeometry args={[0.05, 8, 6]} />
         <meshBasicMaterial color="#f3e8ff" />
       </mesh>
-      <mesh position={[0, BALL_R * 0.78, 0]}>
-        <sphereGeometry args={[BALL_R * 0.1, 8, 6]} />
+      <mesh position={[0, INK_TUBE * 1.25, INK_RING_R * INK_DEPTH_SCALE]}>
+        <sphereGeometry args={[0.045, 8, 6]} />
         <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.4} />
       </mesh>
+    </group>
+  );
+}
+
+/** Ink drops trailing behind the splash, spread across its width */
+function InkSplashTrail() {
+  return (
+    <group>
+      {[-0.7, -0.25, 0.25, 0.7, 0].map((x, i) => (
+        <mesh key={i} position={[x * INK_GLOB_HALF_WIDTH, -0.04 + (i % 2) * 0.06, -INK_GLOB_RADIUS - 0.18 - (i % 3) * 0.16]}>
+          <sphereGeometry args={[0.06 - (i % 3) * 0.012, 10, 8]} />
+          <meshPhysicalMaterial color="#2a0f3d" roughness={0.15} clearcoat={1} transparent opacity={0.85} />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -639,6 +820,90 @@ function HellfireWave() {
   );
 }
 
+/**
+ * Skelly Belly Q — Skeleton Ball: dark hollow core wrapped in interlocking cartoon ivory
+ * bones with a cute cartoon skull emblem on the front (+Z).
+ */
+const SKELLY_BONE_DIRS = sphereDirections(10, 0.45).map((d, i) => {
+  const spin = new Quaternion().setFromAxisAngle(UP, i * 1.15 + 0.4);
+  const tangent = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+  return {
+    pos: d.clone().multiplyScalar(BALL_R * 0.86),
+    quat: new Quaternion().setFromUnitVectors(UP, d).multiply(spin).multiply(tangent),
+  };
+});
+
+function SkellyBallCore({ team }: { team: Team }) {
+  const c = teamTint(team);
+  const bone = '#f3ead7';
+  const boneShade = '#dfd2b8';
+  return (
+    <group>
+      {/* Dark hollow interior */}
+      <mesh castShadow>
+        <sphereGeometry args={[BALL_R * 0.78, 20, 16]} />
+        <meshStandardMaterial color="#2a2019" emissive={c.dark} emissiveIntensity={0.22} roughness={0.9} />
+      </mesh>
+      {/* Interlocking cartoon bones wrapping the sphere */}
+      {SKELLY_BONE_DIRS.map((b, i) => {
+        const col = i % 2 === 0 ? bone : boneShade;
+        return (
+          <group key={i} position={b.pos} quaternion={b.quat}>
+            <mesh castShadow={i < 3}>
+              <cylinderGeometry args={[BALL_R * 0.11, BALL_R * 0.11, BALL_R * 0.56, 8]} />
+              <meshStandardMaterial color={col} roughness={0.55} />
+            </mesh>
+            {([-1, 1] as const).map((end) =>
+              ([-1, 1] as const).map((knob) => (
+                <mesh
+                  key={`${end}-${knob}`}
+                  position={[knob * BALL_R * 0.085, end * BALL_R * 0.3, 0]}
+                >
+                  <sphereGeometry args={[BALL_R * 0.135, 10, 8]} />
+                  <meshStandardMaterial color={col} roughness={0.55} />
+                </mesh>
+              )),
+            )}
+          </group>
+        );
+      })}
+      {/* Cute cartoon skull emblem on the front (+Z) */}
+      <group position={[0, 0.02 * BALL_R, BALL_R * 0.76]}>
+        <mesh scale={[1.05, 0.96, 0.72]} castShadow>
+          <sphereGeometry args={[BALL_R * 0.42, 18, 14]} />
+          <meshStandardMaterial color="#f8f1e1" roughness={0.48} />
+        </mesh>
+        {/* Jaw + teeth */}
+        <mesh position={[0, -BALL_R * 0.28, BALL_R * 0.04]} scale={[0.78, 0.45, 0.58]}>
+          <sphereGeometry args={[BALL_R * 0.34, 14, 10]} />
+          <meshStandardMaterial color="#f8f1e1" roughness={0.48} />
+        </mesh>
+        {[-1, 1].map((side) => (
+          <mesh key={side} position={[side * BALL_R * 0.15, BALL_R * 0.04, BALL_R * 0.26]}>
+            <sphereGeometry args={[BALL_R * 0.105, 10, 8]} />
+            <meshStandardMaterial color="#151821" roughness={0.3} />
+          </mesh>
+        ))}
+        <mesh position={[0, -BALL_R * 0.11, BALL_R * 0.28]} rotation={[0, 0, Math.PI]}>
+          <coneGeometry args={[BALL_R * 0.065, BALL_R * 0.11, 3]} />
+          <meshStandardMaterial color="#151821" roughness={0.3} />
+        </mesh>
+        {[-1, 0, 1].map((t) => (
+          <mesh key={t} position={[t * BALL_R * 0.1, -BALL_R * 0.26, BALL_R * 0.24]}>
+            <boxGeometry args={[BALL_R * 0.065, BALL_R * 0.09, BALL_R * 0.05]} />
+            <meshStandardMaterial color="#ffffff" roughness={0.4} />
+          </mesh>
+        ))}
+      </group>
+      {/* Subtle team-colored spectral ring */}
+      <mesh rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[BALL_R * 0.92, BALL_R * 0.045, 6, 24]} />
+        <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.1} transparent opacity={0.75} />
+      </mesh>
+    </group>
+  );
+}
+
 /** Visuals rendered entirely by the (non-spinning) aura */
 export const NON_SPINNING_VISUALS: ReadonlySet<string> = new Set(['demzo_hellfire']);
 
@@ -651,7 +916,7 @@ export function ProjectileCore({ visualType, team }: { visualType: string; team:
     case 'gk_sword':
       return <SwordCore team={team} />;
     case 'hentopius_ink':
-      return <InkGlobCore team={team} />;
+      return <InkSplashCore team={team} />;
     case 'fastboy_bolt':
       return <BoltCore team={team} />;
     case 'fastboy_homing':
@@ -670,7 +935,14 @@ export function ProjectileCore({ visualType, team }: { visualType: string; team:
       return <HexBoltCore team={team} />;
     case 'winion_eyeball':
       return <EyeballCore team={team} />;
+    case 'skelly_ball':
+      return <SkellyBallCore team={team} />;
+    case 'cat_hairball':
+      return <CatHairballCore />;
     case 'cat_yarn':
+      return <YarnCore team={team} colors={CAT_YARNBALL_COLORS} />;
+    case 'cat_jingle':
+      return <CatJingleBallCore />;
     default:
       return <YarnCore team={team} />;
   }
@@ -686,7 +958,7 @@ export function ProjectileAura({ visualType, team }: { visualType: string; team:
     case 'gk_sword':
       return null;
     case 'hentopius_ink':
-      return <Droplets color="#2a0f3d" count={5} />;
+      return <InkSplashTrail />;
     case 'fastboy_bolt':
       return (
         <>
@@ -725,7 +997,12 @@ export function ProjectileAura({ visualType, team }: { visualType: string; team:
       );
     case 'winion_eyeball':
       return <GlowShell color="#c084fc" opacity={0.18} scale={1.35} />;
+    case 'skelly_ball':
+      return <GlowShell color="#fef3c7" opacity={0.2} scale={1.32} />;
+    case 'cat_hairball':
     case 'cat_yarn':
+    case 'cat_jingle':
+      return null;
     default:
       return <GlowShell color={c.glow} opacity={0.16} scale={1.22} />;
   }

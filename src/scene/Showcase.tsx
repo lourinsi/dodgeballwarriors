@@ -5,18 +5,29 @@ import { GameSimulation } from '../engine/simulation';
 import type { Team } from '../engine/types';
 import { WARRIOR_ROSTER } from '../engine/warriors/registry';
 import { STANDARD_LEAP_DURATION_SEC, STANDARD_TAUNT_DURATION_SEC } from '../engine/warriors/standardKit';
+import { THROW_ANIM_DURATION_SEC } from '../engine/constants';
+import { BOAR_RAGE_SHIELD } from '../engine/warriors/constants/boar_skills';
+import { TENTACLE_WHIP_SEC } from '../engine/warriors/constants/hentopius_skills';
+import { SOS_CHANNEL_MAX_SEC } from '../engine/warriors/constants/fastboy_skills';
+import { GK_PARRY_SWING_SEC, GODS_HAND_CAST_SEC } from '../engine/warriors/constants/gods_knight_skills';
 import {
-  BOAR_RAGE_SHIELD,
-  GODS_HAND_CAST_SEC,
-  SOS_CHANNEL_MAX_SEC,
-  TENTACLE_WHIP_SEC,
-  THROW_ANIM_DURATION_SEC,
   WINION_FORWARD_OFFSET,
   WINION_MAX_PER_TEAM,
   WITCH_RITUAL_DRAIN_SEC,
-} from '../engine/constants';
+  WITCH_RITUAL_DURATION_SEC,
+} from '../engine/warriors/constants/witch_skills';
+import {
+  BONE_WALL_FORWARD_OFFSET,
+  BONE_WALL_HALF_DEPTH,
+  BONE_WALL_HALF_WIDTH,
+  BONE_WALL_MAX_HP,
+  BONE_WALL_MAX_PER_TEAM,
+  SKELETON_MAX_PER_TEAM,
+  SKULL_MAX_PER_TEAM,
+} from '../engine/warriors/constants/skelly_belly_skills';
 import { WarriorRig } from './warriors/WarriorRig';
 import { WinionLayer } from './WinionLayer';
+import { SkellyLayer } from './SkellyLayer';
 
 const POSES = ['idle', 'run', 'throw', 'leap', 'taunt', 'hit', 'ko', 'hide', 'skill'] as const;
 /** 'skill' pose: first half of each cycle shows the W effect, second half the E effect */
@@ -54,6 +65,10 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.sunWindArmed = false;
       f.sunWindTimer = 0;
       f.sunrayTimer = 0;
+      f.sunrayWallId = 0;
+      f.sunrayWallDistance = 0;
+      f.sunrayWinionId = 0;
+      f.sunrayWinionDistance = 0;
       f.sunrayEndTimer = 0;
       f.sunrayEndCaptionTimer = 0;
       f.speedOfSoundTimer = 0;
@@ -73,20 +88,34 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.tentacleWhipBlockedAt = -1;
       f.tentacleFlickArmed = false;
       f.gkParryTimer = 0;
+      f.gkParrySwingTimer = 0;
       f.tentacleFlickTimer = 0;
       f.sosCrampTimer = 0;
       f.hideBreakSlowTimer = 0;
       f.statuses.slowed = 0;
-      f.witchChanneling = false;
-      f.witchBrewActive = false;
-      f.witchLowBlood = false;
+      f.statuses.stunned = 0;
+      f.hellfireBurnTimer = 0;
+      f.hellfireBurnTickTimer = 0;
+      f.hellfireBurnOwnerTeam = team;
+      f.witchRitualActive = false;
+      f.witchRitualTime = 0;
+      f.witchTickTimer = 0;
       f.boarRageTimer = 0;
       f.boarDashingMid = false;
       f.boarDashingHome = false;
       f.boarRageShield = 0;
       f.boarSwellTimer = 0;
+      f.skellyRequiem = false;
+      f.skellyRequiemTime = 0;
+      f.skellyHandsLockTimer = 0;
       const winion = e.sim.getState().winions[team * WINION_MAX_PER_TEAM];
       winion.active = false;
+      const boneWall = e.sim.getState().boneWalls[team * BONE_WALL_MAX_PER_TEAM];
+      boneWall.active = false;
+      const skeleton = e.sim.getState().skeletons[team * SKELETON_MAX_PER_TEAM];
+      skeleton.active = false;
+      const skull = e.sim.getState().skulls[team * SKULL_MAX_PER_TEAM];
+      skull.active = false;
       if (e.id === 'boar') {
         f.hideState = pose === 'hide' ? HIDE_CYCLE[Math.floor(t / HIDE_STEP_SEC) % HIDE_CYCLE.length] : 'off';
       }
@@ -120,14 +149,32 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           f.sunWindTimer = since > 0.6 ? Math.max(0.05, 2 - (since - 0.6)) : 0;
           f.wCooldown = 5 - since;
           f.gkShieldUp = true;
-          // Aegis: waits a beat, then shows the active parry window
+          // Aegis: waits a beat, then shows the active parry window...
           f.gkParryTimer = since > 0.6 ? Math.max(0.05, 2 - (since - 0.6)) : 0;
+          // ...opened by a parried ball: the shield swings it off to one side (the other side next cycle)
+          const parryAge = since - 0.6;
+          const parrySide = Math.floor(t / SKILL_CYCLE_SEC) % 2 ? 1 : -1;
+          f.gkParrySwingTimer = parryAge > 0 && parryAge < GK_PARRY_SWING_SEC ? GK_PARRY_SWING_SEC - parryAge : 0;
+          f.gkParrySwingDirX = parrySide * Math.sin(0.7);
+          f.gkParrySwingDirZ = f.facingZ * Math.cos(0.7);
           // Witch: Winion pops up in front of her and spits on a loop (dies into smoke at the switch)
           winion.active = true;
           winion.x = e.x;
           winion.z = f.facingZ * WINION_FORWARD_OFFSET;
           winion.age = since;
           winion.spitTimer = since % 0.8 < 0.35 ? 0.35 - (since % 0.8) : 0;
+          if (e.id === 'skelly_belly') {
+            boneWall.active = true;
+            boneWall.x = e.x;
+            boneWall.z = f.facingZ * BONE_WALL_FORWARD_OFFSET;
+            boneWall.halfWidth = BONE_WALL_HALF_WIDTH;
+            boneWall.halfDepth = BONE_WALL_HALF_DEPTH;
+            boneWall.maxHp = BONE_WALL_MAX_HP;
+            boneWall.hp = since > 0.65 ? 10 : BONE_WALL_MAX_HP;
+            boneWall.wallBroken = false;
+            boneWall.hitFlashTimer = since > 0.65 && since < 0.85 ? 0.85 - since : 0;
+            boneWall.age = since;
+          }
           // Demzo: grab (0.25s) toward a ball out front, then digest
           if (since < 0.25) {
             f.demzoGrabTimer = 0.25 - since;
@@ -153,9 +200,29 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           f.sunrayX = e.x + Math.sin(t * 2.2) * 3;
           f.ultCooldown = f.ultMaxCooldown - since;
           // Witch Ritual: runes, float, hand-seal, pulsing on each drain tick
-          f.witchChanneling = true;
+          f.witchRitualActive = true;
+          f.witchRitualX = f.x;
+          f.witchRitualZ = f.z;
+          f.witchRitualTime = WITCH_RITUAL_DURATION_SEC;
           f.witchTickTimer = since % WITCH_RITUAL_DRAIN_SEC;
-          f.witchBrewActive = true;
+          if (e.id === 'skelly_belly') {
+            f.skellyRequiem = true;
+            f.skellyRequiemTime = since;
+            skull.active = since < 0.45;
+            skull.x = e.x - 0.55;
+            skull.z = f.facingZ * 0.7;
+            skull.age = since;
+            skull.state = 'skull';
+            skull.transitionTimer = 0;
+            skull.burnTimer = 0;
+            skeleton.active = since >= 0.45;
+            skeleton.x = e.x - 0.55 + (since - 0.45) * 0.35;
+            skeleton.z = f.facingZ * (0.7 + (since - 0.45) * 1.1);
+            skeleton.dirX = 0.25;
+            skeleton.dirZ = f.facingZ;
+            skeleton.age = Math.max(0, since - 0.45);
+            skeleton.revived = true;
+          }
           // Boar Rage: the shield drains 20 -> 0 across the pose (no dash on the turntable)
           f.boarRageTimer = Math.max(0.01, half - since);
           f.boarRageShield = BOAR_RAGE_SHIELD * Math.max(0, 1 - since / half);
@@ -242,6 +309,11 @@ export function Showcase() {
           .filter((e) => e.id === 'witch')
           .map((e) => (
             <WinionLayer key={`winion-${team}`} simulation={e.sim} teams={[team]} />
+          ))}
+        {entries
+          .filter((e) => e.id === 'skelly_belly')
+          .map((e) => (
+            <SkellyLayer key={`skelly-${team}`} simulation={e.sim} teams={[team]} />
           ))}
         <OrbitControls target={[0, single ? 0.8 : 0.9, 0]} enableDamping makeDefault />
       </Canvas>

@@ -143,6 +143,10 @@ export class SoundManager {
   private ctx: AudioContext | null = null;
   /** When the Witch heal shimmer last played (performance.now ms), to thin out fast regen */
   private lastWitchHealCueAt = -Infinity;
+  /** Shared white-noise buffer for the procedural (Skelly Belly) cues */
+  private noiseBuffer: AudioBuffer | null = null;
+  /** Skelly Belly's Requiem aura hum still sounding, per team: ending the Requiem chokes it */
+  private readonly requiemHums: ({ gain: GainNode; peak: number; endsAt: number } | null)[] = [null, null];
   private busGains: Record<AudioBus, GainNode> | null = null;
 
   private readonly buffers = new Map<string, AudioBuffer>();
@@ -247,6 +251,51 @@ export class SoundManager {
             this.playCue('witch_regen_start', undefined, ev.team);
             this.playCue('witch_regen_voice', undefined, ev.team);
           } else if (ev.skillId === 'witch_ritual_end') this.playCue('witch_regen_stop', undefined, ev.team);
+          else if (ev.skillId === 'skelly_requiem') this.playCue('requiem_start', undefined, ev.team);
+          else if (ev.skillId === 'skelly_requiem_empty') this.playCue('requiem_empty', undefined, ev.team);
+          else if (ev.skillId === 'skelly_requiem_end') this.playCue('requiem_end', undefined, ev.team);
+          break;
+        }
+
+        case 'skelly_ball_land': {
+          this.playCue('skelly_ball_land', undefined, ev.team);
+          break;
+        }
+
+        case 'bone_wall_up': {
+          this.playCue('bone_wall_up', undefined, ev.team);
+          break;
+        }
+
+        case 'bone_wall_hit': {
+          this.playCue('bone_wall_hit', undefined, ev.team);
+          this.vibrate(18);
+          break;
+        }
+
+        case 'bone_wall_break': {
+          this.playCue('bone_wall_break', undefined, ev.team);
+          if (!ev.expired) this.vibrate(25);
+          break;
+        }
+
+        case 'skeleton_death': {
+          this.playCue('skeleton_death', undefined, ev.team);
+          break;
+        }
+
+        case 'requiem_revive': {
+          this.playCue('requiem_revive', undefined, ev.team);
+          break;
+        }
+
+        case 'heaven_ascension': {
+          this.playCue('heaven_ascension', undefined, ev.team);
+          break;
+        }
+
+        case 'skull_cremated': {
+          this.playCue('burn_tick', undefined, ev.team);
           break;
         }
 
@@ -270,7 +319,7 @@ export class SoundManager {
         }
 
         case 'witch_heal': {
-          // Low-blood Ritual heals 4x a second: one shimmer per ~0.45s is plenty
+          // Throttle overlapping Winion lifesteal cues so a swarm does not drown out other sounds.
           const now = performance.now();
           if (now - this.lastWitchHealCueAt >= 450) {
             this.lastWitchHealCueAt = now;
@@ -439,6 +488,16 @@ export class SoundManager {
           break;
         }
 
+        case 'yarn_lob': {
+          this.playCue('cat_yarn', undefined, ev.team);
+          break;
+        }
+
+        case 'yarn_patch': {
+          this.playCue('jump_land', 'cat', ev.team);
+          break;
+        }
+
         case 'taunt': {
           const voice = WARRIOR_VOICE[ev.warriorId];
           // The local player's own taunt always plays; the AI (which taunts after every
@@ -503,7 +562,7 @@ export class SoundManager {
       clips,
     );
     if (!clipUrl) {
-      this.playSynthFallback(ctx, cueId, cue.bus);
+      this.playSynthFallback(ctx, cueId, cue.bus, team);
       return;
     }
 
@@ -515,7 +574,7 @@ export class SoundManager {
 
     // Play lightweight synth immediately on first uncached trigger while loading buffer
     if (cue.bus !== 'bgm') {
-      this.playSynthFallback(ctx, cueId, cue.bus);
+      this.playSynthFallback(ctx, cueId, cue.bus, team);
     }
     void this.loadAudioBuffer(ctx, clipUrl);
   }
@@ -787,8 +846,11 @@ export class SoundManager {
     ctx: AudioContext,
     cueId: SoundCueId,
     bus: AudioBus,
+    team: Team | null = null,
   ): void {
     if (!this.busGains) return;
+
+    if (this.playSkellySynth(ctx, cueId, this.busGains[bus], SFX_MANIFEST[cueId].volume, team)) return;
 
     if (cueId === 'victory') {
       // Bright rising C-major arpeggio, timed to land just after the KO gong
@@ -905,6 +967,352 @@ export class SoundManager {
     gain.connect(this.busGains[bus]);
     osc.start(now);
     osc.stop(now + duration);
+  }
+
+  /**
+   * Skelly Belly's procedural cues (he has no recorded clips): bone rattles, femur cracks, a
+   * dark faux choir, bass pulses and a harp chime. Returns false for any other cue.
+   */
+  private playSkellySynth(
+    ctx: AudioContext,
+    cueId: SoundCueId,
+    out: AudioNode,
+    volume: number,
+    team: Team | null,
+  ): boolean {
+    const t = ctx.currentTime + 0.005;
+    const v = volume;
+    const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
+    switch (cueId) {
+      case 'skelly_ball_throw': {
+        // A handful of bones rattling through the air, over a soft whoosh
+        this.noiseBurst(ctx, out, t, 0.16, 0.05 * v, 'bandpass', 700, 1900, 1.2);
+        for (let i = 0; i < 5; i++) this.boneClick(ctx, out, t + i * 0.032 + rand(0, 0.01), rand(900, 1500), (0.1 - i * 0.012) * v);
+        return true;
+      }
+      case 'skelly_ball_land': {
+        // Thud, the ball cracks open, bones scatter, a tiny "hup!" as he climbs out
+        this.tone(ctx, out, t, 'sine', 170, 70, 0.13, 0.17 * v);
+        this.noiseBurst(ctx, out, t, 0.08, 0.12 * v, 'highpass', 1600, 1600, 0.7);
+        for (let i = 0; i < 6; i++) this.boneClick(ctx, out, t + 0.02 + rand(0, 0.2), rand(700, 1400), 0.07 * v);
+        this.tone(ctx, out, t + 0.2, 'triangle', 520, 900, 0.08, 0.06 * v);
+        return true;
+      }
+      case 'bone_wall_up': {
+        // Femurs clattering up in a rising run, then settling with a thump
+        for (let i = 0; i < 7; i++) this.boneClick(ctx, out, t + i * 0.04, 600 + i * 130 + rand(-40, 40), 0.09 * v);
+        this.tone(ctx, out, t + 0.28, 'sine', 125, 60, 0.15, 0.16 * v);
+        return true;
+      }
+      case 'bone_wall_hit': {
+        // Crunchy bone crack: bright snap, dull thock, a couple of splinters
+        this.noiseBurst(ctx, out, t, 0.09, 0.24 * v, 'bandpass', 2600, 1800, 1);
+        this.tone(ctx, out, t, 'sine', 240, 105, 0.09, 0.15 * v);
+        for (let i = 0; i < 3; i++) this.boneClick(ctx, out, t + 0.012 + i * 0.022, rand(1800, 2600), 0.07 * v, 0.03);
+        return true;
+      }
+      case 'bone_wall_break': {
+        // Big crunch, then the pile tumbles (falling pitch, fading clicks)
+        this.noiseBurst(ctx, out, t, 0.26, 0.22 * v, 'lowpass', 4200, 600, 0.8);
+        this.tone(ctx, out, t, 'sine', 200, 65, 0.2, 0.19 * v);
+        let at = t + 0.04;
+        for (let i = 0; i < 9; i++) {
+          at += rand(0.03, 0.06);
+          this.boneClick(ctx, out, at, 1500 - i * 95 + rand(-60, 60), (0.1 - i * 0.008) * v);
+        }
+        return true;
+      }
+      case 'skeleton_death': {
+        // Small clatter and a tiny "eep"
+        for (let i = 0; i < 4; i++) this.boneClick(ctx, out, t + i * 0.03 + rand(0, 0.01), rand(1100, 1700), 0.07 * v);
+        this.tone(ctx, out, t + 0.02, 'triangle', 760, 360, 0.09, 0.04 * v);
+        return true;
+      }
+      case 'requiem_start': {
+        // Aura farming: a sub boom and the aura's rush, then a low dark choir swelling up (D minor)
+        this.tone(ctx, out, t, 'sine', 62, 38, 0.7, 0.2 * v);
+        this.noiseBurst(ctx, out, t, 0.6, 0.05 * v, 'lowpass', 2400, 300, 0.7);
+        const dur = 3.0;
+        const peak = 0.11 * v;
+        const hum = this.choirSwell(ctx, out, t + 0.04, [73.42, 110.0, 146.83, 174.61], dur, peak, 0.45);
+        this.chokeRequiemHum(team, 0.08);
+        this.requiemHums[team ?? 0] = { gain: hum, peak, endsAt: t + 0.04 + dur };
+        return true;
+      }
+      case 'requiem_revive': {
+        // A bassy pulse as a skull rises, bones snapping together, a short choir stab
+        this.tone(ctx, out, t, 'sine', 96, 44, 0.32, 0.24 * v);
+        this.tone(ctx, out, t, 'triangle', 48, 40, 0.28, 0.1 * v);
+        this.choirSwell(ctx, out, t, [146.83, 220.0], 0.42, 0.05 * v, 0.03);
+        for (let i = 0; i < 3; i++) this.boneClick(ctx, out, t + 0.06 + i * 0.04, rand(1100, 1400), 0.05 * v);
+        return true;
+      }
+      case 'requiem_end': {
+        // Arms down: the choir sighs down a step and the aura blows out
+        this.chokeRequiemHum(team, 0.12);
+        this.choirSwell(ctx, out, t, [110.0, 146.83], 0.6, 0.05 * v, 0.04, 0.84);
+        this.noiseBurst(ctx, out, t, 0.45, 0.05 * v, 'lowpass', 1600, 260, 0.8);
+        return true;
+      }
+      case 'requiem_empty': {
+        // ...for nobody: a record scratch cuts the choir off, the aura deflates, then an awkward "dink... donk"
+        this.chokeRequiemHum(team, 0.05);
+        this.noiseBurst(ctx, out, t, 0.08, 0.16 * v, 'bandpass', 700, 3200, 3);
+        this.noiseBurst(ctx, out, t + 0.08, 0.11, 0.14 * v, 'bandpass', 2800, 500, 3);
+        this.tone(ctx, out, t, 'sawtooth', 380, 140, 0.18, 0.05 * v, 1800);
+        this.deflate(ctx, out, t + 0.22, 0.75, 0.06 * v);
+        this.noiseBurst(ctx, out, t + 0.22, 0.7, 0.04 * v, 'lowpass', 1800, 260, 0.7);
+        this.harpPluck(ctx, out, t + 1.05, 1318.51, 0.03 * v);
+        this.harpPluck(ctx, out, t + 1.3, 1174.66, 0.025 * v);
+        return true;
+      }
+      case 'heaven_ascension': {
+        // Sparkly harp chime: C-major arpeggio up, with two glittery echoes
+        const arp = [1046.5, 1318.51, 1567.98, 2093.0, 2637.02];
+        arp.forEach((f, i) => this.harpPluck(ctx, out, t + i * 0.055, f, 0.07 * v));
+        this.harpPluck(ctx, out, t + 0.31, 2093.0, 0.035 * v);
+        this.harpPluck(ctx, out, t + 0.37, 2637.02, 0.03 * v);
+        return true;
+      }
+      case 'skelly_hurt': {
+        // Goofy bony "oof" with a rattle
+        this.tone(ctx, out, t, 'square', 310, 170, 0.11, 0.05 * v, 1400);
+        for (let i = 0; i < 3; i++) this.boneClick(ctx, out, t + 0.02 + i * 0.028, rand(900, 1300), 0.06 * v);
+        return true;
+      }
+      case 'skelly_taunt': {
+        // "Nyeh-heh-heh!" and a happy rattle
+        [520, 460, 540].forEach((f, i) => this.tone(ctx, out, t + i * 0.11, 'square', f, f * 0.9, 0.085, 0.05 * v, 1600));
+        for (let i = 0; i < 6; i++) this.boneClick(ctx, out, t + 0.05 + i * 0.05, rand(1000, 1600), 0.05 * v);
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) return this.noiseBuffer;
+    const len = Math.floor(ctx.sampleRate * 0.8);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    this.noiseBuffer = buf;
+    return buf;
+  }
+
+  /** Pitched blip with an exponential glide; an optional lowpass rounds off square waves */
+  private tone(
+    ctx: AudioContext,
+    out: AudioNode,
+    t: number,
+    wave: OscillatorType,
+    fromHz: number,
+    toHz: number,
+    dur: number,
+    peak: number,
+    lowpassHz?: number,
+  ): void {
+    const osc = ctx.createOscillator();
+    osc.type = wave;
+    osc.frequency.setValueAtTime(fromHz, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, toHz), t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    if (lowpassHz) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = lowpassHz;
+      osc.connect(lp);
+      lp.connect(g);
+    } else {
+      osc.connect(g);
+    }
+    g.connect(out);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+  }
+
+  /** Filtered noise burst whose filter sweeps fromHz -> toHz (snaps, whooshes, breaths) */
+  private noiseBurst(
+    ctx: AudioContext,
+    out: AudioNode,
+    t: number,
+    dur: number,
+    peak: number,
+    type: BiquadFilterType,
+    fromHz: number,
+    toHz: number,
+    q: number,
+  ): void {
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(fromHz, t);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(20, toHz), t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + Math.min(0.02, dur * 0.25));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(out);
+    src.start(t, Math.random() * 0.3, dur + 0.02);
+  }
+
+  /** One dry bone "tok": a short woody click plus a bandpassed noise tick */
+  private boneClick(ctx: AudioContext, out: AudioNode, t: number, freq: number, peak: number, dur = 0.045): void {
+    this.tone(ctx, out, t, 'triangle', freq, freq * 0.55, dur, peak);
+    this.noiseBurst(ctx, out, t, 0.025, peak * 0.9, 'bandpass', freq * 2.2, freq * 1.8, 4);
+  }
+
+  /**
+   * Dark faux-choir "ahh": each note a pair of detuned saws, through "ah" vowel formants and a
+   * dark lowpassed body, under one swell envelope (attackSec in, held, faded out by `dur`). An
+   * optional glide bends every voice by `glide` (a ratio) over the swell. Returns the envelope
+   * gain, so a cue can choke the swell early.
+   */
+  private choirSwell(
+    ctx: AudioContext,
+    out: AudioNode,
+    t: number,
+    notes: readonly number[],
+    dur: number,
+    peak: number,
+    attackSec: number,
+    glide?: number,
+  ): GainNode {
+    const env = ctx.createGain();
+    // Silent until the swell starts (a choke before then must not read the default 1.0)
+    env.gain.value = 0.0001;
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(Math.max(0.0002, peak), t + attackSec);
+    env.gain.setValueAtTime(Math.max(0.0002, peak), t + Math.max(attackSec, dur * 0.55));
+    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    env.connect(out);
+
+    const mix = ctx.createGain();
+    mix.gain.value = 1 / Math.max(1, notes.length * 2);
+    const body = ctx.createBiquadFilter();
+    body.type = 'lowpass';
+    body.frequency.value = 900;
+    body.Q.value = 0.7;
+    const formants: readonly (readonly [number, number, number])[] = [
+      [650, 4, 0.9],
+      [1080, 5, 0.5],
+    ];
+    mix.connect(body);
+    body.connect(env);
+    for (const [hz, q, level] of formants) {
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = hz;
+      bp.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.value = level;
+      mix.connect(bp);
+      bp.connect(g);
+      g.connect(env);
+    }
+
+    // A slow choral vibrato shared by every voice (in cents)
+    const vibrato = ctx.createOscillator();
+    vibrato.frequency.value = 4.6;
+    const depth = ctx.createGain();
+    depth.gain.value = 7;
+    vibrato.connect(depth);
+    for (const freq of notes) {
+      for (const detune of [-9, 7]) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, t);
+        if (glide) osc.frequency.exponentialRampToValueAtTime(freq * glide, t + dur);
+        osc.detune.value = detune;
+        depth.connect(osc.detune);
+        osc.connect(mix);
+        osc.start(t);
+        osc.stop(t + dur + 0.05);
+      }
+    }
+    vibrato.start(t);
+    vibrato.stop(t + dur + 0.05);
+    return env;
+  }
+
+  /** Fades out a team's Requiem aura hum if it is still sounding (time constant `tau` seconds) */
+  private chokeRequiemHum(team: Team | null, tau: number): void {
+    const k = team ?? 0;
+    const hum = this.requiemHums[k];
+    this.requiemHums[k] = null;
+    const ctx = this.ctx;
+    if (!hum || !ctx || ctx.currentTime >= hum.endsAt) return;
+    const now = ctx.currentTime;
+    try {
+      const level = Math.min(hum.peak, Math.max(0.0001, hum.gain.gain.value));
+      hum.gain.gain.cancelScheduledValues(now);
+      hum.gain.gain.setValueAtTime(level, now);
+      hum.gain.gain.setTargetAtTime(0.0001, now, tau);
+    } catch {
+      // Already finished
+    }
+  }
+
+  /** A sagging balloon "pfffft": a buzz drooping in pitch with a flutter, its brightness draining */
+  private deflate(ctx: AudioContext, out: AudioNode, t: number, dur: number, peak: number): void {
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(310, t);
+    osc.frequency.exponentialRampToValueAtTime(80, t + dur);
+    const flutter = ctx.createOscillator();
+    flutter.frequency.value = 13;
+    const depth = ctx.createGain();
+    depth.gain.value = 45;
+    flutter.connect(depth);
+    depth.connect(osc.detune);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1400, t);
+    lp.frequency.exponentialRampToValueAtTime(320, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + 0.03);
+    g.gain.setValueAtTime(Math.max(0.0002, peak), t + dur * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(out);
+    osc.start(t);
+    osc.stop(t + dur + 0.03);
+    flutter.start(t);
+    flutter.stop(t + dur + 0.03);
+  }
+
+  /** Plucked harp string: fast attack, ringing decay, two quiet overtones */
+  private harpPluck(ctx: AudioContext, out: AudioNode, t: number, freq: number, peak: number): void {
+    const overtones: readonly (readonly [number, number, number])[] = [
+      [1, 0, 1],
+      [2, 5, 0.3],
+      [3, -4, 0.1],
+    ];
+    for (const [mult, detune, level] of overtones) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq * mult;
+      osc.detune.value = detune;
+      const g = ctx.createGain();
+      const dur = 0.9 / Math.sqrt(mult);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * level), t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
   }
 
   /** Plays a sequence of [frequencyHz, offsetSec, durationSec] square-ish notes */

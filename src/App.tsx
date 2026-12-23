@@ -5,7 +5,7 @@ import { attachNativeBackButton } from './game/nativeBackButton';
 import { GameSession, isMatchPhase } from './game/session';
 import { OnlineSession } from './net/onlineSession';
 import { ArenaScene } from './scene/ArenaScene';
-import type { OverheadHoldKind, ProjectedCombatEvent } from './scene/BattleEntities';
+import type { OverheadCaptionTone, OverheadHoldKind, ProjectedCombatEvent } from './scene/BattleEntities';
 import { CombatPopups, type CombatPopupsHandle } from './ui/CombatPopups';
 import { CountdownCallout } from './ui/CountdownCallout';
 import { GameHud, type TauntBubbleDomRefs } from './ui/GameHud';
@@ -119,9 +119,12 @@ export function App() {
       shield: number,
       hold: string | null,
       holdKind: OverheadHoldKind | null,
+      captionTone: OverheadCaptionTone | null,
     ) => {
       const el = overheadRefs.current[team];
-      if (el) paintOverheadPlate(el, { px, py, hp, maxHp, ultReady, visible, caption, armor, shield, hold, holdKind });
+      if (el) {
+        paintOverheadPlate(el, { px, py, hp, maxHp, ultReady, visible, caption, captionTone, armor, shield, hold, holdKind });
+      }
     },
     [],
   );
