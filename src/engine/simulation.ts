@@ -1245,10 +1245,11 @@ export class GameSimulation {
    * Shared enemy lookup routing through `resolveClosestEnemy(actor, entities)`.
    * Evaluates active enemy fighters, summon/wall SkillEntities, skeletons, winions, and bone walls.
    * When `forwardOnly` is true, filters non-fighter targets to those ahead of the actor.
+   * When `warriorsOnly` is true, only enemy fighters count (no skeletons, winions, walls or summons).
    */
   public resolveClosestEnemyFor(
     actor: PositionedTeamEntity & { readonly facingZ?: -1 | 1 },
-    forwardOnly = false,
+    { forwardOnly = false, warriorsOnly = false }: { forwardOnly?: boolean; warriorsOnly?: boolean } = {},
   ): { x: number; z: number; team: Team } | null {
     const actorTeam = actor.ownerTeam ?? actor.team;
     if (actorTeam === undefined) return null;
@@ -1262,6 +1263,7 @@ export class GameSimulation {
         candidates.push({ x: opp.x, z: this.skillTargetZ(opp), team: opp.team, hp: opp.hp, id: opp.id });
       }
     }
+    if (warriorsOnly) return resolveClosestEnemy(actor, candidates);
     for (const se of this.skillEntities.getEntities()) {
       if (se.state === 'expired' || se.state === 'fading' || se.ownerTeam !== enemyTeam) continue;
       if (!hasSkillTag(se, 'summon') && !hasSkillTag(se, 'wall')) continue;
@@ -4899,7 +4901,8 @@ export class GameSimulation {
 
   /**
    * Winion eyeball:
-   * - While Witch's Ritual is active, angle toward `resolveClosestEnemy(actor, entities)`.
+   * - While Witch's Ritual is active, angle toward the closest enemy warrior (never a skeleton,
+   *   winion, wall or summon).
    * - Outside Ritual, spit straight ahead along the facing vector (no auto-angling).
    */
   private spitEyeball(winion: Winion): void {
@@ -4912,7 +4915,7 @@ export class GameSimulation {
     if (owner.witchRitualActive) {
       const target = this.resolveClosestEnemyFor(
         { x: spawnX, z: spawnZ, ownerTeam: winion.ownerTeam, facingZ: forward },
-        true,
+        { warriorsOnly: true },
       );
       if (target) {
         dx = target.x - spawnX;

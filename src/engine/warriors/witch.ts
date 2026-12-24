@@ -21,9 +21,9 @@ import { FIGHTER_MOVE_SPEED } from '../constants';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
 
-/** Q: Hex Bolt - during the Ritual, angle toward the closest enemy via resolveClosestEnemy. */
+/** Q: Hex Bolt - during the Ritual, angle toward the closest enemy warrior (never a skeleton, winion or wall). */
 function castHexBolt(fighter: FighterState, sim: GameSimulation): void {
-  const target = fighter.witchRitualActive ? sim.resolveClosestEnemyFor(fighter, true) : null;
+  const target = fighter.witchRitualActive ? sim.resolveClosestEnemyFor(fighter, { warriorsOnly: true }) : null;
   sim.spawnProjectile(fighter, {
     visualType: 'witch_hex',
     damage: WITCH_HEX_DAMAGE,
@@ -72,7 +72,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     name: 'Hex Bolt',
     attackType: 'projectile',
     shortLabel: 'Hex',
-    description: `A straight arcane bolt: ${n(WITCH_HEX_DAMAGE)} dmg. ${n(WITCH_HEX_COOLDOWN_SEC)}s cooldown. During the Ritual, it angles toward the closest enemy (not homing). Can be cast at any HP.`,
+    description: `A straight arcane bolt: ${n(WITCH_HEX_DAMAGE)} dmg. ${n(WITCH_HEX_COOLDOWN_SEC)}s cooldown. During the Ritual, it angles toward the closest enemy warrior (not homing). Can be cast at any HP.`,
   },
   onPrimary: castHexBolt,
   secondary: {
@@ -80,7 +80,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     attackType: 'summon',
     shortLabel: 'EYEBALL',
     icon: '👁️',
-    description: `Summon a 1 HP Mr. Eyeball for free, even at 1 HP. Earlier Mr. Eyeballs stay, lining up side by side. Each cannot move and expires after ${n(WINION_LIFESPAN_SEC)}s if nobody kills it. Outside Ritual it spits a slow ${n(WINION_EYEBALL_DAMAGE)} dmg eyeball straight ahead; while Ritual is active it angles toward the closest enemy. Visible for ${n(WINION_EYEBALL_STEALTH_SEC)}s, then invisible until ${n(WINION_EYEBALL_REVEAL_DIST)} units away. It absorbs the first basic attack (Q-type) that touches it and dies; a Skelly Belly skeleton that reaches it (with you out of its reach) latches on and hacks at it, while its eyeballs still kill skeletons. Hellfire and Sacred Sword are immune to damage reduction (Sacred Sword is also immune to size reduction); other tough shots halve damage and size on the 1st Mr. Eyeball and are stopped by a 2nd. Sunray stops at and destroys one on its next damage tick (God's Hand ignores Mr. Eyeballs). ${n(WITCH_WINION_COOLDOWN_SEC)}s cooldown.`,
+    description: `Summon a 1 HP Mr. Eyeball for free, even at 1 HP. Earlier Mr. Eyeballs stay, lining up side by side. Each cannot move and expires after ${n(WINION_LIFESPAN_SEC)}s if nobody kills it. Outside Ritual it spits a slow ${n(WINION_EYEBALL_DAMAGE)} dmg eyeball straight ahead; while Ritual is active it angles toward the closest enemy warrior. Visible for ${n(WINION_EYEBALL_STEALTH_SEC)}s, then invisible until ${n(WINION_EYEBALL_REVEAL_DIST)} units away. It absorbs the first basic attack (Q-type) that touches it and dies; a Skelly Belly skeleton that reaches it (with you out of its reach) latches on and hacks at it, while its eyeballs still kill skeletons. Hellfire and Sacred Sword are immune to damage reduction (Sacred Sword is also immune to size reduction); other tough shots halve damage and size on the 1st Mr. Eyeball and are stopped by a 2nd. Sunray stops at and destroys one on its next damage tick (God's Hand ignores Mr. Eyeballs). ${n(WITCH_WINION_COOLDOWN_SEC)}s cooldown.`,
     maxCooldown: WITCH_WINION_COOLDOWN_SEC,
     onUse: summonWinion,
   },
@@ -89,7 +89,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     attackType: 'buff',
     shortLabel: 'RITUAL',
     icon: '🕯️',
-    description: `Place a glowing Cursed Ritual Circle under you for ${n(WITCH_RITUAL_DURATION_SEC)}s (${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starts on cast). Its width is ${Math.round(WITCH_RITUAL_CIRCLE_WIDTH_FRAC * 100)}% of the playable lane. While active, all attacks (including Mr. Eyeball eyeballs) angle toward the closest enemy, and standing inside grants 50% CDR (${n(WITCH_RITUAL_CD_SPEED_MULT)}x cooldown speed) while draining ${n(WITCH_RITUAL_DRAIN_HP)} HP every ${n(WITCH_RITUAL_DRAIN_SEC)}s (cannot drop below 1 HP). Leaving pauses the drain and CDR boost but keeps the circle active. Full movement speed; castable at any HP.`,
+    description: `Place a glowing Cursed Ritual Circle under you for ${n(WITCH_RITUAL_DURATION_SEC)}s (${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starts on cast). Its width is ${Math.round(WITCH_RITUAL_CIRCLE_WIDTH_FRAC * 100)}% of the playable lane. While active, all attacks (including Mr. Eyeball eyeballs) angle toward the closest enemy warrior, and standing inside grants 50% CDR (${n(WITCH_RITUAL_CD_SPEED_MULT)}x cooldown speed) while draining ${n(WITCH_RITUAL_DRAIN_HP)} HP every ${n(WITCH_RITUAL_DRAIN_SEC)}s (cannot drop below 1 HP). Leaving pauses the drain and CDR boost but keeps the circle active. Full movement speed; castable at any HP.`,
     maxCooldown: WITCH_RITUAL_COOLDOWN_SEC,
     kind: 'skill',
   },
