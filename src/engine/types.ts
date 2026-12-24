@@ -3,6 +3,7 @@
  * Zero React, Three.js, or DOM imports allowed here.
  */
 
+import type { CourtGeometry } from './court';
 import type { GameSimulation } from './simulation';
 import type {
   FighterHookSummary,
@@ -345,6 +346,11 @@ export interface FighterCoreState {
   witchRitualTime: number;
   /** Seconds accumulated toward the next 1 HP drain while Witch is inside the circle */
   witchTickTimer: number;
+  /**
+   * 2v2 only: the same drain clock for her teammate while the circle buffs them (they pay their share
+   * of its HP; reset with each new circle). Unset in 1v1
+   */
+  witchAllyDrainTimer?: number;
   /** Share of the normal cooldown the last Q / W cast got - sizes the HUD rings */
   qCdMult: number;
   wCdMult: number;
@@ -639,10 +645,11 @@ export interface Projectile {
   winionId?: number;
   /**
    * Skelly Belly Q Skeleton Ball: a straight throw that ends in a Skeleton: stopped unblocked (a
-   * fighter, an enemy projectile, a Bone Wall or a Mr. Eyeball, a side wall) it leaves the court as a
+   * fighter, an enemy projectile, a Bone Wall or a Mr. Eyeball) it leaves the court as a
    * knock-back (SkeletonBallBounce) that bursts open where it lands; a Soul Siphon bursts it on the
    * spot, and so does a Solar Wind once it has shrunk the ball past its burn threshold (slowed, bent
-   * out and shrinking like any ball until then; its Skeleton pops out full size); a back wall shatters it
+   * out and shrinking like any ball until then; its Skeleton pops out full size); a back or side wall
+   * shatters it (no Skeleton, a Skull Marker instead)
    */
   isSkeletonBall?: boolean;
   /**
@@ -655,26 +662,26 @@ export interface Projectile {
 }
 
 /**
- * What burst a Skeleton Ball open: a fighter it hit, a side wall, or a defense that stops it without
- * sending it back (the last four). An unblocked hit (a fighter, a side wall, a Bone Wall, a Mr.
- * Eyeball) knocks it back first: it lands SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along the court and
+ * What burst a Skeleton Ball open: a fighter it hit, or a defense that stops it without sending it
+ * back (the last four). An unblocked hit (a fighter, a Bone Wall, a Mr. Eyeball) knocks it back
+ * first: it lands SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along the court and
  * bursts open there (SkeletonBallBounce); a Soul Siphon bursts it on the spot, and so does a Solar
  * Wind where the ball burns up (both crack open, render only). 'clash' (an enemy projectile it clashed with) is never produced
  * while projectile clashing is disabled (see SKELLY_BALL_CLASH_BOUNCE_MIN); kept in the union so
- * snapshots and events keep their shape. A Divine Aegis or a Flick sends it back intact instead.
+ * snapshots and events keep their shape. A Divine Aegis or a Flick sends it back intact instead, and a
+ * back or side wall shatters it with no Skeleton ('skelly_ball_shatter').
  */
 export type SkeletonBallBurstCause =
   | 'hit'
   | 'clash'
-  | 'side_wall'
   | 'bone_wall'
   | 'winion'
   | 'solar_wind'
   | 'siphon';
 
 /**
- * A Skeleton Ball knocked back off an unblocked hit (a fighter, a Bone Wall, a Mr. Eyeball, a side
- * wall), its impact already dealt: it flies `distance` (the match's seeded RNG,
+ * A Skeleton Ball knocked back off an unblocked hit (a fighter, a Bone Wall, a Mr. Eyeball), its
+ * impact already dealt: it flies `distance` (the match's seeded RNG,
  * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX) back along the court against its travel, in its lane,
  * at SKELLY_BALL_SPEED (airSec 0 for a 0 flight, landing on the next tick), then lands and bursts open into its Skeleton
  * (the 'skelly_ball_land' event with `cause`). In the air it is no projectile: inert (no damage, block, parry, flick or clash),
@@ -801,14 +808,14 @@ export interface SkullMarker {
   dirZ: number;
   /**
    * Every drop bounces (popped back off a first-life Q skeleton killed or crumbled where it stood, or off
-   * the back wall a Skeleton Ball shattered on): seconds of flight left before it lands at (x, z) and
+   * the back or side wall a Skeleton Ball shattered on): seconds of flight left before it lands at (x, z) and
    * starts burying (0 = on the ground). Airborne it is still 'transitioning': unrevivable, unburnable,
    * its lifespan not started.
    */
   airTimer: number;
   /** That whole flight (0 = never airborne): the renderer's arc runs over it */
   airSec: number;
-  /** Where it took off, its fallen skeleton or the shattered ball at the back wall: the arc's start (x)... */
+  /** Where it took off, its fallen skeleton or the shattered ball at the wall: the arc's start (x)... */
   launchX: number;
   /** ...and along the court's length (z); it lands at (x, z) */
   launchZ: number;
@@ -1179,8 +1186,20 @@ export type SimEvent =
   | { type: 'witch_heal'; team: Team; x: number; z: number; amount: number; label: string }
   /** A God's Hand hit stopped the fighter's channel / cast (Sunray, SoS charge, ...) */
   | { type: 'interrupt'; team: Team; x: number; z: number }
-  /** An ability paid HP (Speed of Sound or Ritual Circle drain); `label` names it for the popup */
-  | { type: 'hp_cost'; team: Team; x: number; z: number; amount: number; label: string }
+  /**
+   * An ability paid HP (the Ritual Circle drain); `label` names it for the popup. 2v2 only: `slot` is
+   * who paid and `sourceSlot` the Witch whose circle it was (a teammate's share: slot !== sourceSlot)
+   */
+  | {
+      type: 'hp_cost';
+      team: Team;
+      x: number;
+      z: number;
+      amount: number;
+      label: string;
+      slot?: FighterId;
+      sourceSlot?: FighterId;
+    }
   /** Fastboy's Speed of Sound ran out and he cramps up (85% slow for `duration`); `count` rotates the gag line */
   | { type: 'sos_cramp'; team: Team; x: number; z: number; duration: number; count: number }
   /**
@@ -1197,7 +1216,7 @@ export type SimEvent =
       cause: SkeletonBallBurstCause;
       sparedProjId?: number;
     }
-  /** Skelly Belly Q: Skeleton Ball shattered on a back wall (no Skeleton); `team` = Skelly Belly's side */
+  /** Skelly Belly Q: Skeleton Ball shattered on a back or side wall (no Skeleton); `team` = Skelly Belly's side */
   | { type: 'skelly_ball_shatter'; team: Team; x: number; z: number }
   /** Skelly Belly W: Bone Wall burst up from the turf */
   | { type: 'bone_wall_up'; team: Team; x: number; z: number }
@@ -1265,6 +1284,11 @@ export interface GameStateSnapshot {
    * stopped: inert (no projectiles), each lands and bursts open into its Skeleton (SkeletonBallBounce)
    */
   skellyBounces: SkeletonBallBounce[];
+  /**
+   * Set only on a 2v2 AI view (ai/teamView.ts): its match's court. A view holds two fighters, so
+   * without it the AI would read the 1v1 court (aiCourtOf). A simulation's own state never sets it
+   */
+  court?: CourtGeometry;
 }
 
 export type GameState = GameStateSnapshot;

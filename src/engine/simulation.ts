@@ -337,7 +337,9 @@ import {
   teamAlive,
   teamOfSlot,
   teammateOf,
+  validateTeamLineup,
 } from './teams';
+import { ritualAllyCostShare } from './teamBuffs';
 import {
   tentacleWhipEndZ,
   tentacleWhipReach,
@@ -911,9 +913,9 @@ function stackSlowMult(fighter: Readonly<FighterState>): number {
 }
 
 /**
- * Ink amplifies every damaging hit on the fighter carrying it: +1 damage per stack, from any
- * source (balls, Tentacle Slap, flicked / parried balls, burns, God's Hand...).
- * HP costs a fighter pays itself never go through here.
+ * Ink amplifies every damaging hit on the fighter carrying it: +1 damage per stack, from any enemy
+ * source (balls, Tentacle Slap, flicked / parried balls, burns, God's Hand, summons, hazards...), in
+ * a 1v1 and a 2v2 alike (GameSimulation.inkedHitDamage). HP costs a fighter pays itself never go through here.
  */
 function inkAmplified(target: FighterState, damage: number): number {
   return damage > 0 && target.inkStacks > 0 ? damage + target.inkStacks : damage;
@@ -931,8 +933,16 @@ export interface GameSimulationOptions {
  */
 export type MatchWarriorIds = readonly [string, string] | readonly [string, string, string, string];
 
+/**
+ * The match's warriors by slot. A 2v2 with the same warrior twice on one team is refused (it throws,
+ * before anything changes): a team's two warriors must differ (teams.ts validateTeamLineup). One
+ * warrior on both teams, and the same duo on both sides, are fine.
+ */
 function normalizeWarriorIds(ids: readonly string[]): string[] {
-  return ids.length >= 4 ? [ids[0], ids[1], ids[2], ids[3]] : [ids[0], ids[1]];
+  const normalized = ids.length >= 4 ? [ids[0], ids[1], ids[2], ids[3]] : [ids[0], ids[1]];
+  const problems = validateTeamLineup(normalized);
+  if (problems.length > 0) throw new Error(`Invalid 2v2 lineup [${normalized.join(', ')}]: ${problems.join('; ')}`);
+  return normalized;
 }
 
 /** The match RNG's seed when none is given */
@@ -1206,6 +1216,7 @@ export class GameSimulation {
 
   /** A fighter's teammate in a 2v2 (null in 1v1) */
   public teammateOf(fighter: Readonly<FighterState>): FighterState | null {
+    // team-aware: accessor (the lookup itself; each caller is tagged)
     return this.state.fighters.length > 2 ? teammateOf(this.state.fighters, fighter) : null;
   }
 
@@ -1390,13 +1401,80 @@ export class GameSimulation {
   }
 
   /**
-   * The shots an armed reactive W (Quick Step, Flick, Soul Siphon, Solar Wind) may react to: every one in
-   * a 1v1; in a 2v2 every one but those flying strictly at the caster's teammate (shotStrictlyAtTeammate)
+   * The shots an armed reactive W (Quick Step, Flick, Soul Siphon) may react to: every one in a 1v1; in
+   * a 2v2 every one but those flying strictly at the caster's teammate (shotStrictlyAtTeammate) and
+   * those their own team's cover stops before they reach the caster (coveredShotsFor)
    */
   public reactiveThreatsFor(caster: Readonly<FighterState>): readonly Projectile[] {
     const fighters = this.state.fighters;
     if (fighters.length <= 2) return this.state.projectiles;
-    return this.state.projectiles.filter((p) => !shotStrictlyAtTeammate(p, caster, fighters));
+    const covered = this.coveredShotsFor(caster);
+    // team-aware: scoping (a reactive W leaves the shots at the teammate alone, and those cover stops first)
+    return this.state.projectiles.filter((p) => !shotStrictlyAtTeammate(p, caster, fighters) && !covered?.has(p));
+  }
+
+  /**
+   * 2v2: the enemy shots the caster's own team's cover stops before they can reach the caster, so a
+   * reactive W is not spent on them: plain shots (never an ultimate-class, Winion-tough, Hellfire,
+   * sword, ricocheting or wind-bent one) whose straight path crosses a standing Mr. Eyeball (each eats
+   * one, earliest shot first) or a Bone Wall with the HP left to stop them, between the shot and the
+   * caster and before that cover runs out. Anything that might get through still counts as a threat
+   * (and a shot that does reach an armed Quick Step still sets it off on contact). Null: no cover up.
+   */
+  private coveredShotsFor(caster: Readonly<FighterState>): Set<Projectile> | null {
+    const team = caster.team;
+    const winions = this.state.winions.filter((w) => w.active && w.ownerTeam === team);
+    const walls = this.state.boneWalls.filter((bw) => bw.active && bw.ownerTeam === team);
+    if (winions.length === 0 && walls.length === 0) return null;
+    type Cover = { t: number; winion?: Winion; wall?: BoneWall };
+    const runs: Array<{ proj: Projectile; covers: Cover[]; hit: number }> = [];
+    for (const p of this.state.projectiles) {
+      if (p.ownerTeam === team || p.vz === 0 || p.isStuckSword || p.stuckWallId !== undefined) continue;
+      if (p.isUltimate || p.winionTough || p.flickBounces || p.windBaseSpeed !== undefined || p.burnShared) continue;
+      const ability = getAbilityId(p);
+      if (ability === 'hellfire' || ability === 'gk_sword' || p.isSword) continue;
+      const toCaster = (caster.z - p.z) / p.vz;
+      if (toCaster <= 0) continue;
+      const half = p.halfWidth ?? p.radius;
+      const covers: Cover[] = [];
+      for (const w of winions) {
+        const t = (w.z - p.z) / p.vz;
+        if (t < 0 || t >= toCaster || WINION_LIFESPAN_SEC - w.age <= t) continue;
+        if (Math.abs(p.x + p.vx * t - w.x) <= w.radius + half - 0.08) covers.push({ t, winion: w });
+      }
+      for (const bw of walls) {
+        if (p.boneWallPassedId === bw.id) continue;
+        const t = (bw.z - p.z) / p.vz;
+        if (t < 0 || t >= toCaster || bw.maxDuration - bw.age <= t) continue;
+        if (Math.abs(p.x + p.vx * t - bw.x) <= bw.halfWidth + half - 0.05) covers.push({ t, wall: bw });
+      }
+      if (covers.length === 0) continue;
+      covers.sort((a, b) => a.t - b.t);
+      runs.push({ proj: p, covers, hit: p.isInk ? INK_BASE_DAMAGE : p.damage });
+    }
+    runs.sort((a, b) => a.covers[0].t - b.covers[0].t);
+    const eaten = new Set<Winion>();
+    const wallDamage = new Map<BoneWall, number>();
+    const covered = new Set<Projectile>();
+    for (const run of runs) {
+      for (const cover of run.covers) {
+        if (cover.winion) {
+          if (eaten.has(cover.winion)) continue;
+          eaten.add(cover.winion);
+          covered.add(run.proj);
+          break;
+        }
+        if (cover.wall) {
+          const used = wallDamage.get(cover.wall) ?? 0;
+          const hit = this.boneWallHitDamage(cover.wall, run.hit);
+          if (hit + used > cover.wall.hp) continue;
+          wallDamage.set(cover.wall, used + hit);
+          covered.add(run.proj);
+          break;
+        }
+      }
+    }
+    return covered;
   }
 
   /**
@@ -1406,6 +1484,7 @@ export class GameSimulation {
   public reactiveSkeletonsFor(caster: Readonly<FighterState>): readonly Skeleton[] {
     const fighters = this.state.fighters;
     if (fighters.length <= 2) return this.state.skeletons;
+    // team-aware: scoping (Soul Siphon leaves the skeletons going for the teammate alone)
     const ally = teammateOf(fighters, caster);
     if (!ally || ally.hp <= 0) return this.state.skeletons;
     return this.state.skeletons.filter((s) => s.ownerTeam === caster.team || s.targetSlot !== ally.id);
@@ -1533,7 +1612,7 @@ export class GameSimulation {
       [a, b],
       [b, a],
     ] as const) {
-      const damage = inkAmplified(target, BOAR_BRAWL_DAMAGE);
+      const damage = this.inkedHitDamage(attacker, target, BOAR_BRAWL_DAMAGE);
       const dealt = Math.min(target.hp, damage);
       target.hp = Math.max(0, target.hp - damage);
       attacker.damageDealt += dealt;
@@ -2555,15 +2634,23 @@ export class GameSimulation {
 
   /** 50% CDR (cooldownMultiplier = 0.5) while Witch stands inside her active Ritual Circle. */
   public witchCooldownMultiplier(fighter: FighterState): number {
+    return this.ritualBuffFrom(fighter) ? WITCH_RITUAL_COOLDOWN_MULT : 1;
+  }
+
+  /**
+   * The Witch whose Cursed Ritual Circle speeds this fighter's cooldowns up this tick: her own circle
+   * while she stands in it, else (2v2) a living teammate Witch's circle around a living fighter. One
+   * circle at a time: they never stack, and a Witch in her own circle pays only her own drain.
+   */
+  private ritualBuffFrom(fighter: Readonly<FighterState>): FighterState | null {
     if (
       fighter.warriorId === 'witch' &&
       fighter.witchRitualActive &&
       witchRitualContains(fighter.x, fighter.z, fighter.witchRitualX, fighter.witchRitualZ)
     ) {
-      return WITCH_RITUAL_COOLDOWN_MULT;
+      return fighter as FighterState;
     }
-    // 2v2: a living teammate Witch's Ritual Circle buffs them as well while they stand inside it (only
-    // she pays its HP)
+    // team-aware: shared-buff:witch_ritual (the teammate pays their share in payRitualShare)
     const ally = this.teammateOf(fighter);
     if (
       ally &&
@@ -2573,9 +2660,41 @@ export class GameSimulation {
       ally.witchRitualActive &&
       witchRitualContains(fighter.x, fighter.z, ally.witchRitualX, ally.witchRitualZ)
     ) {
-      return WITCH_RITUAL_COOLDOWN_MULT;
+      return ally;
     }
-    return 1;
+    return null;
+  }
+
+  /**
+   * 2v2: a teammate standing in a living Witch's circle gets her cooldown speed-up, so they pay her HP
+   * trade too: WITCH_RITUAL_DRAIN_HP every WITCH_RITUAL_DRAIN_SEC inside, the clock scaled by their
+   * share of her speed-up (ritualAllyCostShare: the same multiplier, so the same 2 HP every 1 s). It
+   * runs on its own pause-preserving clock (witchAllyDrainTimer, on the Witch, reset with each new
+   * circle) and, like hers, never takes them below 1 HP.
+   */
+  private payRitualShare(ally: FighterState, witch: FighterState, dt: number): void {
+    const share = ritualAllyCostShare(WITCH_RITUAL_COOLDOWN_MULT);
+    if (share <= 0) return;
+    let timer = (witch.witchAllyDrainTimer ?? 0) + dt * share;
+    while (timer >= WITCH_RITUAL_DRAIN_SEC - 1e-6) {
+      timer = Math.max(0, timer - WITCH_RITUAL_DRAIN_SEC);
+      const hpBefore = ally.hp;
+      ally.hp = Math.max(1, ally.hp - WITCH_RITUAL_DRAIN_HP);
+      const amount = hpBefore - ally.hp;
+      if (amount > 0) {
+        this.emit({
+          type: 'hp_cost',
+          team: ally.team,
+          x: ally.x,
+          z: ally.z,
+          amount,
+          label: 'RITUAL',
+          slot: ally.id,
+          sourceSlot: witch.id,
+        });
+      }
+    }
+    witch.witchAllyDrainTimer = timer;
   }
 
   /**
@@ -2604,9 +2723,12 @@ export class GameSimulation {
     this.updateHellfireBurn(fighter, dt);
     const cdStep = dt / Math.max(0.05, this.skillEntities.getCdrMultiplier('warrior', fighter.id));
     // Witch accelerates already-running Q / W cooldowns while she stands inside her circle (her own
-    // tick in processFighterAbilityInputs); in a 2v2 her teammate's too while they stand in it
+    // tick in processFighterAbilityInputs); in a 2v2 her teammate's too while they stand in it, and
+    // they pay their share of its HP for it
     fighter.ultCooldown = Math.max(0, fighter.ultCooldown - cdStep);
-    const ritualMult = fighter.warriorId === 'witch' ? 1 : this.witchCooldownMultiplier(fighter);
+    const ritualSource = this.ritualBuffFrom(fighter);
+    if (ritualSource && ritualSource !== fighter) this.payRitualShare(fighter, ritualSource, dt);
+    const ritualMult = fighter.warriorId === 'witch' || !ritualSource ? 1 : WITCH_RITUAL_COOLDOWN_MULT;
     const qwStep = ritualMult === 1 ? cdStep : cdStep / ritualMult;
     if (fighter.warriorId !== 'witch') {
       fighter.qCooldown = Math.max(0, fighter.qCooldown - qwStep);
@@ -3883,6 +4005,7 @@ export class GameSimulation {
       const dz = proj.z - sun.z;
       const edgeDx = Math.max(0, Math.abs(dx) - (proj.halfWidth ?? 0));
       if (edgeDx * edgeDx + dz * dz > SOLAR_WIND_RADIUS * SOLAR_WIND_RADIUS) continue;
+      // team-aware: scoping (his wind leaves the shots at his teammate alone)
       if (proj.windBaseSpeed === undefined && shotStrictlyAtTeammate(proj, sun, this.state.fighters)) continue;
       return sun;
     }
@@ -4217,6 +4340,16 @@ export class GameSimulation {
   }
 
   /**
+   * A hit's damage after the target's Ink: +1 per stack (inkAmplified), the same rule in a 1v1 and a
+   * 2v2. Every hit an enemy lands counts, per hit and per tick: Hentopius's, his teammate's, and their
+   * summons' and hazards' (which land as their owner's). Never a hit from the target itself or its own
+   * side, and HP costs (the Ritual drain...) never come through here.
+   */
+  private inkedHitDamage(attacker: Readonly<FighterState>, target: FighterState, damage: number): number {
+    return attacker.team === target.team ? damage : inkAmplified(target, damage);
+  }
+
+  /**
    * Applies damage + hit flash + stats, emits 'hit' (optional) and resolves KO.
    * Returns the HP actually removed.
    */
@@ -4229,10 +4362,10 @@ export class GameSimulation {
     z: number,
     emitHit: boolean,
   ): number {
-    // Ink: every hit on an inked fighter deals +1 per stack (whoever the attacker is)
-    damage = inkAmplified(target, damage);
+    // Ink: every hit an enemy lands on an inked fighter deals +1 per stack (inkedHitDamage)
+    damage = this.inkedHitDamage(attacker, target, damage);
     // Target-agnostic `sourceEntityId`-scoped armor layers absorb damage layer-isolated before Boar / HP layers
-    const scopedAbsorb = this.skillEntities.absorbDamageWithArmorLayer('warrior', target.team, damage);
+    const scopedAbsorb = this.skillEntities.absorbDamageWithArmorLayer('warrior', target.id, damage);
     if (scopedAbsorb !== null) {
       target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
       if (emitHit && damageType === 'standard') {
@@ -4988,6 +5121,8 @@ export class GameSimulation {
     witch.witchRitualX = clamp(witch.x, this.court.playerMinX + radius, this.court.playerMaxX - radius);
     witch.witchRitualZ = witch.z;
     witch.witchTickTimer = 0;
+    // 2v2: her teammate's share of the drain starts over with the new circle too
+    if (this.isTeamMatch()) witch.witchAllyDrainTimer = 0;
     witch.witchRitualTime = WITCH_RITUAL_DURATION_SEC;
     this.emit({
       type: 'skill',
@@ -5020,6 +5155,7 @@ export class GameSimulation {
             z: witch.z,
             amount,
             label: 'RITUAL',
+            ...(this.isTeamMatch() ? { slot: witch.id, sourceSlot: witch.id } : {}),
           });
         }
       }
@@ -5136,14 +5272,14 @@ export class GameSimulation {
         proj.z += proj.vz * moveDt;
         if (proj.spreadLane !== undefined) this.updateHellfireSpread(proj);
         if (proj.isSkeletonBall) {
-          // Side wall: knocked back off it (its lane a body's width in from the wall), bursting open where it lands
+          // Side wall: shatters as on a back wall, no Skeleton (its skull hops the shorter non-back-wall range)
           if (Math.abs(proj.x) >= this.court.halfWidth - proj.radius && Math.sign(proj.x) === Math.sign(proj.vx)) {
-            this.bounceSkeletonBall(proj, Math.sign(proj.x) * (this.court.halfWidth - SKELETON_RADIUS), proj.z, 'side_wall');
+            this.shatterSkeletonBall(proj, 'side');
             continue;
           }
           // Back wall (the far one, or its thrower's own once sent back): shatters, no Skeleton
           if (Math.abs(proj.z) >= ARENA_HALF_LENGTH - proj.radius && Math.sign(proj.z) === Math.sign(proj.vz)) {
-            this.shatterSkeletonBall(proj);
+            this.shatterSkeletonBall(proj, 'back');
             continue;
           }
         }
@@ -5602,7 +5738,7 @@ export class GameSimulation {
       return 'dropped';
     }
 
-    // Ink glob: 1 dmg (+1 per Ink stack already on the target, like every hit)
+    // Ink glob: 1 dmg (+1 per Ink stack already on the target, like every enemy hit: inkedHitDamage)
     const damage = proj.isInk ? INK_BASE_DAMAGE : proj.damage;
 
     const impact: ImpactEffectState = {
@@ -5685,7 +5821,7 @@ export class GameSimulation {
    * It bursts open into 1 Skeleton for `skeletonTeam` (his side, even once a Flick or a Divine Aegis
    * sends it back): stopped by an unblocked hit it is knocked back 2-3 first and bursts open where it lands (see `bounceSkeletonBall`), a Soul Siphon
    * bursts it on the spot, and so does a Solar Wind once the ball has shrunk past its burn threshold (`burstSkeletonBall`; slowed, bent
-   * out and shrinking in the wind like any ball until then), and it shatters on a back wall with none, a Skull Marker bouncing out of it instead (see
+   * out and shrinking in the wind like any ball until then), and it shatters on a back or side wall with none, a Skull Marker bouncing out of it instead (see
    * `shatterSkeletonBall`).
    */
   public spawnSkeletonBall(fighter: FighterState): Projectile {
@@ -5722,8 +5858,8 @@ export class GameSimulation {
   }
 
   /**
-   * A Skeleton Ball stopped by an unblocked hit at (x, z) (a fighter, a Bone Wall, a Mr. Eyeball, a side
-   * wall), its impact already dealt by the caller (damage, the wall's Ink-amplified hit). One seeded
+   * A Skeleton Ball stopped by an unblocked hit at (x, z) (a fighter, a Bone Wall, a Mr. Eyeball; a
+   * side wall shatters it instead), its impact already dealt by the caller (damage, the wall's Ink-amplified hit). One seeded
    * skellyBounceDistance draw (SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX; no sideways draw) knocks it back
    * along the court against its travel, in its lane (kept inside the side walls) and no deeper than the
    * baselines, flying there at SKELLY_BALL_SPEED. A 0 flight (a baseline right there) has airSec 0 and
@@ -5824,17 +5960,35 @@ export class GameSimulation {
   }
 
   /**
-   * A Skeleton Ball reaching a back wall (the far one, or Skelly Belly's own once it was sent back)
-   * shatters: no Skeleton, but 1 Skull Marker for `skeletonTeam` bounces back off that wall into the
-   * court (bounceSkullMarker): SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX inward from the wall along the
-   * court's length and up to SKULL_BOUNCE_LATERAL_SPREAD across the ball's lane (both seeded), flying
-   * there from where the ball broke, then burying like any other skull (unrevivable and unburnable all
-   * along, its lifespan starting only after); the skull cap applies as always.
+   * A Skeleton Ball reaching a wall shatters: no Skeleton, but 1 Skull Marker for `skeletonTeam` bounces
+   * out of the bones into the court (bounceSkullMarker), up to SKULL_BOUNCE_LATERAL_SPREAD across the
+   * ball's lane, flying there from where the ball broke, then burying like any other skull (unrevivable
+   * and unburnable all along, its lifespan starting only after); the skull cap applies as always. Its
+   * distance along the court is seeded too: off a back wall (the far one, or Skelly Belly's own once it
+   * was sent back) SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX inward from that wall; off a side wall the
+   * shorter SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX from where it broke, against its travel (the way a
+   * knock-back off a hit goes).
    */
-  private shatterSkeletonBall(proj: Projectile): void {
+  private shatterSkeletonBall(proj: Projectile, wall: 'back' | 'side'): void {
     const owner = skeletonBallOwnerSlot(proj);
     const team = teamOfSlot(owner);
     this.emit({ type: 'skelly_ball_shatter', team, x: proj.x, z: proj.z });
+    if (wall === 'side') {
+      // Its travel along the court, as bounceSkeletonBall reads it
+      const travel = Math.sign(proj.vz) || (proj.ownerTeam === 0 ? -1 : 1);
+      this.bounceSkullMarker(
+        owner,
+        proj.x,
+        proj.z,
+        proj.z,
+        -travel,
+        SKELLY_NON_BACKWALL_BOUNCE_MIN,
+        SKELLY_NON_BACKWALL_BOUNCE_MAX,
+        0,
+        -travel,
+      );
+      return;
+    }
     const wallSide = Math.sign(proj.z) || Math.sign(proj.vz) || 1;
     this.bounceSkullMarker(
       owner,
@@ -5853,7 +6007,7 @@ export class GameSimulation {
    * One of Skelly Belly's seeded bounces: a distance drawn uniformly from min..max with the match's own
    * RNG (`state.rngState`), so a replay of the same seed bounces the same. A back-wall shatter's skull
    * draws SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX; every other bounce (a Skeleton Ball knocked back off a hit, a
-   * first-life Q skeleton's skull) SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX.
+   * side-wall shatter's skull, a first-life Q skeleton's skull) SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX.
    */
   private skellyBounceDistance(min: number, max: number): number {
     return min + (max - min) * this.nextRandom();
@@ -5869,7 +6023,7 @@ export class GameSimulation {
 
   /**
    * Every Skull Marker drop in a match comes through here (a first-life Q skeleton killed or crumbling
-   * where it stood, a Skeleton Ball shattering on a back wall): no skull ever drops flat in place. It
+   * where it stood, a Skeleton Ball shattering on a back or side wall): no skull ever drops flat in place. It
    * pops back skellyBounceDistance (`minDepth`..`maxDepth`: the back wall's longer range, or every other
    * drop's shorter hop) along the court from `depthFromZ` the `homeward` way (+1 = +z), kept between
    * the baselines, and skullBounceLateral across from `fromX` (skullBounceLandingX: an overshoot

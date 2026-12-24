@@ -47,6 +47,15 @@ export function courtForFighterCount(count: number): CourtGeometry {
 }
 
 /**
+ * The court an AI reads a state on: a 2v2 AI view (two fighters, see ai/teamView.ts) carries its
+ * match's court; any other state is played on the court for its fighter count. A 1v1 always gets
+ * COURT_1V1, the untouched constants.
+ */
+export function aiCourtOf(state: { readonly fighters: readonly unknown[]; readonly court?: CourtGeometry }): CourtGeometry {
+  return state.court ?? courtForFighterCount(state.fighters.length);
+}
+
+/**
  * Where a slot starts on its baseline. 1v1: the center line. 2v2: the two warriors of a team are
  * evenly spaced on their half, each in the middle of its own half of the lane, the team's first
  * warrior on its own left (Team A faces -z, so its left is -x; Team B faces +z, so its left is +x).

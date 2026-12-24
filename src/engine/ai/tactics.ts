@@ -8,10 +8,10 @@ import {
   ARENA_HALF_WIDTH,
   DOUBLE_SHOT_DELAY_SEC,
   FIGHTER_RADIUS,
-  PLAYER_MAX_X,
   STANDARD_ATTACK_SPEED,
   ULT_WINION_ABSORB,
 } from '../constants';
+import { COURT_1V1, aiCourtOf, type CourtGeometry } from '../court';
 import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
 import type {
   AiDifficulty,
@@ -832,18 +832,20 @@ function foldOffWalls(x: number, limit: number, bounces: number): number {
  * Where a ball will be on x after `t` more seconds of flight (`drift` < 1 underreads an angled
  * shot, as weaker players do). A flicked or parried ball ricochets off the side walls (up to
  * the bounces it has left), so it is folded back into the court: read straight on, it seemed
- * to fly off the court while it was really coming back at us.
+ * to fly off the court while it was really coming back at us. `wallHalf`: the court's side walls
+ * (ARENA_HALF_WIDTH on the 1v1 court; aiCourtOf(state).halfWidth).
  */
-export function ballXAfter(p: Readonly<Projectile>, t: number, drift = 1): number {
+export function ballXAfter(p: Readonly<Projectile>, t: number, drift = 1, wallHalf = ARENA_HALF_WIDTH): number {
   const x = p.x + p.vx * Math.max(0, t) * drift;
   if (!p.flickBounces) return x;
-  return foldOffWalls(x, ARENA_HALF_WIDTH - (p.halfWidth ?? p.radius), p.flickBounces);
+  return foldOffWalls(x, wallHalf - (p.halfWidth ?? p.radius), p.flickBounces);
 }
 
 /**
  * Where a ball parried by a Divine Aegis held at `gkX` (struck at `hitX`, at `fromZ`) comes
  * down at `targetZ`, side-wall bounces included (the sim's aegisParryProjectile), and the
- * cosine of its angle off straight ahead (its speed toward us is that share of its speed)
+ * cosine of its angle off straight ahead (its speed toward us is that share of its speed), on
+ * `court` (the sim's own lane edge and side walls)
  */
 export function predictAegisParryX(
   gkX: number,
@@ -851,14 +853,15 @@ export function predictAegisParryX(
   fromZ: number,
   targetZ: number,
   ballRadius: number,
+  court: CourtGeometry = COURT_1V1,
 ): { x: number; cos: number } {
-  const edgeness = Math.min(1, Math.abs(gkX) / PLAYER_MAX_X);
+  const edgeness = Math.min(1, Math.abs(gkX) / court.playerMaxX);
   const offset = Math.max(-1, Math.min(1, hitX - gkX));
   const angle =
     ((GK_PARRY_BASE_DEG + GK_PARRY_EDGE_DEG * edgeness + Math.abs(offset) * GK_PARRY_OFFSET_DEG) * Math.PI) / 180;
   const side = gkX > 0.6 ? -1 : gkX < -0.6 ? 1 : offset >= 0 ? -1 : 1;
   const unfolded = hitX + side * Math.abs(targetZ - fromZ) * Math.tan(angle);
-  const limit = ARENA_HALF_WIDTH - ballRadius;
+  const limit = court.halfWidth - ballRadius;
   const span = 4 * limit;
   let y = (((unfolded + limit) % span) + span) % span;
   if (y > 2 * limit) y = span - y;
@@ -881,6 +884,7 @@ export function predictedParries(state: Readonly<GameState>, team: Team): Array<
   const blocker = findActiveBlockerEntity(state, enemyTeam);
   const out: Array<{ proj: Projectile; tta: number }> = [];
   if (!blocker) return out;
+  const court = aiCourtOf(state);
   for (const p of state.projectiles) {
     if (p.ownerTeam !== team || p.vz === 0 || p.flickedAt !== undefined || p.isStuckSword || p.isSpecial) continue;
     // A Skeleton Ball is never parried back: the Aegis blocks it and it bursts open in front of the shield
@@ -888,10 +892,10 @@ export function predictedParries(state: Readonly<GameState>, team: Team): Array<
     const contactZ = blocker.z - Math.sign(p.vz) * (blocker.radius + p.radius);
     const tIn = (contactZ - p.z) / p.vz;
     if (tIn < 0) continue;
-    const hitX = ballXAfter(p, tIn);
+    const hitX = ballXAfter(p, tIn, 1, court.halfWidth);
     if (Math.abs(hitX - blocker.x) > blocker.radius + p.radius + AEGIS_STEP_IN) continue;
     const speed = Math.hypot(p.vx, p.vz) * GK_DEFLECT_SPEED_MULT;
-    const back = predictAegisParryX(blocker.x, hitX, contactZ, me.z, p.radius);
+    const back = predictAegisParryX(blocker.x, hitX, contactZ, me.z, p.radius, court);
     const vz = -Math.sign(p.vz) * Math.max(0.1, speed * back.cos);
     const tta = tIn + Math.abs(me.z - contactZ) / Math.abs(vz);
     out.push({
@@ -928,13 +932,14 @@ export function predictedParries(state: Readonly<GameState>, team: Team): Array<
 export function winionGuarded(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): Set<Projectile> {
   const guarded = new Set<Projectile>();
   const used = new Set<number>();
+  const wallHalf = aiCourtOf(state).halfWidth;
   for (const p of balls) {
     const path: Array<{ id: number; along: number }> = [];
     for (const w of state.winions) {
       if (!w.active || w.ownerTeam !== team || used.has(w.id)) continue;
       const along = (w.z - p.z) * Math.sign(p.vz);
       if (along <= -0.1) continue;
-      const xAt = ballXAfter(p, (w.z - p.z) / p.vz);
+      const xAt = ballXAfter(p, (w.z - p.z) / p.vz, 1, wallHalf);
       if (Math.abs(xAt - w.x) < w.radius + (p.halfWidth ?? p.radius) - 0.08) path.push({ id: w.id, along });
     }
     if (path.length === 0) continue;
@@ -1095,6 +1100,7 @@ export function nextSpitIn(w: Readonly<Winion>, owner: Readonly<FighterState>): 
 export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): Set<Projectile> {
   const guarded = new Set<Projectile>();
   const usedHp = new Map<number, number>();
+  const wallHalf = aiCourtOf(state).halfWidth;
   for (const p of balls) {
     if (p.vz === 0 || p.isStuckSword || p.stuckWallId !== undefined) continue;
     const walls: Array<{ wall: BoneWall; along: number }> = [];
@@ -1105,7 +1111,7 @@ export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: r
       if (along < -(bw.halfDepth + p.radius)) continue;
       const tIn = Math.max(0, (bw.z - p.z) / p.vz);
       if (tIn > bw.maxDuration - bw.age) continue;
-      const xAt = ballXAfter(p, tIn);
+      const xAt = ballXAfter(p, tIn, 1, wallHalf);
       if (Math.abs(xAt - bw.x) > bw.halfWidth + (p.halfWidth ?? p.radius) - 0.05) continue;
       walls.push({ wall: bw, along });
     }
@@ -1164,7 +1170,7 @@ export function sunrayBlockerWillExpireBeforeBreak(
 ): boolean {
   const sun = state.fighters[team];
   const enemyTeam: Team = team === 0 ? 1 : 0;
-  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, targetX);
+  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, targetX, null, aiCourtOf(state).halfWidth);
   let blockers = 0;
   for (const winion of state.winions) {
     if (!winion.active || winion.ownerTeam !== enemyTeam || !sunrayHitsBody(beam, winion.x, winion.z, winion.radius)) {
@@ -1290,6 +1296,7 @@ export interface SkeletonRead {
 /** Enemy skeletons coming at `me` (or latched on), soonest first */
 export function enemySkeletons(state: Readonly<GameState>, me: Readonly<FighterState>): SkeletonRead[] {
   const out: SkeletonRead[] = [];
+  const laneMax = aiCourtOf(state).playerMaxX;
   for (const s of state.skeletons) {
     if (!s.active || s.ownerTeam === me.team) continue;
     const reach = s.radius + me.radius + SKELETON_ENGAGE_RANGE;
@@ -1317,7 +1324,7 @@ export function enemySkeletons(state: Readonly<GameState>, me: Readonly<FighterS
     if (ahead < -reach) continue;
     const tta = Math.max(0, (ahead - reach) / Math.abs(vz));
     if (tta > SKELETON_HORIZON_SEC) continue;
-    const arrivalX = Math.max(-PLAYER_MAX_X, Math.min(PLAYER_MAX_X, s.x + s.dirX * speed * tta));
+    const arrivalX = Math.max(-laneMax, Math.min(laneMax, s.x + s.dirX * speed * tta));
     out.push({ id: s.id, x: s.x, arrivalX, tta, half: reach, stay: (2 * reach) / Math.abs(vz), latched: false, escapeHalf, hunter: false });
   }
   return out.sort((a, b) => a.tta - b.tta);

@@ -4,7 +4,7 @@
 
 The goal is a fair opponent and a fair balance benchmark. Every warrior is played equally well, with the same human limits. If a warrior still wins or loses a lot in `npm run sim`, that points at its kit, not at the AI.
 
-[← Back to the main README](../README.md) · [AI simulation](ai-simulation.md)
+[← Back to the main README](../README.md) · [AI simulation](ai-simulation.md) · [2v2 AI](ai-2v2.md)
 
 ---
 

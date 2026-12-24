@@ -595,7 +595,7 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'skelly_ball_shatter': {
-            // Skeleton Ball smashed on a back wall: a dull crack of bone splinters, no golden burst (no Skeleton)
+            // Skeleton Ball smashed on a back or side wall: a dull crack of bone splinters, no golden burst (no Skeleton)
             spawnRing('hit', ev.x, HIT_FLASH_Y * 0.8, ev.z, 0.25, 1.2, 0.2, '#e7dcc4');
             if (!lessAnim) {
               spawnSparks(ev.x, 0.6, ev.z, 12, 2.0, 4.4, 4.0, 0.1, 0.36, ['#faf4e6', '#dfd1b5', '#a8906f']);

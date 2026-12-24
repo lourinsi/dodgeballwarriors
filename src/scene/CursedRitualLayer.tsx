@@ -36,8 +36,8 @@ const SIGIL_POSITIONS = Array.from({ length: 5 }, (_, i) => {
 const STROKE_COUNT = RING_RADII.length + STAR_SEGMENTS.length + SIGIL_POSITIONS.length;
 
 /**
- * The circle burns red while someone it buffs stands inside: the Witch herself, or (2v2) her living
- * teammate, who gets the same cooldown speed
+ * The circle burns red while someone it buffs (and drains) stands inside: the Witch herself, or (2v2)
+ * her living teammate, who gets the same cooldown speed and pays the same HP
  */
 function ritualOccupied(fighters: readonly FighterState[], witch: Readonly<FighterState>): boolean {
   if (witchRitualContains(witch.x, witch.z, witch.witchRitualX, witch.witchRitualZ)) return true;

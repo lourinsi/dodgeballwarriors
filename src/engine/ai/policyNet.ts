@@ -22,6 +22,7 @@ import {
   type Projectile,
   type Team,
 } from '../types';
+import { aiCourtOf } from '../court';
 import { PLAYABLE_WARRIOR_IDS } from '../warriors/registry';
 import {
   buildObservation,
@@ -174,6 +175,15 @@ let loadedNets: Map<string, PolicyNet> | null = null;
 /** The stale-weights notes are printed once per run */
 let warnedStale = false;
 let warnedMissing = false;
+/**
+ * The 2v2 networks (trainedWeights2v2.json, `npm run train:2v2`): a warrior's network for a 2v2 view,
+ * trained on 2v2 matches from its 1v1 network. A warrior without one plays its 1v1 network in a 2v2
+ * too; a 1v1 never reads them.
+ */
+let bundledTeamWeights: unknown = null;
+let teamWeightsOverride: TrainedWeightsFile | null = null;
+let loadedTeamNets: Map<string, PolicyNet> | null = null;
+let warnedTeamStale = false;
 
 /**
  * Loads trainedWeights.json. It is its own chunk (a few hundred KB), so it does not weigh on
@@ -181,15 +191,25 @@ let warnedMissing = false;
  * the scripted AI plays. Scripts await it before their first match.
  */
 export function loadTrainedWeights(): Promise<void> {
-  weightsLoading ??= import('./trainedWeights.json').then(
-    (mod) => {
-      bundledWeights = mod.default;
-      loadedNets = null;
-    },
-    () => {
-      // No usable file: the scripted AI keeps playing
-    },
-  );
+  weightsLoading ??= Promise.all([
+    import('./trainedWeights.json').then(
+      (mod) => {
+        bundledWeights = mod.default;
+        loadedNets = null;
+      },
+      () => {
+        // No usable file: the scripted AI keeps playing
+      },
+    ),
+    // ...and the 2v2 networks, their own chunk (empty until `npm run train:2v2`: every warrior then plays its 1v1 network)
+    import('./trainedWeights2v2.json').then(
+      (mod) => {
+        bundledTeamWeights = mod.default;
+        loadedTeamNets = null;
+      },
+      () => {},
+    ),
+  ]).then(() => undefined);
   return weightsLoading;
 }
 
@@ -197,12 +217,19 @@ export function loadTrainedWeights(): Promise<void> {
 export function quietTrainedWeightsNotes(): void {
   warnedStale = true;
   warnedMissing = true;
+  warnedTeamStale = true;
 }
 
 /** Swaps the weights in use (benchmarks, experiments); null = back to trainedWeights.json */
 export function setTrainedWeights(source: TrainedWeightsFile | null): void {
   weightsOverride = source;
   loadedNets = null;
+}
+
+/** Swaps the 2v2 networks in use (the 2v2 trainer, tests); null = back to trainedWeights2v2.json */
+export function setTrainedTeamWeights(source: TrainedWeightsFile | null): void {
+  teamWeightsOverride = source;
+  loadedTeamNets = null;
 }
 
 function nets(): Map<string, PolicyNet> {
@@ -239,6 +266,48 @@ function nets(): Map<string, PolicyNet> {
 /** The trained network for a warrior, or null (the scripted AI plays it) */
 export function getTrainedNet(warriorId: string): PolicyNet | null {
   return nets().get(warriorId) ?? null;
+}
+
+/** The 2v2 networks decoded from each weights file (a trainer switching files back and forth decodes each once) */
+const decodedTeamNets = new WeakMap<object, Map<string, PolicyNet>>();
+
+function teamNets(): Map<string, PolicyNet> {
+  if (loadedTeamNets) return loadedTeamNets;
+  const file = (teamWeightsOverride ?? bundledTeamWeights) as Partial<TrainedWeightsFile> | null;
+  const decoded = file ? decodedTeamNets.get(file) : undefined;
+  if (decoded) return (loadedTeamNets = decoded);
+  loadedTeamNets = new Map();
+  if (file) decodedTeamNets.set(file, loadedTeamNets);
+  if (!file || !file.warriors || Object.keys(file.warriors).length === 0) return loadedTeamNets;
+  if (file.version !== 2 || file.inputSize !== OBS_SIZE || file.outputs !== POLICY_OUTPUTS) {
+    if (!warnedTeamStale && !warnedStale) {
+      warnedTeamStale = true;
+      console.warn(
+        `[AI] trainedWeights2v2.json was trained for a different observation (input size ${String(file.inputSize)}, ` +
+          `this build needs ${OBS_SIZE}). 2v2 plays the 1v1 networks until it is retrained: npm run train:2v2.`,
+      );
+    }
+    return loadedTeamNets;
+  }
+  for (const [id, blob] of Object.entries(file.warriors)) {
+    const net = typeof blob === 'string' ? decodeNet(blob, OBS_SIZE, file.hidden ?? POLICY_HIDDEN, POLICY_OUTPUTS) : null;
+    if (net) loadedTeamNets.set(id, net);
+  }
+  return loadedTeamNets;
+}
+
+/** A warrior's 2v2 network (trainedWeights2v2.json), or null: it plays its 1v1 network in a 2v2 */
+export function getTrainedTeamNet(warriorId: string): PolicyNet | null {
+  return teamNets().get(warriorId) ?? null;
+}
+
+/**
+ * The network that plays `warriorId` on `state`: its 2v2 one on a 2v2 view (ai/teamView.ts, which
+ * carries the 2v2 court) when it has one, else its 1v1 one. A 1v1 state always gets the 1v1 network.
+ */
+export function netForState(state: Readonly<GameState>, warriorId: string): PolicyNet | null {
+  if (aiCourtOf(state).format === '2v2') return getTrainedTeamNet(warriorId) ?? getTrainedNet(warriorId);
+  return getTrainedNet(warriorId);
 }
 
 /** True when both fighters of `state` have a trained network */
@@ -477,6 +546,8 @@ function memoryFor(state: Readonly<GameState>, team: Team): AgentMemory {
 }
 
 function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel): Perception {
+  // Noise is keyed to the fighter slot (its team in a 1v1): 2v2 teammates never misread in step
+  const salt = state.fighters[team].id;
   const glance = Math.floor(state.tick / 20);
   const foeTeam: Team = team === 0 ? 1 : 0;
   const foeCanceler = findActiveCancelerThreat(state, foeTeam, true);
@@ -486,20 +557,20 @@ function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel
     return proj ? Math.round(state.tick - proj.age * 60) : 0;
   };
   return {
-    aimError: (hash01(glance, team, 131) - 0.5) * 2 * model.aimError,
-    landError: (id) => (hash01(id, spawnKey(id), 89 + team) - 0.5) * 2 * model.landError,
+    aimError: (hash01(glance, salt, 131) - 0.5) * 2 * model.aimError,
+    landError: (id) => (hash01(id, spawnKey(id), 89 + salt) - 0.5) * 2 * model.landError,
     missed: (proj, followed = false) =>
-      hash01(proj.id, spawnKey(proj.id), 71 + team) < Math.min(0.9, model.missChance * missMult(proj, followed)),
+      hash01(proj.id, spawnKey(proj.id), 71 + salt) < Math.min(0.9, model.missChance * missMult(proj, followed)),
     stealth: model.stealth,
     // Settled as it vanishes (tactics.eyeballFollowed): the busier we are then, the likelier it is lost
     followsEyeball: (proj) =>
-      eyeballFollowed(state, team, proj, model.stealth, hash01(proj.id, spawnKey(proj.id), 233 + team)),
-    barrageRead: hash01(state.tick >> 5, team, 201) < model.barrageRead,
-    beatRead: hash01(state.tick >> 5, team, 211) < model.beatRead,
+      eyeballFollowed(state, team, proj, model.stealth, hash01(proj.id, spawnKey(proj.id), 233 + salt)),
+    barrageRead: hash01(state.tick >> 5, salt, 201) < model.barrageRead,
+    beatRead: hash01(state.tick >> 5, salt, 211) < model.beatRead,
     // Once per cast (keyed to the tick it started): noticed or not, and from how far into the tell
     handSeen:
       foeHandAge >= model.handLateSec &&
-      hash01(state.tick - Math.round(foeHandAge * 60), team, 223) < model.handRead,
+      hash01(state.tick - Math.round(foeHandAge * 60), salt, 223) < model.handRead,
     boltLateSec: model.boltLateSec,
     // (Homing Ball retired (archived in skillBank.ts)) homingRead: (proj) => hash01(proj.id, spawnKey(proj.id), 227 + team) < model.homingRead,
   };
@@ -552,7 +623,7 @@ export function runPolicy(
     for (let k = 0; k < MOVE_BINS.length; k++) max = Math.max(max, logits[k] / temp);
     let total = 0;
     for (let k = 0; k < MOVE_BINS.length; k++) total += Math.exp(logits[k] / temp - max);
-    let r = hash01(moveWindow, team, 11) * total;
+    let r = hash01(moveWindow, me.id, 11) * total;
     for (pick = 0; pick < MOVE_BINS.length - 1; pick++) {
       r -= Math.exp(logits[pick] / temp - max);
       if (r <= 0) break;
@@ -578,7 +649,7 @@ export function runPolicy(
   const press = (out: number, held: boolean, salt: number, skill: boolean): boolean => {
     if (logits[out] <= 0) return false;
     if (held || !skill || !model || model.pressRate >= 1) return true;
-    return hash01(skillWindow, team, salt) < model.pressRate;
+    return hash01(skillWindow, me.id, salt) < model.pressRate;
   };
   const ult = skellyRequiemUlt(
     state,
@@ -607,7 +678,7 @@ export function computePolicyPlayerInput(
   difficulty: AiDifficulty = 'normal',
   taunt: number | null = null,
 ): PlayerInput | null {
-  const net = getTrainedNet(state.fighters[team].warriorId);
+  const net = netForState(state, state.fighters[team].warriorId);
   if (!net) return null;
   return runPolicy(state, team, net, HUMAN_MODELS[difficulty], taunt);
 }

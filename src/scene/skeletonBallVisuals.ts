@@ -32,7 +32,7 @@ export const RIDER_TURN_RAD_PER_SEC = 17;
 export const DEPARTED_KEEP_SEC = 1.0;
 /** Drop-off: the rider steps off the bursting ball and lands as the spawned Skeleton, this long */
 export const RIDER_DROP_SEC = 0.28;
-/** Back-wall shatter: the ball and its rider dissolve into bone shards over this long */
+/** Wall shatter (a back or side wall): the ball and its rider dissolve into bone shards over this long */
 export const BALL_DISSOLVE_SEC = 0.42;
 /**
  * Every render-only bounce arc (a knocked-back ball, a bouncing Skull Marker; the sim flies them all
@@ -94,8 +94,8 @@ export function riderStandHeight(drawRadius: number): number {
 
 /**
  * rolling: on the court · bouncing: knocked back off a hit, on its arc to where it lands · burst: broke
- * open into its Skeleton (a Soul Siphon's or a Solar Wind's burn: cracked open) · shatter: gone with no Skeleton (back wall, or
- * the match ended mid-bounce)
+ * open into its Skeleton (a Soul Siphon's or a Solar Wind's burn: cracked open) · shatter: gone with no Skeleton (a back or side
+ * wall, or the match ended mid-bounce)
  */
 export type SkeletonBallOutcome = 'rolling' | 'bouncing' | 'burst' | 'shatter';
 
@@ -579,7 +579,7 @@ export interface SkullArcPose {
 }
 
 /**
- * A dropped Skull Marker on its bounce (every drop: a skeleton killed or crumbled, a back-wall
+ * A dropped Skull Marker on its bounce (every drop: a skeleton killed or crumbled, a back- or side-wall
  * shatter): straight over the ground from where it took off (launchX, launchZ) to where it lands (x, z),
  * its sideways scatter included, as the sim's flight time runs, up on a parabola peaking in proportion
  * to that ground (a 2-3 unit hop lower than a 4-5 unit back-wall ricochet, a short baseline-held hop
@@ -662,7 +662,7 @@ export function skeletonBallTracker(simulation: object): SkeletonBallVisualTrack
 
 /**
  * What a drawn ball throws the frame it is seen leaving the court: 'bones' (burst open into its Skeleton:
- * its rider drops off), 'bones_rider' (smashed on a back wall: its rider comes apart too, then the
+ * its rider drops off), 'bones_rider' (smashed on a back or side wall: its rider comes apart too, then the
  * dissolve), 'crack_open' (eaten by a Soul Siphon, or burnt away by a Solar Wind: the crack-open burst where Demzo grabbed it, or where it burned, its
  * shards, shell halves, flare and flecks, and a puff of dust as its skeleton pops out on the turf) or
  * 'none' (still on the court). (While projectile clashing ran, 'landing_dust' was a clash's flying
@@ -678,7 +678,7 @@ export function skeletonBallExitFx(v: Readonly<Pick<SkeletonBallVisual, 'cracked
 }
 
 /**
- * Whether the layer keeps drawing a ball: on the court or its arc, or a back-wall shatter still
+ * Whether the layer keeps drawing a ball: on the court or its arc, or a wall shatter still
  * dissolving. A burst ball's rider is its Skeleton now (SkellyLayer lands it); a cracked-open ball
  * never dissolves (its crack plays on its own).
  */

@@ -2,13 +2,15 @@
 
 `npm run sim` plays thousands of AI vs AI matches in the terminal and prints balance stats. **Every warrior fights every other warrior 10 times on each difficulty of each game mode.** You get separate results for Auto (Standard) and Classic, for each difficulty inside each mode, a total for each mode, and a grand total, with matchup grids at every level.
 
+`npm run sim -- --2v2` plays 2v2 instead: every duo against every other duo, with duo and warrior win rates. See [2v2](#2v2).
+
 It runs the same engine and the same AI as the game, with no graphics or sound, spread over your CPU cores. Use it to check a balance change before you play-test it.
 
 Ritual-aware decisions live in the shared game AI and engine, not in simulator-specific Witch rules, so future runs measure them through the same simulation path.
 
 The AI is the trained one: one network per warrior, each a copy of the same teacher, with a difficulty model that is identical for every warrior (see [AI training](ai-training.md)). **Perfect** has no difficulty model at all: it is the networks' own play, the level they were trained to. So a warrior that wins or loses a lot points at its kit, not at the AI. `--ai scripted` runs the older hand-written AI instead.
 
-[← Back to the main README](../README.md) · [AI training](ai-training.md)
+[← Back to the main README](../README.md) · [AI training](ai-training.md) · [2v2 AI](ai-2v2.md)
 
 ---
 
@@ -62,7 +64,7 @@ A slower machine with fewer cores can take several times longer, especially with
 
 | Option | What it does | Default |
 |---|---|---|
-| `-n`, `--games <n>` | Games **each matchup** plays, on **each** difficulty of **each** mode | `10` |
+| `-n`, `--games <n>` | Games **each matchup** plays, on **each** difficulty of **each** mode | `10` (`5` with `--2v2`) |
 | `--standard` (or `--auto`) | Only play and show Auto (Standard) mode. Same as `-m standard`. | |
 | `--classic` | Only play and show Classic mode. Same as `-m classic`. | |
 | `-m`, `--modes <list>` | `auto`, `classic` (`standard` also means Auto) | all |
@@ -70,18 +72,20 @@ A slower machine with fewer cores can take several times longer, especially with
 | `-w`, `--warriors <list>` | Warrior pool: `cat`, `sun`, `hentopius`, `fastboy`, `boar`, `demzo`, `gods_knight`, `witch`, `skelly_belly` | all |
 | `-s`, `--seed <n>` | Which set of matches to play. The same seed always plays the same matches. | `1` |
 | `-t`, `--threads <n>` | CPU threads to use. `-t 1` runs everything on one core. | cores − 1 (max 16) |
-| `--mirrors` | Also play mirror matches (Cat vs Cat...) | off |
+| `--mirrors` | Also play mirror matches (Cat vs Cat...). With `--2v2`: also duos that share a warrior, and each duo against itself. | off |
 | `--ai <which>` | `game`: what the game runs (the trained networks if `trainedWeights.json` has them, else the scripted AI). `trained`: always the networks (an error without weights). `scripted`: the hand-written AI with its own difficulty settings. | `game` |
 | `--exact` | Turn off the AI noise shift, so each pairing plays exactly as in-game AI vs AI does (see [Determinism](#determinism-and-the-noise-shift)) | off |
 | `--log` | Print one line per match (after the run, in order) | off |
 | `--json <file>` | Also save every match to a JSON file | off |
+| `--2v2` | 2v2 round robin: every duo against every other duo with no warrior in common (see [2v2](#2v2)). Not with `--team-a` / `--team-b`. | off |
+| `--team-a <w1,w2>`, `--team-b <w3,w4>` | 2v2: play only this one lineup (see [One lineup](#one-lineup)) | |
 | `-h`, `--help` | Show the help | |
 
 Lists are comma-separated with no spaces: `-w cat,boar,witch`.
 
 About the mode flags:
 
-- `--standard`, `--auto` and `--classic` work with or without the `--`: `npm run sim --classic` and `npm run sim -- --classic` do the same thing. Every other option needs the `--`, so when you combine them, put everything after it: `npm run sim -- --classic -n 100`.
+- `--standard`, `--auto`, `--classic` and `--2v2` work with or without the `--`: `npm run sim --classic` and `npm run sim -- --classic` do the same thing. Every other option needs the `--`, so when you combine them, put everything after it: `npm run sim -- --classic -n 100`.
 - Giving both `--standard` and `--classic` plays both modes, including the All modes section.
 
 ---
@@ -259,6 +263,83 @@ With `-n 100` those become 100, 300 and 600.
 
 ---
 
+## 2v2
+
+Both 2v2 runs put four AIs on the court with the game's 2v2 AI: each warrior plays its 2v2 network when `trainedWeights2v2.json` has one (else its 1v1 network), with team play on top. See [2v2 AI](ai-2v2.md). A team never fields one warrior twice.
+
+| Command | What it plays |
+|---|---|
+| `npm run sim -- --2v2` | The round robin: every duo against every other duo, on each difficulty of each mode |
+| `npm run sim -- --team-a cat,boar --team-b witch,demzo` | One lineup only |
+
+### The round robin
+
+```bash
+npm run sim -- --2v2                           # both modes, all difficulties, 5 games per matchup
+npm run sim --2v2                              # the same: --2v2 also works without the --
+npm run sim -- --standard --2v2                # Auto only
+npm run sim -- --classic --2v2 -d sweaty       # Classic, Sweaty only
+npm run sim -- --2v2 -w cat,boar,witch,demzo   # duos from these warriors only
+npm run sim -- --2v2 -n 10                     # 10 games per matchup
+```
+
+**What it plays.**
+
+- Every **duo** of two different warriors: 9 warriors make 36 duos.
+- Every duo against every other duo **with no warrior in common**, so the court always has four different warriors: 9 warriors make 378 matchups (126 groups of four, each split into two duos 3 ways).
+- `--mirrors` adds the matchups whose duos share a warrior (Cat + Boar against Cat + Witch) and each duo against itself: 666 matchups. A team still never has one warrior twice.
+- Each matchup plays `-n` games on each difficulty of each mode. The default is **5**, not 10, because a round robin has ten times as many matchups as a 1v1 run.
+- The duos swap sides every game, and the teammates of both duos swap places every other pair of games. So `-n 4` plays each duo on both sides in both of its teammate orders.
+- `-w` needs at least 4 warriors (2 with `--mirrors`). `--2v2` can't be combined with `--team-a` / `--team-b`.
+
+As in a 1v1 run, a game's noise shift comes only from the seed and the game itself: mode, difficulty, the two duos and the game number. The same seed prints the same report on any thread count, and a matchup plays the same games whatever `-w`, `-m` or `-d` select around it.
+
+**How long it takes.** A four-AI match takes about 1.2 s on one core, over ten times as long as a 1v1 match. Estimated from small runs, on a 16-core PC (15 threads):
+
+| Run | Matches | Time |
+|---|---|---|
+| `npm run sim -- --2v2` | 15,120 | about 20–25 min |
+| `npm run sim -- --standard --2v2` | 7,560 | about 10–12 min |
+| `npm run sim -- --standard --2v2 -d normal` | 1,890 | about 3 min |
+| `npm run sim -- --2v2 -w cat,boar,witch,demzo` | 120 | under a minute |
+
+**The report.** One section per mode, then an **ALL MODES** section when both modes are played. Each section has three tables:
+
+1. **OVERVIEW**: one row per difficulty (per mode in the All modes section), then a bold TOTAL row, with the same columns as the 1v1 [overview](#1-overview). SIDE 0 WINS is how often the bottom team (team 0) won, draws left out. The duos swap sides every game, so it should sit near 50%.
+2. **DUO WIN RATE**: every duo, best first by the section's total. There is one win rate column per difficulty (or per mode), then TOTAL. The rest of the row is for the section's total:
+
+   | Column | Meaning |
+   |---|---|
+   | W-L-D | Wins, losses and draws |
+   | GAMES | Games the duo played |
+   | HP LEFT ON WIN | The duo's HP left on its wins, as a share of its two fighters' max HP. A knocked-out teammate counts 0. |
+   | SYNERGY | The duo's win rate minus the mean of its two warriors' win rates (from the next table), in points. Green at +5 or more, red at −5 or less. |
+
+3. **WARRIOR WIN RATE (in 2v2)**: every warrior, over every duo it played in, on either side. It has the same win rate columns, then W-L-D, DAMAGE/G, HITS/G and SPECIALS/G (per game, counted as in the [per-game averages](#3-per-game-averages)), then STILL UP%: the share of games the warrior was still standing at the end.
+
+Win rate = wins ÷ games; a draw is not a win. Green means 55% or more, red means 45% or less. The format, from a 15-match smoke test (far too few games to read balance from):
+
+```
+DUO WIN RATE  (ranked; wins / games, a draw is not a win)
+DUO            NORMAL  W-L-D  GAMES  HP LEFT ON WIN  SYNERGY
+Boar + Demzo     100%  3-0-0      3             38%      +42
+Cat + Witch       67%  2-1-0      3             23%      +21
+...
+Cat + Boar         0%  0-3-0      3               —      -42
+```
+
+**How much to trust it.** With all 9 warriors and `-n 5`, each duo meets 21 other duos, so it plays 105 games per mode × difficulty (±10 points), 420 in a mode's total (±5) and 840 over both modes (±3.5). Each warrior is in 8 duos, so it plays 840 games per mode × difficulty (±3.5). SYNERGY is the difference of two noisy numbers: treat anything within about ±5 as noise.
+
+### One lineup
+
+```bash
+npm run sim -- --team-a cat,boar --team-b witch,demzo
+```
+
+`--team-a` and `--team-b` play that one lineup `-n` games (default 10) on each difficulty of each mode, with the teams swapping sides every game. `-w` and `--mirrors` don't apply. A warrior may be on both teams, and both teams may field the same duo, but `--team-a cat,cat` is refused. The report shows each team's win rate for each mode × difficulty, then each of the four fighters' per-game numbers.
+
+---
+
 ## How much to trust the numbers
 
 Win rates from a limited number of games are noisy. A rough 95% margin of error is **±100 ÷ √games** percentage points:
@@ -282,7 +363,7 @@ The simulator also measures how a warrior does **when the AI plays it**. If the 
 
 ### The match list
 
-For each selected mode, each selected difficulty and each matchup (every pair of selected warriors, plus each warrior against itself with `--mirrors`), the simulator plays `-n` games. The two warriors swap sides every game, so each plays half the games on the bottom side.
+For each selected mode, each selected difficulty and each matchup (every pair of selected warriors, plus each warrior against itself with `--mirrors`), the simulator plays `-n` games. The two warriors swap sides every game, so each plays half the games on the bottom side. With `--2v2` a matchup is two duos instead (see [The round robin](#the-round-robin)), and with `--team-a` / `--team-b` it is the one lineup.
 
 ### One match
 
@@ -312,7 +393,7 @@ A match's noise shift comes only from the seed and the match itself: mode, diffi
 
 ### Threads
 
-The match list is handed out in chunks of 40 to worker threads, which send results back as they finish. Results are put back in list order, so the thread count never changes the numbers, only the speed. `-t 1` plays everything in the main thread.
+The match list is handed out in chunks of 40 (4 with `--2v2`, whose four-AI matches take far longer) to worker threads, which send results back as they finish. Results are put back in list order, so the thread count never changes the numbers, only the speed. `-t 1` plays everything in the main thread.
 
 ### Files
 
@@ -354,7 +435,9 @@ The engine imports TypeScript files without extensions (bundler style), which pl
 | `noiseShift` | The match's AI noise shift (0 with `--exact`) |
 | `winner` | `0` (bottom side), `1` (top side) or `"draw"` |
 | `end` | `"ko"` or `"timeup"` |
-| `fighters` | `[team 0 (bottom), team 1 (top)]` |
+| `fighters` | `[team 0 (bottom), team 1 (top)]`. In a 2v2, the four fighters by slot `[A0, B0, A1, B1]`: slots 0 and 2 are team 0. |
+
+In a 2v2 run, `options` also has `"2v2": true` (with `--2v2`) or `teamA` / `teamB` (with a lineup), and with a lineup each match has `lineupASide`: the side `--team-a` played.
 
 A default run's file is about 650 KB; `-n 100` makes it about 6.5 MB.
 
@@ -378,7 +461,7 @@ npx tsc --ignoreConfig --noEmit --strict --target es2023 --module esnext --modul
 
 | Problem | Fix |
 |---|---|
-| Options are ignored | Put `--` between `npm run sim` and the options: `npm run sim -- -n 100`. Only `--standard`, `--auto` and `--classic` work without it. |
+| Options are ignored | Put `--` between `npm run sim` and the options: `npm run sim -- -n 100`. Only `--standard`, `--auto`, `--classic` and `--2v2` work without it. |
 | `Match #N ... never ended` | A match ran past 4× the normal match length without a KO or time-up, which points to an engine bug. The message names the warriors, mode, difficulty and noise shift, and rerunning with the same seed reproduces it. |
 | The PC is busy while it runs | Use fewer threads, for example `-t 4` |
 | Strange characters instead of colors | Turn colors off: `NO_COLOR=1 npm run sim` (PowerShell: `$env:NO_COLOR=1; npm run sim`) |

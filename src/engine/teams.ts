@@ -49,6 +49,78 @@ export function slotsToLineup(ids: readonly string[]): TeamLineup {
   return { teamA: [ids[0], ids[2]], teamB: [ids[1], ids[3]] };
 }
 
+/** A 2v2 slot's teammate slot (slot order [A0, B0, A1, B1]: 0 and 2 are Team A, 1 and 3 Team B) */
+export function teammateSlotOf(slot: FighterId): FighterId {
+  return slot ^ 2;
+}
+
+const TEAM_NAMES = ['A', 'B'] as const;
+
+/**
+ * Problems with a 2v2 lineup in slot order [A0, B0, A1, B1] (empty when valid; a 1v1 pair has none):
+ * a team's two warriors must differ. One warrior on both teams is fine, and so is the same duo on
+ * both sides (a mirror: isDuoMirror) where it is asked for. GameSimulation refuses any other lineup.
+ */
+export function validateTeamLineup(ids: readonly string[]): string[] {
+  if (ids.length !== 4) return [];
+  const problems: string[] = [];
+  TEAM_SLOTS.forEach(([first, second], team) => {
+    if (ids[first] === ids[second]) problems.push(`Team ${TEAM_NAMES[team]} has ${ids[first]} twice (a team's two warriors must differ)`);
+  });
+  return problems;
+}
+
+/** True when both teams of a 2v2 (slot order) field the same two warriors, in any order: {A, B} vs {A, B} */
+export function isDuoMirror(ids: readonly string[]): boolean {
+  if (ids.length !== 4) return false;
+  const duo = (a: string, b: string) => (a < b ? `${a}+${b}` : `${b}+${a}`);
+  return duo(ids[0], ids[2]) === duo(ids[1], ids[3]);
+}
+
+/**
+ * A warrior for 2v2 slot `slot` (lineup `ids` in slot order) drawn from `pool` with `random`: never
+ * its teammate's, never one that makes the lineup a duo mirror while another pick avoids it, and,
+ * with `avoidCurrent`, other than the slot's warrior now while another pick allows it.
+ */
+export function rollTeamSlotWarrior(
+  ids: readonly string[],
+  slot: FighterId,
+  pool: readonly string[],
+  random: () => number,
+  avoidCurrent = false,
+): string {
+  const current = ids[slot];
+  const allowed = pool.filter((id) => id !== ids[teammateSlotOf(slot)]);
+  if (allowed.length === 0) return current;
+  const mirrors = (id: string) => isDuoMirror(ids.map((other, s) => (s === slot ? id : other)));
+  const fresh = (id: string) => !avoidCurrent || id !== current;
+  const tiers = [
+    allowed.filter((id) => fresh(id) && !mirrors(id)),
+    allowed.filter((id) => !mirrors(id)),
+    allowed.filter(fresh),
+    allowed,
+  ];
+  const picks = tiers.find((tier) => tier.length > 0) ?? allowed;
+  return picks[Math.min(picks.length - 1, Math.floor(random() * picks.length))];
+}
+
+/**
+ * `ids` (slot order) with each same-team duplicate fixed: that team's second warrior becomes the
+ * first `pool` warrior its teammate is not, a duo mirror avoided when the pool allows. A valid
+ * lineup comes back as it was (a 1v1 pair too).
+ */
+export function repairTeamLineup(ids: readonly string[], pool: readonly string[]): string[] {
+  const fixed = ids.slice();
+  if (fixed.length !== 4) return fixed;
+  for (const [first, second] of TEAM_SLOTS) {
+    if (fixed[first] !== fixed[second]) continue;
+    const options = pool.filter((id) => id !== fixed[first]);
+    const pick = options.find((id) => !isDuoMirror(fixed.map((other, s) => (s === second ? id : other)))) ?? options[0];
+    if (pick !== undefined) fixed[second] = pick;
+  }
+  return fixed;
+}
+
 /** Who drives each 2v2 slot, by team */
 export interface TeamControllers {
   readonly teamA: readonly [SlotController, SlotController];

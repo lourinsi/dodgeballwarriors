@@ -6,7 +6,9 @@ import {
   TEAM_SLOTS,
   controllersToSlots,
   lineupToSlots,
+  teammateSlotOf,
   teamOfSlot,
+  validateTeamLineup,
   type TeamControllerPreset,
 } from '../engine/teams';
 import type {
@@ -929,6 +931,7 @@ function RosterTile({
   glyph,
   glyphColor,
   locked = false,
+  unavailable,
   selected,
   selectColor,
   badges,
@@ -938,6 +941,8 @@ function RosterTile({
   glyph: string;
   glyphColor: string;
   locked?: boolean;
+  /** Why this warrior can't be picked here (2v2: the teammate already has it); the tile is disabled */
+  unavailable?: string;
   selected: boolean;
   selectColor: string;
   badges: readonly TileBadge[];
@@ -949,11 +954,14 @@ function RosterTile({
         type="button"
         role="option"
         aria-selected={selected}
+        aria-disabled={unavailable !== undefined}
+        disabled={unavailable !== undefined}
+        title={unavailable}
         tabIndex={-1}
         onClick={blurOnClick(onClick)}
-        className={`flex min-w-0 flex-1 flex-col items-center rounded-xl border-2 px-0.5 py-0.5 transition hover:bg-slate-800/70 active:scale-95 ${
-          selected ? 'bg-slate-800/95' : 'border-white/10 bg-slate-900/80'
-        }`}
+        className={`flex min-w-0 flex-1 flex-col items-center rounded-xl border-2 px-0.5 py-0.5 transition ${
+          unavailable !== undefined ? 'cursor-not-allowed opacity-40' : 'hover:bg-slate-800/70 active:scale-95'
+        } ${selected ? 'bg-slate-800/95' : 'border-white/10 bg-slate-900/80'}`}
         style={selected ? { borderColor: selectColor, boxShadow: `0 0 12px ${selectColor}88` } : undefined}
       >
         <span
@@ -1128,7 +1136,9 @@ function TeamWarriorSelect({ session }: { session: GameSession }) {
   const activeTeam = teamOfSlot(activeSlot);
   const activeColor = getTeamPalette(activeTeam);
   const spectate = !controllers.includes('p1') && !controllers.includes('p2');
-  const allUnlocked = ids.every(isWarriorUnlocked);
+  // Every warrior unlocked, and a team's two warriors differ (the session keeps it so; the engine
+  // refuses anything else)
+  const canFight = ids.every(isWarriorUnlocked) && validateTeamLineup(ids).length === 0;
   const preset = CONTROLLER_PRESETS.find((p) => {
     const slots = controllersToSlots(TEAM_CONTROLLER_PRESETS[p.id]);
     return slots.every((c, i) => c === controllers[i]);
@@ -1140,7 +1150,7 @@ function TeamWarriorSelect({ session }: { session: GameSession }) {
     setShown((prev) => (teamOfSlot(slot) === 0 ? [slot, prev[1]] : [prev[0], slot]));
   };
   const startFight = () => {
-    if (!allUnlocked) return;
+    if (!canFight) return;
     soundManager.playUiClick();
     session.startMatch();
   };
@@ -1318,6 +1328,9 @@ function TeamWarriorSelect({ session }: { session: GameSession }) {
           <div role="listbox" aria-label="Warrior roster" className="grid grid-cols-5 gap-1 sm:gap-1.5">
             {WARRIOR_ROSTER.map((w) => {
               const m = getWarriorMeta(w.id);
+              // A team's two warriors differ: the teammate's own pick is not on offer for this slot
+              const mateSlot = teammateSlotOf(activeSlot);
+              const takenByMate = !randomBySlot[mateSlot] && ids[mateSlot] === w.id;
               return (
                 <RosterTile
                   key={w.id}
@@ -1325,6 +1338,7 @@ function TeamWarriorSelect({ session }: { session: GameSession }) {
                   glyph={m.emoji}
                   glyphColor={m.color}
                   locked={!isWarriorUnlocked(w.id)}
+                  unavailable={takenByMate ? `${w.name} is already on ${slotLabel(mateSlot)}: a team can't field the same warrior twice` : undefined}
                   selected={!randomBySlot[activeSlot] && ids[activeSlot] === w.id}
                   selectColor={activeColor.light}
                   badges={badgesFor((slot) => !randomBySlot[slot] && ids[slot] === w.id)}
@@ -1367,8 +1381,8 @@ function TeamWarriorSelect({ session }: { session: GameSession }) {
             ))}
           </div>
         </div>
-        <button type="button" disabled={!allUnlocked} onClick={startFight} className="play-btn fight-btn min-w-0 flex-1 !py-1.5 !text-[21px]">
-          {!allUnlocked ? '🔒' : spectate ? 'WATCH!' : 'FIGHT!'}
+        <button type="button" disabled={!canFight} onClick={startFight} className="play-btn fight-btn min-w-0 flex-1 !py-1.5 !text-[21px]">
+          {!canFight ? '🔒' : spectate ? 'WATCH!' : 'FIGHT!'}
         </button>
       </div>
     </div>

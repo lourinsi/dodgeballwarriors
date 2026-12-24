@@ -53,7 +53,7 @@ export const SKELETON_ASCEND_Z = 6.75;
  * Skelly Belly's side, even after a reflect, even when it hits him). It passes straight through enemy
  * projectiles like any other shot (projectile clashing is disabled: see SKELLY_BALL_CLASH_BOUNCE_MIN
  * below). Stopped unblocked (hitting a fighter, for SKELLY_BALL_DAMAGE; a Bone Wall or a Mr. Eyeball
- * taking the hit; reaching a side wall), it lands that impact at once, then is knocked back
+ * taking the hit), it lands that impact at once, then is knocked back
  * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX (seeded) against its travel, in its lane, kept between the
  * baselines, flying there at SKELLY_BALL_SPEED. Inert in the air (it deals no damage; nothing blocks,
  * parries, flicks or destroys it; it holds no skeleton slot), it bursts open into its Skeleton where it
@@ -63,7 +63,8 @@ export const SKELETON_ASCEND_Z = 6.75;
  * (render only). A returning block (Flick, Divine Aegis) sends it back intact. A back wall (the far one, or his
  * own once sent back) shatters it with no Skeleton, but one Skull Marker for his side bounces out of
  * the bones back into the court (SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX), scattered to either side
- * (see below).
+ * (see below). A side wall shatters it the same way, its skull hopping the shorter
+ * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along the court against its travel.
  */
 export const SKELLY_BALL_COOLDOWN_SEC = 1.0;
 export const SKELLY_BALL_SPEED = 7.0;
@@ -85,10 +86,12 @@ export const SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX = 5.0;
 /**
  * Every bounce but the back-wall shatter's, drawn the same way (uniform between MIN and
  * MAX, seeded): a Skeleton Ball knocked back off an unblocked hit before its Skeleton (a fighter, a
- * Bone Wall, a Mr. Eyeball, a side wall; see above), straight back down its lane against its travel
- * with no scatter, and a first-life Q skeleton's Skull Marker, killed or crumbling, popped this far
- * back toward his own side from where it stood (scattered up to SKULL_BOUNCE_LATERAL_SPREAD, flying
- * and burying as above). Both are kept between the baselines, flying there at SKELLY_BALL_SPEED.
+ * Bone Wall, a Mr. Eyeball; see above), straight back down its lane against its travel with no
+ * scatter; a first-life Q skeleton's Skull Marker, killed or crumbling, popped this far back toward
+ * his own side from where it stood; and a side-wall shatter's Skull Marker, popped this far back along
+ * the court against the ball's travel from where it broke (both skulls scattered up to
+ * SKULL_BOUNCE_LATERAL_SPREAD, flying and burying as above). All are kept between the baselines,
+ * flying there at SKELLY_BALL_SPEED.
  */
 export const SKELLY_NON_BACKWALL_BOUNCE_MIN = 2.0;
 export const SKELLY_NON_BACKWALL_BOUNCE_MAX = 3.0;

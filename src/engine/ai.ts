@@ -51,6 +51,7 @@ import {
   CAT_YARN_PATCH_LOB_DURATION_SEC,
 } from './warriors/constants/cat_skills';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from './movement';
+import { aiCourtOf, courtLandmarkX } from './court';
 import {
   TAUNT_CYCLE,
   createEmptyPlayerInput,
@@ -596,6 +597,12 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   const abilityLocked = abilityLockTime(ai) > 0;
   const opponentTeam: Team = aiTeam === 0 ? 1 : 0;
   const opponent = state.fighters[opponentTeam];
+  // The court this match is played on: exactly the 1v1 constants, or a 2v2 view's wider court (its
+  // lane, side walls and wall landmarks; skill sizes such as the Ritual Circle stay as they are)
+  const court = aiCourtOf(state);
+  const laneMin = court.playerMinX;
+  const laneMax = court.playerMaxX;
+  const wallHalf = court.halfWidth;
   const warriorId = ai.warriorId;
   const aiLoadout = loadoutOf(ai);
   const foeLoadout = loadoutOf(opponent);
@@ -633,7 +640,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     // Human error: weaker AIs lag behind a moving target and wobble around it
     const lead = opponent.x + opponent.vx * (0.15 * tune.trackSkill - (1 - tune.trackSkill) * 0.25);
     const wobble =
-      (1 - tune.trackSkill) * (Math.sin(state.tick * 0.13) * 1.6 + Math.sin(state.tick * 0.051 + aiTeam) * 0.9);
+      (1 - tune.trackSkill) * (Math.sin(state.tick * 0.13) * 1.6 + Math.sin(state.tick * 0.051 + ai.id) * 0.9);
     const steer = Math.max(-1, Math.min(1, (lead + wobble - ai.sunrayX) * 2.4));
     // Solar Wind can be armed mid-beam (it waits for a ball, so arm it whenever it is ready)
     const armWind = ai.wCooldown <= 0 && !ai.sunWindArmed;
@@ -650,7 +657,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
       // that it would not outlast either, to catch him swollen at home with no shield.
       // (An Aegis or Flick deflects it; Bone Walls and Winions absorb ticks without deflecting.)
       const reachable = sunrayHitsBody(
-        sunrayBeam(ai.x, ai.z, ai.facingZ, Math.max(PLAYER_MIN_X, Math.min(PLAYER_MAX_X, opponent.x))),
+        sunrayBeam(ai.x, ai.z, ai.facingZ, Math.max(laneMin, Math.min(laneMax, opponent.x)), null, wallHalf),
         opponent.x,
         opponent.z,
         opponent.radius,
@@ -665,7 +672,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         shielded = !breaksIt && !catchesSwell;
       }
       // A ball about to hit him while the beam is missing anyway (or he is low): drop it and dodge
-      const onTarget = sunrayHitsBody(fighterSunrayBeam(ai, opponent), opponent.x, opponent.z, opponent.radius);
+      const onTarget = sunrayHitsBody(fighterSunrayBeam(ai, opponent, wallHalf), opponent.x, opponent.z, opponent.radius);
       const ballIncoming = state.projectiles.some((p) => {
         if (p.ownerTeam === aiTeam || p.isStuckSword || p.vz === 0 || !inView(p)) return false;
         const tta = (ai.z - p.z) / p.vz;
@@ -749,10 +756,10 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     const boarX = opponent.x + opponent.vx * 0.35;
     const reach = opponent.radius + BOAR_RAGE_MUD_RADIUS - 0.25;
     let bestScore = Infinity;
-    for (let x = PLAYER_MIN_X + 0.2; x <= PLAYER_MAX_X - 0.2 + 1e-6; x += 0.1) {
+    for (let x = laneMin + 0.2; x <= laneMax - 0.2 + 1e-6; x += 0.1) {
       // Right in the middle the launch side depends on where it strikes: not reliable
       if (Math.abs(x) <= 0.7) continue;
-      const parry = predictAegisParryX(x, x, shieldZ, boarZ, BOAR_RAGE_MUD_RADIUS);
+      const parry = predictAegisParryX(x, x, shieldZ, boarZ, BOAR_RAGE_MUD_RADIUS, court);
       const miss = Math.abs(parry.x - boarX) * parry.cos;
       // Any spot that lands it will do: take the nearest; failing that, the closest call
       const score = (miss < reach ? 0 : 50 + miss * 10) + miss * 0.3 + Math.abs(x - ai.x) * 0.6;
@@ -763,8 +770,8 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     }
     if (gkParrySpotX !== null) {
       gkParrySpotX = Math.max(
-        PLAYER_MIN_X + 0.2,
-        Math.min(PLAYER_MAX_X - 0.2, gkParrySpotX + (tickNoise(state.tick >> 6, 167) - 0.5) * 3 * tune.misjudge),
+        laneMin + 0.2,
+        Math.min(laneMax - 0.2, gkParrySpotX + (tickNoise(state.tick >> 6, 167) - 0.5) * 3 * tune.misjudge),
       );
     }
   }
@@ -832,7 +839,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
       const misjudge =
         (tickNoise(proj.id, 89) - 0.5) * 2 * tune.misjudge * (proj.isInvisible === true ? tune.stealth.hiddenMisjudge : 1);
       // (Homing Ball retired (archived in skillBank.ts): `(proj.homingPhase ? proj.x : ballXAfter(...))` read it where it was)
-      const arrivalX = ballXAfter(proj, tta, tune.angleRead) + misjudge;
+      const arrivalX = ballXAfter(proj, tta, tune.angleRead, wallHalf) + misjudge;
       threats.push({ proj, timeToArrival: tta, arrivalX });
     }
   }
@@ -1016,7 +1023,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     const inLane = Math.abs(ai.x - lane) < slapLaneHalf;
     // The sweep will come our way: it reaches TENTACLE_SWEEP_LENGTH either side of the lane
     const inSweep = Math.abs(ai.x - lane) < TENTACLE_SWEEP_LENGTH + sweepReach;
-    const inCourt = (x: number) => x >= PLAYER_MIN_X + 0.2 && x <= PLAYER_MAX_X - 0.2;
+    const inCourt = (x: number) => x >= laneMin + 0.2 && x <= laneMax - 0.2;
     const speed = Math.max(0.5, ai.moveSpeed);
     // Time until the sweep gets to us (it starts at the apex and slides at a steady pace)
     const timeLeft =
@@ -1051,8 +1058,8 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
           foeCanceler.x,
           foeCanceler.edge,
           ai.radius,
-          PLAYER_MIN_X,
-          PLAYER_MAX_X,
+          laneMin,
+          laneMax,
           foeCanceler.halfExtentX,
         )
       : [];
@@ -1074,17 +1081,17 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   ) {
     let swordX: number | null = null;
     for (const p of state.projectiles) {
-      if (p.ownerTeam === aiTeam && p.isSword && Math.abs(p.x) >= 1.8) swordX = p.x;
+      if (p.ownerTeam === aiTeam && p.isSword && Math.abs(p.x) >= courtLandmarkX(1.8, court)) swordX = p.x;
     }
     if (swordX !== null) {
       const side = swordX < 0 ? 1 : -1;
       // Only worth it while they are on the punch side (the sword keeps them there)
-      if (opponent.x * side > 0.4) gkPunchX = side * 3.1;
+      if (opponent.x * side > 0.4) gkPunchX = side * courtLandmarkX(3.1, court);
     } else {
       const swordSoon =
         state.gameplayMode === 'classic' ? ai.qCooldown <= 2.0 : ai.attackTimer <= 2.0;
       // Only from the wall he is already near (no sprinting across the court for it)
-      const plant = (opponent.x >= 0 ? -1 : 1) * 3.0;
+      const plant = (opponent.x >= 0 ? -1 : 1) * courtLandmarkX(3.0, court);
       if (swordSoon && Math.abs(ai.x - plant) < 1.8 && Math.abs(opponent.x) > 0.6) gkPlantX = plant;
     }
   }
@@ -1106,7 +1113,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   const inBeam =
     opponent.sunrayTimer > 0 &&
     sunrayHitsBody(
-      fighterSunrayBeam(opponent, ai),
+      fighterSunrayBeam(opponent, ai, wallHalf),
       ai.x,
       ai.z,
       ai.radius,
@@ -1161,8 +1168,8 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
       ai.vx,
       Math.max(0.5, currentMoveSpeed(ai)),
       ballLanes,
-      PLAYER_MIN_X + 0.25,
-      PLAYER_MAX_X - 0.25,
+      laneMin + 0.25,
+      laneMax - 0.25,
     );
   }
 
@@ -1173,10 +1180,10 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   //   moveX = homingRunDir;
   } else if (swordHazardX !== null && !primaryThreat) {
     const away = ai.x >= swordHazardX ? 1 : -1;
-    moveX = away === 1 ? (PLAYER_MAX_X - ai.x < 0.9 ? -1 : 1) : ai.x - PLAYER_MIN_X < 0.9 ? 1 : -1;
+    moveX = away === 1 ? (laneMax - ai.x < 0.9 ? -1 : 1) : ai.x - laneMin < 0.9 ? 1 : -1;
   } else if (inBeam && !primaryThreat && myBlocker === null && !demzoCanGulpRay) {
-    const roomLeft = ai.x - PLAYER_MIN_X;
-    const roomRight = PLAYER_MAX_X - ai.x;
+    const roomLeft = ai.x - laneMin;
+    const roomRight = laneMax - ai.x;
     const away = ai.x >= opponent.sunrayX ? 1 : -1;
     moveX = away === 1 ? (roomRight < 0.9 ? -1 : 1) : roomLeft < 0.9 ? 1 : -1;
   } else if (
@@ -1241,8 +1248,8 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     // (Always running away from every ball walked the AI into a wall, where an aimed shot can
     // no longer be dodged.) Gaps between Hellfire columns count as safe spots too.
     const speed = Math.max(0.5, currentMoveSpeed(ai));
-    const lo = PLAYER_MIN_X + 0.25;
-    const hi = PLAYER_MAX_X - 0.25;
+    const lo = laneMin + 0.25;
+    const hi = laneMax - 0.25;
     // (from now, not from a Hellfire column that is already passing: its arrival is in the past,
     // and the Ember coming down our gap would fall out of the plan every other tick)
     const horizon = Math.max(0, timeToArrival) + 0.7;
@@ -1332,11 +1339,12 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   } else {
     // Smooth natural strafing toward the opponent's X with organic imperfection
     const organicOffset =
-      Math.sin(state.tick * 0.041 + aiTeam * 1.9) * 1.08 +
+      Math.sin(state.tick * 0.041 + ai.id * 1.9) * 1.08 +
       Math.cos(state.tick * 0.019) * 0.42;
     // A slow side-to-side patrol across the whole court (period ~9s), so the AI never just
     // mirrors the opponent into one side / corner and keeps crossing the middle
-    const patrol = Math.sin(state.tick * 0.011 + aiTeam * 2.3) * 2.4;
+    // (its phase is keyed to the fighter slot: the team in a 1v1, and 2v2 teammates never patrol in step)
+    const patrol = Math.sin(state.tick * 0.011 + ai.id * 2.3) * courtLandmarkX(2.4, court);
     let desiredX = opponent.x * 0.3 + patrol * 0.95 + organicOffset * 0.6;
     if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun') {
       // Demzo with Soul Siphon ready steps into reach of the Sunray and grabs it from there
@@ -1346,14 +1354,14 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
           ? ai.x
           : opponent.sunrayX
         : opponent.x >= 0
-          ? PLAYER_MIN_X
-          : PLAYER_MAX_X;
+          ? laneMin
+          : laneMax;
     } else if (warriorId === 'fastboy' && ai.speedOfSoundTimer > 0) {
       // Supersonic: sweep the whole baseline to flood every lane with Dash Balls (a raging
       // Boar: sweep across his huge body instead, to melt his shield)
       desiredX = meltsRage
-        ? opponent.x + Math.sin(state.tick * 0.085 + aiTeam) * opponent.radius * 0.7
-        : Math.sin(state.tick * 0.085 + aiTeam) * 3.7;
+        ? opponent.x + Math.sin(state.tick * 0.085 + ai.id) * opponent.radius * 0.7
+        : Math.sin(state.tick * 0.085 + ai.id) * courtLandmarkX(3.7, court);
     } else if (aiLoadout.E === 'tentacle_slap' && mySlap !== null && !mySlap.thrustResolved && mySlap.blockedAt < 0) {
       // Tentacle Slap winding out: its lane follows us, so steer it onto them
       desiredX = opponent.x + opponent.vx * 0.12;
@@ -1373,7 +1381,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         const side = ai.x >= opponent.x ? 1 : -1;
         const offset = Math.max(0.5, opponent.radius * 0.8);
         const spot = opponent.x + side * offset;
-        desiredX = spot < PLAYER_MIN_X + 0.6 || spot > PLAYER_MAX_X - 0.6 ? opponent.x - side * offset : spot;
+        desiredX = spot < laneMin + 0.6 || spot > laneMax - 0.6 ? opponent.x - side * offset : spot;
       } else if (gkParriesRage) {
         // Aegis up or ready (and time left for it to matter): stand where his mud, parried,
         // comes down on him
@@ -1382,7 +1390,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         // Raging Boar: stay off his lane - take the side away from him (not the wall)
         const away = opponent.x >= ai.x ? -1 : 1;
         const far = opponent.x + away * 2.6;
-        desiredX = far < PLAYER_MIN_X + 1 || far > PLAYER_MAX_X - 1 ? opponent.x - away * 2.6 : far;
+        desiredX = far < laneMin + 1 || far > laneMax - 1 ? opponent.x - away * 2.6 : far;
       }
     } else if (warriorId === 'skelly_belly' && myWall !== null) {
       // Bone Wall up: stand behind it (shots lined up on him hit the bones), ready for a Requiem
@@ -1414,7 +1422,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
       // Hellfire fans out into three lanes ~HELLFIRE_END_SPACING apart (center one on his x):
       // line a column up on them, so they have to run for a gap
       const lanes = [opponent.x, opponent.x - HELLFIRE_END_SPACING, opponent.x + HELLFIRE_END_SPACING].filter(
-        (x) => x > PLAYER_MIN_X + 1 && x < PLAYER_MAX_X - 1,
+        (x) => x > laneMin + 1 && x < laneMax - 1,
       );
       desiredX = lanes.reduce((best, x) => (Math.abs(x - ai.x) < Math.abs(best - ai.x) ? x : best), opponent.x);
     } else if ((aiLoadout.E === 'sunray' || aiLoadout.E === 'gods_hand') && ai.ultCooldown <= 0 && !myCastLock) {
@@ -1436,15 +1444,15 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         const retreatDistance = ai.radius + opponent.radius + 1.05;
         let retreatSide: -1 | 1 = aiTeam === 0 ? -1 : 1;
         const retreatX = opponent.x + retreatSide * retreatDistance;
-        if (retreatX < PLAYER_MIN_X + 0.5 || retreatX > PLAYER_MAX_X - 0.5) retreatSide = retreatSide === -1 ? 1 : -1;
+        if (retreatX < laneMin + 0.5 || retreatX > laneMax - 0.5) retreatSide = retreatSide === -1 ? 1 : -1;
         desiredX = opponent.x + retreatSide * retreatDistance;
       }
     }
     // Keep off the walls (cornered = no dodge room) unless hiding from a Sunray on purpose
     const wallPad = opponent.sunrayTimer > 0 ? 0.35 : 1.0;
-    let targetX = Math.max(PLAYER_MIN_X + wallPad, Math.min(PLAYER_MAX_X - wallPad, desiredX));
+    let targetX = Math.max(laneMin + wallPad, Math.min(laneMax - wallPad, desiredX));
     // Never stand in an enemy Yarn Patch: out by its nearer edge on the court
-    if (yarnPatch !== null) targetX = yarnPatchExitX(yarnPatch, ai.x, targetX, PLAYER_MIN_X + 0.35, PLAYER_MAX_X - 0.35);
+    if (yarnPatch !== null) targetX = yarnPatchExitX(yarnPatch, ai.x, targetX, laneMin + 0.35, laneMax - 0.35);
     // Never walk into the lane of an incoming ball (that is what made the AI jitter, or run
     // into a ball on the way somewhere): a lane between us and the spot we want means stop
     // short of it on this side, a Hellfire gap included; standing in one, with the spot we
@@ -1476,7 +1484,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
       }
     } else if (laneAt(targetX)) {
       const edge = ai.x >= (here[0] + here[1]) / 2 ? here[1] + 0.05 : here[0] - 0.05;
-      targetX = edge < PLAYER_MIN_X + 0.35 || edge > PLAYER_MAX_X - 0.35 ? ai.x : edge;
+      targetX = edge < laneMin + 0.35 || edge > laneMax - 0.35 ? ai.x : edge;
     }
     const deltaX = targetX - ai.x;
     if (Math.abs(deltaX) > 0.16) {
@@ -1499,7 +1507,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     ai.demzoGulpingSunray === false &&
     tickNoise(state.tick >> 5, 201) < tune.barrageRun;
   if (runsBarrage) {
-    moveX = barrageRunDir(ai.x, ai.vx, Math.max(0.5, currentMoveSpeed(ai, aiHooks)), PLAYER_MIN_X + 0.25, PLAYER_MAX_X - 0.25);
+    moveX = barrageRunDir(ai.x, ai.vx, Math.max(0.5, currentMoveSpeed(ai, aiHooks)), laneMin + 0.25, laneMax - 0.25);
   }
   // Leap warriors: the big hits a step can't be trusted to clear are what the leap was saved
   // for. Go up as the Tentacle Slap or Sunray lands; God's Hand is avoided only by leaving its
@@ -1523,7 +1531,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   const patchExitX =
     yarnPatch === null
       ? null
-      : yarnPatchExitX(yarnPatch, ai.x, ai.x, PLAYER_MIN_X + 0.35, PLAYER_MAX_X - 0.35);
+      : yarnPatchExitX(yarnPatch, ai.x, ai.x, laneMin + 0.35, laneMax - 0.35);
   const patchEscapeDirection = patchExitX === null ? 0 : Math.sign(patchExitX - ai.x);
   const patchExitDistance = patchExitX === null ? 0 : Math.abs(patchExitX - ai.x);
   const patchEscapeUrgent =
@@ -1709,19 +1717,21 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         // God's Hand: aligned for the slam, or at an edge while they hug that edge (2-unit punch)
         // The fist lands GODS_HAND_TELEGRAPH_SEC after the cast: line it up on where they are heading
         const slamAt = opponent.x + opponent.vx * GODS_HAND_TELEGRAPH_SEC * 0.7;
-        const slamLined = Math.abs(ai.x) < GODS_HAND_EDGE_X && Math.abs(ai.x - slamAt) < GODS_HAND_RADIUS + opponent.radius * 0.3;
-        const punchX = ai.x < 0 ? -GODS_HAND_PUNCH_X : GODS_HAND_PUNCH_X;
+        // (its edge zone and punch spot keep their place by the walls of a wider court, as the sim's do)
+        const edgeX = courtLandmarkX(GODS_HAND_EDGE_X, court);
+        const slamLined = Math.abs(ai.x) < edgeX && Math.abs(ai.x - slamAt) < GODS_HAND_RADIUS + opponent.radius * 0.3;
+        const punchX = ai.x < 0 ? -courtLandmarkX(GODS_HAND_PUNCH_X, court) : courtLandmarkX(GODS_HAND_PUNCH_X, court);
         const predictedX = opponent.x + opponent.vx * 0.3;
         const edgePunch =
-          Math.abs(ai.x) >= GODS_HAND_EDGE_X &&
+          Math.abs(ai.x) >= edgeX &&
           Math.abs(opponent.x - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6 &&
           Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6;
         // A slowed target cannot sidestep the fist: slam a bit more loosely
-        const crawling = isSlowed(opponent, foeHooks) && Math.abs(ai.x) < GODS_HAND_EDGE_X && dxToOpponent < GODS_HAND_RADIUS + opponent.radius;
+        const crawling = isSlowed(opponent, foeHooks) && Math.abs(ai.x) < edgeX && dxToOpponent < GODS_HAND_RADIUS + opponent.radius;
         // Trap set (sword planted at the far wall): punch once they are in the edge zone
         const trapPunch =
           gkPunchX !== null &&
-          Math.abs(ai.x) >= GODS_HAND_EDGE_X &&
+          Math.abs(ai.x) >= edgeX &&
           Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.8;
         // A raging Boar: the hand barely dents his Rage shield - parry his mud back into him
         // instead, and only follow up with the hand once a parried ball has cracked the shield,

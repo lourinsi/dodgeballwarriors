@@ -15,7 +15,8 @@
  * so every fighter sees the same court), and `buildObservation` turns them into offsets
  * from where the fighter stands *now*. Every value is scaled to roughly [-1, 1].
  */
-import { FIGHTER_MOVE_SPEED, FIGHTER_RADIUS, MATCH_DURATION_SEC, PLAYER_MAX_X, PLAYER_MIN_X } from '../constants';
+import { FIGHTER_MOVE_SPEED, FIGHTER_RADIUS, MATCH_DURATION_SEC, PLAYER_MAX_X } from '../constants';
+import { aiCourtOf, courtLandmarkX } from '../court';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from '../movement';
 import type { GameState, Projectile, Team, Winion } from '../types';
 import { BOAR_RAGE_DURATION_SEC, BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../warriors/constants/boar_skills';
@@ -298,6 +299,7 @@ export function captureWorld(
   const enemyTeam: Team = team === 0 ? 1 : 0;
   const enemy = state.fighters[enemyTeam];
   const enemyHud = state.fightersHud[enemyTeam];
+  const wallHalf = aiCourtOf(state).halfWidth;
   const classic = state.gameplayMode === 'classic';
   const aimError = perception?.aimError ?? 0;
 
@@ -320,7 +322,7 @@ export function captureWorld(
   out[W_ERAY] = enemy.sunrayTimer;
   out[W_ERAYX] = enemy.sunrayTimer > 0 ? enemy.sunrayX + aimError : NONE_X;
   out[W_ERAYCLR] =
-    enemy.sunrayTimer > 0 ? closestPointOnSunray(fighterSunrayBeam(enemy, me), me.x, me.z).distance - me.radius : 9;
+    enemy.sunrayTimer > 0 ? closestPointOnSunray(fighterSunrayBeam(enemy, me, wallHalf), me.x, me.z).distance - me.radius : 9;
   out[W_ERAYPUSH] = enemy.sunrayPushTimer;
   out[W_EWIND] = flag(enemy.sunWindArmed);
   const enemyBlocker = findActiveBlockerEntity(state, enemyTeam);
@@ -400,7 +402,7 @@ export function captureWorld(
     const passedBy = proj.halfWidth !== undefined ? -(2 * proj.radius) / Math.abs(proj.vz) : -0.05;
     if (tta <= passedBy || tta >= THREAT_HORIZON_SEC) continue;
     // (Homing Ball, now retired, read where it is: `proj.homingPhase ? proj.x : ballXAfter(proj, tta)`)
-    const landX = ballXAfter(proj, tta);
+    const landX = ballXAfter(proj, tta, 1, wallHalf);
     // (a hidden eyeball's landing spot is a guess from where it was last seen)
     const misread = perception
       ? perception.landError(proj.id) * (proj.isInvisible === true ? perception.stealth.hiddenMisjudge : 1)
@@ -683,6 +685,8 @@ export function buildObservation(
   const me = state.fighters[team];
   const myHud = state.fightersHud[team];
   const classic = state.gameplayMode === 'classic';
+  // The court's lane (the 1v1 constants, or a 2v2 view's wider one); x stays normalized by the 1v1 lane (XS)
+  const court = aiCourtOf(state);
   let i = 0;
   const put = (v: number) => {
     out[i++] = v;
@@ -749,7 +753,7 @@ export function buildObservation(
   put(Math.min(1, fighterCastLockRemaining(state, team) / 1.5));
   let mySwordX = NONE_X;
   if (loadoutOf(me).Q === 'sacred_sword') {
-    for (const p of state.projectiles) if (p.ownerTeam === team && p.isSword && Math.abs(p.x) >= 1.8) mySwordX = p.x;
+    for (const p of state.projectiles) if (p.ownerTeam === team && p.isSword && Math.abs(p.x) >= courtLandmarkX(1.8, court)) mySwordX = p.x;
   }
   put(flag(mySwordX !== NONE_X));
   put(mySwordX === NONE_X ? 0 : mySwordX / XS);
@@ -894,8 +898,8 @@ export function buildObservation(
   // first ball landing near us, the lanes the balls landing around then will sweep, and the
   // nearest free spot on each side of us: reachable in time, and with room left behind it
   const speed = Math.max(0.5, currentMoveSpeed(me));
-  const lo = PLAYER_MIN_X + 0.25;
-  const hi = PLAYER_MAX_X - 0.25;
+  const lo = court.playerMinX + 0.25;
+  const hi = court.playerMaxX - 0.25;
   // A Boar on his Iron Hide while they are pinned trades small balls (the armor soaks them)
   const armorTrade =
     me.warriorId === 'boar' && me.hideState === 'up' && me.hideArmor > 0 && world[W_EPINNED] > 0 && !myHud.boarRaging;
@@ -1005,7 +1009,7 @@ export function buildObservation(
   // that clears it (tactics.handEscapeSpots)
   const handSpots =
     world[W_EHAND] > 0
-      ? handEscapeSpots(me.x, world[W_EHANDX], world[W_EHANDEDGE], me.radius, PLAYER_MIN_X, PLAYER_MAX_X)
+      ? handEscapeSpots(me.x, world[W_EHANDX], world[W_EHANDEDGE], me.radius, court.playerMinX, court.playerMaxX)
       : [];
   put(flag(handSpots.length > 0));
   put(handSpots.length > 0 ? Math.sign(handSpots[0] - me.x) : 0);
@@ -1182,7 +1186,7 @@ export function buildObservation(
   put(flag(inPatch));
   put(
     inPatch && yarnPatch
-      ? Math.sign(yarnPatchExitX(yarnPatch, me.x, me.x, PLAYER_MIN_X + 0.35, PLAYER_MAX_X - 0.35) - me.x)
+      ? Math.sign(yarnPatchExitX(yarnPatch, me.x, me.x, court.playerMinX + 0.35, court.playerMaxX - 0.35) - me.x)
       : 0,
   );
 

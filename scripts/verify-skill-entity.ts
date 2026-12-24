@@ -129,12 +129,21 @@ import { sunrayTickDamage } from '../src/engine/warriors/sunray';
 import { NET_PROTOCOL_VERSION } from '../src/net/protocol';
 import {
   verifyDuelUntouchedByTeamPlay,
+  verifyTeamAiTraining,
   verifyTeamControllers,
   verifyTeamCourt,
+  verifyTeamInkAmp,
   verifyTeamKnockouts,
+  verifyTeamLineupRules,
+  verifyTeamNetsIsolated,
   verifyTeamPassThroughNoFriendlyFire,
+  verifyTeamReactiveCover,
   verifyTeamReactiveScoping,
+  verifyTeamReport,
+  verifyTeamRoundRobinSim,
+  verifyTeamSharedBuffAudit,
   verifyTeamSharedHitboxes,
+  verifyTeamTactics,
   verifyTeamWitchRitual,
 } from './verify-team-play';
 import {
@@ -1376,7 +1385,7 @@ function verifyArmToggle(): string {
     assert.equal(armEvents.some((e) => e.type === 'skill_denied'), false, 'Nothing in reach is no longer denied');
     assert.ok(armEvents.some((e) => e.type === 'skill' && e.skillId === 'soul_siphon_armed'), 'Arming emits its cue');
     assert.equal(demzo.demzoSiphonArmed, true, 'W arms Soul Siphon with nothing in reach');
-    assert.equal(sim.getState().fighters[0].wGateReason ?? null, null);
+    assert.equal(sim.getState().fightersHud[0].wGateReason, null, 'Armed Siphon shows no W gate on the HUD');
     stepIdle(sim, 120);
     assert.ok(demzo.demzoSiphonArmed && demzo.wCooldown === 0 && demzo.hp === 80, 'Armed Siphon waits, cooldown held');
     // A ball flies in from beyond reach: the first tick it is in reach, it is eaten
@@ -1964,24 +1973,36 @@ function verifySkeletonBallRework(): string {
   //   report.push(`clash: shot unimpeded, popped forward ${(b.fromZ - b.z).toFixed(2)}, skel spared then killed by 2nd`);
   // }
 
-  // 10c. Side wall: knocked back off it, its lane a body's width inside, 1 Skeleton where it lands;
-  //      back wall: shatters with no knock-back and no Skeleton, but one Skull Marker of his bounces
-  //      back SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX into the court
+  // 10c. Side wall: shatters as on a back wall (no knock-back, no Skeleton, nothing dealt), its one Skull
+  //      Marker hopping the shorter SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back the way it came (in full:
+  //      verifySideWallShatter); back wall: shatters with no knock-back and no Skeleton, but one Skull
+  //      Marker of his bounces back SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX into the court
   {
-    const { sim, skelly } = skellyRig('cat');
+    const { sim, skelly, enemy } = skellyRig('cat');
+    const hp = enemy.hp;
     const ball = sim.spawnSkeletonBall(skelly);
     ball.vx = 9;
     ball.vz = -4;
+    // (mid-court, so its skull's hop back never reaches his baseline)
+    ball.z = 1;
     const events = stepIdle(sim, 120, () => !ballAlive(sim, ball));
-    assert.equal(bursts(events).length, 0, 'Side wall: knocked back first');
-    const b = bounceOfBall(sim, ball, 'side wall');
-    assertKnockBack(b, -1, 'side_wall', 'side wall');
-    assert.ok(Math.abs(b.x - (ARENA_HALF_WIDTH - SKELETON_RADIUS)) < 1e-9, 'Its lane nudged inward by SKELETON_RADIUS');
-    const { landed, skel } = flyKnockBack(sim, b, 'side wall');
-    assert.ok(Math.abs(landed.x - (ARENA_HALF_WIDTH - SKELETON_RADIUS)) < 1e-9, 'Lands a body\'s width inside the wall');
-    assert.equal(liveSkeletons(sim, 0).length, 1, 'Side wall pops 1 Skeleton');
-    assertInsideCourt(skel.x, skel.z, 'side wall');
-    report.push(`side wall: back ${(b.z - b.fromZ).toFixed(2)} -> +1 skel @x=${landed.x.toFixed(2)}`);
+    assert.equal(ballAlive(sim, ball), false, 'Side wall: stopped');
+    const shatters = eventsOfType(events, 'skelly_ball_shatter');
+    assert.equal(shatters.length, 1, 'Side wall: shatters');
+    assert.ok(shatters[0].x >= ARENA_HALF_WIDTH - SKELLY_BALL_RADIUS - 1e-9, 'Side wall: on the wall it rolled into');
+    assert.equal(bouncesOf(sim).length, 0, 'Side wall: no knock-back');
+    assert.equal(bursts(events).length, 0, 'Side wall: no burst');
+    assert.equal(liveSkeletons(sim, 0).length, 0, 'Side wall: 0 Skeletons');
+    assert.equal(enemy.hp, hp, 'Side wall: deals nothing');
+    const skulls = teamSkulls(sim, 0);
+    assert.equal(skulls.length, 1, 'Side wall: 1 Skull Marker bounces out of it');
+    const hop = skulls[0].z - shatters[0].z;
+    assert.ok(
+      hop >= SKELLY_NON_BACKWALL_BOUNCE_MIN - 1e-9 && hop <= SKELLY_NON_BACKWALL_BOUNCE_MAX + 1e-9,
+      `Side wall: hopped ${hop.toFixed(3)} back the way it came (${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX})`,
+    );
+    assert.equal(stepIdle(sim, 120).filter((e) => e.type === 'skelly_ball_land').length, 0, 'Side wall: nothing lands later');
+    report.push(`side wall shatter 0 skel, skull hopped ${hop.toFixed(2)} back`);
   }
   {
     const { sim, skelly, enemy } = skellyRig('cat');
@@ -2045,20 +2066,25 @@ function verifySkeletonBallRework(): string {
     assert.equal(v.reflected, true, 'Renderer: reflected');
     assert.ok(v.dirZ > 0, 'Renderer: rolling the way it now goes');
     let after = tracker.get(ball.id);
-    stepIdle(sim, 240, () => {
+    const ending = stepIdle(sim, 240, () => {
       tracker.sync(sim.getState(), SIMULATION_STEP_SEC);
       if (ballAlive(sim, ball)) after = tracker.get(ball.id);
       return !ballAlive(sim, ball);
     });
     assert.equal(ballAlive(sim, ball), false, 'Aegis: the returned ball lands somewhere');
     assert.ok(after && after.dirZ > 0 && Math.cos(after.heading) > 0, 'Renderer: the rider turned round with it');
-    // Wherever it ends (a hit on him or a side wall knocks it back first)
+    // Wherever it ends, what comes of it is his: a hit on him knocks it back into his Skeleton, a wall
+    // shatters it into his Skull Marker
     stepIdle(sim, 240, () => bouncesOf(sim).length === 0);
     const skels = [...liveSkeletons(sim, 0), ...liveSkeletons(sim, 1)];
-    assert.equal(liveSkeletons(sim, 1).length, 0, 'Aegis: no Skeleton for God\'s Knight');
-    assert.equal(skels.length, 1, 'Wherever it ends: 1 Skeleton, Skelly Belly\'s');
-    assertInsideCourt(skels[0].x, skels[0].z, 'aegis');
-    report.push(`aegis: returned intact (0 dmg, owner 1, skeletonTeam 0), skel team 0`);
+    const skulls = [...teamSkulls(sim, 0), ...teamSkulls(sim, 1)];
+    assert.equal(liveSkeletons(sim, 1).length + teamSkulls(sim, 1).length, 0, 'Aegis: nothing of it for God\'s Knight');
+    assert.equal(skels.length + skulls.length, 1, 'Wherever it ends: 1 Skeleton or 1 Skull Marker, Skelly Belly\'s');
+    const shattered = eventsOfType(ending, 'skelly_ball_shatter');
+    assert.equal(shattered.length, skulls.length, 'Aegis: a skull only out of a wall shatter');
+    if (skels.length === 1) assertInsideCourt(skels[0].x, skels[0].z, 'aegis');
+    const end = shattered.length > 0 ? `shattered @x=${shattered[0].x.toFixed(2)} -> skull` : 'skel';
+    report.push(`aegis: returned intact (0 dmg, owner 1, skeletonTeam 0), ${end} team 0`);
   }
 
   // 10e. Flick (returning): no knock-back and no burst on contact; back to sender as Hentopius's shot;
@@ -4951,8 +4977,9 @@ function verifyRequiemCancelAllDifficulties(): string {
 
 /**
  * 25. Skeleton Ball knock-back: stopped by an unblocked hit (a fighter, a Bone Wall, a Mr. Eyeball, a
- *     side wall, a clash) its impact lands at once (5 dmg; the wall's Ink-amplified hit; the clashing
- *     shot flying on), then the ball is knocked back SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX (uniform,
+ *     clash; a side wall shatters it instead: verifySideWallShatter) its impact lands at once (5 dmg;
+ *     the wall's Ink-amplified hit; the clashing shot flying on), then the ball is knocked back
+ *     SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX (uniform,
  *     the match's seeded RNG) against its travel, straight down its lane (kept inside the side walls), no
  *     deeper than the baselines, at SKELLY_BALL_SPEED. In the air it is inert: no projectile, nothing
  *     hits, blocks, parries, Flicks or clashes with it, it deals nothing and holds no skeleton slot.
@@ -5241,12 +5268,12 @@ function verifySkeletonBallKnockBack(): string {
 
   // 25g. Held between the baselines (projectile clashing disabled: no 0-1 forward pop to hold). A hit
   //      right in front of him is knocked back toward him and held on his own baseline (never behind
-  //      him); a side wall at his baseline (the ball there by hand) has nowhere back to go: airSec 0,
-  //      landing on the next tick where it was stopped, no NaN, either side. Its lane is held a body's
-  //      width inside the side walls (a guard: set by hand past where a ball rolls).
+  //      him); a hit behind his baseline (the ball and the Cat there by hand) has nowhere back to go:
+  //      airSec 0, landing on the next tick where it was stopped, no NaN, either side. Its lane is held a
+  //      body's width inside the side walls (a guard: set by hand past where a ball rolls).
   for (const team of [0, 1] as const) {
     const pair: [string, string] = team === 0 ? ['skelly_belly', 'cat'] : ['cat', 'skelly_belly'];
-    for (const where of ['hit in front of him', 'side wall at his baseline'] as const) {
+    for (const where of ['hit in front of him', 'hit behind his baseline'] as const) {
       const sim = new GameSimulation(pair, { seed: 9 });
       sim.reset(pair, 'playing', 'classic');
       const skelly = sim.getFighterById(team);
@@ -5260,22 +5287,20 @@ function verifySkeletonBallKnockBack(): string {
         cat.x = 0;
         cat.z = hisBaseline + travel * 1.2;
       } else {
-        // (out of the ball's way; the ball by hand just behind his baseline, rolling into the side wall)
-        cat.x = -4;
-        ball.x = ARENA_HALF_WIDTH - ball.radius - 0.05;
-        ball.z = hisBaseline - travel * 0.3;
-        ball.vx = 9;
+        // (the Cat just behind his baseline, the ball by hand behind it, rolling into the Cat)
+        cat.x = 0;
+        cat.z = hisBaseline - travel * 0.5;
+        ball.z = hisBaseline - travel * 0.9;
       }
       sim.drainEvents();
       const events = stepIdle(sim, 30, () => !ballAlive(sim, ball));
       assert.equal(bursts(events).length, 0);
       const label = `team ${team} ${where}`;
       const b = bounceOfBall(sim, ball, label);
-      const cause = where === 'hit in front of him' ? 'hit' : 'side_wall';
-      assertKnockBack(b, travel, cause, label, team);
+      assertKnockBack(b, travel, 'hit', label, team);
       assert.equal(b.z, hisBaseline, `${label}: held on his baseline, never behind him`);
       assert.ok(b.distance > Math.abs(b.z - b.fromZ) + 1e-6, `${label}: a real draw, cut short by his baseline`);
-      if (where === 'side wall at his baseline') {
+      if (where === 'hit behind his baseline') {
         assert.equal(b.fromZ, hisBaseline, `${label}: stopped behind his baseline, held on it`);
         assert.equal(b.airSec, 0, `${label}: no flight`);
       }
@@ -5304,7 +5329,7 @@ function verifySkeletonBallKnockBack(): string {
     assert.ok(Math.abs(b.x - -(ARENA_HALF_WIDTH - SKELETON_RADIUS)) < 1e-9, "Lands a body's width inside the wall");
     flyKnockBack(sim, b, 'lane guard');
   }
-  report.push('held on his baseline (a hit in front of him; a side wall there: 0 flight, no NaN), either side; lane guard');
+  report.push('held on his baseline (a hit in front of him; one behind it: 0 flight, no NaN), either side; lane guard');
 
   // PROJECTILE CLASHING DISABLED (kept commented, not deleted, in case it returns): the old clash
   // baseline-hold test and its ball-vs-ball lane guard.
@@ -5886,18 +5911,20 @@ function rngDraws(rngState: number, n: number): { draws: number[]; after: number
 interface SkullDrop {
   /** The RNG state just before the step it dropped in: its two draws (distance along the court, then scatter) */
   rngBefore: number;
-  /** Where it took off: the fallen skeleton, or the ball where it broke on the back wall */
+  /** Where it took off: the fallen skeleton, or the ball where it broke on a back or side wall */
   fromX: number;
   fromZ: number;
-  /** The line its distance runs from: where the skeleton fell, or the back wall itself */
+  /** The line its distance runs from: where the skeleton fell or the ball broke on a side wall, or the back wall itself */
   depthFromZ: number;
   /** The way it pops along the court: +1 toward +z (team 0's side) */
   homeward: 1 | -1;
   /**
    * A back-wall shatter's: its distance is SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX. Every other drop
-   * (a first-life kill or crumble) draws SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX.
+   * (a first-life kill or crumble, a side-wall shatter) draws SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX.
    */
   backWall: boolean;
+  /** The court's side walls (unset: the 1v1 court's ARENA_HALF_WIDTH; a 2v2's are wider) */
+  courtHalfWidth?: number;
 }
 
 /** The range a drop's distance along the court is drawn from: the back-wall shatter's, or every other bounce's */
@@ -5911,8 +5938,8 @@ function skullDropRange(drop: Pick<SkullDrop, 'backWall'>): { min: number; max: 
 const SKULL_LANE_LIMIT = ARENA_HALF_WIDTH - SKELETON_RADIUS;
 
 /** The side-limit reflection, written out here on its own: an overshoot comes back in off the limit, then is held inside it */
-function reflectIntoCourt(rawX: number): number {
-  const L = SKULL_LANE_LIMIT;
+function reflectIntoCourt(rawX: number, limit: number = SKULL_LANE_LIMIT): number {
+  const L = limit;
   const x = rawX > L ? 2 * L - rawX : rawX < -L ? -2 * L - rawX : rawX;
   return clampN(x, -L, L);
 }
@@ -5926,7 +5953,7 @@ function predictSkullBounce(drop: SkullDrop): { depth: number; dx: number; x: nu
   return {
     depth,
     dx,
-    x: reflectIntoCourt(drop.fromX + dx),
+    x: reflectIntoCourt(drop.fromX + dx, (drop.courtHalfWidth ?? ARENA_HALF_WIDTH) - SKELETON_RADIUS),
     z: clampN(drop.depthFromZ + drop.homeward * depth, P2_BASELINE_Z, P1_BASELINE_Z),
     rngAfter: after,
   };
@@ -6023,8 +6050,9 @@ function shootSkeleton(sim: Sim, skel: Skeleton): Proj {
 /**
  * 27. Every Skull Marker drop bounces through one shared seeded helper: a first-life Q skeleton killed
  *     (by a ball, a Mr. Eyeball's eyeball, an attack such as a Tentacle Slap) or crumbling on its last
- *     hit pops its skull SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back toward his side from where it fell,
- *     and a back-wall shatter (the far wall, or his own after a reflect: still 0 Skeletons) pops one
+ *     hit pops its skull SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back toward his side from where it fell (a
+ *     side-wall shatter's the same hop, back the way the ball came, 0 Skeletons), and a back-wall
+ *     shatter (the far wall, or his own after a reflect: still 0 Skeletons) pops one
  *     further, SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX inward from the wall, each scattered by a
  *     second, independent seeded draw uniform in
  *     -SKULL_BOUNCE_LATERAL_SPREAD..+SKULL_BOUNCE_LATERAL_SPREAD across its lane (a landing past the side
@@ -6091,8 +6119,8 @@ function verifySkullBounceEverywhere(): string {
     return { skull, shatter: shatters[0], ...drawn };
   };
 
-  // 27a. Every first-life end and both shatters go through the one bounce, landing exactly where its two
-  //      draws say
+  // 27a. Every first-life end and all three shatters (far wall, own wall, side wall) go through the one
+  //      bounce, landing exactly where its two draws say
   const drops: { label: string; backWall: boolean; depth: number; dx: number }[] = [];
   {
     // Killed by an enemy ball
@@ -6165,8 +6193,31 @@ function verifySkullBounceEverywhere(): string {
     assert.ok(skull.z > 0 && skull.z <= ARENA_HALF_LENGTH - WALL_MIN + 1e-9, 'own wall: inward from his wall');
     drops.push({ label: 'own wall', backWall: true, ...drawn });
   }
+  {
+    // A side-wall shatter: off the ball where it broke, a kill's shorter hop back the way it came, 0 Skeletons
+    const { sim, skelly } = throwRig(47, 0);
+    const ball = sim.spawnSkeletonBall(skelly);
+    ball.vx = 9;
+    ball.vz = -4;
+    ball.z = 1;
+    const { skull, rngBefore, rngAfter, events } = stepToSkullDrop(sim, 0, 120);
+    const shatters = eventsOfType(events, 'skelly_ball_shatter');
+    assert.equal(shatters.length, 1, 'side wall: shattered');
+    assert.ok(shatters[0].x >= ARENA_HALF_WIDTH - SKELLY_BALL_RADIUS - 1e-9, 'side wall: on the side wall it rolled into');
+    assert.equal(liveSkeletons(sim, 0).length, 0, 'side wall: 0 Skeletons');
+    assert.equal(skull.ownerTeam, 0, 'side wall: his skull');
+    const drop: SkullDrop = {
+      rngBefore,
+      fromX: shatters[0].x,
+      fromZ: shatters[0].z,
+      depthFromZ: shatters[0].z,
+      homeward: 1,
+      backWall: false,
+    };
+    drops.push({ label: 'side wall', backWall: false, ...assertSkullBounce(skull, drop, rngAfter, 'side-wall shatter') });
+  }
   for (const d of drops) {
-    // Strictly inside its own range: a kill or crumble never reaches a shatter's, nor a shatter falls short into a hop's
+    // Strictly inside its own range: a kill, crumble or side-wall shatter never reaches a back-wall shatter's, nor that falls short into a hop's
     const { min, max } = skullDropRange(d);
     assert.ok(d.depth >= min - 1e-9 && d.depth <= max + 1e-9, `${d.label}: distance in ${min}..${max}`);
     if (d.backWall) assert.ok(d.depth >= WALL_MIN - 1e-9, `${d.label}: a back-wall shatter's (${WALL_MIN}..${WALL_MAX})`);
@@ -6546,6 +6597,204 @@ function verifySkullBounceEverywhere(): string {
 }
 
 // =====================================================================================
+// A side wall shatters the Skeleton Ball as a back wall does, its Skull Marker the shorter hop
+// =====================================================================================
+
+/**
+ * 10e. A Skeleton Ball rolling into a side wall shatters there as on a back wall: no knock-back, no
+ *      Skeleton (then or later), nothing dealt, one 'skelly_ball_shatter' for his side where it broke,
+ *      and one Skull Marker of his bouncing out of the bones through the shared seeded bounce on the
+ *      non-back-wall range: SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX (never the back wall's
+ *      SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX) along the court from where it broke, against the ball's
+ *      travel, scattered up to SKULL_BOUNCE_LATERAL_SPREAD across (reflected back in off the side limit),
+ *      held between the baselines, flying there at SKELLY_BALL_SPEED and burying like any other
+ *      (assertSkullBounce: exactly its two draws). Both teams and both walls; a ball a Flick sent back
+ *      (still his skull, against its new travel); one behind his baseline (held on it); the 2v2 court's
+ *      wider walls (his slot's skull); spread over the range across seeds, a seed the same skull every
+ *      time; drawn as a wall shatter.
+ */
+function verifySideWallShatter(): string {
+  const report: string[] = [];
+  const dt = SIMULATION_STEP_SEC;
+  const HOP_MIN = SKELLY_NON_BACKWALL_BOUNCE_MIN;
+  const HOP_MAX = SKELLY_NON_BACKWALL_BOUNCE_MAX;
+  /**
+   * Steps `ball`, rolling into a side wall, to its Skull Marker: the shatter checked against everything
+   * a back wall's does, then the skull exactly where its two draws put it (from where the ball broke,
+   * back against its travel). Returns the shatter, the skull and its drawn hop.
+   */
+  const sideShatter = (sim: Sim, ball: Proj, team: 0 | 1, label: string) => {
+    const travel = Math.sign(ball.vz);
+    const halfWidth = sim.getCourt().halfWidth;
+    const hp = sim.getState().fighters.map((f) => f.hp);
+    const { skull, events, rngBefore, rngAfter } = stepToSkullDrop(sim, team, 240);
+    assert.equal(ballAlive(sim, ball), false, `${label}: the ball is gone`);
+    const shatters = eventsOfType(events, 'skelly_ball_shatter');
+    assert.equal(shatters.length, 1, `${label}: shattered`);
+    const at = shatters[0];
+    assert.equal(at.team, team, `${label}: for his side`);
+    assert.ok(Math.abs(at.x) >= halfWidth - ball.radius - 1e-9, `${label}: on a side wall (x ${at.x.toFixed(2)})`);
+    assert.ok(Math.abs(at.z) < ARENA_HALF_LENGTH - ball.radius, `${label}: short of a back wall`);
+    assert.equal(bouncesOf(sim).length, 0, `${label}: no knock-back`);
+    assert.equal(bursts(events).length, 0, `${label}: no burst`);
+    assert.equal(sim.getState().skeletons.filter((s) => s.active).length, 0, `${label}: no Skeleton`);
+    assert.deepEqual(sim.getState().fighters.map((f) => f.hp), hp, `${label}: nothing dealt`);
+    assert.equal(skull.ownerTeam, team, `${label}: his skull`);
+    const drop: SkullDrop = {
+      rngBefore,
+      fromX: at.x,
+      fromZ: at.z,
+      depthFromZ: at.z,
+      homeward: travel > 0 ? -1 : 1,
+      backWall: false,
+      courtHalfWidth: halfWidth,
+    };
+    const { depth, dx } = assertSkullBounce(skull, drop, rngAfter, label);
+    assert.ok(depth >= HOP_MIN - 1e-9 && depth <= HOP_MAX + 1e-9, `${label}: hop ${depth.toFixed(3)} in ${HOP_MIN}..${HOP_MAX}`);
+    assert.ok(Math.abs(dx) <= SKULL_BOUNCE_LATERAL_SPREAD + 1e-9, `${label}: scatter within ${SKULL_BOUNCE_LATERAL_SPREAD}`);
+    assert.ok(Math.abs(skull.x) <= halfWidth - SKELETON_RADIUS + 1e-9, `${label}: inside the side limit`);
+    const later = stepIdle(sim, 120);
+    assert.equal(bursts(later).length, 0, `${label}: nothing lands later`);
+    assert.equal(sim.getState().skeletons.filter((s) => s.active).length, 0, `${label}: still no Skeleton`);
+    return { at, skull, depth };
+  };
+
+  // a. Both teams, both side walls: rolling into it from mid-court, so its whole hop back fits the court
+  const exact: string[] = [];
+  for (const team of [0, 1] as const) {
+    for (const side of [1, -1] as const) {
+      const pair: [string, string] = team === 0 ? ['skelly_belly', 'cat'] : ['cat', 'skelly_belly'];
+      const sim = new GameSimulation(pair, { seed: 80 + team * 2 + (side > 0 ? 0 : 1) });
+      sim.reset(pair, 'playing', 'classic');
+      const skelly = sim.getFighterById(team);
+      const cat = sim.getFighterById(team === 0 ? 1 : 0);
+      skelly.x = 0;
+      cat.x = -side * 3;
+      sim.drainEvents();
+      const ball = sim.spawnSkeletonBall(skelly);
+      const travel = Math.sign(ball.vz);
+      ball.z = -travel;
+      ball.vx = side * 9;
+      ball.vz = travel * 4;
+      const label = `team ${team} ${side > 0 ? '+x' : '-x'} wall`;
+      const { at, skull, depth } = sideShatter(sim, ball, team, label);
+      assert.equal(Math.sign(at.x), side, `${label}: the wall it rolled into`);
+      assert.ok((skull.z - at.z) * travel < 0, `${label}: back the way it came`);
+      assert.ok(Math.abs(Math.abs(skull.z - at.z) - depth) < 1e-9, `${label}: its whole hop, no baseline in the way`);
+      exact.push(`${label} ${depth.toFixed(2)}`);
+    }
+  }
+  report.push(`exact: ${exact.join(', ')}`);
+
+  // b. A ball a Flick sent back: still his skull, its hop back against its new travel (away from him)
+  {
+    const { sim, skelly, enemy: hen } = seededRig(90, 'hentopius');
+    const ball = sim.spawnSkeletonBall(skelly);
+    ball.z = hen.z + FLICK_TUNING.offsetDistance + FLICK_TUNING.curveHalfThickness + 0.6;
+    sim.spawnFlick(hen);
+    stepIdle(sim, 30, () => ball.ownerTeam === 1);
+    assert.equal(ball.ownerTeam, 1, 'reflected: Flicked back');
+    assert.equal(ball.skeletonTeam, 0, 'reflected: its skull still his');
+    // (rolled into the side wall from mid-court, wide of everyone)
+    ball.z = -1;
+    ball.vx = 9;
+    ball.vz = 4;
+    const { at, skull, depth } = sideShatter(sim, ball, 0, 'reflected');
+    assert.ok(skull.z < at.z, 'reflected: back the way it came now, away from him');
+    assert.equal(teamSkulls(sim, 1).length, 0, 'reflected: none for Hentopius');
+    report.push(`reflected: his skull ${depth.toFixed(2)} back toward Hentopius`);
+  }
+
+  // c. Behind his baseline (the ball there by hand): its hop back is held on his baseline, never
+  //    behind him, either side
+  for (const team of [0, 1] as const) {
+    const pair: [string, string] = team === 0 ? ['skelly_belly', 'cat'] : ['cat', 'skelly_belly'];
+    const sim = new GameSimulation(pair, { seed: 9 });
+    sim.reset(pair, 'playing', 'classic');
+    const skelly = sim.getFighterById(team);
+    const cat = sim.getFighterById(team === 0 ? 1 : 0);
+    const hisBaseline = team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
+    skelly.x = 0;
+    skelly.z = hisBaseline;
+    cat.x = -4;
+    sim.drainEvents();
+    const ball = sim.spawnSkeletonBall(skelly);
+    const travel = Math.sign(ball.vz);
+    ball.x = ARENA_HALF_WIDTH - ball.radius - 0.05;
+    ball.z = hisBaseline - travel * 0.3;
+    ball.vx = 9;
+    const label = `team ${team} behind his baseline`;
+    const { skull } = sideShatter(sim, ball, team, label);
+    assert.equal(skull.z, hisBaseline, `${label}: held on his baseline, never behind him`);
+  }
+  report.push('held on his baseline, either side');
+
+  // d. Across seeds: every hop on the non-back-wall range and spread over it; a seed, the same skull every time
+  const hops: number[] = [];
+  for (let seed = 1; seed <= 30; seed++) {
+    const throwOnce = () => {
+      const { sim, skelly } = seededRig(seed);
+      const ball = sim.spawnSkeletonBall(skelly);
+      ball.z = 1;
+      ball.vx = 9;
+      ball.vz = -4;
+      const { skull, events } = stepToSkullDrop(sim, 0, 240);
+      const shatters = eventsOfType(events, 'skelly_ball_shatter');
+      assert.equal(shatters.length, 1, `seed ${seed}: shattered`);
+      return { x: skull.x, z: skull.z, hop: skull.z - shatters[0].z };
+    };
+    const first = throwOnce();
+    assert.deepEqual(throwOnce(), first, `seed ${seed}: the same skull every time`);
+    assert.ok(first.hop >= HOP_MIN - 1e-9 && first.hop <= HOP_MAX + 1e-9, `seed ${seed}: hop ${first.hop.toFixed(3)} in ${HOP_MIN}..${HOP_MAX}`);
+    hops.push(first.hop);
+  }
+  const lo = Math.min(...hops);
+  const hi = Math.max(...hops);
+  assert.ok(lo < HOP_MIN + 0.25 && hi > HOP_MAX - 0.25, `Spread over the range (${lo.toFixed(2)}..${hi.toFixed(2)})`);
+  assert.ok(new Set(hops.map((h) => h.toFixed(6))).size >= 26, 'Seeds give different hops');
+  report.push(`30 seeds: ${lo.toFixed(2)}..${hi.toFixed(2)}, repeatable`);
+
+  // e. The 2v2 court: its own, wider side walls shatter it the same way, the skull his slot's
+  {
+    const lineup = ['boar', 'cat', 'skelly_belly', 'witch'] as const;
+    const sim = new GameSimulation(lineup, { seed: 95 });
+    sim.reset(lineup, 'playing', 'classic');
+    sim.drainEvents();
+    assert.ok(sim.getCourt().halfWidth > ARENA_HALF_WIDTH, '2v2: the wider court');
+    const ball = sim.spawnSkeletonBall(sim.getFighterById(2));
+    ball.z = 1;
+    ball.vx = 9;
+    ball.vz = -4;
+    const { at, skull, depth } = sideShatter(sim, ball, 0, '2v2');
+    assert.ok(at.x > ARENA_HALF_WIDTH, "2v2: on the team court's wall, past where a 1v1's stands");
+    assert.equal(skull.ownerSlot, 2, "2v2: his slot's skull");
+    report.push(`2v2: wall x=${at.x.toFixed(2)}, slot 2's skull ${depth.toFixed(2)} back`);
+  }
+
+  // f. Drawn as a back-wall shatter: its bones and its rider come apart (then the dissolve), never cracked open
+  {
+    const { sim, skelly } = seededRig(99);
+    const ball = sim.spawnSkeletonBall(skelly);
+    ball.z = 1;
+    ball.vx = 9;
+    ball.vz = -4;
+    const tracker = new SkeletonBallVisualTracker();
+    tracker.sync(frozenSource(sim.getState()), dt);
+    for (let i = 0; i < 240 && tracker.get(ball.id)?.outcome === 'rolling'; i++) {
+      sim.stepWithInputs([IDLE, IDLE], dt);
+      sim.drainEvents();
+      tracker.sync(frozenSource(sim.getState()), dt);
+    }
+    const v = tracker.get(ball.id);
+    assert.ok(v && v.outcome === 'shatter' && !v.cracked, 'drawn: shattered, never cracked open');
+    assert.equal(skeletonBallExitFx(v), 'bones_rider', 'drawn: its bones and its rider come apart, as on a back wall');
+    assert.equal(keepSkeletonBallDrawn(v), true, 'drawn: dissolving');
+    report.push('drawn as a wall shatter');
+  }
+  return report.join('; ');
+}
+
+// =====================================================================================
 // Round 9: a Soul Siphon cracks the Skeleton Ball open (its Skeleton popping out on the turf; the
 // round's clash flight is disabled with projectile clashing), Sunray ramps
 // per target, and every bounce arc peaks in proportion to the ground it covers
@@ -6559,8 +6808,8 @@ function verifySkullBounceEverywhere(): string {
  *     turf (lift 0) with clashLandingFrame's squash-stretch into its run over CLASH_LAND_SEC, no
  *     RIDER_DROP_SEC drop off a ball top. A Solar Wind draws it shrinking and smouldering until it burns
  *     away, then cracks it open the same way right where it burned (charred), its full-size Skeleton
- *     popping out on the turf. Every other stop (a hit, a Bone Wall, a Mr. Eyeball, a side wall) is the
- *     intact ball and its rider as before, and a back wall still dissolves it.
+ *     popping out on the turf. Every other stop (a hit, a Bone Wall, a Mr. Eyeball) is the intact ball
+ *     and its rider as before, and a back or side wall still dissolves it.
  *     A reset, a KO or the time running out leaves no cracked ball behind. All of it reads the sim and
  *     never writes it: AI matches with Siphons and Solar Winds in them play bit-identical with and
  *     without it.
@@ -6743,7 +6992,7 @@ function verifySkeletonBallSiphonVisuals(): string {
 
   // 28b. Every other stop is unchanged: the intact ball and its rider fly the (proportional) arc, burst
   //      open in bone shards where they land, and the rider steps off the ball top over RIDER_DROP_SEC; a
-  //      back wall still shatters it and its rider, dissolving over BALL_DISSOLVE_SEC. A Solar Wind draws
+  //      back or side wall still shatters it and its rider, dissolving over BALL_DISSOLVE_SEC. A Solar Wind draws
   //      it rolling on intact, shrinking with its hitbox and smouldering hotter (skeletonBallHeat), until it
   //      burns away: then it cracks open right where it burned (marked burned: charred), its full-size
   //      Skeleton popping out on the turf over CLASH_LAND_SEC, as off a Siphon
@@ -6773,16 +7022,6 @@ function verifySkeletonBallSiphonVisuals(): string {
         sim.getState().projectiles.length = 0;
         skelly.x = eye.x;
         return { sim, ball: sim.spawnSkeletonBall(skelly) };
-      },
-    },
-    {
-      cause: 'side_wall',
-      rig: () => {
-        const { sim, skelly } = skellyRig('cat');
-        const ball = sim.spawnSkeletonBall(skelly);
-        ball.vx = 9;
-        ball.vz = -4;
-        return { sim, ball };
       },
     },
   ];
@@ -6890,32 +7129,43 @@ function verifySkeletonBallSiphonVisuals(): string {
     const start = skeletonLandingStart(v, createSkeletonLandingStart());
     assert.ok(!start.clash && start.sec === RIDER_DROP_SEC && start.lift > 0.5, 'unseen hit: its rider dropping off the ball top');
   }
-  {
+  for (const wall of ['Back wall', 'Side wall'] as const) {
     const { sim, skelly, enemy } = skellyRig('cat');
     skelly.x = -2.5;
     enemy.x = 3;
     const ball = sim.spawnSkeletonBall(skelly);
+    if (wall === 'Side wall') {
+      // (rolled into the side wall from mid-court, past the Cat)
+      ball.vx = 9;
+      ball.vz = -4;
+      ball.z = 1;
+    }
     const tracker = new SkeletonBallVisualTracker();
     tracker.sync(frozenSource(sim.getState()), dt);
+    const seen: SimEvent[] = [];
     for (let i = 0; i < 300; i++) {
       const cur = tracker.get(ball.id);
       if (!cur || cur.outcome !== 'rolling') break;
-      watchStep(sim, tracker);
+      seen.push(...watchStep(sim, tracker));
     }
+    const shatter = eventsOfType(seen, 'skelly_ball_shatter');
+    assert.equal(shatter.length, 1, `${wall}: shattered in the sim`);
+    const onSide = Math.abs(shatter[0].x) >= ARENA_HALF_WIDTH - SKELLY_BALL_RADIUS - 1e-9;
+    assert.equal(onSide, wall === 'Side wall', `${wall}: broke on that wall`);
     const v = tracker.get(ball.id);
     assert.ok(v);
-    assert.equal(v.outcome, 'shatter', 'Back wall: shattered');
-    assert.equal(v.cracked, false, 'Back wall: never cracked');
-    assert.equal(skeletonBallExitFx(v), 'bones_rider', 'Its bones and its rider come apart');
+    assert.equal(v.outcome, 'shatter', `${wall}: shattered`);
+    assert.equal(v.cracked, false, `${wall}: never cracked`);
+    assert.equal(skeletonBallExitFx(v), 'bones_rider', `${wall}: its bones and its rider come apart`);
     let kept = 0;
     while (tracker.get(ball.id) && keepSkeletonBallDrawn(v)) {
       watchStep(sim, tracker);
       kept += 1;
       assert.ok(kept < 300);
     }
-    assert.ok(Math.abs(kept * dt - BALL_DISSOLVE_SEC) <= 2 * dt, `Dissolving over BALL_DISSOLVE_SEC (${kept} frames)`);
+    assert.ok(Math.abs(kept * dt - BALL_DISSOLVE_SEC) <= 2 * dt, `${wall}: dissolving over BALL_DISSOLVE_SEC (${kept} frames)`);
   }
-  report.push(`intact (bones + ${riderTop.toFixed(2)}u drop-off): ${intactPeaks.join(', ')}, unseen hit; back wall dissolves`);
+  report.push(`intact (bones + ${riderTop.toFixed(2)}u drop-off): ${intactPeaks.join(', ')}, unseen hit; back and side walls dissolve`);
 
   // 28c. Nothing outlives the match or the round: a reset forgets the cracked ball (and bumps the
   //      tracker's epoch, which drops the layer's cracks); a KO or the time running out drops it at once
@@ -9156,14 +9406,27 @@ export async function main(): Promise<number> {
     runTest('2v2 court: 1.2x the 1v1 width (walls and lane), two evenly spaced spawns a side, 1v1 court untouched', verifyTeamCourt);
     runTest('2v2 teammates: no collision (stack and walk through each other), zero friendly fire (ball, Winion, Ink, Hellfire, Sunray)', verifyTeamPassThroughNoFriendlyFire);
     runTest('2v2 shared hitboxes: one Ink glob / Hellfire column / Sunray beam over both enemies hits each of them independently', verifyTeamSharedHitboxes);
-    runTest('2v2 Witch Ritual: buffs her living teammate inside the circle (never an enemy), only she pays its HP', verifyTeamWitchRitual);
+    runTest('2v2 Witch Ritual: buffs her living teammate inside the circle (never an enemy), who pays the same drain on their own pausing clock, never below 1 HP', verifyTeamWitchRitual);
+    runTest('2v2 shared buffs: every teammate-reaching engine site is tagged, each shared buff registered with what each side pays and a suite proving it', verifyTeamSharedBuffAudit);
     runTest('2v2 KO: one down plays on 1v2 (no controls / hitbox, summons gone, aim + AI turn), both down ends it; time-up by team HP', verifyTeamKnockouts);
     runTest('2v2 reactive Ws (Quick Step, Flick, Soul Siphon, Solar Wind, Divine Aegis) ignore shots strictly at a teammate', verifyTeamReactiveScoping);
+    runTest("2v2 reactive Ws wait out a plain ball their teammate's Mr. Eyeball eats first (no cover / ultimate-class: still set off)", verifyTeamReactiveCover);
     runTest('2v2 controllers: presets, duplicate-free P1 / P2, per-slot input & AI routing, fresh / reset / snapshot replays bit-identical', verifyTeamControllers);
     runTest('1v1 untouched by team play: slot AI = 1v1 AI, no 2v2-only fields, a KO still ends the round', verifyDuelUntouchedByTeamPlay);
+    runTest('2v2 team play: threat first, focus fire (Perfect) vs nearest (Chill), Ritual in / out by cooldowns and HP, spread, 1v2 lanes', verifyTeamTactics);
+    runTest('2v2 networks never reach a 1v1: 1v1 court + network for a 1v1, 2v2 ones for a 2v2 view (1v1 fallback), lockstep 1v1s bit-identical', verifyTeamNetsIsolated);
+    runTest('2v2 trainer: same seed = bit-identical networks (any chunking), another seed differs, every duo once a draw, eval replays the same', verifyTeamAiTraining);
+    runTest('2v2 report: 630 lineups / 378 disjoint, seeded jobs, a match replays the same (credited = engine damage), per-slot switch-off, hooks undone', verifyTeamReport);
+    runTest("2v2 Ink: +1/stack on every enemy hit (his teammate's, summons, hazards, each DoT tick), no time limit; never own side, self or HP costs; 1v1 unchanged", verifyTeamInkAmp);
+    runTest('2v2 lineups: never one warrior twice on a team (engine, session, picks, Random, scripts); cross-team and mirror only where asked', verifyTeamLineupRules);
+    runTest('ai-sim --2v2: every duo vs every other duo (shared warriors and mirrors only with --mirrors), never one warrior twice on a team, sides and teammates swap, -n 5, same games whatever else is picked', verifyTeamRoundRobinSim);
     runTest(
-      `Skeleton Ball: straight throw, hit / side wall knocked back ${hop} into its Skeleton, passing through enemy shots, back-wall shatter (skull bounce ${bounce}), Flick & Aegis returns`,
+      `Skeleton Ball: straight throw, a hit knocked back ${hop} into its Skeleton, passing through enemy shots, back-wall shatter (skull bounce ${bounce}), side-wall shatter (skull hop ${hop}), Flick & Aegis returns`,
       verifySkeletonBallRework,
+    );
+    runTest(
+      `Side-wall shatter: no knock-back, no Skeleton, nothing dealt; his one Skull Marker through the seeded bounce, ${hop} back against its travel (not the back wall's ${bounce}), up to ${SKULL_BOUNCE_LATERAL_SPREAD} across; both teams and walls, Flicked back, held on his baseline, 2v2 court, seeds and replays; drawn as a wall shatter`,
+      verifySideWallShatter,
     );
     runTest(
       `Skull Markers: ${SKULL_LIFESPAN_SEC}s lifespan after the bury, ${SKULL_WARNING_SEC}s warning, Heaven Ascension, Hellfire race`,
@@ -9216,7 +9479,7 @@ export async function main(): Promise<number> {
       verifyRequiemCancelAllDifficulties,
     );
     runTest(
-      `Skeleton Ball knock-back: hit / Bone Wall / Mr. Eyeball / side wall land at once, ${hop} back (through each other ball vs ball; seeded, its lane, baselines, 0 flights on the spot), inert in the air, its Skeleton on landing; Solar Wind shrinks it until it burns, a full-size Skeleton popping out there; Siphon / Flick / Aegis / back wall unchanged; reset / KO; same-seed replays`,
+      `Skeleton Ball knock-back: hit / Bone Wall / Mr. Eyeball land at once, ${hop} back (through each other ball vs ball; seeded, its lane, baselines, 0 flights on the spot), inert in the air, its Skeleton on landing; Solar Wind shrinks it until it burns, a full-size Skeleton popping out there; Siphon / Flick / Aegis / back wall unchanged; reset / KO; same-seed replays`,
       verifySkeletonBallKnockBack,
     );
     runTest(
@@ -9224,7 +9487,7 @@ export async function main(): Promise<number> {
       verifyBoneWallSkeletonsHeaven,
     );
     runTest(
-      `Every Skull Marker drop bounces: kill (ball / eyeball / slap), crumble, far & reflected own-wall shatter through one seeded bounce, ${hop} back (shatters ${bounce} in), up to 2 across (reflected off the side limit, distance independent of it), no revive/burn in flight, lifespan after, cap, same-seed replays & snapshots; heaven exits draw nothing; knock-back straight; render arc proportional & read-only`,
+      `Every Skull Marker drop bounces: kill (ball / eyeball / slap), crumble, far, reflected own-wall & side-wall shatters through one seeded bounce, ${hop} back (back-wall shatters ${bounce} in), up to 2 across (reflected off the side limit, distance independent of it), no revive/burn in flight, lifespan after, cap, same-seed replays & snapshots; heaven exits draw nothing; knock-back straight; render arc proportional & read-only`,
       verifySkullBounceEverywhere,
     );
     runTest(

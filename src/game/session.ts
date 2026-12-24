@@ -1,6 +1,13 @@
 import { MAX_FRAME_DELTA_SEC, SIMULATION_STEP_SEC } from '../engine/constants';
 import { GameSimulation, resolveOpponentChoice, type MatchWarriorIds } from '../engine/simulation';
-import { lineupToSlots, slotsToLineup, type TeamLineup } from '../engine/teams';
+import {
+  lineupToSlots,
+  repairTeamLineup,
+  rollTeamSlotWarrior,
+  slotsToLineup,
+  teammateSlotOf,
+  type TeamLineup,
+} from '../engine/teams';
 import {
   createEmptyPlayerInput,
   type FighterId,
@@ -134,9 +141,15 @@ interface StoredLineup {
   readonly random: readonly boolean[];
 }
 
+/**
+ * The saved 2v2 setup, or the default one (the default warrior leading each team). A team's two
+ * warriors always differ: a lineup saved before that rule is repaired on load (repairTeamLineup).
+ */
 function loadLineup(): StoredLineup {
   const fallback: StoredLineup = {
-    lineup: slotsToLineup([DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID]),
+    lineup: slotsToLineup(
+      repairTeamLineup([DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID], PLAYABLE_WARRIOR_IDS),
+    ),
     random: [false, false, false, false],
   };
   if (typeof window === 'undefined') return fallback;
@@ -150,7 +163,7 @@ function loadLineup(): StoredLineup {
         slots.every((id) => typeof id === 'string' && isWarriorId(id))
       ) {
         const flags = Array.isArray(random) && random.length === 4 ? random.map((r) => r === true) : fallback.random;
-        return { lineup: slotsToLineup(slots as string[]), random: flags };
+        return { lineup: slotsToLineup(repairTeamLineup(slots as string[], PLAYABLE_WARRIOR_IDS)), random: flags };
       }
     }
   } catch {
@@ -165,15 +178,6 @@ function saveLineup(lineup: TeamLineup, random: readonly boolean[]): void {
   } catch {
     // Ignore storage quota or private-browsing errors
   }
-}
-
-/** A Random roll for a slot, different from its current warrior when the roster allows */
-function rollWarrior(current: string): string {
-  let pick = resolveOpponentChoice('random');
-  for (let tries = 0; pick === current && PLAYABLE_WARRIOR_IDS.length > 1 && tries < 8; tries++) {
-    pick = resolveOpponentChoice('random');
-  }
-  return pick;
 }
 
 function fighterEventSignature(
@@ -334,13 +338,20 @@ export class GameSession {
     this.notifyRoster();
   };
 
-  /** 2v2: pick fighter slot `slot`'s warrior (slot order [A0, B0, A1, B1]); turns its Random off */
+  /**
+   * 2v2: pick fighter slot `slot`'s warrior (slot order [A0, B0, A1, B1]); turns its Random off. A
+   * team's two warriors differ: the teammate's own pick is refused, and a Random teammate that rolled
+   * this warrior rolls another.
+   */
   public setSlotWarrior = (slot: FighterId, warriorId: string): void => {
     if (!isWarriorId(warriorId) || slot < 0 || slot > 3) return;
     const ids = lineupToSlots(this.lineup);
     const wasRandom = this.lineupRandom[slot];
     if (ids[slot] === warriorId && !wasRandom) return;
+    const mateSlot = teammateSlotOf(slot);
+    if (ids[mateSlot] === warriorId && !this.lineupRandom[mateSlot]) return;
     ids[slot] = warriorId;
+    if (ids[mateSlot] === warriorId) ids[mateSlot] = rollTeamSlotWarrior(ids, mateSlot, PLAYABLE_WARRIOR_IDS, Math.random);
     this.lineup = slotsToLineup(ids);
     if (wasRandom) this.lineupRandom = this.lineupRandom.map((r, i) => (i === slot ? false : r));
     saveLineup(this.lineup, this.lineupRandom);
@@ -348,11 +359,14 @@ export class GameSession {
     this.notifyRoster();
   };
 
-  /** 2v2: Random for one slot: rolls a warrior now (tap again to re-roll) and again every match */
+  /**
+   * 2v2: Random for one slot: rolls a warrior now (tap again to re-roll) and again every match, never
+   * its teammate's (rollTeamSlotWarrior)
+   */
   public rollRandomSlot = (slot: FighterId): void => {
     if (slot < 0 || slot > 3) return;
     const ids = lineupToSlots(this.lineup);
-    ids[slot] = rollWarrior(ids[slot]);
+    ids[slot] = rollTeamSlotWarrior(ids, slot, PLAYABLE_WARRIOR_IDS, Math.random, true);
     this.lineup = slotsToLineup(ids);
     if (!this.lineupRandom[slot]) this.lineupRandom = this.lineupRandom.map((r, i) => (i === slot ? true : r));
     saveLineup(this.lineup, this.lineupRandom);
@@ -642,11 +656,12 @@ export class GameSession {
     // Online picks are agreed with the rival before the match: never re-roll them
     if (this.isOnline()) return;
     if (this.isTeamFormat()) {
-      // 2v2: every Random slot rolls (whoever drives it)
+      // 2v2: every Random slot rolls (whoever drives it), never its teammate's warrior, and never
+      // into a duo mirror while another roll avoids one
       if (!this.lineupRandom.some(Boolean)) return;
       const ids = lineupToSlots(this.lineup);
       for (let slot = 0; slot < ids.length; slot++) {
-        if (this.lineupRandom[slot]) ids[slot] = resolveOpponentChoice('random');
+        if (this.lineupRandom[slot]) ids[slot] = rollTeamSlotWarrior(ids, slot, PLAYABLE_WARRIOR_IDS, Math.random);
       }
       if (sameIds(ids, lineupToSlots(this.lineup))) return;
       this.lineup = slotsToLineup(ids);

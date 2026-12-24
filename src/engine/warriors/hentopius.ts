@@ -80,8 +80,8 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
 /**
  * Hentopius - the smug ink-stacking octopus. (Numbers come from constants.ts.)
  *  Q Ink (3s): 3-splash burst (each 1.8 wide); each deals 1 + the target's Ink stacks, then adds one
- *    (permanent, max 10: up to 11 dmg a glob). Ink amplifies every hit on the inked
- *    fighter by +1 per stack, whatever the source (himself included if he gets inked),
+ *    (permanent, max 10: up to 11 dmg a glob). Ink amplifies every enemy hit on the inked
+ *    fighter by +1 per stack (in a 2v2 his teammate's too; himself included if he gets inked),
  *    and slows them 10% per stack (max 50%), for good.
  *  W Flick (5s from cast): a 0.25s C-curve sweep that flicks back everything entering it.
  *  E Tentacle Slap (4.85s after): thrust down his lane, which follows him until it lands (10 dmg),
@@ -97,7 +97,7 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
   taunts: ['¬‿¬', 'Ink-credible!', 'Too many arms!', 'Slap-tastic!'],
   innate: {
     name: 'Permanent Ink',
-    description: `Ink stacks never wear off and are never used up (max ${INK_MAX_STACKS}). Every stack makes EVERY hit on the inked fighter deal +1: Ink globs, Tentacle Slap, flicked balls, everything. A Bone Wall takes Ink the same way, until it falls. Each stack also slows them ${Math.round(INK_SLOW_PER_STACK * 100)}% (up to ${Math.round(INK_MAX_SLOW * 100)}%), for good; a raging Boar shrugs it off while raging. It works both ways: if his own ink is turned back on him, he takes the bonus too.`,
+    description: `Ink stacks never wear off and are never used up (max ${INK_MAX_STACKS}). Every stack makes EVERY hit on the inked fighter deal +1: Ink globs, Tentacle Slap, flicked balls, everything. A Bone Wall takes Ink the same way, until it falls. Each stack also slows them ${Math.round(INK_SLOW_PER_STACK * 100)}% (up to ${Math.round(INK_MAX_SLOW * 100)}%), for good; a raging Boar shrugs it off while raging. It works both ways: if his own ink is turned back on him, he takes the bonus too. In 2v2 his teammate's hits get it too, summons and hazards included. HP a fighter pays for its own skills is never amplified.`,
   },
   primary: {
     name: 'Ink',

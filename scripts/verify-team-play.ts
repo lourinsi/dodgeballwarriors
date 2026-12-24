@@ -1,13 +1,20 @@
 /**
  * 2v2 team play suites, run by `npm test` (registered in scripts/verify-skill-entity.ts's main()):
  * the 20% wider court, pass-through allies with zero friendly fire, one hitbox over both enemies
- * hitting each of them, the Witch's Ritual on her teammate, KOs that play on 1v2, reactive Ws scoped
- * to their own caster, the controller grid and its routing (with bit-identical fresh / reset /
- * snapshot replays), and the 1v1 left untouched. Every skill number is read from its own constants.
+ * hitting each of them, the Witch's Ritual on her teammate (who pays their share of its HP; the
+ * shared-buff audit holds every teammate-reaching engine site to that rule), KOs that play on 1v2,
+ * reactive Ws scoped to their own caster, the controller grid and its routing (with bit-identical
+ * fresh / reset / snapshot replays), Ink in a 2v2 (+1 per stack from every enemy hit, his teammate's
+ * and their summons' and hazards' too, never an HP cost), one warrior a team (engine, session and
+ * scripts), and the 1v1 left untouched. Every skill number is read from its own constants.
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { computeAiInput } from '../src/engine/ai';
+import { getTrainedNet, getTrainedTeamNet, netForState, setTrainedTeamWeights } from '../src/engine/ai/policyNet';
+import { RITUAL_LEAVE_HP_FRAC, RITUAL_MIN_COOLDOWN_SEC, TEAM_SPREAD, teamTacticsInput } from '../src/engine/ai/teamTactics';
 import { computeSlotAiInput, teamAiView } from '../src/engine/ai/teamView';
 import {
   ARENA_HALF_WIDTH,
@@ -19,21 +26,30 @@ import {
   PLAYER_MIN_X,
   SIMULATION_STEP_SEC,
   STANDARD_ATTACK_RADIUS,
+  STANDARD_ATTACK_SPEED,
 } from '../src/engine/constants';
-import { COURT_1V1, COURT_2V2, spawnXForSlot } from '../src/engine/court';
+import { aiCourtOf, COURT_1V1, COURT_2V2, spawnXForSlot } from '../src/engine/court';
 import { GameSimulation } from '../src/engine/simulation';
 import { FLICK_TUNING } from '../src/engine/skills/pass1Skills';
+import { SHARED_TEAM_BUFFS, ritualAllyCostShare, ritualCooldownGainPerSec } from '../src/engine/teamBuffs';
 import {
   TEAM_CONTROLLER_PRESETS,
   TEAM_SLOTS,
   assignSlotController,
   controllersToSlots,
+  isDuoMirror,
+  lineupToSlots,
   localPlayersTeamOf,
   normalizeSlotControllers,
+  ownerSlotOf,
+  repairTeamLineup,
+  rollTeamSlotWarrior,
   routeSlotInputs,
   shotStrictlyAtTeammate,
+  teammateSlotOf,
   teamOfSlot,
   validateSlotControllers,
+  validateTeamLineup,
   type TeamControllerPreset,
 } from '../src/engine/teams';
 import {
@@ -47,26 +63,64 @@ import {
   type SlotController,
   type Team,
 } from '../src/engine/types';
-import { BOAR_BRAWL_SEC } from '../src/engine/warriors/constants/boar_skills';
-import { HELLFIRE_TICK_DAMAGE, SIPHON_HEAL, SIPHON_RANGE } from '../src/engine/warriors/constants/demzo_skills';
+import { BOAR_BRAWL_DAMAGE, BOAR_BRAWL_SEC } from '../src/engine/warriors/constants/boar_skills';
+import { CAT_YARN_PATCH_DURATION_SEC, CAT_YARN_PATCH_HALF_WIDTH } from '../src/engine/warriors/constants/cat_skills';
+import { HELLFIRE_FLICKED_TICK_DAMAGE, HELLFIRE_TICK_DAMAGE, SIPHON_HEAL, SIPHON_RANGE } from '../src/engine/warriors/constants/demzo_skills';
 import { INK_BASE_DAMAGE } from '../src/engine/warriors/constants/hentopius_skills';
 import { SOLAR_WIND_RADIUS } from '../src/engine/warriors/constants/sun_skills';
 import {
   WITCH_RITUAL_COOLDOWN_MULT,
   WITCH_RITUAL_DRAIN_HP,
   WITCH_RITUAL_DRAIN_SEC,
+  WITCH_RITUAL_DURATION_SEC,
   witchRitualContains,
 } from '../src/engine/warriors/constants/witch_skills';
-import { fireVoltBall } from '../src/engine/warriors/fastboy';
+import { QUICK_STEP_AUTO_TRIGGER_LEAD_SEC } from '../src/engine/warriors/constants/fastboy_skills';
+import { fireVoltBall, quickStepThreats } from '../src/engine/warriors/fastboy';
+import { DEFAULT_WARRIOR_ID, getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
 import { sunrayTickDamage } from '../src/engine/warriors/sunray';
+import { GameSession } from '../src/game/session';
+import {
+  buildJobs as buildSimJobs,
+  DEFAULT_2V2_GAMES,
+  DEFAULT_GAMES as DEFAULT_SIM_GAMES,
+  listDuos,
+  listTeamMatchups,
+  parseLineup,
+  parseOptions as parseSimOptions,
+  type MatchJob as SimJob,
+} from './ai-sim.ts';
+import {
+  buildReportJobs,
+  installReportHooks,
+  listLineups,
+  parseReportOptions,
+  playReportMatch,
+  switchSkillOff,
+  uninstallReportHooks,
+} from './report-2v2.ts';
+import {
+  checkTeamNets,
+  flatOf,
+  rosterDuos as trainerDuos,
+  teamCheckJobs,
+  teamRoundJobs,
+  teamWeightsFile,
+  trainTeamNetworksInline,
+  type TeamTrainOptions,
+} from './train-ai-2v2.ts';
+import { mulberry32 } from './train-ai.ts';
 
 type Sim = GameSimulation;
 /** A 2v2 roster in slot order [A0, B0, A1, B1] */
 type Lineup = readonly [string, string, string, string];
 type InputsBySlot = Readonly<Record<number, PlayerInput>>;
 type DownEvent = Extract<SimEvent, { type: 'fighter_down' }>;
+type CostEvent = Extract<SimEvent, { type: 'hp_cost' }>;
+type HitEvent = Extract<SimEvent, { type: 'hit' }>;
 
 const DT = SIMULATION_STEP_SEC;
+const SKILL_SLOTS = ['q', 'w', 'e'] as const;
 const IDLE: PlayerInput = createEmptyPlayerInput();
 const PRESS_W: PlayerInput = { ...IDLE, w: true };
 const CAST_E: PlayerInput = { ...IDLE, ult: true };
@@ -81,6 +135,7 @@ const TEAM_ONLY_KEYS = [
   'boarBrawlWith',
   'demzoGulpSunSlot',
   'knockbackBySlot',
+  'witchAllyDrainTimer',
 ] as const;
 
 function close(actual: number, expected: number, label: string, eps = 1e-9): void {
@@ -488,16 +543,33 @@ export function verifyTeamSharedHitboxes(): string {
 }
 
 /**
- * Witch · Ritual in a 2v2: her living teammate inside her circle gets the Ritual's faster Q / W
- * cooldowns too; an enemy standing in it gets nothing; only the Witch pays its HP; out of the circle,
- * or once she is down (the circle ends with her), the teammate is back to the normal rate.
+ * Witch · Ritual in a 2v2, shared benefit = shared cost: her living teammate inside her circle gets the
+ * Ritual's faster Q / W cooldowns and pays for them the way she does, their share of her HP trade
+ * (ritualAllyCostShare: the same speed-up, so the same WITCH_RITUAL_DRAIN_HP every
+ * WITCH_RITUAL_DRAIN_SEC), on their own clock that pauses while they are out of the circle and never
+ * takes them below 1 HP. Her own drain is her 1v1 rule. An enemy standing in it gets nothing and pays
+ * nothing; once she is down (the circle ends with her) her teammate is back to the normal rate and
+ * pays nothing.
  */
 export function verifyTeamWitchRitual(): string {
+  const share = ritualAllyCostShare(WITCH_RITUAL_COOLDOWN_MULT);
+  assert.equal(share, 1, 'Her teammate gets her speed-up, so pays her share of the HP');
+  close(
+    share,
+    ritualCooldownGainPerSec(WITCH_RITUAL_COOLDOWN_MULT) / ritualCooldownGainPerSec(WITCH_RITUAL_COOLDOWN_MULT),
+    'The share is their cooldown gain over hers',
+  );
+  close(ritualAllyCostShare(1), 0, 'No speed-up, no cost');
+  const allyPeriod = WITCH_RITUAL_DRAIN_SEC / share;
+  const periodTicks = Math.ceil((allyPeriod - 1e-6) / DT);
+  assert.ok(WITCH_RITUAL_DURATION_SEC > (150 + 2) * DT, 'The circle outlasts the timeline below');
+
   const { sim, f } = teamRig(['witch', 'cat', 'gods_knight', 'boar']);
   const [witch, cat, ally, boar] = f;
   witch.ultCooldown = 0;
   stepTicks(sim, 1, { 0: CAST_E });
   assert.equal(witch.witchRitualActive, true, 'E casts the Ritual Circle');
+  assert.equal(witch.witchAllyDrainTimer, 0, "A new circle starts her teammate's drain clock over");
   const cx = witch.witchRitualX;
   const cz = witch.witchRitualZ;
   ally.x = cx + 0.5;
@@ -513,9 +585,9 @@ export function verifyTeamWitchRitual(): string {
   for (const g of [ally, cat, boar]) g.qCooldown = start;
   ally.wCooldown = start;
   cat.wCooldown = start;
-  const hp = { witch: witch.hp, ally: ally.hp, cat: cat.hp };
+  const hp = { witch: witch.hp, ally: ally.hp, cat: cat.hp, boar: boar.hp };
   const ticks = 89;
-  stepTicks(sim, ticks);
+  const events = stepTicks(sim, ticks);
   const buffed = start - (ticks * DT) / WITCH_RITUAL_COOLDOWN_MULT;
   const normal = start - ticks * DT;
   close(ally.qCooldown, buffed, "Her teammate's Q cooldown runs at the Ritual's rate", 1e-6);
@@ -523,21 +595,57 @@ export function verifyTeamWitchRitual(): string {
   close(cat.qCooldown, normal, 'An enemy in her circle gets nothing (Q)', 1e-6);
   close(cat.wCooldown, normal, 'An enemy in her circle gets nothing (W)', 1e-6);
   close(boar.qCooldown, normal, 'Nor one outside it', 1e-6);
-  // Only she pays: a drain each WITCH_RITUAL_DRAIN_SEC inside (counting the cast step)
+  // Both pay a drain each WITCH_RITUAL_DRAIN_SEC inside: hers counting the cast step, his from his first step in
   const drains = Math.floor(((ticks + 1) * DT + 1e-6) / WITCH_RITUAL_DRAIN_SEC);
-  assert.ok(drains >= 1, 'At least one drain went by');
-  assert.equal(witch.hp, hp.witch - drains * WITCH_RITUAL_DRAIN_HP, 'The Witch pays the Ritual HP');
-  assert.equal(ally.hp, hp.ally, 'Her teammate pays nothing');
-  assert.equal(cat.hp, hp.cat, 'Nor does the enemy in it');
+  const allyDrains = Math.floor((ticks * DT + 1e-6) / allyPeriod);
+  assert.ok(drains >= 1 && allyDrains >= 1, 'At least one drain went by for each');
+  assert.equal(witch.hp, hp.witch - drains * WITCH_RITUAL_DRAIN_HP, 'The Witch pays the Ritual HP (her 1v1 rule)');
+  assert.equal(ally.hp, hp.ally - allyDrains * WITCH_RITUAL_DRAIN_HP, 'Her teammate in it pays the same drain');
+  assert.equal(cat.hp, hp.cat, 'The enemy in it pays nothing');
+  assert.equal(boar.hp, hp.boar, 'Nor does the one outside');
+  const costs = events.filter((e): e is CostEvent => e.type === 'hp_cost');
+  const allyCosts = costs.filter((e) => e.slot === ally.id);
+  const witchCosts = costs.filter((e) => e.slot === witch.id);
+  assert.equal(allyCosts.length, allyDrains, "One hp_cost per drain of his");
+  assert.equal(witchCosts.length, drains, 'One hp_cost per drain of hers');
+  assert.equal(costs.length, allyDrains + drains, 'Nobody else pays');
+  for (const e of allyCosts) {
+    assert.equal(e.team, ally.team);
+    assert.equal(e.sourceSlot, witch.id, "His drain names her circle");
+    assert.equal(e.label, 'RITUAL');
+    assert.equal(e.amount, WITCH_RITUAL_DRAIN_HP);
+  }
+  for (const e of witchCosts) assert.equal(e.sourceSlot, witch.id, 'Hers names her own circle');
 
-  // Out of the circle: the normal rate
+  // Out of the circle: the normal rate, no drain, and his clock holds its progress
+  const held = witch.witchAllyDrainTimer ?? 0;
+  close(held, ticks * DT - allyDrains * allyPeriod, 'His clock keeps what is left toward the next drain', 1e-9);
   ally.x = cx + 3;
   assert.ok(!witchRitualContains(ally.x, ally.z, cx, cz));
   ally.qCooldown = start;
+  const hpOut = ally.hp;
   stepTicks(sim, 30);
   close(ally.qCooldown, start - 30 * DT, 'Outside her circle: the normal rate', 1e-6);
+  assert.equal(ally.hp, hpOut, 'and no drain');
+  assert.equal(witch.witchAllyDrainTimer, held, 'His clock pauses outside');
+  // Back in: the next drain comes once the clock completes its period, not a full period later
+  ally.x = cx + 0.5;
+  let clock = held;
+  let expectTicks = 0;
+  while (clock < allyPeriod - 1e-6) {
+    clock += DT * share;
+    expectTicks += 1;
+  }
+  let backIn = 0;
+  const hpBackIn = ally.hp;
+  stepUntil(sim, periodTicks + 5, () => {
+    backIn += 1;
+    return ally.hp < hpBackIn;
+  });
+  assert.equal(backIn, expectTicks, 'Back in, his drain picks up where it paused');
+  assert.equal(ally.hp, hpBackIn - WITCH_RITUAL_DRAIN_HP);
 
-  // She goes down: the circle goes with her, and back inside it buffs nobody
+  // She goes down: the circle goes with her; back inside it buffs nobody and drains nobody
   cat.x = PLAYER_MIN_X;
   cat.z = P2_BASELINE_Z;
   knockOut(sim, witch, boar);
@@ -545,9 +653,82 @@ export function verifyTeamWitchRitual(): string {
   clearHitstop(sim);
   ally.x = cx + 0.5;
   ally.qCooldown = start;
-  stepTicks(sim, 30);
+  const hpAfter = ally.hp;
+  const after = stepTicks(sim, 30);
   close(ally.qCooldown, start - 30 * DT, 'Once she is down, her old spot buffs nobody', 1e-6);
-  return `teammate in her circle: Q / W x${(1 / WITCH_RITUAL_COOLDOWN_MULT).toFixed(1)} (enemy in it x1.0); Witch -${drains * WITCH_RITUAL_DRAIN_HP} HP, teammate -0; outside / after her KO back to x1.0`;
+  stepTicks(sim, periodTicks + 2);
+  assert.equal(ally.hp, hpAfter, 'and drains nobody');
+  assert.ok(!after.some((e) => e.type === 'hp_cost'));
+  const floor = verifyRitualShareFloor();
+  return `teammate in her circle: Q / W x${(1 / WITCH_RITUAL_COOLDOWN_MULT).toFixed(1)} for -${WITCH_RITUAL_DRAIN_HP} HP / ${allyPeriod}s (share ${share}; enemy in it x1.0, -0); Witch -${drains * WITCH_RITUAL_DRAIN_HP} HP, teammate -${allyDrains * WITCH_RITUAL_DRAIN_HP} HP by ${(ticks * DT).toFixed(2)}s; his clock pauses outside; ${floor}; after her KO x1.0, -0`;
+}
+
+/** The Ritual's share never knocks anyone out: at 1 HP her teammate keeps the speed-up for free, as she does */
+function verifyRitualShareFloor(): string {
+  const { sim, f } = teamRig(['witch', 'cat', 'gods_knight', 'boar']);
+  const [witch, , ally] = f;
+  witch.ultCooldown = 0;
+  stepTicks(sim, 1, { 0: CAST_E });
+  ally.x = witch.witchRitualX + 0.5;
+  ally.z = witch.witchRitualZ;
+  ally.hp = 1;
+  witch.hp = 1;
+  const start = 4;
+  ally.qCooldown = start;
+  const ticks = Math.ceil((2 * WITCH_RITUAL_DRAIN_SEC) / DT) + 1;
+  assert.ok(ticks * DT < WITCH_RITUAL_DURATION_SEC, 'Inside the circle the whole time');
+  const events = stepTicks(sim, ticks);
+  assert.equal(ally.hp, 1, 'Her teammate never drops below 1 HP');
+  assert.equal(witch.hp, 1, 'Nor does she (her 1v1 rule)');
+  assert.ok(!events.some((e) => e.type === 'hp_cost'), 'Nothing paid at 1 HP');
+  close(ally.qCooldown, Math.max(0, start - (ticks * DT) / WITCH_RITUAL_COOLDOWN_MULT), 'and the speed-up still applies', 1e-6);
+  return 'never below 1 HP';
+}
+
+/**
+ * Shared benefit = shared cost, held for future skills too: every engine site that reaches a teammate
+ * (teammateOf, shotStrictlyAtTeammate, a scoped modifier) carries a `team-aware:` tag: the accessor,
+ * scoping (it only picks who a skill acts on), or a registered shared buff (SHARED_TEAM_BUFFS). Each
+ * registered buff is applied at a tagged site and has a 2v2 suite proving the teammate pays its share.
+ */
+export function verifyTeamSharedBuffAudit(): string {
+  const suites: Record<string, () => string> = { witch_ritual: verifyTeamWitchRitual };
+  const registered = new Set(SHARED_TEAM_BUFFS.map((b) => b.id));
+  assert.equal(registered.size, SHARED_TEAM_BUFFS.length, 'Unique shared-buff ids');
+  const root = resolve(process.cwd(), 'src/engine');
+  const files = (readdirSync(root, { recursive: true }) as string[])
+    .map((file) => file.replace(/\\/g, '/'))
+    .filter((file) => /\.tsx?$/.test(file) && !file.startsWith('ai/') && file !== 'teams.ts');
+  assert.ok(files.includes('simulation.ts') && files.includes('skills/pass1Skills.ts'), 'Scanning the engine');
+  const reach = /\b(?:teammateOf|shotStrictlyAtTeammate|addModifier)\(/;
+  const definition = /\b(?:function|public|private|protected)\s+(?:teammateOf|shotStrictlyAtTeammate|addModifier)\(/;
+  const kinds: Record<string, number> = { accessor: 0, scoping: 0, 'shared-buff': 0 };
+  const applied = new Set<string>();
+  for (const file of files) {
+    const lines = readFileSync(resolve(root, file), 'utf8').split(/\r?\n/);
+    lines.forEach((line, i) => {
+      const code = line.replace(/\/\/.*$/, '');
+      const trimmed = code.trim();
+      if (trimmed.startsWith('*') || trimmed.startsWith('/*') || !reach.test(code) || definition.test(code)) return;
+      const where = `src/engine/${file}:${i + 1}`;
+      const tag = /team-aware:\s*(accessor|scoping|shared-buff:([a-z0-9_]+))/.exec(lines.slice(Math.max(0, i - 3), i + 1).join('\n'));
+      assert.ok(tag, `${where} reaches a teammate with no team-aware: tag (accessor / scoping / shared-buff:<id>)`);
+      const buffId = tag[2];
+      if (buffId === undefined) {
+        kinds[tag[1]] += 1;
+        return;
+      }
+      assert.ok(registered.has(buffId), `${where}: shared-buff:${buffId} is not in SHARED_TEAM_BUFFS`);
+      kinds['shared-buff'] += 1;
+      applied.add(buffId);
+    });
+  }
+  for (const buff of SHARED_TEAM_BUFFS) {
+    assert.ok(applied.has(buff.id), `${buff.id} is registered but no engine site applies it`);
+    assert.ok(buff.sourceCost && buff.allyCost, `${buff.id} names what each side pays`);
+    assert.ok(suites[buff.id], `${buff.id} has a 2v2 suite proving its teammate pays`);
+  }
+  return `${files.length} engine files: ${kinds['shared-buff']} shared-buff site(s) (${[...applied].join(', ')}, teammate pays), ${kinds.scoping} scoping, ${kinds.accessor} accessor; no untagged teammate reach`;
 }
 
 /**
@@ -977,6 +1158,93 @@ function playRouted(
 }
 
 /**
+ * Reactive Ws and their own team's cover: an armed Quick Step or Soul Siphon is not spent on a plain
+ * enemy ball that their teammate's Mr. Eyeball, standing in front of them, eats first (the same ball
+ * would have set it off: it is inside the trigger window while the Mr. Eyeball still stands). A shot
+ * the Mr. Eyeball can't stop (ultimate-class) still sets it off, and so does the plain ball with no
+ * cover in the way. A 1v1 is untouched (no teammate, no cover of theirs).
+ */
+export function verifyTeamReactiveCover(): string {
+  const report: string[] = [];
+  /** Caster at x = 0 in slot 0, its teammate Witch (slot 2) summons a Mr. Eyeball right in front of it */
+  const rig = (caster: string, cover: boolean) => {
+    const { sim, f } = teamRig([caster, 'cat', 'witch', 'boar']);
+    const [me, foe, witch] = f;
+    me.x = 0;
+    witch.x = 0;
+    if (cover) {
+      witch.wCooldown = 0;
+      stepTicks(sim, 1, { 2: PRESS_W });
+      clearHitstop(sim);
+    }
+    witch.x = COURT_2V2.playerMinX;
+    const guards = sim.getState().winions.filter((w) => w.active && w.ownerTeam === me.team);
+    assert.equal(guards.length, cover ? 1 : 0, cover ? 'Her Mr. Eyeball stands in front of him' : 'No cover');
+    if (cover) assert.ok(Math.abs(guards[0].x - me.x) < 0.05 && (guards[0].z - me.z) * me.facingZ > 0, 'in his lane, in front');
+    return { sim, me, foe, guard: guards[0] ?? null };
+  };
+
+  // Quick Step
+  {
+    const run = (cover: boolean, tough: boolean) => {
+      const { sim, me, foe, guard } = rig('fastboy', cover);
+      me.wCooldown = 0;
+      stepTicks(sim, 1, { 0: PRESS_W });
+      assert.equal(me.quickStepArmed, true, 'W arms Quick Step');
+      const ball = ballAt(sim, foe, me.x, me, 5, STANDARD_ATTACK_SPEED);
+      if (tough) ball.isUltimate = true;
+      let inWindowWhileCovered = false;
+      const events = stepUntil(sim, 120, () => {
+        if (guard?.active && quickStepThreats(me, sim.getState().projectiles, QUICK_STEP_AUTO_TRIGGER_LEAD_SEC).includes(ball)) {
+          inWindowWhileCovered = true;
+        }
+        return !alive(sim, ball);
+      });
+      return {
+        me,
+        inWindowWhileCovered,
+        blinks: events.filter((e) => e.type === 'quick_step' && e.team === me.team).length,
+        eaten: events.some((e) => e.type === 'winion_death'),
+      };
+    };
+    const covered = run(true, false);
+    assert.ok(covered.inWindowWhileCovered, 'The ball came inside his trigger window while the Mr. Eyeball still stood');
+    assert.equal(covered.blinks, 0, 'Her Mr. Eyeball eats it: his Quick Step stays armed');
+    assert.ok(covered.eaten && covered.me.quickStepArmed && covered.me.hp === covered.me.maxHp, 'eaten, still armed, unhurt');
+    const open = run(false, false);
+    assert.equal(open.blinks, 1, 'No cover: the same ball sets it off');
+    const tough = run(true, true);
+    assert.equal(tough.blinks, 1, 'An ultimate-class shot gets through a Mr. Eyeball: it still sets it off');
+    report.push('Quick Step');
+  }
+
+  // Soul Siphon
+  {
+    const run = (cover: boolean) => {
+      const { sim, me, foe } = rig('demzo', cover);
+      me.hp = me.maxHp - 20;
+      me.wCooldown = 0;
+      stepTicks(sim, 1, { 0: PRESS_W });
+      assert.equal(me.demzoSiphonArmed, true, 'W arms Soul Siphon');
+      const ball = ballAt(sim, foe, me.x, me, SIPHON_RANGE + 2, STANDARD_ATTACK_SPEED);
+      const events = stepUntil(sim, 150, () => !alive(sim, ball));
+      return { me, ate: events.some((e) => e.type === 'soul_eat'), eaten: events.some((e) => e.type === 'winion_death') };
+    };
+    const covered = run(true);
+    assert.ok(!covered.ate && covered.eaten && covered.me.demzoSiphonArmed, 'Her Mr. Eyeball eats it: his Siphon stays armed');
+    assert.ok(run(false).ate, 'No cover: Siphon eats it');
+    report.push('Soul Siphon');
+  }
+
+  // 1v1: every shot is a reactive threat, as before
+  const duel = new GameSimulation(['fastboy', 'witch']);
+  duel.reset(['fastboy', 'witch'], 'playing', 'classic');
+  ballAt(duel, duel.getFighterById(1), 0, duel.getFighterById(0), 4);
+  assert.equal(duel.reactiveThreatsFor(duel.getFighterById(0)), duel.getState().projectiles, '1v1 untouched');
+  return `${report.join(' / ')} wait out a plain ball their teammate's Mr. Eyeball eats first (inside the trigger window); no cover or an ultimate-class shot still sets them off; 1v1 untouched`;
+}
+
+/**
  * The controller grid: presets (2v2 vs AI, P1+P2 vs AI, P1+AI vs P2+AI, AI x4), duplicate-free
  * assignment (a player moved leaves their slot to the AI, onto the other player swaps; the AI may fill
  * any number of slots), and routing in play: every slot gets its own controller's input and the AI is
@@ -1102,6 +1370,9 @@ export function verifyDuelUntouchedByTeamPlay(): string {
       const jd = JSON.stringify(viaDuel.exportSnapshot());
       assert.equal(JSON.stringify(viaSlot.exportSnapshot()), jd, `${label}: twins drifted at step ${t}`);
       assert.deepEqual(es, ed);
+      for (const e of ed) {
+        if (e.type === 'hp_cost') assert.ok(e.slot === undefined && e.sourceSlot === undefined, `${label}: a 1v1 hp_cost names no slot`);
+      }
       for (const key of TEAM_ONLY_KEYS) assert.ok(!jd.includes(`"${key}"`), `${label}: no ${key} in a 1v1 (step ${t})`);
       assert.ok(!ed.some((e) => e.type === 'fighter_down'), `${label}: no fighter_down in a 1v1`);
       frames += 1;
@@ -1117,4 +1388,1034 @@ export function verifyDuelUntouchedByTeamPlay(): string {
   assert.equal(sim.isOut(witch), false, 'Nobody is "out" in a 1v1');
   assert.equal(sim.getState().fighters.length, 2);
   return `${pairs.length} lockstep twin AI matches (${frames} frames) bit-identical, no 2v2-only field or fighter_down; 1v1 KO ends the round`;
+}
+
+/** A network's parameters as one byte digest (Float32 bits, so any change shows) */
+function netsDigest(nets: Readonly<Record<string, Float32Array>>): string {
+  const hash = createHash('sha1');
+  for (const id of Object.keys(nets).sort()) {
+    const flat = nets[id];
+    hash.update(id).update(new Uint8Array(flat.buffer, flat.byteOffset, flat.byteLength));
+  }
+  return hash.digest('hex');
+}
+
+/**
+ * The 2v2 trainer (npm run train:2v2) is deterministic: the same seed trains bit-identical networks
+ * (whatever the chunking a thread count gives), another seed other ones; every network starts from
+ * its warrior's 1v1 one and moves off it; each draw pairs every duo exactly once; and the check (eval)
+ * matches replay the same. Tiny settings (short matches, one epoch): the code path, not the quality.
+ */
+export function verifyTeamAiTraining(): string {
+  const roster = ['cat', 'boar', 'witch'];
+  const options: TeamTrainOptions = {
+    rounds: 1,
+    games: 1,
+    epochs: 1,
+    stride: 12,
+    checkGames: 0,
+    threads: 1,
+    seed: 7,
+    warriors: roster,
+    init: '1v1',
+    from: '',
+    out: resolve(process.cwd(), 'node_modules/.tmp/verify-no-2v2-weights.json'),
+    maxTicks: 240,
+  };
+  for (const id of roster) assert.ok(getTrainedNet(id), `${id} has a 1v1 network to start from`);
+  const a = trainTeamNetworksInline(options, null);
+  const again = trainTeamNetworksInline(options, null);
+  const chunked = trainTeamNetworksInline({ ...options, threads: 4 }, null);
+  const reseeded = trainTeamNetworksInline({ ...options, seed: 8 }, null);
+  assert.deepEqual(Object.keys(a.nets).sort(), [...roster].sort(), 'One 2v2 network per roster warrior');
+  assert.equal(netsDigest(a.nets), netsDigest(again.nets), 'Same seed: bit-identical networks');
+  assert.equal(netsDigest(a.nets), netsDigest(chunked.nets), 'The thread count (how the matches are chunked) changes nothing');
+  assert.notEqual(netsDigest(a.nets), netsDigest(reseeded.nets), 'Another seed: other networks');
+  for (const id of roster) {
+    const start = flatOf(getTrainedNet(id)!);
+    assert.equal(a.nets[id].length, start.length, `${id}: the 1v1 network's size`);
+    assert.ok(a.nets[id].some((v, i) => v !== start[i]), `${id}: trained off its 1v1 network`);
+    assert.ok((a.metrics.get(id)?.frames ?? 0) > 0, `${id}: labeled 2v2 frames`);
+  }
+
+  // Each draw pairs every duo once, in both modes; the same options draw the same matches
+  const four: TeamTrainOptions = { ...options, warriors: ['cat', 'boar', 'witch', 'demzo'], games: 2 };
+  const jobs = teamRoundJobs(1, four, true);
+  assert.deepEqual(teamRoundJobs(1, four, true), jobs, 'Round jobs are deterministic');
+  const duos = trainerDuos(four.warriors).map((d) => d.join('+'));
+  const perDraw = duos.length / 2;
+  assert.equal(jobs.length, perDraw * four.games * 2, 'Three matches a draw, two draws, two modes');
+  const teamKey = (w: readonly string[], team: number) =>
+    four.warriors.filter((id) => id === w[team] || id === w[team + 2]).join('+');
+  for (let d = 0; d < jobs.length; d += perDraw) {
+    const met = jobs.slice(d, d + perDraw).flatMap((j) => [teamKey(j.warriors, 0), teamKey(j.warriors, 1)]);
+    assert.deepEqual([...met].sort(), [...duos].sort(), `Draw ${d / perDraw + 1}: every duo exactly once`);
+  }
+  assert.ok(
+    jobs.every((j) => j.actors.length === 4 && j.noiseShift > 0),
+    'Four seated actors and a seeded noise shift per match',
+  );
+
+  // The check (eval) matches replay the same: the teacher's match scores both teams, the rest one team
+  const teamFile = teamWeightsFile(a.nets, a.hidden, 'verify');
+  const checks = teamCheckJobs({ ...options, checkGames: 1 }).slice(0, 5);
+  try {
+    const first = checkTeamNets(checks, teamFile);
+    assert.deepEqual(checkTeamNets(checks, teamFile), first, 'Eval matches replay the same');
+    const teacher = first.find((c) => c.variant === 'teacher');
+    assert.ok(teacher && teacher.teams.length === 2, "The teacher's match scores both teams");
+    assert.equal(teacher.teams[0].score + teacher.teams[1].score, 1, 'One win (or two halves) a match');
+  } finally {
+    setTrainedTeamWeights(null);
+  }
+  return `same seed bit-identical (1 or 4 chunks), another seed differs; ${roster.length} networks trained off their 1v1 ones; ${jobs.length} round jobs, every duo once a draw; eval replays the same`;
+}
+
+/**
+ * The 2v2 networks never reach a 1v1: a 1v1 state reads the 1v1 court and the 1v1 network, while a
+ * slot's 2v2 view reads the 2v2 court and that warrior's 2v2 network (its 1v1 one when the 2v2 file
+ * has none: the shipped file before npm run train:2v2 has none at all). Lockstep 1v1 AI matches with
+ * another 2v2 file installed and with the shipped one stay bit-identical, while the 2v2 networks do
+ * play a 2v2.
+ */
+export function verifyTeamNetsIsolated(): string {
+  const ids = ['witch', 'boar', 'fastboy', 'sun', 'hentopius', 'demzo'];
+  const hidden = getTrainedNet('witch')!.hidden;
+  // Networks plainly not the 1v1 ones: every 1v1 weight negated
+  const negated: Record<string, Float32Array> = {};
+  for (const id of ids) negated[id] = flatOf(getTrainedNet(id)!).map((v) => -v);
+  const file = teamWeightsFile(negated, hidden, 'verify: negated 1v1 networks');
+
+  const duel = new GameSimulation(['witch', 'boar']);
+  duel.reset(['witch', 'boar'], 'playing', 'classic');
+  const { sim } = teamRig(['witch', 'cat', 'sun', 'fastboy'], 'classic');
+  const view = teamAiView(sim.getState(), 0, 'perfect');
+  assert.equal(aiCourtOf(duel.getState()), COURT_1V1, 'A 1v1 state: the 1v1 court');
+  assert.equal(aiCourtOf(view), COURT_2V2, "A slot's 2v2 view (two fighters): the 2v2 court");
+  // The shipped file, trained (npm run train:2v2) or not yet
+  const shipped = getTrainedTeamNet('witch');
+  assert.equal(netForState(view, 'witch'), shipped ?? getTrainedNet('witch'), "The shipped 2v2 file: her 2v2 network if it has one, else her 1v1 one");
+
+  let frames = 0;
+  let differs = 0;
+  try {
+    setTrainedTeamWeights(file);
+    assert.equal(netForState(duel.getState(), 'witch'), getTrainedNet('witch'), 'A 1v1 always gets the 1v1 network');
+    assert.ok(getTrainedTeamNet('witch') && getTrainedTeamNet('witch') !== getTrainedNet('witch'), 'The 2v2 file has its own');
+    assert.equal(netForState(view, 'witch'), getTrainedTeamNet('witch'), 'A 2v2 view gets the 2v2 network');
+    assert.equal(getTrainedTeamNet('cat'), null);
+    assert.equal(netForState(view, 'cat'), getTrainedNet('cat'), 'A warrior the 2v2 file lacks plays its 1v1 network');
+
+    // Lockstep 1v1s: the same AI inputs, every frame, with or without the 2v2 file
+    const pairs: Array<[string, string, GameplayMode]> = [
+      ['witch', 'boar', 'standard'],
+      ['fastboy', 'sun', 'classic'],
+      ['hentopius', 'demzo', 'classic'],
+    ];
+    for (const [x, y, mode] of pairs) {
+      const withNets = new GameSimulation([x, y]);
+      const without = new GameSimulation([x, y]);
+      withNets.reset([x, y], 'playing', mode);
+      without.reset([x, y], 'playing', mode);
+      for (let t = 0; t < 400; t++) {
+        const sw = withNets.getState();
+        const so = without.getState();
+        const frozen = sw.hitstopTimer > 0 || sw.phase !== 'playing' || sw.status !== 'playing';
+        setTrainedTeamWeights(file);
+        const a = frozen ? [IDLE, IDLE] : [computeAiInput(sw, 0, DT, 'sweaty'), computeAiInput(sw, 1, DT, 'sweaty')];
+        setTrainedTeamWeights(null);
+        const b = frozen ? [IDLE, IDLE] : [computeAiInput(so, 0, DT, 'sweaty'), computeAiInput(so, 1, DT, 'sweaty')];
+        assert.deepEqual(a, b, `${x} vs ${y} (${mode}): 1v1 AI with a 2v2 file = without (step ${t})`);
+        withNets.stepWithInputs(a, DT);
+        without.stepWithInputs(b, DT);
+        withNets.drainEvents();
+        without.drainEvents();
+        assert.equal(JSON.stringify(withNets.exportSnapshot()), JSON.stringify(without.exportSnapshot()), `${x} vs ${y}: twins drifted at step ${t}`);
+        frames += 1;
+      }
+    }
+
+    // ...while in a 2v2 the 2v2 networks do play (Perfect: no human model, so asking twice a tick is harmless)
+    for (let t = 0; t < 240; t++) {
+      const live = sim.getState();
+      if (live.hitstopTimer > 0 || live.phase !== 'playing' || live.status !== 'playing') {
+        sim.stepWithInputs(slotInputs(4), DT);
+        sim.drainEvents();
+        continue;
+      }
+      setTrainedTeamWeights(file);
+      const teamInput = computeSlotAiInput(live, 0, DT, 'perfect');
+      setTrainedTeamWeights(null);
+      // (the shipped file: its own 2v2 networks, or the 1v1 ones before npm run train:2v2)
+      const shippedInput = computeSlotAiInput(live, 0, DT, 'perfect');
+      if (JSON.stringify(teamInput) !== JSON.stringify(shippedInput)) differs += 1;
+      sim.stepWithInputs(slotInputs(4, { 0: shippedInput }), DT);
+      sim.drainEvents();
+    }
+    assert.ok(differs > 0, 'In a 2v2, an installed 2v2 network changes what that slot does');
+  } finally {
+    setTrainedTeamWeights(null);
+  }
+  return `1v1 state -> 1v1 court + 1v1 network, 2v2 view -> 2v2 court + 2v2 network (1v1 fallback); ${frames} lockstep 1v1 frames bit-identical with a 2v2 file installed; it does change 2v2 play (${differs} frames)`;
+}
+
+/**
+ * Team play (ai/teamTactics.ts): an enemy whose own attack is aimed at us is the one we play, at any
+ * difficulty; focus fire turns Perfect onto a nearly KO'd enemy where Chill plays the nearest; with
+ * cooldowns running and HP to pay, a teammate walks into the Witch's Ritual Circle and walks out of it
+ * once low (it drains them too); stacked teammates spread; alone against two, out of the second
+ * enemy's lane; Chill leaves the 1v1 AI's move alone.
+ */
+export function verifyTeamTactics(): string {
+  // Threat first: a raging Boar's mud goes at the enemy nearest him (the Witch), so she plays him
+  const threatPick = (raging: boolean) => {
+    const { sim, f } = teamRig(['cat', 'boar', 'witch', 'sun']);
+    const [cat, boar, witch, sun] = f;
+    cat.x = -4;
+    witch.x = 0;
+    sun.x = 0.5;
+    boar.x = 4;
+    if (raging) boar.boarRageTimer = 1;
+    return teamAiView(sim.getState(), witch.id, 'chill').fighters[1].id;
+  };
+  assert.equal(threatPick(false), 3, 'Calm: the nearest enemy (the Sun)');
+  assert.equal(threatPick(true), 1, 'A raging Boar aimed at her: she plays him, even at Chill');
+
+  // Focus fire: Perfect turns onto a nearly KO'd enemy a step further away; Chill plays the nearest
+  const focusPick = (difficulty: 'chill' | 'perfect') => {
+    const { sim, f } = teamRig(['cat', 'fastboy', 'witch', 'sun']);
+    const [cat, fastboy, witch, sun] = f;
+    cat.x = 0;
+    fastboy.x = 1;
+    sun.x = -2;
+    witch.x = -4;
+    sun.hp = Math.round(sun.maxHp * 0.1);
+    return teamAiView(sim.getState(), cat.id, difficulty).fighters[1].id;
+  };
+  assert.equal(focusPick('chill'), 1, 'Chill: the nearest enemy');
+  assert.equal(focusPick('perfect'), 3, "Perfect: the nearly KO'd one");
+
+  // The Witch's Ritual Circle, on her teammate's calm footing (Classic: nothing flies by itself)
+  const { sim, f } = teamRig(['boar', 'cat', 'witch', 'sun']);
+  const [boar, cat, witch, sun] = f;
+  witch.x = 0;
+  cat.x = -3;
+  sun.x = 3;
+  boar.x = 2.6;
+  witch.ultCooldown = 0;
+  stepTicks(sim, 1, { 2: CAST_E });
+  clearHitstop(sim);
+  assert.ok(witch.witchRitualActive, 'Her circle is up');
+  witch.x = witch.witchRitualX;
+  boar.x = witch.witchRitualX + 2.6;
+  boar.qCooldown = 0;
+  boar.wCooldown = RITUAL_MIN_COOLDOWN_SEC + 2;
+  const move = (difficulty: 'chill' | 'normal' | 'perfect', self: FighterState = boar) => {
+    const state = sim.getState();
+    const view = teamAiView(state, self.id, difficulty);
+    return teamTacticsInput(state, view, self, view.fighters[self.team === 0 ? 1 : 0], IDLE, difficulty);
+  };
+  assert.ok(move('normal').moveX < 0, 'Cooldowns running, HP to pay: into her circle');
+  assert.equal(move('chill'), IDLE, "Chill leaves the 1v1 AI's move alone");
+  boar.x = witch.witchRitualX + 0.4;
+  assert.ok(witchRitualContains(boar.x, boar.z, witch.witchRitualX, witch.witchRitualZ), 'He stands in it');
+  assert.equal(move('normal').moveX, 0, 'Inside with HP to pay: he stays');
+  boar.hp = Math.floor(boar.maxHp * RITUAL_LEAVE_HP_FRAC) - 1;
+  assert.ok(move('normal').moveX > 0, 'Low on HP inside: out of it (its drain is his too)');
+
+  // Stacked teammates spread apart (one beam or glob can't catch both)
+  {
+    const { sim: s, f: g } = teamRig(['cat', 'fastboy', 'witch', 'sun']);
+    const [c, , w] = g;
+    c.x = 0;
+    w.x = 0;
+    const state = s.getState();
+    const vc = teamAiView(state, c.id, 'normal');
+    const vw = teamAiView(state, w.id, 'normal');
+    assert.ok(teamTacticsInput(state, vc, c, vc.fighters[1], IDLE, 'normal').moveX < 0, 'Stacked: one steps left');
+    assert.ok(teamTacticsInput(state, vw, w, vw.fighters[1], IDLE, 'normal').moveX > 0, '...the other right');
+    w.x = TEAM_SPREAD + 0.5;
+    assert.equal(teamTacticsInput(state, vc, c, vc.fighters[1], IDLE, 'normal'), IDLE, 'Spread out already: left alone');
+  }
+
+  // Alone against two: out of the second enemy's lane, toward the one we play
+  {
+    const { sim: s, f: g } = teamRig(['cat', 'fastboy', 'witch', 'sun']);
+    const [c, fb, w, sn] = g;
+    w.hp = 0;
+    c.x = 0;
+    fb.x = 3;
+    sn.x = 0.3;
+    const state = s.getState();
+    const view = teamAiView(state, c.id, 'normal');
+    assert.ok(teamTacticsInput(state, view, c, fb, IDLE, 'normal').moveX > 0, "1v2: off the Sun's lane, toward the Fastboy she plays");
+  }
+  return 'threat first (any difficulty), Perfect focus fire vs Chill nearest; Ritual in while cooldowns run, out when low; stacked teammates spread; 1v2 off the second lane; Chill untouched';
+}
+
+/**
+ * The 2v2 report (npm run skills:2v2): 630 lineups for 9 warriors (C(36,2)), 378 disjoint, + 36
+ * mirrors, one duo's against the rest; seeded jobs (same options, same matches; another seed, other
+ * noise); a match replays the same, its credited damage adding up to the engine's own count; one
+ * fighter's Auto skill switched off leaves the same warrior on the other team untouched; the hooks
+ * come off again.
+ */
+export function verifyTeamReport(): string {
+  const all = parseReportOptions(['--no-ablation'])!;
+  const n = all.warriors.length;
+  const duos = (n * (n - 1)) / 2;
+  assert.equal(listLineups(all).length, (duos * (duos - 1)) / 2, 'Every pair of duos once');
+  assert.equal(listLineups({ ...all, disjoint: true }).length, (duos * (((n - 2) * (n - 3)) / 2)) / 2, '--disjoint: no shared warrior');
+  assert.equal(listLineups({ ...all, mirrors: true }).length, (duos * (duos - 1)) / 2 + duos, '--mirrors: each duo against itself too');
+  assert.equal(listLineups({ ...all, duo: ['cat', 'boar'] }).length, duos - 1, '--duo: that duo against every other');
+  if (n === 9) assert.equal(listLineups(all).length, 630);
+
+  const opts = parseReportOptions(['-n', '1', '--mode', 'auto', '--diff', 'perfect', '--no-ablation', '--warriors', 'cat,boar,witch,demzo', '-t', '1'])!;
+  const jobs = buildReportJobs(opts);
+  assert.equal(jobs.length, 15, '6 duos: 15 lineups');
+  assert.deepEqual(buildReportJobs(opts), jobs, 'Same options: same matches');
+  const reseeded = buildReportJobs({ ...opts, seed: 2 });
+  assert.ok(reseeded.every((j, i) => j.warriors.join() === jobs[i].warriors.join()) && reseeded.some((j, i) => j.noiseShift !== jobs[i].noiseShift), 'Another seed: same lineups, other noise');
+  const ablated = buildReportJobs({ ...opts, ablation: true });
+  assert.ok(ablated.length > jobs.length && ablated.filter((j) => j.off).every((j) => j.baseIndex <= jobs.length), 'Ablation replays point at their base match');
+
+  try {
+    const first = playReportMatch(jobs[0]);
+    const second = playReportMatch(jobs[0]);
+    assert.deepEqual(second, first, 'A report match replays the same');
+    assert.ok(first.tallies && first.fighters);
+    first.fighters.forEach((fighter, slot) => {
+      const credited = SKILL_SLOTS.reduce((s, skill) => s + first.tallies![slot][skill].damage, 0);
+      close(credited, fighter.damageDealt, `Slot ${slot}: credited damage = the engine's own count`, 1e-6);
+    });
+  } finally {
+    uninstallReportHooks();
+  }
+
+  // One fighter's Auto Q off: the same warrior on the other team keeps throwing
+  const off = { off: { slot: 0, skill: 'q' as const }, mode: 'standard' as const, warriors: ['cat', 'cat', 'boar', 'witch'] as [string, string, string, string] };
+  const cycle = getWarriorDefinition('cat').onAutoAttackCycle;
+  const undo = switchSkillOff(off);
+  const thrown = [0, 0];
+  try {
+    const s = new GameSimulation(off.warriors);
+    s.reset(off.warriors, 'playing', 'standard');
+    for (let t = 0; t < 300; t++) {
+      s.stepWithInputs(slotInputs(4), DT);
+      s.drainEvents();
+      for (const p of s.getState().projectiles) {
+        if (p.visualType === 'cat_hairball' && (ownerSlotOf(p) === 0 || ownerSlotOf(p) === 1)) thrown[ownerSlotOf(p)] += 1;
+      }
+    }
+  } finally {
+    undo();
+  }
+  assert.equal(thrown[0], 0, 'Slot 0 (Q off) throws no Hairball');
+  assert.ok(thrown[1] > 0, 'The Cat on the other team still does');
+  assert.equal(getWarriorDefinition('cat').onAutoAttackCycle, cycle, 'Undone after the match');
+
+  const proto = GameSimulation.prototype as unknown as Record<string, unknown>;
+  const own = proto.dealDamage;
+  installReportHooks();
+  assert.notEqual(proto.dealDamage, own, 'Hooked');
+  uninstallReportHooks();
+  assert.equal(proto.dealDamage, own, "The engine's own methods are back");
+  return `${listLineups(all).length} lineups (${listLineups({ ...all, disjoint: true }).length} disjoint), seeded jobs, a match replays the same with credited damage = engine damage, per-slot switch-off, hooks undone`;
+}
+
+// =====================================================================================
+// Ink in a 2v2, and one warrior a team
+// =====================================================================================
+
+/** GameSimulation's own Ink rule for one hit (private: read here to pin the rule itself down) */
+type InkedHitDamage = (this: GameSimulation, attacker: Readonly<FighterState>, target: FighterState, damage: number) => number;
+
+/** Steps through a hitstop freeze, if any (frozen steps only: no fighter timer moves in one) */
+function unfreeze(sim: Sim): void {
+  const count = sim.getState().fighters.length;
+  for (let i = 0; i < 120 && sim.getState().hitstopTimer > 0; i++) {
+    sim.stepWithInputs(slotInputs(count), DT);
+    sim.drainEvents();
+  }
+  assert.equal(sim.getState().hitstopTimer, 0, 'Hitstop over');
+}
+
+/**
+ * One of `hen`'s Ink globs flying straight at `targets` (from 2 short of the first, down x = `x`),
+ * stepped until spent: each target takes a stack
+ */
+function inkWith(sim: Sim, hen: FighterState, targets: readonly FighterState[], x = targets[0].x): void {
+  unfreeze(sim);
+  const stacks = targets.map((t) => t.inkStacks);
+  const glob = sim.spawnInkGlob(hen);
+  const dir = Math.sign(targets[0].z - hen.z) || 1;
+  glob.x = x;
+  glob.z = targets[0].z - dir * 2;
+  glob.vx = 0;
+  glob.homingPhase = undefined;
+  assert.equal(Math.sign(glob.vz), dir, 'The glob flies at them');
+  stepUntil(sim, 60, () => !alive(sim, glob));
+  targets.forEach((t, i) => assert.equal(t.inkStacks, stacks[i] + 1, `${t.warriorId} takes a stack`));
+}
+
+/**
+ * One of `thrower`'s plain balls set on `target`'s body, landing on the next step: the HP it took,
+ * the ball's own damage and the damage its hit shows
+ */
+function ballHit(sim: Sim, thrower: FighterState, target: FighterState): { lost: number; base: number; shown: number } {
+  unfreeze(sim);
+  const hp = target.hp;
+  const proj = ballAt(sim, thrower, target.x + 0.8, target, 0);
+  assert.ok(covers(proj, target), `${thrower.warriorId}'s ball is on ${target.warriorId}`);
+  const events = stepTicks(sim, 1);
+  assert.equal(alive(sim, proj), false, 'It lands on the next step');
+  const hits = events.filter((e): e is HitEvent => e.type === 'hit' && e.target === target.team && e.targetWarriorId === target.warriorId);
+  assert.equal(hits.length, 1, `${thrower.warriorId}'s ball hits ${target.warriorId}`);
+  return { lost: hp - target.hp, base: proj.damage, shown: hits[0].damage };
+}
+
+/**
+ * Steps until `count` steps have hurt both `inked` and `clean` (at most `max` steps): what each lost
+ * on each of those steps. Side by side under one hazard, they take every tick together.
+ */
+function pairedTicks(sim: Sim, inked: FighterState, clean: FighterState, count: number, max: number): [number, number][] {
+  const ticks: [number, number][] = [];
+  for (let i = 0; i < max && ticks.length < count; i++) {
+    const before = [inked.hp, clean.hp];
+    stepTicks(sim, 1);
+    const lost: [number, number] = [before[0] - inked.hp, before[1] - clean.hp];
+    if (lost[0] === 0 && lost[1] === 0) continue;
+    assert.ok(lost[0] > 0 && lost[1] > 0, `Both take each tick (step ${sim.getState().tick}: ${lost.join(' / ')})`);
+    ticks.push(lost);
+  }
+  assert.equal(ticks.length, count, `${count} ticks on both`);
+  return ticks;
+}
+
+/**
+ * Ink in a 2v2 works as in a 1v1: every hit an enemy lands on an inked warrior deals +1 per stack,
+ * each hit and each tick, with no time limit. That covers Hentopius's, his teammate's, their summons'
+ * and hazards' (Winion eyeballs, Tangled Yarn, Hellfire Firestorm and burns, Sunray) and a Boar
+ * Brawl; one glob over both enemies inks each. Nothing from a warrior's own side or itself, and no HP
+ * cost (the Ritual drain), is amplified; a 1v1 is unchanged; AI replays stay bit-identical.
+ */
+export function verifyTeamInkAmp(): string {
+  const { sim, f } = teamRig(['hentopius', 'cat', 'gods_knight', 'witch']);
+  const [hen, cat, gk, witch] = f;
+  // One glob over both enemies: each takes the glob and its own stack (one hitbox, two hits)
+  hen.x = 0;
+  gk.x = COURT_2V2.playerMaxX;
+  cat.x = -0.7;
+  witch.x = 0.7;
+  inkWith(sim, hen, [cat, witch], 0);
+  for (const e of [cat, witch]) assert.equal(e.maxHp - e.hp, INK_BASE_DAMAGE, `${e.warriorId} takes the glob's full damage`);
+  // Apart, so each ball and glob below reaches one of them
+  cat.x = -2.5;
+  witch.x = 2.5;
+  const mate = ballHit(sim, gk, cat);
+  close(mate.lost, mate.base + cat.inkStacks, "His teammate's ball on an inked enemy: +1 per stack");
+  close(mate.shown, mate.lost, 'as its hit shows');
+  const own = ballHit(sim, hen, witch);
+  close(own.lost, own.base + witch.inkStacks, 'His own ball: +1 per stack');
+
+  // More globs: every enemy hit grows with the stacks, his teammate's as much as his own
+  for (let i = 0; i < 2; i++) {
+    const before = cat.inkStacks;
+    const hp = cat.hp;
+    inkWith(sim, hen, [cat]);
+    close(hp - cat.hp, INK_BASE_DAMAGE + before, 'A glob deals +1 per stack already on');
+  }
+  assert.equal(witch.inkStacks, 1, 'Those globs were for her teammate alone');
+  const stacks = cat.inkStacks;
+  assert.equal(stacks, 3);
+  const stacked = ballHit(sim, gk, cat);
+  close(stacked.lost, stacked.base + stacks, `${stacks} stacks: his teammate's ball deals +${stacks}`);
+  const ownStacked = ballHit(sim, hen, cat);
+  close(ownStacked.lost, ownStacked.base + stacks, 'and his own the same');
+
+  // No time limit: long after the last glob every stack is still on, and every enemy hit still gets them
+  unfreeze(sim);
+  const quiet = Math.round(10 / DT);
+  stepTicks(sim, quiet);
+  assert.equal(cat.inkStacks, stacks, 'Stacks never wear off');
+  const later = ballHit(sim, gk, cat);
+  close(later.lost, later.base + stacks, `${quiet} steps (10 s) on, his teammate's ball: still +1 per stack`);
+
+  // The rule itself: every enemy hit; never one from the target's own side or from the target itself
+  const inkRule = (GameSimulation.prototype as unknown as { inkedHitDamage: InkedHitDamage }).inkedHitDamage;
+  const d = 10;
+  assert.equal(inkRule.call(sim, gk, witch, d), d + witch.inkStacks, "His teammate's hit");
+  assert.equal(inkRule.call(sim, hen, witch, d), d + witch.inkStacks, 'His own');
+  assert.equal(inkRule.call(sim, cat, witch, d), d, "Her own teammate's: nothing");
+  assert.equal(inkRule.call(sim, witch, witch, d), d, 'Her own on herself: nothing');
+  assert.equal(inkRule.call(sim, cat, gk, d), d, 'A warrior never inked: nothing');
+  assert.equal(inkRule.call(sim, gk, witch, 0), 0, 'No damage: nothing to amplify');
+
+  // Summons and hazards land as their owner's: +1 per stack on an inked enemy, beside a clean one,
+  // each hit and each tick
+  const sources: string[] = [];
+  {
+    // His teammate's Winions: one eyeball at an inked enemy, one at a clean one
+    const { sim: s, f: g } = teamRig(['witch', 'cat', 'hentopius', 'gods_knight']);
+    const [witchA, catB, henA, gkB] = g;
+    catB.x = -2.5;
+    gkB.x = 2.5;
+    inkWith(s, henA, [catB]);
+    unfreeze(s);
+    for (const p of [...s.getState().projectiles]) s.removeProjectile(p);
+    assert.ok(s.summonWinion(witchA) && s.summonWinion(witchA), 'Two Winions in front of her');
+    const eyes = s.getState().projectiles.filter((p) => p.visualType === 'winion_eyeball');
+    assert.equal(eyes.length, 2, 'Each spits an eyeball');
+    const targets = [catB, gkB];
+    const hp = targets.map((t) => t.hp);
+    eyes.forEach((eye, i) => {
+      const t = targets[i];
+      const speed = Math.hypot(eye.vx, eye.vz);
+      eye.x = t.x + 0.3;
+      eye.z = t.z;
+      eye.vx = 0;
+      eye.vz = Math.sign(t.z - witchA.z) * speed;
+      assert.ok(covers(eye, t), `An eyeball on ${t.warriorId}`);
+    });
+    stepUntil(s, 30, () => eyes.every((eye) => !alive(s, eye)));
+    assert.equal(hp[1] - gkB.hp, eyes[1].damage, 'The clean enemy: the eyeball as it is');
+    close(hp[0] - catB.hp, eyes[0].damage + catB.inkStacks, "The inked one: +1 per stack (her Winion's eyeball lands as hers)");
+    sources.push('Winion eyeball');
+  }
+  {
+    // His teammate's Tangled Yarn: both enemies side by side in one patch, one of them inked
+    const { sim: s, f: g } = teamRig(['cat', 'witch', 'hentopius', 'gods_knight']);
+    const [catA, witchB, henA, gkB] = g;
+    witchB.x = -2.5;
+    gkB.x = 2.5;
+    inkWith(s, henA, [witchB]);
+    unfreeze(s);
+    witchB.x = -0.4;
+    gkB.x = 0.4;
+    catA.yarnLobTimer = 0;
+    catA.yarnPatchTimer = CAT_YARN_PATCH_DURATION_SEC;
+    catA.yarnPatchBurnTimer = DT / 2;
+    catA.yarnPatchX = 0;
+    catA.yarnPatchZ = witchB.z;
+    for (const e of [witchB, gkB]) {
+      assert.ok(Math.abs(e.x - catA.yarnPatchX) <= CAT_YARN_PATCH_HALF_WIDTH && e.z === catA.yarnPatchZ, `${e.warriorId} stands in the patch`);
+    }
+    const hp = [witchB.hp, gkB.hp];
+    stepTicks(s, 1);
+    const clean = hp[1] - gkB.hp;
+    assert.ok(clean > 0, 'One tick of the patch on the clean enemy');
+    close(hp[0] - witchB.hp, clean + witchB.inkStacks, 'The same tick on the inked one: +1 per stack');
+    sources.push('Tangled Yarn');
+  }
+  {
+    // His teammate's Hellfire burn on an inked enemy and a clean one; a burn of his own the same
+    const { sim: s, f: g } = teamRig(['demzo', 'cat', 'hentopius', 'witch']);
+    const [demzoA, catB, henA, witchB] = g;
+    catB.x = -2.5;
+    witchB.x = 2.5;
+    inkWith(s, henA, [catB]);
+    unfreeze(s);
+    const burn = (e: FighterState, owner: FighterState) => {
+      e.hellfireBurnOwnerTeam = owner.id;
+      e.hellfireBurnTimer = 1;
+      e.hellfireBurnTickTimer = DT / 2;
+    };
+    burn(catB, demzoA);
+    burn(witchB, demzoA);
+    const hp = [catB.hp, witchB.hp];
+    stepTicks(s, 1);
+    assert.equal(hp[1] - witchB.hp, HELLFIRE_FLICKED_TICK_DAMAGE, 'A burn tick on the clean enemy');
+    close(hp[0] - catB.hp, HELLFIRE_FLICKED_TICK_DAMAGE + catB.inkStacks, 'on the inked one: +1 per stack');
+    burn(catB, henA);
+    const hpOwn = catB.hp;
+    stepTicks(s, 1);
+    close(hpOwn - catB.hp, HELLFIRE_FLICKED_TICK_DAMAGE + catB.inkStacks, 'His own burn: the same');
+    sources.push('Hellfire burn');
+  }
+  const deep = 5;
+  {
+    // His teammate's Hellfire Firestorm: its center column over two enemies side by side, one of them on
+    // 5 stacks, which takes +5 on every tick
+    const { sim: s, f: g } = teamRig(['demzo', 'cat', 'hentopius', 'witch']);
+    const [demzoA, catB, henA, witchB] = g;
+    demzoA.x = 0;
+    henA.x = COURT_2V2.playerMaxX;
+    catB.x = -0.3;
+    witchB.x = 0.3;
+    catB.inkStacks = deep;
+    demzoA.ultCooldown = 0;
+    stepTicks(s, 1, { [demzoA.id]: CAST_E });
+    assert.equal(s.getState().projectiles.filter((p) => p.visualType === 'demzo_hellfire').length, 3, 'E casts the Firestorm');
+    const ticks = pairedTicks(s, catB, witchB, 3, 1200);
+    assert.equal(ticks[0][1], HELLFIRE_TICK_DAMAGE, 'The clean enemy: a full Hellfire tick');
+    for (const [inked, clean] of ticks) assert.equal(inked, clean + deep, `A tick of ${clean}: +${deep} on the ${deep}-stack enemy`);
+    sources.push(`Firestorm (${ticks.length} ticks, +${deep} each on ${deep} stacks)`);
+  }
+  {
+    // His teammate's Sunray: one beam over two enemies, one of them on 5 stacks; each ramps on its own
+    const { sim: s, f: g } = teamRig(['sun', 'cat', 'hentopius', 'witch']);
+    const [sunA, catB, henA, witchB] = g;
+    sunA.x = 0;
+    henA.x = COURT_2V2.playerMaxX;
+    catB.x = 0;
+    witchB.x = 0.3;
+    catB.inkStacks = deep;
+    sunA.ultCooldown = 0;
+    stepTicks(s, 1, { [sunA.id]: CAST_E });
+    assert.ok(sunA.sunrayTimer > 0, 'E casts the Sunray');
+    const ticks = pairedTicks(s, catB, witchB, 3, 240);
+    ticks.forEach(([inked, clean], i) => {
+      assert.equal(clean, sunrayTickDamage(i), `Sunray tick ${i + 1} on the clean enemy: its own ramp`);
+      assert.equal(inked, clean + deep, `and +${deep} on the ${deep}-stack one`);
+    });
+    sources.push(`Sunray (${ticks.length} ticks, +${deep} each)`);
+  }
+  {
+    // His teammate's Boar Brawl on an inked Boar
+    const { sim: s, f: g } = teamRig(['boar', 'boar', 'hentopius', 'cat']);
+    const [boarA, boarB] = g;
+    stepTicks(s, 1, { [boarA.id]: CAST_E, [boarB.id]: CAST_E });
+    stepUntil(s, 600, () => boarA.boarBrawlTimer > 0);
+    assert.ok(boarA.boarBrawlTimer > 0 && boarA.boarBrawlWith === boarB.id, 'The two Boars brawl');
+    boarB.inkStacks = 2;
+    const events = stepUntil(s, Math.ceil(BOAR_BRAWL_SEC / DT) + 120, () => boarA.boarBrawlTimer <= 0);
+    const hits = events.filter((e): e is HitEvent => e.type === 'hit' && e.targetWarriorId === 'boar');
+    assert.equal(hits.length, 2, 'The brawl lands both its hits');
+    assert.equal(hits.find((e) => e.target === boarA.team)?.damage, BOAR_BRAWL_DAMAGE, "Hentopius's teammate takes the brawl as it is");
+    assert.equal(hits.find((e) => e.target === boarB.team)?.damage, BOAR_BRAWL_DAMAGE + 2, 'The inked Boar: +1 per stack');
+    sources.push('Boar Brawl');
+  }
+
+  // HP costs are never amplified: the Ritual drain on an inked Witch, and on her inked teammate in it
+  let drains = 0;
+  {
+    const { sim: s, f: g } = teamRig(['witch', 'hentopius', 'gods_knight', 'boar']);
+    const [witchA, henB, gkA, boarB] = g;
+    henB.x = 0;
+    boarB.x = COURT_2V2.playerMinX;
+    witchA.x = -0.7;
+    gkA.x = 0.7;
+    inkWith(s, henB, [witchA, gkA], 0);
+    unfreeze(s);
+    witchA.ultCooldown = 0;
+    stepTicks(s, 1, { [witchA.id]: CAST_E });
+    assert.equal(witchA.witchRitualActive, true, 'E casts the Ritual Circle');
+    gkA.x = witchA.witchRitualX + 0.5;
+    gkA.z = witchA.witchRitualZ;
+    for (const e of [witchA, gkA]) {
+      assert.ok(witchRitualContains(e.x, e.z, witchA.witchRitualX, witchA.witchRitualZ), `${e.warriorId} stands in it`);
+    }
+    const hp = [witchA.hp, gkA.hp];
+    const ticks = Math.ceil((2 * WITCH_RITUAL_DRAIN_SEC) / DT) + 2;
+    assert.ok(ticks * DT < WITCH_RITUAL_DURATION_SEC, 'Inside the circle the whole time');
+    const costs = stepTicks(s, ticks).filter((e): e is CostEvent => e.type === 'hp_cost');
+    [witchA, gkA].forEach((e, i) => {
+      assert.ok(e.inkStacks > 0, `${e.warriorId} is inked`);
+      const paid = costs.filter((c) => c.slot === e.id);
+      assert.ok(paid.length >= 1, `${e.warriorId} pays the Ritual`);
+      for (const c of paid) assert.equal(c.amount, WITCH_RITUAL_DRAIN_HP, `${e.warriorId}: each drain is the Ritual's HP, never amplified`);
+      assert.equal(hp[i] - e.hp, paid.length * WITCH_RITUAL_DRAIN_HP, `${e.warriorId}: and nothing more`);
+      drains += paid.length;
+    });
+  }
+
+  // A 1v1 is unchanged: +1 per stack on every enemy hit, both ways
+  {
+    const s = new GameSimulation(['hentopius', 'gods_knight']);
+    s.reset(['hentopius', 'gods_knight'], 'playing', 'classic');
+    s.drainEvents();
+    const [hen1, gk1] = [s.getFighterById(0), s.getFighterById(1)];
+    inkWith(s, hen1, [gk1]);
+    const own1 = ballHit(s, hen1, gk1);
+    close(own1.lost, own1.base + gk1.inkStacks, '1v1: his ball +1 per stack');
+    hen1.inkStacks = 2;
+    const back = ballHit(s, gk1, hen1);
+    close(back.lost, back.base + 2, "1v1: the God's Knight's ball on an inked Hentopius +1 per stack too");
+    assert.equal(inkRule.call(s, gk1, gk1, d), d, '1v1: never on a hit of its own either');
+  }
+
+  // Replays: four AIs where his teammate's hits on inked enemies come into play (his teammate's Quick
+  // Step draws on the match RNG too), fresh / reset / snapshot bit-identical
+  const proto = GameSimulation.prototype as unknown as { inkedHitDamage: InkedHitDamage };
+  const ownRule = proto.inkedHitDamage;
+  let mateInked = 0;
+  proto.inkedHitDamage = function (attacker, target, damage) {
+    const out = ownRule.call(this, attacker, target, damage);
+    if (attacker.warriorId !== 'hentopius' && out !== damage) mateInked += 1;
+    return out;
+  };
+  const ticks = 900;
+  const snapAt = 450;
+  let inkedInPlay = 0;
+  try {
+    const lineup: Lineup = ['hentopius', 'cat', 'fastboy', 'witch'];
+    const controllers = controllersToSlots(TEAM_CONTROLLER_PRESETS.allAi);
+    const fresh = playRouted(new GameSimulation(lineup), lineup, 'standard', controllers, ticks, snapAt);
+    inkedInPlay = mateInked;
+    const again = playRouted(new GameSimulation(lineup), lineup, 'standard', controllers, ticks);
+    const reused = playRouted(new GameSimulation(['cat', 'cat']), lineup, 'standard', controllers, ticks);
+    assertSameRun(fresh.digests, again.digests, 'Ink in play: fresh vs fresh');
+    assertSameRun(fresh.digests, reused.digests, 'Ink in play: fresh vs reset');
+    assert.ok(fresh.snapshot);
+    const guest = new GameSimulation(lineup);
+    guest.reset(lineup, 'playing', 'standard');
+    guest.applySnapshot(JSON.parse(fresh.snapshot));
+    guest.drainEvents();
+    for (let t = snapAt; t < ticks; t++) {
+      guest.stepWithInputs(fresh.inputs[t], DT);
+      assert.equal(digestOf(guest, guest.drainEvents()), fresh.digests[t], `Ink in play: snapshot replay drifted at step ${t}`);
+    }
+  } finally {
+    proto.inkedHitDamage = ownRule;
+  }
+  // (so the replays above cover them: a retune that leaves none here wants another lineup)
+  assert.ok(inkedInPlay > 0, "His teammate's hits on inked enemies came into play in the AI match");
+  return `+1/stack on every enemy hit: his teammate's ball, ${sources.join(' / ')}, his own; no time limit (+${stacks} after ${quiet} steps); one glob inks both; own side, self and Ritual drains (${drains}) never amped; 1v1 unchanged; ${inkedInPlay} teammate hits on inked enemies in an AI 2v2, fresh / reset / snapshot replays bit-identical`;
+}
+
+/**
+ * One warrior a team: validateTeamLineup flags a team fielding one twice, GameSimulation refuses it
+ * (new or reset, the match left as it was), the session never holds one (default and saved lineups,
+ * picks, Random rolls) and the sim / report / trainer scripts refuse or never draw one. One warrior on
+ * both teams, and the same duo on both sides, stay allowed where asked for by name.
+ */
+export function verifyTeamLineupRules(): string {
+  const pool = PLAYABLE_WARRIOR_IDS;
+  assert.ok(pool.length >= 4, 'Enough warriors for two duos that share nobody');
+
+  // The rule
+  assert.deepEqual(validateTeamLineup(['cat', 'boar', 'witch', 'demzo']), []);
+  assert.deepEqual(validateTeamLineup(['cat', 'cat', 'boar', 'witch']), [], 'One warrior on both teams is fine');
+  assert.deepEqual(validateTeamLineup(['cat', 'boar', 'boar', 'cat']), [], 'and so is the same duo on both sides');
+  assert.deepEqual(validateTeamLineup(['cat', 'cat']), [], 'A 1v1 mirror is no team');
+  const onA = validateTeamLineup(['cat', 'boar', 'cat', 'witch']);
+  assert.equal(onA.length, 1);
+  assert.match(onA[0], /Team A has cat twice/);
+  const onB = validateTeamLineup(['cat', 'boar', 'witch', 'boar']);
+  assert.equal(onB.length, 1);
+  assert.match(onB[0], /Team B has boar twice/);
+  assert.equal(validateTeamLineup(['cat', 'cat', 'cat', 'cat']).length, 2, 'Each team flagged');
+  assert.deepEqual([0, 1, 2, 3].map((slot) => teammateSlotOf(slot)), [2, 3, 0, 1], 'Teammates: slots 0 + 2 (A), 1 + 3 (B)');
+  for (const [first, second] of TEAM_SLOTS) assert.equal(teammateSlotOf(first), second);
+  assert.equal(isDuoMirror(['cat', 'boar', 'boar', 'cat']), true, '{cat, boar} vs {boar, cat}: one duo');
+  assert.equal(isDuoMirror(['cat', 'cat', 'boar', 'boar']), true);
+  assert.equal(isDuoMirror(['cat', 'cat', 'boar', 'witch']), false, 'One shared warrior is no mirror');
+  assert.equal(isDuoMirror(['cat', 'cat']), false);
+
+  // Repair: every lineup of the roster comes back valid (each team keeps its first warrior, and never
+  // a mirror once repaired); a valid one comes back as it was
+  let repaired = 0;
+  for (const a0 of pool) {
+    for (const b0 of pool) {
+      for (const a1 of pool) {
+        for (const b1 of pool) {
+          const ids = [a0, b0, a1, b1];
+          const fixed = repairTeamLineup(ids, pool);
+          const label = ids.join(', ');
+          assert.deepEqual(validateTeamLineup(fixed), [], `${label}: repaired`);
+          if (validateTeamLineup(ids).length === 0) {
+            assert.deepEqual(fixed, ids, `${label}: valid, kept as it was`);
+            continue;
+          }
+          repaired += 1;
+          assert.ok(fixed.every((id, s) => id === ids[s] || (s >= 2 && ids[s] === ids[s - 2])), `${label}: only a duplicate's second slot changes`);
+          assert.ok(!isDuoMirror(fixed), `${label}: repaired into no mirror`);
+        }
+      }
+    }
+  }
+  const byDefault = repairTeamLineup([DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID], pool);
+  assert.ok(byDefault[0] === DEFAULT_WARRIOR_ID && byDefault[1] === DEFAULT_WARRIOR_ID, 'The default warrior leads each team');
+
+  // Random rolls: never the teammate's warrior, never a mirror while another pick avoids it, a re-roll
+  // always another warrior, and every allowed pick comes up
+  const random = mulberry32(20261224);
+  const starts = [
+    ['cat', 'boar', 'witch', 'demzo'],
+    ['cat', 'cat', 'boar', 'witch'],
+    ['cat', 'boar', 'boar', 'cat'],
+  ];
+  let rolls = 0;
+  for (const ids of starts) {
+    for (let slot = 0; slot < 4; slot++) {
+      const withPick = (id: string) => ids.map((other, s) => (s === slot ? id : other));
+      for (const avoidCurrent of [false, true]) {
+        const seen = new Set<string>();
+        for (let i = 0; i < 400; i++) {
+          const pick = rollTeamSlotWarrior(ids, slot, pool, random, avoidCurrent);
+          assert.notEqual(pick, ids[teammateSlotOf(slot)], `${ids.join(', ')} slot ${slot}: never the teammate's warrior`);
+          assert.ok(!isDuoMirror(withPick(pick)), `${ids.join(', ')} slot ${slot}: never a mirror`);
+          if (avoidCurrent) assert.notEqual(pick, ids[slot], 'A re-roll changes the warrior');
+          seen.add(pick);
+          rolls += 1;
+        }
+        const allowed = pool.filter((id) => id !== ids[teammateSlotOf(slot)] && (!avoidCurrent || id !== ids[slot]) && !isDuoMirror(withPick(id)));
+        assert.deepEqual([...seen].sort(), [...allowed].sort(), `${ids.join(', ')} slot ${slot}: every allowed pick comes up`);
+      }
+    }
+  }
+  assert.equal(rollTeamSlotWarrior(['cat', 'boar', 'witch', 'cat'], 2, ['cat', 'boar'], random), 'boar', 'The only allowed pick, even into a mirror');
+  assert.equal(rollTeamSlotWarrior(['cat', 'boar', 'witch', 'demzo'], 2, ['cat'], random), 'witch', "Only the teammate's warrior to draw: the slot keeps its own");
+  assert.equal(rollTeamSlotWarrior(['cat', 'boar', 'witch', 'demzo'], 2, ['cat', 'witch'], random, true), 'witch', 'A re-roll with nothing else allowed keeps it');
+
+  // The engine refuses one, new or reset (the match left as it was); everything else plays
+  assert.throws(() => new GameSimulation(['cat', 'boar', 'cat', 'witch']), /Team A has cat twice/);
+  assert.throws(() => new GameSimulation(['cat', 'boar', 'witch', 'boar']), /Team B has boar twice/);
+  const lineup: Lineup = ['witch', 'cat', 'gods_knight', 'boar'];
+  const sim = new GameSimulation(lineup);
+  const twin = new GameSimulation(lineup);
+  for (const s of [sim, twin]) {
+    s.reset(lineup, 'playing', 'standard');
+    stepTicks(s, 30);
+  }
+  const before = JSON.stringify(sim.exportSnapshot());
+  assert.throws(() => sim.reset(['witch', 'cat', 'witch', 'boar'], 'playing', 'classic'), /Team A has witch twice/);
+  assert.throws(() => sim.reset(['witch', 'cat', 'gods_knight', 'cat']), /Team B has cat twice/);
+  assert.equal(JSON.stringify(sim.exportSnapshot()), before, 'A refused reset changes nothing');
+  stepTicks(sim, 60);
+  stepTicks(twin, 60);
+  assert.equal(JSON.stringify(sim.exportSnapshot()), JSON.stringify(twin.exportSnapshot()), 'and the match plays on as if never asked');
+  const allowedLineups = [
+    ['cat', 'cat'],
+    ['cat', 'cat', 'boar', 'witch'],
+    ['cat', 'cat', 'boar', 'boar'],
+    ['boar', 'witch', 'witch', 'boar'],
+  ] as const;
+  for (const ids of allowedLineups) {
+    const s = new GameSimulation(ids);
+    s.reset(ids, 'playing', 'standard');
+    stepTicks(s, 30);
+    assert.deepEqual(s.getState().fighters.map((g) => g.warriorId), [...ids], `${ids.join(', ')} plays`);
+  }
+
+  // The session never holds one: default and saved lineups, picks, Random rolls, every match it starts
+  const store = new Map<string, string>();
+  const host = globalThis as { window?: unknown };
+  const hadWindow = 'window' in host;
+  const oldWindow = host.window;
+  const realRandom = Math.random;
+  host.window = {
+    innerWidth: 1280,
+    localStorage: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, String(value)),
+      removeItem: (key: string) => void store.delete(key),
+    },
+  };
+  Math.random = mulberry32(7);
+  const lineupKey = 'dodgeball-warriors:team-lineup:v1';
+  let matches = 0;
+  try {
+    const first = new GameSession();
+    first.setMatchFormat('2v2');
+    const defaults = lineupToSlots(first.getLineup());
+    assert.deepEqual(validateTeamLineup(defaults), [], `The default 2v2 lineup (${defaults.join(', ')})`);
+    assert.ok(!isDuoMirror(defaults));
+    assert.deepEqual(first.simulation.getState().fighters.map((g) => g.warriorId), defaults, 'and the match it sets up');
+
+    // A lineup saved before the rule comes back repaired
+    store.set(lineupKey, JSON.stringify({ slots: ['witch', 'boar', 'witch', 'boar'], random: [false, false, false, false] }));
+    const s = new GameSession();
+    const loaded = lineupToSlots(s.getLineup());
+    assert.ok(loaded[0] === 'witch' && loaded[1] === 'boar', `The saved lineup was read (${loaded.join(', ')})`);
+    assert.deepEqual(validateTeamLineup(loaded), [], 'and repaired');
+    assert.deepEqual(s.simulation.getState().fighters.map((g) => g.warriorId), loaded, 'The match it sets up');
+
+    // The teammate's own pick is refused; an enemy's warrior is fine
+    s.setSlotWarrior(0, loaded[2]);
+    s.setSlotWarrior(3, loaded[1]);
+    assert.deepEqual(lineupToSlots(s.getLineup()), loaded, "No slot takes its teammate's warrior");
+    s.setSlotWarrior(0, loaded[1]);
+    assert.equal(lineupToSlots(s.getLineup())[0], loaded[1], "One warrior on both teams, picked by hand, is fine");
+
+    // A Random teammate holding the warrior picked rolls another
+    s.rollRandomSlot(2);
+    assert.equal(s.getLineupRandom()[2], true);
+    const rolled = lineupToSlots(s.getLineup())[2];
+    s.setSlotWarrior(0, rolled);
+    const after = lineupToSlots(s.getLineup());
+    assert.equal(after[0], rolled, 'A0 takes the warrior its Random teammate had rolled');
+    assert.notEqual(after[2], rolled, 'and the teammate rolls another');
+    assert.equal(s.getLineupRandom()[2], true, 'still Random');
+    assert.deepEqual(validateTeamLineup(after), []);
+
+    // Every slot Random: no match fields one warrior twice on a team, nor a mirror
+    for (let slot = 0; slot < 4; slot++) s.rollRandomSlot(slot);
+    assert.ok(s.getLineupRandom().every(Boolean), 'All four Random');
+    for (let m = 0; m < 300; m++) {
+      s.startMatch();
+      const roster = [...s.getMatchRoster()];
+      assert.deepEqual(validateTeamLineup(roster), [], `Match ${m}: ${roster.join(', ')}`);
+      assert.ok(!isDuoMirror(roster), `Match ${m}: no mirror (${roster.join(', ')})`);
+      assert.deepEqual(s.simulation.getState().fighters.map((g) => g.warriorId), roster);
+      matches += 1;
+    }
+    const saved = JSON.parse(store.get(lineupKey) ?? 'null') as { slots: string[] };
+    assert.deepEqual(validateTeamLineup(saved.slots), [], 'What it saves is valid too');
+  } finally {
+    Math.random = realRandom;
+    if (hadWindow) host.window = oldWindow;
+    else delete host.window;
+  }
+
+  // The scripts: a lineup named with one warrior twice on a team is refused; generated ones never have one
+  assert.throws(() => parseLineup('cat,cat', 'boar,witch'), /--team-a has cat twice/);
+  assert.throws(() => parseLineup('cat,boar', 'witch,witch'), /--team-b has witch twice/);
+  assert.deepEqual(parseLineup('cat,boar', 'boar,cat'), { teamA: ['cat', 'boar'], teamB: ['boar', 'cat'] }, 'A mirror named on purpose plays');
+  assert.deepEqual(parseLineup('cat,boar', 'cat,witch'), { teamA: ['cat', 'boar'], teamB: ['cat', 'witch'] }, 'and one warrior on both teams');
+  assert.throws(() => parseReportOptions(['--duo', 'cat,cat']), /two different warriors/);
+  const reportAll = parseReportOptions(['--no-ablation'])!;
+  const duos = trainerDuos(reportAll.warriors).length;
+  const asSlots = ([a, b]: readonly [readonly [string, string], readonly [string, string]]) => lineupToSlots({ teamA: a, teamB: b });
+  const reportLineups = listLineups({ ...reportAll, mirrors: true });
+  for (const l of reportLineups) assert.deepEqual(validateTeamLineup(asSlots(l)), [], `report lineup ${l.join(' vs ')}`);
+  assert.equal(reportLineups.filter((l) => isDuoMirror(asSlots(l))).length, duos, '--mirrors: each duo against itself');
+  assert.equal(listLineups(reportAll).filter((l) => isDuoMirror(asSlots(l))).length, 0, 'and none without it');
+  const reportJobs = buildReportJobs(parseReportOptions(['-n', '4', '--mirrors', '--no-ablation', '--warriors', 'cat,boar,witch,demzo', '-t', '1'])!);
+  for (const j of reportJobs) assert.deepEqual(validateTeamLineup(j.warriors), [], `report match ${j.index}`);
+  const train: TeamTrainOptions = {
+    rounds: 1,
+    games: 2,
+    epochs: 1,
+    stride: 12,
+    checkGames: 2,
+    threads: 1,
+    seed: 7,
+    warriors: [...pool],
+    init: '1v1',
+    from: '',
+    out: resolve(process.cwd(), 'node_modules/.tmp/verify-no-2v2-weights.json'),
+    maxTicks: 240,
+  };
+  const trainJobs = [...teamRoundJobs(1, train, true), ...teamRoundJobs(2, train, false), ...teamCheckJobs(train)];
+  for (const j of trainJobs) {
+    assert.deepEqual(validateTeamLineup(j.warriors), [], `trainer match ${j.warriors.join(', ')}`);
+    assert.ok(!isDuoMirror(j.warriors), `trainer match ${j.warriors.join(', ')}: never a mirror`);
+  }
+  assert.throws(() => teamRoundJobs(1, { ...train, warriors: ['cat', 'cat', 'boar'] }, true), /Team [AB] has cat twice/);
+  return `rule + mirror check; ${pool.length ** 4} roster lineups repaired (${repaired} fixed, never into a mirror); ${rolls} seeded rolls never the teammate's or a mirror; engine refuses (new / reset, match untouched), 1v1 / cross-team / mirror lineups play; session: default, saved, picks, Random (${matches} matches) all valid; ai-sim --team-a/-b, report (${reportLineups.length} lineups, ${reportJobs.length} jobs) and trainer (${trainJobs.length} jobs) clean`;
+}
+
+/**
+ * ai-sim --2v2: a round robin of every duo (two different warriors) against every other duo with no
+ * warrior in common, once per mode x difficulty; --mirrors adds the duos that share a warrior and
+ * each duo against itself, still never one warrior twice on a team. Sides swap every game, teammates
+ * every other pair; -n defaults to DEFAULT_2V2_GAMES; refused with --team-a / -b or too few warriors;
+ * `npm run sim --2v2` (no --) works; a game's noise shift comes from the seed and the game alone.
+ */
+export function verifyTeamRoundRobinSim(): string {
+  const pool = PLAYABLE_WARRIOR_IDS;
+  const choose = (n: number, k: number): number => (k === 0 ? 1 : (choose(n - 1, k - 1) * n) / k);
+  const duoCount = choose(pool.length, 2);
+  const duos = listDuos(pool);
+  assert.equal(duos.length, duoCount, 'Every duo of two different warriors');
+  for (const [a, b] of duos) assert.notEqual(a, b, 'never one warrior twice');
+  const duoId = (duo: readonly string[]) => [...duo].sort().join('+');
+  const pairId = (x: readonly string[], y: readonly string[]) => [duoId(x), duoId(y)].sort().join(' vs ');
+  assert.equal(new Set(duos.map(duoId)).size, duoCount, 'each duo once, whatever its order');
+
+  const plain = listTeamMatchups(pool, false);
+  assert.equal(plain.length, choose(pool.length, 4) * 3, 'Four different warriors a matchup: C(n, 4) x the 3 ways to split them');
+  for (const [x, y] of plain) assert.equal(new Set([...x, ...y]).size, 4, `${x} vs ${y}: no warrior shared`);
+  assert.equal(new Set(plain.map(([x, y]) => pairId(x, y))).size, plain.length, 'each matchup once');
+  const mirrored = listTeamMatchups(pool, true);
+  assert.equal(mirrored.length, (duoCount * (duoCount + 1)) / 2, '--mirrors: every pair of duos, and each duo against itself');
+  assert.equal(new Set(mirrored.map(([x, y]) => pairId(x, y))).size, mirrored.length, 'each once');
+  assert.equal(mirrored.filter(([x, y]) => duoId(x) === duoId(y)).length, duoCount, 'one mirror a duo');
+
+  // An `npm run sim --x` flag (no --) arrives as npm_config_x: none may leak in from the shell running this
+  const envKeys = ['npm_config_2v2', 'npm_config_standard', 'npm_config_auto', 'npm_config_classic'];
+  const savedEnv = envKeys.map((key) => [key, process.env[key]] as const);
+  for (const key of envKeys) delete process.env[key];
+  const options = (args: string[]) => parseSimOptions(['-t', '1', ...args])!;
+  try {
+    const all = options(['--2v2']);
+    assert.equal(all.roundRobin, true);
+    assert.equal(all.games, DEFAULT_2V2_GAMES, '--2v2: -n defaults to DEFAULT_2V2_GAMES');
+    assert.equal(all.lineup, null);
+    assert.deepEqual(all.warriors, [...pool], 'every warrior');
+    assert.equal(options(['--2v2', '-n', '10']).games, 10, '-n still sets it');
+    const duel = options([]);
+    assert.equal(duel.roundRobin, false, 'no --2v2: 1v1');
+    assert.equal(duel.games, DEFAULT_SIM_GAMES, 'with its own default');
+    assert.deepEqual(options(['--standard', '--2v2', '-d', 'normal']).modes, ['standard']);
+    assert.throws(() => options(['--2v2', '--team-a', 'cat,boar', '--team-b', 'witch,demzo']), /pick one of the two/);
+    assert.throws(() => options(['--2v2', '--team-b', 'witch,demzo']), /pick one of the two/);
+    assert.throws(() => options(['--2v2', '-w', 'cat,boar,witch']), /at least 4 warriors/);
+    assert.equal(options(['--2v2', '--mirrors', '-w', 'boar,cat']).warriors.length, 2, '--mirrors: one duo will do');
+    assert.throws(() => options(['--2v2', '--mirrors', '-w', 'cat']), /at least 2 warriors/);
+    process.env.npm_config_2v2 = 'true';
+    const viaNpm = options(['-d', 'normal']);
+    assert.equal(viaNpm.roundRobin, true, '`npm run sim --2v2` (no --) is npm_config_2v2');
+    assert.equal(viaNpm.games, DEFAULT_2V2_GAMES);
+    assert.throws(() => options(['--team-a', 'cat,boar', '--team-b', 'witch,demzo']), /pick one of the two/, 'and is refused with a lineup too');
+    delete process.env.npm_config_2v2;
+
+    // Every matchup -n times per mode x difficulty: four AIs, four different warriors, a valid lineup
+    const games = 4;
+    const jobs = buildSimJobs(options(['--2v2', '-n', String(games)]));
+    assert.equal(jobs.length, plain.length * games * all.modes.length * all.difficulties.length);
+    jobs.forEach((job, i) => {
+      assert.equal(job.index, i + 1);
+      assert.equal(job.warriors.length, 4);
+      assert.deepEqual(validateTeamLineup(job.warriors), [], `match ${job.index}`);
+      assert.equal(new Set(job.warriors).size, 4, `match ${job.index}: no warrior shared`);
+      assert.deepEqual(job.controllers, ['ai', 'ai', 'ai', 'ai']);
+      assert.equal(job.lineupASide, undefined, 'no --team-a lineup');
+    });
+    // A matchup's games: its first duo on side 0 in even games; each teammate first in half of them
+    const onSide0 = (job: SimJob, duo: readonly string[]) => TEAM_SLOTS[0].every((slot) => duo.includes(job.warriors[slot]));
+    for (let start = 0; start < jobs.length; start += games) {
+      const block = jobs.slice(start, start + games);
+      const [a, b] = plain[(start / games) % plain.length];
+      block.forEach((job, game) => {
+        assert.equal(onSide0(job, a), game % 2 === 0, `match ${job.index}: ${a} on side ${game % 2}`);
+        assert.equal(onSide0(job, b), game % 2 === 1);
+      });
+      for (const id of [...a, ...b]) {
+        const first = block.filter((job) => TEAM_SLOTS.some(([slot]) => job.warriors[slot] === id)).length;
+        assert.equal(first, games / 2, `${id} takes its team's first slot in half of ${a} vs ${b}'s games`);
+      }
+    }
+
+    // A game's noise: from the seed and the game alone (not -w, -m, -d, -t), different game to game
+    const gameId = (job: SimJob) => `${job.mode}|${job.difficulty}|${job.warriors.join(',')}|${job.noiseShift}`;
+    const full = new Set(jobs.map(gameId));
+    assert.ok(new Set(jobs.map((job) => job.noiseShift)).size > jobs.length * 0.95, 'each game its own noise shift');
+    const subset = buildSimJobs(
+      options(['--2v2', '-n', String(games), '--standard', '-d', 'perfect,normal', '-w', 'demzo,cat,witch,boar,sun', '-t', '3']),
+    );
+    assert.equal(subset.length, choose(5, 4) * 3 * games * 2);
+    for (const job of subset) assert.ok(full.has(gameId(job)), `match ${job.index} plays as it does in the full round robin`);
+    assert.deepEqual(buildSimJobs(options(['--2v2', '-n', String(games)])), jobs, 'the same options: the same games');
+    const reseeded = buildSimJobs(options(['--2v2', '-n', String(games), '-s', '2']));
+    assert.ok(reseeded.filter((job, i) => job.noiseShift !== jobs[i].noiseShift).length > jobs.length * 0.95, 'another seed: other games');
+    assert.ok(buildSimJobs(options(['--2v2', '--exact', '-w', 'cat,boar,witch,demzo'])).every((job) => job.noiseShift === 0), '--exact');
+
+    // --mirrors: duos that share a warrior and each duo against itself, still never one warrior twice on a team
+    const mirrorJobs = buildSimJobs(options(['--2v2', '--mirrors', '-n', '2', '-w', 'witch,cat,boar', '-m', 'classic', '-d', 'chill']));
+    assert.equal(mirrorJobs.length, ((3 * 4) / 2) * 2, '3 duos: 3 pairs + 3 mirrors, 2 games each');
+    for (const job of mirrorJobs) assert.deepEqual(validateTeamLineup(job.warriors), [], `mirror match ${job.index}`);
+    assert.equal(mirrorJobs.filter((job) => isDuoMirror(job.warriors)).length, 3 * 2, 'each duo against itself');
+
+    // The other two modes build what they did: 1v1 pairs, and the one --team-a / -b lineup
+    const duelJobs = buildSimJobs(options(['-w', 'cat,boar,witch']));
+    assert.equal(duelJobs.length, 3 * DEFAULT_SIM_GAMES * all.modes.length * all.difficulties.length);
+    assert.ok(duelJobs.every((job) => job.warriors.length === 2 && job.controllers === undefined), '1v1 jobs');
+    const lineupJobs = buildSimJobs(options(['--team-a', 'cat,boar', '--team-b', 'witch,demzo', '-n', '2', '-m', 'auto', '-d', 'normal']));
+    assert.deepEqual(
+      lineupJobs.map((job) => [job.warriors, job.lineupASide]),
+      [
+        [lineupToSlots({ teamA: ['cat', 'boar'], teamB: ['witch', 'demzo'] }), 0],
+        [lineupToSlots({ teamA: ['witch', 'demzo'], teamB: ['cat', 'boar'] }), 1],
+      ],
+      '--team-a / -b: one lineup, sides swapping',
+    );
+    return `${duoCount} duos: ${plain.length} matchups with no warrior shared (${mirrored.length} with --mirrors); options (-n ${DEFAULT_2V2_GAMES} default, -n, npm_config_2v2, refusals); ${jobs.length} jobs valid, sides and teammates swap, noise independent of -w / -m / -d / -t; 1v1 and --team-a/-b jobs unchanged`;
+  } finally {
+    for (const [key, value] of savedEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 }

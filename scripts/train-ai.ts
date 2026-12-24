@@ -54,7 +54,7 @@ import { getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warrio
 const MODES: readonly GameplayMode[] = ['standard', 'classic'];
 const DIFFICULTIES: readonly AiDifficulty[] = ['chill', 'normal', 'sweaty'];
 /** As in the simulator: the AI sees a per-match shifted tick from this tick on (fresh rhythm, fresh noise) */
-const NOISE_SHIFT_FROM_TICK = 60;
+export const NOISE_SHIFT_FROM_TICK = 60;
 /** Observations are stored as int16: value * OBS_QUANT (court values stay well inside +-7) */
 const OBS_QUANT = 4096;
 
@@ -74,7 +74,7 @@ interface TrainOptions {
   out: string;
 }
 
-const defaultThreads = () => Math.max(1, Math.min(16, availableParallelism() - 1));
+export const defaultThreads = () => Math.max(1, Math.min(16, availableParallelism() - 1));
 
 const HELP = `
 Trains the AI networks: one per warrior, each copying the scripted AI at perfect execution.
@@ -97,7 +97,7 @@ Usage: npm run train -- [options]
 Then benchmark the result: npm run sim
 `;
 
-function parseWhole(raw: string | undefined, fallback: number, label: string, min: number): number {
+export function parseWhole(raw: string | undefined, fallback: number, label: string, min: number): number {
   const value = raw === undefined ? fallback : Number(raw);
   if (!Number.isInteger(value) || value < min) throw new Error(`${label} must be a whole number >= ${min}`);
   return value;
@@ -138,7 +138,7 @@ function parseOptions(argv: string[]): TrainOptions | null {
 // Shared helpers
 // =====================================================================================
 
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -149,7 +149,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function hashString(text: string): number {
+export function hashString(text: string): number {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
   return h >>> 0;
@@ -162,12 +162,12 @@ type Actor =
   | { kind: 'student'; model: AiDifficulty };
 
 /** Networks as flat parameter vectors (they cross thread boundaries as plain typed arrays) */
-type FlatNets = Record<string, Float32Array>;
+export type FlatNets = Record<string, Float32Array>;
 
 /** The hidden size of a flat parameter vector (input and output sizes are fixed) */
-const hiddenOf = (flat: Float32Array) => (flat.length - POLICY_OUTPUTS) / (OBS_SIZE + 1 + POLICY_OUTPUTS);
+export const hiddenOf = (flat: Float32Array) => (flat.length - POLICY_OUTPUTS) / (OBS_SIZE + 1 + POLICY_OUTPUTS);
 
-function toNets(flat: FlatNets | null): Map<string, PolicyNet> {
+export function toNets(flat: FlatNets | null): Map<string, PolicyNet> {
   const map = new Map<string, PolicyNet>();
   if (flat) for (const [id, params] of Object.entries(flat)) map.set(id, netFromFlat(params, OBS_SIZE, hiddenOf(params)));
   return map;
@@ -223,7 +223,7 @@ interface CollectJob {
 }
 
 /** Labeled frames for one warrior */
-interface Samples {
+export interface Samples {
   count: number;
   /** count x OBS_SIZE, value * OBS_QUANT */
   obs: Int16Array;
@@ -235,7 +235,7 @@ interface Samples {
   weight: Float32Array;
 }
 
-class SampleBuilder {
+export class SampleBuilder {
   count = 0;
   obs = new Int16Array(4096 * OBS_SIZE);
   move = new Float32Array(4096);
@@ -281,13 +281,13 @@ class SampleBuilder {
 }
 
 /** Chance a frame is kept while the teacher holds a button down (presses and releases are always kept) */
-const HELD_KEEP = 0.25;
+export const HELD_KEEP = 0.25;
 /**
  * Extra weight on the frame where the teacher starts pressing a button. A press often opens
  * a window only a few frames wide (a combo follow-up, the first frame a skill lines up), and a
  * network that averages around it presses late. Same for every warrior and button.
  */
-const ONSET_WEIGHT = 4;
+export const ONSET_WEIGHT = 4;
 
 function collect(jobs: CollectJob[], flatNets: FlatNets | null, stride: number): Record<string, Samples> {
   const nets = toNets(flatNets);
@@ -329,7 +329,7 @@ function collect(jobs: CollectJob[], flatNets: FlatNets | null, stride: number):
 // Training (worker side): one warrior's network, Adam on its labeled frames
 // =====================================================================================
 
-interface TrainJob {
+export interface TrainJob {
   warriorId: string;
   hidden: number;
   data: Samples;
@@ -338,7 +338,7 @@ interface TrainJob {
   seed: number;
 }
 
-interface TrainMetrics {
+export interface TrainMetrics {
   frames: number;
   loss: number;
   /** Held-out frames: the network's stick within one notch of the teacher's */
@@ -376,7 +376,7 @@ function stickTarget(v: number, out: Float32Array): void {
 
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 
-function train(job: TrainJob): { flat: Float32Array; metrics: TrainMetrics } {
+export function train(job: TrainJob): { flat: Float32Array; metrics: TrainMetrics } {
   const { data } = job;
   const rng = mulberry32(job.seed);
   const H = job.hidden;
@@ -600,7 +600,7 @@ type TaskResult =
   | { kind: 'train'; warriorId: string; flat: Float32Array; metrics: TrainMetrics }
   | { kind: 'check'; results: CheckResult[] };
 
-function samplesBuffers(s: Samples): ArrayBuffer[] {
+export function samplesBuffers(s: Samples): ArrayBuffer[] {
   return [s.obs.buffer, s.move.buffer, s.buttons.buffer, s.weight.buffer] as ArrayBuffer[];
 }
 
@@ -723,7 +723,7 @@ function roundJobs(round: number, options: TrainOptions): CollectJob[] {
   return jobs;
 }
 
-function mergeSamples(parts: readonly Samples[]): Samples {
+export function mergeSamples(parts: readonly Samples[]): Samples {
   const count = parts.reduce((n, p) => n + p.count, 0);
   const out: Samples = {
     count,
@@ -744,7 +744,7 @@ function mergeSamples(parts: readonly Samples[]): Samples {
 }
 
 /** Splits jobs into chunks (a few per thread, so fast threads pick up the slack) */
-function chunked<T>(jobs: T[], threads: number): T[][] {
+export function chunked<T>(jobs: T[], threads: number): T[][] {
   const size = Math.max(1, Math.ceil(jobs.length / (threads * 4)));
   const chunks: T[][] = [];
   for (let i = 0; i < jobs.length; i += size) chunks.push(jobs.slice(i, i + size));

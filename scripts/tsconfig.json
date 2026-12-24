@@ -1,0 +1,11 @@
+{
+  /* Types for the Node scripts behind npm run sim / train / skills / test, for the editor and
+     `npx tsc -p scripts`. Deliberately not referenced from the root tsconfig.json, so `tsc -b`
+     and npm run build don't check scripts/. */
+  "extends": "../tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../node_modules/.tmp/tsconfig.scripts.tsbuildinfo",
+    "types": ["node", "vite/client"]
+  },
+  "include": ["**/*.ts"]
+}
