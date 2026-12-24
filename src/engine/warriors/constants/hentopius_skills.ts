@@ -24,7 +24,7 @@ export const INK_GLOB_SPEED = 15.5;
  * Each glob is a wide U-shaped splash: a box hitbox INK_GLOB_HALF_WIDTH to each side (a
  * standard ball is 0.45) and INK_GLOB_RADIUS deep (front to back, each way)
  */
-export const INK_GLOB_HALF_WIDTH = 1.25;
+export const INK_GLOB_HALF_WIDTH = 1.0;
 export const INK_GLOB_RADIUS = 0.45;
 
 /**

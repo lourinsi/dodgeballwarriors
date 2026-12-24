@@ -13,7 +13,7 @@ export const WINION_HP = 1;
 export const WINION_RADIUS = 0.46;
 export const WINION_FORWARD_OFFSET = 1.15;
 /** A Winion that is never killed expires after this long */
-export const WINION_LIFESPAN_SEC = 7.0;
+export const WINION_LIFESPAN_SEC = 6.0;
 /**
  * Winions are never replaced: each lives out its lifespan, so W can be spammed. Pre-allocated
  * slots per team (far more than can be alive at once); at the cap a summon is simply declined.
@@ -37,7 +37,7 @@ export const WINION_SURVIVING_HIT_DEFLECT_DEG = 25;
  * view once it is within REVEAL_DIST of the target's line (~0.6s before impact).
  */
 export const WINION_EYEBALL_STEALTH_SEC = 1.0;
-export const WINION_EYEBALL_REVEAL_DIST = 2.0;
+export const WINION_EYEBALL_REVEAL_DIST = 3.0;
 
 /** E Cursed Ritual Circle */
 export const WITCH_RITUAL_COOLDOWN_SEC = 7.0;

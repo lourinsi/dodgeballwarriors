@@ -128,6 +128,7 @@ import { WINION_LIFESPAN_SEC } from '../src/engine/warriors/constants/witch_skil
 import { sunrayTickDamage } from '../src/engine/warriors/sunray';
 import { NET_PROTOCOL_VERSION } from '../src/net/protocol';
 import {
+  verifyDuelControllersAndFixedSelect,
   verifyDuelUntouchedByTeamPlay,
   verifyTeamAiTraining,
   verifyTeamControllers,
@@ -9412,6 +9413,7 @@ export async function main(): Promise<number> {
     runTest('2v2 reactive Ws (Quick Step, Flick, Soul Siphon, Solar Wind, Divine Aegis) ignore shots strictly at a teammate', verifyTeamReactiveScoping);
     runTest("2v2 reactive Ws wait out a plain ball their teammate's Mr. Eyeball eats first (no cover / ultimate-class: still set off)", verifyTeamReactiveCover);
     runTest('2v2 controllers: presets, duplicate-free P1 / P2, per-slot input & AI routing, fresh / reset / snapshot replays bit-identical', verifyTeamControllers);
+    runTest('Warrior Select controllers: 1v1 AI / P1 / P2 pills (mode, side, menu + online hand-offs), keys routed by side, picks kept by side, select view fixed Blue-left', verifyDuelControllersAndFixedSelect);
     runTest('1v1 untouched by team play: slot AI = 1v1 AI, no 2v2-only fields, a KO still ends the round', verifyDuelUntouchedByTeamPlay);
     runTest('2v2 team play: threat first, focus fire (Perfect) vs nearest (Chill), Ritual in / out by cooldowns and HP, spread, 1v2 lanes', verifyTeamTactics);
     runTest('2v2 networks never reach a 1v1: 1v1 court + network for a 1v1, 2v2 ones for a 2v2 view (1v1 fallback), lockstep 1v1s bit-identical', verifyTeamNetsIsolated);

@@ -19,6 +19,7 @@ import {
   type OpponentChoice,
   type PlayerInput,
   type SimEvent,
+  type SlotController,
   type Team,
 } from '../engine/types';
 import {
@@ -388,18 +389,54 @@ export class GameSession {
   public setOpponentChoice = (choice: OpponentChoice): void => {
     if (choice !== 'random' && !PLAYABLE_WARRIOR_IDS.includes(choice)) return;
     if (choice === this.opponentChoice) return;
-    this.opponentChoice = choice;
-    try {
-      window.localStorage.setItem(OPPONENT_STORAGE_KEY, choice);
-    } catch {
-      // Ignore storage errors
-    }
+    this.saveOpponentChoice(choice);
     const { localTeam } = this.input.getConfig();
     if (choice !== 'random' && this.roster[localTeam === 0 ? 1 : 0] !== choice) {
       this.setWarrior(localTeam === 0 ? 1 : 0, choice);
     } else {
       this.notifyRoster();
     }
+  };
+
+  private saveOpponentChoice(choice: OpponentChoice): void {
+    this.opponentChoice = choice;
+    try {
+      window.localStorage.setItem(OPPONENT_STORAGE_KEY, choice);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  /**
+   * Offline 1v1: puts `controller` (AI / P1 / P2) on Blue (0) or Red (1)
+   * (GameInputController.setDuelController). Picks stay with their side, not with whoever moved:
+   * a Random side stays Random, and the side the AI takes over keeps the warrior shown there.
+   */
+  public setDuelController = (team: Team, controller: SlotController): void => {
+    if (this.isOnline()) return;
+    const randomBefore = this.getDuelRandom();
+    const before = this.input.getConfig().duelControllers;
+    this.input.setDuelController(team, controller);
+    if (this.input.getConfig().duelControllers === before) return;
+    const { localTeam } = this.input.getConfig();
+    const aiTeam: Team = localTeam === 0 ? 1 : 0;
+    if (this.playerRandom !== randomBefore[localTeam]) this.savePlayerRandom(randomBefore[localTeam]);
+    if (this.isVsAi()) {
+      const shown = this.roster[aiTeam];
+      const choice: OpponentChoice = randomBefore[aiTeam] || !PLAYABLE_WARRIOR_IDS.includes(shown) ? 'random' : shown;
+      if (choice !== this.opponentChoice) this.saveOpponentChoice(choice);
+    }
+    this.notifyRoster();
+  };
+
+  /**
+   * 1v1 (offline): which side is a Random pick, [Blue, Red]: the local side's own flag, the AI side's
+   * 'random' pick. A new array each call: read it outside React renders, or derive it there.
+   */
+  public getDuelRandom = (): [boolean, boolean] => {
+    const { localTeam } = this.input.getConfig();
+    const aiRandom = this.isVsAi() && this.opponentChoice === 'random';
+    return localTeam === 0 ? [this.playerRandom, aiRandom] : [aiRandom, this.playerRandom];
   };
 
   /** True when the non-local team is driven by the AI (same rule as input sampling) */

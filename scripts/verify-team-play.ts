@@ -56,6 +56,7 @@ import {
   createEmptyPlayerInput,
   TAUNT_CYCLE,
   type FighterState,
+  type GameStateSnapshot,
   type GameplayMode,
   type PlayerInput,
   type Projectile,
@@ -79,7 +80,10 @@ import { QUICK_STEP_AUTO_TRIGGER_LEAD_SEC } from '../src/engine/warriors/constan
 import { fireVoltBall, quickStepThreats } from '../src/engine/warriors/fastboy';
 import { DEFAULT_WARRIOR_ID, getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
 import { sunrayTickDamage } from '../src/engine/warriors/sunray';
+import { GameInputController, duelLocalTeamOf, duelModeOf, type DuelControllers } from '../src/game/input';
 import { GameSession } from '../src/game/session';
+import { turnAboutCourt, viewAzimuthFor } from '../src/scene/cameraView';
+import { stagePedestal, stagePose } from '../src/scene/turntable';
 import {
   buildJobs as buildSimJobs,
   DEFAULT_2V2_GAMES,
@@ -1334,6 +1338,270 @@ export function verifyTeamControllers(): string {
     frames += ticks * 2;
   }
   return `presets + ${grids} two-step assignments duplicate-free; ${plans.length} presets routed slot by slot (${asks} AI asks) with fresh / reset / snapshot replays bit-identical (${frames} frames)`;
+}
+
+/** Runs `fn` with a fake keyboard-PC browser window (in-memory localStorage), restoring the real one after */
+function withFakeWindow<T>(fn: () => T): T {
+  const store = new Map<string, string>();
+  const host = globalThis as { window?: unknown };
+  const hadWindow = 'window' in host;
+  const oldWindow = host.window;
+  host.window = {
+    innerWidth: 1280,
+    localStorage: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, String(value)),
+      removeItem: (key: string) => void store.delete(key),
+    },
+  };
+  try {
+    return fn();
+  } finally {
+    if (hadWindow) host.window = oldWindow;
+    else delete host.window;
+  }
+}
+
+/**
+ * One input sample with `codes` held (pressed, sampled, released; latches consumed), and which
+ * side's Ultimate button the held keys light (ultPressedByTeam)
+ */
+function sampleWithKeys(
+  input: GameInputController,
+  state: GameStateSnapshot,
+  codes: readonly string[],
+): { inputs: PlayerInput[]; ultLit: readonly boolean[] } {
+  const keys = input as unknown as { handleKeyDown(e: unknown): void; handleKeyUp(e: unknown): void };
+  for (const code of codes) keys.handleKeyDown({ code, repeat: false, target: null, preventDefault: () => {} });
+  const ultLit = [...input.getConfig().ultPressedByTeam];
+  const inputs = input.sampleInputs(state);
+  for (const code of codes) keys.handleKeyUp({ code });
+  input.sampleInputs(state);
+  return { inputs, ultLit };
+}
+
+/**
+ * Warrior Select controller pills and the fixed select view:
+ * - the 1v1 pair (AI / P1 / P2 on Blue and Red) sets the offline mode and local team, P1 / P2 drive
+ *   one side each (moving one leaves the AI, onto the other they swap), the menu and online keep it;
+ * - each side takes its own player's keys, either way round, and a lone P2 plays P2's keys;
+ * - picks stay with their side when a player moves (Random stays Random, the AI keeps its warrior);
+ * - the select stage never turns: Blue left, Red right in either format, the camera behind Blue,
+ *   only the match turns to the local team.
+ */
+export function verifyDuelControllersAndFixedSelect(): string {
+  const all: DuelControllers[] = [
+    ['ai', 'ai'],
+    ['p1', 'ai'],
+    ['ai', 'p1'],
+    ['p2', 'ai'],
+    ['ai', 'p2'],
+    ['p1', 'p2'],
+    ['p2', 'p1'],
+  ];
+  const expected = [
+    ['aivai', 0],
+    ['solo', 0],
+    ['solo', 1],
+    ['solo', 0],
+    ['solo', 1],
+    ['local2p', 0],
+    ['local2p', 0],
+  ] as const;
+  all.forEach((pair, i) => {
+    assert.deepEqual([duelModeOf(pair), duelLocalTeamOf(pair)], [...expected[i]], `${pair.join(' vs ')}: mode + local team`);
+  });
+
+  let steps = 0;
+  let routed = 0;
+  withFakeWindow(() => {
+    const input = new GameInputController(0);
+    const cfg = () => input.getConfig();
+    const view = () => [cfg().duelControllers.join('/'), cfg().matchMode, cfg().localTeam].join(' ');
+    assert.equal(view(), 'p1/ai solo 0', 'Starts as P1 (Blue) vs the AI');
+    input.setDuelController(1, 'p1');
+    assert.equal(view(), 'ai/p1 solo 1', 'P1 moves to Red: Blue goes to the AI, the match camera follows P1');
+    input.setDuelController(0, 'p2');
+    assert.equal(view(), 'p2/p1 local2p 0', 'P2 on Blue: local 2P, either way round');
+    input.setDuelController(0, 'p1');
+    assert.equal(view(), 'p1/p2 local2p 0', 'P1 onto P2: they swap');
+    input.setDuelController(0, 'ai');
+    assert.equal(view(), 'ai/p2 solo 1', 'P2 alone (on Red) against the AI');
+    input.setDuelController(1, 'ai');
+    assert.equal(view(), 'ai/ai aivai 0', 'Nobody: AI vs AI');
+
+    /** Sets the pair from AI vs AI, one side at a time */
+    const play = (pair: DuelControllers) => {
+      input.setDuelController(0, 'ai');
+      input.setDuelController(1, 'ai');
+      input.setDuelController(0, pair[0]);
+      input.setDuelController(1, pair[1]);
+      assert.deepEqual(cfg().duelControllers, pair);
+    };
+
+    // Every two-step pick from every pair: never a player twice, mode + side always follow the pair
+    for (const start of all) {
+      for (const t1 of [0, 1] as const) {
+        for (const c1 of ['ai', 'p1', 'p2'] as const) {
+          for (const t2 of [0, 1] as const) {
+            for (const c2 of ['ai', 'p1', 'p2'] as const) {
+              play(start);
+              input.setDuelController(t1, c1);
+              assert.equal(cfg().duelControllers[t1], c1, 'The side takes what was put there');
+              input.setDuelController(t2, c2);
+              const pair = cfg().duelControllers;
+              assert.deepEqual(validateSlotControllers(pair), [], `${start.join('/')} +${t1}:${c1} +${t2}:${c2}`);
+              assert.equal(cfg().matchMode, duelModeOf(pair));
+              assert.equal(cfg().localTeam, duelLocalTeamOf(pair));
+              steps += 1;
+            }
+          }
+        }
+      }
+    }
+
+    // The menu: a fitting pair stays (P1 keeps Red), any other starts from the mode's default
+    input.setMatchMode('aivai');
+    input.setMatchMode('solo');
+    assert.equal(view(), 'p1/ai solo 0', 'Menu Solo from AI vs AI: P1 on Blue');
+    input.setDuelController(1, 'p1');
+    input.setMatchMode('local2p');
+    assert.equal(view(), 'p1/p2 local2p 0', 'Menu Local: P1 Blue, P2 Red');
+    input.setDuelController(1, 'ai');
+    input.setDuelController(0, 'p2');
+    assert.equal(view(), 'p2/ai solo 0', 'P2 alone');
+    input.setMatchMode('solo');
+    assert.equal(view(), 'p1/ai solo 0', 'Menu Solo with P2 alone: P1 takes over');
+
+    // Online leaves the pair aside and hands it back
+    input.setDuelController(1, 'p1');
+    input.setMatchMode('online');
+    input.setLocalTeam(0);
+    assert.equal(view(), 'ai/p1 online 0', 'Online host: Blue, the offline pair untouched');
+    input.setDuelController(0, 'p1');
+    assert.equal(cfg().duelControllers.join('/'), 'ai/p1', 'No controller picks online');
+    input.setMatchMode('solo');
+    assert.equal(view(), 'ai/p1 solo 1', 'Back offline: P1 on Red again');
+
+    // A 2v2's match camera follows its players; the 1v1 side comes back with the 1v1
+    input.setMatchFormat('2v2', false);
+    input.applyControllerPreset('vsAi');
+    input.setSlotController(1, 'p1');
+    assert.equal(cfg().localTeam, 1, '2v2 with P1 on B1: the match camera sits behind Red');
+    input.setMatchFormat('1v1', false);
+    assert.equal(view(), 'ai/p1 solo 1', '1v1 again: as it was');
+
+    // Routing: each side its own player's keys, either way round
+    const sim = new GameSimulation(['cat', 'boar']);
+    sim.reset(['cat', 'boar'], 'playing', 'standard');
+    const state = sim.getState();
+    type Probe = { keys: string[]; team: Team; moveX?: number; ult?: boolean; q?: boolean; other?: number };
+    const check = (label: string, probes: readonly Probe[]) => {
+      for (const p of probes) {
+        const { inputs, ultLit } = sampleWithKeys(input, state, p.keys);
+        const mine = inputs[p.team];
+        const theirs = inputs[p.team === 0 ? 1 : 0];
+        // Movement compares with === (an idle, mirrored side reads -0, as it always has)
+        if (p.moveX !== undefined) assert.ok(mine.moveX === p.moveX, `${label}: ${p.keys} moves side ${p.team} (${mine.moveX})`);
+        if (p.ult !== undefined) {
+          assert.equal(mine.ult, p.ult, `${label}: ${p.keys} ult on side ${p.team}`);
+          assert.equal(ultLit[p.team], p.ult, `${label}: ${p.keys} lights side ${p.team}'s ult button`);
+        }
+        if (p.q !== undefined) assert.equal(mine.q, p.q, `${label}: ${p.keys} Q on side ${p.team}`);
+        if (p.other !== undefined && cfg().matchMode === 'local2p') assert.ok(theirs.moveX === p.other, `${label}: ${p.keys} leaves the other side (${theirs.moveX})`);
+        routed += 1;
+      }
+    };
+    play(['p1', 'p2']);
+    check('P1 Blue / P2 Red', [
+      { keys: ['KeyD'], team: 0, moveX: 1, other: 0 },
+      { keys: ['ArrowLeft'], team: 1, moveX: -1, other: 0 },
+      { keys: ['KeyE'], team: 0, ult: true },
+      { keys: ['KeyP'], team: 1, ult: true },
+      { keys: ['KeyP'], team: 0, ult: false },
+    ]);
+    play(['p2', 'p1']);
+    check('P2 Blue / P1 Red', [
+      { keys: ['KeyD'], team: 1, moveX: 1, other: 0 },
+      { keys: ['ArrowLeft'], team: 0, moveX: -1, other: 0 },
+      { keys: ['KeyE'], team: 1, ult: true },
+      { keys: ['KeyE'], team: 0, ult: false },
+      { keys: ['KeyP'], team: 0, ult: true },
+    ]);
+    input.setGameplayMode('classic', false);
+    check('P2 Blue / P1 Red, Classic', [
+      { keys: ['KeyI'], team: 0, q: true },
+      { keys: ['KeyQ'], team: 1, q: true },
+      { keys: ['KeyQ'], team: 0, q: false },
+    ]);
+    input.setGameplayMode('standard', false);
+    // Alone on Red the camera sits behind Red: screen-right is world -X
+    play(['ai', 'p2']);
+    check('P2 alone on Red', [
+      { keys: ['ArrowRight'], team: 1, moveX: -1 },
+      { keys: ['KeyD'], team: 1, moveX: 0 },
+      { keys: ['KeyP'], team: 1, ult: true },
+      { keys: ['Space'], team: 1, ult: false },
+    ]);
+    play(['ai', 'p1']);
+    check('P1 alone on Red', [
+      { keys: ['ArrowRight'], team: 1, moveX: -1 },
+      { keys: ['KeyD'], team: 1, moveX: -1 },
+      { keys: ['Space'], team: 1, ult: true },
+    ]);
+    play(['p1', 'ai']);
+    check('P1 alone on Blue', [
+      { keys: ['KeyA'], team: 0, moveX: -1 },
+      { keys: ['Space'], team: 0, ult: true },
+    ]);
+  });
+
+  // Picks stay with their side: Random stays Random, the AI keeps the warrior shown there
+  let matches = 0;
+  withFakeWindow(() => {
+    const realRandom = Math.random;
+    Math.random = mulberry32(11);
+    try {
+      const s = new GameSession();
+      s.choosePlayerWarrior('witch');
+      s.chooseOpponentWarrior('boar');
+      assert.deepEqual([...s.getRoster()], ['witch', 'boar']);
+      s.rollRandomOpponent();
+      assert.deepEqual(s.getDuelRandom(), [false, true], 'Red (the AI) is Random');
+      const blue = s.getRoster()[0];
+      s.setDuelController(1, 'p1');
+      assert.equal(s.input.getConfig().localTeam, 1, 'P1 now plays Red');
+      assert.deepEqual(s.getDuelRandom(), [false, true], 'Red stays Random (now as P1)');
+      assert.equal(s.getOpponentChoice(), blue, 'and the AI keeps the warrior on Blue');
+      for (let m = 0; m < 40; m++) {
+        s.startMatch();
+        assert.equal(s.getRoster()[0], blue, `Match ${m}: Blue keeps ${blue}`);
+        matches += 1;
+      }
+      s.setDuelController(1, 'ai');
+      assert.equal(s.input.getConfig().matchMode, 'aivai');
+      assert.deepEqual(s.getDuelRandom(), [false, true], 'AI vs AI: Red still Random');
+    } finally {
+      Math.random = realRandom;
+    }
+  });
+
+  // The select stage never turns: Blue left (-X), Red right (+X), A1 A2 | B1 B2 left to right
+  for (const count of [2, 4]) {
+    const slots = count === 2 ? [0, 1] : [0, 2, 1, 3];
+    const xs = slots.map((slot) => stagePose(slot, count).x);
+    assert.ok(xs.every((x, i) => i === 0 || x > xs[i - 1]), `${count} fighters: left to right ${slots.join(', ')} (${xs.map((x) => x.toFixed(2)).join(', ')})`);
+    for (const slot of slots) assert.equal(Math.sign(stagePose(slot, count).x), teamOfSlot(slot) === 0 ? -1 : 1, `slot ${slot}'s side`);
+    assert.ok(stagePedestal(0, count).x < 0 && stagePedestal(1, count).x > 0, `${count} fighters: Blue's pedestal left, Red's right`);
+  }
+  assert.equal(stagePose.length, 2, 'A stage pose takes no local team');
+  for (const localTeam of [0, 1] as const) {
+    assert.equal(viewAzimuthFor('select', localTeam), 0, `Warrior Select, local team ${localTeam}: behind Blue`);
+    assert.equal(viewAzimuthFor('countdown', localTeam), localTeam === 0 ? 0 : Math.PI, `The match: behind local team ${localTeam}`);
+  }
+  const [tx, tz] = turnAboutCourt(3, 5, Math.PI);
+  assert.ok(Math.abs(tx + 3) < 1e-9 && Math.abs(tz + 5) < 1e-9, 'Turning half round mirrors the court');
+  return `${all.length} pairs, ${steps} two-step picks duplicate-free, menu / online / 2v2 hand-offs; ${routed} key probes routed by side (swapped, lone P2, Classic); picks kept by side over ${matches} matches; stage + camera fixed on Blue`;
 }
 
 /**

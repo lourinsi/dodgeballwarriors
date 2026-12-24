@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
+import type { DirectionalLight } from 'three';
 import { courtForFighterCount } from '../engine/court';
 import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
@@ -10,19 +11,37 @@ import {
   type TauntBubbleProjectHandler,
 } from './BattleEntities';
 import { CameraRig } from './CameraRig';
+import { cameraView, turnAboutCourt } from './cameraView';
 import { Court } from './Court';
 import { SelectStage } from './SelectStage';
 import { VfxLayer } from './VfxLayer';
 
-function ArenaLighting({ localTeam }: { localTeam: Team }) {
-  const mirrorZ = localTeam === 0 ? 1 : -1;
+/** Key light and rim light positions behind Blue's half; they turn with the camera (cameraView) */
+const KEY_LIGHT: readonly [number, number, number] = [13, 24, 11];
+const RIM_LIGHT: readonly [number, number, number] = [-12, 11, -14];
+
+function ArenaLighting() {
+  const keyRef = useRef<DirectionalLight>(null);
+  const rimRef = useRef<DirectionalLight>(null);
+
+  useFrame(() => {
+    for (const [light, base] of [
+      [keyRef.current, KEY_LIGHT],
+      [rimRef.current, RIM_LIGHT],
+    ] as const) {
+      if (!light) continue;
+      const [x, z] = turnAboutCourt(base[0], base[2], cameraView.azimuth);
+      light.position.set(x, base[1], z);
+    }
+  });
 
   return (
     <>
       <hemisphereLight args={['#fff6e5', '#3b4d7a', 0.95]} />
 
       <directionalLight
-        position={[13 * mirrorZ, 24, 11 * mirrorZ]}
+        ref={keyRef}
+        position={[...KEY_LIGHT]}
         color="#fff2d6"
         intensity={2.15}
         castShadow
@@ -38,7 +57,8 @@ function ArenaLighting({ localTeam }: { localTeam: Team }) {
       />
 
       <directionalLight
-        position={[-12 * mirrorZ, 11, -14 * mirrorZ]}
+        ref={rimRef}
+        position={[...RIM_LIGHT]}
         color="#8bb8ff"
         intensity={0.55}
       />
@@ -86,7 +106,7 @@ export function ArenaScene({
 
       <SimulationTicker session={session} />
       <CameraRig session={session} localTeam={localTeam} />
-      <ArenaLighting localTeam={localTeam} />
+      <ArenaLighting />
       <MatchCourt session={session} />
       <BattleEntities
         session={session}
@@ -95,7 +115,7 @@ export function ArenaScene({
         onProjectOverhead={onProjectOverhead}
       />
       <VfxLayer session={session} />
-      <SelectStage session={session} localTeam={localTeam} />
+      <SelectStage session={session} />
     </Canvas>
   );
 }

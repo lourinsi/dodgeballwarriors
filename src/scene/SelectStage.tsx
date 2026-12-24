@@ -2,25 +2,26 @@ import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { Group, Mesh, MeshStandardMaterial } from 'three';
 import { getTeamPalette } from '../engine/constants';
+import { TEAM_SLOTS } from '../engine/teams';
 import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
-import { STAGE_SCALE, stagePose, turntable, wrapAngle } from './turntable';
+import { STAGE_SCALE, stagePedestal, turntable, wrapAngle } from './turntable';
 
 const TEAMS: readonly Team[] = [0, 1];
+const SLOTS = [0, 1, 2, 3] as const;
 
 /**
  * Warrior Select stage: drives the select blend (warriors glide onto their pedestals and
- * back to the baselines when the match starts), both turntable spins (idle auto-rotate,
+ * back to the baselines when the match starts), every warrior's turntable spin (idle sway,
  * drag flick inertia, ease back to front on exit) and renders a glowing team pedestal
- * under each warrior. All animation lives in useFrame.
+ * under each team (Blue always on the left). All animation lives in useFrame.
  */
-export function SelectStage({ session, localTeam }: { session: GameSession; localTeam: Team }) {
+export function SelectStage({ session }: { session: GameSession }) {
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1);
     const selecting = session.getFlow().phase === 'select';
     const lessAnim = gameSettings.getSnapshot().lessAnimation;
-    turntable.localTeam = localTeam;
     turntable.selecting = selecting;
 
     // Warriors glide onto the pedestals (fast) and back to their baselines when it ends
@@ -28,25 +29,25 @@ export function SelectStage({ session, localTeam }: { session: GameSession; loca
     turntable.blend += (target - turntable.blend) * Math.min(1, delta * (selecting ? 5 : 3.2));
     if (Math.abs(target - turntable.blend) < 0.001) turntable.blend = target;
 
-    for (const team of TEAMS) {
+    for (const slot of SLOTS) {
       if (selecting) {
-        if (!turntable.dragging[team]) {
-          // Gentle idle sway instead of a full spin, so both stay readable
-          turntable.yaw[team] += turntable.velocity[team] * delta;
-          turntable.velocity[team] *= Math.exp(-delta * 3.2);
-          if (Math.abs(turntable.velocity[team]) < 0.05 && !lessAnim) {
-            const home = Math.sin(performance.now() / 1000 * 0.7 + team * 1.7) * 0.22;
-            const drift = wrapAngle(turntable.yaw[team] - home);
-            turntable.yaw[team] -= drift * Math.min(1, delta * 1.4);
+        if (!turntable.dragging[slot]) {
+          // Gentle idle sway instead of a full spin, so every warrior stays readable
+          turntable.yaw[slot] += turntable.velocity[slot] * delta;
+          turntable.velocity[slot] *= Math.exp(-delta * 3.2);
+          if (Math.abs(turntable.velocity[slot]) < 0.05 && !lessAnim) {
+            const home = Math.sin(performance.now() / 1000 * 0.7 + slot * 1.7) * 0.22;
+            const drift = wrapAngle(turntable.yaw[slot] - home);
+            turntable.yaw[slot] -= drift * Math.min(1, delta * 1.4);
           }
         }
       } else {
-        turntable.dragging[team] = false;
-        turntable.hovered[team] = false;
-        turntable.velocity[team] = 0;
-        turntable.yaw[team] = wrapAngle(turntable.yaw[team]);
-        turntable.yaw[team] += (0 - turntable.yaw[team]) * Math.min(1, delta * 6);
-        if (Math.abs(turntable.yaw[team]) < 0.001) turntable.yaw[team] = 0;
+        turntable.dragging[slot] = false;
+        turntable.hovered[slot] = false;
+        turntable.velocity[slot] = 0;
+        turntable.yaw[slot] = wrapAngle(turntable.yaw[slot]);
+        turntable.yaw[slot] += (0 - turntable.yaw[slot]) * Math.min(1, delta * 6);
+        if (Math.abs(turntable.yaw[slot]) < 0.001) turntable.yaw[slot] = 0;
       }
     }
   });
@@ -54,13 +55,13 @@ export function SelectStage({ session, localTeam }: { session: GameSession; loca
   return (
     <>
       {TEAMS.map((team) => (
-        <Pedestal key={team} team={team} localTeam={localTeam} />
+        <Pedestal key={team} team={team} session={session} />
       ))}
     </>
   );
 }
 
-function Pedestal({ team, localTeam }: { team: Team; localTeam: Team }) {
+function Pedestal({ team, session }: { team: Team; session: GameSession }) {
   const palette = getTeamPalette(team);
   const groupRef = useRef<Group>(null);
   const ringRef = useRef<Mesh>(null);
@@ -77,15 +78,17 @@ function Pedestal({ team, localTeam }: { team: Team; localTeam: Team }) {
     group.visible = reveal > 0.01;
     if (!group.visible) return;
 
-    const hovered = turntable.hovered[team];
+    const hovered = TEAM_SLOTS[team].some((slot) => turntable.hovered[slot]);
     const active = turntable.activeTeam === team;
     const targetHighlight = hovered ? 1 : active ? 0.45 : 0;
     highlightRef.current += (targetHighlight - highlightRef.current) * Math.min(1, delta * 10);
     const hi = highlightRef.current;
 
-    const pose = stagePose(team, localTeam);
+    // A 2v2 team stands both warriors on one wider pedestal; the height stays (figurines stand on its top)
+    const pose = stagePedestal(team, session.simulation.getState().fighters.length);
     group.position.set(pose.x, 0, pose.z);
-    group.scale.setScalar((0.6 + reveal * 0.4) * STAGE_SCALE * (1 + hi * 0.08));
+    const scale = (0.6 + reveal * 0.4) * STAGE_SCALE * (1 + hi * 0.08);
+    group.scale.set(scale * pose.wide, scale, scale * pose.wide);
 
     const lessAnim = gameSettings.getSnapshot().lessAnimation;
     if (ringRef.current) ringRef.current.rotation.z += delta * (team === 0 ? 0.6 : -0.6) * (1 + hi * 1.2);

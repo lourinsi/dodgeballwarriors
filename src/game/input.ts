@@ -49,10 +49,50 @@ export interface InputConfigSnapshot {
   readonly slotControllers: readonly SlotController[];
   /** 2v2: live hold state of P1's and P2's Ultimate input */
   readonly ultPressedByPlayer: readonly [boolean, boolean];
+  /**
+   * Offline 1v1: who drives Blue (Team 0) and Red (Team 1). The offline match mode and 1v1 local
+   * team follow from it (duelModeOf / duelLocalTeamOf); online play leaves it aside.
+   */
+  readonly duelControllers: DuelControllers;
 }
 
-/** Which local player a 2v2 key scheme belongs to */
-type LocalPlayer = 'p1' | 'p2';
+/** Offline 1v1 controllers: [Blue (Team 0), Red (Team 1)] */
+export type DuelControllers = readonly [SlotController, SlotController];
+
+/** Which local player a key scheme belongs to */
+export type LocalPlayer = 'p1' | 'p2';
+
+/** The offline 1v1 mode a controller pair plays: no player = AI vs AI, one = solo, two = local 2P */
+export function duelModeOf(duel: DuelControllers): 'solo' | 'local2p' | 'aivai' {
+  const players = duel.filter((c) => c !== 'ai').length;
+  return players === 0 ? 'aivai' : players === 1 ? 'solo' : 'local2p';
+}
+
+/**
+ * The 1v1 local team of a controller pair: the camera's side in the match. A lone player's team;
+ * Team 0 (Blue) when two players share the screen or nobody plays.
+ */
+export function duelLocalTeamOf(duel: DuelControllers): Team {
+  return duelModeOf(duel) === 'solo' && duel[0] === 'ai' ? 1 : 0;
+}
+
+/** A pair fits a menu mode the way a 2v2 grid does: solo = P1 without P2, local 2P = both, AI vs AI = none */
+function duelFits(duel: DuelControllers, mode: 'solo' | 'local2p' | 'aivai'): boolean {
+  const hasP1 = duel.includes('p1');
+  const hasP2 = duel.includes('p2');
+  return mode === 'solo' ? hasP1 && !hasP2 : mode === 'local2p' ? hasP1 && hasP2 : !hasP1 && !hasP2;
+}
+
+function sameControllers(a: readonly SlotController[], b: readonly SlotController[]): boolean {
+  return a.length === b.length && a.every((c, i) => c === b[i]);
+}
+
+/** The pair a menu pick starts from: solo puts P1 on `localTeam` against the AI */
+function defaultDuelControllers(mode: 'solo' | 'local2p' | 'aivai', localTeam: Team): DuelControllers {
+  if (mode === 'local2p') return ['p1', 'p2'];
+  if (mode === 'aivai') return ['ai', 'ai'];
+  return localTeam === 0 ? ['p1', 'ai'] : ['ai', 'p1'];
+}
 
 /**
  * The team the 2v2 camera sits behind: P1's, else P2's (P2 alone with the AI), else Team A
@@ -193,6 +233,7 @@ export class GameInputController {
       matchFormat,
       slotControllers,
       ultPressedByPlayer: [false, false],
+      duelControllers: defaultDuelControllers('solo', initialLocalTeam),
     };
   }
 
@@ -218,18 +259,29 @@ export class GameInputController {
     this.setControlMode(this.config.controlMode === 'pc' ? 'mobile' : 'pc');
   };
 
+  /**
+   * Solo / Local 2P / AI vs AI (the menu's pick) or online. Offline, the 1v1 controller pair decides
+   * the side: a pair that fits the mode stays (P1 keeps playing Red), any other starts from the
+   * mode's default (solo: P1 on the current side; local 2P: P1 Blue, P2 Red). Online leaves it aside.
+   */
   public setMatchMode = (mode: MatchMode): void => {
-    if (this.config.matchMode === mode) return;
+    const fits = mode === 'online' || duelFits(this.config.duelControllers, mode);
+    if (this.config.matchMode === mode && fits) return;
     this.clearTransientInputs();
     const twoVsTwo = this.config.matchFormat === '2v2';
-    // In local 2P, keep P1 (Blue, Team 0) anchored at the bottom viewport
     const currentLocalTeam = twoVsTwo ? this.localTeam1v1 : this.config.localTeam;
-    const nextLocalTeam: Team = mode === 'local2p' || mode === 'aivai' ? 0 : currentLocalTeam;
+    let duel = this.config.duelControllers;
+    let nextLocalTeam = currentLocalTeam;
+    if (mode !== 'online') {
+      if (!fits) duel = defaultDuelControllers(mode, currentLocalTeam);
+      nextLocalTeam = duelLocalTeamOf(duel);
+    }
     // A 2v2 keeps its camera behind the controller grid's players: the 1v1 side waits aside
     if (twoVsTwo) this.localTeam1v1 = nextLocalTeam;
     this.config = {
       ...this.config,
       matchMode: mode,
+      duelControllers: duel,
       localTeam: twoVsTwo ? this.config.localTeam : nextLocalTeam,
     };
     this.emitChange();
@@ -239,15 +291,56 @@ export class GameInputController {
     this.setMatchMode(this.config.matchMode === 'solo' ? 'local2p' : 'solo');
   };
 
+  /**
+   * The 1v1 side. Online it is set as is (host Blue, guest Red). Offline it follows the controller
+   * pair: a solo player moves to `team`; local 2P and AI vs AI stay on Team 0.
+   */
   public setLocalTeam = (team: Team): void => {
+    let duel = this.config.duelControllers;
+    let next = team;
+    if (this.config.matchMode !== 'online') {
+      if (this.config.matchMode === 'solo') {
+        const player = duel[0] !== 'ai' ? duel[0] : duel[1];
+        duel = team === 0 ? [player, 'ai'] : ['ai', player];
+      }
+      next = duelLocalTeamOf(duel);
+    }
+    const duelChanged = !sameControllers(duel, this.config.duelControllers);
     if (this.config.matchFormat === '2v2') {
       // The 2v2 camera follows the controller grid; this side is the 1v1 one
-      this.localTeam1v1 = team;
+      this.localTeam1v1 = next;
+      if (duelChanged) {
+        this.config = { ...this.config, duelControllers: duel };
+        this.emitChange();
+      }
       return;
     }
-    if (this.config.localTeam === team) return;
+    if (this.config.localTeam === next && !duelChanged) return;
     this.clearTransientInputs();
-    this.config = { ...this.config, localTeam: team };
+    this.config = { ...this.config, localTeam: next, duelControllers: duel };
+    this.emitChange();
+  };
+
+  /**
+   * Offline 1v1: puts `controller` on Blue (0) or Red (1). AI may drive both sides; P1 and P2 one
+   * each at most, as in a 2v2 (assignSlotController: moving a player leaves the old side to the AI,
+   * onto the other player they swap). The match mode and the local team follow the new pair.
+   */
+  public setDuelController = (team: Team, controller: SlotController): void => {
+    if (this.config.matchMode === 'online') return;
+    const next = assignSlotController(this.config.duelControllers, team, controller);
+    const duel: DuelControllers = [next[0], next[1]];
+    if (sameControllers(duel, this.config.duelControllers)) return;
+    this.clearTransientInputs();
+    const localTeam = duelLocalTeamOf(duel);
+    const twoVsTwo = this.config.matchFormat === '2v2';
+    if (twoVsTwo) this.localTeam1v1 = localTeam;
+    this.config = {
+      ...this.config,
+      duelControllers: duel,
+      matchMode: duelModeOf(duel),
+      localTeam: twoVsTwo ? this.config.localTeam : localTeam,
+    };
     this.emitChange();
   };
 
@@ -480,37 +573,15 @@ export class GameInputController {
         computeAiInput(state, 1, SIMULATION_STEP_SEC, this.config.aiDifficulty),
       ];
     } else if (matchMode === 'local2p') {
-      const p1KeyMove =
-        (this.pressedCodes.has('KeyD') ? 1 : 0) -
-        (this.pressedCodes.has('KeyA') ? 1 : 0);
-      const p2KeyMove =
-        (this.pressedCodes.has('ArrowRight') ? 1 : 0) -
-        (this.pressedCodes.has('ArrowLeft') ? 1 : 0);
-
-      // Team 0 sits at the bottom; Team 1 sits at the top facing a 180°-flipped HUD,
-      // so Team 1's pad-right (+1) corresponds to physical screen-left (-1).
-      const p1Touch = this.touch[0];
-      const p2Touch = this.touch[1];
-      const p1MoveScreen = p1KeyMove !== 0 ? p1KeyMove : p1Touch.moveX;
-      const p2MoveScreen = p2KeyMove !== 0 ? p2KeyMove : -p2Touch.moveX;
-
-      const p1Input: PlayerInput = {
-        moveX: clampUnit(p1MoveScreen * mirrorFactor),
-        ult: this.isCodeActive('KeyE') || this.isTouchUltActive(0),
-        taunt: keyTaunt('KeyR') ?? p1Touch.pendingTaunt,
-        q: classic && (this.isCodeActive('KeyQ') || p1Touch.q),
-        w: classic && (this.isCodeActive('KeyW') || p1Touch.w),
-      };
-
-      const p2Input: PlayerInput = {
-        moveX: clampUnit(p2MoveScreen * mirrorFactor),
-        ult: this.isCodeActive('KeyP') || this.isTouchUltActive(1),
-        taunt: keyTaunt('KeyU') ?? p2Touch.pendingTaunt,
-        q: classic && (this.isCodeActive('KeyI') || p2Touch.q),
-        w: classic && (this.isCodeActive('KeyO') || p2Touch.w),
-      };
-
-      result = [p1Input, p2Input];
+      // Each side takes its own player's keys, whichever side that is (P1: A/D + Q W E, R taunt;
+      // P2: ←/→ + I O P, U taunt). Team 0's touch HUD sits at the bottom; Team 1's at the top,
+      // turned 180°, so Team 1's pad-right (+1) is physical screen-left (-1).
+      const duel = this.config.duelControllers;
+      const topTouch = this.touch[1];
+      result = [
+        this.teamPlayerInput(duel[0] === 'p2' ? 'p2' : 'p1', true, mirrorFactor, this.touch[0]),
+        this.teamPlayerInput(duel[1] === 'p1' ? 'p1' : 'p2', true, mirrorFactor, { ...topTouch, moveX: -topTouch.moveX }),
+      ];
     } else if (controlMode === 'mobile') {
       const localInput: PlayerInput = {
         moveX: clampUnit(localTouch.moveX * mirrorFactor),
@@ -519,6 +590,12 @@ export class GameInputController {
         q: classic && localTouch.q,
         w: classic && localTouch.w,
       };
+      const botTeam: Team = localTeam === 0 ? 1 : 0;
+      const botInput = computeAiInput(state, botTeam, SIMULATION_STEP_SEC, this.config.aiDifficulty);
+      result = localTeam === 0 ? [localInput, botInput] : [botInput, localInput];
+    } else if (matchMode === 'solo' && this.config.duelControllers[localTeam] === 'p2') {
+      // P2 alone against the AI plays P2's own keys (←/→ + I O P, U taunt), as in a 2v2
+      const localInput = this.teamPlayerInput('p2', false, mirrorFactor, localTouch);
       const botTeam: Team = localTeam === 0 ? 1 : 0;
       const botInput = computeAiInput(state, botTeam, SIMULATION_STEP_SEC, this.config.aiDifficulty);
       result = localTeam === 0 ? [localInput, botInput] : [botInput, localInput];
@@ -613,19 +690,19 @@ export class GameInputController {
   private syncUltPressed(): void {
     const { matchMode, localTeam } = this.config;
     const classic = this.config.gameplayMode === 'classic';
-    const p1Keys: readonly string[] =
-      matchMode === 'local2p' ? ['KeyE'] : classic ? ULT_CODES : SOLO_ULT_CODES;
+    const soloKeys: readonly string[] = classic ? ULT_CODES : SOLO_ULT_CODES;
     const p2Keys: readonly string[] = ['KeyP'];
+    const duel = this.config.duelControllers;
+    const anyPressed = (codes: readonly string[]) => codes.some((c) => this.pressedCodes.has(c));
+    /** A 1v1 side's Ultimate keys: each player's own in local 2P, else the local player's (P2 alone: P) */
+    const sideKeys = (team: Team): readonly string[] => {
+      if (matchMode === 'local2p') return duel[team] === 'p2' ? p2Keys : ['KeyE'];
+      if (team !== localTeam) return [];
+      return matchMode === 'solo' && duel[team] === 'p2' ? p2Keys : soloKeys;
+    };
 
-    const t0 =
-      this.touch[0].ultHeld ||
-      ((matchMode === 'local2p' || localTeam === 0) &&
-        p1Keys.some((c) => this.pressedCodes.has(c)));
-    const t1 =
-      this.touch[1].ultHeld ||
-      (matchMode === 'local2p'
-        ? p2Keys.some((c) => this.pressedCodes.has(c))
-        : localTeam === 1 && p1Keys.some((c) => this.pressedCodes.has(c)));
+    const t0 = this.touch[0].ultHeld || anyPressed(sideKeys(0));
+    const t1 = this.touch[1].ultHeld || anyPressed(sideKeys(1));
 
     // 2v2: each local player's own Ultimate keys, plus the touch button for the player the camera follows
     const controllers = this.config.slotControllers;

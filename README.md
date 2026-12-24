@@ -48,7 +48,7 @@ Open http://localhost:5173. The game runs without any setup. Online play works b
 
 ### Gameplay modes
 
-Pick the mode with the **Auto / Classic** toggle on the main menu or on Warrior Select.
+Pick the mode with the **Auto / Classic** toggle on the main menu. Online, the host's choice applies to both players.
 
 | Mode | Engine id | You control | Everything else |
 |---|---|---|---|

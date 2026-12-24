@@ -5,12 +5,13 @@ import { Vector3, type PerspectiveCamera as PerspectiveCameraImpl } from 'three'
 import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
-import { STAGE_CAM_DISTANCE, STAGE_CAM_HEIGHT, STAGE_LOOK_Y, STAGE_Z } from './turntable';
+import { cameraView, turnAboutCourt, viewAzimuthFor } from './cameraView';
+import { STAGE_Z, stageFrame } from './turntable';
 
 const REFERENCE_PORTRAIT_ASPECT = 9 / 16;
 const HORIZONTAL_TELEPHOTO_FOV_DEG = 34;
 
-/** Tabletop combat framing (before localTeam mirroring) */
+/** Tabletop combat framing (behind Blue's half, before turning to the local team) */
 const TABLE_HEIGHT = 21;
 const TABLE_DISTANCE = 15.5;
 /** A 2v2's wider court: the tabletop camera pulls back this much more so both side walls stay in view */
@@ -24,7 +25,7 @@ export interface CameraRigProps {
 /**
  * Persistent camera director for every screen:
  * - menu: slow cinematic orbit above the sunlit court
- * - select: versus shot of both warriors on their pedestals
+ * - select: versus shot of the warriors on their pedestals, always from Blue's side
  * - countdown / playing / ended: Clash-style tabletop view with trauma shake
  *   and a gentle KO zoom
  * Glides between framings inside useFrame (zero React re-renders).
@@ -46,6 +47,8 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
   const targetLookRef = useRef(new Vector3());
   const initializedRef = useRef(false);
   const orbitAngleRef = useRef(0);
+  /** The view's turn about the court (see cameraView), gliding with the framing */
+  const azimuthRef = useRef(0);
 
   useEffect(() => {
     const addShake = (intensity: number, dirX?: number) => {
@@ -130,7 +133,10 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
     }
 
     const { phase } = session.getFlow();
-    const mirrorZ = localTeam === 0 ? 1 : -1;
+    // Framings are built behind Blue's half (+Z) and then turned to the view's azimuth: Warrior
+    // Select always stays on Blue's side (Blue left, Red right, whoever plays which side); the menu
+    // and the match sit behind the local team, so starting a match as Red swings round the court.
+    const targetAzimuth = viewAzimuthFor(phase, localTeam);
     const targetPos = targetPosRef.current;
     const targetLook = targetLookRef.current;
     let glideRate = 2.4;
@@ -138,22 +144,23 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
     if (phase === 'menu' || phase === 'lobby') {
       orbitAngleRef.current += delta * (lessAnim ? 0.04 : 0.11);
       const a = orbitAngleRef.current;
-      targetPos.set(Math.sin(a) * 12.5, 8.2, Math.cos(a) * 12.5 * mirrorZ);
+      targetPos.set(Math.sin(a) * 12.5, 8.2, Math.cos(a) * 12.5);
       targetLook.set(0, 0.4, 0);
       glideRate = 1.6;
     } else if (phase === 'select') {
-      // Versus shot: both pedestals side by side, seen from behind the local half
-      targetPos.set(0, STAGE_CAM_HEIGHT, (STAGE_Z + STAGE_CAM_DISTANCE) * mirrorZ);
-      targetLook.set(0, STAGE_LOOK_Y, STAGE_Z * mirrorZ);
+      // Versus shot: the pedestals side by side (a 2v2's four warriors from further back)
+      const frame = stageFrame(session.simulation.getState().fighters.length);
+      targetPos.set(0, frame.height, STAGE_Z + frame.distance);
+      targetLook.set(0, frame.lookY, STAGE_Z);
       glideRate = 2.8;
     } else {
       const koBlendTarget = !lessAnim && phase === 'ended' ? 1 : 0;
       koZoomBlendRef.current += (koBlendTarget - koZoomBlendRef.current) * Math.min(1, delta * 3.5);
       const zoom = (1 - koZoomBlendRef.current * 0.085) * (session.simulation.isTeamMatch() ? TEAM_TABLE_PULLBACK : 1);
-      targetPos.set(0, TABLE_HEIGHT * zoom, TABLE_DISTANCE * mirrorZ * zoom);
-      // Shift look target toward the local side (+mirrorZ) so the court sits higher on screen,
+      targetPos.set(0, TABLE_HEIGHT * zoom, TABLE_DISTANCE * zoom);
+      // Shift look target toward the local side so the court sits higher on screen,
       // clearing the bottom HUD and skill buttons on mobile portrait viewports.
-      targetLook.set(0, 0, 0.95 * mirrorZ * (1 - koZoomBlendRef.current * 0.65));
+      targetLook.set(0, 0, 0.95 * (1 - koZoomBlendRef.current * 0.65));
       glideRate = 2.6;
     }
     if (phase !== 'ended') {
@@ -165,12 +172,19 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
     if (!initializedRef.current) {
       camPos.copy(targetPos);
       look.copy(targetLook);
+      azimuthRef.current = targetAzimuth;
       initializedRef.current = true;
     } else {
       const k = 1 - Math.exp(-delta * glideRate);
       camPos.lerp(targetPos, k);
       look.lerp(targetLook, k);
+      azimuthRef.current += (targetAzimuth - azimuthRef.current) * k;
+      if (Math.abs(targetAzimuth - azimuthRef.current) < 1e-4) azimuthRef.current = targetAzimuth;
     }
+    const azimuth = azimuthRef.current;
+    cameraView.azimuth = azimuth;
+    const [camX, camZ] = turnAboutCourt(camPos.x, camPos.z, azimuth);
+    const [lookX, lookZ] = turnAboutCourt(look.x, look.z, azimuth);
 
     // Trauma shake + directional kick on top of the glide
     let offsetX = 0;
@@ -190,8 +204,8 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
       if (Math.abs(kickZRef.current) < 0.002) kickZRef.current = 0;
     }
 
-    cam.position.set(camPos.x + offsetX, camPos.y + offsetY, camPos.z + offsetZ);
-    cam.lookAt(look.x + offsetX * 0.35, look.y, look.z);
+    cam.position.set(camX + offsetX, camPos.y + offsetY, camZ + offsetZ);
+    cam.lookAt(lookX + offsetX * 0.35, look.y, lookZ);
   });
 
   return (

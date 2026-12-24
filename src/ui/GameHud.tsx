@@ -1144,10 +1144,17 @@ export function GameHud({
   const onlineLink = matchMode === 'online' && online ? online : null;
   /** You vs one rival (AI or online): keyboard scheme, Victory / Defeat wording */
   const soloLike = matchMode === 'solo' || onlineLink !== null;
-  const opponentTag = spectate ? 'AI' : onlineLink ? 'RIVAL' : matchMode === 'local2p' ? (opponentTeam === 0 ? 'P1' : 'P2') : 'AI';
-  const localTag = spectate ? 'AI' : matchMode === 'local2p' ? (localTeam === 0 ? 'P1' : 'P2') : 'YOU';
+  const { duelControllers } = inputConfig;
+  /** Local 2P: who plays a side (P1 or P2, either way round) */
+  const sideTag = (team: Team) => (duelControllers[team] === 'p2' ? 'P2' : 'P1');
+  const opponentTag = spectate ? 'AI' : onlineLink ? 'RIVAL' : matchMode === 'local2p' ? sideTag(opponentTeam) : 'AI';
+  const localTag = spectate ? 'AI' : matchMode === 'local2p' ? sideTag(localTeam) : 'YOU';
+  /** P2 alone against the AI plays P2's own keys */
+  const soloP2 = matchMode === 'solo' && duelControllers[localTeam] === 'p2';
 
-  const keyHint = classic
+  const keyHint = soloP2
+    ? teamKeyHint('p2', false, classic)
+    : classic
     ? soloLike
       ? `A/D or ←/→ move • Q/W skills • Space/E ${localFighter.ultName} • R taunt`
       : 'P1: A/D + Q W E (R taunt) • P2: ←/→ + I O P (U taunt)'
@@ -1281,7 +1288,7 @@ export function GameHud({
             session={session}
             classic={classic}
             mobile={mobile}
-            ultKeyLabel={matchMode === 'local2p' ? 'E' : 'Space/E'}
+            ultKeyLabel={matchMode === 'local2p' ? (sideTag(localTeam) === 'P2' ? 'P' : 'E') : soloP2 ? 'P' : 'Space/E'}
             interactive={!spectate}
             ultPressed={ultPressedByTeam[localTeam]}
             lessAnimation={lessAnimation}

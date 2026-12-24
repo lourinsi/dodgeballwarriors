@@ -26,7 +26,7 @@ import { isSlowed } from '../../engine/movement';
 import { showsUltReady } from '../../engine/ultReady';
 import { siphonScale } from '../../engine/warriors/demzo';
 import { STANDARD_TAUNT_DURATION_SEC } from '../../engine/warriors/standardKit';
-import { STAGE_SCALE, STAGE_TOP_Y, stagePose, turntable } from '../turntable';
+import { STAGE_TOP_Y, stagePose, turntable } from '../turntable';
 
 /**
  * Animated joints every warrior rig exposes to the shared WarriorShell.
@@ -373,22 +373,20 @@ export function WarriorShell({
     if (!fighter) return;
     if (!root) return;
 
-    // Warrior Select: glide onto the showcase pedestal (presentation only)
+    // Warrior Select: glide onto the showcase pedestal (presentation only). Blue's always stand on
+    // the left and Red's on the right; a 2v2 team's two warriors share their team's pedestal.
     const stageBlend = turntable.blend;
-    // A 2v2 team's pedestal shows one warrior at a time (the one being picked): its teammate waits
-    // off stage until the match starts, then glides from the pedestal to its own spot
-    const offStage = stageBlend > 0.001 && turntable.selecting && turntable.shownSlot[team] !== slot;
-    const hideForRandom = (stageBlend > 0.001 && turntable.random[team]) || offStage;
+    const hideForRandom = stageBlend > 0.001 && turntable.random[slot];
     root.visible = !hideForRandom;
-    const selectHovered = stageBlend > 0.5 && turntable.hovered[team] && !hideForRandom;
+    const selectHovered = stageBlend > 0.5 && turntable.hovered[slot] && !hideForRandom;
     let stageYaw = 0;
     if (stageBlend > 0.001) {
-      const targetHover = turntable.hovered[team] ? 1 : turntable.activeTeam === team ? 0.28 : 0;
+      const targetHover = turntable.hovered[slot] ? 1 : turntable.activeSlot === slot ? 0.28 : 0;
       hoverBlendRef.current += (targetHover - hoverBlendRef.current) * Math.min(1, delta * 10);
-      const pose = stagePose(team, turntable.localTeam);
+      const pose = stagePose(slot, state.fighters.length);
       const k = stageBlend * stageBlend * (3 - 2 * stageBlend);
       root.position.set(fighter.x + (pose.x - fighter.x) * k, STAGE_TOP_Y * k, fighter.z + (pose.z - fighter.z) * k);
-      root.scale.setScalar((1 + (STAGE_SCALE - 1) * k) * (1 + hoverBlendRef.current * 0.1));
+      root.scale.setScalar((1 + (pose.scale - 1) * k) * (1 + hoverBlendRef.current * 0.1));
       stageYaw = pose.yawOffset * k;
     } else {
       hoverBlendRef.current = 0;
@@ -509,7 +507,7 @@ export function WarriorShell({
           sy = 1 - throwPunch * 0.06;
         }
 
-        const showcaseYaw = stageYaw + turntable.yaw[team];
+        const showcaseYaw = stageYaw + turntable.yaw[slot];
         body.position.y = 0;
         body.rotation.set(
           throwPunch * 0.28 + jumpPitch + hitWobble,
