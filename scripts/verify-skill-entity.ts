@@ -137,6 +137,9 @@ import {
   verifyRequiemTentacleSlapRender,
   verifyRequiemUniversalSpawner,
   verifyStatusLabelsAndDescriptions,
+  verifyBoarMudPuddle,
+  verifyBoarRageParry,
+  verifyBoarRageSlows,
   verifyTeamAiTraining,
   verifyTeamControllers,
   verifyTeamCourt,
@@ -9486,6 +9489,18 @@ export async function main(): Promise<number> {
     runTest(
       'Status-label & description audit: Boar never falsely shows regen, active regen/burning/yarnTangled/requiem/linger flags match simulation, descriptions match constants',
       verifyStatusLabelsAndDescriptions,
+    );
+    runTest(
+      "Boar's Mud Puddle: only a raging Mud Throw leaves one, on an enemy, the back wall or its blocker, 0 damage, 50% slow inside, full speed on exit & expiry, no stacking, no rng, 2v2, snapshots & replays, drawn to its exact radius",
+      verifyBoarMudPuddle,
+    );
+    runTest(
+      "Boar's Rage & slows: the press lifts them all until he is home, none on the dashes, half speed in the middle (new ones work) and while swollen after",
+      verifyBoarRageSlows,
+    );
+    runTest(
+      "Boar's Rage parry: every attack met charging in & home, no hit limit, ownership flip on Boar's own numbers, dash unchanged, Requiem strip / boost, replays",
+      () => verifyBoarRageParry(),
     );
     runTest(
       `Skeleton Ball: straight throw, a hit knocked back ${hop} into its Skeleton, passing through enemy shots, back-wall shatter (skull bounce ${bounce}), side-wall shatter (skull hop ${hop}), Flick & Aegis returns`,

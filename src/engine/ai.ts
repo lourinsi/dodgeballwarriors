@@ -51,6 +51,7 @@ import {
   CAT_YARN_PATCH_LOB_DURATION_SEC,
 } from './warriors/constants/cat_skills';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from './movement';
+import { isBoarRageDashing } from './warriors/boar';
 import { aiCourtOf, courtLandmarkX } from './court';
 import {
   TAUNT_CYCLE,
@@ -861,10 +862,10 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   const hunterClose = hunterAtUs(skeletonReads);
   // Enemy Cat's Tangled Yarn Patch (50% slow and a 1 HP burn tick every 0.5s inside, its lob
   // telegraphed where it lands): kept out of when no ball needs dodging, and a cost when picking
-  // where to dodge one (never a reason to take a ball). A raging Boar shrugs off its slow; a
+  // where to dodge one (never a reason to take a ball). A Boar on his Rage dashes shrugs off its slow; a
   // Witch holding her Ritual Circle stays in it.
   const yarnPatch =
-    aiHud.boarRaging || (warriorId === 'witch' && ai.witchRitualActive) ? null : enemyYarnPatch(state, aiTeam);
+    isBoarRageDashing(ai) || (warriorId === 'witch' && ai.witchRitualActive) ? null : enemyYarnPatch(state, aiTeam);
   const classicTradeAllowed =
     state.gameplayMode === 'classic' &&
     aiLoadout.E !== 'requiem' &&

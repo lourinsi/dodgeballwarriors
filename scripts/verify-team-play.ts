@@ -21,6 +21,7 @@ import {
   ARENA_HALF_LENGTH,
   ARENA_HALF_WIDTH,
   ARENA_WIDTH,
+  FIGHTER_MOVE_SPEED,
   FIGHTER_RADIUS,
   P1_BASELINE_Z,
   P2_BASELINE_Z,
@@ -29,6 +30,7 @@ import {
   SIMULATION_STEP_SEC,
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
+  SLOW_SPEED_MULT,
 } from '../src/engine/constants';
 import { aiCourtOf, COURT_1V1, COURT_2V2, spawnXForSlot } from '../src/engine/court';
 import { GameSimulation } from '../src/engine/simulation';
@@ -73,11 +75,27 @@ import {
   type SlotController,
   type Team,
 } from '../src/engine/types';
-import { BOAR_BRAWL_DAMAGE, BOAR_BRAWL_SEC } from '../src/engine/warriors/constants/boar_skills';
+import {
+  BOAR_BRAWL_DAMAGE,
+  BOAR_BRAWL_SEC,
+  BOAR_MUD_PUDDLE_DURATION_SEC,
+  BOAR_MUD_PUDDLE_RADIUS,
+  BOAR_MUD_PUDDLE_SLOW_MULT,
+  BOAR_RAGE_DEFLECT_SPEED_MULT,
+  BOAR_RAGE_HOLD_Z,
+  BOAR_RAGE_PARRY_BASE_DEG,
+  BOAR_RAGE_PARRY_EDGE_DEG,
+  BOAR_RAGE_PARRY_OFFSET_DEG,
+  BOAR_RAGE_PARRY_WALL_BOUNCES,
+  BOAR_RAGE_MOVE_SPEED_MULT,
+  BOAR_RAGE_SWELL_AFTER_SEC,
+  BOAR_RAGE_SWELL_MOVE_SPEED_MULT,
+} from '../src/engine/warriors/constants/boar_skills';
 import {
   CAT_YARN_PATCH_DURATION_SEC,
   CAT_YARN_PATCH_HALF_WIDTH,
   CAT_YARN_PATCH_LOB_DURATION_SEC,
+  CAT_YARN_PATCH_SLOW_MULT,
 } from '../src/engine/warriors/constants/cat_skills';
 import {
   HELLFIRE_END_HALF_WIDTH,
@@ -91,7 +109,7 @@ import {
   SIPHON_HEAL,
   SIPHON_RANGE,
 } from '../src/engine/warriors/constants/demzo_skills';
-import { FLICK_MAX_BOUNCES, INK_BASE_DAMAGE, TENTACLE_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/hentopius_skills';
+import { FLICK_MAX_BOUNCES, INK_BASE_DAMAGE, INK_SLOW_PER_STACK, TENTACLE_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/hentopius_skills';
 import {
   SOLAR_WIND_BURN_SIZE,
   SOLAR_WIND_RADIUS,
@@ -175,6 +193,18 @@ import {
   godsHandRequiemWisp,
   type GodsHandRequiemFrame,
 } from '../src/scene/godsHandRequiemVisuals';
+import {
+  MUD_BLOBS,
+  MUD_BREAK_SEC,
+  MUD_CLODS,
+  MUD_DROPS,
+  mudBurstZ,
+  mudClodFrame,
+  mudDropFrame,
+  mudPuddleFrame,
+  mudSurface,
+  type MudBit,
+} from '../src/scene/mudPuddleVisuals';
 import { stagePedestal, stagePose } from '../src/scene/turntable';
 import {
   REQUIEM_BOOST_POP_SEC,
@@ -7481,4 +7511,756 @@ export function verifyStatusLabelsAndDescriptions(): string {
   }
 
   return `Status labels & descriptions: ${report.join('; ')}`;
+}
+
+const PRESS_Q: PlayerInput = { ...IDLE, q: true };
+
+/** A 1v1 on the playing phase, Classic unless asked (nothing fires by itself) */
+function duelRig(lineup: readonly [string, string], mode: GameplayMode = 'classic'): { sim: Sim; f: FighterState[] } {
+  const sim = new GameSimulation(lineup);
+  sim.reset(lineup, 'playing', mode);
+  sim.drainEvents();
+  return { sim, f: [sim.getFighterById(0), sim.getFighterById(1)] };
+}
+
+const puddlesOf = (sim: Sim) => sim.getState().mudPuddles;
+const puddleEvents = (events: readonly SimEvent[]) => events.filter((e) => e.type === 'mud_puddle');
+
+/** `boar` hurls a raging boulder from where he stands (raging for the throw alone: no dash, no hold) */
+function throwRageMud(sim: Sim, boar: FighterState): Projectile {
+  clearHitstop(sim);
+  boar.qCooldown = boar.throwLockout = 0;
+  boar.boarRageTimer = 1;
+  const before = new Set(sim.getState().projectiles);
+  stepTicks(sim, 1, { [boar.id]: PRESS_Q });
+  boar.boarRageTimer = 0;
+  const boulder = sim.getState().projectiles.find((p) => ownerSlotOf(p) === boar.id && !before.has(p));
+  assert.ok(boulder?.rageMud && boulder.leavesMud, 'A raging boulder, with mud to leave');
+  return boulder;
+}
+
+/** Steps past any freeze until one live tick has run */
+function liveTick(sim: Sim, inputs: InputsBySlot = {}): SimEvent[] {
+  const t0 = sim.getState().tick;
+  return stepUntil(sim, 30, () => sim.getState().tick > t0, inputs);
+}
+
+/** digestOf by value: a snapshot's round trip through JSON may list a shot's optional fields in another order */
+function valueDigestOf(sim: Sim, events: readonly SimEvent[]): string {
+  const byKey = (_key: string, value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : value;
+  return createHash('sha1').update(JSON.stringify([sim.exportSnapshot(), events], byKey)).digest('hex');
+}
+
+/**
+ * One scripted match three ways (fresh, on a reused simulation, and a guest taking over from a JSON
+ * snapshot at `snapAt`): every step's snapshot and events, and the seeded RNG, must hold the same values.
+ */
+function assertReplays(lineup: readonly string[], mode: GameplayMode, ticks: number, snapAt: number, script: (t: number) => InputsBySlot, label: string): GameStateSnapshot {
+  const play = (sim: Sim, from: number, onStep?: (t: number) => void) => {
+    const digests: string[] = [];
+    for (let t = from; t < ticks; t++) {
+      sim.stepWithInputs(slotInputs(lineup.length, script(t)), DT);
+      digests.push(valueDigestOf(sim, sim.drainEvents()));
+      onStep?.(t);
+    }
+    return digests;
+  };
+  const start = (sim: Sim) => {
+    sim.reset(lineup as Lineup, 'playing', mode);
+    sim.drainEvents();
+    return sim;
+  };
+  let snap = '';
+  const first = start(new GameSimulation(lineup as Lineup));
+  const fresh = play(first, 0, (t) => {
+    if (t === snapAt) snap = JSON.stringify(first.exportSnapshot());
+  });
+  const used = new GameSimulation(['boar', 'witch']);
+  used.reset(['boar', 'witch'], 'playing', 'standard');
+  stepTicks(used, 150);
+  const again = start(used);
+  assertSameRun(fresh, play(again, 0), `${label}: fresh vs reset`);
+  assert.equal(again.getState().rngState, first.getState().rngState, `${label}: same rngState`);
+  const guest = start(new GameSimulation(lineup as Lineup));
+  guest.applySnapshot(JSON.parse(snap));
+  guest.drainEvents();
+  assertSameRun(play(guest, snapAt + 1), fresh.slice(snapAt + 1), `${label}: snapshot guest`);
+  assert.equal(guest.getState().rngState, first.getState().rngState, `${label}: guest rngState`);
+  return JSON.parse(snap) as GameStateSnapshot;
+}
+
+/**
+ * 29. Boar's Mud Throw (Q), thrown while raging and only then, leaves a Mud Puddle where it hits an enemy
+ * warrior or the back wall (inside the side walls, no deeper than the baselines) or where a Mr. Eyeball or a
+ * Bone Wall stops it (one it smashes through does not). It deals no damage and slows enemies inside
+ * to BOAR_MUD_PUDDLE_SLOW_MULT (never stacking; not his side, an airborne Cat or a dashing Boar) until they
+ * step out or it dries up after BOAR_MUD_PUDDLE_DURATION_SEC. It draws no random number, travels in
+ * snapshots, and is drawn over exactly that radius for exactly that long.
+ */
+export function verifyBoarMudPuddle(): string {
+  const R = BOAR_MUD_PUDDLE_RADIUS;
+  assert.equal(BOAR_MUD_PUDDLE_SLOW_MULT, 0.5, 'Mud Puddle: a 50% slow');
+  const lifeTicks = Math.ceil((BOAR_MUD_PUDDLE_DURATION_SEC - 1e-6) / DT);
+  const foeBaseline = (team: Team) => (team === 0 ? P2_BASELINE_Z : P1_BASELINE_Z);
+
+  for (const team of [0, 1] as const) {
+    const lineup = team === 0 ? (['boar', 'cat'] as const) : (['cat', 'boar'] as const);
+    const foeId = team === 0 ? 1 : 0;
+    const label = `team ${team}`;
+
+    // (a) An enemy hit: one puddle at the impact, then 0 damage over its whole life, 50% slow inside
+    {
+      const { sim, f } = duelRig(lineup);
+      const [boar, cat] = [f[team], f[foeId]];
+      const rng = sim.getState().rngState;
+      const run: InputsBySlot = { [foeId]: { ...IDLE, moveX: 1 } };
+      liveTick(sim, run);
+      const fullSpeed = cat.vx;
+      assert.ok(fullSpeed > 0, `${label}: the Cat walks`);
+      cat.x = boar.x = 0;
+      throwRageMud(sim, boar);
+      const events = stepUntil(sim, 120, () => puddlesOf(sim).length > 0);
+      const hit = events.find((e): e is HitEvent => e.type === 'hit');
+      assert.ok(hit, `${label}: the boulder hit`);
+      const splash = puddleEvents(events);
+      assert.equal(splash.length, 1, `${label}: one puddle from the hit`);
+      const [puddle] = puddlesOf(sim);
+      assert.deepEqual([puddle.x, puddle.z, puddle.ownerTeam], [hit.x, hit.z, team], `${label}: at the impact, for Boar's side`);
+      assert.equal(puddle.ownerSlot, undefined, '1v1: no 2v2 slot');
+      clearHitstop(sim);
+      const hp = cat.hp;
+      let live = 0;
+      while (puddlesOf(sim).includes(puddle) && live < lifeTicks + 10) {
+        cat.x = puddle.x;
+        const step = liveTick(sim, run);
+        live += 1;
+        assert.equal(step.filter((e) => e.type === 'hit').length, 0, `${label}: the puddle never hits`);
+        if (live > 1 && puddlesOf(sim).includes(puddle)) {
+          close(cat.vx, fullSpeed * BOAR_MUD_PUDDLE_SLOW_MULT, `${label}: 50% slower inside`);
+          assert.equal(sim.getState().fightersHud[foeId].inMudPuddle, true, 'HUD: in a puddle');
+          assert.equal(sim.getState().fightersHud[foeId].slowed, true, 'HUD: slowed');
+        }
+      }
+      assert.equal(cat.hp, hp, `${label}: 0 damage over its whole life`);
+      assert.equal(live, lifeTicks, `${label}: gone after BOAR_MUD_PUDDLE_DURATION_SEC`);
+      assert.equal(puddlesOf(sim).length, 0, `${label}: nothing left behind`);
+      cat.x = puddle.x;
+      liveTick(sim, run);
+      close(cat.vx, fullSpeed, `${label}: full speed once it dried up`);
+      assert.equal(sim.getState().fightersHud[foeId].slowed, false, 'HUD: no longer slowed');
+      assert.equal(sim.getState().rngState, rng, `${label}: no random draw`);
+    }
+
+    // (b) The back wall: across the enemy's line, the whole puddle inside the side walls; walking out of it
+    for (const x of [0, PLAYER_MAX_X, PLAYER_MIN_X]) {
+      const { sim, f } = duelRig(lineup);
+      const [boar, cat] = [f[team], f[foeId]];
+      boar.x = x;
+      // (aimed at her spot as he throws; then she is gone from it)
+      cat.x = x;
+      throwRageMud(sim, boar);
+      cat.x = x > 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
+      const events = stepUntil(sim, 240, () => puddlesOf(sim).length > 0);
+      assert.equal(events.filter((e) => e.type === 'hit').length, 0, `${label}: it missed`);
+      assert.equal(puddleEvents(events).length, 1, `${label}: one puddle off the back wall`);
+      const [puddle] = puddlesOf(sim);
+      assert.equal(puddle.z, foeBaseline(team), `${label}: on the enemy's baseline`);
+      assert.ok(Math.abs(puddle.x) + R <= COURT_1V1.halfWidth + 1e-9, `${label}: inside the side walls`);
+      assert.ok(Math.abs(puddle.x - x) <= 0.5 + R, `${label}: where it went out`);
+      // In, then a step past its edge
+      cat.x = puddle.x;
+      liveTick(sim);
+      assert.equal(cat.inMudPuddle, true, `${label}: standing in it`);
+      const out = puddle.x > 0 ? -1 : 1;
+      cat.x = puddle.x + out * (R - 1e-6);
+      liveTick(sim);
+      assert.equal(cat.inMudPuddle, true, `${label}: up to its very edge`);
+      cat.x = puddle.x + out * (R + 1e-6);
+      liveTick(sim);
+      assert.equal(cat.inMudPuddle, false, `${label}: not past it`);
+      liveTick(sim, { [foeId]: { ...IDLE, moveX: out } });
+      close(Math.abs(cat.vx), FIGHTER_MOVE_SPEED, `${label}: full speed at once outside`);
+      assert.equal(puddlesOf(sim).length, 1, `${label}: still there`);
+    }
+  }
+
+  // (c) Overlapping puddles never stack; his own side, an airborne Cat and a Boar on his Rage dashes are not slowed
+  {
+    const { sim, f } = duelRig(['boar', 'cat']);
+    const [boar, cat] = f;
+    for (let i = 0; i < 2; i++) {
+      cat.x = 0;
+      throwRageMud(sim, boar);
+      cat.x = PLAYER_MIN_X;
+      stepTicks(sim, 10);
+    }
+    stepUntil(sim, 240, () => puddlesOf(sim).length >= 2);
+    assert.equal(puddlesOf(sim).length, 2, 'Two throws, two puddles');
+    cat.x = puddlesOf(sim)[0].x;
+    liveTick(sim);
+    liveTick(sim, { 1: { ...IDLE, moveX: 1 } });
+    close(cat.vx, FIGHTER_MOVE_SPEED * BOAR_MUD_PUDDLE_SLOW_MULT, 'Two under her: still 50%');
+    boar.z = puddlesOf(sim)[0].z;
+    boar.x = puddlesOf(sim)[0].x;
+    liveTick(sim);
+    assert.equal(boar.inMudPuddle, false, 'Never his own side');
+    cat.x = puddlesOf(sim)[0].x;
+    sim.startJump(cat, 1);
+    liveTick(sim);
+    assert.equal(cat.inMudPuddle, false, 'Not while she is in the air');
+    sim.reset(['boar', 'cat'], 'playing', 'classic');
+    assert.equal(puddlesOf(sim).length, 0, 'A reset clears them');
+  }
+  {
+    const { sim, f } = duelRig(['boar', 'boar']);
+    throwRageMud(sim, f[0]);
+    f[1].x = PLAYER_MIN_X;
+    stepUntil(sim, 240, () => puddlesOf(sim).length > 0);
+    f[1].x = puddlesOf(sim)[0].x;
+    liveTick(sim);
+    assert.equal(f[1].inMudPuddle, true, 'A calm Boar in it');
+    f[1].ultCooldown = 0;
+    stepTicks(sim, 1, { 1: CAST_E });
+    liveTick(sim, { 1: { ...IDLE, moveX: 1 } });
+    assert.equal(f[1].inMudPuddle, false, 'Charging out of it');
+    close(f[1].vx, FIGHTER_MOVE_SPEED, 'The mud has no hold on a Rage dash');
+  }
+
+  // (d) Blocked, it splashes where it was stopped; smashing through, only where it ends
+  {
+    // Two Mr. Eyeballs in its way: through the first, stopped by the second
+    const { sim, f } = duelRig(['boar', 'witch']);
+    assert.ok(sim.summonWinion(f[1]) && sim.summonWinion(f[1]), 'Two Mr. Eyeballs');
+    const guards = sim.getState().winions.filter((w) => w.active);
+    const boulder = throwRageMud(sim, f[0]);
+    f[1].x = PLAYER_MAX_X;
+    const at = () => {
+      const w = guards.find((g) => g.active);
+      if (w) [w.x, w.z] = [boulder.x, -3];
+      for (const g of guards) if (g !== w && g.active) g.x = PLAYER_MIN_X;
+    };
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 240 && alive(sim, boulder); i++) {
+      at();
+      events.push(...stepTicks(sim, 1));
+      if (guards.filter((g) => g.active).length === 1) assert.equal(boulder.damage, 9, 'Halved by the first');
+    }
+    assert.equal(events.filter((e) => e.type === 'winion_death').length, 2, 'It took both');
+    assert.equal(puddlesOf(sim).length, 1, 'One puddle: none off the one it smashed through');
+    close(puddlesOf(sim)[0].z, -3, 'Where the second stopped it');
+  }
+  for (const [damage, stops] of [[9, true], [undefined, false]] as const) {
+    // A Bone Wall: a fresh one breaks under a full boulder, and stops one a Mr. Eyeball halved
+    const { sim, f } = duelRig(['boar', 'skelly_belly']);
+    assert.ok(sim.summonBoneWall(f[1]), 'His Bone Wall');
+    const wall = sim.getState().boneWalls.find((w) => w.active)!;
+    f[0].x = f[1].x = wall.x;
+    const boulder = throwRageMud(sim, f[0]);
+    f[1].x = wall.x > 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
+    if (damage !== undefined) boulder.damage = damage;
+    const face = wall.z + wall.halfDepth;
+    stepUntil(sim, 240, () => !alive(sim, boulder));
+    assert.equal(wall.active, stops, stops ? 'The bones held' : 'Smashed');
+    assert.equal(puddlesOf(sim).length, 1, 'One puddle either way');
+    close(puddlesOf(sim)[0].z, stops ? face : P2_BASELINE_Z, stops ? 'On the face that stopped it' : 'On past it, at the back wall');
+  }
+
+  // Never from a boulder thrown calm, on an enemy or the back wall, nor from any other warrior's ball
+  {
+    for (const foeX of [0, PLAYER_MAX_X]) {
+      const { sim, f } = duelRig(['boar', 'cat']);
+      f[0].x = 0;
+      f[1].x = foeX;
+      stepTicks(sim, 1, { 0: PRESS_Q });
+      const boulder = sim.getState().projectiles.find((p) => p.ownerTeam === 0)!;
+      const events = stepUntil(sim, 240, () => !alive(sim, boulder));
+      assert.equal(events.some((e) => e.type === 'hit'), foeX === 0, 'It hit, or went out the back');
+      assert.equal(puddleEvents(events).length, 0, 'A calm boulder leaves no puddle');
+    }
+    const { sim: plain, f: g } = duelRig(['cat', 'boar']);
+    ballAt(plain, g[0], g[1].x, g[1], 2);
+    assert.equal(puddleEvents(stepTicks(plain, 60)).length, 0, "Another warrior's ball leaves none");
+  }
+
+  // (e) 2v2: one boulder over both enemies leaves one puddle, slowing each of them, tagged with his slot
+  {
+    const { sim, f } = teamRig(['cat', 'boar', 'witch', 'cat']);
+    const [a, boar, b] = f;
+    a.x = -0.3;
+    b.x = 0.3;
+    boar.x = 0;
+    const boulder = throwRageMud(sim, boar);
+    boulder.x = 0;
+    boulder.vx = 0;
+    const events = stepUntil(sim, 240, () => puddlesOf(sim).length > 0);
+    assert.equal(events.filter((e) => e.type === 'hit').length, 2, 'It hit both');
+    assert.equal(puddlesOf(sim).length, 1, 'One puddle');
+    assert.equal(ownerSlotOf(puddlesOf(sim)[0]), boar.id, 'His');
+    clearHitstop(sim);
+    liveTick(sim);
+    assert.deepEqual([a.inMudPuddle, b.inMudPuddle, boar.inMudPuddle], [true, true, false], 'Both enemies in it');
+  }
+
+  // (f) Replays, with puddles live in the snapshot the guest takes over from
+  const snap = assertReplays(
+    ['boar', 'cat'],
+    'standard',
+    600,
+    200,
+    (t) => ({ 0: { ...IDLE, moveX: Math.sin(t / 25), ult: t === 60 }, 1: { ...IDLE, moveX: Math.cos(t / 40), ult: t % 240 === 100 } }),
+    'Mud Puddles',
+  );
+  assert.ok((snap.mudPuddles ?? []).length > 0, 'Puddles were live in the snapshot');
+
+  // (g) Drawn: over exactly the radius that slows, from landing to its last tick
+  {
+    const { positions } = mudSurface();
+    let reach = 0;
+    for (let i = 0; i < positions.length; i += 3) reach = Math.max(reach, Math.hypot(positions[i], positions[i + 2]));
+    assert.ok(reach <= R + 1e-9 && reach > R * 0.97, `The mud reaches its radius, never past it (${reach} of ${R})`);
+    assert.equal(mudPuddleFrame(BOAR_MUD_PUDDLE_DURATION_SEC).opacity, 1, 'Plainly there as it lands');
+    for (let age = 0; age < BOAR_MUD_PUDDLE_DURATION_SEC; age += DT) {
+      const { height, spread } = mudPuddleFrame(BOAR_MUD_PUDDLE_DURATION_SEC - age);
+      assert.ok(height > 0 && spread > 0 && spread <= 1, 'Gushing out, never past its radius');
+      if (age > 0.5) assert.ok(spread > 0.99, 'All the way out within half a second');
+    }
+    assert.ok(mudPuddleFrame(DT).opacity > 0.25, 'Still there on its last tick');
+    assert.equal(mudPuddleFrame(0).opacity, 0, 'Gone once it is out');
+    for (const blob of MUD_BLOBS) assert.ok(Math.hypot(blob.x, blob.z) + blob.size <= R + 1e-9, 'Its drips and drops too');
+    // The breaking boulder: whole as it lands, every clod flung out at once and bouncing on the turf, all gone in MUD_BREAK_SEC
+    const bit: MudBit = { x: 0, y: 0, z: 0, size: 0, spin: 0, vx: 0, vy: 0, vz: 0 };
+    assert.equal(mudBurstZ(0), 0, 'Broken on an enemy: over the middle');
+    for (const z of [P1_BASELINE_Z, P2_BASELINE_Z]) assert.ok(mudBurstZ(z) * z > 0, 'Off a back wall: at that wall');
+    for (const burstZ of [0, mudBurstZ(P2_BASELINE_Z)]) {
+      for (let i = 0; i < MUD_CLODS; i++) {
+        assert.ok(mudClodFrame(7, i, 0, burstZ, false, bit).size > 0, 'The whole boulder breaks as it lands');
+        const start = Math.hypot(bit.x, bit.z - burstZ);
+        let low = Infinity;
+        let bounced = false;
+        for (let age = 0; age < MUD_BREAK_SEC; age += DT) {
+          mudClodFrame(7, i, age, burstZ, false, bit);
+          assert.ok(Number.isFinite(bit.x + bit.z) && bit.y > 0 && bit.size > 0, 'A clod over the turf');
+          if (age > 0) assert.ok(Math.hypot(bit.x, bit.z - burstZ) > start, 'Flying out from the first frame');
+          const fell = bit.y - bit.size * 0.6;
+          if (low < 0.12 && fell > low + 0.02) bounced = true;
+          low = Math.min(low, fell);
+        }
+        assert.ok(bounced, 'It bounces off the turf');
+        assert.equal(mudClodFrame(7, i, MUD_BREAK_SEC, burstZ, false, bit).size, 0, 'Gone');
+      }
+      for (let i = 0; i < MUD_DROPS; i++) {
+        assert.ok(mudDropFrame(7, i, 0.1, burstZ, false, bit).size > 0, 'Spatter');
+        assert.equal(mudDropFrame(7, i, MUD_BREAK_SEC, burstZ, false, bit).size, 0, 'Gone too');
+      }
+    }
+  }
+  return `raging throws only: enemy hit, back wall & where a Mr. Eyeball or Bone Wall stops one, both sides; ${R} radius, ${BOAR_MUD_PUDDLE_DURATION_SEC}s (${lifeTicks} ticks), 0 damage, x${BOAR_MUD_PUDDLE_SLOW_MULT} speed inside, full on exit / expiry, no stacking; 2v2, snapshots & replays; drawn to scale`;
+}
+
+/**
+ * 31. Boar's Rage and slows: the press lifts every slow on him (Ink keeps its damage) and none touches him while
+ * he dashes; holding the midline he strafes at BOAR_RAGE_MOVE_SPEED_MULT, and a slow landing there works on
+ * him, on top of it. Home again, the lifted ones come back with whatever time they have left, and all his
+ * Ink; and for as long as he is still swollen he moves at BOAR_RAGE_SWELL_MOVE_SPEED_MULT.
+ */
+export function verifyBoarRageSlows(): string {
+  const HOLD = FIGHTER_MOVE_SPEED * BOAR_RAGE_MOVE_SPEED_MULT;
+  const WALK: PlayerInput = { ...IDLE, moveX: 1 };
+  assert.equal(BOAR_RAGE_MOVE_SPEED_MULT, 0.5, 'Half speed in the middle');
+  const speedOf = (sim: Sim, boar: FighterState) => {
+    boar.x = 0;
+    liveTick(sim, { [boar.id]: WALK });
+    return boar.vx;
+  };
+  const toMiddle = (sim: Sim, boar: FighterState) => {
+    stepUntil(sim, 120, () => !boar.boarDashingMid);
+    assert.ok(boar.boarRageTimer > 1 && !boar.boarDashingHome, 'Holding the midline');
+  };
+
+  // (the old slow still running as he gets home, then one that ran out meanwhile)
+  for (const [boarId, oldSlow] of [[0, 9], [1, 9], [0, 0.5]] as const) {
+    const { sim, f } = duelRig(boarId === 0 ? ['boar', 'hentopius'] : ['hentopius', 'boar']);
+    const [boar, hen] = [f[boarId], f[1 - boarId]];
+    hen.x = PLAYER_MIN_X;
+    close(speedOf(sim, boar), FIGHTER_MOVE_SPEED, 'Calm and clean: full speed');
+    sim.stun(boar, oldSlow, boar.x, boar.z);
+    boar.statuses.stunned = 0;
+    boar.inkStacks = 3;
+    const inkOf = (stacks: number) => 1 - INK_SLOW_PER_STACK * stacks;
+    close(speedOf(sim, boar), FIGHTER_MOVE_SPEED * SLOW_SPEED_MULT * inkOf(3), 'A slow and Ink on him');
+
+    // The press lifts them all
+    boar.ultCooldown = 0;
+    const slowLeft = boar.statuses.slowed;
+    const pressed = sim.getState().tick;
+    stepTicks(sim, 1, { [boarId]: CAST_E });
+    assert.equal(boar.boarDashingMid, true, 'Charging in');
+    assert.equal(boar.statuses.slowed, 0, 'Lifted');
+    assert.equal(boar.inkStacks, 3, 'His Ink stacks (their damage) stay');
+    assert.equal(sim.getState().fightersHud[boarId].slowed, false, 'HUD: not slowed');
+    close(speedOf(sim, boar), FIGHTER_MOVE_SPEED, 'Nothing slows him on the dash');
+    sim.stun(boar, 2, boar.x, boar.z);
+    assert.equal(boar.statuses.slowed, 0, 'Nor can anything land then');
+
+    // In the middle: his own bulk, and slows again
+    toMiddle(sim, boar);
+    close(speedOf(sim, boar), HOLD, 'Half speed holding the line');
+    assert.equal(sim.getState().fightersHud[boarId].slowed, false, 'His bulk is no debuff');
+    sim.stun(boar, 0.2, boar.x, boar.z);
+    assert.ok(boar.statuses.slowed > 0, 'A slow lands on him there');
+    close(speedOf(sim, boar), HOLD * SLOW_SPEED_MULT, '...and works, on top');
+    assert.equal(sim.getState().fightersHud[boarId].slowed, true, 'HUD: slowed');
+    stepTicks(sim, 15);
+    close(speedOf(sim, boar), HOLD, 'It runs out there too');
+    const puddle = { id: 999, ownerTeam: hen.team, x: 0, z: boar.z, timer: 1 };
+    puddlesOf(sim).push(puddle);
+    liveTick(sim);
+    close(speedOf(sim, boar), HOLD * BOAR_MUD_PUDDLE_SLOW_MULT, 'Mud under him slows him');
+    puddlesOf(sim).length = 0;
+    liveTick(sim);
+
+    // New Ink slows him by the new stack alone
+    const glob = sim.spawnInkGlob(hen);
+    glob.x = boar.x;
+    glob.z = boar.z + Math.sign(hen.z - boar.z) * (boar.radius + 0.5);
+    glob.vx = 0;
+    stepUntil(sim, 30, () => boar.inkStacks > 3);
+    assert.equal(boar.inkStacks, 4, 'A fourth stack');
+    clearHitstop(sim);
+    liveTick(sim);
+    close(speedOf(sim, boar), HOLD * inkOf(1), 'Only the new one slows him there');
+
+    // Home: the old slow back if it has time left (its clock never stopped), and every Ink stack's
+    boar.boarRageTimer = DT / 2;
+    stepUntil(sim, 120, () => boar.boarSwellTimer > 0);
+    const left = Math.max(0, slowLeft - (sim.getState().tick - pressed) * DT);
+    assert.equal(left > 0, oldSlow === 9, 'The case this run is for');
+    close(boar.statuses.slowed, left, 'What is left of the old slow, no more');
+    liveTick(sim);
+    const home = FIGHTER_MOVE_SPEED * (left > 0 ? SLOW_SPEED_MULT : 1) * inkOf(4);
+    let swollen = 0;
+    while (boar.boarSwellTimer > DT + 1e-6) {
+      close(speedOf(sim, boar), home * BOAR_RAGE_SWELL_MOVE_SPEED_MULT, 'Home: slowed by all of it again, on top of his swell');
+      swollen += 1;
+    }
+    assert.ok(Math.abs(swollen * DT - BOAR_RAGE_SWELL_AFTER_SEC) <= 4 * DT, 'As long as he is swollen');
+    liveTick(sim);
+    liveTick(sim);
+    assert.ok(Math.abs(boar.radius - f[1 - boarId].radius) < 1e-9, 'His own size again');
+    close(speedOf(sim, boar), home, '...and his own speed, but for the slows');
+    assert.equal(boar.inkSlowHeld, 0, 'Nothing held off any more');
+  }
+
+  // Cat's Tangled Yarn on the line he holds
+  {
+    const { sim, f } = duelRig(['boar', 'cat']);
+    f[1].x = PLAYER_MIN_X;
+    f[0].ultCooldown = 0;
+    stepTicks(sim, 1, { 0: CAST_E });
+    toMiddle(sim, f[0]);
+    [f[1].yarnPatchX, f[1].yarnPatchZ, f[1].yarnPatchTimer] = [0, f[0].z, 2];
+    speedOf(sim, f[0]);
+    close(speedOf(sim, f[0]), HOLD * CAT_YARN_PATCH_SLOW_MULT, 'Tangled in the middle');
+  }
+
+  assertReplays(
+    ['boar', 'hentopius'],
+    'standard',
+    600,
+    120,
+    (t) => ({ 0: { ...IDLE, moveX: Math.sin(t / 25), ult: t === 90 }, 1: { ...IDLE, moveX: Math.cos(t / 40) } }),
+    'Rage slows',
+  );
+  return `the press lifts every slow (Ink keeps its damage) until he is home, where what is left comes back; none on the dashes; x${BOAR_RAGE_MOVE_SPEED_MULT} holding the midline and x${BOAR_RAGE_SWELL_MOVE_SPEED_MULT} while swollen after it; there a stun's slow, mud, yarn and new Ink all work on top; both sides, replays`;
+}
+
+/**
+ * 30. Boar's Rage (E) parries every enemy attack he runs into, charging in and charging home (not holding
+ * the line), with no limit on how many: shots flip to his side at BOAR_RAGE_DEFLECT_SPEED_MULT on the
+ * BOAR_RAGE_PARRY_* angle, an enemy Requiem's boost stripped and his own side's applied; a Sunray, a
+ * Tentacle Slap and a landing Yarn lob are stopped as on a Divine Aegis. The dash itself is unchanged.
+ * `npm test` runs it again with Boar's numbers, then God's Knight's, overridden: neither moves the other.
+ */
+export function verifyBoarRageParry(expectedSpeedMult: number = BOAR_RAGE_DEFLECT_SPEED_MULT): string {
+  assert.equal(BOAR_RAGE_DEFLECT_SPEED_MULT, expectedSpeedMult, 'The speed multiplier this build should have');
+  // More than any Aegis takes
+  const SHOTS = GK_PARRY_MAX_HITS * 4;
+  const M = REQUIEM_SKELETON_SPEED_MULT;
+  const parries = (events: readonly SimEvent[]) => events.filter((e) => e.type === 'shield_deflect' && e.by === 'boar_rage');
+  const homeZ = (f: FighterState) => (f.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z);
+
+  /** Puts `boar` on the given leg of his Rage, a tick into the dash */
+  const startLeg = (sim: Sim, boar: FighterState, leg: 'in' | 'home') => {
+    boar.ultCooldown = 0;
+    stepTicks(sim, 1, { [boar.id]: CAST_E });
+    assert.equal(boar.boarDashingMid, true, 'Charging in');
+    if (leg === 'in') return;
+    stepUntil(sim, 60, () => !boar.boarDashingMid);
+    boar.boarRageTimer = DT / 2;
+    stepTicks(sim, 1);
+    assert.equal(boar.boarDashingHome, true, 'Charging home');
+  };
+  const dashing = (boar: FighterState) => boar.boarDashingMid || boar.boarDashingHome;
+  /** Runs the leg out, returning its events and his z on every live tick */
+  const runLeg = (sim: Sim, boar: FighterState, onStep?: () => void) => {
+    const events: SimEvent[] = [];
+    const path: number[] = [];
+    for (let i = 0; i < 400 && dashing(boar); i++) {
+      const t0 = sim.getState().tick;
+      events.push(...stepTicks(sim, 1));
+      if (sim.getState().tick > t0) path.push(boar.z);
+      onStep?.();
+    }
+    assert.equal(dashing(boar), false, 'The dash ended');
+    return { events, path };
+  };
+
+  for (const team of [0, 1] as const) {
+    const lineup = team === 0 ? (['boar', 'cat'] as const) : (['cat', 'boar'] as const);
+    for (const leg of ['in', 'home'] as const) {
+      for (const boarX of [0, 2.4, -3]) {
+        const label = `team ${team}, ${leg}, x ${boarX}`;
+        // The dash with nothing in its way
+        const alone = duelRig(lineup);
+        alone.f[team].x = boarX;
+        startLeg(alone.sim, alone.f[team], leg);
+        const clean = runLeg(alone.sim, alone.f[team]);
+        assert.equal(parries(clean.events).length, 0, `${label}: nothing to parry`);
+
+        // ...and through a wall of balls strung along it
+        const { sim, f } = duelRig(lineup);
+        const [boar, cat] = [f[team], f[1 - team]];
+        boar.x = boarX;
+        startLeg(sim, boar, leg);
+        const rng = sim.getState().rngState;
+        const [hp, armor, shield] = [boar.hp, boar.hideArmor, boar.boarRageShield];
+        const toZ = leg === 'in' ? Math.sign(homeZ(boar)) * BOAR_RAGE_HOLD_Z : homeZ(boar);
+        const fromZ = boar.z;
+        const shots = Array.from({ length: SHOTS }, (_, k) => {
+          const shot = ballAt(sim, cat, boarX + ((k % 5) - 2) * 0.3, boar, 0, 1.5);
+          shot.z = fromZ + (toZ - fromZ) * ((k + 0.5) / SHOTS);
+          shot.rageMud = true;
+          return shot;
+        });
+        const seen = new Set<Projectile>();
+        const check = () => {
+          for (const shot of shots) {
+            if (seen.has(shot) || shot.ownerTeam !== team) continue;
+            seen.add(shot);
+            const speed = 1.5 * BOAR_RAGE_DEFLECT_SPEED_MULT;
+            const edgeness = Math.min(1, Math.abs(boar.x) / COURT_1V1.playerMaxX);
+            const offset = Math.max(-1, Math.min(1, shot.x - boar.x));
+            const angle =
+              ((BOAR_RAGE_PARRY_BASE_DEG + BOAR_RAGE_PARRY_EDGE_DEG * edgeness + Math.abs(offset) * BOAR_RAGE_PARRY_OFFSET_DEG) *
+                Math.PI) /
+              180;
+            const side = boar.x > 0.6 ? -1 : boar.x < -0.6 ? 1 : offset >= 0 ? -1 : 1;
+            close(shot.vx, side * speed * Math.sin(angle), `${label}: sideways, on Boar's own numbers`);
+            close(shot.vz, (team === 0 ? -1 : 1) * speed * Math.cos(angle), `${label}: back at the enemy, on Boar's own numbers`);
+            assert.equal(shot.flickBounces, BOAR_RAGE_PARRY_WALL_BOUNCES, `${label}: its ricochets`);
+            assert.equal(shot.rageMud, undefined, `${label}: no longer the thrower's raging mud`);
+          }
+        };
+        const { events, path } = runLeg(sim, boar, check);
+        assert.equal(seen.size, SHOTS, `${label}: every one of ${SHOTS} parried`);
+        assert.equal(parries(events).length, SHOTS, `${label}: one parry each`);
+        assert.deepEqual([boar.hp, boar.hideArmor], [hp, armor], `${label}: nothing got through`);
+        if (leg === 'in') assert.equal(boar.boarRageShield, shield, `${label}: nor to his Rage shield`);
+        assert.deepEqual(path, clean.path, `${label}: the same dash, step for step`);
+        assert.equal(sim.getState().rngState, rng, `${label}: no random draw`);
+      }
+    }
+
+    // Holding the line, and home again: no parry
+    const { sim, f } = duelRig(lineup);
+    const [boar, cat] = [f[team], f[1 - team]];
+    boar.hideState = 'off';
+    startLeg(sim, boar, 'in');
+    runLeg(sim, boar);
+    const held = ballAt(sim, cat, boar.x, boar, 2.2);
+    const heldEvents = stepUntil(sim, 60, () => !alive(sim, held));
+    assert.equal(parries(heldEvents).length, 0, 'Holding the line he parries nothing');
+    assert.ok(heldEvents.some((e) => e.type === 'rage_shield'), 'His Rage shield takes it');
+    boar.boarRageTimer = DT / 2;
+    stepTicks(sim, 1);
+    runLeg(sim, boar);
+    const hp = boar.hp;
+    const late = ballAt(sim, cat, boar.x, boar, 2.2);
+    stepUntil(sim, 60, () => !alive(sim, late));
+    assert.ok(boar.hp < hp, 'Home and swollen, he is hit as ever');
+  }
+
+  // Returned shots land on the enemy; an unblockable one only misses him, as with an Aegis
+  {
+    const { sim, f } = duelRig(['boar', 'cat']);
+    const [boar, cat] = f;
+    startLeg(sim, boar, 'in');
+    const ball = ballAt(sim, cat, 0, boar, 1.5);
+    const sure = ballAt(sim, cat, 0, boar, 1.5);
+    sure.unblockableByShield = true;
+    stepUntil(sim, 30, () => ball.ownerTeam === 0);
+    assert.equal(ball.ownerTeam, 0);
+    const before = cat.hp;
+    for (let i = 0; i < 600 && alive(sim, ball); i++) {
+      cat.x = Math.max(PLAYER_MIN_X, Math.min(PLAYER_MAX_X, ball.x));
+      stepTicks(sim, 1);
+    }
+    assert.ok(cat.hp < before, 'The returned ball hits its thrower');
+    assert.equal(sure.ownerTeam, 1, 'An unblockable shot is never parried');
+  }
+
+  // Hellfire, a Sacred Sword and a Skeleton Ball come back too
+  {
+    const { sim, f } = duelRig(['boar', 'demzo']);
+    f[1].ultCooldown = 0;
+    stepTicks(sim, 1, { 1: CAST_E });
+    startLeg(sim, f[0], 'in');
+    const cols = hellfireOf(sim, 1);
+    assert.equal(cols.length, 3, 'Three columns');
+    for (const col of cols) {
+      col.spreadLane = undefined;
+      col.x = f[0].x;
+      col.z = f[0].z - 2.2;
+    }
+    runLeg(sim, f[0]);
+    assert.ok(cols.every((c) => c.ownerTeam === 0), 'All three Hellfire columns parried');
+  }
+  for (const id of ['gods_knight', 'skelly_belly'] as const) {
+    const { sim, f } = duelRig(['boar', id]);
+    startLeg(sim, f[0], 'in');
+    stepTicks(sim, 1, { 1: PRESS_Q });
+    const shot = sim.getState().projectiles.find((p) => p.ownerTeam === 1)!;
+    shot.x = f[0].x;
+    shot.z = f[0].z - 2.2;
+    runLeg(sim, f[0]);
+    assert.equal(shot.ownerTeam, 0, `${id}: its Q parried`);
+    if (id === 'skelly_belly') assert.equal(shot.skeletonTeam, 1, "Its Skeleton stays Skelly Belly's");
+  }
+
+  // Attacks that are no shot, stopped as on an Aegis: a Sunray, a Tentacle Slap, a landing Yarn lob
+  {
+    const { sim, f } = duelRig(['boar', 'sun']);
+    f[1].ultCooldown = 0;
+    startLeg(sim, f[0], 'in');
+    // (the beam is on him, and off again, the tick it fires)
+    const events = stepTicks(sim, 1, { 1: CAST_E });
+    assert.ok(f[1].sunrayTimer > 0, 'Sunray on');
+    const at = f[1].sunrayX;
+    events.push(...runLeg(sim, f[0]).events);
+    assert.ok(parries(events).some((e) => e.type === 'shield_deflect' && e.kind === 'sunray'), 'The beam is knocked off him');
+    stepTicks(sim, 10);
+    assert.ok(Math.abs(f[1].sunrayX - at) > 0.5, 'Aside');
+  }
+  // (charging in he meets the thrust, cast ahead of the dash; charging home, the sweep along his baseline)
+  {
+    const { sim, f } = duelRig(['boar', 'hentopius']);
+    sim.spawnTentacleSlap(f[1]);
+    stepTicks(sim, 24);
+    startLeg(sim, f[0], 'in');
+    const [hp, armor] = [f[0].hp, f[0].hideArmor];
+    const { events } = runLeg(sim, f[0]);
+    assert.equal(parries(events).length, 1, 'The whip halts on him, once');
+    assert.deepEqual([f[0].hp, f[0].hideArmor], [hp, armor], 'It never lands on him');
+  }
+  {
+    const { sim, f } = duelRig(['boar', 'hentopius']);
+    f[0].x = 2.4;
+    const slap = sim.spawnTentacleSlap(f[1]);
+    stepUntil(sim, 40, () => slap.elapsed > 0.4);
+    f[0].ultCooldown = 0;
+    stepTicks(sim, 1, { 0: CAST_E });
+    stepUntil(sim, 120, () => slap.state === 'sweeping');
+    assert.equal(slap.state, 'sweeping', 'The sweep is on');
+    assert.ok(f[0].boarRageTimer > DT && !dashing(f[0]), 'He holds the midline');
+    f[0].boarRageTimer = DT / 2;
+    stepTicks(sim, 1);
+    assert.equal(f[0].boarDashingHome, true, 'Charging home');
+    const [hp, armor] = [f[0].hp, f[0].hideArmor];
+    const { events } = runLeg(sim, f[0]);
+    assert.equal(parries(events).length, 1, 'He bats the sweep aside, once');
+    assert.equal(events.filter((e) => e.type === 'tentacle_slap').length, 0, 'It never lands');
+    assert.deepEqual([f[0].hp, f[0].hideArmor], [hp, armor], 'Unhurt');
+  }
+  {
+    const { sim, f } = duelRig(['boar', 'cat']);
+    scenarioPrivates(sim).throwCatYarnLob(f[1]);
+    f[1].yarnLobTimer = 3 * DT;
+    startLeg(sim, f[0], 'in');
+    const { events } = runLeg(sim, f[0]);
+    assert.equal(parries(events).length, 1, 'The lob is batted off');
+    assert.equal(events.filter((e) => e.type === 'yarn_patch').length, 0, 'No patch lands');
+    assert.equal(f[1].yarnPatchTimer, 0);
+  }
+
+  // 2v2 Requiem: an enemy's boost stripped, his own side's applied, his slot on the return
+  {
+    const speed = 6;
+    const meet = (lineup: Lineup, boarSlot: number, throwerSlot: number) => {
+      const { sim, f } = requiemRig(lineup);
+      const [boar, thrower] = [f[boarSlot], f[throwerSlot]];
+      boar.x = 0;
+      startLeg(sim, boar, 'in');
+      const ball = ballAt(sim, thrower, 0, boar, 2.6, speed);
+      stepTicks(sim, 1);
+      const boosted = ball.requiemMult;
+      stepUntil(sim, 60, () => ball.ownerTeam === boar.team);
+      assert.equal(ownerSlotOf(ball), boar.id, "Boar's own shot now");
+      return { ball, boosted };
+    };
+    const foe = meet(['skelly_belly', 'boar', 'cat', 'witch'], 1, 2);
+    assert.equal(foe.boosted, M, "An enemy Requiem's boost on it");
+    assert.equal(foe.ball.requiemMult, undefined, 'Stripped');
+    close(Math.hypot(foe.ball.vx, foe.ball.vz), speed * BOAR_RAGE_DEFLECT_SPEED_MULT, 'Back at its unboosted speed');
+    const ally = meet(['skelly_belly', 'cat', 'boar', 'witch'], 2, 1);
+    assert.equal(ally.boosted, undefined, 'An enemy ball, unboosted');
+    assert.equal(ally.ball.requiemMult, M, "Boosted by his own side's Requiem at once");
+    close(Math.hypot(ally.ball.vx, ally.ball.vz), speed * BOAR_RAGE_DEFLECT_SPEED_MULT * M, 'Back at its boosted speed');
+  }
+
+  // A boulder he bats back muddies its thrower's side
+  {
+    const { sim, f } = duelRig(['boar', 'boar']);
+    f[1].x = 0.4;
+    startLeg(sim, f[0], 'in');
+    const boulder = throwRageMud(sim, f[1]);
+    boulder.x = f[0].x;
+    boulder.z = f[0].z - 2.6;
+    runLeg(sim, f[0]);
+    assert.equal(boulder.ownerTeam, 0, 'Parried');
+    stepUntil(sim, 600, () => puddlesOf(sim).length > 0);
+    assert.equal(puddlesOf(sim)[0]?.ownerTeam, 0, "Its puddle is the parrying Boar's side's");
+  }
+
+  // Every number is a literal of Boar's own
+  {
+    const source = readFileSync(resolve(process.cwd(), 'src/engine/warriors/constants/boar_skills.ts'), 'utf8');
+    for (const name of [
+      'BOAR_RAGE_DEFLECT_SPEED_MULT',
+      'BOAR_RAGE_PARRY_BASE_DEG',
+      'BOAR_RAGE_PARRY_EDGE_DEG',
+      'BOAR_RAGE_PARRY_OFFSET_DEG',
+      'BOAR_RAGE_PARRY_WALL_BOUNCES',
+    ]) {
+      assert.match(source, new RegExp(`export const ${name} = [0-9.]+;`), `${name}: a plain number`);
+    }
+    assert.ok(!/\bGK_|import /.test(source), "Nothing of God's Knight's in Boar's constants");
+  }
+
+  assertReplays(
+    ['boar', 'fastboy', 'skelly_belly', 'cat'],
+    'standard',
+    600,
+    90,
+    (t) => ({
+      0: { ...IDLE, moveX: Math.sin(t / 30), ult: t % 300 === 70 },
+      1: { ...IDLE, moveX: Math.cos(t / 35) },
+      2: { ...IDLE, ult: t >= 60 && t < 70 },
+      3: { ...IDLE, moveX: -Math.sin(t / 30), ult: t % 200 === 60 },
+    }),
+    'Rage parry',
+  );
+  return `charging in and home, both sides: ${SHOTS} of ${SHOTS} shots parried (Aegis stops at ${GK_PARRY_MAX_HITS}), x${BOAR_RAGE_DEFLECT_SPEED_MULT} speed on Boar's own angle, dash path unchanged; none while holding; Hellfire, sword, Skeleton Ball, Sunray, Tentacle Slap & Yarn lob; Requiem stripped / applied; replays`;
 }

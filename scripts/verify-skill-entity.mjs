@@ -2,7 +2,7 @@
 /**
  * Headless verification runner for the Pass 1 SkillEntity architecture refactor.
  * Bundles scripts/verify-skill-entity.ts + src/engine with Vite SSR and executes all assertions.
- * Then it rebuilds the Requiem suites with their constants overridden (runRequiemOverrides).
+ * Then it rebuilds the Requiem and Boar parry suites with their constants overridden (runConstantOverrides).
  */
 import { rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -17,29 +17,48 @@ const outDir = resolve(cacheDir, `run-${process.pid}`);
  * Requiem reads its numbers from its constants, so its scaling and pop-beat suites
  * (scripts/verify-team-play.ts) run again in builds where skelly_belly_skills.ts sets other values. Each
  * suite is told the value it should find. A speed-up or beat written out as a number fails here.
+ * Boar's Rage parry and the Divine Aegis's have a set of numbers each: with either set changed alone,
+ * both suites still pass (each suite reads its own), so tuning one never moves the other.
  */
-const REQUIEM_OVERRIDES = [
+const CONSTANT_OVERRIDES = [
   {
+    file: 'boar_skills.ts',
+    constants: {
+      BOAR_RAGE_DEFLECT_SPEED_MULT: 1.5,
+      BOAR_RAGE_PARRY_BASE_DEG: 10,
+      BOAR_RAGE_PARRY_EDGE_DEG: 12,
+      BOAR_RAGE_PARRY_OFFSET_DEG: 3,
+      BOAR_RAGE_PARRY_WALL_BOUNCES: 2,
+    },
+    suites: [['verifyBoarRageParry', 1.5], ['verifyAegisParryHellfire']],
+  },
+  {
+    file: 'gods_knight_skills.ts',
+    constants: { GK_DEFLECT_SPEED_MULT: 1.5, GK_PARRY_BASE_DEG: 30, GK_PARRY_EDGE_DEG: 20, GK_PARRY_OFFSET_DEG: 12 },
+    suites: [['verifyBoarRageParry'], ['verifyAegisParryHellfire']],
+  },
+  {
+    file: 'skelly_belly_skills.ts',
     constants: { REQUIEM_SKELETON_SPEED_MULT: 1.25, REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC: 0.75 },
     suites: [
       ['verifyRequiemMultScaling', 1.25],
       ['verifyRequiemPopInterval', 0.75],
     ],
   },
-  { constants: { REQUIEM_SKELETON_SPEED_MULT: 2 }, suites: [['verifyRequiemMultScaling', 2]] },
+  { file: 'skelly_belly_skills.ts', constants: { REQUIEM_SKELETON_SPEED_MULT: 2 }, suites: [['verifyRequiemMultScaling', 2]] },
 ];
 
-/** For one build, rewrites `export const NAME = <number>;` in skelly_belly_skills.ts (it fails if a name is not there) */
-function overrideSkellyConstants(constants) {
+/** For one build, rewrites `export const NAME = <number>;` in one warrior's constants `file` (it fails if a name is not there) */
+function overrideConstants(file, constants) {
   return {
-    name: 'requiem-constant-overrides',
+    name: 'constant-overrides',
     enforce: 'pre',
     transform(code, id) {
-      if (!id.split('?')[0].replace(/\\/g, '/').endsWith('/src/engine/warriors/constants/skelly_belly_skills.ts')) return null;
+      if (!id.split('?')[0].replace(/\\/g, '/').endsWith(`/src/engine/warriors/constants/${file}`)) return null;
       let out = code;
       for (const [name, value] of Object.entries(constants)) {
         const definition = new RegExp(`export const ${name} = [0-9.]+;`);
-        if (!definition.test(out)) throw new Error(`${name} is not defined as a plain number in skelly_belly_skills.ts`);
+        if (!definition.test(out)) throw new Error(`${name} is not defined as a plain number in ${file}`);
         out = out.replace(definition, `export const ${name} = ${value};`);
       }
       return { code: out, map: null };
@@ -67,16 +86,16 @@ function ssrBuild(entry, dir, plugins = []) {
 }
 
 /** Each override build in turn. Returns 0 if every suite in them passed */
-async function runRequiemOverrides() {
-  console.log('\n  REQUIEM CONSTANT OVERRIDES (scripts/verify-team-play.ts)\n');
+async function runConstantOverrides() {
+  console.log('\n  CONSTANT OVERRIDES (scripts/verify-team-play.ts)\n');
   let failed = 0;
-  for (const [k, { constants, suites }] of REQUIEM_OVERRIDES.entries()) {
-    const dir = resolve(cacheDir, `requiem-${process.pid}-${k}`);
+  for (const [k, { file, constants, suites }] of CONSTANT_OVERRIDES.entries()) {
+    const dir = resolve(cacheDir, `override-${process.pid}-${k}`);
     const set = Object.entries(constants)
       .map(([name, value]) => `${name} = ${value}`)
       .join(', ');
     try {
-      await ssrBuild('scripts/verify-team-play.ts', dir, [overrideSkellyConstants(constants)]);
+      await ssrBuild('scripts/verify-team-play.ts', dir, [overrideConstants(file, constants)]);
       const suite = await import(pathToFileURL(resolve(dir, 'verify-team-play.js')).href);
       for (const [name, expected] of suites) {
         try {
@@ -90,7 +109,7 @@ async function runRequiemOverrides() {
       rmSync(dir, { recursive: true, force: true });
     }
   }
-  console.log(failed === 0 ? '\n  REQUIEM OVERRIDES PASSED.\n' : `\n  [FAIL] ${failed} Requiem override suite(s) failed.\n`);
+  console.log(failed === 0 ? '\n  CONSTANT OVERRIDES PASSED.\n' : `\n  [FAIL] ${failed} constant override suite(s) failed.\n`);
   return failed === 0 ? 0 : 1;
 }
 
@@ -101,5 +120,5 @@ try {
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }
-// (these run even when a suite above failed, so the Requiem constants are checked either way)
-if ((await runRequiemOverrides()) !== 0) process.exitCode = 1;
+// (these run even when a suite above failed, so these constants are checked either way)
+if ((await runConstantOverrides()) !== 0) process.exitCode = 1;

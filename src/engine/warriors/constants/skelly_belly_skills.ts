@@ -175,7 +175,7 @@ export const SKELETON_LATCH_BREAK_DIST = 2.15;
  * Enemy skeletons can't walk through it: they latch onto it and hack at it (SKELETON_DAMAGE a swing).
  */
 export const BONE_WALL_COOLDOWN_SEC = 6.0;
-export const BONE_WALL_MAX_HP = 15;
+export const BONE_WALL_MAX_HP = 20;
 /**
  * Skeletons a breaking or expiring Bone Wall spawns: W-credited and marching forward like a Q one (its
  * HP and SKELETON_MAX_HITS, counted toward the cap, latching the enemy fighter first), but it never
@@ -183,7 +183,7 @@ export const BONE_WALL_MAX_HP = 15;
  * taken to heaven (Skeleton.noSkull)
  */
 export const BONE_WALL_SPAWN_SKELETONS = 1;
-export const BONE_WALL_DURATION_SEC = 3.0;
+export const BONE_WALL_DURATION_SEC = 2.5;
 /**
  * It always rises on one fixed line across the court, wherever he stands: this far in front of where a
  * raging Boar of his own team would hold its line (BOAR_RAGE_HOLD_Z from the center line, on his own

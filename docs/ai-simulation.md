@@ -232,7 +232,7 @@ Averages per match for the section's total.
 | HITS | Direct hits landed. Damage-over-time ticks don't count. |
 | THROWS | Projectiles launched: balls, ink globs, swords, Mr. Eyeball shots. Hellfire doesn't count; it's a special. |
 | SPECIALS | W / E casts that aren't projectiles (shields, leaps, beams...) |
-| DODGES | Attacks that passed through this fighter while invulnerable (Cat Leap, Boar's Rage charge). Most warriors have no way to do this, so 0.0 is normal for them. |
+| DODGES | Attacks that passed through this fighter while invulnerable (Cat Leap; Boar's Rage charge parries what it can and counts only the rest). Most warriors have no way to do this, so 0.0 is normal for them. |
 | WINS BY KO | Share of this warrior's wins that were KOs; the rest were won on time |
 | HP LEFT ON WIN | Average HP left when winning, as a share of max HP |
 

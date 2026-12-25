@@ -1,5 +1,5 @@
 import type { AttackType } from '../engine/types';
-import { BOAR_RAGE_SIZE_MULT, IRON_HIDE_UP_MOVE_MULT } from '../engine/warriors/constants/boar_skills';
+import { BOAR_MUD_PUDDLE_SLOW_MULT, BOAR_RAGE_SIZE_MULT, IRON_HIDE_UP_MOVE_MULT } from '../engine/warriors/constants/boar_skills';
 import { CAT_LEAP_DODGE_HEAL } from '../engine/warriors/constants/cat_skills';
 import { GK_PARRY_MAX_HITS } from '../engine/warriors/constants/gods_knight_skills';
 import { FLICK_SIZE_MULT, INK_SLOW_PER_STACK } from '../engine/warriors/constants/hentopius_skills';
@@ -111,7 +111,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     blurbs: {
       q: 'Lobs a "mud" boulder. Don\'t ask.',
       w: (IRON_HIDE_UP_MOVE_MULT as number) < 1 ? 'Crusty mud armor soaks hits. Heavy, smelly, slow.' : 'Crusty mud armor soaks hits before your HP.',
-      e: `Swells ${BOAR_RAGE_SIZE_MULT}x, camps mid with a shield. Every boulder aimed at your face.`,
+      e: `Swells ${BOAR_RAGE_SIZE_MULT}x, camps mid with a shield. Bats back shots as he charges; his mud leaves ${Math.round((1 - BOAR_MUD_PUDDLE_SLOW_MULT) * 100)}% slow puddles.`,
     },
   },
   sun: {

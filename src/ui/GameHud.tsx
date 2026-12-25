@@ -13,6 +13,7 @@ import {
 import { getTeamPalette } from '../engine/constants';
 import {
   BOAR_BRAWL_DAMAGE,
+  BOAR_MUD_PUDDLE_SLOW_MULT,
   BOAR_RAGE_MUD_DAMAGE_BONUS,
   BOAR_RAGE_SHIELD,
   IRON_HIDE_ARMOR,
@@ -103,7 +104,7 @@ function Badge({ className, title, children }: { className: string; title?: stri
 
 function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' | 'end' }) {
   const items: ReactNode[] = [];
-  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed by a debuff, Cat's Tangled Yarn Patch, or Speed of Sound cramp; slows stack">🐌 SLOW</Badge>);
+  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed by a debuff, Cat's Tangled Yarn Patch, Boar's Mud Puddle, or Speed of Sound cramp; slows stack">🐌 SLOW</Badge>);
   if (fighter.stunned) items.push(<Badge key="stun" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-fuchsia-300/70" title="Stunned: abilities are locked until the stun ends">⚡ STUN</Badge>);
   if (fighter.burning) {
     const burnTitle = fighter.hellfireBurning
@@ -114,7 +115,8 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
     items.push(<Badge key="burn" className="bg-orange-700/90 text-orange-50 ring-1 ring-orange-300/70" title={burnTitle}>🔥 BURN</Badge>);
   }
   if (fighter.yarnTangled) items.push(<Badge key="yarn" className="bg-amber-600/90 text-amber-50 ring-1 ring-amber-300/70" title={`Tangled Yarn Patch: ${Math.round((1 - CAT_YARN_PATCH_SLOW_MULT) * 100)}% slower and ${CAT_YARN_PATCH_DPS} dmg/s while inside`}>🧶 TANGLED</Badge>);
-  if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max ${INK_MAX_STACKS}): every hit you take deals +${fighter.inkStacks} damage, and you move ${Math.round(Math.min(INK_MAX_SLOW, fighter.inkStacks * INK_SLOW_PER_STACK) * 100)}% slower`}>🖋️ x{fighter.inkStacks}</Badge>);
+  if (fighter.inMudPuddle) items.push(<Badge key="mud" className="bg-amber-900/90 text-amber-50 ring-1 ring-amber-500/60" title={`Mud Puddle: ${Math.round((1 - BOAR_MUD_PUDDLE_SLOW_MULT) * 100)}% slower while inside (no damage)`}>🟤 MUDDY</Badge>);
+  if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max ${INK_MAX_STACKS}): every hit you take deals +${fighter.inkStacks} damage, and you move ${Math.round(Math.min(INK_MAX_SLOW, Math.max(0, fighter.inkStacks - fighter.inkSlowHeld) * INK_SLOW_PER_STACK) * 100)}% slower`}>🖋️ x{fighter.inkStacks}</Badge>);
   if (fighter.siphonStacks > 0) items.push(<Badge key="souls" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/60" title={`Souls eaten (max ${SIPHON_MAX_STACKS}): +${Math.round(fighter.siphonStacks * SIPHON_GROWTH_PER_STACK * 100)}% size`}>😈 x{fighter.siphonStacks}</Badge>);
   if (fighter.gulpingSunray) items.push(<Badge key="gulp" className="bg-amber-500/95 text-amber-950 ring-1 ring-rose-300/80" title={`Sunray Gulp: rooted while drinking the enemy Sunray (+1 Soul & +${SIPHON_BEAM_HEAL} HP per ${SUNRAY_TICK_SEC}s tick)`}>😋 GULP</Badge>);
   if (fighter.poopStacks > 0) items.push(<Badge key="poop" className="bg-lime-700/85 text-lime-50 ring-1 ring-lime-300/50" title="Poop slow">💩 x{fighter.poopStacks}</Badge>);

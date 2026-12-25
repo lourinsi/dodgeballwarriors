@@ -27,7 +27,7 @@ import { computeAiInput, computeHeuristicAiInput } from '../src/engine/ai';
 import { hasTrainedPolicyWeights, loadTrainedWeights, quietTrainedWeightsNotes } from '../src/engine/ai/policyNet';
 import { COUNTDOWN_SEC, MATCH_DURATION_SEC, SIMULATION_STEP_SEC } from '../src/engine/constants';
 import { GameSimulation } from '../src/engine/simulation';
-import { isBoarRaging } from '../src/engine/warriors/boar';
+import { isBoarRageDashing } from '../src/engine/warriors/boar';
 import { createEmptyPlayerInput } from '../src/engine/types';
 import type {
   AiDifficulty,
@@ -471,14 +471,18 @@ function installHooks(): void {
     },
   );
   // A parried / flicked ball now belongs to the skill that sent it back
-  for (const name of ['aegisParryProjectile', 'flickProjectile']) {
+  for (const [name, slot] of [
+    ['aegisParryProjectile', 'w'],
+    ['flickProjectile', 'w'],
+    ['rageParryProjectile', 'e'],
+  ] as const) {
     hook(name, (original) =>
       function (this: GameSimulation, proj: Projectile, defender: FighterState, ...rest: unknown[]) {
         const result = original.call(this, proj, defender, ...rest);
         if (rec) {
-          shotOf.set(proj, { team: defender.team, slot: 'w' });
+          shotOf.set(proj, { team: defender.team, slot });
           returned.add(proj);
-          rec.tallies[defender.team].w.blocks += 1;
+          rec.tallies[defender.team][slot].blocks += 1;
         }
         return result;
       },
@@ -525,8 +529,14 @@ function installHooks(): void {
   );
   hook('yarnPatchTangle', (original) =>
     function (this: GameSimulation, cat: FighterState, target: FighterState, dt: number, ...rest: unknown[]) {
-      if (rec && !isBoarRaging(target)) rec.tallies[cat.team].e.cc += dt;
+      if (rec && !isBoarRageDashing(target)) rec.tallies[cat.team].e.cc += dt;
       return within(original, this, [cat, target, dt, ...rest], { team: cat.team, slot: 'e' });
+    },
+  );
+  hook('mudPuddleSlow', (original) =>
+    function (this: GameSimulation, boar: FighterState, target: FighterState, dt: number, ...rest: unknown[]) {
+      if (rec && !isBoarRageDashing(target)) rec.tallies[boar.team].e.cc += dt;
+      return original.call(this, boar, target, dt, ...rest);
     },
   );
   // Skills whose own code deals the damage (no projectile)
@@ -658,7 +668,9 @@ function recordEvent(event: SimEvent, warriors: readonly [string, string]): void
     case 'shield_deflect':
     case 'tentacle_deflect':
       // Balls are counted by the parry hooks; a knocked-aside Sunray only shows here
-      if (event.kind === 'sunray') t[event.team].w.blocks += 1;
+      if (event.kind === 'sunray') {
+        t[event.team][event.type === 'shield_deflect' && event.by === 'boar_rage' ? 'e' : 'w'].blocks += 1;
+      }
       break;
     default:
       break;

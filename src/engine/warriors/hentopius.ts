@@ -98,7 +98,7 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
   taunts: ['¬‿¬', 'Ink-credible!', 'Too many arms!', 'Slap-tastic!'],
   innate: {
     name: 'Permanent Ink',
-    description: `Ink stacks never wear off and are never used up (max ${INK_MAX_STACKS}). Every stack makes EVERY hit on the inked fighter deal +1: Ink globs, Tentacle Slap, flicked balls, everything. A Bone Wall takes Ink the same way, until it falls. Each stack also slows them ${Math.round(INK_SLOW_PER_STACK * 100)}% (up to ${Math.round(INK_MAX_SLOW * 100)}%), for good; a raging Boar shrugs it off while raging. It works both ways: if his own ink is turned back on him, he takes the bonus too. In 2v2 his teammate's hits get it too, summons and hazards included. HP a fighter pays for its own skills is never amplified.`,
+    description: `Ink stacks never wear off and are never used up (max ${INK_MAX_STACKS}). Every stack makes EVERY hit on the inked fighter deal +1: Ink globs, Tentacle Slap, flicked balls, everything. A Bone Wall takes Ink the same way, until it falls. Each stack also slows them ${Math.round(INK_SLOW_PER_STACK * 100)}% (up to ${Math.round(INK_MAX_SLOW * 100)}%), for good; Boar's Rage lifts the slow (not the damage) of the stacks he has until it ends. It works both ways: if his own ink is turned back on him, he takes the bonus too. In 2v2 his teammate's hits get it too, summons and hazards included. HP a fighter pays for its own skills is never amplified.`,
   },
   primary: {
     name: 'Ink',

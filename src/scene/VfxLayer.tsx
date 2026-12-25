@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { Color, type Mesh, type MeshStandardMaterial } from 'three';
 import { getTeamPalette } from '../engine/constants';
 import type { Team } from '../engine/types';
+import { BOAR_MUD_PUDDLE_RADIUS } from '../engine/warriors/constants/boar_skills';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
 import { QuickStepBlinks } from './QuickStepBlinks';
@@ -281,6 +282,14 @@ export function VfxLayer({ session }: { session: GameSession }) {
           case 'yarn_lob': {
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.45, 1.8, 0.28, '#fde047');
             if (!lessAnim) spawnSparks(ev.x, 0.55, ev.z, 6, 0.45, 1.1, 1.6, 0.08, 0.42, ['#fef08a', '#facc15', '#eab308']);
+            break;
+          }
+
+          case 'mud_puddle': {
+            // The boulder bursts into its Mud Puddle (MudPuddleLayer draws the puddle and the broken mud)
+            spawnRing('dust', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.35, BOAR_MUD_PUDDLE_RADIUS, 0.22, '#ffd2a8');
+            spawnRing('hit', ev.x, 0.6, ev.z, 0.3, 1.1, 0.16, '#ffe6c9');
+            if (!lessAnim) spawnDustPuffs(ev.x, ev.z, 5, 2.2);
             break;
           }
 

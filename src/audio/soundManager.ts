@@ -503,6 +503,11 @@ export class SoundManager {
           break;
         }
 
+        case 'mud_puddle': {
+          this.playCue('hide_off', undefined, ev.team);
+          break;
+        }
+
         case 'yarn_patch': {
           this.playCue('jump_land', 'cat', ev.team);
           break;

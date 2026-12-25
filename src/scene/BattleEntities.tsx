@@ -16,6 +16,7 @@ import {
 import { teamOfSlot } from '../engine/teams';
 import type { FighterId, SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
+import { MudPuddleLayer } from './MudPuddleLayer';
 import { ProjectilesLayer } from './ProjectilesLayer';
 import { SkillEntityLayer } from './SkillEntityLayer';
 import { SunrayLayer } from './SunrayLayer';
@@ -333,6 +334,7 @@ export function BattleEntities({
         />
       ))}
       <ProjectilesLayer simulation={session.simulation} roster={roster} />
+      {roster.includes('boar') && <MudPuddleLayer simulation={session.simulation} />}
       {/* Ahead of SkellyLayer: it reads the balls this layer tracks, to drop each rider off as its Skeleton */}
       {skellySlots.length > 0 && (
         <SkeletonBallLayer

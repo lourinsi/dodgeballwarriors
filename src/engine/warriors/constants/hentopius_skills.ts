@@ -8,7 +8,7 @@
 export const INK_MAX_STACKS = 10;
 /**
  * ...and each stack also slows the inked fighter's movement by 12% (INK_SLOW_PER_STACK), permanently
- * (a raging Boar shrugs it off while raging, like every slow), capped at INK_MAX_SLOW in total
+ * (Boar's Rage lifts the slow, not the damage, of the stacks he pressed it with, until he is home), capped at INK_MAX_SLOW in total
  */
 export const INK_SLOW_PER_STACK = 0.12;
 export const INK_MAX_SLOW = 0.5;

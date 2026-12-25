@@ -266,6 +266,11 @@ export interface FighterCoreState {
   sunraySlideToX: number;
   /** Ink stacks on this fighter: permanent (never expire or get used up), max 10; every hit on it deals +1 per stack */
   inkStacks: number;
+  /** Boar's Rage: how many Ink stacks it holds the slow of off (those he had as he pressed it; not their damage) */
+  inkSlowHeld: number;
+  /** ...and what is left, still running, of the slow debuff and the Iron Hide stagger it lifted: back once he is home */
+  rageHeldSlow: number;
+  rageHeldStagger: number;
   /**
    * Sunray's per-target ramp on this fighter: the enemy Sun's ticks that have landed on it in the
    * current cast. Its next tick there deals SUNRAY_TICK_DAMAGE + this x SUNRAY_TICK_DAMAGE_INCREMENT,
@@ -338,6 +343,8 @@ export interface FighterCoreState {
   yarnPatchBurnTimer: number;
   /** Standing in an enemy Cat's Tangled Yarn Patch this tick: slowed (CAT_YARN_PATCH_SLOW_MULT) */
   yarnTangled: boolean;
+  /** Standing in an enemy Boar's Mud Puddle this tick: slowed (BOAR_MUD_PUDDLE_SLOW_MULT) */
+  inMudPuddle: boolean;
   /** Witch E: a persistent Cursed Ritual Circle is still on the floor */
   witchRitualActive: boolean;
   witchRitualX: number;
@@ -474,6 +481,8 @@ export interface FighterHud {
   sunrayCanCancel: boolean;
   sunrayX: number;
   inkStacks: number;
+  /** Of those, how many Boar's Rage is holding the slow of off */
+  inkSlowHeld: number;
   speedOfSoundActive: boolean;
   /** Fastboy: E is being held (rooted), charge 0..1 of the 3s channel */
   sosChanneling: boolean;
@@ -532,7 +541,7 @@ export interface FighterHud {
   gkParryLeft: number;
   /** God's Knight: hits the raised Aegis can still block before it breaks */
   gkParryHitsLeft: number;
-  /** Under a slow: the slowed debuff, SoS cramp, Iron Hide stagger or Cat's Yarn Patch; never while Boar rages */
+  /** Under a slow: the slowed debuff, SoS cramp, Iron Hide stagger, Cat's Yarn Patch or Boar's Mud Puddle; never while Boar dashes on his Rage */
   slowed: boolean;
   /** Unable to cast abilities while the timed stun is active */
   stunned: boolean;
@@ -542,6 +551,8 @@ export interface FighterHud {
   burning: boolean;
   /** Standing in an enemy Cat's Tangled Yarn Patch this tick */
   yarnTangled: boolean;
+  /** Standing in an enemy Boar's Mud Puddle this tick */
+  inMudPuddle: boolean;
   /** Q skill display name ("Solar Orb", "Mud", "Toss"...) */
   qName: string;
   /** Full Q skill name for the HUD skill badge ("Hex Bolt", "Sacred Sword"...) */
@@ -591,6 +602,11 @@ export interface Projectile {
   homingTimer?: number;
   /** Boar's raging mud boulder (aimed straight at the target's spot when thrown, no homing) */
   rageMud?: boolean;
+  /**
+   * Boar's raging Mud Throw: leaves a Mud Puddle where it ends (an enemy warrior, the back wall, or the
+   * Winion or Bone Wall that stopped it), for whichever side it flies for by then (one a Divine Aegis or a Flick sent back muddies his own side)
+   */
+  leavesMud?: boolean;
   /** Hentopius Ink glob: deals 1 + the target's Ink stacks, then adds a stack */
   isInk?: boolean;
   /** Flicked by Hentopius / parried by an Aegis: side-wall bounces left, and the projectile age it was sent back at */
@@ -730,6 +746,22 @@ export interface Projectile {
    * carries its own.
    */
   requiemSpawnUsed?: boolean;
+}
+
+/**
+ * Boar's Mud Puddle, left where a raging Mud Throw hit an enemy warrior or the back wall, or was stopped
+ * by a Winion or a Bone Wall. It deals no damage: it slows `ownerTeam`'s enemies standing within BOAR_MUD_PUDDLE_RADIUS of (x, z) until `timer` runs out.
+ */
+export interface MudPuddle {
+  id: number;
+  /** The side it helps (whoever the boulder flew for when it landed) */
+  ownerTeam: Team;
+  /** 2v2 only: that warrior's fighter slot (unset in 1v1, where it is ownerTeam) */
+  ownerSlot?: FighterId;
+  x: number;
+  z: number;
+  /** Seconds left before it dries up */
+  timer: number;
 }
 
 /**
@@ -1223,7 +1255,8 @@ export type SimEvent =
   | { type: 'wall_bounce'; team: Team; x: number; z: number }
   /** Hentopius E stance raised */
   | { type: 'tentacle_guard'; team: Team; x: number; z: number }
-  | { type: 'shield_deflect'; team: Team; x: number; z: number; kind?: 'sunray' }
+  /** A Divine Aegis (or, `by` 'boar_rage', a Boar's Rage dash) parried an attack at (x, z) */
+  | { type: 'shield_deflect'; team: Team; x: number; z: number; kind?: 'sunray'; by?: 'boar_rage' }
   /** God's Hand telegraph begins at (x, z); edge 0 = vertical slam, -1/+1 = sideways punch */
   | { type: 'gods_hand_start'; team: Team; x: number; z: number; edge: -1 | 0 | 1 }
   | { type: 'gods_hand_impact'; team: Team; x: number; z: number; edge: -1 | 0 | 1; hit: boolean }
@@ -1254,6 +1287,8 @@ export type SimEvent =
   | { type: 'yarn_lob'; team: Team; x: number; z: number }
   /** ...and comes down at (x, z), unravelling into the patch */
   | { type: 'yarn_patch'; team: Team; x: number; z: number }
+  /** A raging Mud Throw splashed into a Mud Puddle centered at (x, z) (team = the side it helps) */
+  | { type: 'mud_puddle'; team: Team; x: number; z: number }
   | {
       type: 'taunt';
       team: Team;
@@ -1404,6 +1439,8 @@ export interface GameStateSnapshot {
    * stopped: inert (no projectiles), each lands and bursts open into its Skeleton (SkeletonBallBounce)
    */
   skellyBounces: SkeletonBallBounce[];
+  /** Boar's live Mud Puddles, oldest first (an expired one is removed) */
+  mudPuddles: MudPuddle[];
   /**
    * Set only on a 2v2 AI view (ai/teamView.ts): its match's court. A view holds two fighters, so
    * without it the AI would read the 1v1 court (aiCourtOf). A simulation's own state never sets it
@@ -1464,6 +1501,7 @@ export interface NetMatchSnapshot {
   boneWalls?: NetBoneWall[];
   /** Skeleton Balls still bouncing back to land (GameStateSnapshot.skellyBounces) */
   skellyBounces?: SkeletonBallBounce[];
+  mudPuddles?: MudPuddle[];
   impacts: ImpactEffectState[];
   /** The inputs each fighter last stepped with (taunts stripped): lets a guest extrapolate */
   lastInputs: PlayerInput[];

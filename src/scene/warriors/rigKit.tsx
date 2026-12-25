@@ -209,6 +209,7 @@ interface FlashEntry {
 
 const FLASH_COLOR = new Color('#ffffff');
 const YARN_SLOW_TINT = new Color('#c084fc');
+const MUD_SLOW_TINT = new Color('#6b4423');
 const LANDING_SQUASH_SEC = 0.18;
 
 /** What every warrior rig takes: the match, the fighter's team (colors, facing) and its fighter slot */
@@ -660,9 +661,11 @@ export function WarriorShell({
     }
 
     const yarnTint = fighter.yarnTangled && isSlowed(fighter);
+    const mudTint = fighter.inMudPuddle && isSlowed(fighter);
     for (const e of flashRef.current) {
       e.material.color.copy(e.baseColor);
       if (yarnTint) e.material.color.lerp(YARN_SLOW_TINT, 0.14);
+      if (mudTint) e.material.color.lerp(MUD_SLOW_TINT, 0.22);
     }
 
     // ---- Ultimate ready: glowing parts, floor ring + rune ring, motes, halo ----

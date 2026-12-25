@@ -50,7 +50,7 @@ import type {
   Team,
   Winion,
 } from '../src/engine/types';
-import { isBoarRaging } from '../src/engine/warriors/boar';
+import { isBoarRageDashing } from '../src/engine/warriors/boar';
 import { getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
 import { serveTasks, TaskPool } from './worker-pool';
 
@@ -603,14 +603,18 @@ export function installReportHooks(): void {
     },
   );
   // A parried / flicked ball now belongs to the skill that sent it back
-  for (const name of ['aegisParryProjectile', 'flickProjectile']) {
+  for (const [name, skill] of [
+    ['aegisParryProjectile', 'w'],
+    ['flickProjectile', 'w'],
+    ['rageParryProjectile', 'e'],
+  ] as const) {
     hook(name, (original) =>
       function (this: GameSimulation, proj: Projectile, defender: FighterState, ...rest: unknown[]) {
         const result = original.call(this, proj, defender, ...rest);
         if (rec) {
-          shotOf.set(proj, { slot: defender.id, skill: 'w' });
+          shotOf.set(proj, { slot: defender.id, skill });
           returned.add(proj);
-          rec.tallies[defender.id].w.blocks += 1;
+          rec.tallies[defender.id][skill].blocks += 1;
         }
         return result;
       },
@@ -662,8 +666,14 @@ export function installReportHooks(): void {
   );
   hook('yarnPatchTangle', (original) =>
     function (this: GameSimulation, cat: FighterState, target: FighterState, dt: number, ...rest: unknown[]) {
-      if (rec && !isBoarRaging(target)) rec.tallies[cat.id].e.cc += dt;
+      if (rec && !isBoarRageDashing(target)) rec.tallies[cat.id].e.cc += dt;
       return castWithin(original, this, [cat, target, dt, ...rest], { slot: cat.id, skill: 'e' });
+    },
+  );
+  hook('mudPuddleSlow', (original) =>
+    function (this: GameSimulation, boar: FighterState, target: FighterState, dt: number, ...rest: unknown[]) {
+      if (rec && !isBoarRageDashing(target)) rec.tallies[boar.id].e.cc += dt;
+      return original.call(this, boar, target, dt, ...rest);
     },
   );
   // Skills whose own code deals the damage (no projectile)
@@ -853,7 +863,12 @@ function recordEvent(event: SimEvent): void {
       break;
     }
     case 'shield_deflect': {
-      const tally = event.kind === 'sunray' ? at(event.team, 'gods_knight', 'w') : null;
+      const tally =
+        event.kind !== 'sunray'
+          ? null
+          : event.by === 'boar_rage'
+            ? at(event.team, 'boar', 'e')
+            : at(event.team, 'gods_knight', 'w');
       if (tally) tally.blocks += 1;
       break;
     }

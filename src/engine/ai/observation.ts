@@ -18,6 +18,7 @@
 import { FIGHTER_MOVE_SPEED, FIGHTER_RADIUS, MATCH_DURATION_SEC, PLAYER_MAX_X } from '../constants';
 import { aiCourtOf, courtLandmarkX } from '../court';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from '../movement';
+import { isBoarRageDashing } from '../warriors/boar';
 import type { GameState, Projectile, Team, Winion } from '../types';
 import { BOAR_RAGE_DURATION_SEC, BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../warriors/constants/boar_skills';
 import {
@@ -519,11 +520,11 @@ export function captureWorld(
 
 /**
  * The world frame's enemy Yarn Patch as the teacher reads it, or null: none, or one it ignores
- * (a raging Boar shrugs off its slow; a Witch holding her Ritual Circle stays in it)
+ * (a Boar on his Rage dashes shrugs off its slow; a Witch holding her Ritual Circle stays in it)
  */
 function worldYarnPatch(state: Readonly<GameState>, team: Team, world: Float32Array): YarnPatchRead | null {
   const me = state.fighters[team];
-  if (world[W_EYARN] <= 0 || state.fightersHud[team].boarRaging) return null;
+  if (world[W_EYARN] <= 0 || isBoarRageDashing(me)) return null;
   if (me.warriorId === 'witch' && me.witchRitualActive) return null;
   return { a: world[W_EYARN + 1], b: world[W_EYARN + 2], from: world[W_EYARN + 3], to: world[W_EYARN + 4] };
 }

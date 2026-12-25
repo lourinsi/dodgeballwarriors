@@ -82,7 +82,14 @@ import {
   IRON_HIDE_UP_MOVE_MULT,
   IRON_HIDE_ARMOR,
   IRON_HIDE_COOLDOWN_SEC,
+  BOAR_MUD_PUDDLE_DURATION_SEC,
+  BOAR_MUD_PUDDLE_RADIUS,
   BOAR_RAGE_DASH_SPEED,
+  BOAR_RAGE_DEFLECT_SPEED_MULT,
+  BOAR_RAGE_PARRY_BASE_DEG,
+  BOAR_RAGE_PARRY_EDGE_DEG,
+  BOAR_RAGE_PARRY_OFFSET_DEG,
+  BOAR_RAGE_PARRY_WALL_BOUNCES,
   BOAR_RAGE_DURATION_SEC,
   BOAR_RAGE_HOLD_Z,
   BOAR_RAGE_SIZE_MULT,
@@ -287,6 +294,7 @@ import {
   type GameplayMode,
   type GameStateSnapshot,
   type ImpactEffectState,
+  type MudPuddle,
   type MatchPhase,
   type NetBoneWall,
   type NetMatchSnapshot,
@@ -324,7 +332,7 @@ import {
 } from './warriors/demzo';
 import { isUltActive, isUltReady } from './ultReady';
 import { currentMoveSpeed, isSlowed } from './movement';
-import { boarSizeMult, isBoarRaging } from './warriors/boar';
+import { boarBulkSpeedMult, boarSizeMult, isBoarRageDashing, isBoarRaging } from './warriors/boar';
 import { fireVoltBall, quickStepDodgesShot, quickStepThreats } from './warriors/fastboy';
 import {
   boneWallLineZ,
@@ -463,6 +471,9 @@ function createInitialFighter(
     sunraySlideFromX: 0,
     sunraySlideToX: 0,
     inkStacks: 0,
+    inkSlowHeld: 0,
+    rageHeldSlow: 0,
+    rageHeldStagger: 0,
     sunrayStacks: 0,
     inkBurstRemaining: 0,
     inkBurstTimer: 0,
@@ -501,6 +512,7 @@ function createInitialFighter(
     yarnPatchSeq: 0,
     yarnPatchBurnTimer: 0,
     yarnTangled: false,
+    inMudPuddle: false,
     witchRitualActive: false,
     witchRitualX: 0,
     witchRitualZ: 0,
@@ -811,6 +823,7 @@ function buildFighterHud(
       SUNRAY_DURATION_SEC - fighter.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6,
     sunrayX: fighter.sunrayX,
     inkStacks: fighter.inkStacks,
+    inkSlowHeld: fighter.inkSlowHeld,
     speedOfSoundActive: fighter.speedOfSoundTimer > 0,
     sosChanneling: fighter.sosChanneling,
     sosCharge: clamp(fighter.sosCharge / SOS_CHANNEL_MAX_SEC, 0, 1),
@@ -861,6 +874,7 @@ function buildFighterHud(
     hellfireBurning,
     burning,
     yarnTangled,
+    inMudPuddle: alive && fighter.inMudPuddle,
     qName: warrior.primary?.shortLabel ?? 'Toss',
     qFullName: warrior.primary?.name ?? 'Toss',
     hasSecondary: warrior.secondary !== undefined,
@@ -938,8 +952,34 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
     skulls: source.skulls.map((sk) => ({ ...sk })),
     boneWalls: source.boneWalls.map((bw) => ({ ...bw })),
     skellyBounces: source.skellyBounces.map((b) => ({ ...b })),
+    mudPuddles: source.mudPuddles.map((m) => ({ ...m })),
   };
 }
+
+/** The numbers a parry sends a shot back on (GameSimulation.parryProjectile): each parrying skill has its own */
+interface ParryTuning {
+  readonly speedMult: number;
+  readonly baseDeg: number;
+  readonly edgeDeg: number;
+  readonly offsetDeg: number;
+  readonly wallBounces: number;
+}
+
+const AEGIS_PARRY: ParryTuning = {
+  speedMult: GK_DEFLECT_SPEED_MULT,
+  baseDeg: GK_PARRY_BASE_DEG,
+  edgeDeg: GK_PARRY_EDGE_DEG,
+  offsetDeg: GK_PARRY_OFFSET_DEG,
+  wallBounces: FLICK_MAX_BOUNCES,
+};
+
+const BOAR_RAGE_PARRY: ParryTuning = {
+  speedMult: BOAR_RAGE_DEFLECT_SPEED_MULT,
+  baseDeg: BOAR_RAGE_PARRY_BASE_DEG,
+  edgeDeg: BOAR_RAGE_PARRY_EDGE_DEG,
+  offsetDeg: BOAR_RAGE_PARRY_OFFSET_DEG,
+  wallBounces: BOAR_RAGE_PARRY_WALL_BOUNCES,
+};
 
 /** Where a raging Boar holds: short of the center line, on his own side (team 0 owns +z) */
 function boarRageHoldZ(team: Team): number {
@@ -953,12 +993,13 @@ function shotTravelZ(proj: Readonly<Pick<Projectile, 'vz' | 'ownerTeam'>>): numb
 
 /**
  * Permanent stack slows on a fighter's move speed: Poop (25% a stack, max 75%) and Ink (10% a
- * stack, max INK_MAX_SLOW). Callers skip it for a raging Boar.
+ * stack, max INK_MAX_SLOW; those a Rage holds off do not count, nor does Poop then). Callers skip it for a Boar on
+ * his Rage dashes.
  */
 function stackSlowMult(fighter: Readonly<FighterState>): number {
   return (
-    (1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks)) *
-    (1 - Math.min(INK_MAX_SLOW, INK_SLOW_PER_STACK * fighter.inkStacks))
+    (isBoarRaging(fighter) ? 1 : 1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks)) *
+    (1 - Math.min(INK_MAX_SLOW, INK_SLOW_PER_STACK * Math.max(0, fighter.inkStacks - fighter.inkSlowHeld)))
   );
 }
 
@@ -1166,6 +1207,7 @@ export class GameSimulation {
       skulls,
       boneWalls,
       skellyBounces: [],
+      mudPuddles: [],
     };
   }
 
@@ -1582,6 +1624,7 @@ export class GameSimulation {
     fighter.boarBrawled = false;
     fighter.boarBrawlTimer = 0;
     fighter.boarSwellTimer = 0;
+    this.holdSlows(fighter);
     this.emit({
       type: 'skill',
       team: fighter.team,
@@ -1717,6 +1760,30 @@ export class GameSimulation {
     }
   }
 
+  /**
+   * Boar presses Rage: every slow already on him is lifted until he is home again (releaseSlows). Their clocks
+   * keep running meanwhile, and slows that land on him in the middle are their own. His Ink stacks keep their
+   * damage throughout. (A patch or puddle slows whoever stands in it, so there is nothing of it to hold.)
+   */
+  private holdSlows(fighter: FighterState): void {
+    fighter.rageHeldSlow = fighter.statuses.slowed;
+    fighter.rageHeldStagger = fighter.hideBreakSlowTimer;
+    fighter.inkSlowHeld = fighter.inkStacks;
+    fighter.statuses.slowed = 0;
+    fighter.hideBreakSlowTimer = 0;
+    fighter.yarnTangled = false;
+    fighter.inMudPuddle = false;
+  }
+
+  /** Home from his Rage: what is left of the slows it lifted is back on him, all his Ink's included */
+  private releaseSlows(fighter: FighterState): void {
+    fighter.statuses.slowed = Math.max(fighter.statuses.slowed, fighter.rageHeldSlow);
+    fighter.hideBreakSlowTimer = Math.max(fighter.hideBreakSlowTimer, fighter.rageHeldStagger);
+    fighter.rageHeldSlow = 0;
+    fighter.rageHeldStagger = 0;
+    fighter.inkSlowHeld = 0;
+  }
+
   /** Rage: dash in, hold the midline (strafing is normal movement), then dash home */
   private updateBoarRage(fighter: FighterState, dt: number): void {
     const step = BOAR_RAGE_DASH_SPEED * dt;
@@ -1754,6 +1821,7 @@ export class GameSimulation {
       fighter.z = approach(fighter.z, home, step);
       if (fighter.z === home) {
         fighter.boarDashingHome = false;
+        this.releaseSlows(fighter);
         fighter.ultCooldown = fighter.ultMaxCooldown;
         // Home, but still swollen for a moment: a huge target with no shield
         fighter.boarSwellTimer = BOAR_RAGE_SWELL_AFTER_SEC;
@@ -1874,6 +1942,7 @@ export class GameSimulation {
       skulls,
       boneWalls,
       skellyBounces: s.skellyBounces.map((b) => ({ ...b })),
+      mudPuddles: s.mudPuddles.map((m) => ({ ...m })),
       impacts: s.impacts.map((imp) => ({ ...imp })),
       lastInputs: this.lastInputs.map((input) => ({ ...input, taunt: null })),
     };
@@ -1913,6 +1982,11 @@ export class GameSimulation {
       f.loadout = createFighterLoadout(f.warriorId, this.gameplayMode);
       // Snapshots from before Sunray's per-target ramp carry no stacks: none are on
       f.sunrayStacks = f.sunrayStacks ?? 0;
+      // ...and from before Boar's Mud Puddles, nobody stands in one
+      f.inMudPuddle = f.inMudPuddle ?? false;
+      f.inkSlowHeld = f.inkSlowHeld ?? 0;
+      f.rageHeldSlow = f.rageHeldSlow ?? 0;
+      f.rageHeldStagger = f.rageHeldStagger ?? 0;
       // ...and from before Requiem's one spawner no clock: a full beat, his left first, none bound
       f.skellyRequiemPopTimer = f.skellyRequiemPopTimer ?? REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
       f.skellyRequiemPopSide = f.skellyRequiemPopSide ?? -1;
@@ -2017,6 +2091,7 @@ export class GameSimulation {
       skulls,
       boneWalls,
       skellyBounces: (snapshot.skellyBounces ?? []).map((b) => ({ ...b })),
+      mudPuddles: (snapshot.mudPuddles ?? []).map((m) => ({ ...m })),
     };
 
     if (!prediction || !predicted || !wasPlaying || snapshot.phase !== 'playing') return 0;
@@ -2107,11 +2182,10 @@ export class GameSimulation {
     if (!demzo.demzoGulpingSunray) return;
     demzo.demzoGulpingSunray = false;
     demzo.demzoGulpTime = 0;
-    const raging = isBoarRaging(demzo);
     demzo.moveSpeed =
       getWarriorDefinition(demzo.warriorId).baseMoveSpeed *
       (demzo.speedOfSoundTimer > 0 ? SOS_MOVE_MULT : 1) *
-      (raging ? 1 : stackSlowMult(demzo));
+      stackSlowMult(demzo);
     demzo.demzoDigestTimer = DEMZO_DIGEST_SEC;
     this.gulpEndedAtTick[demzo.id] = this.state.tick;
     const mouth = computeDemzoMouth(demzo, null);
@@ -2165,6 +2239,8 @@ export class GameSimulation {
       // homing?: boolean;
       /** Boar's raging mud boulder (the AI reads it; aim it with aimX) */
       rageMud?: boolean;
+      /** Boar's raging Mud Throw: leaves a Mud Puddle where it hits or is stopped */
+      leavesMud?: boolean;
       isInk?: boolean;
       /** Box hitbox half-width on x (radius is then the half-depth) */
       halfWidth?: number;
@@ -2242,6 +2318,7 @@ export class GameSimulation {
     //   projectile.homingTimer = 0;
     // }
     if (opts.rageMud) projectile.rageMud = true;
+    if (opts.leavesMud) projectile.leavesMud = true;
     if (opts.isInk) projectile.isInk = true;
     if (opts.halfWidth) projectile.halfWidth = opts.halfWidth;
     if (opts.stunOnHit) projectile.stunOnHit = opts.stunOnHit;
@@ -2477,6 +2554,7 @@ export class GameSimulation {
     if (this.state.status === 'playing') {
       // 5a. Yarn patches & lob landings (bridged against active `reflector`/`blocker` SkillEntities)
       this.updateYarnPatches(dt);
+      this.updateMudPuddles(dt);
       // 5b. Legacy bridge: active SkillEntities vs unmigrated Bone Walls, Winions, and Skeletons
       this.resolveSkillEntityLegacyGuardsAndSummons();
       // 5c. SkillEntity vs SkillEntity (ascending id pairs) and SkillEntity vs Warriors
@@ -2832,8 +2910,7 @@ export class GameSimulation {
     // A shattered Iron Hide is gone for good once W is ready again (W re-arms it)
     if (fighter.hideState === 'broken' && fighter.wCooldown <= 0) fighter.hideState = 'off';
     // Movement speed: Speed of Sound boost, Iron Hide weight (Boar), Poop stacks last all match
-    // (a raging Boar ignores Poop until the Rage ends)
-    const raging = isBoarRaging(fighter);
+    // (a Boar on his Rage dashes ignores those), a raging or still swollen Boar's bulk
     fighter.moveSpeed = fighter.demzoGulpingSunray
       ? 0
       : getWarriorDefinition(fighter.warriorId).baseMoveSpeed *
@@ -2845,7 +2922,8 @@ export class GameSimulation {
               ? IRON_HIDE_DOWN_MOVE_MULT
               : 1
           : 1) *
-        (raging ? 1 : stackSlowMult(fighter));
+        boarBulkSpeedMult(fighter) *
+        (isBoarRageDashing(fighter) ? 1 : stackSlowMult(fighter));
     fighter.throwLockout = Math.max(0, fighter.throwLockout - dt);
     fighter.tauntCooldown = Math.max(0, fighter.tauntCooldown - dt);
 
@@ -2864,12 +2942,11 @@ export class GameSimulation {
     fighter.sosTooShortTimer = Math.max(0, fighter.sosTooShortTimer - dt);
     fighter.skillDeniedTimer = Math.max(0, fighter.skillDeniedTimer - dt);
     fighter.skellyHandsLockTimer = Math.max(0, fighter.skellyHandsLockTimer - dt);
-    // Rage pauses every slow on Boar: the time left comes back once he is home
-    if (!raging) {
-      fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
-      fighter.sosCrampTimer = Math.max(0, fighter.sosCrampTimer - dt);
-      fighter.hideBreakSlowTimer = Math.max(0, fighter.hideBreakSlowTimer - dt);
-    }
+    fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
+    fighter.sosCrampTimer = Math.max(0, fighter.sosCrampTimer - dt);
+    fighter.hideBreakSlowTimer = Math.max(0, fighter.hideBreakSlowTimer - dt);
+    fighter.rageHeldSlow = Math.max(0, fighter.rageHeldSlow - dt);
+    fighter.rageHeldStagger = Math.max(0, fighter.rageHeldStagger - dt);
   }
 
   /**
@@ -2938,7 +3015,7 @@ export class GameSimulation {
   /**
    * Cat's Tangled Yarn: lands the lob, then runs the patch. A new lob replaces the old patch
    * at once. The enemy inside it (not airborne, not invulnerable) is tangled: 50% slower (in
-   * currentMoveSpeed; a raging Boar ignores it) and takes CAT_YARN_PATCH_DPS as 1-HP ticks.
+   * currentMoveSpeed) and takes CAT_YARN_PATCH_DPS as 1-HP ticks.
    */
   private updateYarnPatches(dt: number): void {
     if (this.state.fighters.length > 2) {
@@ -2965,7 +3042,7 @@ export class GameSimulation {
       const enemyInside =
         Math.abs(enemy.x - cat.yarnPatchX) <= CAT_YARN_PATCH_HALF_WIDTH &&
         Math.abs(enemy.z - cat.yarnPatchZ) <= CAT_YARN_PATCH_DEPTH / 2;
-      if (justLanded && enemyInside && !this.isInvulnerable(enemy) && this.blockYarnLob(cat, enemy)) continue;
+      if (justLanded && enemyInside && this.stopsYarnLob(cat, enemy)) continue;
       if (justLanded) this.emit({ type: 'yarn_patch', team: cat.team, x: cat.yarnPatchX, z: cat.yarnPatchZ });
       if (enemyInside && !this.dodgesHit(enemy)) {
         this.yarnPatchTangle(cat, enemy, dt);
@@ -3000,7 +3077,7 @@ export class GameSimulation {
           Math.abs(enemy.x - cat.yarnPatchX) <= CAT_YARN_PATCH_HALF_WIDTH &&
           Math.abs(enemy.z - cat.yarnPatchZ) <= CAT_YARN_PATCH_DEPTH / 2,
       );
-      if (justLanded && inside.some((enemy) => !this.isInvulnerable(enemy) && this.blockYarnLob(cat, enemy))) continue;
+      if (justLanded && inside.some((enemy) => this.stopsYarnLob(cat, enemy))) continue;
       if (justLanded) this.emit({ type: 'yarn_patch', team: cat.team, x: cat.yarnPatchX, z: cat.yarnPatchZ });
       // The patch's tick clock is shared: each tangled enemy takes the ticks that came due this step
       const burnBefore = cat.yarnPatchBurnTimer;
@@ -3014,6 +3091,17 @@ export class GameSimulation {
       }
       cat.yarnPatchBurnTimer = burnAfter;
     }
+  }
+
+  /** The enemy under Cat's landing Yarn lob clears it: a Boar's Rage dash runs through it, or a Flick / an Aegis */
+  private stopsYarnLob(cat: FighterState, enemy: FighterState): boolean {
+    if (isBoarRageDashing(enemy)) {
+      this.noteRageParry(enemy, enemy.x, enemy.z);
+      cat.yarnPatchTimer = 0;
+      cat.yarnPatchBurnTimer = 0;
+      return true;
+    }
+    return !this.isInvulnerable(enemy) && this.blockYarnLob(cat, enemy);
   }
 
   /** Legacy bridge: an active `reflector` or `blocker` SkillEntity can intercept Cat's Yarn lob at impact. */
@@ -3061,6 +3149,49 @@ export class GameSimulation {
       this.dealDamage(cat, target, 1, 'lingering', target.x, target.z, true);
       if (this.state.status !== 'playing') break;
     }
+  }
+
+  /**
+   * Boar's raging Mud Throw hit an enemy warrior or the back wall, or was stopped by a Winion or a Bone
+   * Wall, at (x, z): it splashes into a Mud Puddle there for the side it flew for, the whole puddle kept between the side walls and its center no deeper than
+   * the baselines (so one off a back wall lies across the enemy's line). It draws no random number.
+   */
+  private spawnMudPuddle(proj: Projectile, x: number, z: number): void {
+    const maxX = Math.max(0, this.court.halfWidth - BOAR_MUD_PUDDLE_RADIUS);
+    const puddle: MudPuddle = {
+      id: this.state.nextEntityId++,
+      ownerTeam: proj.ownerTeam,
+      x: clamp(x, -maxX, maxX),
+      z: clamp(z, P2_BASELINE_Z, P1_BASELINE_Z),
+      timer: BOAR_MUD_PUDDLE_DURATION_SEC,
+    };
+    if (this.state.fighters.length > 2) puddle.ownerSlot = ownerSlotOf(proj);
+    this.state.mudPuddles.push(puddle);
+    this.emit({ type: 'mud_puddle', team: puddle.ownerTeam, x: puddle.x, z: puddle.z });
+  }
+
+  /**
+   * Boar's Mud Puddles: dries up the expired ones, then marks every enemy standing in one (their center
+   * within BOAR_MUD_PUDDLE_RADIUS; not airborne, not invulnerable). A marked fighter is slowed in
+   * currentMoveSpeed, once however many puddles overlap there. No damage.
+   */
+  private updateMudPuddles(dt: number): void {
+    for (const f of this.state.fighters) f.inMudPuddle = false;
+    if (this.state.mudPuddles.length === 0) return;
+    for (const puddle of this.state.mudPuddles) puddle.timer -= dt;
+    this.state.mudPuddles = this.state.mudPuddles.filter((puddle) => puddle.timer > 1e-6);
+    for (const f of this.state.fighters) {
+      if (f.hp <= 0 || this.isInvulnerable(f)) continue;
+      const puddle = this.state.mudPuddles.find(
+        (m) => m.ownerTeam !== f.team && Math.hypot(f.x - m.x, f.z - m.z) <= BOAR_MUD_PUDDLE_RADIUS,
+      );
+      if (puddle) this.mudPuddleSlow(this.state.fighters[ownerSlotOf(puddle)], f, dt);
+    }
+  }
+
+  /** One tick of an enemy standing in a Mud Puddle of `owner`'s (hooked by `scripts/skill-sim.ts`) */
+  private mudPuddleSlow(_owner: FighterState, target: FighterState, _dt: number): void {
+    target.inMudPuddle = true;
   }
 
   /** Advances the leap arc and emits 'jump_land' on the tick jumpTimer reaches 0 */
@@ -3451,6 +3582,18 @@ export class GameSimulation {
       }
 
       const finalLaneX = Number(entity.data.laneX ?? entity.position.x);
+      // A Boar on his Rage dash parries the whip: it halts on him, as on a Divine Aegis, and sweeps from
+      // there (Step 5d)
+      for (const boar of this.enemiesOf(entity.ownerTeam)) {
+        if (!isBoarRageDashing(boar) || Math.abs(boar.x - finalLaneX) > laneHalf + boar.radius) continue;
+        const contactReach = clamp(((boar.z - dir * boar.radius) - startZ) * dir / span, 0, 1);
+        if (contactReach > stopReach) continue;
+        const contactZ = startZ + dir * span * contactReach;
+        stopReach = contactReach;
+        markExtendingHaltAtReach(entity, contactReach, reach, finalLaneX, contactZ);
+        if (TENTACLE_BLOCKED_STUN_ENABLED) this.stun(owner, TENTACLE_BLOCKED_STUN_SEC, owner.x, owner.z);
+        this.noteRageParry(boar, finalLaneX, contactZ);
+      }
       for (const skel of this.state.skeletons) {
         if (!skel.active || skel.ownerTeam !== enemyTeam) continue;
         if (Math.abs(skel.x - finalLaneX) > laneHalf + skel.radius) continue;
@@ -3520,6 +3663,12 @@ export class GameSimulation {
     entity: SkillEntity,
     sweep: boolean,
   ): void {
+    // A Boar on his Rage dash bats the sweep aside as he runs into it (the thrust halts on him: Step 5b)
+    if (sweep && isBoarRageDashing(target)) {
+      entity.data.sweepHit = true;
+      this.noteRageParry(target, target.x, target.z);
+      return;
+    }
     if (this.isInvulnerable(target)) {
       if (sweep) entity.data.sweepHit = true;
       target.dodgesCount += 1;
@@ -3669,15 +3818,35 @@ export class GameSimulation {
    * where it ends: endRequiemShot, preserving `requiemSpawnUsed`).
    */
   private aegisParryProjectile(proj: Projectile, gk: FighterState, blockerX: number = gk.x): void {
+    this.parryProjectile(proj, gk, blockerX, AEGIS_PARRY);
+  }
+
+  /**
+   * Boar's Rage dash parry: the same return as a Divine Aegis's (parryProjectile), on Boar's own numbers
+   * (BOAR_RAGE_DEFLECT_SPEED_MULT, BOAR_RAGE_PARRY_*), with no limit on how many he sends back
+   * (hooked by `scripts/skill-sim.ts`)
+   */
+  private rageParryProjectile(proj: Projectile, boar: FighterState): void {
+    this.parryProjectile(proj, boar, boar.x, BOAR_RAGE_PARRY);
+  }
+
+  /** Impact freeze and event of one attack a Boar's Rage dash parried at (x, z) */
+  private noteRageParry(boar: FighterState, x: number, z: number, kind?: 'sunray'): void {
+    // (a Sunray knocked aside freezes nothing, as on a Divine Aegis)
+    if (kind === undefined) this.addHitstop(HITSTOP_HIT_SEC);
+    this.emit({ type: 'shield_deflect', team: boar.team, x, z, by: 'boar_rage', ...(kind ? { kind } : {}) });
+  }
+
+  /** Sends a shot back for `by`'s side as aegisParryProjectile describes, from `blockerX`, on `parry`'s numbers */
+  private parryProjectile(proj: Projectile, by: FighterState, blockerX: number, parry: ParryTuning): void {
     this.clearRequiemBoost(proj);
-    const speed = Math.hypot(proj.vx, proj.vz) * GK_DEFLECT_SPEED_MULT;
+    const speed = Math.hypot(proj.vx, proj.vz) * parry.speedMult;
     const edgeness = Math.min(1, Math.abs(blockerX) / this.court.playerMaxX);
     const offset = clamp(proj.x - blockerX, -1, 1);
-    const angle =
-      ((GK_PARRY_BASE_DEG + GK_PARRY_EDGE_DEG * edgeness + Math.abs(offset) * GK_PARRY_OFFSET_DEG) * Math.PI) / 180;
+    const angle = ((parry.baseDeg + parry.edgeDeg * edgeness + Math.abs(offset) * parry.offsetDeg) * Math.PI) / 180;
     const side = blockerX > 0.6 ? -1 : blockerX < -0.6 ? 1 : offset >= 0 ? -1 : 1;
-    const towardFoe = gk.team === 0 ? -1 : 1;
-    this.setProjectileOwner(proj, gk);
+    const towardFoe = by.team === 0 ? -1 : 1;
+    this.setProjectileOwner(proj, by);
     proj.vz = towardFoe * speed * Math.cos(angle);
     proj.vx = side * speed * Math.sin(angle);
     proj.spreadLane = undefined;
@@ -3687,7 +3856,7 @@ export class GameSimulation {
     proj.homingTimer = undefined;
     proj.rageMud = undefined;
     proj.boneWallPassedId = undefined;
-    proj.flickBounces = FLICK_MAX_BOUNCES;
+    proj.flickBounces = parry.wallBounces;
     proj.flickedAt = proj.age;
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
     if (proj.wallTickTimer !== undefined) proj.wallTickTimer = 0;
@@ -3781,7 +3950,8 @@ export class GameSimulation {
 
   /**
    * Winions and Bone Walls stop the beam and are hit on each normal Sunray tick. Active `reflector`
-   * (Flick) and `blocker` (Divine Aegis) SkillEntities deflect it when no earlier guard is in the beam.
+   * (Flick) and `blocker` (Divine Aegis) SkillEntities, and a Boar on his Rage dash, deflect it when no
+   * earlier guard is in the beam.
    */
   private checkSunrayBlockers(sun: FighterState): void {
     const foe = this.getOpponent(sun);
@@ -3836,15 +4006,19 @@ export class GameSimulation {
     // Every enemy's own Flick / Aegis (the one enemy's in a 1v1): the first the beam reaches deflects it
     let reflector: SkillEntity | undefined;
     let blocker: SkillEntity | undefined;
+    let dashingBoar: FighterState | undefined;
     let zone: ReturnType<typeof skillEntityBoundingCircle> | null = null;
     let zoneAlong = Infinity;
     for (const enemy of this.enemiesOf(sun.team)) {
       const enemyReflector = this.skillEntities.findActiveByOwnerAndTag(enemy.id, 'reflector');
       const enemyBlocker = this.skillEntities.findActiveByOwnerAndTag(enemy.id, 'blocker');
-      if (!enemyReflector && !enemyBlocker) continue;
-      const defEntity = enemyReflector ?? enemyBlocker!;
-      // Resolved at the defense zone's own world transform (bounding circle of its hitbox)
-      const defZone = skillEntityBoundingCircle(defEntity);
+      const defEntity = enemyReflector ?? enemyBlocker;
+      if (!defEntity && !isBoarRageDashing(enemy)) continue;
+      // Resolved at the defense zone's own world transform (bounding circle of its hitbox); a Boar's Rage
+      // dash parries with his whole body
+      const defZone = defEntity
+        ? skillEntityBoundingCircle(defEntity)
+        : { x: enemy.x, z: enemy.z, radius: enemy.radius };
       if (
         !sunrayHitsBody(
           sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, null, this.court.halfWidth),
@@ -3861,6 +4035,7 @@ export class GameSimulation {
       zoneAlong = along;
       reflector = enemyReflector;
       blocker = enemyBlocker;
+      dashingBoar = defEntity ? undefined : enemy;
     }
     if (!zone) return;
     this.knockSunrayOff(sun, zone.x, zone.z, zone.radius);
@@ -3871,6 +4046,8 @@ export class GameSimulation {
       recordDivineAegisBlock(blocker, this, false);
       swingDivineAegisEntity(blocker, Math.sign(sun.sunraySlideToX - blocker.position.x), Math.sign(sun.z - blocker.position.z));
       this.emit({ type: 'shield_deflect', team: blocker.ownerTeam, x: blocker.position.x, z: blocker.position.z, kind: 'sunray' });
+    } else if (dashingBoar) {
+      this.noteRageParry(dashingBoar, dashingBoar.x, dashingBoar.z, 'sunray');
     }
   }
 
@@ -4245,6 +4422,8 @@ export class GameSimulation {
       target.poopStacks = Math.min(POOP_MAX_STACKS, target.poopStacks + 1);
     }
     if (proj.isInk) {
+      // (a glob on a full stack slows in place of one a Rage is holding off)
+      if (target.inkStacks >= INK_MAX_STACKS) target.inkSlowHeld = Math.max(0, target.inkSlowHeld - 1);
       target.inkStacks = Math.min(INK_MAX_STACKS, target.inkStacks + 1);
       this.emit({ type: 'ink_stack', target: target.team, x: target.x, z: target.z, stacks: target.inkStacks });
     }
@@ -5459,7 +5638,9 @@ export class GameSimulation {
       if (Math.abs(proj.z) > ARENA_HALF_LENGTH + 0.85 || Math.abs(proj.x) > this.court.halfWidth + 1.2) {
         // Out through a back wall (or clipping a side one): a Requiem-boosted shot of Skelly Belly's side
         // leaves a Skull Marker there (endRequiemShot)
-        this.endRequiemShot(proj, Math.abs(proj.z) > ARENA_HALF_LENGTH + 0.85 ? 'back_wall' : 'side_wall', proj.x, proj.z);
+        const offBackWall = Math.abs(proj.z) > ARENA_HALF_LENGTH + 0.85;
+        this.endRequiemShot(proj, offBackWall ? 'back_wall' : 'side_wall', proj.x, proj.z);
+        if (offBackWall && proj.leavesMud) this.spawnMudPuddle(proj, proj.x, proj.z);
         continue;
       }
 
@@ -5617,6 +5798,8 @@ export class GameSimulation {
               const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
               if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, frontX, frontZ, 'bone_wall');
               else this.endRequiemShot(proj, 'bone_wall', frontX, frontZ);
+              // A raging boulder splashes on the face it was stopped at
+              if (proj.leavesMud) this.spawnMudPuddle(proj, frontX, hitZ);
               continue;
             }
             proj.boneWallPassedId = blockingWall.id;
@@ -5641,6 +5824,7 @@ export class GameSimulation {
           absorbed = true;
           if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, guard.x, guardFrontZ, 'winion');
           else this.endRequiemShot(proj, 'winion', guard.x, guardFrontZ);
+          if (proj.leavesMud) this.spawnMudPuddle(proj, guard.x, guard.z);
           break;
         }
         const killed = (proj.winionsDestroyed ?? 0) + 1;
@@ -5650,6 +5834,8 @@ export class GameSimulation {
           // Worn down on its last Mr. Eyeball (the ones it burned through before paid nothing)
           absorbed = true;
           this.endRequiemShot(proj, 'winion', guard.x, guardFrontZ);
+          // A raging boulder splashes where the Winion that stopped it stood
+          if (proj.leavesMud) this.spawnMudPuddle(proj, guard.x, guard.z);
           break;
         }
         // Centralized immunity-checked mitigation (hellfire & gk_sword exempt from dmg reduction; gk_sword exempt from size reduction)
@@ -5832,6 +6018,14 @@ export class GameSimulation {
       return 'none';
     }
 
+    // A Boar on his Rage dash runs into it: parried as a Divine Aegis would (whatever that cannot parry,
+    // or a shot already spent on his teammate this tick, only misses him), every one he meets
+    if (isBoarRageDashing(target) && !spent && !proj.isStuckSword && !proj.unblockableByShield && !proj.flickedHellfire) {
+      this.rageParryProjectile(proj, target);
+      this.noteRageParry(target, proj.x, proj.z);
+      return 'kept';
+    }
+
     // Invulnerable / airborne fighters (e.g., Cat Leap) let balls fly straight underneath, and a ball
     // Fastboy's Quick Step blinked away from flies straight past him (no damage, knockback, slow or
     // stun; the Quick Step counted that dodge itself)
@@ -5897,6 +6091,8 @@ export class GameSimulation {
       }
     }
     this.applyProjectileEffects(proj, target);
+    // Raging Mud Throw: splashes into a Mud Puddle (one, even over two enemies in a 2v2)
+    if (proj.leavesMud && !spent) this.spawnMudPuddle(proj, impact.x, impact.z);
     // Sacred Sword: only its first hit deals the full GK_SWORD_HIT_DAMAGE; then it ticks for GK_SWORD_TICK_DAMAGE
     if (proj.isSword) proj.damage = GK_SWORD_TICK_DAMAGE;
     // Skeleton Ball: spent on the hit (its damage dealt), it is knocked back off the impact and bursts
