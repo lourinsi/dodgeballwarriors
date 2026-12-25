@@ -339,7 +339,9 @@ export function captureWorld(
   const handUp = enemyCancelerLive !== null && castSeen;
   out[W_EHAND] = flag(handUp);
   out[W_EHANDX] = handUp && enemyCancelerLive ? enemyCancelerLive.x + aimError : NONE_X;
-  out[W_EHANDAGE] = handUp && enemyCancelerLive ? enemyCancelerLive.age : 0;
+  // (as an unhurried hand's age: GODS_HAND_TELEGRAPH_SEC less it is when it lands, even when a Skelly Belly
+  // teammate's Requiem hurries its fall)
+  out[W_EHANDAGE] = handUp && enemyCancelerLive ? enemyCancelerLive.impactAge : 0;
   out[W_EHANDEDGE] = handUp && enemyCancelerLive ? enemyCancelerLive.edge : 0;
   out[W_EFLICK] = flag(enemyReflector !== null);
   const slap = enemySlap !== null && enemySlap.activeThreat;
@@ -1066,7 +1068,7 @@ export function buildObservation(
   // on or off; the army of skulls ready, counting his HP and the clock; the Bone Wall to raise
   // first; a fresh wall standing to call the army behind; how long Q / W stay locked after it),
   // skulls to raise (out of the most the field holds), skeletons on the court (one latched on
-  // them, hunters raised by Requiem, how many still on their way for its 2x speed to rush), our
+  // them, hunters raised by Requiem, how many still on their way for its speed-up to rush), our
   // Bone Wall (standing in front of us, and how long it lasts), and whether an area attack
   // (beam, fist, slap, fire, a Rage) is on
   const skelly = me.warriorId === 'skelly_belly';

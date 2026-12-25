@@ -39,6 +39,7 @@ import {
   SIPHON_STANDARD_MAX_HP,
 } from './constants/demzo_skills';
 import { CAT_YARN_PATCH_LOB_DURATION_SEC } from './constants/cat_skills';
+import { SKULL_BURN_SEC } from './constants/skelly_belly_skills';
 import type { GameSimulation } from '../simulation';
 import type { ArmedSkillHooks, FighterState, Projectile, Skeleton, WarriorDefinition } from '../types';
 import { resolveClosestEnemy } from '../combatHooks';
@@ -292,8 +293,8 @@ const SOUL_SIPHON_ARMED: ArmedSkillHooks = {
  * Armed Soul Siphon's trigger, checked every tick while armed: if an enemy Sunray is active
  * within reach (Classic SIPHON_RANGE, Standard's SIPHON_AUTO_RANGE; his own half only), grab the
  * beam and pull it into Demzo's mouth (channeled gulp: cooldown & digest wait until the gulp
- * ends). Otherwise stretch out, eat an enemy ball, skeleton, or airborne Cat Yarnball, +8 HP,
- * grow, digest for 2s. Returns true when it ate (the sim counts the cast); either way it is
+ * ends). Otherwise stretch out, eat an enemy ball, skeleton, or airborne Cat Yarnball, +SIPHON_HEAL HP,
+ * grow, digest for DEMZO_DIGEST_SEC. Returns true when it ate (the sim counts the cast); either way it is
  * no longer armed once it fired. Nothing in reach (or full HP): it keeps waiting.
  */
 function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean {
@@ -376,8 +377,8 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
 /**
  * E: Hellfire Firestorm - Demzo spews three tall flame columns that
  * start as one tight blaze and fan out as they creep very slowly down the court, so
- * that by the far baseline each gap fits 1.8 fighters (the sim spreads them).
- * 10 dmg / 0.5s of contact, unblockable by shields.
+ * that by the far baseline each gap fits HELLFIRE_END_GAP_FIGHTERS fighters (the sim spreads them).
+ * HELLFIRE_TICK_DAMAGE dmg / HELLFIRE_TICK_SEC of contact; Divine Aegis parries columns back.
  */
 function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.demzoHellfireCastTimer > 0 || fighter.demzoGulpingSunray) return false;
@@ -416,7 +417,7 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
  * Demzo - the soul-eating imp.
  *  Q Ember Toss        (1.0s): 15 dmg ember.
  *  W Soul Siphon       (3.0s after 2s digest): eats the nearest enemy ball within 3 units (Standard auto:
- *                              2.5 units; his own half only) (+8 HP, +10% size, max 20
+ *                              2.0 units; his own half only) (+5 HP, +10% size, max 20
  *                              souls = 3.0x), or physically grabs an active Sunray
  *                              within that reach and puts it in his mouth (roots Demzo until
  *                              the beam ends or he is interrupted, 0 beam damage, +2 HP &
@@ -425,8 +426,9 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
  *                              as one tight blaze and fan out wider as they creep very
  *                              slowly down the court, 5 dmg per 0.25s of contact.
  *                              By the far baseline each gap fits 1.8 fighters: hide in one.
- *                              Guards wear them down over three hits; Flick returns one to
- *                              its caster for up to 2s of 1-dmg burns every 0.5s.
+ *                              Mr. Eyeballs and Bone Walls wear them down over three hits;
+ *                              Divine Aegis parries them back diagonally; Flick returns one to
+ *                              its caster and burns Hentopius for 3s of 1-dmg burns every 1s.
  */
 export const DEMZO_WARRIOR: WarriorDefinition = {
   id: 'demzo',
@@ -470,7 +472,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'FIRE',
     icon: '🔥',
     description:
-      `Demzo spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is ${HELLFIRE_END_GAP_FIGHTERS} fighter widths across. ${HELLFIRE_TICK_DAMAGE} dmg per ${HELLFIRE_TICK_SEC}s of contact (immune to block/wall damage reduction). Mr. Eyeballs, Bone Walls and Divine Aegis shrink a column to ${Math.round(HELLFIRE_GUARD_SHRINK_MULT * 100)}% per hit/tick and flame it out on the ${HELLFIRE_GUARD_ABSORB}rd. A Bone Wall it passes through keeps burning for ${HELLFIRE_WALL_BURN_SEC}s once the column is past (${HELLFIRE_FLICKED_TICK_DAMAGE} dmg every ${HELLFIRE_WALL_TICK_SEC}s). Continuously burning exposed Skelly Belly skulls for 1s leaves them Cremated. Flicking a column returns it toward Demzo but burns Hentopius for ${HELLFIRE_FLICKED_TICK_DAMAGE} dmg every ${HELLFIRE_FLICKED_TICK_SEC}s for ${HELLFIRE_FLICKED_BURN_SEC}s. Hide in a gap or leap over. ${HELLFIRE_COOLDOWN_SEC}s cooldown once the cast finishes.`,
+      `Demzo spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is ${HELLFIRE_END_GAP_FIGHTERS} fighter widths across. ${HELLFIRE_TICK_DAMAGE} dmg per ${HELLFIRE_TICK_SEC}s of contact (immune to block/wall damage reduction). Mr. Eyeballs and Bone Walls shrink a column to ${Math.round(HELLFIRE_GUARD_SHRINK_MULT * 100)}% per hit/tick and flame it out on the ${HELLFIRE_GUARD_ABSORB}rd; Divine Aegis parries columns back diagonally like standard projectiles. A Bone Wall it passes through keeps burning for ${HELLFIRE_WALL_BURN_SEC}s once the column is past (${HELLFIRE_FLICKED_TICK_DAMAGE} dmg every ${HELLFIRE_WALL_TICK_SEC}s). Continuously burning exposed Skelly Belly skulls for ${SKULL_BURN_SEC}s leaves them Cremated. Flicking a column returns it toward Demzo but burns Hentopius for ${HELLFIRE_FLICKED_TICK_DAMAGE} dmg every ${HELLFIRE_FLICKED_TICK_SEC}s for ${HELLFIRE_FLICKED_BURN_SEC}s. Hide in a gap or leap over. ${HELLFIRE_COOLDOWN_SEC}s cooldown once the cast finishes.`,
     maxCooldown: HELLFIRE_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'skill',

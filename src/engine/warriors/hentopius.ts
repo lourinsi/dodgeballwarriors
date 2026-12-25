@@ -30,9 +30,10 @@ import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types'
 import type { GameSimulation } from '../simulation';
 
 /**
- * Q: Ink - a burst of 3 wide U-shaped ink splashes, 0.2s apart (the follow-ups run in the sim). Each
- * deals 1 + the target's Ink stacks, then adds a stack (permanent, max 10). Ink stacks
- * amplify EVERY hit on whoever carries them (+1 per stack, the sim's dealDamage).
+ * Q: Ink - a burst of INK_BURST_COUNT wide U-shaped ink splashes, INK_BURST_DELAY_SEC apart (the
+ * follow-ups run in the sim). Each deals INK_BASE_DAMAGE + the target's Ink stacks, then adds a stack
+ * (permanent, max INK_MAX_STACKS). Ink stacks amplify EVERY hit on whoever carries them (+1 per stack,
+ * the sim's dealDamage).
  */
 function castInk(fighter: FighterState, sim: GameSimulation): void {
   sim.spawnInkGlob(fighter);
@@ -78,13 +79,13 @@ function tentacleSlap(fighter: FighterState, sim: GameSimulation): boolean {
 const n = (v: number): string => String(Math.round(v * 100) / 100);
 
 /**
- * Hentopius - the smug ink-stacking octopus. (Numbers come from constants.ts.)
- *  Q Ink (3s): 3-splash burst (each 1.8 wide); each deals 1 + the target's Ink stacks, then adds one
- *    (permanent, max 10: up to 11 dmg a glob). Ink amplifies every enemy hit on the inked
+ * Hentopius - the smug ink-stacking octopus. (Numbers come from hentopius_skills.ts.)
+ *  Q Ink (2.0s): 3-splash burst (each 1.7 wide); each deals 3 + the target's Ink stacks, then adds one
+ *    (permanent, max 10: up to 13 dmg a glob). Ink amplifies every enemy hit on the inked
  *    fighter by +1 per stack (in a 2v2 his teammate's too; himself included if he gets inked),
- *    and slows them 10% per stack (max 50%), for good.
- *  W Flick (5s from cast): a 0.25s C-curve sweep that flicks back everything entering it.
- *  E Tentacle Slap (4.85s after): thrust down his lane, which follows him until it lands (10 dmg),
+ *    and slows them 12% per stack (max 50%), for good.
+ *  W Flick (5.0s from cast): a 0.25s C-curve sweep that flicks back everything entering it.
+ *  E Tentacle Slap (4.0s after): thrust down his lane, which follows him until it lands (15 dmg),
  *    then a fixed-length sweep toward where the enemy is when it lands (5 dmg).
  */
 export const HENTOPIUS_WARRIOR: WarriorDefinition = {

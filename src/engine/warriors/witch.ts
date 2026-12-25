@@ -50,8 +50,8 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
  * Witch - the hex-slinging swamp witch.
  * Q Hex Bolt: a straight arcane bolt.
  * W Summon Winion: a free 1 HP stationary turret that stacks, expires, and fires stealth
- *   eyeballs; hitting an enemy warrior heals Witch.
- * E Cursed Ritual Circle: a persistent 5s circle that speeds cooldowns and drains blood only
+ *   eyeballs (WINION_EYEBALL_HEAL is currently 0).
+ * E Cursed Ritual Circle: a persistent 4s circle that speeds cooldowns and drains blood only
  *   while Witch stands inside it.
  */
 export const WITCH_WARRIOR: WarriorDefinition = {
@@ -66,7 +66,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
   innate: {
     name: 'Mr. Eyeball Guard',
     description:
-      `Each Mr. Eyeball stands where it was summoned until the opponent kills it or it expires, so they stack up. Each one spits a stealth eyeball the moment it appears and another every ${n(WINION_EYEBALL_COOLDOWN_SEC)}s (every ${n(WINION_EYEBALL_COOLDOWN_SEC / WITCH_RITUAL_CD_SPEED_MULT)}s while Witch is inside her Cursed Ritual Circle). An eyeball hit heals Witch for ${n(WINION_EYEBALL_HEAL)} HP, up to max HP. Each Winion absorbs the first basic attack that touches it.`,
+      `Each Mr. Eyeball stands where it was summoned until the opponent kills it or it expires, so they stack up. Each one spits a stealth eyeball the moment it appears and another every ${n(WINION_EYEBALL_COOLDOWN_SEC)}s (every ${n(WINION_EYEBALL_COOLDOWN_SEC / WITCH_RITUAL_CD_SPEED_MULT)}s while Witch is inside her Cursed Ritual Circle).${(WINION_EYEBALL_HEAL as number) > 0 ? ` An eyeball hit heals Witch for ${n(WINION_EYEBALL_HEAL)} HP, up to max HP.` : ''} Each Winion absorbs the first basic attack that touches it.`,
   },
   primary: {
     name: 'Hex Bolt',

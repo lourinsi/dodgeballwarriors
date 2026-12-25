@@ -161,6 +161,7 @@ import {
   CAT_LEAP_PEAK_HEIGHT,
   CAT_YARNBALL_START_DELAY_SEC,
   CAT_YARN_PATCH_DEPTH,
+  CAT_YARN_PATCH_DPS,
   CAT_YARN_PATCH_DURATION_SEC,
   CAT_YARN_PATCH_HALF_WIDTH,
   CAT_YARN_PATCH_LOB_DURATION_SEC,
@@ -232,8 +233,6 @@ import {
   BONE_WALL_MAX_HP,
   BONE_WALL_MAX_PER_TEAM,
   BONE_WALL_SPAWN_SKELETONS,
-  BONE_WALL_SURVIVING_HIT_DEFLECT_DEG,
-  BONE_WALL_SURVIVING_HIT_DEFLECT_DISTANCE,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_COOLDOWN_SEC,
   REQUIEM_QW_UNLOCK_SEC,
@@ -298,6 +297,7 @@ import {
   type PlayerInput,
   type ProjectileEffect,
   type Projectile,
+  type RequiemSpawnerKind,
   type SimEvent,
   type Skeleton,
   type SkeletonSourceSlot,
@@ -326,7 +326,13 @@ import { isUltActive, isUltReady } from './ultReady';
 import { currentMoveSpeed, isSlowed } from './movement';
 import { boarSizeMult, isBoarRaging } from './warriors/boar';
 import { fireVoltBall, quickStepDodgesShot, quickStepThreats } from './warriors/fastboy';
-import { boneWallLineZ, skellyRequiemStateOf, skullBounceLandingX } from './warriors/skellyBelly';
+import {
+  boneWallLineZ,
+  requiemInEffect,
+  requiemPopSpot,
+  skellyRequiemStateOf,
+  skullBounceLandingX,
+} from './warriors/skellyBelly';
 import { COURT_1V1, courtForFighterCount, courtLandmarkX, spawnXForSlot, type CourtGeometry } from './court';
 import {
   gulpsSunrayOf,
@@ -507,6 +513,13 @@ function createInitialFighter(
     skellyRequiemTime: 0,
     skellyHandsLockTimer: 0,
     skellyRequiemCount: 0,
+    skellyRequiemPopTimer: REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
+    skellyRequiemPopSide: -1,
+    skellyRequiemSpawner: null,
+    skellyRequiemSpawnerId: 0,
+    skellyRequiemSpawnerX: 0,
+    skellyRequiemSpawnerZ: 0,
+    skellyRequiemSpawnerHalfWidth: 0,
     knockbackTimer: 0,
     knockbackFromX: 0,
     knockbackTargetX: 0,
@@ -675,8 +688,6 @@ function createBoneWall(team: Team): BoneWall {
     hellfireIgnited: false,
     hellfireContactTick: -1,
     inkStacks: 0,
-    requiemSpawnTimer: REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
-    requiemSpawnSide: -1,
     sunrayStacks: 0,
   };
 }
@@ -701,6 +712,7 @@ function buildFighterHud(
   skillEntities: readonly SkillEntitySnapshot[] = [],
   hooks: Readonly<FighterHookSummary> = createEmptyFighterHookSummary(),
   allHooks?: readonly FighterHookSummary[],
+  allFighters?: readonly FighterState[],
 ): FighterHud {
   const warrior = getWarriorDefinition(fighter.warriorId);
   const blockerEntity = findSnapshotEntityByOwnerAndTag(skillEntities, fighter.id, 'blocker', false);
@@ -735,6 +747,34 @@ function buildFighterHud(
         slot === fighter.id ? { ...hooks } : createEmptyFighterHookSummary(),
       );
 
+  const alive = fighter.hp > 0;
+  const skellyRequiemLingering = alive && !fighter.skellyRequiem && fighter.skellyHandsLockTimer > 0;
+  const roster = allFighters ?? [fighter];
+  let requiemAnyOn = false;
+  let requiemAnyEffect = false;
+  for (const ally of roster) {
+    if (ally.team !== fighter.team || ally.warriorId !== 'skelly_belly' || !requiemInEffect(ally)) continue;
+    requiemAnyEffect = true;
+    if (ally.skellyRequiem) requiemAnyOn = true;
+  }
+  const requiemBuffed = alive && requiemAnyEffect;
+  const requiemLingering = requiemBuffed && !requiemAnyOn;
+  const grounded = alive && fighter.jumpTimer <= 0 && fighter.y <= 0.05 && !fighter.boarDashingMid && !fighter.boarDashingHome;
+  const inEnemyHellfire =
+    grounded &&
+    projectiles.some(
+      (p) =>
+        p.ownerTeam !== fighter.team &&
+        p.visualType === 'demzo_hellfire' &&
+        !p.flickedHellfire &&
+        Math.abs(p.x - fighter.x) <= (p.halfWidth ?? p.radius) + fighter.radius &&
+        Math.abs(p.z - fighter.z) <= p.radius + fighter.radius,
+    );
+  const hellfireBurning = alive && fighter.hellfireBurnTimer > 0;
+  const yarnTangled = alive && fighter.yarnTangled;
+  const burning = hellfireBurning || inEnemyHellfire || (yarnTangled && CAT_YARN_PATCH_DPS > 0);
+  const regenerating = alive && fighter.hp < fighter.maxHp && fighter.demzoGulpingSunray && SIPHON_BEAM_HEAL > 0;
+
   return {
     team: fighter.team,
     warriorId: warrior.id,
@@ -755,10 +795,7 @@ function buildFighterHud(
     ultReady: isUltReady(fighter, { skillEntities: [...skillEntities], fighterHooks: hookPair }),
     hideState: fighter.hideState,
     poopStacks: fighter.poopStacks,
-    regenerating:
-      fighter.hp > 0 &&
-      fighter.hp < fighter.maxHp &&
-      fighter.warriorId === 'boar' && fighter.hideState !== 'up',
+    regenerating,
     boarRaging: fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome,
     boarRageLeft: fighter.boarRageTimer,
     rageShield: fighter.boarRageShield,
@@ -804,8 +841,13 @@ function buildFighterHud(
     winionCount,
     skellyRequiem: fighter.skellyRequiem,
     skellyRequiemTime: fighter.skellyRequiem ? fighter.skellyRequiemTime : 0,
-    skellyRequiemState: fighter.skellyRequiem ? skellyRequiemStateOf(skullCount, skeletonCount, boneWallActive) : null,
+    skellyRequiemState: fighter.skellyRequiem
+      ? skellyRequiemStateOf(skullCount, skeletonCount, boneWallActive || fighter.skellyRequiemSpawner !== null)
+      : null,
     skellyHandsLockLeft: Math.max(0, fighter.skellyHandsLockTimer),
+    skellyRequiemLingering,
+    requiemBuffed,
+    requiemLingering,
     skeletonCount,
     skullCount,
     boneWallActive,
@@ -816,7 +858,9 @@ function buildFighterHud(
     gkParryHitsLeft: shieldUp ? Math.max(0, GK_PARRY_MAX_HITS - parryHits) : 0,
     slowed: isSlowed(fighter, hooks),
     stunned: fighter.statuses.stunned > 0,
-    hellfireBurning: fighter.hellfireBurnTimer > 0,
+    hellfireBurning,
+    burning,
+    yarnTangled,
     qName: warrior.primary?.shortLabel ?? 'Toss',
     qFullName: warrior.primary?.name ?? 'Toss',
     hasSecondary: warrior.secondary !== undefined,
@@ -884,6 +928,7 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
         skillEntities,
         fighterHooks[slot],
         fighterHooks,
+        fighters,
       ),
     ),
     projectiles: source.projectiles.map((p) => ({ ...p })),
@@ -899,6 +944,11 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
 /** Where a raging Boar holds: short of the center line, on his own side (team 0 owns +z) */
 function boarRageHoldZ(team: Team): number {
   return (team === 0 ? 1 : -1) * BOAR_RAGE_HOLD_Z;
+}
+
+/** The way a shot is going along the court (+1 = +z): its vz's sign, else its side's throwing way (team 0 throws -z) */
+function shotTravelZ(proj: Readonly<Pick<Projectile, 'vz' | 'ownerTeam'>>): number {
+  return Math.sign(proj.vz) || (proj.ownerTeam === 0 ? -1 : 1);
 }
 
 /**
@@ -1011,6 +1061,16 @@ export class GameSimulation {
   private catLeapDodgedAttacks: Set<string>[] = [new Set(), new Set()];
   /** Lobs the Tangled Yarn once at the apex of each Cat Leap */
   private catLeapApexThrown: boolean[] = [false, false];
+  /** Scratch: the spawner bindRequiemSpawner is picking this tick (no allocation per tick) */
+  private readonly requiemPick: {
+    kind: RequiemSpawnerKind | null;
+    id: number;
+    x: number;
+    z: number;
+    halfWidth: number;
+    depth: number;
+    enemyBaselineZ: number;
+  } = { kind: null, id: 0, x: 0, z: 0, halfWidth: 0, depth: Infinity, enemyBaselineZ: 0 };
   /** Inputs of the latest combat tick (no taunts): online snapshots carry them for extrapolation */
   private lastInputs: PlayerInput[] = [createEmptyPlayerInput(), createEmptyPlayerInput()];
 
@@ -1097,7 +1157,7 @@ export class GameSimulation {
       fighterHooks,
       skillEntities: [],
       fightersHud: fighters.map((f, slot) =>
-        buildFighterHud(f, opponentOf(fighters, f), [], winions, skeletons, skulls, boneWalls, [], fighterHooks[slot], fighterHooks),
+        buildFighterHud(f, opponentOf(fighters, f), [], winions, skeletons, skulls, boneWalls, [], fighterHooks[slot], fighterHooks, fighters),
       ),
       projectiles: [],
       impacts: [],
@@ -1853,6 +1913,14 @@ export class GameSimulation {
       f.loadout = createFighterLoadout(f.warriorId, this.gameplayMode);
       // Snapshots from before Sunray's per-target ramp carry no stacks: none are on
       f.sunrayStacks = f.sunrayStacks ?? 0;
+      // ...and from before Requiem's one spawner no clock: a full beat, his left first, none bound
+      f.skellyRequiemPopTimer = f.skellyRequiemPopTimer ?? REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
+      f.skellyRequiemPopSide = f.skellyRequiemPopSide ?? -1;
+      f.skellyRequiemSpawner = f.skellyRequiemSpawner ?? null;
+      f.skellyRequiemSpawnerId = f.skellyRequiemSpawnerId ?? 0;
+      f.skellyRequiemSpawnerX = f.skellyRequiemSpawnerX ?? 0;
+      f.skellyRequiemSpawnerZ = f.skellyRequiemSpawnerZ ?? 0;
+      f.skellyRequiemSpawnerHalfWidth = f.skellyRequiemSpawnerHalfWidth ?? 0;
     }
     for (let slot = 0; slot < fighterCount; slot++) copyInputInto(this.lastInputs[slot], snapshot.lastInputs[slot]);
 
@@ -1904,8 +1972,6 @@ export class GameSimulation {
         hellfireIgnited: wall.hellfireIgnited ?? false,
         hellfireContactTick: wall.hellfireContactTick ?? -1,
         inkStacks: wall.inkStacks ?? 0,
-        requiemSpawnTimer: wall.requiemSpawnTimer ?? REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
-        requiemSpawnSide: wall.requiemSpawnSide ?? -1,
         sunrayStacks: wall.sunrayStacks ?? 0,
       };
     }
@@ -1941,6 +2007,7 @@ export class GameSimulation {
           skillEntitiesSnap,
           fighterHooks[f.id],
           fighterHooks,
+          fighters,
         ),
       ),
       projectiles,
@@ -2341,8 +2408,9 @@ export class GameSimulation {
       if (channeling) {
         fighter.vx = 0;
         if (fighter.sunrayPushTimer <= 0 && !this.sunrayGulpedBy(fighter) && !hooks.moveLock) {
+          // A Skelly Belly teammate's Requiem in effect sweeps it faster (requiemShotMult: its steering alone)
           fighter.sunrayX = clamp(
-            fighter.sunrayX + clamp(input.moveX, -1, 1) * SUNRAY_STEER_SPEED * dt,
+            fighter.sunrayX + clamp(input.moveX, -1, 1) * SUNRAY_STEER_SPEED * this.requiemShotMult(fighter.team) * dt,
             this.court.playerMinX,
             this.court.playerMaxX,
           );
@@ -3482,7 +3550,8 @@ export class GameSimulation {
    * it (where they stand right now; clamped off Hentopius's facing, `computeFlickReflection`),
    * `TENTACLE_DEFLECT_SPEED_MULT` faster and `FLICK_SIZE_MULT` larger. No homing and no side-wall
    * ricochets. Requiem's boost leaves it at once (clearRequiemBoost), so it goes back as fast as it would
-   * have unboosted. Hooked by `scripts/skill-sim.ts`.
+   * have unboosted, and is boosted there and then only if it now flies for a side with Requiem ON (2v2: an
+   * enemy shot Skelly Belly's teammate Flicks onto his side). Hooked by `scripts/skill-sim.ts`.
    */
   private flickProjectile(proj: Projectile, hen: FighterState, entity?: SkillEntity): void {
     const hellfireCaster = this.state.fighters[ownerSlotOf(proj)];
@@ -3526,6 +3595,9 @@ export class GameSimulation {
       proj.stuckWallId = undefined;
       proj.boneWallPassedId = undefined;
     }
+    // Flicked for a side whose Requiem is ON (2v2: an enemy shot Skelly Belly's teammate Flicks): his side's
+    // shot in flight now, boosted there and then, its return line untouched
+    this.applyRequiemShotBoost(proj, 0);
     if (activeFlick && reflection) {
       recordFlickContact(activeFlick, this, reflection.contactX, reflection.contactZ, reflection.segment, 'projectile');
     }
@@ -3587,11 +3659,14 @@ export class GameSimulation {
   }
 
   /**
-   * Divine Aegis parry: launch the ball diagonally across the court, away from the side
-   * the blocker stands on, ricocheting off the side walls up to FLICK_MAX_BOUNCES times (hooked by
-   * `scripts/skill-sim.ts`). A Skeleton Ball too: sent back intact as his ball (no burst), ricocheting
-   * like any other, its Skeleton still Skelly Belly's wherever it then breaks. Requiem's boost leaves it
-   * at once (clearRequiemBoost), so it goes back as fast as it would have unboosted.
+   * Divine Aegis parry: launch the projectile (including Hellfire columns) diagonally across the court,
+   * away from the side the blocker stands on, ricocheting off the side walls up to FLICK_MAX_BOUNCES
+   * times (hooked by `scripts/skill-sim.ts`). A Skeleton Ball too: sent back intact as his ball (no
+   * burst), ricocheting like any other, its Skeleton still Skelly Belly's wherever it then breaks.
+   * Requiem's boost leaves it at once (clearRequiemBoost), so it goes back as fast as it would have
+   * unboosted, and is boosted there and then only if it now flies for a side with Requiem in effect
+   * (2v2: an enemy shot Skelly Belly's teammate God's Knight parries onto his side, paying out once
+   * where it ends: endRequiemShot, preserving `requiemSpawnUsed`).
    */
   private aegisParryProjectile(proj: Projectile, gk: FighterState, blockerX: number = gk.x): void {
     this.clearRequiemBoost(proj);
@@ -3611,14 +3686,18 @@ export class GameSimulation {
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
     proj.rageMud = undefined;
+    proj.boneWallPassedId = undefined;
     proj.flickBounces = FLICK_MAX_BOUNCES;
     proj.flickedAt = proj.age;
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
+    if (proj.wallTickTimer !== undefined) proj.wallTickTimer = 0;
     if (proj.isSword) {
       proj.remainingPlants = 1;
       proj.stuckWallId = undefined;
-      proj.boneWallPassedId = undefined;
     }
+    // Parried for a side whose Requiem is in effect (2v2: an enemy shot Skelly Belly's teammate parries):
+    // his side's shot in flight now, boosted there and then, its line and ricochets untouched
+    this.applyRequiemShotBoost(proj, 0);
   }
 
   /**
@@ -4237,19 +4316,26 @@ export class GameSimulation {
     const edge = Number(entity.data.edge ?? 0) as -1 | 0 | 1;
     const hit = hitTarget !== null;
     entity.data.hit = hit;
+    const impactX = edge !== 0 && hitTarget ? hitTarget.x : entity.position.x;
     this.emit({
       type: 'gods_hand_impact',
       team: gk.team,
-      x: edge !== 0 && hitTarget ? hitTarget.x : entity.position.x,
+      x: impactX,
       z: entity.position.z,
       edge,
       hit,
     });
-    if (!hitTarget) return;
+    if (!hitTarget) {
+      // A whiff under a Skelly Belly teammate's Requiem: 1 Skull Marker for him
+      this.payGodsHandRequiem(gk, entity, false, impactX, entity.position.z);
+      return;
+    }
 
     const leapInterrupted = this.interruptAirborneLeap(hitTarget);
     this.dealDamage(gk, hitTarget, GODS_HAND_DAMAGE, 'standard', hitTarget.x, hitTarget.z, true);
     if (this.state.status !== 'playing') return;
+    // Landed on an enemy under a Skelly Belly teammate's Requiem: 1 Skeleton for him (once a cast)
+    this.payGodsHandRequiem(gk, entity, true, impactX, entity.position.z);
     if (GODS_HAND_STUN_ENABLED) {
       this.stun(hitTarget, GODS_HAND_STUN_SEC, hitTarget.x, hitTarget.z);
     }
@@ -4468,10 +4554,10 @@ export class GameSimulation {
         return dealt;
       }
       this.skillEntities.handleOwnerDeath(target.id, this);
-      if (target.skellyRequiem) {
-        target.skellyRequiem = false;
-        target.skellyHandsLockTimer = 0;
-      }
+      // Requiem stops at once on a KO (no linger)
+      target.skellyRequiem = false;
+      target.skellyHandsLockTimer = 0;
+      this.unbindRequiemSpawner(target);
       if (target.demzoGulpingSunray) this.endSunrayGulp(target, false);
       if (attacker.demzoGulpingSunray && target.sunrayTimer > 0) {
         target.sunrayTimer = 0;
@@ -4495,10 +4581,10 @@ export class GameSimulation {
   private knockOutFighter(target: FighterState, attacker: FighterState, simultaneous: boolean): void {
     if (this.pendingKnockouts.includes(target)) return;
     this.skillEntities.handleOwnerDeath(target.id, this);
-    if (target.skellyRequiem) {
-      target.skellyRequiem = false;
-      target.skellyHandsLockTimer = 0;
-    }
+    // Requiem stops at once on a KO (no linger)
+    target.skellyRequiem = false;
+    target.skellyHandsLockTimer = 0;
+    this.unbindRequiemSpawner(target);
     if (target.demzoGulpingSunray) this.endSunrayGulp(target, false);
     // A Demzo gulping the fallen Sun's beam lets go, and the beam ends
     const gulper = this.sunrayGulpedBy(target);
@@ -4538,7 +4624,10 @@ export class GameSimulation {
     if (!simultaneous) this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC * 2);
   }
 
-  /** A fallen warrior's Winions, Skeletons, Skull Markers, Bone Walls and bouncing Skeleton Balls leave with them */
+  /**
+   * A fallen warrior's Winions, Skeletons, Skull Markers, Bone Walls and bouncing Skeleton Balls leave with
+   * them; a Requiem payout's Skeleton still in the air fizzles out instead (updateSkeletonBallBounces)
+   */
   private clearFallenSummons(fighter: FighterState): void {
     for (const w of this.state.winions) {
       if (w.active && ownerSlotOf(w) === fighter.id) this.killWinion(w, true);
@@ -4556,7 +4645,7 @@ export class GameSimulation {
       wall.hp = 0;
       this.emit({ type: 'bone_wall_break', team: wall.ownerTeam, x: wall.x, z: wall.z, expired: true });
     }
-    this.state.skellyBounces = this.state.skellyBounces.filter((b) => (b.ownerSlot ?? b.team) !== fighter.id);
+    this.state.skellyBounces = this.state.skellyBounces.filter((b) => b.requiem === true || (b.ownerSlot ?? b.team) !== fighter.id);
   }
 
   /**
@@ -5360,6 +5449,9 @@ export class GameSimulation {
           proj.groundTimer = proj.groundTimer ?? GK_SWORD_GROUND_SEC;
           // Planted: only the tick DPS hazard is left (the flight hit is spent)
           proj.damage = GK_SWORD_TICK_DAMAGE;
+          // ...and a planted attack of its side: under a Skelly Belly teammate's Requiem it can be his side's
+          // spawner (updateRequiemSpawner). The plant itself is no end: it pays no Requiem payout
+          // (endRequiemShot), now or when it expires
           this.emit({ type: 'sword_stuck', team: proj.ownerTeam, x: proj.x, z: proj.z });
         }
       }
@@ -5577,10 +5669,10 @@ export class GameSimulation {
       }
       if (absorbed) continue;
       if (this.state.fighters.length > 2) {
-        if (this.resolveTeamProjectileHits(proj, isHellfire)) activeProjectiles.push(proj);
+        if (this.resolveTeamProjectileHits(proj)) activeProjectiles.push(proj);
         continue;
       }
-      const contact = this.projectileMeetsFighter(proj, target, isHellfire, false);
+      const contact = this.projectileMeetsFighter(proj, target, false);
       if (contact !== 'dropped' && contact !== 'hit') activeProjectiles.push(proj);
 
     }
@@ -5641,7 +5733,6 @@ export class GameSimulation {
   private projectileMeetsFighter(
     proj: Projectile,
     target: FighterState,
-    isHellfire: boolean,
     spent: boolean,
   ): 'none' | 'dodged' | 'kept' | 'dropped' | 'hit' | 'hitKept' {
     const dx = proj.x - target.x;
@@ -5700,41 +5791,6 @@ export class GameSimulation {
       return 'none';
     }
 
-    // Hellfire wears down an active `blocker` SkillEntity (Divine Aegis) like another guard
-    if (hitsBlocker && blockerEntity && isHellfire) {
-      const projKey = `proj:${proj.id}`;
-      if (!this.hitGuard.tryAcquire(this.state.tick, proj.id, blockerEntity.id, 'aegis_hit')) {
-        return 'kept';
-      }
-      blockerEntity.hitTargetIds.add(projKey);
-      recordDivineAegisBlock(blockerEntity, this);
-      this.emit({ type: 'shield_deflect', team: target.team, x: proj.x, z: proj.z });
-      const shoveZ = target.team === 0 ? -1 : 1;
-      swingDivineAegisEntity(blockerEntity, -proj.vx, shoveZ * Math.max(0.1, Math.abs(proj.vz)));
-      const guardHits = (proj.winionsDestroyed ?? 0) + 1;
-      if (guardHits >= HELLFIRE_GUARD_ABSORB) {
-        // Worn down on the Aegis (the hits before this one paid nothing): a Requiem-boosted column's
-        // Skeleton is knocked back off it
-        this.endRequiemShot(proj, 'aegis', proj.x, proj.z);
-        return 'dropped';
-      }
-      proj.winionsDestroyed = guardHits;
-      applyProjectileDamageReduction(proj, 0.5);
-      if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockerEntity.id, 'shrink')) {
-        applyProjectileSizeReduction(proj, HELLFIRE_GUARD_SHRINK_MULT);
-      }
-      const clearHalf = blockerEntity.hitbox.kind === 'circle' ? blockerEntity.hitbox.radius : target.radius;
-      this.deflectSurvivingProjectile(
-        proj,
-        blockerEntity.position.x,
-        BONE_WALL_SURVIVING_HIT_DEFLECT_DISTANCE,
-        BONE_WALL_SURVIVING_HIT_DEFLECT_DEG,
-        clearHalf,
-      );
-      swingDivineAegisEntity(blockerEntity, proj.vx, shoveZ * Math.abs(proj.vz));
-      return 'kept';
-    }
-
     // Flicking Hellfire burns its reflector caster; its returned column does not damage Demzo on impact.
     // (It ends there: Requiem pays out on it if it flies for a Skelly Belly's side by now.)
     if (proj.flickedHellfire && (overlapsWarrior || hitsBlocker || hitsReflector)) {
@@ -5755,13 +5811,15 @@ export class GameSimulation {
       }
     }
 
-    // Active `blocker` SkillEntity (Divine Aegis): parry the projectile diagonally across the court
+    // Active `blocker` SkillEntity (Divine Aegis): parry the projectile (including Hellfire columns) diagonally across the court
     if (hitsBlocker && blockerEntity && !proj.unblockableByShield && !proj.flickedHellfire) {
       const projKey = `proj:${proj.id}`;
       if (!blockerEntity.hitTargetIds.has(projKey) && this.hitGuard.tryAcquire(this.state.tick, proj.id, blockerEntity.id, 'block')) {
         blockerEntity.hitTargetIds.add(projKey);
         // A Skeleton Ball too: parried back intact (no burst, no damage) as God's Knight's shot, free
-        // to hit Skelly Belly; its Skeleton stays his (skeletonTeam is never touched)
+        // to hit Skelly Belly; its Skeleton stays his (skeletonTeam is never touched). Hellfire columns
+        // parry the same way (ownership flip, GK_DEFLECT_SPEED_MULT & parry angle, hit budget, Requiem
+        // strip/boost, requiemSpawnUsed preserved).
         this.aegisParryProjectile(proj, target, blockerEntity.position.x);
         swingDivineAegisEntity(blockerEntity, proj.vx, proj.vz);
         recordDivineAegisBlock(blockerEntity, this);
@@ -5807,7 +5865,7 @@ export class GameSimulation {
       return 'dropped';
     }
 
-    // Ink glob: 1 dmg (+1 per Ink stack already on the target, like every enemy hit: inkedHitDamage)
+    // Ink glob: INK_BASE_DAMAGE dmg (+1 per Ink stack already on the target, like every enemy hit: inkedHitDamage)
     const damage = proj.isInk ? INK_BASE_DAMAGE : proj.damage;
 
     const impact: ImpactEffectState = {
@@ -5839,7 +5897,7 @@ export class GameSimulation {
       }
     }
     this.applyProjectileEffects(proj, target);
-    // Sacred Sword: only its first hit deals the full GK_SWORD_HIT_DAMAGE; then it ticks for 5
+    // Sacred Sword: only its first hit deals the full GK_SWORD_HIT_DAMAGE; then it ticks for GK_SWORD_TICK_DAMAGE
     if (proj.isSword) proj.damage = GK_SWORD_TICK_DAMAGE;
     // Skeleton Ball: spent on the hit (its damage dealt), it is knocked back off the impact and bursts
     // open into its Skeleton where it lands. A Requiem-boosted shot spent on the hit pops its Skeleton
@@ -5854,7 +5912,7 @@ export class GameSimulation {
    * hitbox covers is hit on their own (a wide Ink glob or Hellfire column over both enemies hits both);
    * a defense that sends it back, or anything that takes it out of play, ends it there. True to keep it.
    */
-  private resolveTeamProjectileHits(proj: Projectile, isHellfire: boolean): boolean {
+  private resolveTeamProjectileHits(proj: Projectile): boolean {
     const enemies = this.enemiesOf(proj.ownerTeam);
     if (enemies.length > 1) {
       const d2 = (f: FighterState) => (f.x - proj.x) * (f.x - proj.x) + (f.z - proj.z) * (f.z - proj.z);
@@ -5863,7 +5921,7 @@ export class GameSimulation {
     let keep = true;
     let landed = false;
     for (const target of enemies) {
-      const contact = this.projectileMeetsFighter(proj, target, isHellfire, landed && keep === false);
+      const contact = this.projectileMeetsFighter(proj, target, landed && keep === false);
       if (contact === 'none' || contact === 'dodged') continue;
       if (contact === 'kept') return !landed || keep;
       if (contact === 'dropped') return false;
@@ -5947,16 +6005,19 @@ export class GameSimulation {
     cause: SkeletonBallBurstCause,
     // sparedProjId = 0, (clash only: disabled)
   ): void {
-    this.launchSkeletonHop(proj, skeletonBallOwnerSlot(proj), proj.skeletonTeam ?? proj.ownerTeam, x, z, cause, false);
+    this.launchSkeletonHop(proj.id, shotTravelZ(proj), skeletonBallOwnerSlot(proj), proj.skeletonTeam ?? proj.ownerTeam, x, z, cause, false);
   }
 
   /**
    * The Skeleton Ball's knock-back (see bounceSkeletonBall), for fighter slot `owner`'s Skelly Belly
-   * (`team` his side): a Skeleton Ball's own, or a Requiem-boosted shot's Skeleton (`requiem`, see
-   * endRequiemShot: credited to E, drawn as its spectral skeleton leaping off). One seeded draw.
+   * (`team` his side): a Skeleton Ball's own, or a Requiem payout's Skeleton (`requiem`, see
+   * endRequiemShot and payGodsHandRequiem: credited to E, drawn as its spectral skeleton leaping off),
+   * hopping back against `travel` (the way what it came out of was going along the court: +1 = +z) from
+   * (x, z). `ballId`: the shot it came out of (its Skeleton's sourceProjId), 0 for none. One seeded draw.
    */
   private launchSkeletonHop(
-    proj: Readonly<Projectile>,
+    ballId: number,
+    travel: number,
     owner: FighterId,
     team: Team,
     x: number,
@@ -5965,7 +6026,6 @@ export class GameSimulation {
     requiem: boolean,
   ): void {
     if (this.state.status !== 'playing') return;
-    const travel = Math.sign(proj.vz) || (proj.ownerTeam === 0 ? -1 : 1);
     const fromZ = clamp(z, P2_BASELINE_Z, P1_BASELINE_Z);
     // PROJECTILE CLASHING DISABLED (see SKELLY_BALL_CLASH_BOUNCE_MIN): no clash's forward pop
     // const clash = cause === 'clash';
@@ -5980,7 +6040,7 @@ export class GameSimulation {
     const landZ = clamp(fromZ + way * distance, P2_BASELINE_Z, P1_BASELINE_Z);
     const airSec = Math.abs(landZ - fromZ) / SKELLY_BALL_SPEED;
     const bounce: SkeletonBallBounce = {
-      ballId: proj.id,
+      ballId,
       team,
       fromX: x,
       fromZ,
@@ -6002,7 +6062,9 @@ export class GameSimulation {
    * Skeleton Balls knocked back off a hit, on live ticks: each flies its airSec (0 for a 0 flight: it
    * lands on the first tick after it was stopped), then lands and bursts
    * open into its Skeleton where it came down (the 'skelly_ball_land' event with its original cause and
-   * spared shot, the skeleton cap, Q's credit), in the order they were stopped
+   * spared shot, the skeleton cap, Q's credit), in the order they were stopped. A Requiem payout's
+   * Skeleton in the air whose Skelly Belly's Requiem is over (its linger run out) or who is down fizzles
+   * (fizzledAt): it flies out its arc as a fading ghost and lands as nothing.
    */
   private updateSkeletonBallBounces(dt: number): void {
     const bounces = this.state.skellyBounces;
@@ -6010,12 +6072,17 @@ export class GameSimulation {
     let kept = 0;
     for (let i = 0; i < bounces.length; i++) {
       const b = bounces[i];
+      if (b.requiem && b.fizzledAt === undefined) {
+        const owner = this.state.fighters[b.ownerSlot ?? b.team];
+        if (!owner || !requiemInEffect(owner) || this.isOut(owner)) b.fizzledAt = b.airTimer;
+      }
       b.airTimer = Math.max(0, b.airTimer - dt);
       if (b.airTimer > 1e-6) {
         bounces[kept++] = b;
         continue;
       }
       b.airTimer = 0;
+      if (b.fizzledAt !== undefined) continue;
       this.spawnBallSkeleton(b.ownerSlot ?? b.team, b.x, b.z, b.cause, b.ballId, b.sparedProjId, b.requiem === true);
     }
     bounces.length = kept;
@@ -6231,8 +6298,7 @@ export class GameSimulation {
 
   /**
    * A Bone Wall's attached statuses back to clean (rising, breaking, expiring): no Ink, no Hellfire
-   * burn or ignition, no Sunray ramp, and its Requiem countdown full again (never ready) with the left
-   * side next
+   * burn or ignition, no Sunray ramp
    */
   private clearBoneWallStatus(wall: BoneWall): void {
     wall.hellfireBurnTimer = 0;
@@ -6241,8 +6307,6 @@ export class GameSimulation {
     wall.hellfireContactTick = -1;
     wall.inkStacks = 0;
     wall.sunrayStacks = 0;
-    wall.requiemSpawnTimer = REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
-    wall.requiemSpawnSide = -1;
   }
 
   /** Detaches a single GK Sword from a broken/expired Bone Wall; returns false if no duration remains. */
@@ -7100,7 +7164,7 @@ export class GameSimulation {
     let target = skel.targetSlot === undefined ? null : fighters[skel.targetSlot];
     if (target && target.hp <= 0) {
       if (skel.latched || skel.frontSlot === 'queue') {
-        this.releaseSkeletonLatch(skel, owner.facingZ, skel.revived || owner.skellyRequiem);
+        this.releaseSkeletonLatch(skel, owner.facingZ, skel.revived || requiemInEffect(owner));
       }
       target = null;
     }
@@ -7196,11 +7260,13 @@ export class GameSimulation {
       const forward = owner.facingZ;
       const hunter = skel.revived;
       const isCatLeaping = target.warriorId === 'cat' && target.jumpTimer > 0;
-      const requiemForcedChase = hunter || owner.skellyRequiem;
+      // (ON, or lingering as his arms come down)
+      const requiem = requiemInEffect(owner);
+      const requiemForcedChase = hunter || requiem;
 
       // Requiem boosts its speed; an enemy Solar Wind crawls it
       const speed =
-        SKELETON_SPEED * (owner.skellyRequiem ? REQUIEM_SKELETON_SPEED_MULT : 1) * this.skeletonWindMult(skel, target, dt);
+        SKELETON_SPEED * (requiem ? REQUIEM_SKELETON_SPEED_MULT : 1) * this.skeletonWindMult(skel, target, dt);
       if (!skel.active) continue;
 
       if (skel.frontSlot === 'queue') {
@@ -7314,7 +7380,7 @@ export class GameSimulation {
 
       const fromX = skel.x;
       const fromZ = skel.z;
-      if (hunter || (isCatLeaping && owner.skellyRequiem)) {
+      if (hunter || (isCatLeaping && requiem)) {
         // Requiem forced chase: straight toward its target, whichever way that is
         this.stepSkeletonToward(skel, target, speed * dt, forward, true);
       } else {
@@ -7358,11 +7424,14 @@ export class GameSimulation {
   }
 
   /**
-   * Skelly Belly E Requiem: toggle the aura-farming pose ON / OFF (no cooldown, full speed).
+   * Skelly Belly E Requiem: toggle the aura-farming pose ON / OFF (REQUIEM_COOLDOWN_SEC cooldown on end,
+   * REQUIEM_SPEED_MULT movement speed while ON).
    * ON: arms spread wide (no Q / W), revives 1 dead skeleton every REQUIEM_REVIVE_INTERVAL_SEC (closest
-   * skull first), allied skeletons move REQUIEM_SKELETON_SPEED_MULT times as fast. A raised skeleton is
-   * on its second life: its next death sends it to heaven.
-   * OFF: drops the skeleton speed buff; Q / W stay locked REQUIEM_QW_UNLOCK_SEC while his arms come down.
+   * skull first), allied skeletons move REQUIEM_SKELETON_SPEED_MULT times as fast, and his side's spawner
+   * pops Skeletons (updateRequiemSpawner). A raised skeleton is on its second life: its next death sends
+   * it to heaven.
+   * OFF: Q / W stay locked REQUIEM_QW_UNLOCK_SEC while his arms come down, and for that window all of
+   * Requiem's effects linger on (requiemInEffect), then stop.
    */
   public toggleSkellyRequiem(fighter: FighterState): void {
     if (fighter.skellyRequiem) {
@@ -7376,12 +7445,8 @@ export class GameSimulation {
     // The revive countdown keeps what an earlier Requiem built up, but a Requiem never starts ready:
     // switching it on is never an instant revive, and flicking it on and off never raises skulls faster
     if (fighter.skellyReviveTimer <= 1e-6) fighter.skellyReviveTimer = REQUIEM_REVIVE_INTERVAL_SEC;
-    // Same for each of his standing Bone Walls' pop countdown
-    for (const wall of this.state.boneWalls) {
-      if (wall.active && ownerSlotOf(wall) === fighter.id && wall.requiemSpawnTimer <= 1e-6) {
-        wall.requiemSpawnTimer = REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
-      }
-    }
+    // Same for his spawner's pop countdown (it never rests at 0, so this only guards an old snapshot)
+    if (fighter.skellyRequiemPopTimer <= 1e-6) fighter.skellyRequiemPopTimer = REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
     this.noteSkillCast(fighter, 'e');
     this.emit({
       type: 'skill',
@@ -7428,7 +7493,10 @@ export class GameSimulation {
     return false;
   }
 
-  /** Requiem OFF (toggled or interrupted): the revive countdown keeps its progress, the arms come down */
+  /**
+   * Requiem OFF (toggled or interrupted): the arms come down, Q / W locked for REQUIEM_QW_UNLOCK_SEC, and
+   * all Requiem does lingers on through that window (requiemInEffect), its countdowns keeping their progress
+   */
   private endSkellyRequiem(fighter: FighterState): void {
     if (!fighter.skellyRequiem) return;
     fighter.skellyRequiem = false;
@@ -7447,18 +7515,24 @@ export class GameSimulation {
 
   /**
    * Requiem's travel-speed multiplier for `team`'s shots right now: REQUIEM_SKELETON_SPEED_MULT while a
-   * living Skelly Belly on that side has it ON, else 1. In a 2v2 it reaches his teammate's shots too.
-   * That benefit was asked for with no cost to the teammate, so it is not a SHARED_TEAM_BUFFS entry
-   * (teamBuffs.ts). It only speeds shots up: no cooldown, attack cycle or cast rate is touched.
+   * living Skelly Belly on that side has it in effect (requiemInEffect: ON, or its linger), else 1. In a
+   * 2v2 it reaches his teammate's shots too, the fall of his God's Knight teammate's God's Hand (its
+   * launch alone: GODS_HAND_SKILL reads this each tick, godsHandTiming.ts) and the steering of his Sun
+   * teammate's Sunray (its beam's sweep alone: its damage, ticks, channel and cooldown stand). That benefit
+   * was asked for with no cost to the teammate, so it is not a SHARED_TEAM_BUFFS entry (teamBuffs.ts). It
+   * only speeds things up: no cooldown, attack cycle, cast rate or cast lock is touched.
    */
-  private requiemShotMult(team: Team): number {
+  public requiemShotMult(team: Team): number {
     return this.requiemSkellyOf(team) ? REQUIEM_SKELETON_SPEED_MULT : 1;
   }
 
-  /** The living Skelly Belly on `team` with Requiem ON right now (the first in slot order), or null */
+  /**
+   * The living Skelly Belly on `team` with Requiem in effect right now (ON, or lingering as his arms come
+   * down: requiemInEffect; the first in slot order), or null
+   */
   private requiemSkellyOf(team: Team): FighterState | null {
     for (const f of this.state.fighters) {
-      if (f.team === team && f.skellyRequiem && f.hp > 0 && !this.isOut(f)) return f;
+      if (f.team === team && requiemInEffect(f) && !this.isOut(f)) return f;
     }
     return null;
   }
@@ -7470,8 +7544,9 @@ export class GameSimulation {
    * guard, launchSkeletonHop, or on the spot in a Solar Wind or a Soul Siphon), credited to E, from his
    * pool (its cap recycling the oldest, as always). Only an end pays: a hit a shot flies on after (a
    * Hellfire tick, a Sacred Sword's pierce) or a wall bounce never does. It pays only if, right then,
-   * the shot is carrying the boost and still flies for his side with Requiem ON and him up (not once
-   * Flicked or parried away, nor once Requiem has ended or he is down), never for a Skeleton Ball (its
+   * the shot is carrying the boost and still flies for his side with Requiem in effect and him up (ON or
+   * lingering as his arms come down: requiemInEffect; not once Flicked or parried away, nor once its linger
+   * has run out or he is down), never for a Skeleton Ball (its
    * own rules stand) or a sword no longer in flight, and at most once a shot (requiemSpawnUsed).
    * Seeded: the bounces draw from the match's RNG like the Skeleton Ball's.
    */
@@ -7495,7 +7570,7 @@ export class GameSimulation {
       this.spawnBallSkeleton(skelly.id, x, z, cause, proj.id, 0, true);
       return;
     }
-    this.launchSkeletonHop(proj, skelly.id, skelly.team, x, z, cause, true);
+    this.launchSkeletonHop(proj.id, shotTravelZ(proj), skelly.id, skelly.team, x, z, cause, true);
   }
 
   /**
@@ -7504,9 +7579,9 @@ export class GameSimulation {
    * carries (requiemMult) to the one its side's Requiem gives now. So it is applied once however often
    * Requiem is re-cast, and undone the step Requiem ends; a Divine Aegis parry or a Flick undoes it at
    * once (clearRequiemBoost: only ownerTeam counts, and such a shot flies for the other side now, boosted
-   * only if Requiem is ON there). It never changes a shot's path, pierce or ricochets. A shot it reaches
-   * already flying (past its first step) is marked for the renderer's pop (requiemBoostedAt). It draws no
-   * random number.
+   * only if Requiem is ON there, at once: the parry or the Flick calls this with `dt` 0). It never changes
+   * a shot's path, pierce or ricochets. A shot it reaches already flying (past its first step) is marked
+   * for the renderer's pop (requiemBoostedAt). It draws no random number.
    */
   private applyRequiemShotBoost(proj: Projectile, dt: number): void {
     const want = this.requiemShotMult(proj.ownerTeam);
@@ -7520,7 +7595,9 @@ export class GameSimulation {
    * A Divine Aegis parry or a Flick sends a shot back: Requiem's boost leaves it at once, before the
    * return's speed is read, so it goes back as fast as it would have unboosted, its return and ricochets
    * as ever. It pays nothing for the side it left (endRequiemShot: it no longer flies for it); it is only
-   * boosted again if it flies for a side with Requiem ON (applyRequiemShotBoost, from the next step).
+   * boosted again if it flies for a side with Requiem ON, and then there and then (the parry or the Flick
+   * applies applyRequiemShotBoost once its return is set): an enemy shot Skelly Belly's teammate turns
+   * onto his side is his side's shot from that moment, paying out once where it ends.
    */
   private clearRequiemBoost(proj: Projectile): void {
     if ((proj.requiemMult ?? 1) !== 1) this.rescaleRequiemBoost(proj, 1);
@@ -7537,43 +7614,179 @@ export class GameSimulation {
     proj.requiemMult = want === 1 ? undefined : want;
   }
 
+  /**
+   * Requiem while it is in effect (requiemInEffect: ON, and through its REQUIEM_QW_UNLOCK_SEC linger as his
+   * arms come down): the revive countdown runs and his side's spawner pops (updateRequiemSpawner, once a
+   * side). Once it is over, or he is down, nothing runs and both countdowns hold their progress.
+   */
   private updateSkellyRequiem(fighter: FighterState, dt: number): void {
-    if (fighter.hp <= 0 || !fighter.skellyRequiem) return;
-    fighter.skellyRequiemTime += dt;
-    // Counts down only while ON; ready with no skull to raise, it waits at 0 for the next one to fall
+    if (!requiemInEffect(fighter)) {
+      this.unbindRequiemSpawner(fighter);
+      return;
+    }
+    if (fighter.skellyRequiem) fighter.skellyRequiemTime += dt;
+    // Counts down only while in effect; ready with no skull to raise, it waits at 0 for the next one to fall
     fighter.skellyReviveTimer = Math.max(0, fighter.skellyReviveTimer - dt);
     if (fighter.skellyReviveTimer <= 1e-6 && this.reviveClosestSkull(fighter)) {
       fighter.skellyReviveTimer = REQUIEM_REVIVE_INTERVAL_SEC;
     }
-    this.updateRequiemBoneWalls(fighter, dt);
+    // Once a side, however many of its Skelly Bellies have it in effect (a second one never doubles the beat)
+    if (this.requiemSkellyOf(fighter.team) === fighter) this.updateRequiemSpawner(fighter, dt);
+    else this.unbindRequiemSpawner(fighter);
   }
 
   /**
-   * Requiem ON: each of his standing Bone Walls pops 1 Skeleton every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
-   * just outside one of its edges (his own left first, then strictly alternating; kept inside the side
-   * walls). Each is raised by the Requiem: on its second life (heaven, no skull, when it dies), from the
-   * same pool, boosted like the rest, credited to E. Its countdown only runs while ON (carrying a
-   * tick's leftover so the beat never drifts) and never starts ready.
+   * Requiem's Universal 1-Spawner Rule, for `skelly` (his side's first Skelly Belly with Requiem in
+   * effect). Each tick it binds the one spawner of his side closest to the enemy's baseline
+   * (bindRequiemSpawner), so a closer one coming up, or the bound one going, swaps the spawn point at once.
+   * His one clock (skellyRequiemPopTimer) runs only while a spawner is bound: it keeps its progress across
+   * toggles, swaps and stretches with none bound, and a pop always leaves it a full beat or nearly, so it
+   * never starts ready and a swap never pops twice. Due, it pops 1 Skeleton every
+   * REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC (a tick's leftover carried so the beat never drifts) just outside
+   * the bound spawner (requiemPopSpot: his own left first, then strictly alternating, whichever spawner it
+   * is; inside the side walls and the baselines). Raised by the Requiem: on its second life and a Bone
+   * Wall's kind (no skull however it ends, Skeleton.noSkull), from his pool, boosted like the rest,
+   * credited to E. A spawner going leaves nothing behind (no Skull Marker), and a Sacred Sword planting
+   * is no shot ending (no payout). Draws no random number.
    */
-  private updateRequiemBoneWalls(fighter: FighterState, dt: number): void {
+  private updateRequiemSpawner(skelly: FighterState, dt: number): void {
+    if (!this.bindRequiemSpawner(skelly)) return;
+    skelly.skellyRequiemPopTimer -= dt;
+    if (skelly.skellyRequiemPopTimer > 1e-6) return;
+    skelly.skellyRequiemPopTimer += REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
+    if (skelly.skellyRequiemPopTimer <= 1e-6) skelly.skellyRequiemPopTimer = REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
+    const spot = requiemPopSpot(
+      skelly.skellyRequiemSpawnerX,
+      skelly.skellyRequiemSpawnerZ,
+      skelly.skellyRequiemSpawnerHalfWidth,
+      skelly.skellyRequiemPopSide,
+      skelly.facingZ,
+      this.court.halfWidth,
+    );
+    skelly.skellyRequiemPopSide = skelly.skellyRequiemPopSide === -1 ? 1 : -1;
+    // (on its second life, and a Bone Wall's: heaven, never a skull)
+    this.spawnSkeleton(skelly.id, spot.x, spot.z, 'e', true, 0, true);
+    const spawner = skelly.skellyRequiemSpawner ?? 'bone_wall';
+    const spawnerId = skelly.skellyRequiemSpawnerId;
+    this.emit(
+      spawner === 'sunray'
+        ? {
+            type: 'requiem_revive',
+            team: skelly.team,
+            x: spot.x,
+            z: spot.z,
+            spawner,
+            spawnerId,
+            cast: this.state.fighters[spawnerId]?.sunrayEndCount ?? 0,
+          }
+        : { type: 'requiem_revive', team: skelly.team, x: spot.x, z: spot.z, spawner, spawnerId },
+    );
+  }
+
+  /**
+   * Binds `skelly`'s side's Requiem spawner for this tick (skellyRequiemSpawner*: its kind, id, spot and
+   * half width), or unbinds it, and says whether one is bound. Its spawners (2v2: his teammate's too;
+   * never an enemy's, a Skeleton, or a Cursed Ritual Circle): a Bone Wall standing (not
+   * broken), a Sacred Sword planted past the far baseline (not one stuck in a Bone Wall, nor in flight),
+   * a Tangled Yarn Patch on the floor (not its lob in the air), a Sunray's beam tip while it fires (where
+   * the beam ends: cut short at a Bone Wall or a Winion, or at the mouth of a Demzo gulping it), and a Winion.
+   * Each stands at its spot kept inside the side walls and the baselines (a sword planted past the far
+   * baseline stands on it); the one whose spot is closest to the enemy's baseline is bound, a tie going
+   * to the first kind in that order, then to the lowest id (the oldest; a patch or a beam: its
+   * fighter's slot), so a swap is as deterministic as the rest.
+   */
+  private bindRequiemSpawner(skelly: FighterState): boolean {
+    const team = skelly.team;
+    const pick = this.requiemPick;
+    pick.kind = null;
+    pick.depth = Infinity;
+    pick.enemyBaselineZ = skelly.facingZ < 0 ? P2_BASELINE_Z : P1_BASELINE_Z;
     for (const wall of this.state.boneWalls) {
-      if (!wall.active || wall.wallBroken || ownerSlotOf(wall) !== fighter.id) continue;
-      wall.requiemSpawnTimer -= dt;
-      if (wall.requiemSpawnTimer > 1e-6) continue;
-      wall.requiemSpawnTimer += REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
-      if (wall.requiemSpawnTimer <= 1e-6) wall.requiemSpawnTimer = REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
-      // His own left: -x for the side facing -z, +x for the side facing +z
-      const xSign = -wall.requiemSpawnSide * fighter.facingZ;
-      const x = clamp(
-        wall.x + xSign * (wall.halfWidth + SKELETON_RADIUS),
-        -this.court.halfWidth + SKELETON_RADIUS,
-        this.court.halfWidth - SKELETON_RADIUS,
-      );
-      wall.requiemSpawnSide = wall.requiemSpawnSide === -1 ? 1 : -1;
-      // (on its second life, and a Bone Wall's: heaven, never a skull)
-      this.spawnSkeleton(fighter.id, x, wall.z, 'e', true, 0, true);
-      this.emit({ type: 'requiem_revive', team: fighter.team, x, z: wall.z });
+      if (wall.active && !wall.wallBroken && wall.ownerTeam === team) {
+        this.considerRequiemSpawner('bone_wall', wall.id, wall.x, wall.z, wall.halfWidth);
+      }
     }
+    for (const proj of this.state.projectiles) {
+      if (proj.isStuckSword && proj.ownerTeam === team && (proj.groundTimer ?? 0) > 0) {
+        this.considerRequiemSpawner('sword', proj.id, proj.x, proj.z, proj.halfWidth ?? proj.radius);
+      }
+    }
+    const fighters = this.state.fighters;
+    for (const cat of fighters) {
+      if (cat.team === team && cat.yarnLobTimer <= 0 && cat.yarnPatchTimer > 0) {
+        this.considerRequiemSpawner('yarn_patch', cat.id, cat.yarnPatchX, cat.yarnPatchZ, CAT_YARN_PATCH_HALF_WIDTH);
+      }
+    }
+    for (const sun of fighters) {
+      if (sun.team !== team || sun.sunrayTimer <= 0 || sun.hp <= 0 || this.isOut(sun)) continue;
+      const beam = fighterSunrayBeam(sun, this.sunrayGulpedBy(sun) ?? undefined, this.court.halfWidth);
+      this.considerRequiemSpawner(
+        'sunray',
+        sun.id,
+        beam.startX + beam.dirX * beam.length,
+        beam.startZ + beam.dirZ * beam.length,
+        SUNRAY_HALF_WIDTH,
+      );
+    }
+    for (const w of this.state.winions) {
+      if (w.active && w.hp > 0 && w.ownerTeam === team) this.considerRequiemSpawner('winion', w.id, w.x, w.z, w.radius);
+    }
+    if (pick.kind === null) {
+      this.unbindRequiemSpawner(skelly);
+      return false;
+    }
+    skelly.skellyRequiemSpawner = pick.kind;
+    skelly.skellyRequiemSpawnerId = pick.id;
+    skelly.skellyRequiemSpawnerX = pick.x;
+    skelly.skellyRequiemSpawnerZ = pick.z;
+    skelly.skellyRequiemSpawnerHalfWidth = pick.halfWidth;
+    return true;
+  }
+
+  /**
+   * One candidate for bindRequiemSpawner (called kind by kind, in its tie order): kept if its spot is
+   * closer to the enemy's baseline than the pick so far, or as close, of the same kind, with a lower id
+   */
+  private considerRequiemSpawner(kind: RequiemSpawnerKind, id: number, x: number, z: number, halfWidth: number): void {
+    const pick = this.requiemPick;
+    const spotX = clamp(x, -this.court.halfWidth, this.court.halfWidth);
+    const spotZ = clamp(z, P2_BASELINE_Z, P1_BASELINE_Z);
+    const depth = Math.abs(pick.enemyBaselineZ - spotZ);
+    if (depth > pick.depth || (depth === pick.depth && (pick.kind !== kind || id >= pick.id))) return;
+    pick.kind = kind;
+    pick.id = id;
+    pick.x = spotX;
+    pick.z = spotZ;
+    pick.halfWidth = halfWidth;
+    pick.depth = depth;
+  }
+
+  /** No Requiem spawner bound for `skelly` (its spot is left where it was, for the renderer's fade) */
+  private unbindRequiemSpawner(skelly: FighterState): void {
+    if (skelly.skellyRequiemSpawner === null) return;
+    skelly.skellyRequiemSpawner = null;
+    skelly.skellyRequiemSpawnerId = 0;
+  }
+
+  /**
+   * Skelly Belly's Requiem on his God's Knight teammate's God's Hand (2v2): the fist landing while a
+   * Skelly Belly of his side is up with Requiem in effect (ON or lingering: requiemInEffect; whatever it
+   * was as it fell) pays out once, as one of
+   * his side's boosted shots ending would (endRequiemShot), credited to E: on an enemy, 1 Skeleton
+   * knocked back off the hit as a Skeleton Ball's (launchSkeletonHop: SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX
+   * back toward God's Knight's side, one draw); on nobody, 1 Skull Marker as off a back wall (dropWallSkull:
+   * the Skeleton Ball's back-wall shatter skull, SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX in from the
+   * enemy's back wall, two draws), both from (x, z) where it struck. A hand crushing both enemies still
+   * pays once (`data.requiemPaid`); none once the match is over.
+   */
+  private payGodsHandRequiem(gk: FighterState, entity: SkillEntity, hit: boolean, x: number, z: number): void {
+    if (this.state.status !== 'playing' || entity.data.requiemPaid === true) return;
+    const skelly = this.requiemSkellyOf(gk.team);
+    if (!skelly) return;
+    entity.data.requiemPaid = true;
+    this.emit({ type: 'requiem_shot_end', team: skelly.team, x, z, outcome: hit ? 'skeleton' : 'skull' });
+    if (hit) this.launchSkeletonHop(0, gk.facingZ, skelly.id, skelly.team, x, z, 'hit', true);
+    else this.dropWallSkull(skelly.id, x, z, gk.facingZ, gk.team, 'back');
   }
 
   /** Revives 1 dead skeleton strictly choosing the closest eligible allied Skull Marker (blocks transitioning & cremated). */
@@ -7624,6 +7837,7 @@ export class GameSimulation {
         skillEntities,
         fighterHooks[f.id],
         fighterHooks,
+        fighters,
       ),
     );
   }

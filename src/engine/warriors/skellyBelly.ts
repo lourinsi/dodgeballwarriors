@@ -89,10 +89,46 @@ export function boneWallLineZ(team: Team, offset = BONE_WALL_ALLY_BOAR_OFFSET): 
   return Math.min(P1_BASELINE_Z, Math.max(P2_BASELINE_Z, allyBoarHoldZ + teamForward * offset));
 }
 
-/** E: Requiem - toggle the aura-farming pose on / off (Q / W stay locked 1.0s after it ends) */
+/** E: Requiem - toggle the aura-farming pose on / off (Q / W stay locked REQUIEM_QW_UNLOCK_SEC after it ends) */
 function toggleRequiem(fighter: FighterState, sim: GameSimulation): boolean {
   sim.toggleSkellyRequiem(fighter);
   return false;
+}
+
+/**
+ * Skelly Belly's Requiem is in effect: ON, or lingering after it ends (toggled off or interrupted) for
+ * as long as his arms come down and Q / W stay locked (skellyHandsLockTimer, REQUIEM_QW_UNLOCK_SEC), and
+ * he is up. Everything Requiem does for his side runs on this: the speed-ups, the revives, the spawner's
+ * pops and the shot payouts. A KO (which clears both) ends it at once. His own crawl and his stance
+ * (Q / W locked, the HUD, the AI's toggle) go by skellyRequiem alone. Shared by the sim, the AI and the
+ * renderer.
+ */
+export function requiemInEffect(f: Readonly<Pick<FighterState, 'skellyRequiem' | 'skellyHandsLockTimer' | 'hp'>>): boolean {
+  return f.hp > 0 && (f.skellyRequiem || f.skellyHandsLockTimer > 0);
+}
+
+/**
+ * Where Requiem's spawner pops its next Skeleton out (GameSimulation.updateRequiemSpawner): just past one
+ * edge of the spawner at (`x`, `z`), `halfWidth` of it either side across the court, on `side` (-1 = the
+ * Skelly Belly's own left, 1 = his right; `facingZ` his facing: his left is -x facing -z), kept inside the
+ * side walls (a Skeleton's radius in) and between the baselines. Shared by the sim and the renderer's
+ * spawn ghost.
+ */
+export function requiemPopSpot(
+  x: number,
+  z: number,
+  halfWidth: number,
+  side: number,
+  facingZ: number,
+  /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2) */
+  courtHalfWidth: number = ARENA_HALF_WIDTH,
+): { x: number; z: number } {
+  const limitX = courtHalfWidth - SKELETON_RADIUS;
+  const popX = x - side * facingZ * (halfWidth + SKELETON_RADIUS);
+  return {
+    x: Math.min(limitX, Math.max(-limitX, popX)),
+    z: Math.min(P1_BASELINE_Z, Math.max(P2_BASELINE_Z, z)),
+  };
 }
 
 /**
@@ -187,8 +223,10 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
  *    can't walk through it: they latch on and hack at it.
  *  E Requiem (toggle):
  *    Aura farming at REQUIEM_SPEED_MULT movement speed: arms spread wide, he revives 1 dead skeleton
- *    every REQUIEM_REVIVE_INTERVAL_SEC (closest skull to Skelly Belly first) as a hunter, each standing
- *    Bone Wall of his pops one every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC (left edge, then right), and
+ *    every REQUIEM_REVIVE_INTERVAL_SEC (closest skull to Skelly Belly first) as a hunter, his side's one
+ *    spawner (a standing Bone Wall; in a 2v2 his teammate's planted or lasting attacks too, whichever is
+ *    closest to the enemy's baseline: GameSimulation.updateRequiemSpawner) pops one every
+ *    REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC (left edge, then right), and
  *    all active allied skeletons move REQUIEM_SKELETON_SPEED_MULT times as fast, and so does every shot
  *    of his side in flight (his Skeleton Ball; his teammate's balls and abilities in a 2v2; never an
  *    enemy's), travel speed only (no cooldown or attack rate changes; flight, pierce and ricochets as
@@ -196,9 +234,20 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
  *    back or side wall it leaves 1 Skull Marker, any other end pops out 1 Skeleton for him
  *    (GameSimulation.endRequiemShot); a ricochet off a side wall is no end. A Divine Aegis parry or a
  *    Flick strips the boost at once: the shot goes back at its unboosted speed and pays nothing for
- *    him, on a ricochet or wherever it ends. His hands are busy:
- *    no Q / W while it plays, nor for REQUIEM_QW_UNLOCK_SEC after it ends (toggled off, or interrupted
- *    by God's Hand). The countdowns only run while it plays and keep their progress, but never start
+ *    him, on a ricochet or wherever it ends; one his teammate's Aegis or Flick turns onto his side is
+ *    his side's shot from then on, boosted at once (return and ricochets as ever), paying out where it
+ *    ends. In a 2v2 his side's planted and lasting attacks work like his Bone Walls (a Sacred Sword
+ *    planted past the far baseline, a Tangled Yarn Patch on the floor, a Winion, a firing Sunray's beam
+ *    tip), one spawner at a time (the Universal 1-Spawner Rule): the one closest to the enemy's baseline
+ *    pops 1 Skeleton every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC, the spawn point swapping at once as
+ *    another gets closer or it goes, on his one clock, and nothing more when it goes. His Sun teammate's
+ *    Sunray steers REQUIEM_SKELETON_SPEED_MULT times as fast, and his God's Knight teammate's God's Hand
+ *    falls REQUIEM_SKELETON_SPEED_MULT times as fast (its fall only: godsHandTiming.ts) and, landing
+ *    with Requiem in effect, pays out once: 1 Skeleton knocked back off a hit, or 1 Skull Marker as off
+ *    a back wall when it whiffs. His hands are busy: no Q / W while it plays, nor for
+ *    REQUIEM_QW_UNLOCK_SEC after it ends (toggled off, or interrupted by God's Hand), and all of
+ *    Requiem's effects linger through that window (requiemInEffect), stopping once it runs out (at once
+ *    on a KO). The countdowns only run while it is in effect and keep their progress, but never start
  *    ready, so flicking it on and off never raises any faster.
  */
 export const SKELLY_BELLY_WARRIOR: WarriorDefinition = {
@@ -239,7 +288,7 @@ export const SKELLY_BELLY_WARRIOR: WarriorDefinition = {
     extraTags: ['buff'],
     shortLabel: 'REQUIEM',
     icon: '🙌',
-    description: `Toggle an aura-farming pose at ${Math.round(REQUIEM_SPEED_MULT * 100)}% movement speed, with no cooldown: arms spread wide, you revive 1 dead skeleton every ${n(REQUIEM_REVIVE_INTERVAL_SEC)}s from your Skull Markers (closest skull first; each skeleton gets only this one second life, and spends it hunting the enemy down until something hits it or it lands its last swing), each of your standing Bone Walls pops out a Skeleton every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s (by its left edge first, then its right, alternating; no Skull Marker when it ends), and all active allied skeletons move ${n(REQUIEM_SKELETON_SPEED_MULT)}x as fast, as does every shot of your side already in flight or thrown while it plays (your Skeleton Ball, and your teammate's balls and abilities in 2v2), glowing teal with spectral skeletons shoving them along while sped up; cooldowns and attack rates stay the same. When a sped-up shot other than your Skeleton Ball ends, its spectral skeleton breaks free: out through a back or side wall it leaves a Skull Marker, and any other way (hitting an enemy, soaked up by a Bone Wall, Mr. Eyeball or Divine Aegis, burned up by a Solar Wind, eaten by a Soul Siphon) it pops out 1 Skeleton for you, hopping back ${n(SKELLY_NON_BACKWALL_BOUNCE_MIN)}-${n(SKELLY_NON_BACKWALL_BOUNCE_MAX)} units off a hit; each Hellfire column counts on its own, and only once it ends (a ricochet off a side wall is no end). A shot a Divine Aegis parries or a Flick sends back loses the speed at once and leaves nothing. Your hands are busy: no Skeleton Ball or Bone Wall while it plays, nor for ${n(REQUIEM_QW_UNLOCK_SEC)}s after it ends (toggled off, or interrupted by God's Hand) while your arms come down; their cooldowns keep ticking. The revive and wall countdowns only run while it plays and keep their progress, so flicking it on and off never raises skeletons any faster.`,
+    description: `Toggle an aura-farming pose at ${Math.round(REQUIEM_SPEED_MULT * 100)}% movement speed (${n(REQUIEM_COOLDOWN_SEC)}s cooldown on end): arms spread wide, you revive 1 dead skeleton every ${n(REQUIEM_REVIVE_INTERVAL_SEC)}s from your Skull Markers (closest skull first; each skeleton gets only this one second life, and spends it hunting the enemy down until something hits it or it lands its last swing), your standing Bone Wall pops out a Skeleton every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s (by its left edge first, then its right, alternating; no Skull Marker when it ends; with more than one spawner only the one closest to the enemy's baseline pops), and all active allied skeletons move ${n(REQUIEM_SKELETON_SPEED_MULT)}x as fast, as does every shot of your side already in flight or thrown while it plays (your Skeleton Ball, and your teammate's balls and abilities in 2v2), glowing teal with spectral skeletons shoving them along while sped up; cooldowns and attack rates stay the same. When a sped-up shot other than your Skeleton Ball ends, its spectral skeleton breaks free: out through a back or side wall it leaves a Skull Marker, and any other way (hitting an enemy, soaked up by a Bone Wall or Mr. Eyeball, burned up by a Solar Wind, eaten by a Soul Siphon) it pops out 1 Skeleton for you, hopping back ${n(SKELLY_NON_BACKWALL_BOUNCE_MIN)}-${n(SKELLY_NON_BACKWALL_BOUNCE_MAX)} units off a hit; each Hellfire column counts on its own, and only once it ends (a ricochet off a side wall is no end). A shot a Divine Aegis parries or a Flick sends back loses the speed at once and leaves nothing; an enemy shot your teammate's Divine Aegis or Flick turns onto your side is sped up at once and pays out where it ends. In 2v2 your side's planted and lasting attacks work like your Bone Walls, popping out a Skeleton every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s while they lie there (a Sacred Sword planted past the far baseline, a Tangled Yarn Patch, a Winion, the tip of a Sunray while it fires), but only one spawner of your side pops at a time: whichever is closest to the enemy's baseline, the spawn point moving the moment another gets closer or it goes, on the same beat. Your teammate's Sunray sweeps ${n(REQUIEM_SKELETON_SPEED_MULT)}x as fast (its damage, ticks and duration as ever), and their God's Hand falls ${n(REQUIEM_SKELETON_SPEED_MULT)}x as fast (its arms rise and its cast lasts as ever); landing, it leaves 1 Skeleton for you off a hit, or a Skull Marker when it whiffs. Your hands are busy: no Skeleton Ball or Bone Wall while it plays, nor for ${n(REQUIEM_QW_UNLOCK_SEC)}s after it ends (toggled off, or interrupted by God's Hand) while your arms come down; their cooldowns keep ticking. All of Requiem's effects linger through those ${n(REQUIEM_QW_UNLOCK_SEC)}s, then fade (at once if you go down). The revive and pop countdowns only run while it is in effect and keep their progress, so flicking it on and off never raises skeletons any faster.`,
     maxCooldown: REQUIEM_COOLDOWN_SEC,
     toggle: true,
     cooldownOnEnd: true,

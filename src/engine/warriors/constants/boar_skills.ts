@@ -11,10 +11,10 @@ export const BOAR_MUD_COOLDOWN_SEC = 1.0;
 export const IRON_HIDE_COOLDOWN_SEC = 3.0;
 /** Armor that soaks damage (slows / interrupts still land); emptied, it shatters */
 export const IRON_HIDE_ARMOR = 10;
-/** Boar moves at 70% speed while Iron Hide is on, 80% while it is broken, full speed while toggled off */
+/** Movement multiplier while Iron Hide is up / broken (1 = full speed, no slow) */
 export const IRON_HIDE_UP_MOVE_MULT = 1;
 export const IRON_HIDE_DOWN_MOVE_MULT = 1;
-/** The moment Iron Hide shatters Boar staggers: an 75% slow for this long */
+/** Break stagger duration & speed multiplier when Iron Hide shatters (0 / 1 = disabled) */
 export const IRON_HIDE_BREAK_SLOW_SEC = 0;
 export const IRON_HIDE_BREAK_SLOW_MULT = 1;
 
@@ -43,9 +43,9 @@ export const BOAR_RAGE_MID_Z = 1;
 export const BOAR_RAGE_HOLD_GAP_Z = 1.0;
 /** Where a raging Boar holds: this far from the center line, on his own side */
 export const BOAR_RAGE_HOLD_Z = BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z;
-/** Mud ball radius while raging (2x the standard 0.45) */
+/** Mud ball radius while raging (larger than the standard 0.45) */
 export const BOAR_RAGE_MUD_RADIUS = 0.7;
-/** ...and hits this much harder (15 -> 20) */
+/** ...and hits this much harder (15 -> 18) */
 export const BOAR_RAGE_MUD_DAMAGE_BONUS = 3;
 /**
  * Boar vs Boar: two raging Boars holding the midline lock up and brawl like wild bears

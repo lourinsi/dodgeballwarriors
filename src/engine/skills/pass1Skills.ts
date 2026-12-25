@@ -83,6 +83,7 @@ import {
 import type { GameSimulation } from '../simulation';
 import { teamOfSlot } from '../teams';
 import type { FighterState, Projectile, Team } from '../types';
+import { advanceGodsHandFall, godsHandProgressAge } from './godsHandTiming';
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -1207,8 +1208,12 @@ export const GODS_HAND_SKILL: SkillDefinition = {
     });
   },
 
-  onTick(entity: SkillEntity, _dt: number, _sim: GameSimulation): void {
-    if (entity.state === 'startup' && entity.elapsed >= GODS_HAND_TELEGRAPH_SEC - 1e-6) {
+  onTick(entity: SkillEntity, dt: number, sim: GameSimulation): void {
+    if (entity.state !== 'startup') return;
+    // A Skelly Belly teammate's Requiem (2v2), ON this tick, hurries the fall alone: never the raise,
+    // the cast lock or the cooldown (godsHandTiming.ts)
+    advanceGodsHandFall(entity, dt, sim.requiemShotMult(entity.ownerTeam));
+    if (godsHandProgressAge(entity.elapsed, entity.data) >= GODS_HAND_TELEGRAPH_SEC - 1e-6) {
       entity.state = 'active';
       entity.active = true;
     }

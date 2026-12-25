@@ -13,14 +13,22 @@ import type {
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (12: projectiles gained requiemSpawnUsed and spreadDriftVx, Skeleton Ball bounces `requiem`, and
+ * (14: Requiem's one spawner, fighters swapping yarnPatchRequiemTimer / yarnPatchRequiemSide for
+ * skellyRequiemPopTimer / PopSide / Spawner / SpawnerId / SpawnerX / SpawnerZ / SpawnerHalfWidth and
+ * projectiles and Bone Walls dropping requiemSpawnTimer / requiemSpawnSide, Skeleton Ball bounces gaining
+ * `fizzledAt` and 'requiem_revive' events `spawner` / `spawnerId` / `cast`, with Requiem lingering for
+ * REQUIEM_QW_UNLOCK_SEC after it ends and steering a teammate's Sunray faster;
+ * 13: projectiles gained requiemSpawnTimer / requiemSpawnSide and fighters yarnPatchRequiemTimer /
+ * yarnPatchRequiemSide, a Requiem popping Skeletons off his side's planted attacks, and God's Hand
+ * entities `lead` / `pace` / `requiemPaid` data, a Requiem hurrying its fall and paying out as it lands;
+ * 12: projectiles gained requiemSpawnUsed and spreadDriftVx, Skeleton Ball bounces `requiem`, and
  * events 'requiem_shot_end', a Requiem-boosted shot ending into a Skull Marker or a Skeleton, with a
  * Hellfire column fanning on in a Solar Wind, a parry or Flick stripping the boost and an Aegis-parried
  * Skeleton Ball ricocheting off the side walls; 11: projectiles gained requiemMult / requiemBoostedAt,
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 12;
+export const NET_PROTOCOL_VERSION = 14;
 
 // ------------------------------------------------------------------ timing
 

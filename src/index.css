@@ -280,6 +280,19 @@ body,
   box-shadow: 0 0 14px rgba(192, 38, 211, 0.6);
 }
 
+/* Skelly Belly's Requiem on his Sun teammate's Sunray: spectral teal over a green-gold glow */
+.combat-popup[data-variant="requiemsunray"] {
+  font-size: 21px;
+  color: #ecfccb;
+  background: linear-gradient(180deg, #0f766e, #134e4a);
+  border: 2px solid #bef264;
+  border-radius: 999px;
+  padding: 2px 12px;
+  -webkit-text-stroke: 0;
+  text-shadow: 0 2px 0 #042f2e, 0 0 10px rgba(190, 242, 100, 0.8);
+  box-shadow: 0 0 16px rgba(94, 234, 212, 0.7), 0 0 26px rgba(250, 204, 21, 0.45);
+}
+
 .combat-popup[data-variant="heaven"] {
   font-size: 20px;
   color: #fffbea;

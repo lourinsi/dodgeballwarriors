@@ -12,7 +12,9 @@ import {
   SOS_CRAMP_SEC,
   SOS_CRAMP_SLOW_MULT,
   SOS_MIN_CHANNEL_SEC,
+  SOS_MOVE_MULT,
   SOS_Q_DAMAGE,
+  SOS_Q_INTERVAL_SEC,
   SOS_Q_SPEED,
   QUICK_STEP_COOLDOWN_SEC,
   QUICK_STEP_DODGE_DIST,
@@ -24,9 +26,9 @@ import type { ArmedSkillHooks, FighterState, Projectile, WarriorDefinition } fro
 import type { GameSimulation } from '../simulation';
 
 /**
- * Q: Dash Ball. During Speed of Sound: double speed, 0.22s recast, 5 damage each (Ink still
- * adds on top), and each one is aimed at the opponent's spot at
- * the throw (like a Winion eyeball, but it stays visible)
+ * Q: Dash Ball. During Speed of Sound: double speed, SOS_Q_INTERVAL_SEC recast, SOS_Q_DAMAGE each (Ink
+ * still adds on top), and each one is aimed at the opponent's spot at the throw (like a Winion eyeball,
+ * but it stays visible)
  */
 function fireDashBall(fighter: FighterState, sim: GameSimulation): void {
   const supersonic = fighter.speedOfSoundTimer > 0;
@@ -142,7 +144,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     name: 'Dash Ball',
     attackType: 'projectile',
     shortLabel: 'Dash',
-    description: `Throws a speed ball (${STANDARD_ATTACK_DAMAGE} dmg). ${FASTBOY_DASH_BALL_COOLDOWN_SEC}s cooldown. During Speed of Sound: 0.22s cooldown, 2x speed, ${SOS_Q_DAMAGE} dmg each, and each one is aimed at where the enemy stands.`,
+    description: `Throws a speed ball (${STANDARD_ATTACK_DAMAGE} dmg). ${FASTBOY_DASH_BALL_COOLDOWN_SEC}s cooldown. During Speed of Sound: ${SOS_Q_INTERVAL_SEC}s cooldown, 2x speed, ${SOS_Q_DAMAGE} dmg each, and each one is aimed at where the enemy stands.`,
   },
   onPrimary: fireDashBall,
   secondary: {
@@ -167,7 +169,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     extraTags: ['channeling'],
     shortLabel: 'SONIC',
     icon: '⚡',
-    description: `HOLD to charge for at least ${SOS_MIN_CHANNEL_SEC}s (up to ${SOS_CHANNEL_MAX_SEC}s, when it fires by itself): you move at ${Math.round(SOS_CHANNEL_SPEED_MULT * 100)}% speed and cannot cast (except arming Quick Step). Release to go supersonic for as many seconds as you held: 1.85x speed, no Q cooldown, and 2x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy. Let go before ${SOS_MIN_CHANNEL_SEC}s and nothing happens (no cooldown). When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower for ${SOS_CRAMP_SEC}s. The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts when the supersonic run ends; a charge that fizzles or gets interrupted costs no cooldown.`,
+    description: `HOLD to charge for at least ${SOS_MIN_CHANNEL_SEC}s (up to ${SOS_CHANNEL_MAX_SEC}s, when it fires by itself): you move at ${Math.round(SOS_CHANNEL_SPEED_MULT * 100)}% speed and cannot cast (except arming Quick Step). Release to go supersonic for as many seconds as you held: ${SOS_MOVE_MULT}x speed, ${SOS_Q_INTERVAL_SEC}s Q cooldown, and 2x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy. Let go before ${SOS_MIN_CHANNEL_SEC}s and nothing happens (no cooldown). When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower for ${SOS_CRAMP_SEC}s. The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts when the supersonic run ends; a charge that fizzles or gets interrupted costs no cooldown.`,
     maxCooldown: FASTBOY_SOS_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'channel',

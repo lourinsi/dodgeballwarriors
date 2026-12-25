@@ -8,6 +8,7 @@ import {
   GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
 } from '../../engine/warriors/constants/gods_knight_skills';
+import { godsHandLead, godsHandProgressAge } from '../../engine/skills/godsHandTiming';
 import type { SkillEntitySnapshot } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
 import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
@@ -109,12 +110,18 @@ export function GodsKnightRig({ simulation, team, slot = team }: RigProps) {
 
       // ---- Caster prayer pose (God's Hand): driven by generic caster hooks + owned SkillEntity ----
       const casting = (hooks.castLock || hooks.pose === 'cast') && !isKo;
+      // How far along the hand is (godsHandTiming.ts): a fall a Skelly Belly teammate's Requiem hurries
+      // thrusts as fast as the fist drops, and the arms then take the rest of the (unchanged) cast lock to recover
       const castAge = handEntity
-        ? handEntity.elapsed
+        ? godsHandProgressAge(handEntity.elapsed, handEntity.data)
         : Math.max(0, GODS_HAND_CAST_SEC - hooks.castLockRemaining);
+      const lead = handEntity ? godsHandLead(handEntity.data) : 0;
       const raiseP = Math.min(1, castAge / GODS_HAND_RAISE_SEC);
       const launchP = Math.max(0, Math.min(1, (castAge - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
-      const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / (GODS_HAND_CAST_SEC - GODS_HAND_TELEGRAPH_SEC)));
+      const recoverP = Math.max(
+        0,
+        Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / (GODS_HAND_CAST_SEC + lead - GODS_HAND_TELEGRAPH_SEC)),
+      );
       if (haloRef.current) {
         haloRef.current.visible = casting;
         if (casting) {

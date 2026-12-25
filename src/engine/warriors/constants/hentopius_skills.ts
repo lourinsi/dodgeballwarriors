@@ -7,8 +7,8 @@
 /** Passive: Ink stacks are permanent (never expire, never used up) and cap here; +1 dmg per stack on every hit */
 export const INK_MAX_STACKS = 10;
 /**
- * ...and each stack also slows the inked fighter's movement by 10%, permanently (a raging Boar
- * shrugs it off while raging, like every slow), capped at INK_MAX_SLOW in total
+ * ...and each stack also slows the inked fighter's movement by 12% (INK_SLOW_PER_STACK), permanently
+ * (a raging Boar shrugs it off while raging, like every slow), capped at INK_MAX_SLOW in total
  */
 export const INK_SLOW_PER_STACK = 0.12;
 export const INK_MAX_SLOW = 0.5;
@@ -17,14 +17,14 @@ export const INK_MAX_SLOW = 0.5;
 export const INK_SPIT_COOLDOWN_SEC = 2.0;
 export const INK_BURST_COUNT = 3 ;
 export const INK_BURST_DELAY_SEC = 0.25;
-/** Each glob deals this + 1 per Ink stack the target already has, then adds a stack (1 -> 11) */
-export const INK_BASE_DAMAGE = 2;
+/** Each glob deals this + 1 per Ink stack the target already has, then adds a stack (3 -> 13) */
+export const INK_BASE_DAMAGE = 3;
 export const INK_GLOB_SPEED = 15.5;
 /**
  * Each glob is a wide U-shaped splash: a box hitbox INK_GLOB_HALF_WIDTH to each side (a
  * standard ball is 0.45) and INK_GLOB_RADIUS deep (front to back, each way)
  */
-export const INK_GLOB_HALF_WIDTH = 1.0;
+export const INK_GLOB_HALF_WIDTH = 0.85;
 export const INK_GLOB_RADIUS = 0.45;
 
 /**
@@ -36,7 +36,7 @@ export const INK_GLOB_RADIUS = 0.45;
  */
 export const TENTACLE_DEFLECT_COOLDOWN_SEC = 5.0;
 /** A flicked projectile flies this much faster... */
-export const TENTACLE_DEFLECT_SPEED_MULT = 1.0;
+export const TENTACLE_DEFLECT_SPEED_MULT = 1.2;
 /** ...and this much larger than it came in */
 export const FLICK_SIZE_MULT = 1.0;
 /** How long the C-curve hitbox is live (reflects everything entering it) */
@@ -49,7 +49,7 @@ export const FLICK_OFFSET_DISTANCE = 0.95;
  * Radius of curvature of the C. Its pivot sits this far behind the apex, so when it equals
  * FLICK_OFFSET_DISTANCE the C is a ring arc centered on Hentopius
  */
-export const FLICK_CURVE_RADIUS = 0.95;
+export const FLICK_CURVE_RADIUS = 0.75;
 /** Half the angular span of the C, each side of facing */
 export const FLICK_CURVE_HALF_ANGLE_DEG = 70;
 /** Half-thickness of the C band (the attack's own radius is added on top) */
@@ -79,9 +79,9 @@ export const FLICK_SKELETON_REACH = 1.25;
  * E Tentacle Slap: the tentacle thrusts straight down his lane (it follows him until it
  * lands) to the far end, then sweeps a fixed length toward where the enemy stands at that
  * moment (picked once: no homing), then slithers home. No slow, no interrupt.
- * The cooldown starts when the tentacle finishes (2.15s whip + 4.85s CD = 7.0s cycle).
+ * The cooldown starts when the tentacle finishes (2.15s whip + 4.0s CD = 6.15s cycle).
  */
-export const TENTACLE_SLAP_COOLDOWN_SEC = 4.0;
+export const TENTACLE_SLAP_COOLDOWN_SEC = 3.5;
 /** Thrust contact damage */
 export const TENTACLE_SLAP_DAMAGE = 15;
 /** The sweep is a second attack: it hits for this even when the thrust already landed */
@@ -110,9 +110,9 @@ export const TENTACLE_WINION_ABSORB = 2;
 /** Winion mitigation a thrust would take; Tentacle Slap is immune to it (kept for the immunity check) */
 export const TENTACLE_WINION_DAMAGE_MULT = 0.5;
 /**
- * Hentopius is stunned and slowed this long when his Tentacle Slap is stopped by a spatial
- * defense or a sturdy Bone Wall. (Stop-and-sweep: a blocked thrust halts at the contact, is
- * knocked back TENTACLE_BLOCK_KNOCKBACK and sweeps from there at full damage.)
+ * Optional blocked-slap stun duration when stopped by a surviving Bone Wall (currently disabled:
+ * TENTACLE_BLOCKED_STUN_ENABLED = false). Stop-and-sweep still halts at contact, knocks back
+ * TENTACLE_BLOCK_KNOCKBACK, and sweeps from there at full damage.
  */
 export const TENTACLE_BLOCKED_STUN_SEC = 0.0;
 /**

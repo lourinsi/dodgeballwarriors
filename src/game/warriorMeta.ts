@@ -1,4 +1,21 @@
 import type { AttackType } from '../engine/types';
+import { BOAR_RAGE_SIZE_MULT, IRON_HIDE_UP_MOVE_MULT } from '../engine/warriors/constants/boar_skills';
+import { CAT_LEAP_DODGE_HEAL } from '../engine/warriors/constants/cat_skills';
+import { GK_PARRY_MAX_HITS } from '../engine/warriors/constants/gods_knight_skills';
+import { FLICK_SIZE_MULT, INK_SLOW_PER_STACK } from '../engine/warriors/constants/hentopius_skills';
+import {
+  BONE_WALL_MAX_HP,
+  BONE_WALL_SPAWN_SKELETONS,
+  REQUIEM_SKELETON_SPEED_MULT,
+  REQUIEM_SPEED_MULT,
+} from '../engine/warriors/constants/skelly_belly_skills';
+import {
+  WINION_EYEBALL_HEAL,
+  WITCH_RITUAL_CD_SPEED_MULT,
+  WITCH_RITUAL_DRAIN_HP,
+  WITCH_RITUAL_DRAIN_SEC,
+  WITCH_RITUAL_DURATION_SEC,
+} from '../engine/warriors/constants/witch_skills';
 import { PLAYABLE_WARRIOR_IDS } from '../engine/warriors/registry';
 
 /** One-line role chip on Warrior Select */
@@ -55,7 +72,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     blurbs: {
       q: 'Hairball straight down her lane. Gross, but honest.',
       w: 'Yarnball right behind the Hairball. One-two, meow-meow.',
-      e: 'Leaps over everything, +2 HP per attack dodged, and lobs a Yarnball that tangles your feet.',
+      e: `Leaps over everything, +${CAT_LEAP_DODGE_HEAL} HP per attack dodged, and lobs a Yarnball that tangles your feet.`,
     },
   },
   demzo: {
@@ -79,8 +96,8 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     speedLabel: 'Medium',
     role: ROLE_CONTROL,
     blurbs: {
-      q: 'Three big U-shaped ink splashes. Every stain: +1 dmg to every hit, and 10% slower legs.',
-      w: 'Flicks the next hit back bigger & faster.',
+      q: `Three big U-shaped ink splashes. Every stain: +1 dmg to every hit, and ${Math.round(INK_SLOW_PER_STACK * 100)}% slower legs.`,
+      w: (FLICK_SIZE_MULT as number) > 1 ? 'Flicks the next hit back bigger & faster.' : 'Flicks the next hit right back faster.',
       e: 'Giant tentacle slaps, then sweeps for seconds.',
     },
   },
@@ -93,8 +110,8 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_TANK,
     blurbs: {
       q: 'Lobs a "mud" boulder. Don\'t ask.',
-      w: 'Crusty mud armor soaks hits. Heavy, smelly, slow.',
-      e: 'Swells 3x, camps mid with a shield. Every boulder aimed at your face.',
+      w: (IRON_HIDE_UP_MOVE_MULT as number) < 1 ? 'Crusty mud armor soaks hits. Heavy, smelly, slow.' : 'Crusty mud armor soaks hits before your HP.',
+      e: `Swells ${BOAR_RAGE_SIZE_MULT}x, camps mid with a shield. Every boulder aimed at your face.`,
     },
   },
   sun: {
@@ -132,21 +149,23 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_CONTROL,
     blurbs: {
       q: 'Throws a holy sword that sticks around. Don\'t step on it.',
-      w: 'Golden shield swats up to 2 hits right back. Rude.',
-      e: 'Calls upstairs. A giant fist answers and you get sloooow.',
+      w: `Golden shield parries up to ${GK_PARRY_MAX_HITS} hits (even Hellfire) right back. Rude.`,
+      e: 'Calls upstairs. A giant fist answers and you get stunned & slow.',
     },
   },
   witch: {
     emoji: '🧙',
     qIcon: '🔮',
     color: '#8b5cf6',
-    tagline: 'Hexes, lifesteal & a loyal Mr. Eyeball',
+    tagline: (WINION_EYEBALL_HEAL as number) > 0 ? 'Hexes, lifesteal & a loyal Mr. Eyeball' : 'Hexes, cursed rituals & loyal Mr. Eyeballs',
     speedLabel: 'Medium',
     role: ROLE_SUMMONER,
     blurbs: {
       q: 'Straight-up arcane zap. Zero nonsense.',
-      w: 'Free Mr. Eyeballs; their hits heal her for 5 HP.',
-      e: '5s circle: 2x cooldowns and 1 HP drain every 0.5s inside.',
+      w: (WINION_EYEBALL_HEAL as number) > 0
+        ? `Free Mr. Eyeballs; their hits heal her for ${WINION_EYEBALL_HEAL} HP.`
+        : 'Free Mr. Eyeballs that tank basic hits and spit stealth eyeballs.',
+      e: `${WITCH_RITUAL_DURATION_SEC}s circle: ${WITCH_RITUAL_CD_SPEED_MULT}x cooldowns and ${WITCH_RITUAL_DRAIN_HP} HP drain every ${WITCH_RITUAL_DRAIN_SEC}s inside.`,
     },
   },
   skelly_belly: {
@@ -158,9 +177,9 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_BONE_SUMMONER,
     secondaryRole: ROLE_DEFENDER,
     blurbs: {
-      q: 'Lobs bones sky-high. A tiny swordsman pops out, swings twice at your ankles, then falls apart.',
-      w: 'A fence of femurs. Eats a ball, halves the big stuff. Three hits and it becomes one more guy.',
-      e: 'Aura farming at full speed. Skulls get up once more and hunt you down, twice as fast. Hands busy: no Q or W.',
+      q: 'Rolls a bone ball down his lane. A tiny swordsman hops out, swings twice at your ankles, then crumbles.',
+      w: `A ${BONE_WALL_MAX_HP} HP fence of femurs. When it breaks or expires, ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a skeleton pops out' : `${BONE_WALL_SPAWN_SKELETONS} skeletons pop out`}.`,
+      e: `Aura farming at ${Math.round(REQUIEM_SPEED_MULT * 100)}% speed. Skulls rise and allied skeletons & shots move ${REQUIEM_SKELETON_SPEED_MULT}x as fast. Hands busy: no Q or W.`,
     },
   },
 };

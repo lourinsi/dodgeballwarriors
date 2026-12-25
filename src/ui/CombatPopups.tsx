@@ -1,12 +1,16 @@
 import { useImperativeHandle, useRef, type Ref } from 'react';
+import { SIMULATION_STEP_SEC } from '../engine/constants';
 import { localPlayersTeamOf } from '../engine/teams';
 import type { Team } from '../engine/types';
+import { SUNRAY_DURATION_SEC } from '../engine/warriors/constants/sun_skills';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
 import type { ProjectedCombatEvent } from '../scene/BattleEntities';
 
 const POPUP_POOL_SIZE = 12;
+/** One Sunray cast's ticks, and a margin: a cast's REQUIEM SUNRAY! callout comes once in them */
+const REQUIEM_SUNRAY_CALLOUT_TICKS = Math.ceil((SUNRAY_DURATION_SEC + 1) / SIMULATION_STEP_SEC);
 /** Self HP change popups (costs / regen / heals) sit this far below the head callouts */
 const SELF_HP_ROW_PX = 34;
 
@@ -33,6 +37,7 @@ type PopupVariant =
   | 'cramp'
   | 'bone'
   | 'revive'
+  | 'requiemsunray'
   | 'heaven'
   | 'cremated';
 
@@ -62,6 +67,11 @@ export function CombatPopups({
 }) {
   const slotRefs = useRef<(HTMLDivElement | null)[]>([]);
   const cursorRef = useRef(0);
+  /**
+   * Sunray casts (Sun's slot and its cast) whose tip has popped a Requiem Skeleton, and the sim tick it first
+   * did: the callout comes once a cast (a new match, its ticks starting over, calls it out afresh)
+   */
+  const requiemSunrayCasts = useRef(new Map<string, number>());
 
   useImperativeHandle(
     ref,
@@ -220,6 +230,18 @@ export function CombatPopups({
                 break;
               }
               case 'requiem_revive': {
+                if (event.spawner === 'sunray') {
+                  // Skelly Belly's Requiem on his Sun teammate's beam: its tip's first Skeleton calls it out
+                  const cast = `${event.spawnerId ?? -1}:${event.cast ?? 0}`;
+                  const firstAt = requiemSunrayCasts.current.get(cast);
+                  if (firstAt === undefined || live.tick < firstAt || live.tick - firstAt > REQUIEM_SUNRAY_CALLOUT_TICKS) {
+                    if (requiemSunrayCasts.current.size > 32) requiemSunrayCasts.current.clear();
+                    requiemSunrayCasts.current.set(cast, live.tick);
+                    show('☀️💀 REQUIEM SUNRAY!', 'requiemsunray', `${px.toFixed(1)}px`, `${(py - 34).toFixed(1)}px`);
+                  }
+                  show('💀 +SKELETON', 'revive', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
+                  break;
+                }
                 show('💀 RISE!', 'revive', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`);
                 break;
               }

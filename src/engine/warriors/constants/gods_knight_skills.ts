@@ -8,7 +8,7 @@
 export const GK_SWORD_COOLDOWN_SEC = 2.0;
 /** Its first hit in flight deals this... */
 export const GK_SWORD_HIT_DAMAGE = 10;
-/** ...after that (and once planted) 5 damage, at most once per second of contact (5 dps) */
+/** ...after that (and once planted) 3 damage, at most once per second of contact (3 dps) */
 export const GK_SWORD_TICK_DAMAGE = 3;
 export const GK_SWORD_TICK_SEC = 1.0;
 export const GK_SWORD_SPEED = 12.0;
@@ -16,7 +16,10 @@ export const GK_SWORD_SPEED = 12.0;
 export const GK_SWORD_RADIUS = 0.5;
 /** Sword plants upright once |z| reaches this (just behind the target baseline)... */
 export const GK_SWORD_STICK_Z = 6.5;
-/** ...and stays planted this long */
+/**
+ * ...and stays planted this long (2v2: under a Skelly Belly teammate's Requiem it pops his Skeletons
+ * meanwhile, as his Bone Walls do, every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC: skelly_belly_skills.ts)
+ */
 export const GK_SWORD_GROUND_SEC = 1.8;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
@@ -56,7 +59,7 @@ export const GK_PARRY_OFFSET_DEG = 8;
  */
 export const GK_PARRY_SWING_SEC = 0.32;
 
-/** E God's Hand: cooldown starts when the cast finishes (0.6s cast + 4.3s CD = 4.9s cycle) */
+/** E God's Hand: cooldown starts when the cast finishes (0.75s cast + 4.5s CD = 5.25s cycle) */
 export const GODS_HAND_COOLDOWN_SEC = 4.5;
 export const GODS_HAND_DAMAGE = 12;
 /** On hit: locks the target's abilities and slows them for this long (also interrupts channels) */
@@ -66,6 +69,9 @@ export const GODS_HAND_STUN_ENABLED = true;
  * Timeline: GK raises both arms (RAISE, the fist charges in the sky and the rune builds on
  * the enemy baseline), then launches the hand (LAUNCH). The hand lands TELEGRAPH_SEC after
  * the cast starts; his Q / W wait a beat longer (CAST). He keeps moving at full speed.
+ * 2v2: a Skelly Belly teammate's Requiem in effect hurries the launch alone, REQUIEM_SKELETON_SPEED_MULT
+ * times as fast (LAUNCH / that while it stays in effect: godsHandTiming.ts); RAISE, CAST and the cooldown
+ * never change, and the hand still lingers LINGER once it lands.
  */
 export const GODS_HAND_RAISE_SEC = 0.25;
 export const GODS_HAND_LAUNCH_SEC = 0.25;

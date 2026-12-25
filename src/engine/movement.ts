@@ -10,7 +10,7 @@ import { getWarriorDefinition } from './warriors/registry';
 
 /**
  * Share of speed kept while casting something that slows the caster: Fastboy's SoS charge
- * (65% slow) or Skelly Belly's Requiem (60% slow).
+ * (SOS_CHANNEL_SPEED_MULT: 70% slow) or Skelly Belly's Requiem (REQUIEM_SPEED_MULT: 50% slow).
  */
 export function selfCastSpeedMult(fighter: Readonly<FighterState>): number {
   if (fighter.sosChanneling) return SOS_CHANNEL_SPEED_MULT;

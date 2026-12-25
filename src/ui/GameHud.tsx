@@ -1,5 +1,5 @@
 import { skillGateTag } from './crampLines';
-import { INK_MAX_SLOW, INK_SLOW_PER_STACK } from '../engine/warriors/constants/hentopius_skills';
+import { FLICK_ACTIVE_SEC, INK_MAX_SLOW, INK_MAX_STACKS, INK_SLOW_PER_STACK } from '../engine/warriors/constants/hentopius_skills';
 import {
   useEffect,
   useRef,
@@ -11,13 +11,22 @@ import {
   type RefObject,
 } from 'react';
 import { getTeamPalette } from '../engine/constants';
-import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR, IRON_HIDE_UP_MOVE_MULT } from '../engine/warriors/constants/boar_skills';
-import { SIPHON_GROWTH_PER_STACK, SIPHON_MAX_STACKS } from '../engine/warriors/constants/demzo_skills';
+import {
+  BOAR_BRAWL_DAMAGE,
+  BOAR_RAGE_MUD_DAMAGE_BONUS,
+  BOAR_RAGE_SHIELD,
+  IRON_HIDE_ARMOR,
+  IRON_HIDE_UP_MOVE_MULT,
+} from '../engine/warriors/constants/boar_skills';
+import { CAT_YARN_PATCH_DPS, CAT_YARN_PATCH_SLOW_MULT } from '../engine/warriors/constants/cat_skills';
+import { SIPHON_BEAM_HEAL, SIPHON_GROWTH_PER_STACK, SIPHON_MAX_STACKS } from '../engine/warriors/constants/demzo_skills';
 import {
   QUICK_STEP_COOLDOWN_SEC,
   QUICK_STEP_DODGE_DIST,
   QUICK_STEP_SHOT_NAME,
 } from '../engine/warriors/constants/fastboy_skills';
+import { GK_PARRY_MAX_HITS, GK_PARRY_SEC } from '../engine/warriors/constants/gods_knight_skills';
+import { SUNRAY_TICK_SEC } from '../engine/warriors/constants/sun_skills';
 import {
   WITCH_RITUAL_CD_SPEED_MULT,
   WITCH_RITUAL_DRAIN_HP,
@@ -25,9 +34,11 @@ import {
 } from '../engine/warriors/constants/witch_skills';
 import {
   BONE_WALL_SPAWN_SKELETONS,
+  REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_QW_UNLOCK_SEC,
   REQUIEM_REVIVE_INTERVAL_SEC,
   REQUIEM_SKELETON_SPEED_MULT,
+  REQUIEM_SPEED_MULT,
   SKELETON_DAMAGE,
   SKELETON_MAX_HITS,
   SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX,
@@ -35,7 +46,9 @@ import {
   SKELLY_NON_BACKWALL_BOUNCE_MAX,
   SKELLY_NON_BACKWALL_BOUNCE_MIN,
   SKULL_BOUNCE_LATERAL_SPREAD,
+  SKULL_BURN_SEC,
   SKULL_MAX_PER_TEAM,
+  SKULL_TRANSITION_SEC,
 } from '../engine/warriors/constants/skelly_belly_skills';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import { TEAM_SLOTS, localPlayersTeamOf, teamOfSlot } from '../engine/teams';
@@ -90,25 +103,33 @@ function Badge({ className, title, children }: { className: string; title?: stri
 
 function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' | 'end' }) {
   const items: ReactNode[] = [];
-  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed by a debuff, Cat's Tangled Yarn Patch, cramps or shatters; slows stack">🐌 SLOW</Badge>);
+  if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed by a debuff, Cat's Tangled Yarn Patch, or Speed of Sound cramp; slows stack">🐌 SLOW</Badge>);
   if (fighter.stunned) items.push(<Badge key="stun" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-fuchsia-300/70" title="Stunned: abilities are locked until the stun ends">⚡ STUN</Badge>);
-  if (fighter.hellfireBurning) items.push(<Badge key="burn" className="bg-orange-700/90 text-orange-50 ring-1 ring-orange-300/70" title="Burning: Hellfire deals delayed damage">🔥 BURN</Badge>);
-  if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max 10): every hit you take deals +${fighter.inkStacks} damage, and you move ${Math.round(Math.min(INK_MAX_SLOW, fighter.inkStacks * INK_SLOW_PER_STACK) * 100)}% slower`}>🖋️ x{fighter.inkStacks}</Badge>);
+  if (fighter.burning) {
+    const burnTitle = fighter.hellfireBurning
+      ? 'Burning: taking delayed Hellfire burn damage'
+      : fighter.yarnTangled
+        ? `Burning: taking ${CAT_YARN_PATCH_DPS} dmg/s in Cat's Tangled Yarn Patch`
+        : 'Burning: taking Hellfire Firestorm damage';
+    items.push(<Badge key="burn" className="bg-orange-700/90 text-orange-50 ring-1 ring-orange-300/70" title={burnTitle}>🔥 BURN</Badge>);
+  }
+  if (fighter.yarnTangled) items.push(<Badge key="yarn" className="bg-amber-600/90 text-amber-50 ring-1 ring-amber-300/70" title={`Tangled Yarn Patch: ${Math.round((1 - CAT_YARN_PATCH_SLOW_MULT) * 100)}% slower and ${CAT_YARN_PATCH_DPS} dmg/s while inside`}>🧶 TANGLED</Badge>);
+  if (fighter.inkStacks > 0) items.push(<Badge key="ink" className="bg-purple-700/90 text-purple-50 ring-1 ring-purple-300/60" title={`Ink stacks (permanent, max ${INK_MAX_STACKS}): every hit you take deals +${fighter.inkStacks} damage, and you move ${Math.round(Math.min(INK_MAX_SLOW, fighter.inkStacks * INK_SLOW_PER_STACK) * 100)}% slower`}>🖋️ x{fighter.inkStacks}</Badge>);
   if (fighter.siphonStacks > 0) items.push(<Badge key="souls" className="bg-rose-800/90 text-rose-50 ring-1 ring-rose-300/60" title={`Souls eaten (max ${SIPHON_MAX_STACKS}): +${Math.round(fighter.siphonStacks * SIPHON_GROWTH_PER_STACK * 100)}% size`}>😈 x{fighter.siphonStacks}</Badge>);
-  if (fighter.gulpingSunray) items.push(<Badge key="gulp" className="bg-amber-500/95 text-amber-950 ring-1 ring-rose-300/80" title="Sunray Gulp: rooted while drinking the enemy Sunray (+1 Soul & +2 HP per tick)">😋 GULP</Badge>);
+  if (fighter.gulpingSunray) items.push(<Badge key="gulp" className="bg-amber-500/95 text-amber-950 ring-1 ring-rose-300/80" title={`Sunray Gulp: rooted while drinking the enemy Sunray (+1 Soul & +${SIPHON_BEAM_HEAL} HP per ${SUNRAY_TICK_SEC}s tick)`}>😋 GULP</Badge>);
   if (fighter.poopStacks > 0) items.push(<Badge key="poop" className="bg-lime-700/85 text-lime-50 ring-1 ring-lime-300/50" title="Poop slow">💩 x{fighter.poopStacks}</Badge>);
   if (fighter.siphonArmed) items.push(<Badge key="siphon" className="bg-rose-700/85 text-rose-50" title="Soul Siphon armed: the first thing to come within reach gets eaten (press W again to unarm)">👅 SIPHON</Badge>);
   if (fighter.digesting) items.push(<Badge key="digest" className="bg-red-800/85 text-red-50">😋 DIGEST</Badge>);
-  if (fighter.regenerating) items.push(<Badge key="regen" className="bg-emerald-700/85 text-emerald-50" title="Regenerating: +1 HP every 2s">💚 REGEN</Badge>);
-  if (fighter.boarBrawling) items.push(<Badge key="brawl" className="bg-amber-600/95 text-amber-50 ring-1 ring-red-400/80" title="Boar vs Boar brawl: both take 20 damage">🐗💥 BRAWL!</Badge>);
-  if (fighter.boarRaging) items.push(<Badge key="rage" className="bg-red-700/90 text-orange-50 ring-1 ring-orange-300/70" title={`Rage: midline hold, ${BOAR_RAGE_SHIELD} HP shield, 2x mud`}>🔥 RAGE{fighter.boarRageLeft > 0 ? ` ${fighter.boarRageLeft.toFixed(1)}s` : ''}</Badge>);
-  if (fighter.hideState === 'up') items.push(<Badge key="hide" className="bg-slate-500/85 text-white" title={`Iron Hide: armor soaks damage until it shatters (slows and interrupts still land). ${Math.round((1 - IRON_HIDE_UP_MOVE_MULT) * 100)}% slower while on`}>🛡️ HIDE</Badge>);
+  if (fighter.regenerating) items.push(<Badge key="regen" className="bg-emerald-700/85 text-emerald-50 ring-1 ring-emerald-300/60" title={`Regenerating: +${SIPHON_BEAM_HEAL} HP every ${SUNRAY_TICK_SEC}s while gulping Sunray`}>💚 REGEN</Badge>);
+  if (fighter.boarBrawling) items.push(<Badge key="brawl" className="bg-amber-600/95 text-amber-50 ring-1 ring-red-400/80" title={`Boar vs Boar brawl: both take ${BOAR_BRAWL_DAMAGE} damage`}>🐗💥 BRAWL!</Badge>);
+  if (fighter.boarRaging) items.push(<Badge key="rage" className="bg-red-700/90 text-orange-50 ring-1 ring-orange-300/70" title={`Rage: midline hold, ${BOAR_RAGE_SHIELD} HP shield, larger +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg aimed mud`}>🔥 RAGE{fighter.boarRageLeft > 0 ? ` ${fighter.boarRageLeft.toFixed(1)}s` : ''}</Badge>);
+  if (fighter.hideState === 'up') items.push(<Badge key="hide" className="bg-slate-500/85 text-white" title={`Iron Hide: armor soaks damage until it shatters (slows and interrupts still land).${(IRON_HIDE_UP_MOVE_MULT as number) < 1 ? ` ${Math.round((1 - IRON_HIDE_UP_MOVE_MULT) * 100)}% slower while on.` : ''}`}>🛡️ HIDE</Badge>);
   if (fighter.gkShieldUp) items.push(fighter.gkParryLeft > 0
-    ? <Badge key="aegis" className="bg-yellow-500/95 text-yellow-950 ring-1 ring-yellow-200/80" title="Divine Aegis active parry: every ball is launched diagonally">🛡️ PARRY {fighter.gkParryLeft.toFixed(1)}s</Badge>
-    : <Badge key="aegis" className="bg-yellow-600/85 text-yellow-50" title="Divine Aegis: the first hit starts a 2s active parry">🛡️ AEGIS</Badge>);
-  if (fighter.tentacleDeflecting) items.push(<Badge key="flick" className="bg-cyan-700/85 text-cyan-50" title="Flick armed: the first attack about to reach him sets off a 0.25s C-curve that flicks it back to sender">🌀 FLICK</Badge>);
+    ? <Badge key="aegis" className="bg-yellow-500/95 text-yellow-950 ring-1 ring-yellow-200/80" title={`Divine Aegis active parry: projectiles and Hellfire columns are parried diagonally (${fighter.gkParryHitsLeft}/${GK_PARRY_MAX_HITS} hits left)`}>🛡️ PARRY {fighter.gkParryLeft.toFixed(1)}s</Badge>
+    : <Badge key="aegis" className="bg-yellow-600/85 text-yellow-50" title={`Divine Aegis: the first hit starts a ${GK_PARRY_SEC}s / ${GK_PARRY_MAX_HITS}-hit active parry`}>🛡️ AEGIS</Badge>);
+  if (fighter.tentacleDeflecting) items.push(<Badge key="flick" className="bg-cyan-700/85 text-cyan-50" title={`Flick armed: the first attack about to reach him sets off a ${FLICK_ACTIVE_SEC}s C-curve that flicks it back to sender`}>🌀 FLICK</Badge>);
   if (fighter.sunWindArmed) items.push(fighter.sunWindLeft > 0
-    ? <Badge key="wind" className="bg-amber-200/95 text-amber-950 ring-1 ring-amber-50/80" title="Solar Wind: incoming balls are slowed and curved toward the sidelines">🌬️ {fighter.sunWindLeft.toFixed(1)}s</Badge>
+    ? <Badge key="wind" className="bg-amber-200/95 text-amber-950 ring-1 ring-amber-50/80" title="Solar Wind: incoming attacks are slowed, curved toward the sidelines, and shrunk">🌬️ {fighter.sunWindLeft.toFixed(1)}s</Badge>
     : <Badge key="wind" className="bg-amber-200/70 text-amber-950">🌬️ WIND</Badge>);
   if (fighter.quickStepArmed) items.push(<Badge key="step" className="bg-yellow-300/90 text-yellow-950 ring-1 ring-sky-200/80" title={`Quick Step armed: the instant a dodgeable attack reaches him he blinks ${QUICK_STEP_DODGE_DIST} units left or right out of its way (no damage, knockback, slow or stun), sends every Skeleton on him to heaven and fires a free ${QUICK_STEP_SHOT_NAME}. Unblockable attacks (God's Hand) still hit. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink`}>🌩️ ARMED</Badge>);
   if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀️ RAY</Badge>);
@@ -124,10 +145,22 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
     );
   }
   if (fighter.winionActive) items.push(<Badge key="winion" className="bg-violet-700/85 text-violet-50" title="Mr. Eyeball on guard: blocks one basic attack or one Sunray damage tick">👁️{fighter.winionCount > 1 ? ` x${fighter.winionCount}` : ''}</Badge>);
-  if (fighter.skellyRequiem) items.push(<Badge key="requiem" className="bg-purple-700/90 text-amber-100 ring-1 ring-amber-300/70" title={`Requiem: aura farming at full speed. Revives the closest skull every ${REQUIEM_REVIVE_INTERVAL_SEC}s and his skeletons and his side's shots in flight move ${REQUIEM_SKELETON_SPEED_MULT}x as fast (a sped-up shot that ends leaves a Skull Marker off a wall, else pops out a Skeleton); no Q / W until ${REQUIEM_QW_UNLOCK_SEC}s after it ends`}>🙌 {fighter.skellyRequiemTime.toFixed(1)}s</Badge>);
+  if (fighter.skellyRequiem) items.push(<Badge key="requiem" className="bg-purple-700/90 text-amber-100 ring-1 ring-amber-300/70" title={`Requiem: aura farming at ${Math.round(REQUIEM_SPEED_MULT * 100)}% movement speed. Revives the closest skull every ${REQUIEM_REVIVE_INTERVAL_SEC}s, active spawner pops 1 Skeleton every ${REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC}s, and allied skeletons & shots move ${REQUIEM_SKELETON_SPEED_MULT}x as fast; effects linger ${REQUIEM_QW_UNLOCK_SEC}s after it ends while Q / W stay locked`}>🙌 REQUIEM {fighter.skellyRequiemTime.toFixed(1)}s</Badge>);
+  if (fighter.skellyRequiemLingering) items.push(<Badge key="requiem-linger" className="bg-teal-800/90 text-teal-100 ring-1 ring-teal-300/70" title={`Requiem Linger: all Requiem effects remain active for ${REQUIEM_QW_UNLOCK_SEC}s while arms lower; Q / W unlock when it finishes`}>🙌 LINGER {fighter.skellyHandsLockLeft.toFixed(1)}s</Badge>);
+  if (!fighter.skellyRequiem && !fighter.skellyRequiemLingering && fighter.requiemBuffed) {
+    items.push(
+      <Badge
+        key="requiem-ally"
+        className={fighter.requiemLingering ? 'bg-teal-800/90 text-teal-100 ring-1 ring-teal-300/70' : 'bg-teal-700/90 text-cyan-50 ring-1 ring-cyan-300/70'}
+        title={`Allied Requiem${fighter.requiemLingering ? ' (Linger)' : ''}: shots and abilities boosted ${REQUIEM_SKELETON_SPEED_MULT}x and eligible planted/active abilities can spawn skeletons`}
+      >
+        💀 {fighter.requiemLingering ? 'LINGER' : 'REQUIEM'}
+      </Badge>,
+    );
+  }
   if (fighter.boneWallActive) items.push(<Badge key="bonewall" className="bg-stone-500/90 text-stone-50 ring-1 ring-stone-200/60" title={`Bone Wall: ${fighter.boneWallMaxHp} HP barrier; spawns ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a Skeleton' : `${BONE_WALL_SPAWN_SKELETONS} Skeletons`} on break or expiry`}>🦴 WALL {Math.ceil(fighter.boneWallHp)}/{fighter.boneWallMaxHp}</Badge>);
   if (fighter.skeletonCount > 0) items.push(<Badge key="skeletons" className="bg-stone-700/90 text-stone-50 ring-1 ring-cyan-300/50" title={`Mini skeletons on court: latch on and swing ${SKELETON_MAX_HITS}x (${SKELETON_DAMAGE} dmg each), then crumble (a Skeleton Ball's, killed or crumbled on its first life, pops a Skull Marker ${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX} back toward you, up to ${SKULL_BOUNCE_LATERAL_SPREAD} to either side; a raised one or a Bone Wall's ascends to heaven). Skeleton Ball bounces: ${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX} back off a hit, its skull ${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN}-${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX} in off a back wall`}>☠️ x{fighter.skeletonCount}</Badge>);
-  if (fighter.skullCount > 0) items.push(<Badge key="skulls" className="bg-slate-800/90 text-cyan-100 ring-1 ring-cyan-300/60" title={`Skull markers (max ${SKULL_MAX_PER_TEAM}): 0.5s bury transition, then eligible for Requiem revive or Hellfire burn (1.0s -> Cremated)`}>💀 {fighter.skullCount}/{SKULL_MAX_PER_TEAM}</Badge>);
+  if (fighter.skullCount > 0) items.push(<Badge key="skulls" className="bg-slate-800/90 text-cyan-100 ring-1 ring-cyan-300/60" title={`Skull markers (max ${SKULL_MAX_PER_TEAM}): ${SKULL_TRANSITION_SEC}s bury transition, then eligible for Requiem revive or Hellfire burn (${SKULL_BURN_SEC}s -> Cremated)`}>💀 {fighter.skullCount}/{SKULL_MAX_PER_TEAM}</Badge>);
   if (fighter.sosChanneling) items.push(<Badge key="sosc" className="bg-cyan-600/90 text-cyan-50">⚡ {Math.round(fighter.sosCharge * 100)}%</Badge>);
   if (fighter.speedOfSoundActive) items.push(<Badge key="sos" className="bg-cyan-700/85 text-cyan-50">⚡ SONIC</Badge>);
   if (fighter.isAirborne) items.push(<Badge key="air" className="bg-amber-500/85 text-amber-950">AIR</Badge>);
@@ -410,8 +443,8 @@ function ultStateText(f: FighterHud): string | null {
   if (f.boarRaging) return f.boarRageLeft > 0 ? `RAGE ${f.boarRageLeft.toFixed(1)}s` : 'RETURN';
   if (f.witchRitualActive) return `RITUAL ${f.witchRitualTime.toFixed(1)}s`;
   if (f.skellyRequiem) {
-    // Raising skulls, or only his standing Bone Wall popping skeletons
-    if (f.skellyRequiemState === 'reviving') return f.skullCount > 0 ? `RAISE ×${f.skullCount}` : 'RAISE · WALL';
+    // Raising skulls, or an active spawner popping skeletons
+    if (f.skellyRequiemState === 'reviving') return f.skullCount > 0 ? `RAISE ×${f.skullCount}` : f.boneWallActive ? 'RAISE · WALL' : 'RAISE · SPAWN';
     return f.skellyRequiemState === 'commanding' ? `GO ×${f.skeletonCount}` : 'AURA...';
   }
   if (f.sosChanneling) return `${Math.round(f.sosCharge * 100)}%`;

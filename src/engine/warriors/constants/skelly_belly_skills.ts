@@ -24,7 +24,7 @@ export const SKELLY_BASE_MOVE_SPEED = FIGHTER_MOVE_SPEED;
  * SKELETON_LATCH_BREAK_DIST, or the Mr. Eyeball or Bone Wall it hacked at going down) only makes it let go:
  * it marches on, latching on again whoever it reaches (the enemy fighter first), its sword hits kept.
  */
-export const SKELETON_MAX_PER_TEAM = 10;
+export const SKELETON_MAX_PER_TEAM = 20;
 /**
  * At most this many Skull Markers (dead skeletons) lie on the field per team: one more and the skull
  * nearest his own baseline (deepest in his half, by court length only; the new one included) flies to
@@ -182,7 +182,7 @@ export const BONE_WALL_MAX_HP = 15;
  * leaves a Skull Marker: killed, crumbled, touched by a Divine Aegis or past the far baseline, it is
  * taken to heaven (Skeleton.noSkull)
  */
-export const BONE_WALL_SPAWN_SKELETONS = 2;
+export const BONE_WALL_SPAWN_SKELETONS = 1;
 export const BONE_WALL_DURATION_SEC = 3.0;
 /**
  * It always rises on one fixed line across the court, wherever he stands: this far in front of where a
@@ -202,27 +202,38 @@ export const BONE_WALL_SURVIVING_HIT_DEFLECT_DISTANCE = 0.5;
 export const BONE_WALL_SURVIVING_HIT_DEFLECT_DEG = 35;
 
 /**
- * E Requiem (toggle, "aura farming"): no cooldown; ON he moves at REQUIEM_SPEED_MULT of his speed and OFF
- * at full speed. While ON his arms are spread wide, so he cannot cast Q or W. He revives 1 dead skeleton
- * every REQUIEM_REVIVE_INTERVAL_SEC (closest skull first), and every allied skeleton moves
- * REQUIEM_SKELETON_SPEED_MULT times as fast. So does every shot of his side in flight (his own Skeleton
- * Ball, and his teammate's balls and abilities in a 2v2; never an enemy's, nor one a Flick or an Aegis
- * has turned on him), boosted once however often Requiem is re-cast and back to normal speed the step
- * it ends. Travel speed only: no cooldown, attack cycle or cast rate changes, his or his teammate's,
- * and no flight, pierce or ricochet changes. A Flick or a Divine Aegis parry strips it at once: the shot
- * goes back at its unboosted speed, its return and ricochets as ever.
+ * E Requiem (toggle, "aura farming"): REQUIEM_COOLDOWN_SEC cooldown on end; ON he moves at
+ * REQUIEM_SPEED_MULT of his speed and OFF at full speed. While ON his arms are spread wide, so he cannot
+ * cast Q or W. He revives 1 dead skeleton every REQUIEM_REVIVE_INTERVAL_SEC (closest skull first), and
+ * every allied skeleton moves REQUIEM_SKELETON_SPEED_MULT times as fast. So does every shot of his side
+ * in flight (his own Skeleton Ball, and his teammate's balls and abilities in a 2v2; never an enemy's,
+ * nor one a Flick or an Aegis has turned on him), boosted once however often Requiem is re-cast and back
+ * to normal speed the step it ends. Travel speed only: no cooldown, attack cycle or cast rate changes,
+ * his or his teammate's, and no flight, pierce or ricochet changes. A Flick or a Divine Aegis parry
+ * strips it at once: the shot goes back at its unboosted speed, its return and ricochets as ever. One
+ * his teammate's Divine Aegis or Flick turns onto his side (an enemy shot) is his side's shot from that
+ * moment: boosted at once, its return and ricochets as ever, paying out as below where it ends. His
+ * God's Knight teammate's God's Hand falls this many times as fast too (GODS_HAND_LAUNCH_SEC /
+ * REQUIEM_SKELETON_SPEED_MULT while it is in effect; never its raise, cast lock or cooldown), and
+ * landing with Requiem in effect pays out once: 1 Skeleton knocked back off a hit (the Skeleton Ball's
+ * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX), or 1 Skull Marker as off a back wall
+ * (SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX) when it lands on nobody.
  * A boosted shot that ends while it still carries the boost pays out once (never his Skeleton Ball,
  * whose own rules stand): out through a back or side wall it leaves 1 Skull Marker (the Skeleton
- * Ball's wall-shatter skull); any other end (a hit, a Bone Wall, a Mr. Eyeball or a Divine Aegis
- * soaking it, a Solar Wind burning it up, a Soul Siphon eating it) pops out 1 Skeleton for him (the
- * Skeleton Ball's own: knocked back SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX off a hit or a guard, on the spot
- * otherwise), credited to Requiem. A Hellfire column is three shots: each pays on its own end, never
- * on its damage ticks, and a ricochet off a side wall is no end. Nothing once it is parried or Flicked
- * away (on a ricochet or wherever it ends), Requiem has ended or he is down.
+ * Ball's wall-shatter skull); any other end (a hit, a Bone Wall or a Mr. Eyeball soaking it, a Solar
+ * Wind burning it up, a Soul Siphon eating it) pops out 1 Skeleton for him (the Skeleton Ball's own:
+ * knocked back SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX off a hit or a guard, on the spot otherwise),
+ * credited to Requiem. A Hellfire column is three shots: each pays on its own end, never on its damage
+ * ticks, and a ricochet off a side wall is no end. Nothing once it is parried or Flicked away (on a
+ * ricochet or wherever it ends), Requiem has ended or he is down.
+ * His Sun teammate's Sunray steers this many times as fast too (SUNRAY_STEER_SPEED x it while in effect;
+ * never its damage, tick rate, duration or cooldown).
  * Toggled OFF or interrupted (e.g. God's Hand): Q and W stay locked another REQUIEM_QW_UNLOCK_SEC while
- * his arms come down. Their cooldowns keep ticking.
- * The revive countdown only runs while ON and keeps its progress across toggles, but never starts a
- * Requiem ready: switching it on is never an instant revive, and flicking it never revives faster.
+ * his arms come down. Their cooldowns keep ticking. Requiem Linger: through that same window every
+ * Requiem effect stays in effect (skeleton and shot boosts, the Sunray / God's Hand pace, payouts,
+ * revives, the spawner's beat and pops), then all of it stops as Q and W unlock. A KO ends it at once.
+ * The revive countdown only runs while in effect and keeps its progress across toggles, but never starts
+ * a Requiem ready: switching it on is never an instant revive, and flicking it never revives faster.
  */
 export const REQUIEM_COOLDOWN_SEC = 0.5;
 export const REQUIEM_REVIVE_INTERVAL_SEC = 0.5;
@@ -230,10 +241,17 @@ export const REQUIEM_SKELETON_SPEED_MULT = 1.5;
 export const REQUIEM_QW_UNLOCK_SEC = 0.5;
 export const REQUIEM_SPEED_MULT = 0.5;
 /**
- * ...and each Bone Wall of his standing pops 1 Skeleton every this long while it plays: just outside
- * its left edge first (his left), then its right, strictly alternating, kept inside the side walls.
- * Raised by the Requiem and a Bone Wall's (no skull however it ends), counted in the skeleton pool. Each wall's
- * countdown runs only while ON, keeps its progress across toggles and never starts ready; a wall that
- * breaks or expires takes its countdown and its side with it.
+ * ...and his side's one Requiem spawner pops 1 Skeleton every this long while Requiem is in effect
+ * (the Universal 1-Spawner Rule): just outside its left edge first (his left), then its right, strictly
+ * alternating, kept inside the side walls and the baselines. Raised by the Requiem and a Bone Wall's
+ * (no skull however it ends), counted in the skeleton pool.
+ * Eligible: his side's standing Bone Walls and, in a 2v2, his teammate's planted and lasting attacks: a
+ * Sacred Sword planted past the far baseline (not one stuck in a Bone Wall; the plant itself pays
+ * nothing), a Cat's Tangled Yarn Patch on the floor (not its lob in the air), a Winion, and the tip of a
+ * Sunray while it fires. Of those, only the one closest to the enemy's baseline pops, re-picked every
+ * step: the spawn point moves at once as another gets closer or it breaks or expires (ties: Bone Wall,
+ * sword, patch, Sunray, Winion, then the oldest).
+ * One countdown for all of them: it runs only while a spawner is there and Requiem is in effect, keeps
+ * its progress across toggles, swaps and gaps, and never starts ready, so a swap never pops twice.
  */
 export const REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC = 1.0;

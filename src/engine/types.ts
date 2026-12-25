@@ -276,11 +276,11 @@ export interface FighterCoreState {
   /** Hentopius Q Ink: follow-up globs of the burst still queued, and time to the next */
   inkBurstRemaining: number;
   inkBurstTimer: number;
-  /** Fastboy after Speed of Sound: cramp (85% slow) left, and how many cramps so far (rotates the caption) */
+  /** Fastboy after Speed of Sound: cramp (SOS_CRAMP_SLOW_MULT slow) left, and how many cramps so far (rotates the caption) */
   sosCrampTimer: number;
   /** Boar Iron Hide: armor left (soaks damage while the hide is on; kept while toggled off) */
   hideArmor: number;
-  /** Boar: the stagger (85% slow) left after Iron Hide shattered */
+  /** Boar: the stagger (IRON_HIDE_BREAK_SLOW_MULT slow, currently 0s / disabled) left after Iron Hide shattered */
   hideBreakSlowTimer: number;
   sosCrampCount: number;
   /** Fastboy: Speed of Sound remaining */
@@ -355,21 +355,48 @@ export interface FighterCoreState {
   qCdMult: number;
   wCdMult: number;
   /**
-   * Skelly Belly E Requiem (toggle): aura farming at full speed, arms spread wide (no Q / W; revives
-   * 1 skull every 0.5s; allied skeletons 2x as fast)
+   * Skelly Belly E Requiem (toggle): aura farming at REQUIEM_SPEED_MULT speed, arms spread wide (no Q / W;
+   * revives 1 skull every REQUIEM_REVIVE_INTERVAL_SEC; allied skeletons REQUIEM_SKELETON_SPEED_MULT times
+   * as fast). The stance only: its effects run while requiemInEffect (this, or the arms' linger after)
    */
   skellyRequiem: boolean;
   /**
-   * Requiem time left until the next skull revive. It counts down only while ON, keeps its progress
-   * while OFF, and waits at 0 for a skull to raise
+   * Requiem time left until the next skull revive. It counts down only while Requiem is in effect (ON or
+   * lingering), keeps its progress otherwise, and waits at 0 for a skull to raise
    */
   skellyReviveTimer: number;
   /** Seconds the current Requiem has been running */
   skellyRequiemTime: number;
-  /** Seconds Q / W stay locked after Requiem ends (REQUIEM_QW_UNLOCK_SEC) while his arms come down */
+  /**
+   * Seconds Q / W stay locked after Requiem ends (REQUIEM_QW_UNLOCK_SEC) while his arms come down. The
+   * same window is Requiem's linger: all it does for his side stays in effect until this runs out
+   * (requiemInEffect), and a KO clears it
+   */
   skellyHandsLockTimer: number;
   /** Requiems started this match (picks each one's opening overhead bark) */
   skellyRequiemCount: number;
+  /**
+   * Requiem's one spawner (GameSimulation.updateRequiemSpawner): while his Requiem is in effect, the one
+   * planted or persistent attack of his side closest to the enemy's baseline pops a Skeleton every
+   * REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC. Seconds of it left before the next pop: it runs only while a
+   * spawner is bound (and Requiem in effect), keeping its progress across toggles, swaps and stretches
+   * with nothing bound, and never starts ready (REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC to begin with)...
+   */
+  skellyRequiemPopTimer: number;
+  /** ...the side the next one pops out on: -1 = his left, 1 = his right (his left first, then alternating)... */
+  skellyRequiemPopSide: number;
+  /** ...and the spawner bound this tick: its kind (null = none)... */
+  skellyRequiemSpawner: RequiemSpawnerKind | null;
+  /** ...its id (a Bone Wall's, a projectile's or a Winion's id; the Cat's or the Sun's fighter slot)... */
+  skellyRequiemSpawnerId: number;
+  /**
+   * ...where it stands, kept inside the side walls and the baselines (its Skeletons pop out beside it;
+   * left as it was once none is bound, for the renderer's fade)...
+   */
+  skellyRequiemSpawnerX: number;
+  skellyRequiemSpawnerZ: number;
+  /** ...and its half width across the court: they pop out just past it (requiemPopSpot) */
+  skellyRequiemSpawnerHalfWidth: number;
   /** Being thrown across the court by God's Hand (ends in a wall slam) */
   knockbackTimer: number;
   knockbackFromX: number;
@@ -427,7 +454,7 @@ export interface FighterHud {
   ultActive: boolean;
   hideState: HideState;
   poopStacks: number;
-  /** Boar is regenerating (Iron Hide broken or unused, not at full HP) */
+  /** Fighter is actively regenerating HP over time (e.g., Demzo gulping a Sunray while below max HP; never Boar) */
   regenerating: boolean;
   /** Boar Rage: running (dashes included), seconds left, remaining damage shield */
   boarRaging: boolean;
@@ -487,6 +514,12 @@ export interface FighterHud {
   skellyRequiemState: SkellyRequiemState | null;
   /** Skelly Belly: seconds Q / W stay locked after Requiem ended (his arms coming down) */
   skellyHandsLockLeft: number;
+  /** Skelly Belly: Requiem is in its REQUIEM_QW_UNLOCK_SEC linger window after ending (arms coming down, effects still active) */
+  skellyRequiemLingering: boolean;
+  /** This fighter's side currently has a living Skelly Belly with Requiem in effect (ON or lingering) */
+  requiemBuffed: boolean;
+  /** True when `requiemBuffed` is active solely via Requiem Linger (no living allied Skelly Belly has Requiem ON) */
+  requiemLingering: boolean;
   /** Skelly Belly: active allied skeletons, skull markers, and bone wall status on court */
   skeletonCount: number;
   skullCount: number;
@@ -503,8 +536,12 @@ export interface FighterHud {
   slowed: boolean;
   /** Unable to cast abilities while the timed stun is active */
   stunned: boolean;
-  /** Hentopius Flick: taking delayed Hellfire burn damage */
+  /** Taking delayed Hellfire burn damage (e.g., after Hentopius Flicks a Hellfire column) */
   hellfireBurning: boolean;
+  /** Actively burning right now (delayed Hellfire burn, standing in an enemy Hellfire column, or standing in an enemy Tangled Yarn Patch) */
+  burning: boolean;
+  /** Standing in an enemy Cat's Tangled Yarn Patch this tick */
+  yarnTangled: boolean;
   /** Q skill display name ("Solar Orb", "Mud", "Toss"...) */
   qName: string;
   /** Full Q skill name for the HUD skill badge ("Hex Bolt", "Sacred Sword"...) */
@@ -676,8 +713,9 @@ export interface Projectile {
    * vx / vz, and the speed a Solar Wind will hand back (windBaseSpeed), are scaled by the change from
    * this value to the new one, so a refresh or a re-cast never stacks, and it is back to 1 the step the
    * Requiem ends, or at once when a Flick or a Divine Aegis sends the shot back (before its return speed
-   * is read: GameSimulation.clearRequiemBoost). Never set on a planted sword or one
-   * stuck in a Bone Wall (they are not flying); they take it up again once they fly.
+   * is read: GameSimulation.clearRequiemBoost), boosted again there and then only if it now flies for a
+   * side with Requiem ON (an enemy shot his teammate parries or Flicks onto his side). Never changed on a
+   * planted sword or one stuck in a Bone Wall (they are not flying); they take it up again once they fly.
    */
   requiemMult?: number;
   /**
@@ -704,8 +742,8 @@ export interface Projectile {
  * snapshots and events keep their shape. A Divine Aegis or a Flick sends it back intact instead (an
  * Aegis-parried one ricocheting off the side walls first), and a back or side wall shatters it with no
  * Skeleton ('skelly_ball_shatter').
- * The same causes end a Requiem-boosted shot of his side into its Skeleton (GameSimulation.endRequiemShot),
- * plus one only such a shot meets: 'aegis', a Hellfire column worn down on a Divine Aegis.
+ * The same causes end a Requiem-boosted shot of his side into its Skeleton (GameSimulation.endRequiemShot);
+ * `'aegis'` is retained in the union for snapshot/type compatibility (Divine Aegis now parries Hellfire columns).
  */
 export type SkeletonBallBurstCause =
   | 'hit'
@@ -727,11 +765,15 @@ export type SkeletonBallBurstCause =
  * (`requiem`: drawn as its spectral skeleton leaping off, never as a ball).
  */
 export interface SkeletonBallBounce {
-  /** The ball's projectile id: its Skeleton is credited to it (Skeleton.sourceProjId, Q; E for `requiem`) */
+  /**
+   * The ball's projectile id: its Skeleton is credited to it (Skeleton.sourceProjId, Q; E for `requiem`);
+   * 0 for none (a God's Hand's Requiem payout)
+   */
   ballId: number;
   /**
-   * A Requiem-boosted shot's Skeleton (GameSimulation.endRequiemShot), not a Skeleton Ball's: it lands
-   * credited to E (Requiem), and the renderer draws it as the shot's spectral skeleton leaping off
+   * A Requiem-boosted shot's Skeleton (GameSimulation.endRequiemShot), or a God's Hand's landing on an
+   * enemy under Requiem (payGodsHandRequiem), not a Skeleton Ball's: it lands credited to E (Requiem), and
+   * the renderer draws it as the shot's spectral skeleton leaping off
    */
   requiem?: boolean;
   /** Skelly Belly's side (the ball's skeletonTeam): the Skeleton's, even off a reflect that hit him */
@@ -754,7 +796,20 @@ export interface SkeletonBallBounce {
   cause: SkeletonBallBurstCause;
   /** A clash: the enemy projectile that burst it, which its Skeleton spares (0 = none; always 0 while projectile clashing is disabled, kept for the snapshot shape) */
   sparedProjId: number;
+  /**
+   * A `requiem` one whose Skelly Belly's Requiem was over (its linger run out) or who went down while it
+   * was in the air: the flight time it had left then. It flies on as a fading ghost and lands as nothing
+   * (no Skeleton, no event); unset while it still lands
+   */
+  fizzledAt?: number;
 }
+
+/**
+ * What Skelly Belly's Requiem pops its Skeletons off (GameSimulation.updateRequiemSpawner, one at a time):
+ * a standing Bone Wall, a Sacred Sword planted past the far baseline, a Tangled Yarn Patch on the floor,
+ * a firing Sunray's beam tip, a Winion
+ */
+export type RequiemSpawnerKind = 'bone_wall' | 'sword' | 'yarn_patch' | 'sunray' | 'winion';
 
 /** Which Skelly Belly skill spawned a Skeleton (used for match stats and skill-sim attribution) */
 export type SkeletonSourceSlot = 'q' | 'w' | 'e';
@@ -774,7 +829,10 @@ export interface Skeleton {
    */
   targetSlot?: FighterId;
   sourceSlot: SkeletonSourceSlot;
-  /** Projectile id of the Q Skeleton Ball that spawned it (0 if from W or E) */
+  /**
+   * Projectile id of the Q Skeleton Ball that spawned it, or of the Requiem-boosted shot whose end popped it
+   * out (E); 0 for anything else (W, a Requiem revive or pop, a God's Hand's Requiem payout)
+   */
   sourceProjId: number;
   x: number;
   z: number;
@@ -897,10 +955,6 @@ export interface BoneWall {
   hellfireContactTick: number;
   /** Hentopius Ink splashed on it: +1 dmg per stack on every damaging hit (cleared when it falls) */
   inkStacks: number;
-  /** E Requiem: seconds of Requiem left before it pops its next Skeleton (runs only while Requiem is ON) */
-  requiemSpawnTimer: number;
-  /** E Requiem: the side its next Skeleton pops out on, -1 = Skelly Belly's left, 1 = his right */
-  requiemSpawnSide: number;
   /**
    * Sunray's per-target ramp on this wall: the enemy Sun's ticks it has taken in the current cast (as
    * FighterState.sunrayStacks, its own count; Ink still adds on top). Cleared when the cast ends and
@@ -1244,7 +1298,7 @@ export type SimEvent =
       slot?: FighterId;
       sourceSlot?: FighterId;
     }
-  /** Fastboy's Speed of Sound ran out and he cramps up (85% slow for `duration`); `count` rotates the gag line */
+  /** Fastboy's Speed of Sound ran out and he cramps up (SOS_CRAMP_SLOW_MULT slow for `duration`); `count` rotates the gag line */
   | { type: 'sos_cramp'; team: Team; x: number; z: number; duration: number; count: number }
   /**
    * Skelly Belly Q: Skeleton Ball burst open into a Skeleton at (x, z) (`team` = the Skeleton's side),
@@ -1285,8 +1339,21 @@ export type SimEvent =
   | { type: 'skeleton_death'; team: Team; x: number; z: number }
   /** A Skull Marker was burned to completion by Hellfire -> Cremated (terminal state) */
   | { type: 'skull_cremated'; team: Team; x: number; z: number }
-  /** Skelly Belly E: Requiem revived a Skeleton from a Skull Marker at (x, z) */
-  | { type: 'requiem_revive'; team: Team; x: number; z: number }
+  /**
+   * Skelly Belly E: Requiem raised a Skeleton at (x, z): revived from a Skull Marker, or (`spawner`) popped
+   * out by his side's spawner (updateRequiemSpawner): its kind and id (RequiemSpawnerKind,
+   * FighterState.skellyRequiemSpawnerId); off a Sunray's beam tip, `cast` tells that Sun's casts apart
+   * (its sunrayEndCount while the beam fires)
+   */
+  | {
+      type: 'requiem_revive';
+      team: Team;
+      x: number;
+      z: number;
+      spawner?: RequiemSpawnerKind;
+      spawnerId?: number;
+      cast?: number;
+    }
   /** Skelly Belly Passive: Skeleton sent to Heaven (no skull) */
   | { type: 'heaven_ascension'; team: Team; x: number; z: number };
 

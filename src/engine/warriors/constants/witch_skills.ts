@@ -19,8 +19,8 @@ export const WINION_LIFESPAN_SEC = 6.0;
  * slots per team (far more than can be alive at once); at the cap a summon is simply declined.
  */
 export const WINION_MAX_PER_TEAM = 16;
-/** A Witch hit by one of her Winion's eyeballs regains this much HP. */
-export const WINION_EYEBALL_HEAL = 0; /** reduce this to 0-2 heal or should */
+/** When a Winion's eyeball hits an enemy warrior, Witch regains this much HP (currently 0 / disabled) */
+export const WINION_EYEBALL_HEAL = 0;
 /** Winion eyeball: the cooldown at its normal tick speed. */
 export const WINION_EYEBALL_COOLDOWN_SEC = 3.0;
 export const WINION_EYEBALL_DAMAGE = 5;
@@ -34,7 +34,7 @@ export const WINION_SURVIVING_HIT_DEFLECT_DEG = 25;
 /**
  * Stealth timeline (straight down the lane, ~10.3 units from the Winion to the enemy
  * baseline at 3 u/s): visible for its first 1.0s, then invisible, then it pops back into
- * view once it is within REVEAL_DIST of the target's line (~0.6s before impact).
+ * view once it is within REVEAL_DIST of the target's line (~1.0s before impact).
  */
 export const WINION_EYEBALL_STEALTH_SEC = 1.0;
 export const WINION_EYEBALL_REVEAL_DIST = 3.0;

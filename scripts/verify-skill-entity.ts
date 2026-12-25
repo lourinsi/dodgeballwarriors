@@ -82,6 +82,7 @@ import {
   BONE_WALL_MAX_HP,
   BONE_WALL_SPAWN_SKELETONS,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
+  REQUIEM_QW_UNLOCK_SEC,
   REQUIEM_SKELETON_SPEED_MULT,
   SKELETON_ASCEND_Z,
   SKELETON_DAMAGE,
@@ -128,8 +129,14 @@ import { WINION_LIFESPAN_SEC } from '../src/engine/warriors/constants/witch_skil
 import { sunrayTickDamage } from '../src/engine/warriors/sunray';
 import { NET_PROTOCOL_VERSION } from '../src/net/protocol';
 import {
+  verifyAegisParryHellfire,
   verifyDuelControllersAndFixedSelect,
   verifyDuelUntouchedByTeamPlay,
+  verifyRequiemShotBoost,
+  verifyRequiemSunrayAndLingerFade,
+  verifyRequiemTentacleSlapRender,
+  verifyRequiemUniversalSpawner,
+  verifyStatusLabelsAndDescriptions,
   verifyTeamAiTraining,
   verifyTeamControllers,
   verifyTeamCourt,
@@ -138,7 +145,6 @@ import {
   verifyTeamLineupRules,
   verifyTeamNetsIsolated,
   verifyTeamPassThroughNoFriendlyFire,
-  verifyRequiemShotBoost,
   verifyTeamReactiveCover,
   verifyTeamReactiveScoping,
   verifyTeamReport,
@@ -2890,7 +2896,7 @@ function verifySkeletonBallVisualSeparation(): string {
       'airP',
       'arcDist',
     ];
-    const { sim, skelly } = skellyRig('cat');
+    const { sim, skelly, enemy } = skellyRig('cat');
     sim.spawnSkeletonBall(skelly);
     privates(sim).spawnSkeleton(0, 0, 0, 'q', false, 0);
     const tracker = new SkeletonBallVisualTracker();
@@ -2898,14 +2904,15 @@ function verifySkeletonBallVisualSeparation(): string {
       tracker.sync(sim.getState(), dt);
     });
     assert.equal(tracker.count, 1);
-    // A second ball straight into the side wall: knocked back, on its arc
-    const wallBall = sim.spawnSkeletonBall(skelly);
-    wallBall.vx = 40;
+    // A second ball straight into the enemy: knocked back, on its arc
+    const hitBall = sim.spawnSkeletonBall(skelly);
+    hitBall.x = enemy.x;
+    hitBall.z = enemy.z + enemy.radius + hitBall.radius + 0.05;
     stepIdle(sim, 30, () => {
       tracker.sync(sim.getState(), dt);
-      return !ballAlive(sim, wallBall);
+      return !ballAlive(sim, hitBall);
     });
-    assert.equal(tracker.get(wallBall.id)?.outcome, 'bouncing', 'On its arc');
+    assert.equal(tracker.get(hitBall.id)?.outcome, 'bouncing', 'On its arc');
     const state = sim.getState();
     assert.equal(state.skellyBounces.length, 1, 'The sim holds its knock-back');
     for (const entity of [...state.projectiles, ...state.skeletons, ...state.skellyBounces]) {
@@ -2922,10 +2929,10 @@ function verifySkeletonBallVisualSeparation(): string {
   // 13g. Knocked back before any frame saw it roll (stopped on its very first tick): picked up on its
   //      arc, in Skelly Belly's colors at the ball's drawn size, then burst where it lands
   {
-    const { sim, skelly } = skellyRig('cat');
+    const { sim, skelly, enemy } = skellyRig('cat');
     const ball = sim.spawnSkeletonBall(skelly);
-    ball.x = ARENA_HALF_WIDTH - ball.radius - 0.01;
-    ball.vx = 9;
+    ball.x = enemy.x;
+    ball.z = enemy.z + enemy.radius + ball.radius + 0.01;
     const tracker = new SkeletonBallVisualTracker();
     sim.stepWithInputs([IDLE, IDLE], dt);
     sim.drainEvents();
@@ -3598,15 +3605,30 @@ function verifyRequiemBoneWallPops(): string {
     report.push(`full pool: pop recycles the oldest (${live.length} alive)`);
   }
 
-  // 16d. OFF: no more pops. Flicking it: the countdown keeps its progress and never starts ready
+  // 16d. OFF: its linger (REQUIEM_QW_UNLOCK_SEC, while his arms come down) runs the clock on, then no more
+  //      pops. Flicking it: his one countdown keeps its progress and never starts ready
+  /** Requiem's linger after it ends: the live ticks his arms are still coming down (skellyHandsLockTimer) */
+  const lingerTicks = (sim: Sim, skelly: Fighter): number => {
+    const start = sim.getState().tick;
+    stepIdle(sim, 240, () => skelly.skellyHandsLockTimer <= 0);
+    assert.equal(skelly.skellyHandsLockTimer, 0, 'The linger runs out');
+    const ticks = sim.getState().tick - start - 1;
+    assert.ok(Math.abs(ticks * dt - REQUIEM_QW_UNLOCK_SEC) <= dt + 1e-9, `Lingering REQUIEM_QW_UNLOCK_SEC (${ticks} ticks)`);
+    return ticks;
+  };
   {
-    const { sim, skelly, wall } = popRig(0);
+    const { sim, skelly } = popRig(0);
     sim.toggleSkellyRequiem(skelly);
     recordPops(sim, 0, interval * 2);
     sim.toggleSkellyRequiem(skelly);
     assert.equal(skelly.skellyRequiem, false);
-    assert.equal(recordPops(sim, 0, interval * 4).length, 0, 'OFF: no pops');
-    assert.ok(Math.abs(wall.requiemSpawnTimer - REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC) < 1e-9, 'A full beat left after its last pop');
+    const linger = lingerTicks(sim, skelly);
+    assert.equal(recordPops(sim, 0, interval * 4).length, 0, 'OFF, its linger over: no pops');
+    assert.ok(
+      Math.abs(skelly.skellyRequiemPopTimer - (REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC - linger * dt)) < 1e-9,
+      'A full beat after its last pop, less the linger, held there',
+    );
+    assert.equal(skelly.skellyRequiemSpawner, null, 'No spawner bound once it is over');
   }
   {
     const { sim, skelly } = popRig(0);
@@ -3614,6 +3636,8 @@ function verifyRequiemBoneWallPops(): string {
     sim.toggleSkellyRequiem(skelly);
     assert.equal(recordPops(sim, 0, part).length, 0);
     sim.toggleSkellyRequiem(skelly);
+    const linger = lingerTicks(sim, skelly);
+    assert.ok(part + linger < interval, 'Not due within the linger');
     stepIdle(sim, 120, () => skelly.ultCooldown <= 0);
     assert.equal(recordPops(sim, 0, 30).length, 0, 'No pops while OFF');
     sim.toggleSkellyRequiem(skelly);
@@ -3621,18 +3645,22 @@ function verifyRequiemBoneWallPops(): string {
     const on = sim.getState().tick;
     const pops = recordPops(sim, 0, interval);
     assert.equal(pops.length, 1, 'One pop');
-    assert.equal(pops[0].tick - on, interval - part, `The beat kept its progress: ${interval - part} ON ticks left, never ready at the toggle`);
+    const left = interval - part - linger;
+    assert.equal(pops[0].tick - on, left, `The beat kept its progress: ${left} ticks left, never ready at the toggle`);
   }
   {
-    // A wall broken mid-beat takes its countdown along; a fresh one starts a full beat, left first
+    // A wall broken mid-beat leaves nothing (no skull) and his one clock holds; the next wall carries it on
     const { sim, skelly, wall } = popRig(0);
     sim.toggleSkellyRequiem(skelly);
     recordPops(sim, 0, 20);
+    const held = skelly.skellyRequiemPopTimer;
     r3(sim).damageBoneWall(wall, 999);
     assert.equal(wall.active, false, 'Broken mid-beat');
-    assert.equal(wall.requiemSpawnTimer, REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC, 'Its countdown reset');
-    assert.equal(wall.requiemSpawnSide, -1, 'Its side reset');
     stepIdle(sim, 60, () => sim.getState().hitstopTimer <= 0);
+    stepIdle(sim, 1);
+    assert.equal(skelly.skellyRequiemSpawner, null, 'Nothing bound');
+    assert.equal(skelly.skellyRequiemPopTimer, held, 'His clock held where it was');
+    assert.equal(teamSkulls(sim, 0).length, 0, 'No Skull Marker off the spawner going');
     assert.equal(sim.summonBoneWall(skelly), true);
     const fresh = teamWall(sim, 0);
     assert.ok(fresh);
@@ -3640,24 +3668,24 @@ function verifyRequiemBoneWallPops(): string {
     const at = sim.getState().tick;
     const pops = recordPops(sim, 0, interval + 1);
     assert.equal(pops.length, 1);
-    assert.equal(pops[0].tick - at, interval, 'A fresh wall: a full beat');
+    assert.equal(pops[0].tick - at, interval - 20, 'The next wall: the rest of the beat (never reset, never ready)');
     assert.ok(pops[0].x < fresh.x, 'Left first');
   }
   {
     // Round reset: nothing carried
     const { sim, skelly } = popRig(0);
     sim.toggleSkellyRequiem(skelly);
-    recordPops(sim, 0, interval * 3);
+    recordPops(sim, 0, interval * 3 + 10);
     sim.reset(['skelly_belly', 'cat'], 'playing', 'classic');
     const st = sim.getState();
-    assert.ok(
-      st.boneWalls.every(
-        (w) => !w.active && w.requiemSpawnTimer === REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC && w.requiemSpawnSide === -1,
-      ),
-    );
+    const again = sim.getFighterById(0);
+    assert.ok(st.boneWalls.every((w) => !w.active));
+    assert.equal(again.skellyRequiemPopTimer, REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC, 'A full beat again');
+    assert.equal(again.skellyRequiemPopSide, -1, 'His left first again');
+    assert.equal(again.skellyRequiemSpawner, null);
     assert.equal(st.skeletons.filter((s) => s.active).length, 0);
   }
-  report.push('OFF stops, anti-flick kept progress, wall break & round reset');
+  report.push('linger then OFF stops, anti-flick kept progress, wall break holds the clock, round reset');
 
   // 16e. A standing wall is something to raise: no empty sting, HUD 'reviving'
   {
@@ -3891,8 +3919,6 @@ function verifyRequiemAiPayoff(): string {
     hellfireIgnited: false,
     hellfireContactTick: -1,
     inkStacks: 0,
-    requiemSpawnTimer: REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
-    requiemSpawnSide: -1,
     sunrayStacks: 0,
     ...over,
   });
@@ -4888,7 +4914,7 @@ function verifyRequiemCancelAllDifficulties(): string {
           wall.maxDuration = 999;
           requiemOn(sim, skelly);
           // (no pops in the window: only the wall keeps it)
-          wall.requiemSpawnTimer = 99;
+          skelly.skellyRequiemPopTimer = 99;
           still = () => wall.active;
         } else {
           const sk = r3(sim).spawnSkullMarker(0, -PLAYER_MAX_X, 2);
@@ -5027,10 +5053,11 @@ function verifySkeletonBallKnockBack(): string {
     return { ball, events, b: bounceOfBall(sim, ball, label) };
   };
 
-  // 25a. An enemy Bone Wall: its Ink-amplified hit at once (5 on 2 stacks: 7), then knocked back off the
-  //      face of the bones, landing into his Skeleton; the wall takes nothing more
+  // 25a. An enemy Bone Wall: its Ink-amplified hit at once (SKELLY_BALL_DAMAGE + 2 on 2 stacks),
+  //      then knocked back off the face of the bones, landing into his Skeleton; the wall takes nothing more
   {
     const { sim, skelly, wall } = mirrorWallRig();
+    wall.maxHp = wall.hp = Math.max(wall.hp, SKELLY_BALL_DAMAGE + 10);
     wall.inkStacks = 2;
     const hp = wall.hp;
     const { b } = throwUntilStopped(sim, skelly, 'bone wall');
@@ -5795,7 +5822,9 @@ function verifyBoneWallSkeletonsHeaven(): string {
     const own = teamWall(sim, 0);
     assert.ok(own);
     r3(sim).damageBoneWall(own, 999, false);
-    const [skel] = liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w');
+    const spawned = liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w');
+    const [skel] = spawned;
+    for (const extra of spawned.slice(1)) extra.active = false;
     assert.ok(skel && skel.noSkull, "His broken wall's skeleton");
     stepIdle(sim, 240, () => skel.latched);
     assert.equal(skel.latchTargetId, wall.id, "Latched on the enemy's Bone Wall");
@@ -9435,8 +9464,28 @@ export async function main(): Promise<number> {
     runTest('2v2 lineups: never one warrior twice on a team (engine, session, picks, Random, scripts); cross-team and mirror only where asked', verifyTeamLineupRules);
     runTest('ai-sim --2v2: every duo vs every other duo (shared warriors and mirrors only with --mirrors), never one warrior twice on a team, sides and teammates swap, -n 5, same games whatever else is picked', verifyTeamRoundRobinSim);
     runTest(
-      `Requiem shot boost: his side's shots in flight x${REQUIEM_SKELETON_SPEED_MULT} (his Skeleton Ball; his teammate's ball and Hellfire in 2v2), never an enemy's, stripped at once by a parry or Flick, once however re-cast, off when it ends; cooldowns / attack cycle unchanged; the boost draws no rng; Hellfire grows by progress; a boosted shot's end pays 1 Skull Marker off a wall or 1 Skeleton (never on a ricochet, nor once parried away); parried balls ricochet as unboosted; bit-identical replays; teal glow rules`,
+      `Requiem shot boost: his side's shots in flight x${REQUIEM_SKELETON_SPEED_MULT} (his Skeleton Ball; his teammate's ball and Hellfire in 2v2), never an enemy's, stripped at once by a parry or Flick, once however re-cast, off when it ends; cooldowns / attack cycle unchanged; the boost draws no rng; Hellfire grows by progress; a boosted shot's end pays 1 Skull Marker off a wall or 1 Skeleton (never on a ricochet, nor once parried away); parried balls ricochet as unboosted; 2v2 on his teammate's kit: a planted Sacred Sword or Tangled Yarn Patch pops a Skeleton every ${REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC}s while ON, an enemy shot his teammate's Aegis or Flick sends back is boosted at once and pays once, God's Hand falls x${REQUIEM_SKELETON_SPEED_MULT} (raise, cast lock and cooldown as ever) for 1 Skeleton on a hit or 1 Skull Marker on a whiff; every speed-up and beat read from its constant (audited, rerun by npm test with both overridden); bit-identical replays; teal glow rules and God's Hand's Requiem look`,
       verifyRequiemShotBoost,
+    );
+    runTest(
+      `Universal Requiem 1-spawner rule: closest-to-base dynamic swap & hard cap of 1 across Bone Wall, Sacred Sword, Yarn Patch, Sunray tip, and Winion (${REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC}s preserved clock, deterministic ties, 0 rng)`,
+      verifyRequiemUniversalSpawner,
+    );
+    runTest(
+      `Sunray + Requiem synergy (steer x${REQUIEM_SKELETON_SPEED_MULT}, clamped beam-tip spawns, unchanged ticks/duration/CD), Requiem linger (${REQUIEM_QW_UNLOCK_SEC}s), and toggle-off fade-out across all instances`,
+      verifyRequiemSunrayAndLingerFade,
+    );
+    runTest(
+      `Tentacle Slap + Requiem visuals: spiraling teal-cyan wisps, drifting skulls, tip burst/spectral skeleton, linger & smooth fade-out`,
+      verifyRequiemTentacleSlapRender,
+    );
+    runTest(
+      `Divine Aegis vs Hellfire Firestorm true parry: ownership flip, GK_DEFLECT_SPEED_MULT & parry angle, GK_PARRY_MAX_HITS budget, Requiem strip/boost (x${REQUIEM_SKELETON_SPEED_MULT}) & per-column requiemSpawnUsed, deterministic replays`,
+      verifyAegisParryHellfire,
+    );
+    runTest(
+      'Status-label & description audit: Boar never falsely shows regen, active regen/burning/yarnTangled/requiem/linger flags match simulation, descriptions match constants',
+      verifyStatusLabelsAndDescriptions,
     );
     runTest(
       `Skeleton Ball: straight throw, a hit knocked back ${hop} into its Skeleton, passing through enemy shots, back-wall shatter (skull bounce ${bounce}), side-wall shatter (skull hop ${hop}), Flick & Aegis returns`,

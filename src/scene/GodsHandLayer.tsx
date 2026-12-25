@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three';
 import {
@@ -11,8 +11,14 @@ import {
   GODS_HAND_THROW_SEC,
 } from '../engine/warriors/constants/gods_knight_skills';
 import type { GameSimulation } from '../engine/simulation';
+import { godsHandProgressAge } from '../engine/skills/godsHandTiming';
 import { teamOfSlot } from '../engine/teams';
 import type { FighterState } from '../engine/types';
+import { gameSettings } from '../game/settings';
+import { GodsHandRequiemFx } from './GodsHandRequiemFx';
+import { drawGodsHandRequiem, emptyGodsHandRequiemFxRefs, storeGodsHandRequiemPart } from './godsHandRequiemFxDraw';
+import { GODS_HAND_BEAM_HEIGHT, godsHandRequiemBoosted } from './godsHandRequiemVisuals';
+import { RequiemFadeBook } from './requiemBoostVisuals';
 
 const GOLD = '#f2c14e';
 const GOLD_EMISSIVE = '#c98a00';
@@ -92,7 +98,8 @@ function GauntletFist() {
 
 /**
  * Renders `gods_hand` SkillEntity instances directly from `state.skillEntities`
- * (`position`, `hitbox`, `state`, `elapsed`, `data.edge`, `data.hit`) with zero
+ * (`position`, `hitbox`, `state`, `elapsed`, `data.edge`, `data.hit`, and the fall's
+ * `data.lead` / `data.pace` / `data.requiemPaid` for Requiem's look) with zero
  * warrior-specific boolean polling.
  */
 /**
@@ -123,10 +130,17 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
   const fistRefs = useRef<(Group | null)[]>([]);
   const beamRefs = useRef<(Mesh | null)[]>([]);
   const beamMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
+  const requiemFxRefs = useRef(SLOTS.map(() => emptyGodsHandRequiemFxRefs()));
+  const requiemFades = useMemo(() => new RequiemFadeBook(), []);
+  const renderClock = useRef(0);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     const state = simulation.getState();
     const punchStartX = simulation.getCourt().playerMaxX + PUNCH_START_PAST_LANE;
+    const lessAnim = gameSettings.getSnapshot().lessAnimation;
+    const frameDt = Math.min(delta, 0.05);
+    renderClock.current += frameDt;
+    requiemFades.begin();
     let slotIdx = 0;
     for (const entity of state.skillEntities) {
       if (entity.skillId !== 'gods_hand' || entity.state === 'expired') continue;
@@ -137,7 +151,9 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
       root.visible = true;
 
       const target = handTarget(state.fighters, entity.ownerId, entity.position.x, entity.position.z);
-      const age = entity.elapsed;
+      // The sim's own clock of how far along it is: a fall a Skelly Belly teammate's Requiem hurries
+      // drops as fast as it lands (godsHandTiming.ts), everything else as ever
+      const age = godsHandProgressAge(entity.elapsed, entity.data);
       const handX = entity.position.x;
       const handZ = entity.position.z;
       const rawEdge = Number(entity.data.edge ?? 0);
@@ -187,46 +203,71 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
       const beamMat = beamMatRefs.current[slot];
       if (beam && beamMat) {
         beam.visible = edge === 0;
-        beam.position.set(handX, 4, handZ);
+        beam.position.set(handX, GODS_HAND_BEAM_HEIGHT / 2, handZ);
         beam.scale.set(slamRadiusScale, 1, slamRadiusScale);
         beamMat.opacity = after > 0 ? 0.3 * fade : 0.08 + raise * 0.12 + launch * 0.2;
       }
 
       // ---- The fist ----
-      const fist = fistRefs.current[slot];
-      if (!fist) continue;
+      let fistX = handX;
+      let fistY: number;
       if (edge === 0) {
         const hover = SLAM_START_Y + Math.sin(age * 9) * 0.12 * (1 - launch);
-        const y =
+        fistY =
           after > 0
             ? 0.62 + after * after * 6
             : launch > 0
               ? SLAM_START_Y - (SLAM_START_Y - 0.62) * easeInCubic(launch)
               : hover;
-        fist.position.set(handX, y, handZ);
-        fist.rotation.set(Math.PI / 2, launch > 0 ? 0 : age * 3.2, 0);
-        const squash = after > 0 && after < 0.12 ? 1 - Math.sin((after / 0.12) * Math.PI) * 0.18 : 1;
-        const grow = (0.3 + 0.7 * easeOutCubic(raise)) * slamRadiusScale;
-        fist.scale.set(1.75 * grow, 1.75 * grow, 1.75 * grow * squash);
       } else {
         const windX = edge * punchStartX;
         const jabX = handX;
-        let x: number;
         if (after <= 0) {
           const cocked = windX + edge * 0.5 * easeOutCubic(raise);
-          x = cocked + (jabX - cocked) * easeInCubic(launch);
+          fistX = cocked + (jabX - cocked) * easeInCubic(launch);
         } else if (hit) {
           const pull = Math.max(0, after - GODS_HAND_THROW_SEC);
-          x = target.x + edge * (0.9 + pull * 6);
+          fistX = target.x + edge * (0.9 + pull * 6);
         } else {
-          x = jabX + edge * after * 4.5;
+          fistX = jabX + edge * after * 4.5;
         }
-        fist.position.set(x, 0.95 + (after <= 0 ? Math.sin(age * 9) * 0.06 * (1 - launch) : 0), handZ);
-        fist.rotation.set(0, (-edge * Math.PI) / 2, 0);
-        fist.scale.setScalar((after <= 0 ? 1.6 * (0.3 + 0.7 * easeOutCubic(raise)) : 1.6) * edgeWidthScale);
+        fistY = 0.95 + (after <= 0 ? Math.sin(age * 9) * 0.06 * (1 - launch) : 0);
       }
-      fist.visible = fade > 0.02;
+      const fist = fistRefs.current[slot];
+      if (fist) {
+        fist.position.set(fistX, fistY, handZ);
+        if (edge === 0) {
+          fist.rotation.set(Math.PI / 2, launch > 0 ? 0 : age * 3.2, 0);
+          const squash = after > 0 && after < 0.12 ? 1 - Math.sin((after / 0.12) * Math.PI) * 0.18 : 1;
+          const grow = (0.3 + 0.7 * easeOutCubic(raise)) * slamRadiusScale;
+          fist.scale.set(1.75 * grow, 1.75 * grow, 1.75 * grow * squash);
+        } else {
+          fist.rotation.set(0, (-edge * Math.PI) / 2, 0);
+          fist.scale.setScalar((after <= 0 ? 1.6 * (0.3 + 0.7 * easeOutCubic(raise)) : 1.6) * edgeWidthScale);
+        }
+        fist.visible = fade > 0.02;
+      }
+
+      // ---- Requiem's spectral look (2v2: a Skelly Belly of its side has Requiem ON): ghost skulls in and
+      // round the beam, riding the fist down, wisps trailing it, rings on the turf. On top of the gold,
+      // never in its place, on the same clock as the fist; fading in and out like every boosted thing ----
+      drawGodsHandRequiem(requiemFxRefs.current[slot], handX, handZ, {
+        level: requiemFades.level(entity.id, godsHandRequiemBoosted(entity), frameDt),
+        slam: edge === 0,
+        raise,
+        launch,
+        after,
+        fade,
+        fistX: fistX - handX,
+        fistY,
+        reach: edge === 0 ? GODS_HAND_RADIUS * slamRadiusScale : GODS_HAND_PUNCH_HALF_WIDTH * edgeWidthScale,
+        edge,
+        t: renderClock.current,
+        phase: entity.id * 1.7,
+        lessAnim,
+      });
     }
+    requiemFades.end();
 
     for (let s = slotIdx; s < SLOTS.length; s++) {
       const root = rootRefs.current[s];
@@ -328,7 +369,7 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
               beamRefs.current[slot] = el;
             }}
           >
-            <cylinderGeometry args={[GODS_HAND_RADIUS * 0.85, GODS_HAND_RADIUS, 8, 24, 1, true]} />
+            <cylinderGeometry args={[GODS_HAND_RADIUS * 0.85, GODS_HAND_RADIUS, GODS_HAND_BEAM_HEIGHT, 24, 1, true]} />
             <meshBasicMaterial
               ref={(el) => {
                 beamMatRefs.current[slot] = el;
@@ -348,6 +389,12 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
           >
             <GauntletFist />
           </group>
+
+          <GodsHandRequiemFx
+            onPart={(part, el, index) => {
+              storeGodsHandRequiemPart(requiemFxRefs.current[slot], part, el, index);
+            }}
+          />
         </group>
       ))}
     </group>

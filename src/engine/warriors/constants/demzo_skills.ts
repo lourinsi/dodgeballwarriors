@@ -35,7 +35,7 @@ export const HELLFIRE_COOLDOWN_SEC = 6.0;
 export const HELLFIRE_CAST_SEC = 1.5;
 export const HELLFIRE_TICK_DAMAGE = 5;
 export const HELLFIRE_TICK_SEC = 0.25;
-/** Guard hits (Mr. Eyeball, Bone Wall, Divine Aegis) before a Hellfire column is consumed */
+/** Guard hits (Mr. Eyeball, Bone Wall) before a Hellfire column is consumed (Divine Aegis parries columns) */
 export const HELLFIRE_GUARD_ABSORB = 3;
 /** Size multiplier applied per surviving guard hit (width, depth, height) */
 export const HELLFIRE_GUARD_SHRINK_MULT = 0.8;
@@ -69,6 +69,6 @@ export const HELLFIRE_START_HALF_WIDTH = 0.3;
 export const HELLFIRE_START_SPACING = 0.75;
 export const HELLFIRE_END_HALF_WIDTH = 0.7;
 export const HELLFIRE_END_GAP_FIGHTERS = 1.8;
-/** Lane spacing once fully spread: column width + a gap of 2.2 fighter widths (~3.8) */
+/** Lane spacing once fully spread: column width + a gap of HELLFIRE_END_GAP_FIGHTERS fighter widths (~3.34) */
 export const HELLFIRE_END_SPACING =
   2 * HELLFIRE_END_HALF_WIDTH + HELLFIRE_END_GAP_FIGHTERS * 2 * FIGHTER_RADIUS;

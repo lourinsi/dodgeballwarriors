@@ -1,4 +1,5 @@
 import type { FighterState, Projectile, SkeletonBallBounce } from '../engine/types';
+import { requiemInEffect } from '../engine/warriors/skellyBelly';
 
 /**
  * Skelly Belly's Requiem speed glow (render only). Everything his Requiem is speeding up gets the same
@@ -57,15 +58,17 @@ export function requiemShotGlow(
 }
 
 /**
- * A skeleton's glow from its summoner: boosted while he is up with Requiem ON (the sim's own rule for
- * REQUIEM_SKELETON_SPEED_MULT), popping as Requiem comes on (skellyRequiemTime counts from it)
+ * A skeleton's glow from its summoner: boosted while he is up with Requiem in effect (ON, or lingering
+ * after it ends while his arms come down: requiemInEffect, the sim's own rule for
+ * REQUIEM_SKELETON_SPEED_MULT), popping as Requiem comes on (skellyRequiemTime counts from it; never
+ * again as it lingers). Once it is over the look fades out (stepRequiemFade), never switching off.
  */
 export function requiemSkeletonGlow(
-  owner: Readonly<Pick<FighterState, 'skellyRequiem' | 'skellyRequiemTime' | 'hp'>>,
+  owner: Readonly<Pick<FighterState, 'skellyRequiem' | 'skellyRequiemTime' | 'skellyHandsLockTimer' | 'hp'>>,
   out: RequiemGlow = createRequiemGlow(),
 ): RequiemGlow {
-  out.boosted = owner.skellyRequiem && owner.hp > 0;
-  out.since = out.boosted ? Math.max(0, owner.skellyRequiemTime) : Infinity;
+  out.boosted = requiemInEffect(owner);
+  out.since = out.boosted && owner.skellyRequiem ? Math.max(0, owner.skellyRequiemTime) : Infinity;
   return out;
 }
 
@@ -367,24 +370,38 @@ export function createRequiemHopFrame(): RequiemHopFrame {
 /**
  * The spectral skeleton on its hop, from where its shot ended (fromX, fromZ) to where its Skeleton
  * lands (x, z), on the sim's own flight clock (airTimer counting down airSec): a 0 flight (nowhere to
- * go: it lands on the spot) draws nothing.
+ * go: it lands on the spot) draws nothing. One that fizzled (requiemHopFizzle) fades out as it flies on.
  */
 export function requiemHopFrame(
-  hop: Readonly<Pick<SkeletonBallBounce, 'fromX' | 'fromZ' | 'x' | 'z' | 'airSec' | 'airTimer'>>,
+  hop: Readonly<Pick<SkeletonBallBounce, 'fromX' | 'fromZ' | 'x' | 'z' | 'airSec' | 'airTimer' | 'fizzledAt'>>,
   out: RequiemHopFrame = createRequiemHopFrame(),
 ): RequiemHopFrame {
   const flies = hop.airSec > 1e-6;
   const p = flies ? clamp(1 - hop.airTimer / hop.airSec, 0, 1) : 1;
   const dx = hop.x - hop.fromX;
   const dz = hop.z - hop.fromZ;
+  const fizzle = requiemHopFizzle(hop);
   out.x = hop.fromX + dx * p;
   out.z = hop.fromZ + dz * p;
   out.scale = REQUIEM_HOP_SCALE;
   out.y = SPECTRAL_SOLE_DROP * REQUIEM_HOP_SCALE + REQUIEM_HOP_HEIGHT * 4 * p * (1 - p);
   out.heading = Math.hypot(dx, dz) > 1e-6 ? Math.atan2(dx, dz) : 0;
-  out.level = flies ? Math.min(1, (1 - p) / REQUIEM_HOP_FADE_SHARE) : 0;
-  out.pop = flies ? Math.max(0, 1 - p / REQUIEM_HOP_FLASH_SHARE) : 0;
+  out.level = flies ? Math.min(1, (1 - p) / REQUIEM_HOP_FADE_SHARE) * fizzle : 0;
+  out.pop = flies ? Math.max(0, 1 - p / REQUIEM_HOP_FLASH_SHARE) * fizzle : 0;
   return out;
+}
+
+/**
+ * A Requiem hop that fizzled (its Skelly Belly's Requiem over, its linger run out, or him down while it
+ * flew: SkeletonBallBounce.fizzledAt) flies on as a ghost fading out over REQUIEM_FADE_OUT_SEC, or over
+ * the flight it had left if that is shorter, so it is gone before it would have landed (it lands as
+ * nothing). 1 while it still lands.
+ */
+export function requiemHopFizzle(hop: Readonly<Pick<SkeletonBallBounce, 'airTimer' | 'fizzledAt'>>): number {
+  if (hop.fizzledAt === undefined) return 1;
+  const span = Math.min(hop.fizzledAt, REQUIEM_FADE_OUT_SEC);
+  if (!(span > 1e-6)) return 0;
+  return clamp(1 - (hop.fizzledAt - hop.airTimer) / span, 0, 1);
 }
 
 function clamp(v: number, lo: number, hi: number): number {

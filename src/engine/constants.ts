@@ -120,8 +120,8 @@ export const TAUNT_DURATION_SEC = 1.3;
 export const SKILL_DENIED_HINT_SEC = 1.4;
 
 /**
- * Pre-cast armed skills (Divine Aegis, Flick, Solar Wind, Soul Siphon): their key toggles them
- * armed / unarmed. After arming or unarming, that same key ignores further toggles for this long
+ * Pre-cast armed skills (Divine Aegis, Flick, Solar Wind, Soul Siphon, Quick Step): their key toggles
+ * them armed / unarmed. After arming or unarming, that same key ignores further toggles for this long
  * (per slot), so a double tap doesn't flip it straight back. Firing on the trigger is never delayed.
  */
 export const ARM_TOGGLE_COOLDOWN_SEC = 0.2;
@@ -177,12 +177,12 @@ export const CLASSIC_ATTACK_COOLDOWN = 1.0;
 export const CLASSIC_THROW_LOCKOUT = 0.12;
 
 // =====================================================================================
-// Shared combat: slows (there are no stuns: every "stun" is the 85% slowed debuff)
+// Shared combat: slows & stuns (stuns lock abilities and also apply the 85% slowed debuff)
 // =====================================================================================
 
 /**
- * The 'slowed' debuff (God's Hand, a blocked Tentacle Slap; Fastboy's retired Homing Ball used it,
- * archived in skillBank.ts): an 85% slow
+ * The 'slowed' debuff (applied alongside stuns such as God's Hand; Fastboy's retired Homing Ball
+ * also used it, archived in skillBank.ts): an 85% slow
  */
 export const SLOW_SPEED_MULT = 0.15;
 /**
@@ -204,9 +204,11 @@ export const POOP_MAX_SLOW = 0.75;
 // =====================================================================================
 
 /**
- * Ultimate-class shots (Hellfire columns, Boar's raging mud boulder) and the Winion-tough ones
- * (God's Knight's Sacred Sword; Fastboy's retired Homing Ball was one, archived in skillBank.ts) are not stopped by the 1st Winion they
- * destroy: they lose half their damage and are absorbed by the 2nd...
+ * Ultimate-class shots (Boar's raging mud boulder) and the Winion-tough ones (God's Knight's Sacred
+ * Sword; Fastboy's retired Homing Ball was one, archived in skillBank.ts) are not stopped by the 1st
+ * Winion they destroy: they are absorbed by the 2nd (non-immune shots also halve damage and shrink).
+ * Hellfire columns use HELLFIRE_GUARD_ABSORB (3) and HELLFIRE_GUARD_SHRINK_MULT, and both Hellfire
+ * and Sacred Sword are immune to guard damage reduction (Sacred Sword to size reduction as well).
  */
 export const ULT_WINION_ABSORB = 2;
 /** ...and shrink to this share of their size (width, depth, height) for each Winion they get through */

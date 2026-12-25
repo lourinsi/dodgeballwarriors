@@ -11,7 +11,7 @@ import {
   SUNRAY_TICK_DAMAGE_INCREMENT,
   SUNRAY_TICK_SEC,
 } from './constants/sun_skills';
-import { FIGHTER_MOVE_SPEED } from '../constants';
+import { FIGHTER_MOVE_SPEED, STANDARD_ATTACK_DAMAGE } from '../constants';
 import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 
@@ -22,9 +22,9 @@ function fireSolarOrb(fighter: FighterState, sim: GameSimulation): void {
 
 /**
  * W: Solar Wind - arm it, like the Divine Aegis. It holds (and W holds its cooldown) until
- * the first enemy ball enters the field; that sets off 2s of wind that slows incoming balls
- * by 85% and curves them toward the sidelines. The cooldown starts when the wind dies down
- * (both run in the sim). It can be armed mid-Sunray.
+ * the first enemy ball enters the field; that sets off SOLAR_WIND_DURATION_SEC of wind that slows
+ * incoming balls by 85% and curves them toward the sidelines. The cooldown starts when the wind dies
+ * down (both run in the sim). It can be armed mid-Sunray.
  */
 function armSolarWind(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.sunWindArmed) return false;
@@ -79,7 +79,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     name: 'Solar Orb',
     attackType: 'projectile',
     shortLabel: 'Orb',
-    description: 'Throws a blazing orb (15 dmg). 1s cooldown.',
+    description: `Throws a blazing orb (${STANDARD_ATTACK_DAMAGE} dmg). ${SUN_ORB_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: fireSolarOrb,
   secondary: {

@@ -42,7 +42,7 @@ import {
   type RequiemBoostFxRefs,
 } from './requiemBoostDraw';
 import { RequiemBoostFx } from './RequiemBoostFx';
-import { createRequiemGlow, requiemBoostPop, requiemSkeletonGlow } from './requiemBoostVisuals';
+import { createRequiemGlow, requiemBoostPop, requiemSkeletonGlow, stepRequiemFade } from './requiemBoostVisuals';
 import {
   clashLandingFrame,
   createClashLandingFrame,
@@ -364,6 +364,11 @@ export function SkellyLayer({
 }) {
   const skelRefs = useRef<MiniSkelRefs[]>(Array.from({ length: SKEL_SLOT_COUNT }, emptySkelRefs));
   const requiemGlow = useRef(createRequiemGlow());
+  /**
+   * Each skeleton's Requiem look, faded (stepRequiemFade) rather than switched: in as Requiem comes on,
+   * out once it is over (its linger run out, or Skelly Belly down)
+   */
+  const requiemFade = useRef<number[]>(new Array<number>(SKEL_SLOT_COUNT).fill(0));
   /** Walk-cycle phase per skeleton slot (accumulated, so a slower stride never jumps) */
   const stridePhase = useRef<number[]>(new Array<number>(SKEL_SLOT_COUNT).fill(0));
   /** Skeleton id each slot last drew: a new id is a fresh summon */
@@ -479,6 +484,7 @@ export function SkellyLayer({
       const drop = skelDrops.current[slot];
       if (slotSkelId.current[slot] !== skel.id) {
         slotSkelId.current[slot] = skel.id;
+        requiemFade.current[slot] = 0;
         drop.age = -1;
         drop.fromBall = false;
         drop.clash = false;
@@ -511,20 +517,24 @@ export function SkellyLayer({
       if (drop.age >= 0) drop.age = dropping || landing ? drop.age + dt : -1;
 
       const owner = state.fighters[ownerSlotOf(skel)];
-      // Sped up by his Requiem (REQUIEM_SKELETON_SPEED_MULT): the shared teal glow, below
+      // Sped up by his Requiem (REQUIEM_SKELETON_SPEED_MULT, its linger too): the shared teal glow, below
       const glow = requiemSkeletonGlow(owner, requiemGlow.current);
       const boosted = glow.boosted;
+      // Its look (eye fire, streaks, halo, eager pose) fades in and out with the boost, never popping
+      const fx = stepRequiemFade(requiemFade.current[slot], boosted, dt);
+      requiemFade.current[slot] = fx;
       // Inside its target's Solar Wind it crawls (85% slower): a slow, straining stride
       const foe = state.fighters[skel.targetSlot ?? (skel.ownerTeam === 0 ? 1 : 0)];
       const inWind =
         foe.sunWindArmed && foe.hp > 0 && Math.hypot(skel.x - foe.x, skel.z - foe.z) <= SOLAR_WIND_RADIUS;
       // A dropped-off rider is already full size: no pop-in
       const pop = drop.fromBall ? 1 : popScale(Math.min(1, skel.age / 0.25));
+      // (its stride keeps time with how fast it really walks)
       const strideRate = (boosted ? 22 : 11.5) * (inWind ? 0.3 : 1);
       stridePhase.current[slot] = (stridePhase.current[slot] + dt * strideRate) % (Math.PI * 200);
       const runPhase = stridePhase.current[slot] + slot * 1.7;
       const running = !skel.latched;
-      const hop = lessAnim || !running ? 0 : Math.abs(Math.sin(runPhase)) * (boosted ? 0.09 : 0.055);
+      const hop = lessAnim || !running ? 0 : Math.abs(Math.sin(runPhase)) * (0.055 + 0.035 * fx);
 
       if (dropping) {
         r.root.position.set(skel.x + drop.gapX * df.offset, 0, skel.z + drop.gapZ * df.offset);
@@ -536,7 +546,7 @@ export function SkellyLayer({
 
       if (r.body) {
         const runYaw = Math.atan2(skel.dirX, skel.dirZ);
-        const runLean = running ? (inWind ? 0.32 : boosted ? 0.24 : 0.14) : 0.06;
+        const runLean = running ? (inWind ? 0.32 : 0.14 + 0.1 * fx) : 0.06;
         const s = Math.max(0.01, pop) * MINI_SCALE * (skel.sizeMult ?? 1);
         if (dropping && rider) {
           r.body.position.y = df.lift + rider.bob * ride + hop * (1 - ride);
@@ -560,7 +570,7 @@ export function SkellyLayer({
         }
       }
 
-      const legSwing = running && !lessAnim ? Math.sin(runPhase) * (boosted ? 1.05 : 0.78) : 0;
+      const legSwing = running && !lessAnim ? Math.sin(runPhase) * (0.78 + 0.27 * fx) : 0;
       // (projectile clashing disabled: a clash's flying legs, `flying.legL * air + legSwing * (1 - air)`
       // and `flying.legR * air - legSwing * (1 - air)`, no longer blend in here or on the arms and hands)
       if (r.legL) {
@@ -591,7 +601,7 @@ export function SkellyLayer({
           r.armR.rotation.x = chop;
           r.armR.rotation.z = 0.18;
         } else {
-          const runX = legSwing * 0.7 - (boosted ? 0.75 : 0.45);
+          const runX = legSwing * 0.7 - (0.45 + 0.3 * fx);
           if (rider) {
             r.armR.rotation.x = rider.armForwardR * ride + runX * (1 - ride);
             r.armR.rotation.z = rider.armSpreadR * ride + MINI_ARM_R_REST_Z * (1 - ride);
@@ -632,16 +642,21 @@ export function SkellyLayer({
 
       if (r.head) {
         r.head.rotation.z = lessAnim ? 0 : Math.sin(runPhase * 0.5) * 0.09;
-        r.head.rotation.x = boosted ? -0.1 : 0;
+        r.head.rotation.x = -0.1 * fx;
       }
 
-      // Eyes: purple for the second (last) life, else cyan fire while the Requiem buff is on
-      if (r.fastEyes) r.fastEyes.visible = boosted && !skel.revived;
+      // Eyes: purple for the second (last) life, else cyan fire while the Requiem buff is on (it gutters
+      // out as the boost fades, the streaks drawing in)
+      if (r.fastEyes) {
+        r.fastEyes.visible = fx > 0.01 && !skel.revived;
+        if (r.fastEyes.visible) r.fastEyes.scale.setScalar(fx);
+      }
       if (r.ghostEyes) r.ghostEyes.visible = skel.revived;
       if (r.speedLines) {
-        r.speedLines.visible = boosted && !lessAnim;
+        r.speedLines.visible = fx > 0.01 && !lessAnim;
         if (r.speedLines.visible) {
           r.speedLines.position.z = -0.32 - Math.sin(t * 28 + slot) * 0.06;
+          r.speedLines.scale.set(fx, fx, fx);
         }
       }
 
@@ -657,14 +672,15 @@ export function SkellyLayer({
       }
 
       if (r.ringMat) {
-        r.ringMat.opacity = boosted ? 0.9 : 0.65;
+        r.ringMat.opacity = 0.65 + 0.25 * fx;
       }
 
       // Requiem's speed glow: the same teal halo his boosted Skeleton Ball and shots wear, popping a
-      // ring as Requiem comes on (its teal speed streaks are the model's speedLines, above)
+      // ring as Requiem comes on (its teal speed streaks are the model's speedLines, above), fading out
+      // once Requiem is over
       const glowSize = MINI_SCALE * (skel.sizeMult ?? 1);
       drawRequiemBoostFx(r.requiem, {
-        level: boosted ? 1 : 0,
+        level: fx,
         pop: requiemBoostPop(glow.since),
         y: (r.body?.position.y ?? 0) + 0.55 * glowSize,
         rx: 0.42 * glowSize,

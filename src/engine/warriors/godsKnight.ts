@@ -17,7 +17,6 @@ import {
   GODS_HAND_STUN_SEC,
   GODS_HAND_WALL_DAMAGE,
 } from './constants/gods_knight_skills';
-import { HELLFIRE_GUARD_ABSORB, HELLFIRE_GUARD_SHRINK_MULT } from './constants/demzo_skills';
 import type { GameSimulation } from '../simulation';
 import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types';
 
@@ -88,13 +87,13 @@ function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
 
 /**
  * God's Knight - the holy paladin.
- *  Q Sacred Sword (2.0s): piercing sword (10 dmg first hit, then 5 dps) that plants at the far baseline (1.5s hazard, 5 dps).
+ *  Q Sacred Sword (2.0s): piercing sword (10 dmg first hit, then 3 dps) that plants at the far baseline (1.8s hazard, 3 dps).
  *                          Several swords can be out at once (no waiting for the last one).
- *  W Divine Aegis (5.0s): shield up until the first hit, then a 2s / 2-hit active parry: every ball
- *                          is launched diagonally (away from his side) and bounces off the walls.
+ *  W Divine Aegis (5.0s): shield up until the first hit, then a 2s / 3-hit active parry: every projectile
+ *                          (including Hellfire columns) is launched diagonally (away from his side) and bounces off the walls.
  *                          Independent of Q (he keeps throwing behind it); the cooldown
  *                          starts when it drops.
- *  E God's Hand   (4.3s after cast): fist strikes the enemy baseline at your x. Center = slam
+ *  E God's Hand   (4.5s after cast): fist strikes the enemy baseline at your x. Center = slam
  *                          (12 dmg + stun and slow); near an edge = a 2-unit punch at that edge
  *                          that hurls a target into the far wall (+5), or whiffs.
  */
@@ -126,7 +125,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'AEGIS',
     icon: '🛡️',
-    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry (it breaks early once it has blocked ${GK_PARRY_MAX_HITS} hits, the first one included): balls are launched diagonally across the court, away from the side you stand on, and bounce off the side walls. Hellfire is not returned: the shield deflects it sideways, halves its damage and shrinks it to ${Math.round(HELLFIRE_GUARD_SHRINK_MULT * 100)}%; its ${HELLFIRE_GUARD_ABSORB}th guard hit consumes it. The shield also blocks a Sunray (knocking the beam just off you) and a Tentacle Slap. Skelly Belly skeletons activate the parry and are sent to heaven when they reach you, without counting as parry hits. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
+    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry (it breaks early once it has blocked ${GK_PARRY_MAX_HITS} hits, the first one included): projectiles and Hellfire Firestorm columns are parried diagonally across the court, away from the side you stand on, flipping ownership and bouncing off the side walls. The shield also blocks a Sunray (knocking the beam just off you) and a Tentacle Slap. Skelly Belly skeletons activate the parry and are sent to heaven when they reach you, without counting as parry hits. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
     maxCooldown: GK_AEGIS_COOLDOWN_SEC,
     armed: DIVINE_AEGIS_ARMED,
     onUse: raiseAegis,

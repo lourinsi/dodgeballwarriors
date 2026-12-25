@@ -28,6 +28,8 @@ export const CAT_LEAP_DODGE_HEAL = 2;
  * Flick can intercept the lob at impact, but not the grounded patch; Soul Siphon can consume only
  * the airborne lob.
  * Court props do not intercept the targeted lob; a newer patch from the same Cat replaces the old one.
+ * 2v2: under a Skelly Belly teammate's Requiem the patch lying there pops his Skeletons, as his Bone Walls
+ * do, every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC (skelly_belly_skills.ts), just outside its edges.
  */
 export const CAT_YARN_PATCH_DPS = 2;
 export const CAT_YARN_PATCH_SLOW_MULT = 0.5;

@@ -33,10 +33,10 @@ export function boarSizeMult(fighter: Readonly<FighterState>): number {
 }
 
 /**
- * Q: a mud boulder, twice the size and +5 damage while raging, and then it is aimed like a
- * Mr. Eyeball: in a straight line at the spot the enemy stands on when it is thrown (no
- * homing, so moving after the throw dodges it). The raging boulder is ultimate-class: a Winion does not
- * stop it (the 2nd does; the 1st halves its damage and size).
+ * Q: a mud boulder, larger (BOAR_RAGE_MUD_RADIUS) and +BOAR_RAGE_MUD_DAMAGE_BONUS damage while raging,
+ * and then it is aimed like a Mr. Eyeball: in a straight line at the spot the enemy stands on when it
+ * is thrown (no homing, so moving after the throw dodges it). The raging boulder is ultimate-class: a
+ * Winion does not stop it (the 2nd does; the 1st halves its damage and size).
  */
 function throwMud(fighter: FighterState, sim: GameSimulation): void {
   sim.spawnProjectile(
@@ -54,11 +54,10 @@ function throwMud(fighter: FighterState, sim: GameSimulation): void {
 }
 
 /**
- * W: Iron Hide - a toggle, on from the start of the match. On, its 20 armor soaks damage
- * (slows / interrupts still land; the sim does it) until it runs out and shatters; the
- * cooldown starts on the shatter (not now), so this always returns false. In Classic a fresh W press while it is
- * on takes it off (no cooldown); Standard mode puts it on whenever it is ready and never
- * takes it off.
+ * W: Iron Hide - a toggle, on from the start of the match. On, its IRON_HIDE_ARMOR armor soaks damage
+ * (slows / interrupts still land; the sim does it) until it runs out and shatters; the cooldown starts
+ * on the shatter (not now), so this always returns false. In Classic a fresh W press while it is on
+ * takes it off (no cooldown); Standard mode puts it on whenever it is ready and never takes it off.
  */
 function raiseIronHide(fighter: FighterState, sim: GameSimulation): boolean {
   // (Classic calls this once per fresh W press: secondary.toggle)
@@ -85,15 +84,13 @@ function startRage(fighter: FighterState, sim: GameSimulation): boolean {
 
 /**
  * Boar - the tank.
- *  Q Mud Throw (1.0s): 15 dmg mud boulder (auto in Standard mode); 2x size, 20 dmg and
+ *  Q Mud Throw (1.0s): 15 dmg mud boulder (auto in Standard mode); larger (0.7 radius), 18 dmg and
  *              aimed straight at the enemy's spot while raging (like a Mr. Eyeball).
- *  W Iron Hide (3.0s): toggle armor, on from the start: 20 armor soaks damage (not
- *              slows or interrupts); emptied it shatters (a 2s 85% slow); the
- *              cooldown starts on the shatter (auto re-armed in Standard mode). On, Boar
- *              moves at 70% speed (broken too); toggled off at full speed, and regenerates 1 HP every 2s.
- *  E Rage      (after, 5.0s): swells to 3x size, charges to the midline (immune while
- *              dashing), strafes it with a 25 HP damage shield and 2x mud aimed at the
- *              enemy, then charges home (immune). The cooldown starts when Rage ends.
+ *  W Iron Hide (3.0s): toggle armor, on from the start: 10 armor soaks damage (not slows or interrupts);
+ *              emptied it shatters and starts its cooldown (auto re-armed in Standard mode).
+ *  E Rage      (6.0s after): swells to 2.5x size, charges to the midline (immune while dashing),
+ *              strafes it with a 15 HP damage shield and larger aimed mud, then charges home (immune).
+ *              The cooldown starts when Rage ends.
  */
 export const BOAR_WARRIOR: WarriorDefinition = {
   id: 'boar',
@@ -105,13 +102,13 @@ export const BOAR_WARRIOR: WarriorDefinition = {
   taunts: ['OINK-RAWR!', 'Iron hide!', 'Come at me!', 'Oink oink!'],
   innate: {
     name: 'Mud Tank',
-    description: "Auto-throws mud every 1s. Iron Hide armor soaks damage, and Rage takes the fight to the midline.",
+    description: `Auto-throws mud every ${BOAR_MUD_COOLDOWN_SEC}s. Iron Hide armor soaks damage, and Rage takes the fight to the midline.`,
   },
   primary: {
     name: 'Mud Throw',
     attackType: 'projectile',
     shortLabel: 'Mud',
-    description: `Hurls a mud boulder (15 dmg). Twice the size and ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg while raging, and it is aimed straight at the spot the enemy stands on when he throws (like a Mr. Eyeball: no homing, so moving dodges it); a raging boulder also smashes through the first Mr. Eyeball in its way (at half damage and half size) and deals ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg to a Bone Wall. Rage no longer tramples skeletons by body contact. 1s cooldown.`,
+    description: `Hurls a mud boulder (${STANDARD_ATTACK_DAMAGE} dmg). Larger (${BOAR_RAGE_MUD_RADIUS} radius) and ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg while raging, and aimed straight at the spot the enemy stands on when he throws (like a Mr. Eyeball: no homing, so moving dodges it); a raging boulder also smashes through the first Mr. Eyeball in its way (at half damage and half size) and deals ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg to a Bone Wall. Rage no longer tramples skeletons by body contact. ${BOAR_MUD_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: throwMud,
   secondary: {
@@ -119,7 +116,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'HIDE',
     icon: '🛡️',
-    description: `Toggle mud armor (on from the start): ${IRON_HIDE_ARMOR} armor soaks damage in its own isolated layer before Rage armor or HP (overkill never bleeds through on the same hit). When it runs out it shatters, staggering you (${pct(IRON_HIDE_BREAK_SLOW_MULT)}% slow for ${IRON_HIDE_BREAK_SLOW_SEC}s). It soaks damage only: slows and interrupts still land. Armor left when you take it off is kept. Heavy: ${pct(IRON_HIDE_UP_MOVE_MULT)}% slower while on, ${pct(IRON_HIDE_DOWN_MOVE_MULT)}% slower while broken (no penalty while merely off). The ${IRON_HIDE_COOLDOWN_SEC}s cooldown starts when it breaks (re-armed automatically in Standard mode).`,
+    description: `Toggle mud armor (on from the start): ${IRON_HIDE_ARMOR} armor soaks damage in its own isolated layer before Rage armor or HP (overkill never bleeds through on the same hit). When it runs out it shatters${IRON_HIDE_BREAK_SLOW_SEC > 0 && IRON_HIDE_BREAK_SLOW_MULT < 1 ? `, staggering you (${pct(IRON_HIDE_BREAK_SLOW_MULT)}% slow for ${IRON_HIDE_BREAK_SLOW_SEC}s)` : ''}. It soaks damage only: slows and interrupts still land. Armor left when you take it off is kept.${IRON_HIDE_UP_MOVE_MULT < 1 || IRON_HIDE_DOWN_MOVE_MULT < 1 ? ` Heavy: ${pct(IRON_HIDE_UP_MOVE_MULT)}% slower while on, ${pct(IRON_HIDE_DOWN_MOVE_MULT)}% slower while broken (no penalty while merely off).` : ''} The ${IRON_HIDE_COOLDOWN_SEC}s cooldown starts when it breaks (re-armed automatically in Standard mode).`,
     maxCooldown: IRON_HIDE_COOLDOWN_SEC,
     toggle: true,
     onUse: raiseIronHide,
@@ -130,7 +127,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
     extraTags: ['buff'],
     shortLabel: 'RAGE',
     icon: '🔥',
-    description: `Swell to ${BOAR_RAGE_SIZE_MULT}x your size (a much bigger target) and charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with ${BOAR_RAGE_SHIELD} HP layer-isolated Rage armor (overkill never bleeds into HP; when it breaks, your Rage ends and you charge home) and mud balls twice the size, +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg, aimed straight at the enemy's spot, that take two Mr. Eyeballs to stop. Raging shrugs off every slow (debuffs and Poop alike): they pause and come back once you are home. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune), still swollen for ${BOAR_RAGE_SWELL_AFTER_SEC}s once there (no shield). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown once Rage ends.`,
+    description: `Swell to ${BOAR_RAGE_SIZE_MULT}x your size (a much bigger target) and charge to the center line (immune while dashing) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with ${BOAR_RAGE_SHIELD} HP layer-isolated Rage armor (overkill never bleeds into HP; when it breaks, your Rage ends and you charge home) and larger mud balls (+${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg), aimed straight at the enemy's spot, that take two Mr. Eyeballs to stop. Raging shrugs off every slow (debuffs and Poop alike): they pause and come back once you are home. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune), still swollen for ${BOAR_RAGE_SWELL_AFTER_SEC}s once there (no shield). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown once Rage ends.`,
     maxCooldown: BOAR_RAGE_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'stance',

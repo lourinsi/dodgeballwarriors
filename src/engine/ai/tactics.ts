@@ -13,6 +13,7 @@ import {
 } from '../constants';
 import { COURT_1V1, aiCourtOf, type CourtGeometry } from '../court';
 import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
+import { godsHandImpactAge } from '../skills/godsHandTiming';
 import type {
   AiDifficulty,
   BoneWall,
@@ -80,9 +81,11 @@ import {
   SKULL_MAX_PER_TEAM,
 } from '../warriors/constants/skelly_belly_skills';
 import { getWarriorDefinition, getWarriorLoadout } from '../warriors/registry';
+import { requiemInEffect } from '../warriors/skellyBelly';
 import { STANDARD_LEAP_DURATION_SEC } from '../warriors/standardKit';
 import { tentacleWhipEndZ, tentacleWhipStartZ } from '../warriors/tentacle';
 import { sunrayBeam, sunrayHitsBody, sunrayTickDamage } from '../warriors/sunray';
+import { ownerSlotOf } from '../teams';
 
 // =====================================================================================
 // Loadout & SkillEntity Sensing Helpers (Tag + Position Driven)
@@ -171,7 +174,13 @@ export interface CancelerThreatRead {
   readonly entity: SkillEntitySnapshot;
   readonly x: number;
   readonly z: number;
+  /** Seconds since it was cast (what keys a read of it once per cast, and how far into its tell it is noticed) */
   readonly age: number;
+  /**
+   * The age of an unhurried God's Hand landing at the same moment (godsHandImpactAge): `age` itself unless a
+   * Skelly Belly teammate's Requiem hurries its fall, so GODS_HAND_TELEGRAPH_SEC less it is when it lands
+   */
+  readonly impactAge: number;
   readonly edge: -1 | 0 | 1;
   readonly halfExtentX: number;
   readonly resolved: boolean;
@@ -216,6 +225,7 @@ export function findActiveCancelerThreat(
       x: e.position.x,
       z: e.position.z,
       age: e.elapsed,
+      impactAge: godsHandImpactAge(e.elapsed, e.data),
       edge,
       halfExtentX,
       resolved,
@@ -887,7 +897,7 @@ export function predictedParries(state: Readonly<GameState>, team: Team): Array<
   const court = aiCourtOf(state);
   for (const p of state.projectiles) {
     if (p.ownerTeam !== team || p.vz === 0 || p.flickedAt !== undefined || p.isStuckSword || p.isSpecial) continue;
-    // A Skeleton Ball is never parried back: the Aegis blocks it and it bursts open in front of the shield
+    // Skip unblockable shots and Skeleton Balls (Skeleton Balls keep Skelly Belly's Skeleton on break)
     if (p.unblockableByShield || p.isSkeletonBall) continue;
     const contactZ = blocker.z - Math.sign(p.vz) * (blocker.radius + p.radius);
     const tIn = (contactZ - p.z) / p.vz;
@@ -1256,16 +1266,18 @@ export function coveringBoneWall(state: Readonly<GameState>, me: Readonly<Fighte
 }
 
 /**
- * How fast an enemy skeleton walks right now: its owner's Requiem doubles it, and inside the
- * field of its target's armed Solar Wind it crawls (the wind goes off as it walks in)
+ * How fast an enemy skeleton walks right now: its owner's Requiem in effect (ON, or its linger as his
+ * arms come down) speeds it up REQUIEM_SKELETON_SPEED_MULT times, and inside the field of its target's
+ * armed Solar Wind it crawls (the wind goes off as it walks in)
  */
 export function skeletonSpeedOf(state: Readonly<GameState>, skel: Readonly<Skeleton>): number {
   const foe = state.fighters[skel.ownerTeam === 0 ? 1 : 0];
   const inWind =
     foe.sunWindArmed && foe.hp > 0 && Math.hypot(skel.x - foe.x, skel.z - foe.z) <= SOLAR_WIND_RADIUS;
+  const owner = state.fighters[ownerSlotOf(skel)];
   return (
     SKELETON_SPEED *
-    (state.fighters[skel.ownerTeam].skellyRequiem ? REQUIEM_SKELETON_SPEED_MULT : 1) *
+    (owner && requiemInEffect(owner) ? REQUIEM_SKELETON_SPEED_MULT : 1) *
     (inWind ? SOLAR_WIND_SPEED_MULT : 1)
   );
 }
@@ -1437,8 +1449,8 @@ export const REQUIEM_LATE_SLACK_SEC = 6;
 export const REQUIEM_COVER_SEC = 3;
 
 /**
- * Our skeletons still on their way (not latched on anyone): what a Requiem's 2x speed rushes. A
- * latched one is swinging already; speed does nothing for it
+ * Our skeletons still on their way (not latched on anyone): what a Requiem's speed-up
+ * (REQUIEM_SKELETON_SPEED_MULT) rushes. A latched one is swinging already; speed does nothing for it
  */
 export function skeletonsOnTheirWay(state: Readonly<GameState>, team: Team): number {
   let n = 0;

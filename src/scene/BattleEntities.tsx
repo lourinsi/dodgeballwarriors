@@ -22,6 +22,7 @@ import { SunrayLayer } from './SunrayLayer';
 import { WinionLayer } from './WinionLayer';
 import { CursedRitualLayer } from './CursedRitualLayer';
 import { SkellyLayer } from './SkellyLayer';
+import { RequiemSpawnerLayer } from './RequiemSpawnerLayer';
 import { SkeletonBallLayer } from './SkeletonBallLayer';
 import { WarriorRig } from './warriors/WarriorRig';
 
@@ -353,6 +354,9 @@ export function BattleEntities({
           session={session}
           owners={skellySlots}
         />
+      )}
+      {skellySlots.length > 0 && (
+        <RequiemSpawnerLayer key={`requiem-spawner-${rosterKey}`} simulation={session.simulation} owners={skellySlots} />
       )}
       <SceneOverlayProjector
         session={session}

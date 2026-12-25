@@ -14,6 +14,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { computeAiInput } from '../src/engine/ai';
 import { getTrainedNet, getTrainedTeamNet, netForState, setTrainedTeamWeights } from '../src/engine/ai/policyNet';
+import { findActiveCancelerThreat, type CancelerThreatRead } from '../src/engine/ai/tactics';
 import { RITUAL_LEAVE_HP_FRAC, RITUAL_MIN_COOLDOWN_SEC, TEAM_SPREAD, teamTacticsInput } from '../src/engine/ai/teamTactics';
 import { computeSlotAiInput, teamAiView } from '../src/engine/ai/teamView';
 import {
@@ -31,6 +32,7 @@ import {
 } from '../src/engine/constants';
 import { aiCourtOf, COURT_1V1, COURT_2V2, spawnXForSlot } from '../src/engine/court';
 import { GameSimulation } from '../src/engine/simulation';
+import { godsHandImpactIn, godsHandLead, godsHandProgressAge } from '../src/engine/skills/godsHandTiming';
 import { FLICK_TUNING } from '../src/engine/skills/pass1Skills';
 import { SHARED_TEAM_BUFFS, ritualAllyCostShare, ritualCooldownGainPerSec } from '../src/engine/teamBuffs';
 import {
@@ -61,20 +63,26 @@ import {
   type GameplayMode,
   type PlayerInput,
   type Projectile,
+  type RequiemSpawnerKind,
   type SimEvent,
+  type Skeleton,
   type SkeletonBallBounce,
   type SkeletonBallBurstCause,
   type SkeletonSourceSlot,
+  type SkullMarker,
   type SlotController,
   type Team,
 } from '../src/engine/types';
 import { BOAR_BRAWL_DAMAGE, BOAR_BRAWL_SEC } from '../src/engine/warriors/constants/boar_skills';
-import { CAT_YARN_PATCH_DURATION_SEC, CAT_YARN_PATCH_HALF_WIDTH } from '../src/engine/warriors/constants/cat_skills';
+import {
+  CAT_YARN_PATCH_DURATION_SEC,
+  CAT_YARN_PATCH_HALF_WIDTH,
+  CAT_YARN_PATCH_LOB_DURATION_SEC,
+} from '../src/engine/warriors/constants/cat_skills';
 import {
   HELLFIRE_END_HALF_WIDTH,
   HELLFIRE_END_SPACING,
   HELLFIRE_FLICKED_TICK_DAMAGE,
-  HELLFIRE_GUARD_ABSORB,
   HELLFIRE_HALF_DEPTH,
   HELLFIRE_SPEED,
   HELLFIRE_START_HALF_WIDTH,
@@ -89,6 +97,10 @@ import {
   SOLAR_WIND_RADIUS,
   SOLAR_WIND_SHRINK_MULT,
   SOLAR_WIND_SPEED_MULT,
+  SUNRAY_COOLDOWN_SEC,
+  SUNRAY_DURATION_SEC,
+  SUNRAY_HALF_WIDTH,
+  SUNRAY_STEER_SPEED,
 } from '../src/engine/warriors/constants/sun_skills';
 import {
   WINION_RADIUS,
@@ -99,12 +111,34 @@ import {
   witchRitualContains,
 } from '../src/engine/warriors/constants/witch_skills';
 import { QUICK_STEP_AUTO_TRIGGER_LEAD_SEC } from '../src/engine/warriors/constants/fastboy_skills';
-import { GK_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/gods_knight_skills';
+import {
+  GK_DEFLECT_SPEED_MULT,
+  GK_PARRY_BASE_DEG,
+  GK_PARRY_EDGE_DEG,
+  GK_PARRY_MAX_HITS,
+  GK_PARRY_OFFSET_DEG,
+  GK_SWORD_GROUND_SEC,
+  GK_SWORD_SPEED,
+  GK_SWORD_STICK_Z,
+  GODS_HAND_CAST_SEC,
+  GODS_HAND_COOLDOWN_SEC,
+  GODS_HAND_LAUNCH_SEC,
+  GODS_HAND_LINGER_SEC,
+  GODS_HAND_PUNCH_HALF_WIDTH,
+  GODS_HAND_RADIUS,
+  GODS_HAND_RAISE_SEC,
+  GODS_HAND_TELEGRAPH_SEC,
+} from '../src/engine/warriors/constants/gods_knight_skills';
 import {
   BONE_WALL_HALF_DEPTH,
+  BONE_WALL_HALF_WIDTH,
+  REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
+  REQUIEM_QW_UNLOCK_SEC,
+  REQUIEM_REVIVE_INTERVAL_SEC,
   REQUIEM_SKELETON_SPEED_MULT,
   SKELETON_MAX_PER_TEAM,
   SKELETON_RADIUS,
+  SKELETON_SPEED,
   SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX,
   SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN,
   SKELLY_BALL_RADIUS,
@@ -112,14 +146,35 @@ import {
   SKELLY_NON_BACKWALL_BOUNCE_MAX,
   SKELLY_NON_BACKWALL_BOUNCE_MIN,
   SKULL_BOUNCE_LATERAL_SPREAD,
+  SKULL_BURN_SEC,
   SKULL_MAX_PER_TEAM,
+  SKULL_TRANSITION_SEC,
 } from '../src/engine/warriors/constants/skelly_belly_skills';
 import { fireVoltBall, quickStepThreats } from '../src/engine/warriors/fastboy';
 import { DEFAULT_WARRIOR_ID, getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
-import { sunrayTickDamage } from '../src/engine/warriors/sunray';
+import { requiemInEffect } from '../src/engine/warriors/skellyBelly';
+import { fighterSunrayBeam, sunrayTickDamage } from '../src/engine/warriors/sunray';
 import { GameInputController, duelLocalTeamOf, duelModeOf, type DuelControllers } from '../src/game/input';
 import { GameSession } from '../src/game/session';
 import { turnAboutCourt, viewAzimuthFor } from '../src/scene/cameraView';
+import {
+  GODS_HAND_BEAM_HEIGHT,
+  GODS_HAND_REQUIEM_MIST_REACH,
+  GODS_HAND_REQUIEM_RIDERS,
+  GODS_HAND_REQUIEM_RIM_SKULLS,
+  GODS_HAND_REQUIEM_RING_REACH,
+  GODS_HAND_REQUIEM_RING_SEC,
+  GODS_HAND_REQUIEM_SKULLS,
+  GODS_HAND_REQUIEM_SWIRL_IN,
+  GODS_HAND_REQUIEM_SWIRL_OUT,
+  GODS_HAND_REQUIEM_WISPS,
+  godsHandRequiemBoosted,
+  godsHandRequiemRimSkull,
+  godsHandRequiemRings,
+  godsHandRequiemSkull,
+  godsHandRequiemWisp,
+  type GodsHandRequiemFrame,
+} from '../src/scene/godsHandRequiemVisuals';
 import { stagePedestal, stagePose } from '../src/scene/turntable';
 import {
   REQUIEM_BOOST_POP_SEC,
@@ -132,6 +187,7 @@ import {
   RequiemFadeBook,
   requiemBoostPop,
   requiemHaloReach,
+  requiemHopFizzle,
   requiemHopFrame,
   requiemPopRing,
   requiemPusherCount,
@@ -142,6 +198,36 @@ import {
   stepRequiemFade,
   type RequiemPusherSpot,
 } from '../src/scene/requiemBoostVisuals';
+import {
+  createRequiemSpawnerView,
+  requiemSpawnerGhost,
+  requiemSpawnerMark,
+  stepRequiemSpawnerView,
+} from '../src/scene/requiemSpawnerVisuals';
+import {
+  SUNRAY_REQUIEM_SKULLS,
+  SUNRAY_REQUIEM_TIP_SKULLS,
+  SUNRAY_REQUIEM_WISPS,
+  sunrayRequiemBeat,
+  sunrayRequiemBoosted,
+  sunrayRequiemFlare,
+  sunrayRequiemSkull,
+  sunrayRequiemTipSkull,
+  sunrayRequiemWisp,
+  type SunrayRequiemFrame,
+} from '../src/scene/sunrayRequiemVisuals';
+import {
+  TENTACLE_REQUIEM_SKULLS,
+  TENTACLE_REQUIEM_TIP_SKULLS,
+  TENTACLE_REQUIEM_WISPS,
+  tentacleRequiemBoosted,
+  tentacleRequiemSkull,
+  tentacleRequiemTipFx,
+  tentacleRequiemTipPose,
+  tentacleRequiemTipSkull,
+  tentacleRequiemWisp,
+  type TentacleRequiemFrame,
+} from '../src/scene/tentacleRequiemVisuals';
 import { skeletonBallTracker } from '../src/scene/skeletonBallVisuals';
 import {
   buildJobs as buildSimJobs,
@@ -2375,7 +2461,7 @@ export function verifyTeamInkAmp(): string {
   const snapAt = 450;
   let inkedInPlay = 0;
   try {
-    const lineup: Lineup = ['hentopius', 'cat', 'fastboy', 'witch'];
+    const lineup: Lineup = ['hentopius', 'boar', 'fastboy', 'demzo'];
     const controllers = controllersToSlots(TEAM_CONTROLLER_PRESETS.allAi);
     const fresh = playRouted(new GameSimulation(lineup), lineup, 'standard', controllers, ticks, snapAt);
     inkedInPlay = mateInked;
@@ -2747,6 +2833,16 @@ export function verifyTeamRoundRobinSim(): string {
   }
 }
 
+/** How many steps a scripted Requiem toggle is held for */
+const REQUIEM_PRESS_STEPS = 10;
+/**
+ * A scripted press of Skelly Belly's E at script phase `phase`, held from each phase in `at` for
+ * REQUIEM_PRESS_STEPS steps. Requiem is a stance: it flips once on a fresh press, however long the key is
+ * held. Holding it means a press that lands in a hit's hitstop, when no input is read, still flips it on
+ * the next live step. A faster boost makes hits land sooner, so that happens more often.
+ */
+const requiemPressed = (phase: number, ...at: number[]): boolean => at.some((a) => phase >= a && phase < a + REQUIEM_PRESS_STEPS);
+
 /**
  * Skelly Belly's Requiem speeds up the shots of his side in flight. It changes travel speed only.
  * - His Skeleton Ball, thrown before Requiem and still flying, goes REQUIEM_SKELETON_SPEED_MULT times
@@ -2780,6 +2876,14 @@ export function verifyTeamRoundRobinSim(): string {
  * - A shot a Divine Aegis parries or a Flick sends back away from his side ricochets and returns exactly
  *   as it would unboosted, paying nothing on a ricochet or at its end. His parried Skeleton Ball
  *   ricochets off a side wall as God's Knight's ball, then ends by its own rules for him (14).
+ * - 2v2, his teammate's kit: a planted Sacred Sword and a Tangled Yarn Patch pop Skeletons as his Bone
+ *   Walls do, every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC while Requiem is ON (15, 16, 21); an enemy ball
+ *   his teammate's Flick or Divine Aegis sends back is boosted at once and pays out once at its end (11,
+ *   17); God's Hand's fall alone is hurried, paying 1 Skeleton off a hit or 1 Skull Marker off a whiff
+ *   (18). All of it replays bit-identical (19).
+ * - Every speed-up and beat reads its constant: ON / OFF twins of everything Requiem hurries (20) and the
+ *   pop beat (21), run again by `npm test` in builds with both constants overridden, and an audit for the
+ *   speed-up written out as a number (22). God's Hand's Requiem look, on the hand's own clock (23).
  */
 export function verifyRequiemShotBoost(): string {
   const M = REQUIEM_SKELETON_SPEED_MULT;
@@ -2829,7 +2933,13 @@ export function verifyRequiemShotBoost(): string {
     close(stepMoved(sim, ball), SKELLY_BALL_SPEED * M * DT, `Re-cast: ${M}x, never ${M * M}x`);
     assert.equal(ball.requiemBoostedAt, poppedAt, 'No new pop: it never lost the boost');
     sim.toggleSkellyRequiem(skelly);
-    close(stepMoved(sim, ball), SKELLY_BALL_SPEED * DT, 'Back to base speed the step Requiem ends');
+    // Requiem Linger: still boosted while his arms come down (REQUIEM_QW_UNLOCK_SEC), never compounding
+    const linger = lingerSteps();
+    for (let i = 0; i < linger; i++) {
+      close(stepMoved(sim, ball), SKELLY_BALL_SPEED * M * DT, `Its linger: still ${M}x as his arms come down (step ${i + 1} of ${linger})`);
+    }
+    assert.equal(ball.requiemBoostedAt, poppedAt, 'No new pop through its linger');
+    close(stepMoved(sim, ball), SKELLY_BALL_SPEED * DT, 'Back to base speed the step its linger runs out');
     close(speedOf(ball), SKELLY_BALL_SPEED, 'Its velocity restored');
     assert.equal(ball.requiemMult, undefined);
     stepUntil(sim, 120, () => skelly.ultCooldown <= 0);
@@ -2838,7 +2948,9 @@ export function verifyRequiemShotBoost(): string {
     close(stepMoved(sim, ball), SKELLY_BALL_SPEED * M * DT, `Switched on again: ${M}x, never ${M * M}x`);
     assert.equal(ball.requiemBoostedAt, ball.age, 'A new pop');
     assert.ok(alive(sim, ball), 'In flight throughout');
-    report.push(`Skeleton Ball ${SKELLY_BALL_SPEED} -> ${SKELLY_BALL_SPEED * M}/s mid-flight (held, re-cast, on-off-on: never ${M * M}x)`);
+    report.push(
+      `Skeleton Ball ${SKELLY_BALL_SPEED} -> ${SKELLY_BALL_SPEED * M}/s mid-flight (held, re-cast, on-off-on: never ${M * M}x; ${lingerSteps()}-step linger once off)`,
+    );
   }
 
   // 2. A Solar Wind handing a shot's speed back hands back the speed the boost leaves it
@@ -2852,11 +2964,16 @@ export function verifyRequiemShotBoost(): string {
     stepTicks(sim, 1);
     assert.equal(ball.windBaseSpeed, undefined, 'The wind let go');
     close(speedOf(ball), SKELLY_BALL_SPEED * M, 'It handed back the boosted speed');
-    ball.windBaseSpeed = speedOf(ball);
     sim.toggleSkellyRequiem(skelly);
+    // Through its linger the boost holds; the wind letting go the step it runs out hands back the base speed
+    stepTicks(sim, lingerSteps() - 1);
+    ball.windBaseSpeed = speedOf(ball);
     stepTicks(sim, 1);
-    close(speedOf(ball), SKELLY_BALL_SPEED, 'Requiem over: it hands back the base speed');
-    report.push('Solar Wind hand-back keeps the boost in step');
+    close(speedOf(ball), SKELLY_BALL_SPEED * M, 'Requiem lingering: it hands back the boosted speed');
+    ball.windBaseSpeed = speedOf(ball);
+    stepTicks(sim, 1);
+    close(speedOf(ball), SKELLY_BALL_SPEED, 'Requiem over (its linger run out): it hands back the base speed');
+    report.push('Solar Wind hand-back keeps the boost in step (through its linger)');
   }
 
   // 3. Never an enemy's shot, nor his own once parried to the other side
@@ -2956,9 +3073,13 @@ export function verifyRequiemShotBoost(): string {
       gk.x = 0.6;
       skelly.qCooldown = 1;
       skelly.wCooldown = 3;
-      // Standard: his own Q / W would fire in the OFF twin only, so his hands stay busy in both and only
-      // the boost differs (his cooldowns are then compared in Classic, where he never casts)
-      if (mode === 'standard') skelly.skellyHandsLockTimer = 999;
+      // Standard: his own Q / W would fire in the OFF twin only, so they stay on a long cooldown in both and
+      // only the boost differs (his cooldowns are then compared in Classic, where he never casts). Never his
+      // hands' lock: that is Requiem's linger, the boost itself
+      if (mode === 'standard') {
+        skelly.qCooldown = 999;
+        skelly.wCooldown = 999;
+      }
       if (requiem) sim.toggleSkellyRequiem(skelly);
       const hold: InputsBySlot = mode === 'classic' ? { 2: { ...IDLE, q: true } } : {};
       const trace: string[] = [];
@@ -3006,7 +3127,7 @@ export function verifyRequiemShotBoost(): string {
   const scriptInput = (i: number): PlayerInput[] => {
     const phase = i % 120;
     return [
-      { ...IDLE, q: phase === 5, ult: phase === 20 || phase === 60, moveX: Math.floor(i / 45) % 2 === 0 ? 0.5 : -0.5 },
+      { ...IDLE, q: phase === 5, ult: requiemPressed(phase, 20, 60), moveX: Math.floor(i / 45) % 2 === 0 ? 0.5 : -0.5 },
       { ...IDLE, q: i % 37 === 3, moveX: Math.floor(i / 29) % 2 === 0 ? -1 : 1 },
     ];
   };
@@ -3078,10 +3199,22 @@ export function verifyRequiemShotBoost(): string {
     assert.equal(requiemShotGlow({ ...shot, isStuckSword: true }).boosted, false, 'Never a planted sword');
     assert.equal(requiemShotGlow({ ...shot, stuckWallId: 9 }).boosted, false, 'Never a sword stuck in a Bone Wall');
     assert.equal(requiemShotGlow({ ...shot, isInvisible: true }).boosted, false, 'Never a hidden stealth eyeball');
-    const sg = requiemSkeletonGlow({ skellyRequiem: true, skellyRequiemTime: 0.05, hp: 40 });
+    const sg = requiemSkeletonGlow({ skellyRequiem: true, skellyRequiemTime: 0.05, skellyHandsLockTimer: 0, hp: 40 });
     assert.ok(sg.boosted && sg.since === 0.05, 'His skeletons glow, popping as Requiem comes on');
-    assert.equal(requiemSkeletonGlow({ skellyRequiem: false, skellyRequiemTime: 0, hp: 40 }).boosted, false);
-    assert.equal(requiemSkeletonGlow({ skellyRequiem: true, skellyRequiemTime: 1, hp: 0 }).boosted, false, 'Not once he is down');
+    assert.equal(requiemSkeletonGlow({ skellyRequiem: false, skellyRequiemTime: 0, skellyHandsLockTimer: 0, hp: 40 }).boosted, false);
+    assert.equal(
+      requiemSkeletonGlow({ skellyRequiem: true, skellyRequiemTime: 1, skellyHandsLockTimer: 0, hp: 0 }).boosted,
+      false,
+      'Not once he is down',
+    );
+    // Requiem Linger: switched off, his arms still coming down (REQUIEM_QW_UNLOCK_SEC), they glow on, no new pop
+    const lg = requiemSkeletonGlow({ skellyRequiem: false, skellyRequiemTime: 0, skellyHandsLockTimer: REQUIEM_QW_UNLOCK_SEC / 2, hp: 40 });
+    assert.ok(lg.boosted && lg.since === Infinity, 'Through its linger they glow on, with no pop');
+    assert.equal(
+      requiemSkeletonGlow({ skellyRequiem: false, skellyRequiemTime: 0, skellyHandsLockTimer: REQUIEM_QW_UNLOCK_SEC / 2, hp: 0 }).boosted,
+      false,
+      'Never lingering once he is down',
+    );
 
     // The spectral look fades in and out quickly, never switching (a shot that hits is simply gone)
     let lit = 0;
@@ -3182,7 +3315,8 @@ export function verifyRequiemShotBoost(): string {
     assert.equal(knocked.requiemLevel, 0, 'Its spectral look gone at once: a hit leaves nothing lingering');
   }
   {
-    // Requiem ending while the ball still rolls: its spectral look fades out quickly, the ball rolling on
+    // Requiem ending while the ball still rolls: lit through its linger, then its spectral look fades out
+    // quickly, the ball rolling on
     const { sim, skelly } = duel('cat');
     const tracker = skeletonBallTracker(sim);
     const ball = sim.spawnSkeletonBall(skelly);
@@ -3193,10 +3327,16 @@ export function verifyRequiemShotBoost(): string {
     }
     assert.equal(tracker.get(ball.id)?.requiemLevel, 1, 'Lit');
     sim.toggleSkellyRequiem(skelly);
+    for (let i = 0; i < lingerSteps(); i++) {
+      stepTicks(sim, 1);
+      tracker.sync(sim.getState(), DT);
+      const lv = tracker.get(ball.id);
+      assert.ok(lv && lv.requiemBoosted && lv.requiemLevel === 1, `Its linger: still boosted and lit (step ${i + 1})`);
+    }
     stepTicks(sim, 1);
     tracker.sync(sim.getState(), DT);
     const v = tracker.get(ball.id);
-    assert.ok(v && !v.requiemBoosted && v.outcome === 'rolling', 'Requiem over: unboosted, still rolling');
+    assert.ok(v && !v.requiemBoosted && v.outcome === 'rolling', 'Requiem over (its linger run out): unboosted, still rolling');
     close(v.requiemLevel, 1 - DT / REQUIEM_FADE_OUT_SEC, 'fading out, not switched off');
     let frames = 1;
     while (v.requiemLevel > 0) {
@@ -3206,7 +3346,7 @@ export function verifyRequiemShotBoost(): string {
       assert.ok(frames * DT <= REQUIEM_FADE_OUT_SEC + DT + 1e-9, 'and gone within REQUIEM_FADE_OUT_SEC');
     }
     assert.equal(v.outcome, 'rolling', 'faded out while the ball rolled on');
-    report.push('render glow, fade, spectral skeletons (1 a ball, 2-3 a column), calm column pop, Skeleton Ball tracker');
+    report.push('render glow (lit through its linger), fade, spectral skeletons (1 a ball, 2-3 a column), calm column pop, Skeleton Ball tracker');
   }
   // 8-13. Hellfire's progress-driven growth, and Requiem's payout as a boosted shot of his side ends
   report.push(verifyRequiemHellfireGrowth());
@@ -3216,6 +3356,15 @@ export function verifyRequiemShotBoost(): string {
   report.push(verifyRequiemPayoutReplay());
   report.push(verifyRequiemHopRender());
   report.push(verifyRequiemParryRicochets());
+  // 15-23. Requiem on his teammate's kit (2v2): planted attacks, allied Flick, God's Hand, replays, the
+  // speed-up and pop beat read from their constants (npm test overrides both), God's Hand's look
+  report.push(verifyRequiemPopInterval());
+  report.push(verifyRequiemAlliedFlick());
+  report.push(verifyRequiemGodsHand());
+  report.push(verifyRequiemTeammateReplay());
+  report.push(verifyRequiemMultScaling());
+  report.push(verifyRequiemMultAudit());
+  report.push(verifyGodsHandRequiemRender());
   return report.join('; ');
 }
 
@@ -3252,6 +3401,8 @@ interface RequiemScenarioPrivates {
   spawnSkeleton(owner: number, x: number, z: number, source: SkeletonSourceSlot, revived: boolean, sourceProjId: number): unknown;
   spawnSkullMarker(owner: number, x: number, z: number): unknown;
   endSolarWind(sun: FighterState): void;
+  /** Cat's Tangled Yarn lob, thrown at her nearest enemy right now (as from the top of her leap) */
+  throwCatYarnLob(cat: FighterState): void;
 }
 const scenarioPrivates = (sim: Sim): RequiemScenarioPrivates => sim as unknown as RequiemScenarioPrivates;
 
@@ -3568,14 +3719,20 @@ function verifyRequiemHellfireGrowth(): string {
   assert.ok(boosted.fullAt.every((s) => s === R));
   assert.ok(Math.abs(R - N / M) <= 1, `Requiem: fully spread in 1/${M} the steps (${R} vs ${N})`);
   const T = toggled.fullAt[0];
-  const saved = (TOGGLE_OFF - TOGGLE_ON) * (M - 1);
+  // Switched off at TOGGLE_OFF, Requiem lingers on while his arms come down (REQUIEM_QW_UNLOCK_SEC)
+  const BOOST_ENDS = TOGGLE_OFF + lingerSteps();
+  const saved = (BOOST_ENDS - TOGGLE_ON) * (M - 1);
+  assert.ok(T > BOOST_ENDS, `Toggled: still spreading when its linger ran out (${T} vs ${BOOST_ENDS})`);
   assert.ok(R < T && T < N && Math.abs(T - (N - saved)) <= 1, `Toggled mid-flight: in between (${T}: ${N} - ${saved})`);
-  // The toggle: the step it comes on creeps M steps' worth, the step it goes off one; never a jump
+  // The toggle: the step it comes on creeps M steps' worth, its linger's last step too, the step after one;
+  // never a jump
   {
     const center = toggled.samples[1];
     const dt = (step: number) => center[step].t - center[step - 1].t;
     close(dt(TOGGLE_ON), base * M, 'Requiem ON mid-flight: boosted from that step', 1e-9);
-    close(dt(TOGGLE_OFF), base, 'Requiem OFF mid-flight: base speed from that step', 1e-9);
+    close(dt(TOGGLE_OFF), base * M, 'Requiem OFF mid-flight: still boosted as its linger starts', 1e-9);
+    close(dt(BOOST_ENDS - 1), base * M, "and through its linger's last step", 1e-9);
+    close(dt(BOOST_ENDS), base, 'Base speed from the step its linger runs out', 1e-9);
     for (const list of toggled.samples) {
       for (let k = 1; k < list.length; k++) {
         const lane = Math.abs(list[k].off) > 1e-9 ? 1 : 0;
@@ -3638,20 +3795,33 @@ function verifyRequiemHellfireEnds(): string {
     const poolSize = sim.getState().skeletons.length;
     const skelIds = new Set(skeletonsOf(sim, 0).map((s) => s.id));
     const skullIds = new Set(skullsOf(sim, 0).map((s) => s.id));
+    const colIds = new Set(cols.map((c) => c.id));
+    // Each payout's Skeleton as it pops up, and the Skull Marker as it is paid. A Skeleton that has since
+    // fought and gone (sooner the faster Requiem makes it) still counts once.
+    const raised = new Map<number, Skeleton>();
+    const dropped: SkullMarker[] = [];
+    const noteRaised = (): void => {
+      for (const s of skeletonsOf(sim, 0)) if (!skelIds.has(s.id) && colIds.has(s.sourceProjId) && !raised.has(s.id)) raised.set(s.id, { ...s });
+    };
     const payouts: Array<{ step: number; lanes: number[]; outcomes: string[] }> = [];
     const all: SimEvent[] = [];
     let witchTicks = 0;
     for (let step = 1; step < 900 && cols.some((c) => alive(sim, c)); step++) {
       const before = cols.filter((c) => alive(sim, c));
+      const skullsBefore = new Set(skullsOf(sim, 0).map((s) => s.id));
       const hp = witch.hp;
       const events = stepTicks(sim, 1);
       all.push(...events);
+      noteRaised();
       const gone = before.filter((c) => !alive(sim, c));
       const paid = requiemEnds(events);
       assert.equal(paid.length, gone.length, `Step ${step}: only a column that ends pays, once (${paid.length} paid, ${gone.length} ended)`);
       if (witch.hp < hp) witchTicks += 1;
       if (paid.length > 0) {
         payouts.push({ step, lanes: gone.map((c) => c.spreadLane ?? 0), outcomes: paid.map((e) => e.outcome).sort() });
+      }
+      if (paid.some((e) => e.outcome === 'skull')) {
+        dropped.push(...skullsOf(sim, 0).filter((s) => !skullIds.has(s.id) && !skullsBefore.has(s.id)).map((s) => ({ ...s })));
       }
       assert.equal(sim.getState().skeletons.length, poolSize, 'His pool never grows');
     }
@@ -3665,16 +3835,20 @@ function verifyRequiemHellfireEnds(): string {
     assert.deepEqual(payouts[1].outcomes, ['skull'], 'out through the side wall: a Skull Marker');
     assert.ok(payouts[1].step > payouts[0].step);
     for (const c of cols) assert.equal(c.requiemSpawnUsed, true, `Lane ${c.spreadLane}: paid once`);
-    stepUntil(sim, 120, () => sim.getState().skellyBounces.length === 0);
-    const lands = ballLands(all.concat(sim.drainEvents())).filter((e) => e.requiem === true);
-    const fresh = skeletonsOf(sim, 0).filter((s) => !skelIds.has(s.id));
+    all.push(
+      ...stepUntil(sim, 120, () => {
+        noteRaised();
+        return sim.getState().skellyBounces.length === 0;
+      }),
+    );
+    const lands = ballLands(all).filter((e) => e.requiem === true);
+    const fresh = [...raised.values()];
     assert.equal(fresh.length, 2, '2 Skeletons for him');
     assert.ok(fresh.every((s) => s.sourceSlot === 'e' && !s.revived), 'credited to E, on their first life');
     assert.deepEqual(fresh.map((s) => s.sourceProjId).sort(), [left.id, center.id].sort(), "one per wall's column");
     assert.ok(lands.length <= 2, 'no more landings than that');
-    const skulls = skullsOf(sim, 0).filter((s) => !skullIds.has(s.id));
-    assert.equal(skulls.length, 1, '1 Skull Marker for him');
-    close(Math.abs(skulls[0].launchX), COURT_2V2.halfWidth, 'flying in from the side wall');
+    assert.equal(dropped.length, 1, '1 Skull Marker for him');
+    close(Math.abs(dropped[0].launchX), COURT_2V2.halfWidth, 'flying in from the side wall');
     report.push(
       `boosted Firestorm: 2 Bone Wall flame-outs + 1 side-wall clip -> 2 Skeletons + 1 Skull Marker (0 paid on ${wallTicks} wall and ${witchTicks} Witch ticks)`,
     );
@@ -3805,7 +3979,7 @@ function verifyRequiemShotEnds(): string {
     assertHopSkeleton(end, ball, 'winion', 'Absorbed by a Mr. Eyeball');
     close(end.ends[0].z, eye.z + WINION_RADIUS + SKELETON_RADIUS, 'knocked back off its front');
   }
-  // A Hellfire column worn down on an enemy Divine Aegis (its last guard)
+  // A Hellfire column meeting an enemy Divine Aegis is parried (enemy Requiem stripped -> 0 payout for enemy Skelly)
   {
     const { sim, f } = requiemRig(['skelly_belly', 'gods_knight', 'demzo', 'cat']);
     const [, gk, demzo, cat] = f;
@@ -3820,13 +3994,14 @@ function verifyRequiemShotEnds(): string {
     sim.spawnDivineAegis(gk);
     const aegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis');
     assert.ok(aegis, 'His Aegis is up');
-    col.winionsDestroyed = HELLFIRE_GUARD_ABSORB - 1;
     col.z = aegis.position.z + col.radius + 0.5;
     const end = followShot(sim, col);
-    assertHopSkeleton(end, col, 'aegis', 'Worn down on a Divine Aegis');
+    assert.equal(col.ownerTeam, gk.team, 'Divine Aegis parried the Hellfire column to its own team');
+    assert.equal(col.requiemMult, undefined, 'Enemy Requiem boost stripped on parry');
+    assertNoPayout(end, 'Parried Hellfire column pays nothing for enemy Skelly Belly');
     assert.equal(gk.hp, gk.maxHp, "God's Knight shielded");
   }
-  report.push('hit / Bone Wall / Mr. Eyeball / Aegis-worn Hellfire -> 1 Skeleton knocked back 2-3 (1 draw)');
+  report.push('hit / Bone Wall / Mr. Eyeball -> 1 Skeleton knocked back 2-3 (1 draw); Aegis parries Hellfire (strips Requiem)');
 
   // Out through the back wall, and through a side wall
   {
@@ -3897,18 +4072,44 @@ function verifyRequiemShotEnds(): string {
     assertNoPayout(end, 'Never boosted (Requiem OFF)');
   }
   {
+    // Far enough out to outlast Requiem's linger (REQUIEM_QW_UNLOCK_SEC) boosted, then a few steps unboosted
     const { sim, f, skelly } = requiemRig(duo);
     const [, cat, demzo, boar] = f;
     demzo.x = lane;
     cat.x = lane;
     boar.x = -lane;
-    const ball = ballAt(sim, demzo, lane, cat, 6);
+    const BALL_SPEED = 8;
+    const gap = (5 + lingerSteps()) * BALL_SPEED * REQUIEM_SKELETON_SPEED_MULT * DT + 6 * BALL_SPEED * DT + BALL_REACH;
+    assert.ok(gap < P1_BASELINE_Z - P2_BASELINE_Z - 1, `Its run fits the court (${gap.toFixed(2)})`);
+    const ball = ballAt(sim, demzo, lane, cat, gap, BALL_SPEED);
     stepTicks(sim, 5);
     assert.equal(ball.requiemMult, REQUIEM_SKELETON_SPEED_MULT, 'Boosted');
     sim.toggleSkellyRequiem(skelly);
+    stepTicks(sim, lingerSteps());
+    assert.ok(alive(sim, ball) && ball.requiemMult === REQUIEM_SKELETON_SPEED_MULT, 'Still boosted through his linger');
+    stepTicks(sim, 1);
+    assert.ok(alive(sim, ball) && ball.requiemMult === undefined, 'Unboosted once it runs out, still flying');
     const end = followShot(sim, ball);
     assert.ok(cat.hp < cat.maxHp, 'It hit');
-    assertNoPayout(end, 'Requiem over before it ended');
+    assertNoPayout(end, 'Requiem over (its linger run out) before it ended');
+  }
+  {
+    // Switched off a step before it ends: it ends inside his linger, still boosted, and pays as ever (its hop
+    // landing inside the linger too)
+    const { sim, f, skelly } = requiemRig(duo);
+    const [, cat, demzo, boar] = f;
+    demzo.x = lane;
+    cat.x = lane;
+    boar.x = -lane;
+    const ball = ballAt(sim, demzo, lane, cat, BALL_REACH + 2.5 * 8 * REQUIEM_SKELETON_SPEED_MULT * DT);
+    stepTicks(sim, 1);
+    assert.ok(alive(sim, ball) && ball.requiemMult === REQUIEM_SKELETON_SPEED_MULT, 'Boosted, about to hit');
+    sim.toggleSkellyRequiem(skelly);
+    assert.equal(skelly.skellyRequiem, false, 'Requiem switched off');
+    const end = followShot(sim, ball);
+    assert.ok(cat.hp < cat.maxHp, 'It hit');
+    assert.ok(skelly.skellyHandsLockTimer > 0, 'Its hop came down inside his linger');
+    assertHopSkeleton(end, ball, 'hit', 'Ended inside his linger');
   }
   {
     const { sim, f, skelly } = requiemRig(duo);
@@ -3937,7 +4138,7 @@ function verifyRequiemShotEnds(): string {
     assert.equal(ball.ownerTeam, gk.team, "Parried: God's Knight's shot now");
     assertNoPayout(end, "Parried away by an enemy Divine Aegis");
   }
-  report.push('nothing unboosted, after Requiem ended, once he is down, or once parried away');
+  report.push('nothing unboosted, after Requiem (and its linger) ended, once he is down, or once parried away; inside its linger it pays');
 
   // His Skeleton Ball keeps its own rules: one Skeleton off a hit, one skull off a wall, never the payout
   {
@@ -3975,9 +4176,11 @@ function verifyRequiemShotEnds(): string {
 
 /**
  * 11. Multi-hit and bouncing shots pay once, at their end. A 2v2 Ink glob over both enemies hits each of them
- * and pays 1 Skeleton. An enemy ball our own God's Knight's Divine Aegis parries flies for his side now: boosted
- * from the first step it flies on (out of the parry's hitstop), it ricochets off a side wall exactly as it does
- * with Requiem OFF (no end: nothing paid, nothing drawn) and pays once where it finally ends.
+ * and pays 1 Skeleton. An enemy ball our own God's Knight's Divine Aegis parries flies for his side now: unboosted
+ * up to the parry (an enemy shot until then), the parry itself sets it off REQUIEM_SKELETON_SPEED_MULT times as
+ * fast as its return would be, along the same line, boosted every step it flies (out of the parry's hitstop on);
+ * it ricochets off a side wall exactly as it does with Requiem OFF (no end: nothing paid, nothing drawn) and
+ * pays once where it finally ends.
  */
 function verifyRequiemMultiShotEnds(): string {
   const report: string[] = [];
@@ -4011,13 +4214,19 @@ function verifyRequiemMultiShotEnds(): string {
     };
     const on = parriedByOurs(true);
     const off = parriedByOurs(false);
+    const M = REQUIEM_SKELETON_SPEED_MULT;
     const label = "Parried by his own God's Knight";
     for (const { gk, shot } of [on, off]) assert.equal(shot.team, gk.team, `${label}: his side's shot now`);
-    assert.equal(on.shot.multAt, undefined, `${label}: unboosted as it was parried (an enemy shot until then)`);
-    assert.ok(on.ball.requiemBoostedAt !== undefined, `${label}: boosted (and popped) once it flew for his side`);
-    // (the parry's hitstop holds it still a few steps: boosted from the first step it flies on)
+    assert.equal(on.shot.multBefore, undefined, `${label}: unboosted up to the parry (an enemy shot until then)`);
+    assert.equal(on.shot.multAt, M, `${label}: boosted by the parry itself, there and then`);
+    assert.equal(off.shot.multAt, undefined, `${label}, Requiem OFF: unboosted`);
+    close(on.shot.speedAt, off.shot.speedAt * M, `${label}: sent off ${M}x as fast as its return would be`);
+    close(on.shot.dirAt, off.shot.dirAt, `${label}: along the same line as with Requiem OFF`);
+    assert.ok(on.ball.requiemBoostedAt !== undefined, `${label}: popped (the boost reached it in flight)`);
+    // (the parry's hitstop holds it still a few steps: boosted every step it then flies)
     const flying = on.shot.after.filter((s) => s.moved);
-    assert.ok(flying.length > 0 && flying.every((s) => s.mult === REQUIEM_SKELETON_SPEED_MULT), `${label}: boosted every step it flies`);
+    assert.ok(flying.length > 0 && flying.every((s) => s.mult === M), `${label}: boosted every step it flies`);
+    for (const s of on.shot.after) close(s.speed, on.shot.speedAt, `${label}: at that boosted speed all the way`);
     assertCleanRicochets(on.shot, on.ball, `${label}, Requiem ON`);
     assertSameRicochets(on.shot, off.shot, label);
     assert.equal(requiemEnds(on.shot.end.events).length, 1, `${label}: exactly one payout, at its end`);
@@ -4050,17 +4259,18 @@ interface ParriedShot {
   end: ShotEnd;
   /** Its Requiem multiplier on the step before it changed sides */
   multBefore: number | undefined;
-  /** At the end of the step it changed sides on: its side, multiplier, speed and ricochets */
+  /** At the end of the step it changed sides on: its side, multiplier, speed, heading (atan2 of vx, vz) and ricochets */
   team: Team;
   multAt: number | undefined;
   speedAt: number;
+  dirAt: number;
   bouncesAt: number;
   /** Its multiplier and speed at the end of every later step it was still in play, and whether it moved (no hitstop) */
   after: { mult: number | undefined; speed: number; moved: boolean }[];
   ricochets: Ricochet[];
 }
 
-type SentBack = Pick<ParriedShot, 'multBefore' | 'team' | 'multAt' | 'speedAt' | 'bouncesAt'>;
+type SentBack = Pick<ParriedShot, 'multBefore' | 'team' | 'multAt' | 'speedAt' | 'dirAt' | 'bouncesAt'>;
 
 /** Follows `proj` until it ends, through the step it is sent back on (then `onSentBack`) and its ricochets */
 function followParried(sim: Sim, proj: Projectile, onSentBack?: () => void): ParriedShot {
@@ -4078,6 +4288,7 @@ function followParried(sim: Sim, proj: Projectile, onSentBack?: () => void): Par
         team: proj.ownerTeam,
         multAt: proj.requiemMult,
         speedAt: Math.hypot(proj.vx, proj.vz),
+        dirAt: Math.atan2(proj.vx, proj.vz),
         bouncesAt: proj.flickBounces ?? 0,
       };
       onSentBack?.();
@@ -4338,7 +4549,7 @@ function verifyRequiemPayoutReplay(): string {
   const script = (i: number): PlayerInput[] => {
     const phase = i % 300;
     return [
-      { ...IDLE, ult: phase === 10 || phase === 260 },
+      { ...IDLE, ult: requiemPressed(phase, 10, 260) },
       { ...IDLE, moveX: Math.floor(i / 40) % 2 === 0 ? 1 : -1 },
       { ...IDLE, q: i % 31 === 5, moveX: Math.floor(i / 70) % 2 === 0 ? 0.6 : -0.6 },
       { ...IDLE, moveX: Math.floor(i / 55) % 2 === 0 ? -1 : 1 },
@@ -4437,4 +4648,2837 @@ function verifyRequiemHopRender(): string {
   tracker.sync(sim.getState(), DT);
   assert.equal(tracker.get(ball.id), undefined, 'The Skeleton Ball tracker leaves it alone');
   return 'render: the spectral hop off a shot (turf to turf, apex, flash, fade), untracked as a Skeleton Ball';
+}
+
+// ---- Requiem on his teammate's kit (2v2): planted attacks pop as Bone Walls, allied parries, God's Hand ----
+
+type ReviveEvent = Extract<SimEvent, { type: 'requiem_revive' }>;
+type HandImpactEvent = Extract<SimEvent, { type: 'gods_hand_impact' }>;
+const revivesOf = (events: readonly SimEvent[]): ReviveEvent[] =>
+  events.filter((e): e is ReviveEvent => e.type === 'requiem_revive');
+
+/** Out of a long scenario's way: nobody here goes down to what lands on them */
+function toughen(...fighters: FighterState[]): void {
+  for (const f of fighters) {
+    f.maxHp = 100000;
+    f.hp = 100000;
+  }
+}
+
+/**
+ * The live tick (counted from 1) on which Skelly Belly's one Requiem pop clock, started full with his left
+ * next and its spawner bound all along with Requiem in effect, pops for the k-th time (k from 1): on the beat
+ * REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC, whatever it is set to
+ */
+const popDue = (k: number): number => Math.ceil((k * REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC - 1e-6) / DT);
+
+/** How many times a pop clock started full pops in `live` live ticks */
+function popsWithin(live: number): number {
+  let k = 0;
+  while (popDue(k + 1) <= live) k += 1;
+  return k;
+}
+
+/** ...and how many it pops in the `live` live ticks after it has already run `head` from full */
+const beatPopsIn = (head: number, live: number): number => popsWithin(head + live) - popsWithin(head);
+
+/** His pop clock `head` running live ticks on from full: the time left to his next pop (each pop adds a beat) */
+const clockAfter = (head: number): number => REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC * (popsWithin(head) + 1) - head * DT;
+
+/** ...and the side that next pop comes on (-1 his left, 1 his right: strictly alternating from his left) */
+const sideAfter = (head: number): number => (popsWithin(head) % 2 === 0 ? -1 : 1);
+
+/** Live ticks from a clock `head` running ticks on from full to its next pop */
+const nextPopIn = (head: number): number => popDue(popsWithin(head) + 1) - head;
+
+/** His one Requiem pop clock stands `head` running live ticks on from full: its time left, and his side next */
+function assertPopClock(skelly: FighterState, head: number, label: string): void {
+  close(skelly.skellyRequiemPopTimer, clockAfter(head), `${label}: his pop clock ${head} running live ticks on from full`);
+  assert.equal(skelly.skellyRequiemPopSide, sideAfter(head), `${label}: his ${sideAfter(head) === -1 ? 'left' : 'right'} next`);
+}
+
+/**
+ * The live steps a Requiem switched off between steps stays in effect (requiemInEffect, its linger): his
+ * arms' REQUIEM_QW_UNLOCK_SEC, decayed a step at a time as the sim does (updateFighterTimersAndJump)
+ */
+function lingerSteps(): number {
+  let left = REQUIEM_QW_UNLOCK_SEC;
+  let steps = 0;
+  for (;;) {
+    left = Math.max(0, left - DT);
+    if (!(left > 0)) return steps;
+    steps += 1;
+  }
+}
+
+/** What a spawner pops its Skeletons round: centered on x, `halfWidth` either side, at depth z */
+interface PopSpot {
+  x: number;
+  z: number;
+  halfWidth: number;
+}
+
+/** One Requiem spawner pop (requiem_revive with its spawner) as it came */
+interface RequiemPop {
+  /** The live tick it came on, counted from 1 where the count started */
+  at: number;
+  x: number;
+  z: number;
+  /** The spawner it came out of */
+  spawner: RequiemSpawnerKind | undefined;
+  spawnerId: number | undefined;
+  /** That step's seeded draws */
+  draws: number;
+  /** The Skeleton it raised for him (a copy, at the end of its step) and its place in the skeleton pool */
+  skel: Skeleton;
+  pool: number;
+}
+
+/**
+ * Steps live ticks (a hitstop step is no tick: no clock runs on it and nothing pops) until `done(at)` holds
+ * after one (at most `max` live ticks), recording each spawner pop for `skelly`'s side (a skull revive is
+ * none): at most one a step, each raising exactly one Requiem pop Skeleton for him (credited to E, on its
+ * second life, with no skull; a broken Bone Wall's own are W's). `watch` sees each live step's events.
+ */
+function popsUntil(
+  sim: Sim,
+  skelly: FighterState,
+  max: number,
+  done: (at: number) => boolean = () => false,
+  watch?: (step: readonly SimEvent[], at: number) => void,
+): { pops: RequiemPop[]; live: number } {
+  const pops: RequiemPop[] = [];
+  let at = 0;
+  for (let guard = 0; at < max && guard < 4 * max + 600; guard++) {
+    const tick = sim.getState().tick;
+    const rng = sim.getState().rngState;
+    const before = new Set(skeletonsOf(sim, skelly.id).map((s) => s.id));
+    const step = stepTicks(sim, 1);
+    const popped = revivesOf(step).filter((e) => e.team === skelly.team && e.spawner !== undefined);
+    if (sim.getState().tick === tick) {
+      assert.equal(popped.length, 0, 'Nothing pops on a hitstop step');
+      continue;
+    }
+    at += 1;
+    assert.ok(popped.length <= 1, `At most one pop a step for his side (live tick ${at})`);
+    if (popped.length === 1) {
+      const raised = skeletonsOf(sim, skelly.id).filter(
+        (s) => !before.has(s.id) && s.sourceSlot === 'e' && s.revived && s.noSkull,
+      );
+      assert.equal(raised.length, 1, `Live tick ${at}: the pop raised exactly one Skeleton for him`);
+      pops.push({
+        at,
+        x: popped[0].x,
+        z: popped[0].z,
+        spawner: popped[0].spawner,
+        spawnerId: popped[0].spawnerId,
+        draws: drawsBetween(rng, sim.getState().rngState),
+        skel: { ...raised[0] },
+        pool: sim.getState().skeletons.indexOf(raised[0]),
+      });
+    }
+    watch?.(step, at);
+    if (done(at)) break;
+  }
+  return { pops, live: at };
+}
+
+/** popsUntil for exactly `live` live ticks */
+function popsOver(sim: Sim, skelly: FighterState, live: number): RequiemPop[] {
+  const run = popsUntil(sim, skelly, live);
+  assert.equal(run.live, live, `${live} live ticks ran`);
+  return run.pops;
+}
+
+/**
+ * A pop's Skeleton, as a Bone Wall's under Requiem: his, from his own pool, credited to E (Requiem), on its
+ * second life with no Skull Marker however it ends, out of no shot, and no seeded draw for it
+ */
+function assertPopSkeleton(pop: RequiemPop, skelly: FighterState, label: string): void {
+  const s = pop.skel;
+  assert.equal(ownerSlotOf(s), skelly.id, `${label}: his`);
+  const base = skelly.id * SKELETON_MAX_PER_TEAM;
+  assert.ok(pop.pool >= base && pop.pool < base + SKELETON_MAX_PER_TEAM, `${label}: from his skeleton pool (${pop.pool})`);
+  assert.equal(s.sourceSlot, 'e', `${label}: credited to E (Requiem)`);
+  assert.equal(s.revived, true, `${label}: on its second life, as a Bone Wall's pop`);
+  assert.equal(s.noSkull, true, `${label}: no Skull Marker however it ends`);
+  assert.equal(s.sourceProjId, 0, `${label}: out of no shot`);
+  // (it has taken its first stride by the end of the step it popped on)
+  const stride = SKELETON_SPEED * REQUIEM_SKELETON_SPEED_MULT * DT;
+  assert.ok(Math.hypot(s.x - pop.x, s.z - pop.z) <= stride + 1e-9, `${label}: it rose where it popped`);
+  assert.equal(pop.draws, 0, `${label}: no seeded draw`);
+}
+
+const clampTo = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+
+/**
+ * Pops on the bone-wall beat from his pop clock `head` running live ticks on from full (his left next when
+ * full), the spawner at `spot` bound all along: the j-th of them (from 0) is the clock's (first + j + 1)-th
+ * pop (first = popsWithin(head)), on live tick popDue(first + j + 1) - head, just outside the spot's edge on
+ * his own left for an even pop (his right for odd: -x is his left on Team A, +x on Team B). The spot itself
+ * stands inside the court (side walls and baselines: a sword planted past the far baseline stands on it), the
+ * pop inside the side walls, at the spot's depth, each a pop Skeleton.
+ */
+function assertPopBeat(pops: readonly RequiemPop[], spot: PopSpot, skelly: FighterState, label: string, head = 0): void {
+  const limit = COURT_2V2.halfWidth - SKELETON_RADIUS;
+  const sx = clampTo(spot.x, -COURT_2V2.halfWidth, COURT_2V2.halfWidth);
+  const sz = clampTo(spot.z, P2_BASELINE_Z, P1_BASELINE_Z);
+  const first = popsWithin(head);
+  assert.ok(pops.length > 0, `${label}: it popped`);
+  pops.forEach((p, j) => {
+    const k = first + j;
+    const tag = `${label}, pop ${j + 1}`;
+    assert.equal(p.at, popDue(k + 1) - head, `${tag}: on the ${REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC}s beat`);
+    const left = k % 2 === 0;
+    const sign = (left ? 1 : -1) * skelly.facingZ;
+    const x = clampTo(sx + sign * (spot.halfWidth + SKELETON_RADIUS), -limit, limit);
+    close(p.x, x, `${tag}: just outside its edge on his ${left ? 'left' : 'right'}, inside the side walls`);
+    close(p.z, sz, `${tag}: at its depth, inside the baselines`);
+    assertPopSkeleton(p, skelly, tag);
+  });
+}
+
+/** Every pop came out of the one spawner `kind` `id` */
+function assertPopsFrom(pops: readonly RequiemPop[], kind: RequiemSpawnerKind, id: number, label: string): void {
+  pops.forEach((p, j) => {
+    assert.equal(p.spawner, kind, `${label}, pop ${j + 1}: out of the ${kind}`);
+    assert.equal(p.spawnerId, id, `${label}, pop ${j + 1}: that very ${kind} (${id})`);
+  });
+}
+
+/** God's Knight's Q thrown now (his own onPrimary): the Sacred Sword it put in flight */
+function throwSacredSword(sim: Sim, gk: FighterState): Projectile {
+  const before = new Set(sim.getState().projectiles);
+  getWarriorDefinition('gods_knight').onPrimary?.(gk, sim);
+  const sword = sim.getState().projectiles.find((p) => !before.has(p) && p.isSword === true);
+  assert.ok(sword, "God's Knight threw a Sacred Sword");
+  return sword;
+}
+
+/** A Sacred Sword's flight, as flySword saw it */
+interface SwordFlight {
+  /** How far it went along the court each live tick it flew, up to (not with) the one it planted on */
+  travel: number[];
+  /** The live tick it planted on (counted from 1), that step's events and seeded draws */
+  plantAt: number;
+  plantStep: SimEvent[];
+  plantDraws: number;
+  /** His Requiem hops in the air, and his new Skeletons and Skull Markers, at the end of that step */
+  plantHops: number;
+  plantSkeletons: number;
+  plantSkulls: number;
+}
+
+/** Steps live ticks until `sword` plants (at most `max`), `before(at)` running ahead of each (once a live tick) */
+function flySword(sim: Sim, sword: Projectile, skelly: FighterState, before?: (at: number) => void, max = 240): SwordFlight {
+  const travel: number[] = [];
+  let at = 0;
+  for (let guard = 0; at < max && guard < 4 * max; guard++) {
+    if (sim.getState().hitstopTimer <= 0) before?.(at + 1);
+    const z = sword.z;
+    const tick = sim.getState().tick;
+    const rng = sim.getState().rngState;
+    const skeletons = skeletonsOf(sim, skelly.id).length;
+    const skulls = skullsOf(sim, skelly.id).length;
+    const step = stepTicks(sim, 1);
+    if (sim.getState().tick === tick) continue;
+    at += 1;
+    assert.ok(alive(sim, sword), `The sword is still in play (live tick ${at})`);
+    if (sword.isStuckSword) {
+      return {
+        travel,
+        plantAt: at,
+        plantStep: step,
+        plantDraws: drawsBetween(rng, sim.getState().rngState),
+        plantHops: requiemHops(sim).length,
+        plantSkeletons: skeletonsOf(sim, skelly.id).length - skeletons,
+        plantSkulls: skullsOf(sim, skelly.id).length - skulls,
+      };
+    }
+    travel.push(Math.abs(sword.z - z));
+  }
+  assert.fail('The sword planted');
+}
+
+/**
+ * 15. Requiem on his God's Knight teammate's Sacred Sword (2v2). In flight it is a shot of his side:
+ * REQUIEM_SKELETON_SPEED_MULT times as fast while Requiem is in effect (ON, or lingering REQUIEM_QW_UNLOCK_SEC
+ * after it ends while his arms come down), never twice over however it is re-cast, back to its own speed the
+ * step its linger runs out. Planted past the far baseline it is one of his side's Requiem spawners, as his
+ * Bone Walls are (the only one here, so bound while it lies there): 1 Skeleton for him every
+ * REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC just outside its blade, its spot standing on the far baseline (his own
+ * left first, then strictly alternating, kept inside the side walls), on its second life with no skull,
+ * credited to E, from his pool. Every pop runs on his one pop clock: full at the start of the round (never
+ * ready), running only while a spawner is bound and Requiem is in effect (through its linger, then holding),
+ * its progress carried from one sword to the next. The plant pays nothing (no Requiem payout, hop or draw),
+ * nor does the expiry (GK_SWORD_GROUND_SEC). Team B pops on its own left (+x). An enemy God's Knight's sword is
+ * never boosted nor pops for him.
+ */
+function verifyRequiemPlantedSword(): string {
+  const M = REQUIEM_SKELETON_SPEED_MULT;
+  const I = REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
+  const LINGER = lingerSteps();
+  const report: string[] = [];
+  /** His God's Knight teammate at gkX, the Cat and the Boar clear of his sword's lane; Requiem ON unless asked */
+  const rig = (gkX: number, requiem = true) => {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'cat', 'gods_knight', 'boar'], requiem);
+    const [, cat, gk, boar] = f;
+    const sign = Math.sign(gkX) || 1;
+    gk.x = gkX;
+    cat.x = gkX - sign * 4;
+    boar.x = gkX - sign * 2.4;
+    toughen(cat, boar);
+    return { sim, skelly, gk };
+  };
+  const spotOf = (sword: Projectile): PopSpot => ({ x: sword.x, z: sword.z, halfWidth: sword.halfWidth ?? sword.radius });
+  /** The plant itself: past the far baseline, nothing paid, popped or drawn; his pop clock `head` on from full */
+  const assertCleanPlant = (fl: SwordFlight, sword: Projectile, skelly: FighterState, head: number, label: string) => {
+    assert.equal(Math.abs(sword.z), GK_SWORD_STICK_Z, `${label}: planted at GK_SWORD_STICK_Z`);
+    assert.equal(requiemEnds(fl.plantStep).length, 0, `${label}: the plant is no end (no Requiem payout)`);
+    assert.equal(fl.plantHops, 0, `${label}: no Requiem hop`);
+    assert.equal(revivesOf(fl.plantStep).length, 0, `${label}: nothing pops as it plants`);
+    assert.equal(fl.plantDraws, 0, `${label}: no seeded draw`);
+    assert.equal(fl.plantSkeletons, 0, `${label}: no Skeleton`);
+    assert.equal(fl.plantSkulls, 0, `${label}: no Skull Marker`);
+    assertPopClock(skelly, head, `${label}: as it plants (never ready)`);
+  };
+
+  // Its natural life: boosted in flight, a clean plant, pops on the beat while it lies there, gone at
+  // GK_SWORD_GROUND_SEC with nothing paid; the next sword carries his clock on from where this one left it
+  {
+    const { sim, skelly, gk } = rig(1.25);
+    const sword = throwSacredSword(sim, gk);
+    const fl = flySword(sim, sword, skelly);
+    const label = 'A planted Sacred Sword';
+    assert.ok(fl.travel.length > 0, `${label}: it flew`);
+    fl.travel.forEach((d, k) => close(d, GK_SWORD_SPEED * M * DT, `${label}: ${M}x as fast in flight (live tick ${k + 1})`));
+    assertCleanPlant(fl, sword, skelly, 0, label);
+    const spot = spotOf(sword);
+    const seen: SimEvent[] = [];
+    let bound = 0;
+    const run = popsUntil(
+      sim,
+      skelly,
+      900,
+      () => !alive(sim, sword),
+      (step) => {
+        seen.push(...step);
+        if (skelly.skellyRequiemSpawner === 'sword' && skelly.skellyRequiemSpawnerId === sword.id) bound += 1;
+      },
+    );
+    assert.ok(!alive(sim, sword), `${label}: it expired`);
+    close(run.live * DT, GK_SWORD_GROUND_SEC, `${label}: gone GK_SWORD_GROUND_SEC after it planted`, DT + 1e-9);
+    assert.equal(bound, run.live, `${label}: his spawner every live tick it lay there`);
+    const want = popsWithin(run.live);
+    assert.ok(want >= 1, `${label}: it lies there long enough to pop`);
+    assert.equal(run.pops.length, want, `${label}: ${want} pop(s) in its ${run.live} live ticks`);
+    assertPopBeat(run.pops, spot, skelly, label);
+    assertPopsFrom(run.pops, 'sword', sword.id, label);
+    assert.equal(requiemEnds(seen).length, 0, `${label}: nothing paid as it lies there or expires`);
+    assert.equal(skullsOf(sim, skelly.id).length, 0, `${label}: no Skull Marker`);
+    const held = run.live;
+    assert.equal(popsOver(sim, skelly, popDue(1) + 5).length, 0, `${label}: gone, no more pops`);
+    assert.equal(skelly.skellyRequiemSpawner, null, `${label}: gone, nothing bound`);
+    assertPopClock(skelly, held, `${label}: gone, his clock holding its progress`);
+    const next = throwSacredSword(sim, gk);
+    assertCleanPlant(flySword(sim, next, skelly), next, skelly, held, `${label}, the next one`);
+    const carried = popsOver(sim, skelly, nextPopIn(held));
+    assert.equal(carried.length, 1, `${label}, the next one: one pop, on the beat his clock carried (never a fresh one)`);
+    assertPopBeat(carried, spotOf(next), skelly, `${label}, the next one`, held);
+    assertPopsFrom(carried, 'sword', next.id, `${label}, the next one`);
+    report.push(
+      `planted sword: ${want} pop(s) on the ${I}s beat in its ${GK_SWORD_GROUND_SEC}s (L first), clean plant and expiry, the next sword on the beat carried, ${M}x in flight`,
+    );
+  }
+
+  // In flight: Requiem switched off (still boosted through its linger, then its own speed)...
+  {
+    const { sim, skelly, gk } = rig(1.25);
+    const sword = throwSacredSword(sim, gk);
+    const OFF_AT = 3;
+    const LAPSE = OFF_AT + LINGER;
+    const fl = flySword(sim, sword, skelly, (at) => {
+      if (at === OFF_AT) sim.toggleSkellyRequiem(skelly);
+    });
+    const label = 'A Sacred Sword in flight, Requiem switched OFF';
+    assert.equal(skelly.skellyRequiem, false, `${label}: OFF`);
+    assert.ok(fl.travel.length >= LAPSE + 2, `${label}: it flies on past its linger (${fl.travel.length} live ticks)`);
+    fl.travel.forEach((d, k) => {
+      const at = k + 1;
+      const on = at < LAPSE;
+      const how = on ? `${M}x as fast${at >= OFF_AT ? ' (its linger)' : ''}` : 'its own speed (the linger over)';
+      close(d, GK_SWORD_SPEED * (on ? M : 1) * DT, `${label}: ${how} on live tick ${at}`);
+    });
+    assertCleanPlant(fl, sword, skelly, 0, label);
+  }
+  // ...and switched on mid-flight, then re-cast in one tick (boosted once, never twice over)
+  {
+    const { sim, skelly, gk } = rig(1.25, false);
+    const sword = throwSacredSword(sim, gk);
+    const ON_AT = 4;
+    const RECAST_AT = 10;
+    const fl = flySword(sim, sword, skelly, (at) => {
+      if (at === RECAST_AT) sim.toggleSkellyRequiem(skelly);
+      if (at === ON_AT || at === RECAST_AT) {
+        skelly.ultCooldown = 0;
+        sim.toggleSkellyRequiem(skelly);
+      }
+    });
+    const label = 'A Sacred Sword in flight, Requiem switched ON';
+    assert.ok(fl.travel.length > RECAST_AT + 2, `${label}: it flies on past the toggles`);
+    assert.equal(skelly.skellyRequiem, true, `${label}: ON`);
+    fl.travel.forEach((d, k) => {
+      const at = k + 1;
+      const on = at >= ON_AT;
+      close(d, GK_SWORD_SPEED * (on ? M : 1) * DT, `${label}: ${on ? `${M}x as fast` : 'its own speed'} on live tick ${at}`);
+    });
+    assertCleanPlant(fl, sword, skelly, 0, label);
+    report.push(
+      `in flight: ${M}x from the step Requiem comes on (never twice over re-cast), through its ${LINGER}-tick linger once it ends, then its own speed`,
+    );
+  }
+
+  // By the side wall, given a longer life: his right pops kept inside the wall, the beat kept
+  {
+    const { sim, skelly, gk } = rig(COURT_2V2.playerMaxX);
+    const sword = throwSacredSword(sim, gk);
+    sword.groundTimer = 4 * I + DT / 2;
+    const label = 'A sword planted by the side wall';
+    assertCleanPlant(flySword(sim, sword, skelly), sword, skelly, 0, label);
+    const run = popsUntil(sim, skelly, 900, () => !alive(sim, sword));
+    assert.equal(run.pops.length, 4, `${label}: 4 pops in its 4-beat life`);
+    assertPopBeat(run.pops, spotOf(sword), skelly, label);
+    const limit = COURT_2V2.halfWidth - SKELETON_RADIUS;
+    assert.ok(
+      run.pops.filter((_, k) => k % 2 === 1).every((p) => p.x === limit),
+      `${label}: his right ones clamped inside the side wall`,
+    );
+  }
+
+  // Requiem OFF a while: his clock runs on through its linger, then holds (no pop however long), then runs
+  // on from where it was, never ready
+  {
+    const { sim, skelly, gk } = rig(1.25);
+    const sword = throwSacredSword(sim, gk);
+    sword.groundTimer = 999;
+    flySword(sim, sword, skelly);
+    const part = Math.max(1, Math.floor(popDue(1) / 3));
+    const label = 'Requiem OFF a while';
+    assert.equal(popsOver(sim, skelly, part).length, 0, `${label}: not due yet`);
+    assertPopClock(skelly, part, `${label}: part of its beat run`);
+    sim.toggleSkellyRequiem(skelly);
+    const lingering = popsOver(sim, skelly, LINGER);
+    assert.equal(lingering.length, beatPopsIn(part, LINGER), `${label}: on the beat through its linger`);
+    if (lingering.length > 0) assertPopBeat(lingering, spotOf(sword), skelly, `${label}, its linger`, part);
+    const head = part + LINGER;
+    assertPopClock(skelly, head, `${label}: its linger run on the clock`);
+    assert.equal(popsOver(sim, skelly, popDue(2)).length, 0, `${label}: no pops once its linger is over`);
+    assert.equal(skelly.skellyRequiemSpawner, null, `${label}: nothing bound once it is over`);
+    assertPopClock(skelly, head, `${label}: his clock held where it was`);
+    skelly.ultCooldown = 0;
+    sim.toggleSkellyRequiem(skelly);
+    assertPopClock(skelly, head, `${label}: ON again, kept (neither reset nor ready)`);
+    const pops = popsOver(sim, skelly, popDue(popsWithin(head) + 2) - head);
+    assert.equal(pops.length, 2, `${label}: then on the beat it had left`);
+    assertPopBeat(pops, spotOf(sword), skelly, label, head);
+  }
+
+  // Planted with Requiem OFF, then switched ON: a full beat first
+  {
+    const { sim, skelly, gk } = rig(1.25, false);
+    const sword = throwSacredSword(sim, gk);
+    sword.groundTimer = 999;
+    const fl = flySword(sim, sword, skelly);
+    const label = 'Planted with Requiem OFF';
+    fl.travel.forEach((d) => close(d, GK_SWORD_SPEED * DT, `${label}: its own speed in flight`));
+    assertCleanPlant(fl, sword, skelly, 0, label);
+    assert.equal(popsOver(sim, skelly, popDue(1) + 5).length, 0, `${label}: no pops`);
+    assert.equal(skelly.skellyRequiemSpawner, null, `${label}: nothing bound while Requiem is off`);
+    assertPopClock(skelly, 0, `${label}: his clock untouched`);
+    sim.toggleSkellyRequiem(skelly);
+    const pops = popsOver(sim, skelly, popDue(1));
+    assert.equal(pops.length, 1, `${label}, then ON: one pop`);
+    assertPopBeat(pops, spotOf(sword), skelly, `${label}, then ON`);
+  }
+  report.push(`pops only while in effect (its ${LINGER}-tick linger, then held across toggles, never ready), clamped by the side wall`);
+
+  // Team B: his left is +x
+  {
+    const { sim, f } = teamRig(['cat', 'skelly_belly', 'boar', 'gods_knight']);
+    const [cat, skelly, boar, gk] = f;
+    skelly.x = COURT_2V2.playerMaxX;
+    gk.x = -1;
+    cat.x = 3;
+    boar.x = 1.4;
+    toughen(cat, boar);
+    sim.toggleSkellyRequiem(skelly);
+    assert.equal(skelly.skellyRequiem, true, 'Requiem ON');
+    const sword = throwSacredSword(sim, gk);
+    sword.groundTimer = 999;
+    assertCleanPlant(flySword(sim, sword, skelly), sword, skelly, 0, 'Team B');
+    assert.equal(sword.z, GK_SWORD_STICK_Z, "Team B: planted past Team A's baseline");
+    const pops = popsOver(sim, skelly, popDue(2));
+    assert.equal(pops.length, 2, 'Team B: two pops');
+    assertPopBeat(pops, spotOf(sword), skelly, 'Team B');
+    assert.ok(pops[0].x > sword.x, 'Team B: his left first, +x');
+  }
+
+  // An enemy God's Knight's sword: no shot of his side, never boosted nor popping for him
+  {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'gods_knight', 'cat', 'boar']);
+    const [, gk, cat, boar] = f;
+    gk.x = 1.25;
+    cat.x = -2;
+    boar.x = 4;
+    toughen(skelly, cat);
+    const sword = throwSacredSword(sim, gk);
+    sword.groundTimer = 999;
+    const fl = flySword(sim, sword, skelly);
+    const label = "An enemy God's Knight's sword";
+    fl.travel.forEach((d) => close(d, GK_SWORD_SPEED * DT, `${label}: its own speed`));
+    assert.equal(sword.requiemMult, undefined, `${label}: never boosted`);
+    assert.equal(popsOver(sim, skelly, popDue(2)).length, 0, `${label}: never pops for him`);
+    assert.equal(skelly.skellyRequiemSpawner, null, `${label}: never his spawner`);
+    assertPopClock(skelly, 0, `${label}: his clock never runs for it`);
+  }
+  report.push("Team B pops +x first; an enemy's sword never pops for him");
+  return report.join('; ');
+}
+
+/**
+ * 16. Requiem on his Cat teammate's Tangled Yarn Patch (2v2): lying on the floor it is one of his side's
+ * Requiem spawners (as a planted Sacred Sword, 15): 1 Skeleton for him every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC
+ * while Requiem is in effect, just outside its edges (his left first, strictly alternating, inside the side
+ * walls), on its second life with no skull, credited to E, from his pool; nothing while its lob is in the
+ * air. It runs on his one pop clock: full at the start of the round (never ready), running only while it lies
+ * there and Requiem is in effect (through its linger, then holding), its progress carried to the next lob's
+ * patch (a new lob mid-beat starts nothing over); nothing is paid as it lands or runs out. An enemy Cat's
+ * patch never pops for him.
+ */
+function verifyRequiemYarnPatch(): string {
+  const I = REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
+  const LINGER = lingerSteps();
+  const report: string[] = [];
+  /** His Cat teammate lobbing at the Boar at targetX (the Witch far off the other way); Requiem ON unless asked */
+  const rig = (targetX: number, requiem = true) => {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'cat', 'witch'], requiem);
+    const [, boar, cat, witch] = f;
+    const sign = Math.sign(targetX) || 1;
+    boar.x = targetX;
+    cat.x = targetX / 2;
+    witch.x = -sign * 4.5;
+    toughen(boar, witch);
+    return { sim, skelly, cat, boar, sign };
+  };
+  /**
+   * Lobs the yarn at the Boar (who steps off the patch once it is thrown) through to the live tick it lands,
+   * nothing popping while it is in the air and his pop clock holding there (`head` running ticks on from full)
+   */
+  const land = (r: ReturnType<typeof rig>, label: string, head = 0): PopSpot => {
+    const { sim, skelly, cat, boar, sign } = r;
+    scenarioPrivates(sim).throwCatYarnLob(cat);
+    assert.ok(cat.yarnLobTimer > 0, `${label}: in the air`);
+    const spot: PopSpot = { x: cat.yarnPatchX, z: cat.yarnPatchZ, halfWidth: CAT_YARN_PATCH_HALF_WIDTH };
+    boar.x = spot.x - sign * (CAT_YARN_PATCH_HALF_WIDTH + 1);
+    const flight = popsUntil(sim, skelly, 120, () => cat.yarnPatchTimer > 0);
+    assert.ok(cat.yarnPatchTimer > 0, `${label}: it landed`);
+    assert.equal(flight.pops.length, 0, `${label}: nothing pops while it is in the air`);
+    close(flight.live * DT, CAT_YARN_PATCH_LOB_DURATION_SEC, `${label}: landing CAT_YARN_PATCH_LOB_DURATION_SEC after the throw`, DT + 1e-9);
+    assertPopClock(skelly, head, `${label}: landed, his clock held while it flew`);
+    return spot;
+  };
+
+  // Its natural life: pops on the beat while it lies there, nothing paid, his clock holding once it runs out
+  {
+    const r = rig(0);
+    const label = 'A Tangled Yarn Patch';
+    const spot = land(r, label);
+    const seen: SimEvent[] = [];
+    const run = popsUntil(r.sim, r.skelly, 900, () => r.cat.yarnPatchTimer <= 0, (step) => seen.push(...step));
+    assert.ok(r.cat.yarnPatchTimer <= 0, `${label}: it ran out`);
+    close(run.live * DT, CAT_YARN_PATCH_DURATION_SEC, `${label}: lying there CAT_YARN_PATCH_DURATION_SEC`, DT + 1e-9);
+    const want = popsWithin(run.live);
+    assert.ok(want >= 1, `${label}: it lies there long enough to pop`);
+    assert.equal(run.pops.length, want, `${label}: ${want} pop(s) in its ${run.live} live ticks`);
+    assertPopBeat(run.pops, spot, r.skelly, label);
+    assertPopsFrom(run.pops, 'yarn_patch', r.cat.id, label);
+    assert.equal(requiemEnds(seen).length, 0, `${label}: nothing paid as it lands or runs out`);
+    assert.equal(skullsOf(r.sim, r.skelly.id).length, 0, `${label}: no Skull Marker`);
+    assert.equal(popsOver(r.sim, r.skelly, popDue(1) + 5).length, 0, `${label}: gone, no more pops`);
+    assert.equal(r.skelly.skellyRequiemSpawner, null, `${label}: gone, nothing bound`);
+    assertPopClock(r.skelly, run.live, `${label}: run out, his clock holding its progress`);
+    report.push(`yarn patch: ${want} pop(s) on the ${I}s beat in its ${CAT_YARN_PATCH_DURATION_SEC}s (L first), none in the air, his clock held after`);
+  }
+
+  // By the side wall, given a 2-beat life: his right pop kept inside the wall
+  {
+    const r = rig(COURT_2V2.playerMaxX);
+    const label = 'A patch by the side wall';
+    const spot = land(r, label);
+    close(spot.x, COURT_2V2.halfWidth - CAT_YARN_PATCH_HALF_WIDTH, `${label}: the patch kept inside the court`);
+    r.cat.yarnPatchTimer = 2 * I + DT / 2;
+    const run = popsUntil(r.sim, r.skelly, 900, () => r.cat.yarnPatchTimer <= 0);
+    assert.equal(run.pops.length, 2, `${label}: 2 pops in its 2-beat life`);
+    assertPopBeat(run.pops, spot, r.skelly, label);
+    assert.equal(run.pops[1].x, COURT_2V2.halfWidth - SKELETON_RADIUS, `${label}: his right one clamped inside the side wall`);
+  }
+
+  // Requiem OFF a while: his clock runs on through its linger, then holds, then runs on from where it was
+  {
+    const r = rig(0);
+    const label = 'A patch, Requiem OFF a while';
+    const spot = land(r, label);
+    r.cat.yarnPatchTimer = 999;
+    const part = Math.max(1, Math.floor(popDue(1) / 3));
+    assert.equal(popsOver(r.sim, r.skelly, part).length, 0, `${label}: not due yet`);
+    assertPopClock(r.skelly, part, `${label}: part of its beat run`);
+    r.sim.toggleSkellyRequiem(r.skelly);
+    const lingering = popsOver(r.sim, r.skelly, LINGER);
+    assert.equal(lingering.length, beatPopsIn(part, LINGER), `${label}: on the beat through its linger`);
+    if (lingering.length > 0) assertPopBeat(lingering, spot, r.skelly, `${label}, its linger`, part);
+    const head = part + LINGER;
+    assert.equal(popsOver(r.sim, r.skelly, popDue(2)).length, 0, `${label}: no pops once its linger is over`);
+    assertPopClock(r.skelly, head, `${label}: his clock held where its linger left it`);
+    r.skelly.ultCooldown = 0;
+    r.sim.toggleSkellyRequiem(r.skelly);
+    assertPopClock(r.skelly, head, `${label}: ON again, kept (neither reset nor ready)`);
+    const pops = popsOver(r.sim, r.skelly, popDue(popsWithin(head) + 2) - head);
+    assert.equal(pops.length, 2, `${label}: then on the beat it had left`);
+    assertPopBeat(pops, spot, r.skelly, label, head);
+  }
+
+  // Landed with Requiem OFF, then switched ON: a full beat first
+  {
+    const r = rig(0, false);
+    const label = 'A patch landed with Requiem OFF';
+    const spot = land(r, label);
+    r.cat.yarnPatchTimer = 999;
+    assert.equal(popsOver(r.sim, r.skelly, popDue(1) + 5).length, 0, `${label}: no pops`);
+    assertPopClock(r.skelly, 0, `${label}: his clock untouched`);
+    r.sim.toggleSkellyRequiem(r.skelly);
+    const pops = popsOver(r.sim, r.skelly, popDue(1));
+    assert.equal(pops.length, 1, `${label}, then ON: one pop`);
+    assertPopBeat(pops, spot, r.skelly, `${label}, then ON`);
+  }
+
+  // A new lob mid-beat: a new patch, on the beat his clock carried (nothing starts over)
+  {
+    const r = rig(0);
+    land(r, 'A first patch');
+    r.cat.yarnPatchTimer = 999;
+    const part = Math.max(1, Math.floor(popDue(1) / 2));
+    assert.equal(popsOver(r.sim, r.skelly, part).length, 0, 'A first patch: not due yet');
+    assertPopClock(r.skelly, part, 'A first patch: part of its beat run');
+    r.boar.x = 2;
+    const label = 'A new lob mid-beat';
+    const spot = land(r, label, part);
+    close(spot.x, 2, `${label}: a new patch where the Boar stood`);
+    const pops = popsOver(r.sim, r.skelly, nextPopIn(part));
+    assert.equal(pops.length, 1, `${label}: one pop, on the beat his clock carried`);
+    assertPopBeat(pops, spot, r.skelly, label, part);
+  }
+  report.push(`only while in effect (its ${LINGER}-tick linger, then held across toggles and lobs, never ready), clamped by the side wall`);
+
+  // An enemy Cat's patch never pops for him
+  {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'cat', 'boar', 'witch']);
+    const [, cat, boar, witch] = f;
+    boar.x = 0;
+    cat.x = 0;
+    witch.x = 4;
+    toughen(skelly, boar);
+    scenarioPrivates(sim).throwCatYarnLob(cat);
+    popsUntil(sim, skelly, 120, () => cat.yarnPatchTimer > 0);
+    assert.ok(cat.yarnPatchTimer > 0, "An enemy Cat's patch landed");
+    assert.equal(popsOver(sim, skelly, popDue(2)).length, 0, "An enemy Cat's patch never pops for him");
+    assert.equal(skelly.skellyRequiemSpawner, null, 'never his spawner');
+    assertPopClock(skelly, 0, 'his clock never runs for it');
+  }
+  report.push("an enemy Cat's patch never pops for him");
+  return report.join('; ');
+}
+
+/**
+ * 17. An enemy shot his Hentopius teammate's Flick sends back (2v2) flies for his side from that step: the
+ * Flick itself sets it off REQUIEM_SKELETON_SPEED_MULT times as fast as its return would be, along the same
+ * line, boosted every step it flies, straight back with no ricochet, and it pays out once where it ends: 1
+ * Skeleton for him knocked back off the hit on its thrower. With Requiem OFF it pays nothing.
+ */
+function verifyRequiemAlliedFlick(): string {
+  const M = REQUIEM_SKELETON_SPEED_MULT;
+  const speed = 8;
+  const lane = 2;
+  const run = (requiem: boolean) => {
+    const { sim, f } = requiemRig(['skelly_belly', 'cat', 'hentopius', 'witch'], requiem);
+    const [, cat, hen, witch] = f;
+    hen.x = lane;
+    cat.x = lane;
+    witch.x = -lane;
+    toughen(cat, witch);
+    // (Team A faces -z: the C sits offsetDistance in front of Hentopius)
+    const ball = ballAt(sim, cat, lane, hen, FLICK_TUNING.offsetDistance + FLICK_TUNING.curveHalfThickness + 1.5, speed);
+    stepTicks(sim, 1);
+    sim.spawnFlick(hen);
+    return { ball, hen, cat, shot: followParried(sim, ball) };
+  };
+  const on = run(true);
+  const off = run(false);
+  const label = 'An enemy ball Flicked back by his own Hentopius';
+  for (const { hen, shot } of [on, off]) assert.equal(shot.team, hen.team, `${label}: his side's shot now`);
+  assert.equal(on.shot.multBefore, undefined, `${label}: unboosted up to the Flick (an enemy shot until then)`);
+  assert.equal(on.shot.multAt, M, `${label}: boosted by the Flick itself, there and then`);
+  assert.equal(off.shot.multAt, undefined, `${label}, Requiem OFF: unboosted`);
+  close(off.shot.speedAt, speed * TENTACLE_DEFLECT_SPEED_MULT, `${label}, Requiem OFF: its return speed`);
+  close(on.shot.speedAt, off.shot.speedAt * M, `${label}: sent off ${M}x as fast as its return would be`);
+  close(on.shot.dirAt, off.shot.dirAt, `${label}: along the same line as with Requiem OFF`);
+  assert.ok(on.ball.requiemBoostedAt !== undefined, `${label}: popped (the boost reached it in flight)`);
+  const flying = on.shot.after.filter((s) => s.moved);
+  assert.ok(flying.length > 0 && flying.every((s) => s.mult === M), `${label}: boosted every step it flies`);
+  for (const s of on.shot.after) close(s.speed, on.shot.speedAt, `${label}: at that boosted speed all the way`);
+  for (const { shot } of [on, off]) assert.equal(shot.ricochets.length, 0, `${label}: straight back, no ricochet`);
+  for (const { cat } of [on, off]) assert.ok(cat.hp < cat.maxHp, `${label}: back into its thrower`);
+  assertHopSkeleton(on.shot.end, on.ball, 'hit', label);
+  assertNoPayout(off.shot.end, `${label}, Requiem OFF`);
+  return `allied Flick: an enemy ball sent back ${M}x as fast at once, boosted all the way, 1 Skeleton off the hit on its thrower (none with Requiem OFF)`;
+}
+
+/** One live tick of a God's Hand, as playGodsHand saw it at the end of the tick */
+interface HandTick {
+  /** The live tick, from the cast's own (1) */
+  at: number;
+  state: string;
+  elapsed: number;
+  /** Its progress age (godsHandProgressAge) and when it would land at its fall's pace right now (godsHandImpactIn) */
+  age: number;
+  impactIn: number;
+  /** Its fall's pace recorded (ever hurried), and whether the renderer gives it Requiem's look */
+  clocked: boolean;
+  boosted: boolean;
+  /** An enemy AI's read of it (findActiveCancelerThreat through the Cat's 2v2 view): null once it has landed */
+  read: CancelerThreatRead | null;
+  /** That step's seeded draws */
+  draws: number;
+}
+
+/** One cast of God's Hand by his teammate, as playGodsHand followed it */
+interface HandPlay {
+  sim: Sim;
+  skelly: FighterState;
+  gk: FighterState;
+  /** Every live tick it was there (fading included) */
+  ticks: HandTick[];
+  /** God's Knight's cast lock and ult cooldown at the end of every live tick, from the cast's on */
+  trace: [boolean, number][];
+  /** The live tick it landed on, that tick, and where it struck (its gods_hand_impact) */
+  landAt: number;
+  land: HandTick;
+  x: number;
+  z: number;
+  /** The first live tick it was gone after */
+  goneAt: number;
+  /** Requiem's payouts over the cast; the Requiem hop and his new Skull Markers as it landed */
+  ends: RequiemEndEvent[];
+  hop: SkeletonBallBounce | undefined;
+  skulls: SkullMarker[];
+  /** Requiem Skeletons landing, and his new Skeletons once every hop is down */
+  lands: BallLandEvent[];
+  skeletons: Skeleton[];
+  /** How many enemies it hurt */
+  crushed: number;
+}
+
+/**
+ * His God's Knight teammate (slot 2, at x 0: the slam) casts God's Hand at the enemy baseline, the Cat and
+ * the Witch under it (`one`: the Cat), either side of its center (`both`) or clear of it (`nobody`), Requiem
+ * ON or OFF from the start; `setup(sim, skelly)` runs once ahead of the cast (it may step the sim), and
+ * `before(sim, skelly, at)` ahead of every live tick `at` (the cast's own is 1). Followed until it is gone,
+ * his cast lock has released and every hop has landed.
+ */
+function playGodsHand(opts: {
+  requiem: boolean;
+  under: 'one' | 'both' | 'nobody';
+  setup?: (sim: Sim, skelly: FighterState) => void;
+  before?: (sim: Sim, skelly: FighterState, at: number) => void;
+}): HandPlay {
+  const { sim, f, skelly } = requiemRig(['skelly_belly', 'cat', 'gods_knight', 'witch'], opts.requiem);
+  const [, cat, gk, witch] = f;
+  gk.x = 0;
+  const [catX, witchX] = opts.under === 'one' ? [0, 4] : opts.under === 'both' ? [-0.6, 0.6] : [-4, 4];
+  cat.x = catX;
+  witch.x = witchX;
+  toughen(cat, witch);
+  opts.setup?.(sim, skelly);
+  gk.ultCooldown = 0;
+  const enemies = [cat, witch];
+  const hpBefore = enemies.map((e) => e.hp);
+  const skelIds = new Set(skeletonsOf(sim, skelly.id).map((s) => s.id));
+  const skullIds = new Set(skullsOf(sim, skelly.id).map((s) => s.id));
+  const ticks: HandTick[] = [];
+  const trace: [boolean, number][] = [];
+  const events: SimEvent[] = [];
+  let at = 0;
+  let land: HandTick | undefined;
+  let impact: HandImpactEvent | undefined;
+  let hop: SkeletonBallBounce | undefined;
+  let skulls: SkullMarker[] = [];
+  let goneAt = 0;
+  for (let guard = 0; guard < 2000; guard++) {
+    if (goneAt > 0 && !sim.hasCastLock(gk.id) && sim.getState().skellyBounces.length === 0) break;
+    if (sim.getState().hitstopTimer <= 0) opts.before?.(sim, skelly, at + 1);
+    const tick = sim.getState().tick;
+    const rng = sim.getState().rngState;
+    const step = stepTicks(sim, 1, at === 0 ? { 2: CAST_E } : {});
+    events.push(...step);
+    if (sim.getState().tick === tick) continue;
+    at += 1;
+    const draws = drawsBetween(rng, sim.getState().rngState);
+    trace.push([sim.hasCastLock(gk.id), gk.ultCooldown]);
+    const landing = step.find((e): e is HandImpactEvent => e.type === 'gods_hand_impact' && e.team === gk.team);
+    const hand = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'gods_hand', true);
+    if (at === 1) assert.ok(hand, "God's Knight cast God's Hand");
+    if (hand) {
+      const t: HandTick = {
+        at,
+        state: hand.state,
+        elapsed: hand.elapsed,
+        age: godsHandProgressAge(hand.elapsed, hand.data),
+        impactIn: godsHandImpactIn(hand.elapsed, hand.data),
+        clocked: hand.data.pace !== undefined,
+        boosted: godsHandRequiemBoosted(hand),
+        read: findActiveCancelerThreat(teamAiView(sim.getState(), cat.id), gk.team),
+        draws,
+      };
+      ticks.push(t);
+      if (landing) land = t;
+    } else if (land && goneAt === 0) {
+      goneAt = at;
+    }
+    if (landing) {
+      assert.equal(impact, undefined, 'It lands once');
+      impact = landing;
+      const took = sim.getState().skellyBounces.find((b) => b.requiem === true && b.ballId === 0);
+      hop = took ? { ...took } : undefined;
+      skulls = skullsOf(sim, skelly.id)
+        .filter((s) => !skullIds.has(s.id))
+        .map((s) => ({ ...s }));
+    }
+  }
+  assert.ok(impact && land, 'It landed');
+  assert.ok(goneAt > 0, 'and was gone after');
+  return {
+    sim,
+    skelly,
+    gk,
+    ticks,
+    trace,
+    landAt: land.at,
+    land,
+    x: impact.x,
+    z: impact.z,
+    goneAt,
+    ends: requiemEnds(events),
+    hop,
+    skulls,
+    lands: ballLands(events).filter((e) => e.requiem === true),
+    skeletons: skeletonsOf(sim, skelly.id)
+      .filter((s) => !skelIds.has(s.id))
+      .map((s) => ({ ...s })),
+    crushed: enemies.filter((e, k) => e.hp < hpBefore[k]).length,
+  };
+}
+
+/** It landed on the first tick its progress reached its impact, the renderer's fall share reaching 1 right then */
+function assertHandLanding(play: HandPlay, label: string): void {
+  const prev = play.ticks.find((t) => t.at === play.landAt - 1);
+  assert.ok(prev, `${label}: it was there the tick before it landed`);
+  const impactAt = GODS_HAND_TELEGRAPH_SEC - 1e-6;
+  assert.ok(play.land.age >= impactAt && prev.age < impactAt, `${label}: landing on the first tick its progress reaches its impact`);
+  // (GodsHandLayer draws the fist's fall at (progress age - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC)
+  const share = (age: number) => Math.min(1, Math.max(0, (age - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
+  close(share(play.land.age), 1, `${label}: the fist drawn down on the impact tick`, 1e-5);
+  assert.ok(share(prev.age) < 1, `${label}: still falling the tick before`);
+}
+
+/**
+ * Its clock: unhurried while its arms rise, then its fall's progress at `pace` (its progress age), landing on
+ * the first tick that reaches its impact (assertHandLanding), lingering GODS_HAND_LINGER_SEC
+ */
+function assertHandClock(play: HandPlay, pace: number, label: string): void {
+  const RAISE = GODS_HAND_RAISE_SEC;
+  for (const t of play.ticks.filter((t) => t.at <= play.landAt)) {
+    const rising = t.elapsed <= RAISE;
+    const want = rising ? t.elapsed : Math.min(GODS_HAND_TELEGRAPH_SEC, RAISE + (t.elapsed - RAISE) * pace);
+    close(t.age, want, `${label}: its progress ${rising ? 'as its arms rise (unhurried)' : `in its fall (x${pace})`} at live tick ${t.at}`);
+    assert.equal(t.state, t.at < play.landAt ? 'startup' : 'fading', `${label}: its state at live tick ${t.at}`);
+    assert.equal(t.clocked, pace !== 1, `${label}: its fall's pace ${pace !== 1 ? 'recorded from the cast on' : 'never touched'}`);
+  }
+  assertHandLanding(play, label);
+  close((play.goneAt - play.landAt) * DT, GODS_HAND_LINGER_SEC, `${label}: it lingers GODS_HAND_LINGER_SEC once it has landed`);
+}
+
+/** Its progress grows by DT a tick, up to `pace` DT in its fall (its landing tick: no more than it takes to land) */
+function assertHandSteps(play: HandPlay, pace: number, label: string): void {
+  const tell = play.ticks.filter((t) => t.at <= play.landAt);
+  for (let k = 1; k < tell.length; k++) {
+    const d = tell[k].age - tell[k - 1].age;
+    const landing = tell[k].at === play.landAt;
+    assert.ok(
+      d <= pace * DT + 1e-9 && (landing ? d > 0 : d >= DT - 1e-9),
+      `${label}: its progress grows ${d / DT} DT on live tick ${tell[k].at} (1 to ${pace})`,
+    );
+  }
+}
+
+/** An enemy AI reads it (through the Cat's 2v2 view) as landing when it really does, to the tick */
+function assertHandRead(play: HandPlay, label: string): void {
+  for (const t of play.ticks) {
+    if (t.at >= play.landAt) {
+      assert.equal(t.read, null, `${label}: landed, no threat to read (live tick ${t.at})`);
+      continue;
+    }
+    const read = t.read;
+    assert.ok(read, `${label}: the enemy AI sees it coming (live tick ${t.at})`);
+    assert.equal(read.age, t.elapsed, `${label}: its age since the cast`);
+    close(GODS_HAND_TELEGRAPH_SEC - read.impactAge, t.impactIn, `${label}: the AI reads when it lands at its pace`);
+    const late = (play.landAt - t.at) * DT - t.impactIn;
+    assert.ok(late >= -1e-6 && late < DT, `${label}: and it lands then, to the tick (live tick ${t.at}: ${late})`);
+  }
+}
+
+/** God's Knight's cast lock and cooldown, tick for tick as with Requiem OFF: GODS_HAND_CAST_SEC, then GODS_HAND_COOLDOWN_SEC */
+function assertCastAsEver(on: HandPlay, off: HandPlay, label: string): void {
+  const n = Math.ceil(GODS_HAND_CAST_SEC / DT) + 5;
+  assert.ok(on.trace.length >= n && off.trace.length >= n, `${label}: followed past his cast`);
+  assert.deepEqual(on.trace.slice(0, n), off.trace.slice(0, n), `${label}: his cast lock and ult cooldown tick for tick as with Requiem OFF`);
+  const held = off.trace.findIndex(([lock]) => !lock);
+  assert.ok(held > 0, `${label}: his cast lock holds, then releases`);
+  close(held * DT, GODS_HAND_CAST_SEC, `${label}: his cast lock holds GODS_HAND_CAST_SEC`, DT + 1e-9);
+  close(off.trace[held][1], GODS_HAND_COOLDOWN_SEC, `${label}: then his cooldown starts at GODS_HAND_COOLDOWN_SEC`, DT + 1e-9);
+}
+
+/**
+ * It paid out once, 1 Skeleton for him off the hit as a Skeleton Ball's knock-back: from where it struck, out
+ * of no shot, SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back toward God's Knight's side (Team A: +z), one seeded draw,
+ * landing into a first-life Skeleton credited to E; no Skull Marker
+ */
+function assertHandHitSkeleton(play: HandPlay, label: string): void {
+  assert.equal(play.ends.length, 1, `${label}: one payout`);
+  const paid = play.ends[0];
+  assert.equal(paid.outcome, 'skeleton', `${label}: a Skeleton`);
+  assert.equal(paid.team, play.skelly.team, `${label}: his`);
+  close(paid.x, play.x, `${label}: from where it struck (x)`);
+  close(paid.z, play.z, `${label}: from where it struck (z)`);
+  const hop = play.hop;
+  assert.ok(hop, `${label}: knocked back off the hit, as a Skeleton Ball's`);
+  assert.equal(hop.ballId, 0, `${label}: out of no shot`);
+  assert.equal(hop.cause, 'hit', `${label}: off a hit`);
+  assert.equal(hop.ownerSlot, play.skelly.id, `${label}: his pool`);
+  close(hop.fromX, paid.x, `${label}: hopping from where it struck (x)`);
+  close(hop.fromZ, Math.min(P1_BASELINE_Z, Math.max(P2_BASELINE_Z, paid.z)), `${label}: hopping from where it struck (z)`);
+  assert.ok(
+    hop.distance >= SKELLY_NON_BACKWALL_BOUNCE_MIN && hop.distance <= SKELLY_NON_BACKWALL_BOUNCE_MAX,
+    `${label}: a ${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX} hop (${hop.distance.toFixed(2)})`,
+  );
+  close(hop.z, Math.min(P1_BASELINE_Z, hop.fromZ + hop.distance), `${label}: back toward God's Knight's side`);
+  assert.equal(play.land.draws, 1, `${label}: one seeded draw (its distance), as a Skeleton Ball's knock-back`);
+  assert.equal(play.lands.length, 1, `${label}: one Skeleton lands`);
+  close(play.lands[0].x, hop.x, `${label}: where the hop came down (x)`);
+  close(play.lands[0].z, hop.z, `${label}: where the hop came down (z)`);
+  assert.equal(play.skeletons.length, 1, `${label}: exactly one Skeleton for him`);
+  const skel = play.skeletons[0];
+  assert.equal(skel.sourceSlot, 'e', `${label}: credited to E (Requiem)`);
+  assert.equal(skel.revived, false, `${label}: on its first life, as a Skeleton Ball's`);
+  assert.equal(skel.noSkull, false);
+  assert.equal(skel.sourceProjId, 0, `${label}: out of no shot`);
+  assert.equal(play.skulls.length, 0, `${label}: no Skull Marker`);
+}
+
+function assertNoHandPayout(play: HandPlay, label: string): void {
+  assert.equal(play.ends.length, 0, `${label}: no payout`);
+  assert.equal(play.hop, undefined, `${label}: no hop`);
+  assert.equal(play.lands.length, 0, `${label}: no Skeleton landing`);
+  assert.equal(play.skeletons.length, 0, `${label}: no Skeleton`);
+  assert.equal(play.skulls.length, 0, `${label}: no Skull Marker`);
+  assert.equal(play.land.draws, 0, `${label}: no seeded draw as it lands`);
+}
+
+/**
+ * 18. Requiem on his God's Knight teammate's God's Hand (2v2). Only its fall is hurried: its arms rise for
+ * GODS_HAND_RAISE_SEC as ever, then its progress runs REQUIEM_SKELETON_SPEED_MULT times as fast, so it lands
+ * GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / REQUIEM_SKELETON_SPEED_MULT after the cast, on the first tick
+ * its progress reaches its impact, the renderer's fall share reaching 1 on that very tick; it still lingers
+ * GODS_HAND_LINGER_SEC, and God's Knight's cast lock (GODS_HAND_CAST_SEC) and cooldown (GODS_HAND_COOLDOWN_SEC)
+ * run tick for tick as with Requiem OFF. An enemy AI reads it landing when it really does. Landing under
+ * Requiem it pays out once a cast: on an enemy (one or both) 1 Skeleton for him knocked back off the hit as a
+ * Skeleton Ball's (one draw), on nobody 1 Skull Marker off the enemy's back wall as a shattering Skeleton
+ * Ball's (two draws); nothing with Requiem OFF, nor once Requiem (and its REQUIEM_QW_UNLOCK_SEC linger) has
+ * ended before it lands, nor once he is down. Switched OFF as it falls, the linger hurries the rest and pays.
+ * Switched ON mid-fall, it hurries the rest and pays. Its Requiem look follows the sim's record of it.
+ */
+function verifyRequiemGodsHand(): string {
+  const M = REQUIEM_SKELETON_SPEED_MULT;
+  const report: string[] = [];
+  const on = playGodsHand({ requiem: true, under: 'one' });
+  const off = playGodsHand({ requiem: false, under: 'one' });
+  {
+    const label = "God's Hand under Requiem";
+    assertHandClock(on, M, label);
+    assertHandClock(off, 1, "God's Hand, Requiem OFF");
+    close(on.land.elapsed, GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / M, `${label}: it lands GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / ${M} after the cast`, DT);
+    close(off.land.elapsed, GODS_HAND_TELEGRAPH_SEC, "God's Hand, Requiem OFF: it lands GODS_HAND_TELEGRAPH_SEC after the cast");
+    assertHandRead(on, label);
+    assertHandRead(off, "God's Hand, Requiem OFF");
+    for (const t of off.ticks.filter((t) => t.read)) {
+      assert.ok(t.read && t.read.impactAge === t.read.age && t.read.age === t.elapsed, 'Requiem OFF: the AI reads its age, exactly as ever');
+    }
+    assertCastAsEver(on, off, label);
+    assert.ok(on.ticks.every((t) => t.boosted), `${label}: Requiem's look on it all along, through its linger`);
+    assert.ok(off.ticks.every((t) => !t.boosted), "God's Hand, Requiem OFF: never Requiem's look");
+    report.push(
+      `God's Hand: lands ${on.landAt} vs ${off.landAt} ticks after the cast (raise as ever, fall x${M}), linger, cast lock and cooldown unchanged, AI reads it to the tick`,
+    );
+  }
+
+  // Under Requiem, landing on an enemy (or both): 1 Skeleton for him; whiffing: 1 Skull Marker
+  {
+    assert.equal(on.crushed, 1, "Under Requiem it crushed the Cat");
+    assertHandHitSkeleton(on, "God's Hand landing on an enemy under Requiem");
+    assert.equal(off.crushed, 1, 'Requiem OFF: it crushed the Cat too');
+    assertNoHandPayout(off, "God's Hand, Requiem OFF");
+    const both = playGodsHand({ requiem: true, under: 'both' });
+    assert.equal(both.crushed, 2, 'Both enemies under it: both crushed');
+    assertHandHitSkeleton(both, "God's Hand crushing both enemies under Requiem");
+  }
+  {
+    const miss = playGodsHand({ requiem: true, under: 'nobody' });
+    const label = "God's Hand whiffing under Requiem";
+    assert.equal(miss.crushed, 0, `${label}: nobody under it`);
+    assertHandClock(miss, M, label);
+    assert.equal(miss.ends.length, 1, `${label}: one payout`);
+    const paid = miss.ends[0];
+    assert.equal(paid.outcome, 'skull', `${label}: a Skull Marker`);
+    assert.equal(paid.team, miss.skelly.team, `${label}: his`);
+    close(paid.x, miss.x, `${label}: where it struck (x)`);
+    close(paid.z, miss.z, `${label}: where it struck (z)`);
+    assert.equal(miss.hop, undefined, `${label}: no hop`);
+    assert.equal(miss.lands.length, 0, `${label}: no Skeleton`);
+    assert.equal(miss.skeletons.length, 0);
+    assert.equal(miss.skulls.length, 1, `${label}: exactly one Skull Marker`);
+    assert.equal(miss.land.draws, 2, `${label}: two seeded draws (its depth, then across), a back-wall shatter's`);
+    const skull = miss.skulls[0];
+    close(skull.launchX, paid.x, `${label}: it flies from where it struck (x)`);
+    close(skull.launchZ, paid.z, `${label}: it flies from where it struck (z)`);
+    assert.ok(skull.airSec > 0, `${label}: in the air first`);
+    const depth = skull.z + ARENA_HALF_LENGTH;
+    assert.ok(
+      depth >= SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN - 1e-9 && depth <= SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX + 1e-9,
+      `${label}: ${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN}-${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX} in from the enemy's back wall (${depth.toFixed(2)})`,
+    );
+    assert.ok(
+      Math.abs(skull.x - paid.x) <= SKULL_BOUNCE_LATERAL_SPREAD + 2 * SKELETON_RADIUS + 1e-9 && Math.abs(skull.x) <= COURT_2V2.halfWidth,
+      `${label}: scattered across, inside the court`,
+    );
+    assertNoHandPayout(playGodsHand({ requiem: false, under: 'nobody' }), "God's Hand whiffing, Requiem OFF");
+    report.push(`under Requiem: 1 Skeleton off a hit (one or both crushed, 1 draw), 1 Skull Marker off a whiff (2 draws); none OFF`);
+  }
+
+  // Requiem switched off as it falls (its linger carrying it), its linger running out mid-fall, switched on
+  // mid-fall, and Skelly Belly down mid-fall
+  const mid = Math.round((GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / (2 * M)) / DT);
+  const linger = lingerSteps();
+  const toggleAt = (sim: Sim, skelly: FighterState, at: number) => {
+    if (at === mid) sim.toggleSkellyRequiem(skelly);
+  };
+  {
+    // Switched off the tick before it lands: his linger (REQUIEM_QW_UNLOCK_SEC) hurries the rest, pays, and
+    // outlasts its payout's hop
+    const label = 'Requiem switched OFF as it falls (its linger)';
+    const offAt = on.landAt - 1;
+    const hopTicks = Math.ceil(SKELLY_NON_BACKWALL_BOUNCE_MAX / SKELLY_BALL_SPEED / DT);
+    const play = playGodsHand({
+      requiem: true,
+      under: 'one',
+      before: (sim, skelly, at) => {
+        if (at === offAt) sim.toggleSkellyRequiem(skelly);
+      },
+    });
+    assert.equal(play.skelly.skellyRequiem, false, `${label}: OFF`);
+    assert.equal(play.landAt, on.landAt, `${label}: hurried all the way, his linger carrying it`);
+    assertHandLanding(play, label);
+    assertHandSteps(play, M, label);
+    if (offAt + linger - 1 >= on.landAt + hopTicks) {
+      assertHandHitSkeleton(play, label);
+    } else {
+      // A linger shorter than its hop: it pays, and the Skeleton fizzles in the air as the linger runs out
+      assert.equal(play.ends.length, 1, `${label}: one payout`);
+      assert.equal(play.skeletons.length, 0, `${label}: its hop fizzled as his linger ran out`);
+    }
+    assert.ok(play.ticks.every((t) => t.boosted), `${label}: Requiem's look on it all along`);
+  }
+  {
+    // His linger running out at live tick `mid`: switched off LINGER ticks before (ahead of the cast if need be)
+    const label = 'Requiem lingering out mid-fall';
+    const offAt = mid - linger;
+    const play = playGodsHand({
+      requiem: true,
+      under: 'one',
+      setup: (sim, skelly) => {
+        if (offAt >= 1) return;
+        sim.toggleSkellyRequiem(skelly);
+        stepTicks(sim, 1 - offAt);
+      },
+      before: (sim, skelly, at) => {
+        if (offAt >= 1 && at === offAt) sim.toggleSkellyRequiem(skelly);
+      },
+    });
+    assert.equal(play.skelly.skellyRequiem, false, `${label}: OFF`);
+    assert.equal(play.skelly.skellyHandsLockTimer, 0, `${label}: his linger over`);
+    assert.ok(play.landAt > on.landAt && play.landAt < off.landAt, `${label}: hurried up to then only (live tick ${play.landAt})`);
+    assertHandLanding(play, label);
+    assertHandSteps(play, M, label);
+    assertNoHandPayout(play, label);
+    assert.ok(play.ticks.every((t) => t.boosted === t.at < mid), `${label}: its Requiem look gone as the linger runs out`);
+  }
+  {
+    const label = 'Requiem switched ON mid-fall';
+    const play = playGodsHand({ requiem: false, under: 'one', before: toggleAt });
+    assert.equal(play.skelly.skellyRequiem, true, `${label}: ON`);
+    assert.ok(play.landAt > on.landAt && play.landAt < off.landAt, `${label}: the rest of its fall hurried (live tick ${play.landAt})`);
+    assertHandLanding(play, label);
+    assertHandSteps(play, M, label);
+    assertHandHitSkeleton(play, label);
+    assert.ok(play.ticks.every((t) => t.boosted === t.at >= mid), `${label}: its Requiem look from then on, through its linger`);
+  }
+  {
+    const label = 'Skelly Belly knocked out mid-fall';
+    const play = playGodsHand({
+      requiem: true,
+      under: 'one',
+      before: (sim, skelly, at) => {
+        if (at !== mid) return;
+        skelly.hp = 1;
+        ballAt(sim, sim.getFighterById(1), skelly.x + 0.8, skelly, 0);
+      },
+    });
+    assert.ok(play.skelly.hp <= 0 && play.sim.isOut(play.skelly), `${label}: he is down`);
+    assert.ok(play.landAt > on.landAt && play.landAt < off.landAt, `${label}: hurried while he stood (live tick ${play.landAt})`);
+    assertHandLanding(play, label);
+    assertNoHandPayout(play, label);
+    assert.ok(play.ticks.filter((t) => t.at > mid).every((t) => !t.boosted), `${label}: its Requiem look gone with him`);
+  }
+  report.push(
+    `switched OFF as it falls: its ${linger}-tick linger hurries the rest and pays; the linger running out or him down mid-fall: unhurried from then, nothing paid; switched ON mid-fall: the rest hurried, paid`,
+  );
+  return report.join('; ');
+}
+
+/**
+ * 19. Requiem on his teammate's kit is seeded like the rest (a God's Hand payout draws as a Skeleton Ball's
+ * does; a pop, a pop clock or a hurried fall draws nothing): two scripted 2v2s, his God's Knight teammate
+ * throwing Sacred Swords and casting God's Hand, and his Cat teammate leaping (her Tangled Yarn), Requiem
+ * switched on and off, replay bit-identical fresh and after a reset; a guest from a snapshot taken with a
+ * hurried God's Hand mid-fall, a planted sword's pop clock part-run or a yarn patch's part-run stays
+ * bit-identical with its host, state.rngState included.
+ */
+function verifyRequiemTeammateReplay(): string {
+  const I = REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
+  const STEPS = 900;
+  const sway = (i: number, period: number, amp = 1): number => (Math.floor(i / period) % 2 === 0 ? amp : -amp);
+  const report: string[] = [];
+  for (const mate of ['gods_knight', 'cat'] as const) {
+    const lineup: Lineup = ['skelly_belly', 'boar', mate, 'witch'];
+    const label = mate === 'gods_knight' ? "Requiem on his God's Knight teammate" : 'Requiem on his Cat teammate';
+    const script = (i: number): PlayerInput[] => [
+      // (Skelly Belly switches Requiem on, then off again, every 420 steps)
+      { ...IDLE, ult: requiemPressed(i % 420, 10, 380) },
+      { ...IDLE, moveX: sway(i, 40) },
+      mate === 'gods_knight'
+        ? { ...IDLE, q: i % 37 === 3, ult: i % 113 === 40, moveX: sway(i, 70, 0.6) }
+        : { ...IDLE, ult: i % 300 === 30, moveX: sway(i, 70, 0.6) },
+      { ...IDLE, moveX: sway(i, 55, -1) },
+    ];
+    /** From the start of a match, the enemies toughened (nobody goes down to what lands on them) */
+    const start = (sim: Sim): void => {
+      sim.reset(lineup, 'playing', 'classic');
+      sim.drainEvents();
+      toughen(sim.getFighterById(1), sim.getFighterById(3));
+    };
+    const play = (sim: Sim) => {
+      start(sim);
+      const teammate = sim.getFighterById(2);
+      const run: string[] = [];
+      const seen = { swordPops: 0, patchPops: 0, hurried: 0, paid: 0 };
+      for (let i = 0; i < STEPS; i++) {
+        sim.stepWithInputs(script(i), DT);
+        const events = sim.drainEvents();
+        run.push(digestOf(sim, events));
+        seen.paid += requiemEnds(events).length;
+        for (const e of revivesOf(events)) {
+          if (e.team !== 0) continue;
+          if (e.spawner === 'sword') seen.swordPops += 1;
+          if (e.spawner === 'yarn_patch') seen.patchPops += 1;
+        }
+        if (events.some((e) => e.type === 'gods_hand_impact' && e.team === 0)) {
+          const hand = sim.skillEntities.findActiveByOwnerAndSkill(teammate.id, 'gods_hand', true);
+          if (hand && godsHandLead(hand.data) > 0) seen.hurried += 1;
+        }
+      }
+      return { run, seen, rng: sim.getState().rngState };
+    };
+    const fresh = play(new GameSimulation(lineup));
+    const reused = new GameSimulation(['boar', 'witch']);
+    reused.reset(['boar', 'witch'], 'playing', 'standard');
+    stepTicks(reused, 300);
+    const again = play(reused);
+    if (mate === 'gods_knight') {
+      assert.ok(fresh.seen.swordPops > 0, `${label}: planted swords popped Skeletons (${fresh.seen.swordPops})`);
+      assert.ok(fresh.seen.hurried > 0, `${label}: hurried God's Hands landed (${fresh.seen.hurried})`);
+      assert.ok(fresh.seen.paid > 0, `${label}: Requiem paid out (${fresh.seen.paid})`);
+    } else {
+      assert.ok(fresh.seen.patchPops > 0, `${label}: yarn patches popped Skeletons (${fresh.seen.patchPops})`);
+    }
+    assertSameRun(fresh.run, again.run, `${label}: fresh vs reset`);
+    assert.equal(again.rng, fresh.rng, `${label}: the same rngState`);
+
+    /** His one Requiem pop clock and the spawner it is bound to: all of it travels in a snapshot */
+    const popClockOf = (sim: Sim) => {
+      const skelly = sim.getFighterById(0);
+      return [
+        skelly.skellyRequiemPopTimer,
+        skelly.skellyRequiemPopSide,
+        skelly.skellyRequiemSpawner,
+        skelly.skellyRequiemSpawnerId,
+        skelly.skellyRequiemSpawnerX,
+        skelly.skellyRequiemSpawnerZ,
+        skelly.skellyRequiemSpawnerHalfWidth,
+        skelly.skellyHandsLockTimer,
+      ];
+    };
+    /** His pop clock part-run, bound to `kind` */
+    const clockPartRun = (sim: Sim, kind: RequiemSpawnerKind): boolean => {
+      const skelly = sim.getFighterById(0);
+      return skelly.skellyRequiemSpawner === kind && skelly.skellyRequiemPopTimer < I - 1e-9;
+    };
+    /** A guest from a snapshot its host takes once `ready` holds, `clock` travelling with it, then 300 lockstep steps */
+    const guestFrom = (what: string, ready: (sim: Sim) => boolean, clock: (sim: Sim) => unknown): void => {
+      const host = new GameSimulation(lineup);
+      start(host);
+      let i = 0;
+      for (; i < STEPS; i++) {
+        host.stepWithInputs(script(i), DT);
+        if (ready(host)) break;
+      }
+      assert.ok(i < STEPS, `${label}: snapshot taken with ${what}`);
+      host.drainEvents();
+      const guest = new GameSimulation(lineup);
+      guest.reset(lineup, 'playing', 'classic');
+      guest.applySnapshot(host.exportSnapshot());
+      assert.equal(guest.getState().rngState, host.getState().rngState, `${label}, ${what}: rng travels`);
+      assert.deepEqual(clock(guest), clock(host), `${label}, ${what}: its clock travels`);
+      const hostRun: string[] = [];
+      const guestRun: string[] = [];
+      for (let k = 1; k <= 300; k++) {
+        host.stepWithInputs(script(i + k), DT);
+        guest.stepWithInputs(script(i + k), DT);
+        hostRun.push(digestOf(host, host.drainEvents()));
+        guestRun.push(digestOf(guest, guest.drainEvents()));
+      }
+      assertSameRun(guestRun, hostRun, `${label}: guest from a snapshot with ${what}`);
+      assert.equal(guest.getState().rngState, host.getState().rngState, `${label}, ${what}: the same rngState after`);
+    };
+    if (mate === 'gods_knight') {
+      const handOf = (sim: Sim) => sim.skillEntities.findActiveByOwnerAndSkill(2, 'gods_hand', true);
+      guestFrom(
+        "a hurried God's Hand mid-fall",
+        (sim) => {
+          const hand = handOf(sim);
+          return hand?.state === 'startup' && godsHandLead(hand.data) > 0;
+        },
+        (sim) => {
+          const hand = handOf(sim);
+          return hand ? [hand.id, hand.state, hand.elapsed, hand.duration, { ...hand.data }] : null;
+        },
+      );
+      guestFrom(
+        "a planted sword's pop clock part-run",
+        (sim) => clockPartRun(sim, 'sword'),
+        (sim) => [
+          popClockOf(sim),
+          sim.getState().projectiles.map((p) => [p.id, p.isStuckSword ?? false, p.groundTimer ?? -1]),
+        ],
+      );
+    } else {
+      guestFrom(
+        "a yarn patch's pop clock part-run",
+        (sim) => {
+          const cat = sim.getFighterById(2);
+          // (not mid-leap: the latch on her apex throw is no part of a snapshot)
+          return cat.jumpTimer <= 0 && clockPartRun(sim, 'yarn_patch');
+        },
+        (sim) => {
+          const cat = sim.getFighterById(2);
+          return [popClockOf(sim), cat.yarnPatchTimer, cat.yarnPatchX, cat.yarnPatchZ];
+        },
+      );
+    }
+    report.push(
+      mate === 'gods_knight'
+        ? `God's Knight teammate: ${STEPS}-step replay (${fresh.seen.swordPops} sword pops, ${fresh.seen.hurried} hurried hands, ${fresh.seen.paid} payouts) fresh = reset = mid-fall and planted-clock snapshot guests`
+        : `Cat teammate: ${STEPS}-step replay (${fresh.seen.patchPops} patch pops) fresh = reset = part-run patch snapshot guest`,
+    );
+  }
+  return report.join('; ');
+}
+
+/**
+ * 20. Every Requiem speed-up reads REQUIEM_SKELETON_SPEED_MULT, whatever it is set to (`npm test` builds this
+ * suite again with it overridden, scripts/verify-skill-entity.mjs, passing the value it set as `expected`):
+ * his side's multiplier (GameSimulation.requiemShotMult, 1 for the other side and with Requiem OFF), his kit's
+ * text, and Requiem ON / OFF twins of everything it hurries, each ON exactly REQUIEM_SKELETON_SPEED_MULT times
+ * its OFF twin: a Skeleton's stride, his Skeleton Ball, his teammate's ball, Hellfire columns and Sacred Sword
+ * in flight, and an enemy ball his teammate's Divine Aegis or Flick sends back; and God's Hand's fall, landing
+ * GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / REQUIEM_SKELETON_SPEED_MULT after the cast, its raise, cast lock
+ * and cooldown as ever.
+ */
+export function verifyRequiemMultScaling(expected = REQUIEM_SKELETON_SPEED_MULT): string {
+  const M = REQUIEM_SKELETON_SPEED_MULT;
+  assert.equal(M, expected, `REQUIEM_SKELETON_SPEED_MULT is ${expected} in this build`);
+  assert.ok(M > 1, `Requiem speeds things up (x${M})`);
+  const speed = 8;
+  const speedOf = (p: Projectile) => Math.hypot(p.vx, p.vz);
+
+  // His side's multiplier, as every boost reads it (stays active during REQUIEM_QW_UNLOCK_SEC linger, then 1)
+  {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'cat', 'demzo', 'boar']);
+    assert.equal(sim.requiemShotMult(skelly.team), M, 'Requiem ON: his side REQUIEM_SKELETON_SPEED_MULT times as fast');
+    assert.equal(sim.requiemShotMult(f[1].team), 1, 'never the other side');
+    sim.toggleSkellyRequiem(skelly);
+    assert.equal(skelly.skellyRequiem, false, 'Requiem toggled OFF');
+    assert.equal(sim.requiemShotMult(skelly.team), M, 'Requiem Linger: still REQUIEM_SKELETON_SPEED_MULT while arms come down');
+    stepTicks(sim, lingerSteps());
+    assert.equal(sim.requiemShotMult(skelly.team), M, 'Requiem Linger: still active through final linger tick');
+    stepTicks(sim, 1);
+    assert.equal(sim.requiemShotMult(skelly.team), 1, 'Requiem OFF after linger: back to 1');
+  }
+  // His kit says it as it is
+  const said = [...getWarriorDefinition('skelly_belly').ultimate.description.matchAll(/(\d+(?:\.\d+)?)x as fast/g)].map((m) => Number(m[1]));
+  assert.ok(said.length >= 2, `His kit gives the speed-up for his skeletons and shots, and for God's Hand (${said.length})`);
+  for (const v of said) assert.equal(v, Math.round(M * 100) / 100, `His kit says ${Math.round(M * 100) / 100}x as fast`);
+
+  /** One thing Requiem hurries, measured in a twin with Requiem ON and one with it OFF (`own`: its own speed) */
+  const twins = (label: string, measure: (requiem: boolean) => number[], own?: number): string => {
+    const on = measure(true);
+    const off = measure(false);
+    assert.ok(off.length > 0 && on.length === off.length, `${label}: measured in both twins`);
+    off.forEach((v, k) => {
+      assert.ok(Math.abs(v) > 0, `${label}, Requiem OFF: it moves`);
+      if (own !== undefined) close(Math.abs(v), own, `${label}, Requiem OFF: its own speed`);
+      close(on[k], v * M, `${label}: ${M}x as fast with Requiem ON`);
+    });
+    return label;
+  };
+  /** Steps until `proj` flies for the other side (a parry or a Flick sent it back): its speed then */
+  const sentBackSpeed = (sim: Sim, proj: Projectile): number => {
+    const from = proj.ownerTeam;
+    stepUntil(sim, 240, () => proj.ownerTeam !== from);
+    assert.notEqual(proj.ownerTeam, from, 'It was sent back');
+    return speedOf(proj);
+  };
+  const hurried = [
+    twins(
+      "a Skeleton's stride",
+      (requiem) => {
+        const { sim, f, skelly } = requiemRig(['skelly_belly', 'cat', 'demzo', 'boar'], requiem);
+        toughen(f[1], f[3]);
+        const had = new Set(skeletonsOf(sim, skelly.id).map((s) => s.id));
+        scenarioPrivates(sim).spawnSkeleton(skelly.id, 0, 0, 'q', false, 0);
+        const skel = skeletonsOf(sim, skelly.id).find((s) => !had.has(s.id));
+        assert.ok(skel, 'A Skeleton of his on the court');
+        stepTicks(sim, 2);
+        const x0 = skel.x;
+        const z0 = skel.z;
+        stepTicks(sim, 1);
+        assert.equal(sim.getState().hitstopTimer, 0, 'No hitstop in the way');
+        return [Math.hypot(skel.x - x0, skel.z - z0)];
+      },
+      SKELETON_SPEED * DT,
+    ),
+    twins(
+      'his Skeleton Ball',
+      (requiem) => {
+        const { sim, skelly } = requiemRig(['skelly_belly', 'cat', 'demzo', 'boar'], requiem);
+        const ball = sim.spawnSkeletonBall(skelly);
+        stepTicks(sim, 1);
+        return [speedOf(ball)];
+      },
+      SKELLY_BALL_SPEED,
+    ),
+    twins(
+      "his teammate's ball",
+      (requiem) => {
+        const { sim, f } = requiemRig(['skelly_belly', 'cat', 'demzo', 'boar'], requiem);
+        const ball = sim.spawnStandardAttack(f[2]);
+        stepTicks(sim, 1);
+        return [speedOf(ball)];
+      },
+      STANDARD_ATTACK_SPEED,
+    ),
+    twins("his teammate's Hellfire columns", (requiem) => {
+      const { sim, f } = requiemRig(['skelly_belly', 'boar', 'demzo', 'cat'], requiem);
+      const demzo = f[2];
+      demzo.ultCooldown = 0;
+      stepTicks(sim, 1, { 2: CAST_E });
+      const columns = hellfireOf(sim, demzo.team);
+      assert.equal(columns.length, 3, "His teammate's Firestorm is out");
+      stepTicks(sim, 1);
+      return columns.map((c) => c.vz);
+    }),
+    twins(
+      "his teammate's Sacred Sword",
+      (requiem) => {
+        const { sim, f } = requiemRig(['skelly_belly', 'cat', 'gods_knight', 'boar'], requiem);
+        const [, cat, gk, boar] = f;
+        gk.x = 1.25;
+        cat.x = -3;
+        boar.x = 3;
+        const sword = throwSacredSword(sim, gk);
+        stepTicks(sim, 1);
+        return [sword.vz];
+      },
+      GK_SWORD_SPEED,
+    ),
+    twins(
+      "an enemy ball his teammate's Divine Aegis parries",
+      (requiem) => {
+        const { sim, f } = requiemRig(['skelly_belly', 'cat', 'gods_knight', 'boar'], requiem);
+        const [, cat, gk, boar] = f;
+        gk.x = 2;
+        cat.x = 2;
+        boar.x = -4;
+        sim.spawnDivineAegis(gk);
+        return [sentBackSpeed(sim, ballAt(sim, cat, gk.x, gk, 3, speed))];
+      },
+      speed * GK_DEFLECT_SPEED_MULT,
+    ),
+    twins(
+      "an enemy ball his teammate's Flick sends back",
+      (requiem) => {
+        const { sim, f } = requiemRig(['skelly_belly', 'cat', 'hentopius', 'witch'], requiem);
+        const [, cat, hen, witch] = f;
+        hen.x = 2;
+        cat.x = 2;
+        witch.x = -2;
+        toughen(cat, witch);
+        const ball = ballAt(sim, cat, 2, hen, FLICK_TUNING.offsetDistance + FLICK_TUNING.curveHalfThickness + 1.5, speed);
+        stepTicks(sim, 1);
+        sim.spawnFlick(hen);
+        return [sentBackSpeed(sim, ball)];
+      },
+      speed * TENTACLE_DEFLECT_SPEED_MULT,
+    ),
+    twins(
+      "his Sun teammate's Sunray steering",
+      (requiem) => {
+        const { sim, f } = requiemRig(['skelly_belly', 'cat', 'sun', 'boar'], requiem);
+        const sun = f[2];
+        sun.x = 0;
+        sun.ultCooldown = 0;
+        stepTicks(sim, 1, { 2: CAST_E });
+        assert.ok(sun.sunrayTimer > 0, 'Sunray firing');
+        const beforeX = sun.sunrayX;
+        stepTicks(sim, 1, { 2: { ...IDLE, moveX: 1 } });
+        return [sun.sunrayX - beforeX];
+      },
+      SUNRAY_STEER_SPEED * DT,
+    ),
+    twins(
+      "an enemy Hellfire column his teammate's Divine Aegis parries",
+      (requiem) => {
+        const { sim, f } = requiemRig(['skelly_belly', 'demzo', 'gods_knight', 'cat'], requiem);
+        const [, demzo, gk, cat] = f;
+        gk.x = 0;
+        demzo.x = 0;
+        cat.x = -4;
+        demzo.ultCooldown = 0;
+        stepTicks(sim, 1, { 1: CAST_E });
+        const cols = hellfireOf(sim, demzo.team);
+        const col = cols[1];
+        for (const c of cols) if (c !== col) sim.removeProjectile(c);
+        sim.spawnDivineAegis(gk);
+        const aegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis');
+        assert.ok(aegis, 'Aegis raised');
+        col.z = aegis.position.z - col.radius - 0.3;
+        return [sentBackSpeed(sim, col)];
+      },
+      HELLFIRE_SPEED * GK_DEFLECT_SPEED_MULT,
+    ),
+  ];
+
+  // God's Hand: its fall alone, landing GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / REQUIEM_SKELETON_SPEED_MULT in
+  const on = playGodsHand({ requiem: true, under: 'nobody' });
+  const off = playGodsHand({ requiem: false, under: 'nobody' });
+  const label = "God's Hand";
+  assertHandClock(on, M, label);
+  assertHandClock(off, 1, `${label}, Requiem OFF`);
+  close(on.land.elapsed, GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / M, `${label}: landing GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / ${M} after the cast`, DT);
+  close(off.land.elapsed, GODS_HAND_TELEGRAPH_SEC, `${label}, Requiem OFF: landing GODS_HAND_TELEGRAPH_SEC after the cast`);
+  assertCastAsEver(on, off, label);
+  return `x${M} (this build's REQUIEM_SKELETON_SPEED_MULT): his side only, his kit says so (${said.length}x); ON = ${M} x OFF for ${hurried.join(', ')}; God's Hand lands ${on.landAt} vs ${off.landAt} ticks after the cast (its raise, cast lock and cooldown as ever)`;
+}
+
+/**
+ * 21. Every Requiem pop beat reads REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC, whatever it is set to (`npm test` builds
+ * this suite again with it overridden, passing the value it set as `expected`): his side's planted attacks, a
+ * Sacred Sword (15) and a Tangled Yarn Patch (16), pop on that beat, and his kit says so.
+ */
+export function verifyRequiemPopInterval(expected = REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC): string {
+  const I = REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
+  assert.equal(I, expected, `REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC is ${expected} in this build`);
+  assert.ok(I > 0, 'A beat');
+  const beat = `popping out a Skeleton every ${Math.round(I * 100) / 100}s while they lie there`;
+  assert.ok(getWarriorDefinition('skelly_belly').ultimate.description.includes(beat), `His kit says "${beat}"`);
+  return [verifyRequiemPlantedSword(), verifyRequiemYarnPatch(), verifyRequiemUniversalSpawner(), `his kit: "${beat}"`].join('; ');
+}
+
+/** `source` with its comments blanked out, line breaks kept (strings and template literals untouched) */
+function blankComments(source: string): string {
+  let out = '';
+  let quote = '';
+  for (let i = 0; i < source.length; ) {
+    const c = source[i];
+    if (quote) {
+      const step = c === '\\' ? 2 : 1;
+      out += source.slice(i, i + step);
+      if (c === quote) quote = '';
+      i += step;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') {
+      quote = c;
+      out += c;
+      i += 1;
+      continue;
+    }
+    const next = source[i + 1];
+    if (c === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') i += 1;
+      continue;
+    }
+    if (c === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      const to = end < 0 ? source.length : end + 2;
+      out += source.slice(i, to).replace(/[^\n]/g, ' ');
+      i = to;
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * 22. No Requiem speed-up is written out as a number. REQUIEM_SKELETON_SPEED_MULT is set in one place, as a plain
+ * number, in skelly_belly_skills.ts; in the engine (comments aside) no line about Requiem or God's Hand, no line
+ * of a function named after either and nothing in God's Hand's clock (skills/godsHandTiming.ts) writes out its
+ * value, nor the one it was first tuned to, as a literal (an integer one only as a factor: `* n`, `n *`, `/ n`).
+ * A named tunable of something else may equal it, as may a Requiem duration (_SEC), but no other Requiem-named
+ * constant. God's Hand's fall runs on his side's multiplier in the sim, and the renderer draws it on the sim's
+ * own clock (godsHandProgressAge); no Requiem line of the suites writes the speed-up out either.
+ */
+function verifyRequiemMultAudit(): string {
+  const root = process.cwd();
+  const read = (file: string): string[] => blankComments(readFileSync(resolve(root, file), 'utf8')).split(/\r?\n/);
+  const engine = (readdirSync(resolve(root, 'src/engine'), { recursive: true }) as string[])
+    .map((file) => file.replace(/\\/g, '/'))
+    .filter((file) => /\.tsx?$/.test(file));
+  const CLOCK = 'skills/godsHandTiming.ts';
+  const HOME = 'warriors/constants/skelly_belly_skills.ts';
+  assert.ok(engine.includes('simulation.ts') && engine.includes(CLOCK) && engine.includes(HOME), 'Scanning the engine');
+  const sources = new Map(engine.map((file) => [file, read(`src/engine/${file}`)]));
+  const setAt = [...sources].flatMap(([file, lines]) =>
+    lines.flatMap((line, i) => (/\bREQUIEM_SKELETON_SPEED_MULT\s*=(?!=)/.test(line) ? [{ file, i }] : [])),
+  );
+  assert.equal(setAt.length, 1, `REQUIEM_SKELETON_SPEED_MULT is set in one place (${setAt.map((s) => `${s.file}:${s.i + 1}`).join(', ')})`);
+  assert.equal(setAt[0].file, HOME, 'in his own constants');
+  const definition = /^\s*export const REQUIEM_SKELETON_SPEED_MULT = (\d+(?:\.\d+)?);\s*$/.exec(sources.get(HOME)?.[setAt[0].i] ?? '');
+  assert.ok(definition, 'as a plain number');
+  // (read off the file, not this build: npm test also runs builds with it overridden)
+  const value = Number(definition[1]);
+  const FIRST_TUNING = 3 / 2;
+  const banned = [...new Set([value, FIRST_TUNING])];
+  const literal = /(?<![\w.$])(?:\d+\.\d*|\.\d+|\d+)(?:e[+-]?\d+)?(?![\w.])/gi;
+  /** The literals on a line that write out a banned speed-up (an integer one only as a factor) */
+  const hardCoded = (line: string): string[] =>
+    [...line.matchAll(literal)].flatMap((m) => {
+      const v = Number(m[0]);
+      if (!banned.includes(v)) return [];
+      if (!Number.isInteger(v)) return [m[0]];
+      const at = m.index ?? 0;
+      const before = line.slice(0, at).trimEnd();
+      const after = line.slice(at + m[0].length).trimStart();
+      const factor = (/[*/]$/.test(before) && !before.endsWith('**')) || (after.startsWith('*') && !after.startsWith('**'));
+      return factor ? [m[0]] : [];
+    });
+  const about = /requiem|gods_?hand/i;
+  const declared = /^(\s*)(?:(?:export|default|public|private|protected|static|async|override|function)\s+)*(\w*(?:requiem|godshand)\w*)\s*(?:<[^>]*>)?\s*\(/i;
+  const constant = /^\s*(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*=\s*-?[\d.]+(?:e[+-]?\d+)?\s*;\s*$/;
+  /** His own definition, a tunable of something else, or a Requiem duration */
+  const allowed = (line: string): boolean => {
+    const name = constant.exec(line)?.[1];
+    return name !== undefined && (name === 'REQUIEM_SKELETON_SPEED_MULT' || !name.includes('REQUIEM') || name.endsWith('_SEC'));
+  };
+  /** The lines in scope: about Requiem or God's Hand, in a function named after either, or God's Hand's clock */
+  const scoped = (file: string, lines: readonly string[]): number[] => {
+    const keep = new Set<number>();
+    lines.forEach((line, i) => {
+      if (file === CLOCK || about.test(line)) keep.add(i);
+      const decl = declared.exec(line);
+      if (!decl) return;
+      // Its body: from the line its block opens on (none if its declaration ends first) to its own closing brace
+      let open = -1;
+      for (let k = i; k < Math.min(lines.length, i + 12); k++) {
+        const code = lines[k].trim();
+        if (code.endsWith('{')) {
+          open = k;
+          break;
+        }
+        if (code.endsWith(';') || code.endsWith('}')) break;
+      }
+      if (open < 0) return;
+      for (let k = i; k < lines.length; k++) {
+        keep.add(k);
+        if (k > open && lines[k].startsWith(`${decl[1]}}`)) break;
+      }
+    });
+    return [...keep].sort((a, b) => a - b);
+  };
+  let engineLines = 0;
+  const found: string[] = [];
+  for (const [file, lines] of sources) {
+    for (const i of scoped(file, lines)) {
+      engineLines += 1;
+      if (allowed(lines[i])) continue;
+      for (const lit of hardCoded(lines[i])) found.push(`src/engine/${file}:${i + 1}: ${lit} in "${lines[i].trim()}"`);
+    }
+  }
+  assert.deepEqual(found, [], `A Requiem speed-up written out as a number in the engine:\n${found.join('\n')}`);
+
+  // God's Hand's fall: hurried by his side's multiplier in the sim, drawn on the sim's own clock
+  const pass1 = read('src/engine/skills/pass1Skills.ts').join('\n');
+  assert.ok(/\badvanceGodsHandFall\([^;]*\brequiemShotMult\(/.test(pass1), "God's Hand's fall runs on his side's multiplier (pass1Skills.ts)");
+  for (const file of ['src/scene/GodsHandLayer.tsx', 'src/scene/warriors/GodsKnightRig.tsx']) {
+    const src = read(file).join('\n');
+    assert.ok(
+      /import\s*\{[^}]*\bgodsHandProgressAge\b[^}]*\}\s*from\s*'(?:\.\.\/)+engine\/skills\/godsHandTiming'/.test(src) &&
+        /\bgodsHandProgressAge\(/.test(src),
+      `${file} draws God's Hand on the sim's own clock (godsHandProgressAge)`,
+    );
+  }
+
+  // Nor in the suites
+  let suiteLines = 0;
+  const inSuites: string[] = [];
+  for (const file of ['scripts/verify-team-play.ts', 'scripts/verify-skill-entity.ts']) {
+    read(file).forEach((line, i) => {
+      if (!/requiem/i.test(line)) return;
+      suiteLines += 1;
+      for (const lit of hardCoded(line)) inSuites.push(`${file}:${i + 1}: ${lit} in "${line.trim()}"`);
+    });
+  }
+  assert.deepEqual(inSuites, [], `A Requiem speed-up written out as a number in a suite:\n${inSuites.join('\n')}`);
+  return `REQUIEM_SKELETON_SPEED_MULT set once (= ${value}); no literal ${banned.join(' / ')} speed-up in ${engineLines} Requiem / God's Hand engine lines of ${engine.length} files, nor on ${suiteLines} Requiem lines of the suites; the fall on his side's multiplier, drawn on godsHandProgressAge`;
+}
+
+/**
+ * 23. Render: God's Hand under Requiem (godsHandRequiemVisuals.ts) wears the look on the sim's own record of it
+ * (its fall's pace while it falls, its payout once it has landed) and on the hand's own clock, the shares
+ * GodsHandLayer draws the fist with. Ghost skulls ride the fist down (round it and above it, streaming up off it
+ * longer the faster it falls) and swirl in and around the beam (GODS_HAND_REQUIEM_SWIRL_IN..OUT of its radius,
+ * within its height), all moving on the render clock; wisps trail the fist; a mist ring stands round the rune
+ * (GODS_HAND_REQUIEM_MIST_REACH) with tiny skulls circling on it. As it lands an impact ring rolls out from the
+ * rune to GODS_HAND_REQUIEM_RING_REACH times its reach over GODS_HAND_REQUIEM_RING_SEC, fading, the tiny skulls
+ * carried out on it, the swirl bursting outward and the riders flung up; all of it is gone at the end of the
+ * linger, and nothing shows at level 0. Less Animation holds it still with no wisps; an edge punch has no beam
+ * column, its skulls streaming back the way it came. On a real hurried hand, no impact ring shows before it lands.
+ */
+function verifyGodsHandRequiemRender(): string {
+  const M = REQUIEM_SKELETON_SPEED_MULT;
+  const R = GODS_HAND_RADIUS;
+  const H = GODS_HAND_BEAM_HEIGHT;
+  const RIDERS = GODS_HAND_REQUIEM_RIDERS;
+  const RING = GODS_HAND_REQUIEM_RING_SEC;
+  const LINGER = GODS_HAND_LINGER_SEC;
+  const report: string[] = [];
+
+  // Its look follows the sim's record of it
+  const reads = (state: string, data: Record<string, number | boolean>) => godsHandRequiemBoosted({ state, data });
+  assert.equal(reads('startup', {}), false, 'A hand nothing ever hurried: no look');
+  assert.equal(reads('startup', { pace: M, lead: DT }), true, 'Falling under Requiem: the look');
+  assert.equal(reads('startup', { pace: 1, lead: DT }), false, 'Requiem ended mid-fall (its pace back to 1): the look dissolves');
+  assert.equal(reads('fading', { pace: M, lead: DT, requiemPaid: true }), true, 'Landed under Requiem (paid out): kept through its linger');
+  assert.equal(reads('fading', { pace: M, lead: DT }), false, 'Landed with nothing paid: gone');
+
+  /** A slam's frame at progress age `age`, its shares as GodsHandLayer takes them (the fist from near the beam's top) */
+  const top = H - 0.5;
+  const frame = (age: number, over: Partial<GodsHandRequiemFrame> = {}): GodsHandRequiemFrame => {
+    const launch = Math.max(0, Math.min(1, (age - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
+    const after = Math.max(0, age - GODS_HAND_TELEGRAPH_SEC);
+    return {
+      level: 1,
+      slam: true,
+      raise: Math.min(1, age / GODS_HAND_RAISE_SEC),
+      launch,
+      after,
+      fade: 1 - Math.min(1, after / LINGER),
+      fistX: 0,
+      fistY: after > 0 ? 0.6 : top - (top - 0.6) * launch ** 3,
+      reach: R,
+      edge: 0,
+      t: 0.8,
+      phase: 1.7,
+      lessAnim: false,
+      ...over,
+    };
+  };
+  /** `after` seconds into its linger */
+  const landed = (after: number, over: Partial<GodsHandRequiemFrame> = {}): GodsHandRequiemFrame =>
+    frame(GODS_HAND_TELEGRAPH_SEC, { after, fade: 1 - Math.min(1, after / LINGER), ...over });
+  const skulls = (f: GodsHandRequiemFrame) => Array.from({ length: GODS_HAND_REQUIEM_SKULLS }, (_, k) => godsHandRequiemSkull(k, f));
+  const wisps = (f: GodsHandRequiemFrame) => Array.from({ length: GODS_HAND_REQUIEM_WISPS }, (_, w) => godsHandRequiemWisp(w, f));
+  const rims = (f: GodsHandRequiemFrame) => {
+    const rings = godsHandRequiemRings(f);
+    return Array.from({ length: GODS_HAND_REQUIEM_RIM_SKULLS }, (_, j) => godsHandRequiemRimSkull(j, f, rings));
+  };
+  const across = (s: { x: number; z: number }) => Math.hypot(s.x, s.z);
+  const shown = (sprites: readonly { opacity: number }[]) => sprites.filter((s) => s.opacity > 0).length;
+  type At = { x: number; y: number; z: number };
+  const moved = (a: At, b: At) => a.x !== b.x || a.y !== b.y || a.z !== b.z;
+
+  // Level 0 draws nothing
+  const fallAge = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / 2;
+  for (const f of [frame(fallAge, { level: 0 }), landed(RING / 2, { level: 0 })]) {
+    assert.equal(shown([...skulls(f), ...wisps(f), ...rims(f)]), 0, 'Level 0: no ghost skull, wisp or tiny skull');
+    const rings = godsHandRequiemRings(f);
+    assert.ok(rings.mistOpacity === 0 && rings.shockOpacity === 0 && rings.column === 0, 'Level 0: no ring, no mist');
+  }
+
+  // Mid-fall: riders round the fist and above it, the swirl in and around the beam, all moving on the render clock
+  const mid = frame(fallAge);
+  {
+    const all = skulls(mid);
+    all.slice(0, RIDERS).forEach((s, k) => {
+      assert.ok(s.opacity > 0, `Rider ${k}: shown`);
+      assert.ok(s.y > mid.fistY, `Rider ${k}: streaming up off the fist`);
+      const r = Math.hypot(s.x - mid.fistX, s.z);
+      assert.ok(r >= 0.5 && r <= 1.5, `Rider ${k}: swirling round it (${r.toFixed(2)} out)`);
+    });
+    const swirl = all.slice(RIDERS);
+    swirl.forEach((s, k) => {
+      const share = across(s) / R;
+      assert.ok(
+        share >= GODS_HAND_REQUIEM_SWIRL_IN - 1e-9 && share <= GODS_HAND_REQUIEM_SWIRL_OUT + 1e-9,
+        `Swirl skull ${k}: in and around the beam (${share.toFixed(2)} of its radius)`,
+      );
+      assert.ok(s.y >= -0.1 && s.y <= H + 0.1, `Swirl skull ${k}: within the beam's height (${s.y.toFixed(2)})`);
+    });
+    assert.ok(shown(swirl) >= swirl.length / 2, `Most of the swirl shows (${shown(swirl)}/${swirl.length})`);
+    const trail = wisps(mid);
+    trail.forEach((s, w) => assert.ok(s.opacity > 0 && s.y > mid.fistY, `Wisp ${w}: trailing up off the fist`));
+    const later = frame(fallAge, { t: mid.t + 0.1 });
+    skulls(later).forEach((s, k) => assert.ok(moved(s, all[k]), `Skull ${k}: moving on the render clock`));
+    wisps(later).forEach((s, w) => assert.ok(moved(s, trail[w]), `Wisp ${w}: moving on the render clock`));
+    // Streaming longer the faster it falls
+    const early = frame(GODS_HAND_RAISE_SEC + 0.2 * GODS_HAND_LAUNCH_SEC);
+    const late = frame(GODS_HAND_RAISE_SEC + 0.9 * GODS_HAND_LAUNCH_SEC);
+    for (let k = 0; k < RIDERS; k++) {
+      const lag = (f: GodsHandRequiemFrame) => godsHandRequiemSkull(k, f).y - f.fistY;
+      assert.ok(lag(late) > lag(early), `Rider ${k}: streaming further up off it late in the fall`);
+    }
+    for (let w = 0; w < GODS_HAND_REQUIEM_WISPS; w++) {
+      assert.ok(godsHandRequiemWisp(w, late).h > godsHandRequiemWisp(w, early).h, `Wisp ${w}: trailing longer late in the fall`);
+    }
+    report.push(`mid-fall: ${RIDERS} riders round and above the fist, ${shown(swirl)}/${swirl.length} swirl skulls in the beam, ${trail.length} wisps, all moving, trailing longer as it speeds up`);
+  }
+
+  // The mist ring round the rune and its tiny skulls; the impact ring once it lands
+  {
+    const rings = godsHandRequiemRings(mid);
+    assert.ok(
+      Math.abs(rings.mistRadius - GODS_HAND_REQUIEM_MIST_REACH * R) <= 0.05 * R,
+      `The mist ring round the rune (${(rings.mistRadius / R).toFixed(2)} of its reach)`,
+    );
+    assert.ok(rings.mistOpacity > 0 && rings.column > 0, 'The mist ring shows, teal mist in the beam');
+    assert.equal(rings.shockOpacity, 0, 'No impact ring before it lands');
+    rims(mid).forEach((s, j) => {
+      close(across(s), rings.mistRadius, `Tiny skull ${j}: circling on the mist ring`);
+      assert.ok(s.opacity > 0, `Tiny skull ${j}: glowing`);
+    });
+    const ring = (after: number) => godsHandRequiemRings(landed(after));
+    const first = ring(1e-4);
+    assert.ok(first.shockOpacity > 0, 'As it lands an impact ring rolls out');
+    close(first.shockRadius, R, 'from the rune', 0.01 * R);
+    const half = ring(RING / 2);
+    assert.ok(half.shockRadius > first.shockRadius && half.shockOpacity < first.shockOpacity, 'growing as it fades');
+    const out = landed(RING / 2);
+    const outRings = godsHandRequiemRings(out);
+    rims(out).forEach((s, j) => {
+      close(across(s), outRings.shockRadius, `Tiny skull ${j}: carried out on the impact ring`);
+      close(s.opacity, outRings.shockOpacity, `Tiny skull ${j}: fading with it`);
+    });
+    const done = ring(RING);
+    close(done.shockRadius, GODS_HAND_REQUIEM_RING_REACH * R, 'out to GODS_HAND_REQUIEM_RING_REACH times its reach by GODS_HAND_REQUIEM_RING_SEC');
+    close(done.shockOpacity, 0, 'and faded out');
+    assert.ok(RING <= LINGER, 'within the linger');
+    report.push(`mist ring with ${GODS_HAND_REQUIEM_RIM_SKULLS} tiny skulls; the impact ring rolling ${GODS_HAND_REQUIEM_RING_REACH}x out over ${RING}s, fading, carrying them`);
+  }
+
+  // Landing: the swirl bursts outward, the riders flung up, the wisps unfurled; all of it gone at the end of the linger
+  {
+    const meanOut = (f: GodsHandRequiemFrame) => skulls(f).slice(RIDERS).reduce((sum, s) => sum + across(s), 0) / (GODS_HAND_REQUIEM_SKULLS - RIDERS);
+    const burst = landed(LINGER / 2);
+    assert.ok(meanOut(burst) > meanOut(mid), 'The swirl bursts outward as it lands');
+    for (let k = 0; k < RIDERS; k++) {
+      assert.ok(godsHandRequiemSkull(k, burst).y > godsHandRequiemSkull(k, landed(0)).y, `Rider ${k}: flung up as it lands`);
+    }
+    wisps(burst).forEach((s, w) => assert.ok(s.opacity > 0 && across(s) > R, `Wisp ${w}: unfurled over the turf round the rune`));
+    const end = landed(LINGER);
+    assert.equal(shown([...skulls(end), ...wisps(end), ...rims(end)]), 0, 'Gone at the end of the linger: no skull, wisp or tiny skull');
+    const endRings = godsHandRequiemRings(end);
+    assert.ok(endRings.mistOpacity === 0 && endRings.shockOpacity === 0 && endRings.column === 0, 'nor any ring or mist');
+  }
+
+  // Less Animation holds it still, with no wisps (the riders still ride the fist down); an edge punch has no column
+  {
+    const still = (t: number) => frame(fallAge, { lessAnim: true, t });
+    assert.deepEqual(skulls(still(0.3)), skulls(still(1.9)), 'Less Animation: the ghost skulls hold still on the render clock');
+    assert.deepEqual(rims(still(0.3)), rims(still(1.9)), 'and the tiny skulls');
+    assert.deepEqual(godsHandRequiemRings(still(0.3)), godsHandRequiemRings(still(1.9)), 'and the rings');
+    assert.equal(shown(wisps(still(0.3))), 0, 'no wisps');
+    skulls(still(0.3))
+      .slice(0, RIDERS)
+      .forEach((s, k) => assert.ok(s.opacity > 0 && s.y > mid.fistY, `Rider ${k}: still riding the fist down`));
+    for (const edge of [-1, 1] as const) {
+      const punch = frame(fallAge, { slam: false, edge, reach: GODS_HAND_PUNCH_HALF_WIDTH, fistX: -edge * 2, fistY: 0.95 });
+      assert.equal(godsHandRequiemRings(punch).column, 0, 'An edge punch has no beam column');
+      for (let k = 0; k < RIDERS; k++) {
+        const s = godsHandRequiemSkull(k, punch);
+        assert.ok(s.opacity > 0 && (s.x - punch.fistX) * edge > 0, `Punch rider ${k}: streaming back the way it came`);
+      }
+    }
+  }
+
+  // On a real hurried hand, the sim's own clock: no impact ring while it falls, rolling out once it has landed
+  {
+    const play = playGodsHand({ requiem: true, under: 'nobody' });
+    for (const t of play.ticks.filter((t) => t.at < play.landAt)) {
+      assert.equal(godsHandRequiemRings(frame(t.age)).shockOpacity, 0, `No impact ring while it falls (live tick ${t.at})`);
+    }
+    close(frame(play.land.age).launch, 1, 'The fist drawn down on the impact tick', 1e-5);
+    const next = play.ticks.find((t) => t.at === play.landAt + 1);
+    assert.ok(next && godsHandRequiemRings(frame(next.age)).shockOpacity > 0, 'The impact ring rolling out once it has landed');
+    assert.ok(play.ticks.every((t) => t.boosted), 'Wearing the look from the cast through its linger');
+    report.push(`on the sim's clock: landing on live tick ${play.landAt}, no ring before`);
+  }
+  return `God's Hand's Requiem look: ${report.join('; ')}`;
+}
+
+/**
+ * 24. Universal Requiem 1-Spawner Rule (dynamic closest-to-base swapping + hard cap of 1):
+ * eligible allied spawners on the court (Bone Wall, planted Sacred Sword, Tangled Yarn Patch, active
+ * Sunray beam tip, and Winion) share one countdown (skellyRequiemPopTimer) and one alternating left/right
+ * parity (skellyRequiemPopSide). Only the spawner closest to the enemy's baseline actively ticks and
+ * spawns 1 Skeleton per REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC. Moving/adding a closer spawner or expiring
+ * the closest one immediately swaps the active spawn point while preserving accumulated timer progress
+ * (never resetting to 0 or double-spawning, no Skull Marker on expiry, deterministic tie-breaking, and
+ * zero rngState draws).
+ */
+export function verifyRequiemUniversalSpawner(): string {
+  const I = REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
+  const report: string[] = [];
+
+  // (a) Allied Winion alone is an eligible Requiem spawner (even Winions!)
+  {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'witch', 'cat']);
+    const [, boar, witch, cat] = f;
+    witch.x = 1.5;
+    boar.x = -3.5;
+    cat.x = -4.2;
+    toughen(boar, cat);
+    assert.ok(sim.summonWinion(witch), 'Witch summons a Winion');
+    const w = sim.getState().winions.find((x) => x.active && ownerSlotOf(x) === witch.id)!;
+    w.attackTimer = 999;
+    sim.getState().projectiles.length = 0;
+    const rngBefore = sim.getState().rngState;
+    const pops = popsOver(sim, skelly, popDue(2));
+    assert.equal(pops.length, 2, 'Winion pops 2 Skeletons over 2 intervals');
+    assertPopBeat(pops, { x: w.x, z: w.z, halfWidth: w.radius }, skelly, 'Allied Winion spawner');
+    assertPopsFrom(pops, 'winion', w.id, 'Allied Winion spawner');
+    assert.equal(sim.getState().rngState, rngBefore, 'Winion spawner pops draw 0 rng');
+    // Killing the Winion stops spawns cleanly with no Skull Marker
+    const skullsBefore = skullsOf(sim, skelly.id).length;
+    w.active = false;
+    w.hp = 0;
+    assert.equal(popsOver(sim, skelly, popDue(1) + 5).length, 0, 'Dead Winion stops spawning');
+    assert.equal(skelly.skellyRequiemSpawner, null, 'Spawner unbound after Winion dies');
+    assert.equal(skullsOf(sim, skelly.id).length, skullsBefore, 'No Skull Marker when Winion expires/dies');
+    report.push(`Winion spawner: 2 pops on ${I}s beat, 0 rng, clean stop`);
+  }
+
+  // (b) Dynamic closest-to-base swap + timer preservation + fallback on expiry (Bone Wall <-> Winion <-> Sunray)
+  {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'witch', 'cat']);
+    const [, boar, witch, cat] = f;
+    skelly.x = -2.0;
+    witch.x = 2.0;
+    boar.x = -4.5;
+    cat.x = 4.5;
+    toughen(boar, cat);
+    // Step 1: Bone Wall stands at z = +1 (Team A enemy baseline is P2_BASELINE_Z = -6.2)
+    sim.toggleSkellyRequiem(skelly); // OFF briefly to summon Bone Wall
+    skelly.skellyHandsLockTimer = 0;
+    skelly.ultCooldown = 0;
+    assert.ok(sim.summonBoneWall(skelly), 'Bone Wall raised');
+    const wall = sim.getState().boneWalls.find((bw) => bw.active && ownerSlotOf(bw) === skelly.id)!;
+    wall.maxDuration = 999;
+    sim.toggleSkellyRequiem(skelly); // Back ON
+    const rngStart = sim.getState().rngState;
+    const part = Math.max(2, Math.floor(popDue(1) / 2));
+    assert.equal(popsOver(sim, skelly, part).length, 0, 'Partway through first beat: no pop yet');
+    assert.equal(skelly.skellyRequiemSpawner, 'bone_wall', 'Bone Wall bound initially');
+    assertPopClock(skelly, part, 'Bone Wall accumulated timer progress');
+
+    // Step 2: Closer Winion appears ahead of Bone Wall (z = -2.5 vs wall z = +1) -> swaps immediately!
+    assert.ok(sim.summonWinion(witch), 'Witch summons closer Winion');
+    const winion = sim.getState().winions.find((w) => w.active && ownerSlotOf(w) === witch.id)!;
+    winion.z = -2.5;
+    winion.x = 1.2;
+    winion.attackTimer = 999;
+    sim.getState().projectiles.length = 0;
+    // Exactly remaining ticks finish the beat at the Winion's position (no timer reset, no double-spawn)
+    const swapPop = popsOver(sim, skelly, nextPopIn(part));
+    assert.equal(skelly.skellyRequiemSpawner, 'winion', 'Swapped immediately to closer Winion');
+    assert.equal(skelly.skellyRequiemSpawnerId, winion.id, 'Bound to the closer Winion id');
+    assert.equal(swapPop.length, 1, 'Exactly 1 pop on carried beat (no double-spawn on swap)');
+    assertPopBeat(swapPop, { x: winion.x, z: winion.z, halfWidth: winion.radius }, skelly, 'Swapped Winion', part);
+    assertPopsFrom(swapPop, 'winion', winion.id, 'Swapped Winion');
+
+    // Step 3: Run partway into second beat, then expire the closer Winion -> immediate fallback to Bone Wall!
+    const head1 = popDue(1);
+    const part2 = Math.max(2, Math.floor(popDue(1) / 3));
+    assert.equal(popsOver(sim, skelly, part2).length, 0, 'Partway into second beat on Winion');
+    const skullsBeforeDrop = skullsOf(sim, skelly.id).length;
+    winion.active = false;
+    winion.hp = 0;
+    const fallbackPop = popsOver(sim, skelly, nextPopIn(head1 + part2));
+    assert.equal(skelly.skellyRequiemSpawner, 'bone_wall', 'Fell back immediately to Bone Wall');
+    assert.equal(skelly.skellyRequiemSpawnerId, wall.id, 'Bound back to Bone Wall id');
+    assert.equal(fallbackPop.length, 1, 'Exactly 1 pop on carried beat after fallback');
+    assertPopBeat(fallbackPop, { x: wall.x, z: wall.z, halfWidth: wall.halfWidth }, skelly, 'Fallback Bone Wall', head1 + part2);
+    assertPopsFrom(fallbackPop, 'bone_wall', wall.id, 'Fallback Bone Wall');
+    assert.equal(skullsOf(sim, skelly.id).length, skullsBeforeDrop, 'Expiring spawner leaves no Skull Marker');
+    assert.equal(sim.getState().rngState, rngStart, 'Dynamic swap & fallback draw 0 rng');
+    report.push('dynamic swap Bone Wall -> closer Winion -> fallback Bone Wall preserves timer & parity');
+  }
+
+  // (c) Hard cap of 1 active spawner across Bone Wall + planted Sacred Sword, Yarn Patch, and Sunray tip + deterministic tie-break
+  {
+    // Bone Wall (z = +1) vs planted Sacred Sword (z = -6.5 -> clamped to -6.2) -> only Sacred Sword pops (1 per interval!)
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'gods_knight', 'cat']);
+    const [, boar, gk, cat] = f;
+    skelly.x = -2.0;
+    gk.x = 1.5;
+    boar.x = -4.5;
+    cat.x = -3.0;
+    toughen(boar, cat);
+    sim.toggleSkellyRequiem(skelly);
+    skelly.skellyHandsLockTimer = 0;
+    skelly.ultCooldown = 0;
+    assert.ok(sim.summonBoneWall(skelly), 'Bone Wall raised');
+    const wall = sim.getState().boneWalls.find((bw) => bw.active && ownerSlotOf(bw) === skelly.id)!;
+    wall.maxDuration = 999;
+    const sword = throwSacredSword(sim, gk);
+    sword.groundTimer = 999;
+    flySword(sim, sword, skelly);
+    sim.toggleSkellyRequiem(skelly);
+    const pops = popsOver(sim, skelly, popDue(2));
+    assert.equal(pops.length, 2, 'Universal 1-spawner cap: only 2 pops across 2 intervals with Bone Wall + Sacred Sword both up');
+    assertPopsFrom(pops, 'sword', sword.id, 'Closest spawner (planted Sacred Sword) wins over Bone Wall');
+    // Deterministic tie-break: put Bone Wall at exact same z as sword -> kind priority (bone_wall before sword) wins deterministically
+    wall.z = P2_BASELINE_Z;
+    stepTicks(sim, 1);
+    assert.equal(skelly.skellyRequiemSpawner, 'bone_wall', 'Deterministic tie-break: equal distance picks bone_wall over sword');
+    // Two Bone Walls at identical z -> lowest entity id wins deterministically
+    wall.z = 1.0;
+    const wall2 = sim.getState().boneWalls.find((bw) => !bw.active && bw.ownerTeam === skelly.team)!;
+    wall2.active = true;
+    wall2.wallBroken = false;
+    wall2.id = wall.id + 50;
+    wall2.ownerSlot = skelly.id;
+    wall2.x = 2.0;
+    wall2.z = P2_BASELINE_Z;
+    wall2.halfWidth = BONE_WALL_HALF_WIDTH;
+    wall2.halfDepth = BONE_WALL_HALF_DEPTH;
+    wall2.hp = 15;
+    wall2.maxHp = 15;
+    wall2.maxDuration = 999;
+    wall.z = P2_BASELINE_Z;
+    stepTicks(sim, 1);
+    assert.equal(skelly.skellyRequiemSpawnerId, wall.id, 'Deterministic tie-break: equal kind & z picks lowest entity id');
+    report.push('1-spawner cap across Bone Wall + Sword + deterministic tie-break');
+  }
+
+  // (d) Bone Wall + Cat Yarn Patch + Sunray tip: closest wins, hard cap of 1
+  {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'cat', 'witch']);
+    const [, boar, cat, witch] = f;
+    skelly.x = -2.5;
+    boar.x = 1.5;
+    cat.x = 1.5;
+    witch.x = -4.5;
+    toughen(boar, witch);
+    sim.toggleSkellyRequiem(skelly);
+    skelly.skellyHandsLockTimer = 0;
+    skelly.ultCooldown = 0;
+    assert.ok(sim.summonBoneWall(skelly), 'Bone Wall raised');
+    const wall = sim.getState().boneWalls.find((bw) => bw.active && ownerSlotOf(bw) === skelly.id)!;
+    wall.maxDuration = 999;
+    scenarioPrivates(sim).throwCatYarnLob(cat);
+    stepUntil(sim, 60, () => cat.yarnPatchTimer > 0);
+    cat.yarnPatchTimer = 999;
+    boar.x = -4.5;
+    sim.toggleSkellyRequiem(skelly);
+    const pops = popsOver(sim, skelly, popDue(2));
+    assert.equal(pops.length, 2, 'Universal 1-spawner cap: only 2 pops across 2 intervals with Bone Wall + Yarn Patch');
+    assertPopsFrom(pops, 'yarn_patch', cat.id, 'Closer Yarn Patch wins over Bone Wall');
+  }
+  {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'sun', 'witch']);
+    const [, boar, sun, witch] = f;
+    skelly.x = -3.0;
+    sun.x = 2.0;
+    boar.x = -4.5;
+    witch.x = -4.0;
+    toughen(boar, witch);
+    sim.toggleSkellyRequiem(skelly);
+    skelly.skellyHandsLockTimer = 0;
+    skelly.ultCooldown = 0;
+    assert.ok(sim.summonBoneWall(skelly), 'Bone Wall raised');
+    const wall = sim.getState().boneWalls.find((bw) => bw.active && ownerSlotOf(bw) === skelly.id)!;
+    wall.maxDuration = 999;
+    sun.ultCooldown = 0;
+    stepTicks(sim, 1, { 2: CAST_E });
+    sim.toggleSkellyRequiem(skelly);
+    const pops = popsOver(sim, skelly, popDue(2));
+    assert.equal(pops.length, 2, 'Universal 1-spawner cap: only 2 pops across 2 intervals with Bone Wall + Sunray tip');
+    assertPopsFrom(pops, 'sunray', sun.id, 'Closer Sunray beam tip wins over Bone Wall');
+    report.push('1-spawner cap across Bone Wall + Yarn Patch + Sunray tip');
+  }
+
+  return `Universal 1-spawner: ${report.join('; ')}`;
+}
+
+/**
+ * 25. Sunray + Requiem synergy (gameplay + visuals), Requiem Linger (REQUIEM_QW_UNLOCK_SEC),
+ * and smooth toggle-off fade-out across all Requiem instances (skeletons, spawner marker/ghost,
+ * Sunray spectral overlay, and fizzled Requiem payout hops).
+ */
+export function verifyRequiemSunrayAndLingerFade(): string {
+  const M = REQUIEM_SKELETON_SPEED_MULT;
+  const LINGER = lingerSteps();
+  const report: string[] = [];
+
+  // (a) Sunray + Requiem gameplay: steering scales dynamically by REQUIEM_SKELETON_SPEED_MULT;
+  // damage per tick, channel duration, and cooldown are unchanged; beam tip spawns clamped skeletons
+  {
+    const runSunray = (requiem: boolean) => {
+      const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'sun', 'cat'], requiem);
+      const [, boar, sun, cat] = f;
+      skelly.x = -4.0;
+      sun.x = 0;
+      boar.x = 0;
+      boar.hideState = 'off';
+      boar.hideArmor = 0;
+      cat.x = -4.5;
+      toughen(boar, cat);
+      sun.ultCooldown = 0;
+      stepTicks(sim, 1, { 2: CAST_E });
+      assert.ok(sun.sunrayTimer > 0, 'Sunray started');
+      // Steer right for 1 tick (check steering delta), then return to boar to measure Sunray damage ticks & full duration
+      const xBefore = sun.sunrayX;
+      stepTicks(sim, 1, { 2: { ...IDLE, moveX: 1 } });
+      const steerDelta = sun.sunrayX - xBefore;
+      sun.sunrayX = boar.x;
+      let fireTicks = 2;
+      const sunrayDmgs: number[] = [];
+      const pops: RequiemPop[] = [];
+      for (let guard = 0; guard < 400 && sun.sunrayTimer > 0; guard++) {
+        const tick = sim.getState().tick;
+        const step = stepTicks(sim, 1);
+        if (sim.getState().tick === tick) continue;
+        fireTicks += 1;
+        for (const e of step) {
+          if (e.type === 'hit' && e.damageType === 'lingering' && e.target === boar.team) {
+            sunrayDmgs.push(e.damage);
+          }
+        }
+        for (const e of revivesOf(step)) {
+          if (e.spawner === 'sunray') {
+            const skel = skeletonsOf(sim, skelly.id)[0];
+            pops.push({ at: fireTicks, x: e.x, z: e.z, spawner: e.spawner, spawnerId: e.spawnerId, draws: 0, skel, pool: 0 });
+          }
+        }
+      }
+      assert.equal(sun.sunrayTimer, 0, 'Sunray finished');
+      return { steerDelta, fireTicks, sunrayDmgs, cooldown: sun.ultCooldown, pops };
+    };
+    const on = runSunray(true);
+    const off = runSunray(false);
+    close(off.steerDelta, SUNRAY_STEER_SPEED * DT, 'Sunray OFF: base steering speed');
+    close(on.steerDelta, off.steerDelta * M, `Sunray ON: steering speed scales dynamically by ${M}x`);
+    assert.equal(on.fireTicks, off.fireTicks, 'Sunray channel duration unchanged under Requiem');
+    close(on.fireTicks * DT, SUNRAY_DURATION_SEC, 'Sunray duration equals SUNRAY_DURATION_SEC', DT + 1e-9);
+    close(on.cooldown, SUNRAY_COOLDOWN_SEC, 'Sunray cooldown equals SUNRAY_COOLDOWN_SEC', DT + 1e-9);
+    close(off.cooldown, SUNRAY_COOLDOWN_SEC, 'Sunray OFF cooldown equals SUNRAY_COOLDOWN_SEC', DT + 1e-9);
+    assert.deepEqual(on.sunrayDmgs, off.sunrayDmgs, 'Sunray damage per tick & tick count unchanged under Requiem');
+    assert.ok(on.sunrayDmgs.length > 0 && on.sunrayDmgs[0] === sunrayTickDamage(0), 'Sunray ticks match sunrayTickDamage');
+    assert.ok(on.pops.length >= Math.floor(SUNRAY_DURATION_SEC / REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC) - 1, `Sunray tip popped skeletons (${on.pops.length})`);
+    assert.equal(off.pops.length, 0, 'Sunray OFF: 0 beam-tip spawns');
+
+    // Beam tip steered to side wall: spawns clamped inside court walls & baselines; KO stops spawns immediately
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'sun', 'cat']);
+    const [, boar, sun, cat] = f;
+    skelly.x = -4.0;
+    sun.x = COURT_2V2.playerMaxX;
+    boar.x = -4.5;
+    cat.x = -3.5;
+    toughen(boar, cat);
+    sun.ultCooldown = 0;
+    stepTicks(sim, 1, { 2: CAST_E });
+    sun.sunrayX = COURT_2V2.playerMaxX;
+    const beam = fighterSunrayBeam(sun, undefined, COURT_2V2.halfWidth);
+    const tipX = beam.startX + beam.dirX * beam.length;
+    const tipZ = beam.startZ + beam.dirZ * beam.length;
+    const clampedPops = popsOver(sim, skelly, popDue(2));
+    assert.equal(clampedPops.length, 2, 'Clamped Sunray beam tip pops 2 skeletons');
+    for (const p of clampedPops) {
+      assert.ok(Math.abs(p.x) <= COURT_2V2.halfWidth - SKELETON_RADIUS + 1e-9, 'Beam tip spawn clamped inside side walls');
+      assert.ok(p.z >= P2_BASELINE_Z - 1e-9 && p.z <= P1_BASELINE_Z + 1e-9, 'Beam tip spawn clamped inside baselines');
+      assert.equal(p.spawner, 'sunray');
+      assert.equal(p.spawnerId, sun.id);
+    }
+    assertPopBeat(clampedPops, { x: tipX, z: tipZ, halfWidth: SUNRAY_HALF_WIDTH }, skelly, 'Clamped Sunray tip', 1);
+    // KO Skelly Belly -> beam-tip spawns stop immediately
+    skelly.hp = 1;
+    ballAt(sim, boar, skelly.x, skelly, 0.2);
+    stepUntil(sim, 30, () => skelly.hp <= 0);
+    assert.equal(skelly.hp, 0, 'Skelly Belly KO');
+    assert.equal(skelly.skellyRequiemSpawner, null, 'KO unbinds spawner at once');
+    assert.equal(popsOver(sim, skelly, popDue(1) + 5).length, 0, 'KO Skelly Belly: 0 beam-tip spawns');
+    report.push(`Sunray+Requiem: steer x${M}, duration/CD/ticks unchanged, clamped beam-tip spawns, KO stops`);
+  }
+
+  // (b) Requiem Linger (REQUIEM_QW_UNLOCK_SEC): ALL effects persist during linger and stop cleanly after
+  {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'sun', 'cat']);
+    const [, boar, sun, cat] = f;
+    skelly.x = -3.5;
+    sun.x = 1.5;
+    boar.x = -4.5;
+    cat.x = -3.0;
+    toughen(boar, cat);
+    // Setup: 1 ready skull, 1 skeleton, 1 active Sunray, 1 allied shot in flight
+    const skull = sim.getState().skulls.find((s) => !s.active && s.ownerTeam === skelly.team)!;
+    skull.active = true;
+    skull.id = 9001;
+    skull.ownerSlot = skelly.id;
+    skull.x = 0;
+    skull.z = 2.0;
+    skull.state = 'skull';
+    skull.transitionTimer = 0;
+    skull.airTimer = 0;
+    skull.airSec = 0;
+    skull.lifeTimer = 10;
+    // Put revive timer & spawner timer so BOTH trigger mid-linger!
+    skelly.skellyReviveTimer = Math.min(REQUIEM_REVIVE_INTERVAL_SEC, REQUIEM_QW_UNLOCK_SEC * 0.5);
+    skelly.skellyRequiemPopTimer = Math.min(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC, REQUIEM_QW_UNLOCK_SEC * 0.6);
+    scenarioPrivates(sim).spawnSkeleton(skelly.id, 0, 2.5, 'q', false, 0);
+    const runner = skeletonsOf(sim, skelly.id)[0];
+    sun.ultCooldown = 0;
+    stepTicks(sim, 1, { 2: CAST_E });
+    const orb = sim.spawnStandardAttack(sun);
+    // Toggle Requiem OFF -> enters REQUIEM_QW_UNLOCK_SEC linger!
+    sim.toggleSkellyRequiem(skelly);
+    assert.equal(skelly.skellyRequiem, false, 'Requiem toggled OFF');
+    close(skelly.skellyHandsLockTimer, REQUIEM_QW_UNLOCK_SEC, 'Linger matches REQUIEM_QW_UNLOCK_SEC');
+    assert.equal(requiemInEffect(skelly), true, 'requiemInEffect true during linger');
+
+    // Measure first linger tick: skeleton speed, shot speed, Sunray steer all boosted!
+    const skelX0 = runner.x;
+    const skelZ0 = runner.z;
+    const sunX0 = sun.sunrayX;
+    const orbZ0 = orb.z;
+    stepTicks(sim, 1, { 2: { ...IDLE, moveX: 1 } });
+    close(Math.hypot(runner.x - skelX0, runner.z - skelZ0), SKELETON_SPEED * M * DT, 'Linger: skeleton speed stays boosted');
+    close(Math.abs(orb.z - orbZ0), STANDARD_ATTACK_SPEED * M * DT, 'Linger: shot speed stays boosted');
+    close(sun.sunrayX - sunX0, SUNRAY_STEER_SPEED * M * DT, 'Linger: Sunray steering stays boosted');
+
+    // Finish remaining live linger ticks (ignoring any hitstop freeze from orb2's impact):
+    // both skull revive AND spawner pop happen during linger, plus termination payout!
+    const orb2 = ballAt(sim, sun, boar.x, boar, 0.5, STANDARD_ATTACK_SPEED);
+    let revivedInLinger = 0;
+    let poppedInLinger = 0;
+    let paidInLinger = 0;
+    let liveLingerTicks = 1; // 1st linger tick stepped above
+    for (let guard = 0; guard < LINGER + 30 && liveLingerTicks < LINGER; guard++) {
+      const tickBefore = sim.getState().tick;
+      const step = stepTicks(sim, 1);
+      if (sim.getState().tick !== tickBefore) liveLingerTicks += 1;
+      for (const e of revivesOf(step)) {
+        if (e.team === skelly.team) {
+          if (e.spawner) poppedInLinger += 1;
+          else revivedInLinger += 1;
+        }
+      }
+      paidInLinger += requiemEnds(step).filter((e) => e.team === skelly.team).length;
+    }
+    assert.equal(liveLingerTicks, LINGER, 'Stepped all live linger ticks');
+    assert.ok(skelly.skellyHandsLockTimer > 0, 'Still lingering on last live linger tick');
+    assert.equal(revivedInLinger, 1, 'Linger: Skull Marker revived during linger');
+    assert.equal(poppedInLinger, 1, 'Linger: spawner popped Skeleton during linger');
+    assert.equal(paidInLinger, 1, 'Linger: termination payout triggered during linger');
+    assert.equal(orb2.requiemSpawnUsed, true, 'Linger: requiemSpawnUsed respected (single trigger)');
+
+    // One tick after linger ends: everything stops cleanly!
+    const skelX1 = runner.x;
+    const skelZ1 = runner.z;
+    const sunX1 = sun.sunrayX;
+    stepTicks(sim, 1, { 2: { ...IDLE, moveX: 1 } });
+    assert.equal(skelly.skellyHandsLockTimer, 0, 'Linger expired');
+    assert.equal(requiemInEffect(skelly), false, 'requiemInEffect false after linger');
+    assert.equal(skelly.skellyRequiemSpawner, null, 'Spawner unbound after linger');
+    close(Math.hypot(runner.x - skelX1, runner.z - skelZ1), SKELETON_SPEED * DT, 'After linger: skeleton back to base speed');
+    close(sun.sunrayX - sunX1, SUNRAY_STEER_SPEED * DT, 'After linger: Sunray back to base steering');
+    const orb3 = sim.spawnStandardAttack(sun);
+    assert.equal(orb3.requiemMult, undefined, 'After linger: new shots unboosted');
+    assert.equal(popsOver(sim, skelly, popDue(1) + 5).length, 0, 'After linger: 0 further spawns');
+    report.push(`Requiem linger (${LINGER} ticks = ${REQUIEM_QW_UNLOCK_SEC}s): speed, steer, revive, pop, payout all persist then stop cleanly`);
+  }
+
+  // (c) Toggle-off fade-out across all Requiem visual/skeleton instances + fizzled Requiem hops
+  {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'sun', 'cat']);
+    const [, boar, sun, cat] = f;
+    skelly.x = -3.5;
+    sun.x = 1.0;
+    boar.x = 1.0;
+    cat.x = -4.5;
+    toughen(boar, cat);
+    sun.ultCooldown = 0;
+    stepTicks(sim, 1, { 2: CAST_E });
+    // Create an in-flight Requiem payout hop by hitting boar with a boosted Solar Orb
+    const orb = ballAt(sim, sun, boar.x, boar, 0.3);
+    stepUntil(sim, 30, () => requiemHops(sim).length === 1);
+    const hop = requiemHops(sim)[0];
+    assert.ok(hop && hop.airTimer > DT * 2, 'Requiem payout hop airborne');
+
+    // Step spawner view & Sunray fade & skeleton glow fade up to full visibility while ON
+    const spawnerView = createRequiemSpawnerView();
+    let sunrayFade = 0;
+    let skelFade = 0;
+    for (let i = 0; i < 12; i++) {
+      stepRequiemSpawnerView(spawnerView, skelly, COURT_2V2.halfWidth, DT);
+      sunrayFade = stepRequiemFade(sunrayFade, sunrayRequiemBoosted(sim.getState().fighters, sun), DT);
+      skelFade = stepRequiemFade(skelFade, requiemSkeletonGlow(skelly).boosted, DT);
+    }
+    assert.equal(spawnerView.level, 1, 'Spawner marker/ghost fully visible while ON');
+    assert.equal(sunrayFade, 1, 'Sunray Requiem overlay fully visible while ON');
+    assert.equal(skelFade, 1, 'Skeleton Requiem glow fully visible while ON');
+    const sunFrame: SunrayRequiemFrame = {
+      level: sunrayFade,
+      strength: 1,
+      beat: sunrayRequiemBeat(sim.getState().fighters, sun),
+      t: 0.7,
+      phase: 1.7,
+      lessAnim: false,
+    };
+    assert.ok(sunFrame.beat >= 0, 'Sunray beat active while bound as spawner');
+    assert.ok(
+      Array.from({ length: SUNRAY_REQUIEM_WISPS }, (_, w) => sunrayRequiemWisp(w, sunFrame).opacity).some((o) => o > 0),
+      'Sunray wisps visible',
+    );
+    assert.ok(
+      Array.from({ length: SUNRAY_REQUIEM_SKULLS }, (_, k) => sunrayRequiemSkull(k, sunFrame).opacity).some((o) => o > 0),
+      'Sunray shaft skulls visible',
+    );
+    assert.ok(sunrayRequiemFlare(sunFrame).glowOpacity > 0, 'Sunray tip flare visible');
+    assert.ok(
+      Array.from({ length: SUNRAY_REQUIEM_TIP_SKULLS }, (_, j) => sunrayRequiemTipSkull(j, sunFrame).opacity).every((o) => o > 0),
+      'Sunray tip skulls visible',
+    );
+
+    // Toggle OFF and expire linger -> hop fizzles (cannot spawn skeleton or hit) and ALL visual layers fade smoothly!
+    sim.toggleSkellyRequiem(skelly);
+    skelly.skellyHandsLockTimer = 0; // exit linger immediately while hop is still airborne
+    const skelsBeforeFizzle = skeletonsOf(sim, skelly.id).length;
+    const rngBeforeFizzle = sim.getState().rngState;
+    const tickBeforeFizzle = sim.getState().tick;
+    stepUntil(sim, 10, () => sim.getState().tick > tickBeforeFizzle);
+    assert.ok(hop.fizzledAt !== undefined, 'Airborne Requiem hop fizzled after linger ended');
+    assert.ok(requiemHopFizzle(hop) < 1 && requiemHopFizzle(hop) >= 0, 'Fizzled hop fades smoothly');
+    const stepFadeSpawner = stepRequiemSpawnerView(spawnerView, skelly, COURT_2V2.halfWidth, DT);
+    assert.ok(stepFadeSpawner.level > 0 && stepFadeSpawner.level < 1, 'Spawner view fades smoothly instead of popping');
+    sunrayFade = stepRequiemFade(sunrayFade, sunrayRequiemBoosted(sim.getState().fighters, sun), DT);
+    skelFade = stepRequiemFade(skelFade, requiemSkeletonGlow(skelly).boosted, DT);
+    assert.ok(sunrayFade > 0 && sunrayFade < 1, 'Sunray overlay fades smoothly instead of popping');
+    assert.ok(skelFade > 0 && skelFade < 1, 'Skeleton Requiem glow fades smoothly instead of popping');
+
+    // Run until fade completes -> everything reaches 0 cleanly and fizzled hop lands as nothing!
+    for (let i = 0; i < 30; i++) {
+      stepRequiemSpawnerView(spawnerView, skelly, COURT_2V2.halfWidth, DT);
+      sunrayFade = stepRequiemFade(sunrayFade, sunrayRequiemBoosted(sim.getState().fighters, sun), DT);
+      skelFade = stepRequiemFade(skelFade, requiemSkeletonGlow(skelly).boosted, DT);
+    }
+    assert.equal(spawnerView.level, 0, 'Spawner fade reaches 0');
+    assert.equal(spawnerView.seen, false, 'Spawner cleaned up once opacity reaches 0');
+    assert.equal(requiemSpawnerMark(spawnerView, 1, false).opacity, 0, 'Spawner mark hidden at 0');
+    assert.equal(requiemSpawnerGhost(spawnerView, 1, false).opacity, 0, 'Spawner ghost hidden at 0');
+    assert.equal(sunrayFade, 0, 'Sunray overlay reaches 0');
+    assert.equal(skelFade, 0, 'Skeleton glow reaches 0');
+    assert.equal(sunrayRequiemWisp(0, { ...sunFrame, level: 0 }).opacity, 0, 'Sunray wisps hidden at level 0');
+    assert.equal(sunrayRequiemFlare({ ...sunFrame, level: 0 }).glowOpacity, 0, 'Sunray flare hidden at level 0');
+    // Finish fizzled hop flight: spawns 0 skeletons and draws 0 rng
+    stepUntil(sim, 60, () => requiemHops(sim).length === 0);
+    assert.equal(skeletonsOf(sim, skelly.id).length, skelsBeforeFizzle, 'Fizzled Requiem hop lands as nothing (0 skeletons)');
+    assert.equal(sim.getState().rngState, rngBeforeFizzle, 'Fizzled hop draws 0 rng');
+    assert.equal(orb.requiemSpawnUsed, true, 'Original orb already paid once');
+    report.push('fade-out: spawner, Sunray, skeleton glow & fizzled hop all fade smoothly to 0 with 0 extra spawns');
+  }
+
+  return report.join('; ');
+}
+
+/**
+ * 26. Render: Requiem + Tentacle Slap spectral visuals (tentacleRequiemVisuals.ts):
+ * boosted while an allied Skelly Belly has Requiem ON or lingering through REQUIEM_QW_UNLOCK_SEC;
+ * spiraling teal-cyan wisps, alternating drifting cartoon ghost skulls along the tentacle spine,
+ * tip spectral burst + rising spectral skeleton on hit/apex, Less Animation support, and smooth
+ * fade-out to 0 via RequiemFadeBook when Requiem exits linger or Skelly Belly goes down.
+ */
+export function verifyRequiemTentacleSlapRender(): string {
+  const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'hentopius', 'cat']);
+  const [, boar, hen] = f;
+  assert.equal(tentacleRequiemBoosted(sim.getState().fighters, hen.team), true, 'Allied Tentacle Slap boosted while Requiem ON');
+  assert.equal(tentacleRequiemBoosted(sim.getState().fighters, boar.team), false, 'Enemy Tentacle Slap never boosted');
+
+  // Stays boosted during REQUIEM_QW_UNLOCK_SEC linger, stops after linger expires or KO
+  sim.toggleSkellyRequiem(skelly);
+  assert.equal(tentacleRequiemBoosted(sim.getState().fighters, hen.team), true, 'Still boosted during Requiem linger');
+  stepTicks(sim, lingerSteps() + 1);
+  assert.equal(tentacleRequiemBoosted(sim.getState().fighters, hen.team), false, 'Unboosted once Requiem linger ends');
+  skelly.ultCooldown = 0;
+  sim.toggleSkellyRequiem(skelly);
+  assert.equal(tentacleRequiemBoosted(sim.getState().fighters, hen.team), true, 'Boosted again on re-cast');
+  skelly.hp = 0;
+  assert.equal(tentacleRequiemBoosted(sim.getState().fighters, hen.team), false, 'Unboosted immediately on KO');
+
+  // Wisps, skulls, tip burst, emerging spectral skeleton & fade book
+  const frame: TentacleRequiemFrame = {
+    level: 1,
+    reach: 1,
+    sizeMult: 1,
+    tipBurst: 0.9,
+    hit: true,
+    t: 0.75,
+    phase: 1.7,
+    lessAnim: false,
+  };
+  const wisps = Array.from({ length: TENTACLE_REQUIEM_WISPS }, (_, w) => tentacleRequiemWisp(w, frame));
+  const skulls = Array.from({ length: TENTACLE_REQUIEM_SKULLS }, (_, k) => tentacleRequiemSkull(k, frame));
+  assert.ok(wisps.filter((s) => s.opacity > 0).length >= TENTACLE_REQUIEM_WISPS - 4, 'Spiraling wisps active along tentacle');
+  assert.ok(skulls.filter((s) => s.opacity > 0).length >= TENTACLE_REQUIEM_SKULLS - 2, 'Floating skulls active along tentacle');
+  assert.ok(skulls.some((s) => s.across < 0) && skulls.some((s) => s.across > 0), 'Floating skulls drift on both sides');
+
+  const hitTip = tentacleRequiemTipFx(frame);
+  const idleTip = tentacleRequiemTipFx({ ...frame, hit: false });
+  assert.ok(hitTip.glowOpacity > idleTip.glowOpacity && hitTip.skelLevel > idleTip.skelLevel, 'Hit boosts tip burst & emerging skeleton');
+  const tipSkulls = Array.from({ length: TENTACLE_REQUIEM_TIP_SKULLS }, (_, j) => tentacleRequiemTipSkull(j, frame));
+  assert.ok(tipSkulls.every((s) => s.opacity > 0 && s.y > 0), 'Tip skulls rise around impact');
+  const pose = tentacleRequiemTipPose(0.5, 1.7, false);
+  assert.ok(pose.armL < -2 && pose.armR < -2, 'Emerging spectral skeleton raises arms');
+
+  // Level 0 or zero reach hides every overlay cleanly
+  assert.equal(tentacleRequiemWisp(0, { ...frame, level: 0 }).opacity, 0, 'Wisps hidden at level 0');
+  assert.equal(tentacleRequiemSkull(0, { ...frame, level: 0 }).opacity, 0, 'Skulls hidden at level 0');
+  assert.equal(tentacleRequiemTipFx({ ...frame, level: 0 }).skelLevel, 0, 'Tip skeleton hidden at level 0');
+  assert.equal(tentacleRequiemTipSkull(0, { ...frame, tipBurst: 0 }).opacity, 0, 'Tip skulls hidden when tipBurst is 0');
+
+  // Less Animation holds positions steady on render clock
+  assert.deepEqual(
+    tentacleRequiemSkull(2, { ...frame, lessAnim: true, t: 0.2 }),
+    tentacleRequiemSkull(2, { ...frame, lessAnim: true, t: 2.5 }),
+    'Less Animation holds tentacle skulls still',
+  );
+
+  // RequiemFadeBook smoothly fades tentacle overlay to 0 over REQUIEM_FADE_OUT_SEC
+  const fades = new RequiemFadeBook();
+  let lv = 0;
+  for (let i = 0; i < 12; i++) {
+    fades.begin();
+    lv = fades.level(42, true, DT);
+    fades.end();
+  }
+  assert.equal(lv, 1, 'Tentacle Requiem overlay reaches full opacity');
+  fades.begin();
+  lv = fades.level(42, false, DT);
+  fades.end();
+  close(lv, 1 - DT / REQUIEM_FADE_OUT_SEC, 'Tentacle overlay fades smoothly instead of popping off');
+  for (let i = 0; i < 20; i++) {
+    fades.begin();
+    lv = fades.level(42, false, DT);
+    fades.end();
+  }
+  assert.equal(lv, 0, 'Tentacle overlay fades cleanly to 0');
+  return `Tentacle Slap Requiem VFX: ${TENTACLE_REQUIEM_WISPS} wisps, ${TENTACLE_REQUIEM_SKULLS} shaft skulls, ${TENTACLE_REQUIEM_TIP_SKULLS} tip skulls + spectral skeleton, linger & smooth fade-out`;
+}
+
+/**
+ * 27. God's Knight Divine Aegis (W) vs Demzo Hellfire Firestorm (E) true parry:
+ * - Flips ownership to God's Knight's team (ownerTeam & ownerSlot in 2v2).
+ * - Applies GK_DEFLECT_SPEED_MULT and standard parry angle logic (no side-only nudge shortcut, no
+ *   damage/size wear-down, spreads cleared, FLICK_MAX_BOUNCES side-wall ricochets).
+ * - Consumes parry hit budget (GK_PARRY_MAX_HITS) normally (3 columns break the Aegis on the 3rd parry).
+ * - Parried Hellfire column deals burn damage back to enemies on return.
+ * - Strips enemy Requiem on parry (unboosted return speed, 0 payout for enemy Skelly Belly).
+ * - Applies allied Requiem dynamically by REQUIEM_SKELETON_SPEED_MULT (ON & linger), paying out once per
+ *   column on termination and never on ricochet; preserves `requiemSpawnUsed` across re-parries.
+ * - Deterministic (`state.rngState` bit-identical across fresh/reset/snapshot replays).
+ */
+export function verifyAegisParryHellfire(): string {
+  const M = REQUIEM_SKELETON_SPEED_MULT;
+  const report: string[] = [];
+
+  // (a) 1v1 true parry: ownership flip, GK_DEFLECT_SPEED_MULT & exact parry angle, no nudge/wear shortcut, hits Demzo back
+  {
+    const sim = new GameSimulation(['gods_knight', 'demzo']);
+    sim.reset(['gods_knight', 'demzo'], 'playing', 'classic');
+    sim.drainEvents();
+    const gk = sim.getFighterById(0);
+    const demzo = sim.getFighterById(1);
+    gk.x = 1.2;
+    demzo.x = 1.2;
+    demzo.ultCooldown = 0;
+    stepTicks(sim, 1, { 1: CAST_E });
+    const cols = hellfireOf(sim, demzo.team);
+    assert.equal(cols.length, 3, 'Demzo spawns 3 Hellfire columns');
+    const col = cols[1]; // center column
+    for (const c of cols) if (c !== col) sim.removeProjectile(c);
+    sim.spawnDivineAegis(gk);
+    const aegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis')!;
+    assert.ok(aegis, 'Divine Aegis raised');
+    col.x = gk.x;
+    col.z = aegis.position.z - col.radius - 0.15;
+    const speedBefore = Math.hypot(col.vx, col.vz);
+    const dmgBefore = col.damage;
+    const rngBefore = sim.getState().rngState;
+    let parried = false;
+    let shieldEvent = false;
+    for (let i = 0; i < 30; i++) {
+      const evs = stepTicks(sim, 1);
+      if (evs.some((e) => e.type === 'shield_deflect' && e.team === gk.team)) shieldEvent = true;
+      if (col.ownerTeam === gk.team) {
+        parried = true;
+        break;
+      }
+    }
+    assert.ok(parried && shieldEvent, 'Hellfire column parried by Divine Aegis');
+    assert.equal(col.ownerTeam, gk.team, 'Ownership flipped to God\'s Knight');
+    assert.equal(col.spreadLane, undefined, 'Hellfire spread cleared on parry');
+    assert.equal(col.winionsDestroyed, undefined, 'No guard-wear shortcut (winionsDestroyed untouched)');
+    assert.equal(col.damage, dmgBefore, 'No damage halving shortcut');
+    close(col.halfWidth ?? 0, HELLFIRE_END_HALF_WIDTH, 'No size shrink shortcut (full Hellfire width kept on parry)');
+    assert.equal(col.flickBounces, FLICK_MAX_BOUNCES, 'Normal parried ricochet budget granted');
+    assert.equal(Number(aegis.data.parryHits ?? 0), 1, 'Consumed 1 parry hit from GK_PARRY_MAX_HITS');
+    // Verify exact parry speed & angle formula
+    const edgeness = Math.min(1, Math.abs(aegis.position.x) / COURT_1V1.playerMaxX);
+    const offset = Math.max(-1, Math.min(1, col.x - aegis.position.x));
+    const expectedAngle =
+      ((GK_PARRY_BASE_DEG + GK_PARRY_EDGE_DEG * edgeness + Math.abs(offset) * GK_PARRY_OFFSET_DEG) * Math.PI) / 180;
+    const expectedSide = aegis.position.x > 0.6 ? -1 : aegis.position.x < -0.6 ? 1 : offset >= 0 ? -1 : 1;
+    const expectedSpeed = speedBefore * GK_DEFLECT_SPEED_MULT;
+    close(Math.hypot(col.vx, col.vz), expectedSpeed, 'Parried speed matches GK_DEFLECT_SPEED_MULT');
+    close(col.vz, -expectedSpeed * Math.cos(expectedAngle), 'Parried vz matches standard parry angle', 0.08);
+    close(col.vx, expectedSide * expectedSpeed * Math.sin(expectedAngle), 'Parried vx matches standard parry angle', 0.08);
+    assert.equal(sim.getState().rngState, rngBefore, 'Parry draws 0 rng');
+    // Steering Demzo into the returned column proves it deals real burn damage back to him
+    const demzoHpBefore = demzo.hp;
+    let bounced = false;
+    for (let i = 0; i < 600 && alive(sim, col); i++) {
+      demzo.x = Math.max(PLAYER_MIN_X, Math.min(PLAYER_MAX_X, col.x));
+      const evs = stepTicks(sim, 1);
+      if (evs.some((e) => e.type === 'wall_bounce')) bounced = true;
+    }
+    assert.ok(bounced, 'Parried Hellfire column ricochets off side walls');
+    assert.ok(demzo.hp < demzoHpBefore, 'Parried Hellfire column burns Demzo on return');
+    report.push('1v1 true parry (ownership flip, GK_DEFLECT_SPEED_MULT & angle, ricochets, burns Demzo)');
+  }
+
+  // (b) Parry hit budget: parrying GK_PARRY_MAX_HITS (3) Hellfire columns breaks Divine Aegis on the 3rd hit
+  {
+    const sim = new GameSimulation(['gods_knight', 'demzo']);
+    sim.reset(['gods_knight', 'demzo'], 'playing', 'classic');
+    sim.drainEvents();
+    const gk = sim.getFighterById(0);
+    const demzo = sim.getFighterById(1);
+    gk.x = 0;
+    demzo.x = 0;
+    demzo.ultCooldown = 0;
+    stepTicks(sim, 1, { 1: CAST_E });
+    const cols = hellfireOf(sim, demzo.team);
+    assert.equal(cols.length, GK_PARRY_MAX_HITS, '3 Hellfire columns match GK_PARRY_MAX_HITS');
+    sim.spawnDivineAegis(gk);
+    const aegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis')!;
+    // Bring all 3 columns onto the shield one by one
+    for (let k = 0; k < cols.length; k++) {
+      cols[k].spreadLane = undefined;
+      cols[k].x = gk.x;
+      cols[k].z = aegis.position.z - cols[k].radius - 0.05 - k * 0.6;
+    }
+    stepUntil(sim, 90, () => cols.every((c) => c.ownerTeam === gk.team));
+    assert.ok(cols.every((c) => c.ownerTeam === gk.team), 'All 3 columns parried to God\'s Knight');
+    assert.equal(
+      sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis'),
+      undefined,
+      'Divine Aegis drops once GK_PARRY_MAX_HITS (3) Hellfire columns are parried',
+    );
+    assert.ok(gk.wCooldown > 0, 'Divine Aegis cooldown started on break');
+    report.push(`consumes GK_PARRY_MAX_HITS (${GK_PARRY_MAX_HITS} columns break Aegis)`);
+  }
+
+  // (c) 2v2 Requiem strip (enemy) & dynamic boost + per-column requiemSpawnUsed (allied ON & linger)
+  {
+    // Enemy Requiem stripped on parry: column returns at unboosted speed and pays nothing for enemy Skelly
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'gods_knight', 'demzo', 'cat']);
+    const [, gk, demzo, cat] = f;
+    gk.x = 0;
+    demzo.x = 0;
+    cat.x = -4.5;
+    demzo.ultCooldown = 0;
+    stepTicks(sim, 1, { 2: CAST_E });
+    const cols = hellfireOf(sim, demzo.team);
+    const col = cols[1];
+    for (const c of cols) if (c !== col) sim.removeProjectile(c);
+    stepTicks(sim, 1);
+    assert.equal(col.requiemMult, M, 'Enemy Hellfire column boosted by Requiem before parry');
+    sim.spawnDivineAegis(gk);
+    const aegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis')!;
+    col.z = aegis.position.z + col.radius + 0.2;
+    stepUntil(sim, 30, () => col.ownerTeam === gk.team);
+    assert.equal(col.ownerTeam, gk.team, 'Parried to GK team');
+    assert.equal(col.requiemMult, undefined, 'Enemy Requiem stripped on parry');
+    close(Math.hypot(col.vx, col.vz), HELLFIRE_SPEED * GK_DEFLECT_SPEED_MULT, 'Returned at unboosted speed');
+    const end = followShot(sim, col);
+    assertNoPayout(end, 'Stripped column pays nothing for enemy Skelly Belly');
+    assert.equal(skullsOf(sim, skelly.id).length, 0, 'Enemy Skelly gets 0 skulls');
+  }
+  {
+    // Allied Requiem ON (and during linger): GK parries enemy Demzo's Hellfire -> boosted dynamically by M,
+    // no payout on ricochets, pays 1 Skull Marker on wall termination, requiemSpawnUsed prevents double-trigger!
+    const { sim, f } = requiemRig(['skelly_belly', 'demzo', 'gods_knight', 'cat']);
+    const [, demzo, gk, cat] = f;
+    gk.x = 1.0;
+    demzo.x = 1.0;
+    cat.x = -4.5;
+    toughen(demzo, cat);
+    demzo.ultCooldown = 0;
+    stepTicks(sim, 1, { 1: CAST_E });
+    const cols = hellfireOf(sim, demzo.team);
+    const [leftCol, centerCol, rightCol] = cols;
+    sim.removeProjectile(leftCol);
+    // Keep centerCol & rightCol to test per-column independence + requiemSpawnUsed preservation
+    sim.spawnDivineAegis(gk);
+    const aegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis')!;
+    centerCol.spreadLane = undefined;
+    centerCol.x = gk.x;
+    centerCol.z = aegis.position.z - centerCol.radius - 0.1;
+    // Mark rightCol as already having spent its payout (to verify parry preserves requiemSpawnUsed!)
+    rightCol.spreadLane = undefined;
+    rightCol.x = gk.x;
+    rightCol.z = aegis.position.z - rightCol.radius - 0.5;
+    rightCol.requiemSpawnUsed = true;
+    stepUntil(sim, 40, () => centerCol.ownerTeam === gk.team && rightCol.ownerTeam === gk.team);
+    assert.equal(ownerSlotOf(centerCol), gk.id, '2v2 ownerSlot flipped to God\'s Knight');
+    assert.equal(centerCol.requiemMult, M, 'Allied Requiem dynamically boosts parried Hellfire column');
+    close(Math.hypot(centerCol.vx, centerCol.vz), HELLFIRE_SPEED * GK_DEFLECT_SPEED_MULT * M, `Parried column flies ${M}x faster`);
+    assert.equal(rightCol.requiemSpawnUsed, true, 'Parry preserves per-column requiemSpawnUsed flag');
+    // Move enemies out of the way so both columns ricochet and exit via walls
+    demzo.x = -4.5;
+    cat.x = -4.0;
+    let ricochets = 0;
+    const allEvents: SimEvent[] = [];
+    for (let i = 0; i < 900 && (alive(sim, centerCol) || alive(sim, rightCol)); i++) {
+      const step = stepTicks(sim, 1);
+      allEvents.push(...step);
+      ricochets += step.filter((e) => e.type === 'wall_bounce').length;
+      // Zero payouts while both columns are still in play (ricochets never pay!)
+      if (alive(sim, centerCol) && alive(sim, rightCol)) {
+        assert.equal(requiemEnds(step).length, 0, 'Ricochet never triggers Requiem payout');
+      }
+    }
+    assert.ok(!alive(sim, centerCol) && !alive(sim, rightCol), 'Both parried Hellfire columns finished');
+    assert.ok(ricochets > 0, 'Parried columns ricocheted off side walls');
+    const payouts = requiemEnds(allEvents);
+    assert.equal(payouts.length, 1, 'Only centerCol paid out once (rightCol preserved requiemSpawnUsed -> 0 double-trigger)');
+    assert.equal(payouts[0].outcome, 'skull', 'Wall exit paid 1 Skull Marker');
+    assert.equal(centerCol.requiemSpawnUsed, true, 'centerCol marked requiemSpawnUsed');
+    report.push(`Requiem strip/boost (x${M}), ricochets pay 0, per-column requiemSpawnUsed preserved`);
+  }
+
+  // (d) Determinism: fresh vs reset vs snapshot replay bit-identical (state.rngState intact)
+  {
+    const lineup: Lineup = ['skelly_belly', 'demzo', 'gods_knight', 'cat'];
+    const run = (sim: Sim, snapAt = -1) => {
+      sim.reset(lineup, 'playing', 'classic');
+      sim.drainEvents();
+      const [skelly, demzo, gk, cat] = [0, 1, 2, 3].map((id) => sim.getFighterById(id));
+      gk.x = 0.8;
+      demzo.x = 0.8;
+      skelly.x = -4.0;
+      cat.x = -4.0;
+      toughen(skelly, demzo, gk, cat);
+      const digests: string[] = [];
+      let snap: string | null = null;
+      for (let t = 0; t < 360; t++) {
+        const inputs: PlayerInput[] = [
+          t === 1 ? CAST_E : IDLE,
+          t === 2 ? CAST_E : IDLE,
+          t === 40 ? { ...IDLE, w: true } : IDLE,
+          IDLE,
+        ];
+        sim.stepWithInputs(inputs, DT);
+        digests.push(digestOf(sim, sim.drainEvents()));
+        if (t === snapAt) snap = JSON.stringify(sim.exportSnapshot());
+      }
+      return { digests, rng: sim.getState().rngState, snap };
+    };
+    const fresh = run(new GameSimulation(lineup), 120);
+    const reused = new GameSimulation(['boar', 'witch']);
+    reused.reset(['boar', 'witch'], 'playing', 'standard');
+    stepTicks(reused, 100);
+    const again = run(reused);
+    assertSameRun(fresh.digests, again.digests, 'Aegis parry Hellfire: fresh vs reset');
+    assert.equal(again.rng, fresh.rng, 'Aegis parry Hellfire: identical rngState');
+    assert.ok(fresh.snap);
+    const guest = new GameSimulation(lineup);
+    guest.reset(lineup, 'playing', 'classic');
+    guest.applySnapshot(JSON.parse(fresh.snap));
+    guest.drainEvents();
+    const guestDigests: string[] = [];
+    for (let t = 121; t < 360; t++) {
+      guest.stepWithInputs([IDLE, IDLE, IDLE, IDLE], DT);
+      guestDigests.push(digestOf(guest, guest.drainEvents()));
+    }
+    assertSameRun(guestDigests, fresh.digests.slice(121), 'Aegis parry Hellfire: snapshot guest replay');
+    assert.equal(guest.getState().rngState, fresh.rng, 'Aegis parry Hellfire: snapshot rngState intact');
+    report.push('deterministic fresh/reset/snapshot replays');
+  }
+
+  return `Divine Aegis vs Hellfire true parry: ${report.join('; ')}`;
+}
+
+/**
+ * 28. Status-label & description accuracy audit:
+ * - Boar NEVER reports `regenerating` (even below maxHp with Iron Hide up, off, or broken).
+ * - Demzo reports `regenerating` ONLY while below maxHp and actively gulping Sunray.
+ * - `burning`, `hellfireBurning`, and `yarnTangled` accurately match live simulation flags (Flicked
+ *   Hellfire burn, active enemy Hellfire column overlap vs airborne, and Cat's Tangled Yarn Patch).
+ * - `skellyRequiem`, `skellyRequiemLingering`, `requiemBuffed`, and `requiemLingering` accurately reflect
+ *   Requiem ON, Requiem Linger (`REQUIEM_QW_UNLOCK_SEC`), expired, and KO states on Skelly Belly and teammates.
+ * - Warrior descriptions match current constants without stale numbers or outdated Aegis/Boar/Witch text.
+ * - Determinism (`state.rngState`) remains intact.
+ */
+export function verifyStatusLabelsAndDescriptions(): string {
+  const report: string[] = [];
+
+  // (a) Boar never reports regenerating when not actually regenerating
+  {
+    const sim = new GameSimulation(['boar', 'cat']);
+    sim.reset(['boar', 'cat'], 'playing', 'classic');
+    sim.drainEvents();
+    const rng0 = sim.getState().rngState;
+    const boar = sim.getFighterById(0);
+    boar.hp = 60;
+    for (const hideState of ['up', 'off', 'broken'] as const) {
+      boar.hideState = hideState;
+      stepTicks(sim, 1);
+      const hud = sim.getState().fightersHud[0];
+      assert.equal(hud.regenerating, false, `Boar with hideState=${hideState} at 60/100 HP must NOT report regenerating`);
+    }
+    assert.equal(sim.getState().rngState, rng0, 'Boar status check preserves rngState');
+    report.push('Boar regenerating=false in up/off/broken');
+  }
+
+  // (b) Active regenerating: Demzo gulping Sunray below maxHp -> true; at full HP or after gulp -> false
+  {
+    const sim = new GameSimulation(['demzo', 'sun']);
+    sim.reset(['demzo', 'sun'], 'playing', 'classic');
+    sim.drainEvents();
+    const demzo = sim.getFighterById(0);
+    const sun = sim.getFighterById(1);
+    demzo.x = 0;
+    sun.x = 0;
+    demzo.wCooldown = 0;
+    sun.ultCooldown = 0;
+    stepTicks(sim, 1, { 1: CAST_E });
+    assert.ok(sun.sunrayTimer > 0, 'Sun casts Sunray');
+    demzo.hp = 60;
+    stepTicks(sim, 1, { 0: { ...IDLE, w: true } });
+    stepUntil(sim, 15, () => demzo.demzoGulpingSunray);
+    assert.equal(demzo.demzoGulpingSunray, true, 'Demzo gulping Sunray');
+    assert.equal(sim.getState().fightersHud[0].regenerating, true, 'Demzo below maxHp while gulping Sunray reports regenerating=true');
+    demzo.hp = demzo.maxHp;
+    stepTicks(sim, 1);
+    assert.equal(sim.getState().fightersHud[0].regenerating, false, 'Demzo at full HP while gulping reports regenerating=false');
+    sun.sunrayTimer = 0;
+    stepTicks(sim, 2);
+    assert.equal(sim.getState().fightersHud[0].regenerating, false, 'Demzo after gulp ends reports regenerating=false');
+    report.push('Demzo gulp regenerating accurate');
+  }
+
+  // (c) Burning & yarnTangled match simulation flags (Flicked Hellfire burn, active Hellfire column, Tangled Yarn Patch)
+  {
+    // Flicked Hellfire burn -> hellfireBurning && burning
+    const sim = new GameSimulation(['hentopius', 'demzo']);
+    sim.reset(['hentopius', 'demzo'], 'playing', 'classic');
+    sim.drainEvents();
+    const hen = sim.getFighterById(0);
+    const demzo = sim.getFighterById(1);
+    hen.x = 0;
+    demzo.x = 0;
+    demzo.ultCooldown = 0;
+    stepTicks(sim, 1, { 1: CAST_E });
+    const cols = hellfireOf(sim, demzo.team);
+    const col = cols[1];
+    for (const c of cols) if (c !== col) sim.removeProjectile(c);
+    // Standing in active enemy Hellfire column (not flicked) -> burning=true, hellfireBurning=false
+    const stepLive = (s: Sim) => {
+      const t0 = s.getState().tick;
+      stepUntil(s, 10, () => s.getState().tick > t0);
+    };
+    col.spreadLane = undefined;
+    col.x = hen.x;
+    col.z = hen.z - 0.25;
+    stepLive(sim);
+    assert.equal(sim.getState().fightersHud[0].burning, true, 'Standing in enemy Hellfire column reports burning=true');
+    assert.equal(sim.getState().fightersHud[0].hellfireBurning, false, 'Not flick-ignited yet: hellfireBurning=false');
+    // Move away -> burning=false
+    hen.x = 4.0;
+    stepLive(sim);
+    assert.equal(sim.getState().fightersHud[0].burning, false, 'Clear of Hellfire column reports burning=false');
+    // Flick Hellfire -> hellfireBurnTimer > 0 -> both hellfireBurning and burning true, then false once expired
+    hen.x = 0;
+    col.x = 0;
+    col.z = hen.z - FLICK_TUNING.offsetDistance - 0.1;
+    sim.spawnFlick(hen);
+    stepUntil(sim, 15, () => hen.hellfireBurnTimer > 0);
+    assert.ok(hen.hellfireBurnTimer > 0, 'Hentopius ignited by Flicking Hellfire');
+    assert.equal(sim.getState().fightersHud[0].hellfireBurning, true, 'hellfireBurning=true while hellfireBurnTimer > 0');
+    assert.equal(sim.getState().fightersHud[0].burning, true, 'burning=true while hellfireBurnTimer > 0');
+    hen.hellfireBurnTimer = 0;
+    stepLive(sim);
+    assert.equal(sim.getState().fightersHud[0].hellfireBurning, false, 'hellfireBurning=false once burn ends');
+    assert.equal(sim.getState().fightersHud[0].burning, false, 'burning=false once burn ends');
+  }
+  {
+    // Cat's Tangled Yarn Patch -> yarnTangled && slowed && burning
+    const sim = new GameSimulation(['boar', 'cat']);
+    sim.reset(['boar', 'cat'], 'playing', 'classic');
+    sim.drainEvents();
+    const boar = sim.getFighterById(0);
+    const cat = sim.getFighterById(1);
+    boar.x = 0;
+    cat.x = 0;
+    scenarioPrivates(sim).throwCatYarnLob(cat);
+    stepUntil(sim, 60, () => cat.yarnPatchTimer > 0);
+    stepTicks(sim, 1);
+    assert.equal(boar.yarnTangled, true, 'Boar tangled in enemy Yarn Patch');
+    assert.equal(sim.getState().fightersHud[0].yarnTangled, true, 'HUD yarnTangled=true');
+    assert.equal(sim.getState().fightersHud[0].burning, true, 'HUD burning=true while taking Yarn Patch burn');
+    assert.equal(sim.getState().fightersHud[0].slowed, true, 'HUD slowed=true while tangled');
+    boar.x = 4.0;
+    stepTicks(sim, 1);
+    assert.equal(sim.getState().fightersHud[0].yarnTangled, false, 'HUD yarnTangled=false outside patch');
+    assert.equal(sim.getState().fightersHud[0].burning, false, 'HUD burning=false outside patch');
+    report.push('burning/hellfireBurning/yarnTangled match sim flags');
+  }
+
+  // (d) Requiem & Linger status labels on Skelly Belly and 2v2 teammate
+  {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'boar', 'witch', 'cat'], false);
+    const [, boar, witch] = f;
+    stepTicks(sim, 1);
+    assert.equal(sim.getState().fightersHud[skelly.id].skellyRequiem, false, 'OFF: skellyRequiem=false');
+    assert.equal(sim.getState().fightersHud[skelly.id].skellyRequiemLingering, false, 'OFF: skellyRequiemLingering=false');
+    assert.equal(sim.getState().fightersHud[witch.id].requiemBuffed, false, 'OFF: teammate requiemBuffed=false');
+    assert.equal(sim.getState().fightersHud[boar.id].requiemBuffed, false, 'OFF: enemy requiemBuffed=false');
+
+    // Summon allied Winion & toggle Requiem ON -> teammate buffed, skellyRequiemState='reviving' (spawner active!)
+    assert.ok(sim.summonWinion(witch), 'Witch summons Winion');
+    sim.toggleSkellyRequiem(skelly);
+    stepTicks(sim, 1);
+    const hudOn = sim.getState().fightersHud;
+    assert.equal(hudOn[skelly.id].skellyRequiem, true, 'ON: skellyRequiem=true');
+    assert.equal(hudOn[skelly.id].skellyRequiemLingering, false, 'ON: skellyRequiemLingering=false');
+    assert.equal(hudOn[skelly.id].requiemBuffed, true, 'ON: skelly requiemBuffed=true');
+    assert.equal(hudOn[skelly.id].requiemLingering, false, 'ON: skelly requiemLingering=false');
+    assert.equal(hudOn[skelly.id].skellyRequiemState, 'reviving', 'ON with allied spawner: skellyRequiemState=reviving');
+    assert.equal(hudOn[witch.id].requiemBuffed, true, 'ON: teammate requiemBuffed=true');
+    assert.equal(hudOn[witch.id].requiemLingering, false, 'ON: teammate requiemLingering=false');
+    assert.equal(hudOn[boar.id].requiemBuffed, false, 'ON: enemy never requiemBuffed');
+
+    // Toggle OFF -> Linger window!
+    sim.toggleSkellyRequiem(skelly);
+    stepTicks(sim, 1);
+    const hudLinger = sim.getState().fightersHud;
+    assert.equal(hudLinger[skelly.id].skellyRequiem, false, 'Linger: skellyRequiem=false');
+    assert.equal(hudLinger[skelly.id].skellyRequiemLingering, true, 'Linger: skellyRequiemLingering=true');
+    assert.ok(hudLinger[skelly.id].skellyHandsLockLeft > 0, 'Linger: skellyHandsLockLeft > 0');
+    assert.equal(hudLinger[skelly.id].requiemBuffed, true, 'Linger: skelly requiemBuffed=true');
+    assert.equal(hudLinger[skelly.id].requiemLingering, true, 'Linger: skelly requiemLingering=true');
+    assert.equal(hudLinger[witch.id].requiemBuffed, true, 'Linger: teammate requiemBuffed=true');
+    assert.equal(hudLinger[witch.id].requiemLingering, true, 'Linger: teammate requiemLingering=true');
+
+    // Finish linger -> all cleared
+    stepTicks(sim, lingerSteps());
+    const hudDone = sim.getState().fightersHud;
+    assert.equal(hudDone[skelly.id].skellyRequiemLingering, false, 'Post-linger: skellyRequiemLingering=false');
+    assert.equal(hudDone[skelly.id].requiemBuffed, false, 'Post-linger: skelly requiemBuffed=false');
+    assert.equal(hudDone[witch.id].requiemBuffed, false, 'Post-linger: teammate requiemBuffed=false');
+    assert.equal(hudDone[witch.id].requiemLingering, false, 'Post-linger: teammate requiemLingering=false');
+    report.push('Requiem & linger HUD statuses accurate for Skelly Belly & teammate');
+  }
+
+  // (e) Description audit: warrior descriptions match live constants & mechanics
+  {
+    const boarDef = getWarriorDefinition('boar');
+    assert.ok(!boarDef.secondary!.description.includes('0% slow for 0s'), 'Boar Iron Hide description omits disabled stagger');
+    assert.ok(!boarDef.secondary!.description.includes('0% slower'), 'Boar Iron Hide description omits disabled heavy slow');
+    const gkDef = getWarriorDefinition('gods_knight');
+    assert.ok(!gkDef.secondary!.description.includes('Hellfire is not returned'), 'Divine Aegis description reflects Hellfire true parry');
+    assert.ok(gkDef.secondary!.description.includes('Hellfire'), 'Divine Aegis description mentions parrying Hellfire');
+    const demzoDef = getWarriorDefinition('demzo');
+    assert.ok(demzoDef.ultimate.description.includes(`${SKULL_BURN_SEC}s`), 'Demzo Hellfire description matches SKULL_BURN_SEC');
+    assert.ok(demzoDef.ultimate.description.includes('Divine Aegis parries'), 'Demzo Hellfire description reflects Aegis parry');
+    const skellyDef = getWarriorDefinition('skelly_belly');
+    assert.ok(!skellyDef.ultimate.description.includes('with no cooldown'), 'Skelly Belly Requiem description reflects cooldown');
+    const witchDef = getWarriorDefinition('witch');
+    assert.ok(!witchDef.innate.description.includes('heals Witch for 0 HP'), 'Witch innate omits 0 HP heal');
+    const fastDef = getWarriorDefinition('fastboy');
+    assert.ok(!fastDef.primary!.description.includes('0.22s'), 'Fastboy Dash Ball description matches SOS_Q_INTERVAL_SEC');
+    assert.ok(!fastDef.ultimate.description.includes('no Q cooldown'), 'Fastboy Speed of Sound description matches SOS_Q_INTERVAL_SEC');
+    assert.ok(SKULL_TRANSITION_SEC > 0 && SKULL_BURN_SEC > 0, 'Skull constants positive');
+    report.push('warrior descriptions aligned with live constants');
+  }
+
+  return `Status labels & descriptions: ${report.join('; ')}`;
 }
