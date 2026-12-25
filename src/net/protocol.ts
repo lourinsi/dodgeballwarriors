@@ -13,10 +13,11 @@ import type {
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (10: fighters swapped vibrateArmed / vibrateTimer for quickStepArmed and projectiles gained
- * quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
+ * (11: projectiles gained requiemMult / requiemBoostedAt, Skelly Belly's Requiem speeding up his
+ * side's shots; 10: fighters swapped vibrateArmed / vibrateTimer for quickStepArmed and projectiles
+ * gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 10;
+export const NET_PROTOCOL_VERSION = 11;
 
 // ------------------------------------------------------------------ timing
 

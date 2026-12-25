@@ -14,7 +14,7 @@ export const FASTBOY_DASH_BALL_COOLDOWN_SEC = 1.0;
  * or right, a coin flip) out of its way and fires a free Volt Ball angled at the enemy.
  * Unblockable attacks (God's Hand) still hit. The cooldown starts the moment it goes off.
  */
-export const QUICK_STEP_COOLDOWN_SEC = 5.0;
+export const QUICK_STEP_COOLDOWN_SEC = 4.0;
 /** How far sideways the blink takes him (the other way when a side wall is in the way) */
 export const QUICK_STEP_DODGE_DIST = 2.0;
 /**

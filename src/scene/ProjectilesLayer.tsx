@@ -42,6 +42,29 @@ import {
   ProjectileAura,
   ProjectileCore,
 } from './projectileVisuals';
+import {
+  drawRequiemBoostFx,
+  drawSpectralSkeleton,
+  emptyRequiemBoostFxRefs,
+  emptySpectralSkeletonRefs,
+  REQUIEM_BOOST_GLOW,
+  REQUIEM_BOOST_GLOW_HOT,
+  storeRequiemBoostPart,
+  storeSpectralPart,
+} from './requiemBoostDraw';
+import { RequiemBoostFx } from './RequiemBoostFx';
+import {
+  createRequiemGlow,
+  createRequiemPusherPose,
+  RequiemFadeBook,
+  requiemBoostPop,
+  requiemPusherCount,
+  requiemPusherLayout,
+  requiemPusherPose,
+  requiemShotGlow,
+  type RequiemPusherSpot,
+} from './requiemBoostVisuals';
+import { SpectralSkeleton } from './SpectralSkeleton';
 
 // const FLARE_HOMING = new Color('#ff9a3c'); (Homing Ball retired (archived in skillBank.ts))
 const FLARE_FLICK = new Color('#22d3ee');
@@ -116,6 +139,9 @@ function paintSwordFade(group: Group, fadeFrac: number): void {
 // const ALERT_POP_DIST = 0.45;
 const MAX_RENDERED_PROJECTILES = 16;
 const MAX_RENDERED_IMPACTS = 12;
+/** Requiem's spectral skeletons, shared by every boosted shot (a Hellfire firestorm's three columns take nine) */
+const REQUIEM_PUSHER_POOL = 16;
+const REQUIEM_PUSHER_KEYS = Array.from({ length: REQUIEM_PUSHER_POOL }, (_, k) => k);
 const TRAIL_GHOST_COUNT = 4;
 const TEAMS = [0, 1] as const;
 /** Fighter slots (2 in a 1v1, 4 in a 2v2): each one's Cat yarn lob gets its own meshes */
@@ -476,6 +502,16 @@ export function ProjectilesLayer({
   const flareMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   const impactMeshRefs = useRef<(Mesh | null)[]>([]);
   const impactMatRefs = useRef<(MeshStandardMaterial | null)[]>([]);
+  /** Skelly Belly's Requiem speed glow per pool slot (a boosted shot of his side) */
+  const requiemFxRefs = useRef(Array.from({ length: MAX_RENDERED_PROJECTILES }, emptyRequiemBoostFxRefs));
+  const requiemGlow = useRef(createRequiemGlow());
+  /** Each shot's spectral look fading in and out (by projectile id: pool slots shift, ids do not) */
+  const requiemFades = useMemo(() => new RequiemFadeBook(), []);
+  /** The spectral skeletons shoving boosted shots along, handed out to them in turn each frame */
+  const requiemPusherRefs = useRef(Array.from({ length: REQUIEM_PUSHER_POOL }, emptySpectralSkeletonRefs));
+  const requiemPusherSpots = useRef<RequiemPusherSpot[]>([]);
+  const requiemPusherPoseRef = useRef(createRequiemPusherPose());
+  const renderClock = useRef(0);
 
   const yarnLobRefs = useRef<(Group | null)[]>(new Array<Group | null>(MAX_FIGHTERS).fill(null));
   const yarnTrailRefs = useRef<(Mesh | null)[][]>(makeGrid(MAX_FIGHTERS, YARN_TOTAL_DOTS, null));
@@ -506,6 +542,10 @@ export function ProjectilesLayer({
   useFrame((_, delta) => {
     const state = simulation.getState();
     const lessAnim = gameSettings.getSnapshot().lessAnimation;
+    const frameDt = Math.min(delta, 0.05);
+    renderClock.current += frameDt;
+    requiemFades.begin();
+    let pusherCursor = 0;
 
     for (let i = 0; i < MAX_RENDERED_PROJECTILES; i++) {
       const root = rootRefs.current[i];
@@ -671,6 +711,60 @@ export function ProjectilesLayer({
         }
       }
 
+      // Sped up by Skelly Belly's Requiem (a shot of his side, his teammate's included): the shared teal
+      // halo, a small pop as the boost reaches it mid-flight, teal streaks and motes behind it, spectral
+      // skeletons shoving it along, and a teal trail below. Never on a hidden stealth eyeball, a planted
+      // sword or one stuck in a Bone Wall (requiemShotGlow). It fades out quickly once the boost leaves a
+      // shot still flying (Requiem over, parried or Flicked away); hitting something (planting, sticking
+      // in a wall, vanishing into stealth) takes it away at once, as a landed shot takes it with it
+      const glow = requiemShotGlow(proj, requiemGlow.current);
+      const boosted = glow.boosted && !hidden;
+      const level = requiemFades.level(proj.id, boosted, hidden || stuck || stuckWall ? Infinity : frameDt);
+      const pop = requiemBoostPop(glow.since);
+      const wideHalf = proj.halfWidth ?? proj.radius;
+      const flightSpeed = Math.hypot(proj.vx, proj.vz);
+      const headX = flightSpeed > 1e-6 ? proj.vx / flightSpeed : 0;
+      const headZ = flightSpeed > 1e-6 ? proj.vz / flightSpeed : proj.ownerTeam === 0 ? -1 : 1;
+      const heading = Math.atan2(headX, headZ);
+      drawRequiemBoostFx(requiemFxRefs.current[i], {
+        level,
+        pop,
+        // A wall of fire or a U-shaped splash stands on its box hitbox: wrap its body, not a ball
+        y: proj.halfWidth !== undefined ? elevatedY + proj.radius * 0.6 : elevatedY,
+        rx: wideHalf,
+        ry: Math.max(proj.radius, STANDARD_ATTACK_RADIUS),
+        rz: proj.radius,
+        strength: 0.42,
+        heading,
+        speed: flightSpeed,
+        t: renderClock.current,
+        phase: i * 1.3,
+        lessAnim,
+      });
+      // Its spectral skeletons: one on a ball, two on a heavy boulder or the Ink splash, a crew of three
+      // on a Hellfire column (requiemPusherCount), shoving it along from behind and its flanks
+      if (level > 0.003) {
+        const count = requiemPusherCount(proj);
+        const spots = requiemPusherSpots.current;
+        requiemPusherLayout(count, wideHalf, proj.radius, proj.id * 1.37, spots);
+        for (let k = 0; k < count && pusherCursor < REQUIEM_PUSHER_POOL; k++) {
+          const spot = spots[k];
+          const pose = requiemPusherPose(spot.role, renderClock.current, spot.phase, lessAnim, requiemPusherPoseRef.current);
+          // Its right is (headZ, -headX); a column's crew stands on the ground, a ball's grips its center
+          drawSpectralSkeleton(requiemPusherRefs.current[pusherCursor], {
+            x: proj.x + headZ * spot.side - headX * spot.back,
+            y: count === 3 ? spot.up : elevatedY + spot.up,
+            z: proj.z - headX * spot.side - headZ * spot.back,
+            heading,
+            scale: spot.scale,
+            level,
+            pop,
+            pose,
+          });
+          pusherCursor++;
+        }
+      }
+
       const dir = proj.vz > 0 ? 1 : -1;
       const ownerSlot = ownerSlotOf(proj);
       const chosen = pickVariant(variants, ownerSlot, proj.visualType, variantFallback[ownerSlot]);
@@ -759,7 +853,8 @@ export function ProjectilesLayer({
         if (!gMesh || !gMat) continue;
 
         const lagSec = (g + 1) * 0.021;
-        if (lessAnim || noSpin || hidden || catToy || proj.age < lagSec * 0.65) {
+        // A cat toy draws no trail of its own, but a Requiem-boosted one trails teal like any boosted shot
+        if (lessAnim || noSpin || hidden || (catToy && !boosted) || proj.age < lagSec * 0.65) {
           gMesh.visible = false;
           continue;
         }
@@ -781,10 +876,26 @@ export function ProjectilesLayer({
         const lagProg = Math.min(1, Math.max(0, proj.age - lagSec) / NOMINAL_FLIGHT_SEC);
         gMesh.visible = true;
         gMesh.position.set(-proj.vx * lagSec, proj.y + Math.sin(lagProg * Math.PI) * 0.36, -proj.vz * lagSec);
-        gMat.color.copy(volt ? (g % 2 === 0 ? VOLT_TRAIL_GOLD : VOLT_TRAIL_HOT) : g % 2 === 0 ? tc.glow : tc.light);
+        // Requiem-boosted: the trail turns the shared Requiem teal (it also runs longer: it lags by velocity)
+        gMat.color.copy(
+          boosted
+            ? g % 2 === 0
+              ? REQUIEM_BOOST_GLOW
+              : REQUIEM_BOOST_GLOW_HOT
+            : volt
+              ? g % 2 === 0
+                ? VOLT_TRAIL_GOLD
+                : VOLT_TRAIL_HOT
+              : g % 2 === 0
+                ? tc.glow
+                : tc.light,
+        );
         gMesh.scale.setScalar(sizeRatio);
       }
     }
+    // Shots gone since last frame take their fade and spectral skeletons with them
+    requiemFades.end();
+    for (let k = pusherCursor; k < REQUIEM_PUSHER_POOL; k++) drawSpectralSkeleton(requiemPusherRefs.current[k], null);
 
     // Cat's E: sticky yellow airborne yarnball lob + dashed trajectory + crosshair + goo puddle
     for (let slot = 0; slot < state.fighters.length && slot < MAX_FIGHTERS; slot++) {
@@ -1099,6 +1210,12 @@ export function ProjectilesLayer({
               depthWrite={false}
             />
           </mesh>
+          {/* Skelly Belly's Requiem speed glow (halo, pop ring, streaks and motes), sized per frame */}
+          <RequiemBoostFx
+            onPart={(part, el, index) => {
+              storeRequiemBoostPart(requiemFxRefs.current[idx], part, el, index);
+            }}
+          />
           <mesh
             ref={(el) => {
               shadowRefs.current[idx] = el;
@@ -1213,6 +1330,16 @@ export function ProjectilesLayer({
             ))}
           </group>
         </group>
+      ))}
+
+      {/* Requiem's spectral skeletons (world space), handed out to the boosted shots each frame */}
+      {REQUIEM_PUSHER_KEYS.map((k) => (
+        <SpectralSkeleton
+          key={`requiem-pusher-${k}`}
+          onPart={(part, el) => {
+            storeSpectralPart(requiemPusherRefs.current[k], part, el);
+          }}
+        />
       ))}
 
       {Array.from({ length: MAX_RENDERED_IMPACTS }).map((_, idx) => (

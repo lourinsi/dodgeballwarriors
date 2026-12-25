@@ -8,6 +8,27 @@ import { gameSettings } from '../game/settings';
 import { emptyMiniSkeletonJoints, storeMiniSkeletonJoint, type MiniSkeletonJoints } from './miniSkeletonJoints';
 import { MiniSkeletonModel } from './miniSkeletonModel';
 import { BALL_R, ProjectileCore } from './projectileVisuals';
+import {
+  drawRequiemBoostFx,
+  drawSpectralSkeleton,
+  emptyRequiemBoostFxRefs,
+  emptySpectralSkeletonRefs,
+  REQUIEM_BOOST_GLOW,
+  REQUIEM_BOOST_GLOW_HOT,
+  storeRequiemBoostPart,
+  storeSpectralPart,
+  type RequiemBoostFxRefs,
+  type SpectralSkeletonRefs,
+} from './requiemBoostDraw';
+import { RequiemBoostFx } from './RequiemBoostFx';
+import {
+  createRequiemPusherPose,
+  requiemBoostPop,
+  requiemPusherLayout,
+  requiemPusherPose,
+  type RequiemPusherSpot,
+} from './requiemBoostVisuals';
+import { SpectralSkeleton } from './SpectralSkeleton';
 // import { MINI_SCALE } from './miniSkeletonJoints'; (projectile clashing disabled: only its flight used it)
 import {
   BALL_DISSOLVE_SEC,
@@ -108,6 +129,10 @@ interface BallSlot {
   fleckMats: (MeshBasicMaterial | null)[];
   wisps: (Mesh | null)[];
   wispMats: (MeshBasicMaterial | null)[];
+  /** Skelly Belly's Requiem speed glow (halo, pop ring, streaks and motes) while Requiem speeds the ball up */
+  requiem: RequiemBoostFxRefs;
+  /** ...and the one spectral skeleton shoving it along from behind */
+  pusher: SpectralSkeletonRefs;
 }
 
 function emptySlot(): BallSlot {
@@ -133,6 +158,8 @@ function emptySlot(): BallSlot {
     fleckMats: [],
     wisps: [],
     wispMats: [],
+    requiem: emptyRequiemBoostFxRefs(),
+    pusher: emptySpectralSkeletonRefs(),
   };
 }
 
@@ -277,6 +304,8 @@ export function SkeletonBallLayer({
   /** The tracker's clear count last frame: a new one is a reset */
   const seenEpoch = useRef(tracker.epoch);
   const pose = useRef(createRiderPose());
+  const pusherPose = useRef(createRequiemPusherPose());
+  const pusherSpots = useRef<RequiemPusherSpot[]>([]);
   // const flyPose = useRef(createFlyingSkeletonPose()); (projectile clashing disabled)
   const clock = useRef(0);
   const teamColors = useMemo(
@@ -548,6 +577,46 @@ export function SkeletonBallLayer({
       }
     }
 
+    // Sped up by his Requiem while it rolls: the shared teal halo around ball and rider's feet, a small
+    // pop if the boost caught it mid-flight, teal streaks and motes, a spectral skeleton shoving it
+    // along from behind, a teal trail (below) and the rider's boosted eye fire. All of it fades out
+    // quickly once the boost leaves it rolling, and is gone at once when it hits something
+    const boosted = v.requiemBoosted && v.outcome === 'rolling';
+    const level = v.outcome === 'rolling' ? v.requiemLevel : 0;
+    const pop = requiemBoostPop(v.requiemSince);
+    const travel = Math.atan2(v.dirX, v.dirZ);
+    drawRequiemBoostFx(slot.requiem, {
+      level,
+      pop,
+      y: r * 1.15 + lift,
+      rx: r * 1.3,
+      ry: r * 1.45,
+      rz: r * 1.3,
+      strength: 0.42,
+      heading: travel,
+      speed: v.speed,
+      t,
+      phase: v.id * 0.7,
+      lessAnim,
+    });
+    if (level > 0.003) {
+      const spots = pusherSpots.current;
+      requiemPusherLayout(1, r, r, v.id * 1.37, spots);
+      const spot = spots[0];
+      drawSpectralSkeleton(slot.pusher, {
+        x: -v.dirX * spot.back,
+        y: r + lift + spot.up,
+        z: -v.dirZ * spot.back,
+        heading: travel,
+        scale: spot.scale,
+        level,
+        pop,
+        pose: requiemPusherPose(spot.role, t, spot.phase, lessAnim, pusherPose.current),
+      });
+    } else {
+      drawSpectralSkeleton(slot.pusher, null);
+    }
+
     // The rider: on the topmost curve, facing where the ball goes, arms out, feet scurrying. Always its
     // full size: a Solar Wind shrinks the ball under it, never the rider (it rides lower on the smaller ball)
     const rider = slot.rider;
@@ -570,6 +639,9 @@ export function SkeletonBallLayer({
       if (j.legR) j.legR.rotation.x = p.legR;
       if (j.head) j.head.rotation.set(-0.12, 0, p.headTilt);
       if (j.sword) j.sword.visible = false;
+      // Requiem's boost: the cyan-teal eye fire and teal speed streaks a boosted skeleton runs with
+      if (j.fastEyes) j.fastEyes.visible = boosted;
+      if (j.speedLines) j.speedLines.visible = boosted && !lessAnim;
       if (j.fingersL) {
         j.fingersL.visible = true;
         j.fingersL.rotation.x = p.curlL * 1.2;
@@ -593,8 +665,10 @@ export function SkeletonBallLayer({
       if (!echo.visible) continue;
       echo.position.set(-v.dirX * lag, r + lift, -v.dirZ * lag);
       echo.scale.setScalar(r * (0.95 - k * 0.12));
-      // Burning, the trail turns to smoke
-      mat.color.copy(k % 2 === 0 ? tc.light : tc.glow).lerp(SMOKE, Math.min(1, heat * 1.4));
+      // Requiem-boosted, the trail turns the shared Requiem teal; burning, it turns to smoke
+      if (boosted) mat.color.copy(k % 2 === 0 ? REQUIEM_BOOST_GLOW_HOT : REQUIEM_BOOST_GLOW);
+      else mat.color.copy(k % 2 === 0 ? tc.light : tc.glow);
+      mat.color.lerp(SMOKE, Math.min(1, heat * 1.4));
     }
     for (let k = 0; k < FLECK_COUNT; k++) {
       const fleck = slot.flecks[k];
@@ -848,6 +922,18 @@ export function SkeletonBallLayer({
               depthWrite={false}
             />
           </mesh>
+
+          {/* Skelly Belly's Requiem speed glow (halo, pop ring, streaks and motes) and its spectral pusher, sized per frame */}
+          <RequiemBoostFx
+            onPart={(part, el, index) => {
+              storeRequiemBoostPart(slots.current[si].requiem, part, el, index);
+            }}
+          />
+          <SpectralSkeleton
+            onPart={(part, el) => {
+              storeSpectralPart(slots.current[si].pusher, part, el);
+            }}
+          />
 
           {/* The tiny balancing rider (the same mini skeleton the ball bursts into) */}
           <group

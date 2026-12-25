@@ -66,8 +66,16 @@ import {
 } from '../src/engine/types';
 import { BOAR_BRAWL_DAMAGE, BOAR_BRAWL_SEC } from '../src/engine/warriors/constants/boar_skills';
 import { CAT_YARN_PATCH_DURATION_SEC, CAT_YARN_PATCH_HALF_WIDTH } from '../src/engine/warriors/constants/cat_skills';
-import { HELLFIRE_FLICKED_TICK_DAMAGE, HELLFIRE_TICK_DAMAGE, SIPHON_HEAL, SIPHON_RANGE } from '../src/engine/warriors/constants/demzo_skills';
-import { INK_BASE_DAMAGE } from '../src/engine/warriors/constants/hentopius_skills';
+import {
+  HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_FLICKED_TICK_DAMAGE,
+  HELLFIRE_HALF_DEPTH,
+  HELLFIRE_START_HALF_WIDTH,
+  HELLFIRE_TICK_DAMAGE,
+  SIPHON_HEAL,
+  SIPHON_RANGE,
+} from '../src/engine/warriors/constants/demzo_skills';
+import { INK_BASE_DAMAGE, TENTACLE_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/hentopius_skills';
 import { SOLAR_WIND_RADIUS } from '../src/engine/warriors/constants/sun_skills';
 import {
   WITCH_RITUAL_COOLDOWN_MULT,
@@ -77,6 +85,12 @@ import {
   witchRitualContains,
 } from '../src/engine/warriors/constants/witch_skills';
 import { QUICK_STEP_AUTO_TRIGGER_LEAD_SEC } from '../src/engine/warriors/constants/fastboy_skills';
+import { GK_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/gods_knight_skills';
+import {
+  REQUIEM_SKELETON_SPEED_MULT,
+  SKELLY_BALL_RADIUS,
+  SKELLY_BALL_SPEED,
+} from '../src/engine/warriors/constants/skelly_belly_skills';
 import { fireVoltBall, quickStepThreats } from '../src/engine/warriors/fastboy';
 import { DEFAULT_WARRIOR_ID, getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
 import { sunrayTickDamage } from '../src/engine/warriors/sunray';
@@ -84,6 +98,24 @@ import { GameInputController, duelLocalTeamOf, duelModeOf, type DuelControllers 
 import { GameSession } from '../src/game/session';
 import { turnAboutCourt, viewAzimuthFor } from '../src/scene/cameraView';
 import { stagePedestal, stagePose } from '../src/scene/turntable';
+import {
+  REQUIEM_BOOST_POP_SEC,
+  REQUIEM_FADE_IN_SEC,
+  REQUIEM_FADE_OUT_SEC,
+  REQUIEM_POP_RING_GROW,
+  RequiemFadeBook,
+  requiemBoostPop,
+  requiemHaloReach,
+  requiemPopRing,
+  requiemPusherCount,
+  requiemPusherLayout,
+  requiemPusherPose,
+  requiemShotGlow,
+  requiemSkeletonGlow,
+  stepRequiemFade,
+  type RequiemPusherSpot,
+} from '../src/scene/requiemBoostVisuals';
+import { skeletonBallTracker } from '../src/scene/skeletonBallVisuals';
 import {
   buildJobs as buildSimJobs,
   DEFAULT_2V2_GAMES,
@@ -2686,4 +2718,454 @@ export function verifyTeamRoundRobinSim(): string {
       else process.env[key] = value;
     }
   }
+}
+
+/**
+ * Skelly Belly's Requiem speeds up the shots of his side in flight. It changes travel speed only.
+ * - His Skeleton Ball, thrown before Requiem and still flying, goes REQUIEM_SKELETON_SPEED_MULT times
+ *   as fast from the step Requiem comes on, and is marked for the renderer's pop. The boost is applied
+ *   once: holding Requiem, re-casting it in the same tick, or switching it off and on again gives the
+ *   same multiplier, never its square. It is back to base speed the step Requiem ends.
+ * - A Solar Wind handing a shot's speed back hands back the speed the boost leaves it.
+ * - An enemy's shots are never boosted, nor his own ball once a Divine Aegis parries it or a Flick sends
+ *   it back to the other side.
+ * - 2v2: his teammate's ball and Hellfire columns (an ability) in flight are boosted too. A ball thrown
+ *   while Requiem plays is boosted from its first step, with no pop. The enemy's ball is untouched. Once
+ *   he is knocked out, the boost is gone.
+ * - Cast rate is unchanged. Per live tick, his teammate's cooldowns, attack cycle and throws are the same
+ *   with Requiem ON and OFF: Classic holding Q, and Standard auto-fire. So are his own Q / W cooldowns,
+ *   which keep ticking while his hands are busy.
+ * - It draws no random number. Fresh and reset replays, and a guest from a mid-boost snapshot, stay
+ *   bit-identical.
+ * - Render: requiemShotGlow / requiemSkeletonGlow / requiemBoostPop, the pop a blink (at most 0.15 s).
+ *   The spectral look fades in and out quickly (stepRequiemFade, RequiemFadeBook by projectile id,
+ *   forgetting shots no longer drawn). Exactly one spectral skeleton shoves anything ball-sized (his
+ *   Skeleton Ball, a standard ball), two or three a Hellfire column, from behind and along its flanks;
+ *   Less Animation holds them still. A column's pop ring travels less far and is fainter than a ball's.
+ *   The Skeleton Ball tracker glows while the ball rolls boosted, fades out once Requiem ends, and is
+ *   unlit at once on its knock-back arc (a hit).
+ */
+export function verifyRequiemShotBoost(): string {
+  const M = REQUIEM_SKELETON_SPEED_MULT;
+  const report: string[] = [];
+  const speedOf = (p: Projectile) => Math.hypot(p.vx, p.vz);
+  /** Steps once (no hitstop in the way) and returns how far `p` moved over the ground */
+  const stepMoved = (sim: Sim, p: Projectile, inputs: InputsBySlot = {}): number => {
+    const x0 = p.x;
+    const z0 = p.z;
+    stepTicks(sim, 1, inputs);
+    assert.equal(sim.getState().hitstopTimer, 0, 'No hitstop in the way');
+    return Math.hypot(p.x - x0, p.z - z0);
+  };
+  /** A 1v1 in Classic: Skelly Belly (team 0) in the left lane, `foe` in the right one */
+  const duel = (foe: string) => {
+    const pair: [string, string] = ['skelly_belly', foe];
+    const sim = new GameSimulation(pair);
+    sim.reset(pair, 'playing', 'classic');
+    sim.drainEvents();
+    const skelly = sim.getFighterById(0);
+    const enemy = sim.getFighterById(1);
+    skelly.x = PLAYER_MIN_X;
+    enemy.x = PLAYER_MAX_X;
+    return { sim, skelly, enemy };
+  };
+
+  // 1. His mid-flight Skeleton Ball: boosted once, however Requiem is held, re-cast or switched
+  {
+    const { sim, skelly } = duel('cat');
+    const ball = sim.spawnSkeletonBall(skelly);
+    for (let i = 0; i < 3; i++) close(stepMoved(sim, ball), SKELLY_BALL_SPEED * DT, 'Base speed before Requiem');
+    assert.equal(ball.requiemMult, undefined, 'Never boosted yet');
+    sim.toggleSkellyRequiem(skelly);
+    assert.equal(skelly.skellyRequiem, true, 'Requiem ON');
+    close(stepMoved(sim, ball), SKELLY_BALL_SPEED * M * DT, 'The ball in flight: boosted the step Requiem comes on');
+    close(speedOf(ball), SKELLY_BALL_SPEED * M, 'Its velocity scaled');
+    assert.equal(ball.requiemMult, M);
+    assert.equal(ball.requiemBoostedAt, ball.age, 'Marked for the pop: the boost reached it already flying');
+    const poppedAt = ball.requiemBoostedAt;
+    for (let i = 0; i < 20; i++) close(stepMoved(sim, ball), SKELLY_BALL_SPEED * M * DT, `Held ON: never compounding (step ${i})`);
+    // Re-cast within one tick: off, then straight back on
+    sim.toggleSkellyRequiem(skelly);
+    assert.equal(skelly.skellyRequiem, false);
+    skelly.ultCooldown = 0;
+    sim.toggleSkellyRequiem(skelly);
+    assert.equal(skelly.skellyRequiem, true);
+    close(stepMoved(sim, ball), SKELLY_BALL_SPEED * M * DT, `Re-cast: ${M}x, never ${M * M}x`);
+    assert.equal(ball.requiemBoostedAt, poppedAt, 'No new pop: it never lost the boost');
+    sim.toggleSkellyRequiem(skelly);
+    close(stepMoved(sim, ball), SKELLY_BALL_SPEED * DT, 'Back to base speed the step Requiem ends');
+    close(speedOf(ball), SKELLY_BALL_SPEED, 'Its velocity restored');
+    assert.equal(ball.requiemMult, undefined);
+    stepUntil(sim, 120, () => skelly.ultCooldown <= 0);
+    sim.toggleSkellyRequiem(skelly);
+    assert.equal(skelly.skellyRequiem, true, 'ON again once its cooldown is over');
+    close(stepMoved(sim, ball), SKELLY_BALL_SPEED * M * DT, `Switched on again: ${M}x, never ${M * M}x`);
+    assert.equal(ball.requiemBoostedAt, ball.age, 'A new pop');
+    assert.ok(alive(sim, ball), 'In flight throughout');
+    report.push(`Skeleton Ball ${SKELLY_BALL_SPEED} -> ${SKELLY_BALL_SPEED * M}/s mid-flight (held, re-cast, on-off-on: never ${M * M}x)`);
+  }
+
+  // 2. A Solar Wind handing a shot's speed back hands back the speed the boost leaves it
+  {
+    const { sim, skelly } = duel('cat');
+    const ball = sim.spawnSkeletonBall(skelly);
+    stepTicks(sim, 2);
+    // As if a Solar Wind held it and lets go this step (no Sun blows on it, so it lets go at once)
+    ball.windBaseSpeed = speedOf(ball);
+    sim.toggleSkellyRequiem(skelly);
+    stepTicks(sim, 1);
+    assert.equal(ball.windBaseSpeed, undefined, 'The wind let go');
+    close(speedOf(ball), SKELLY_BALL_SPEED * M, 'It handed back the boosted speed');
+    ball.windBaseSpeed = speedOf(ball);
+    sim.toggleSkellyRequiem(skelly);
+    stepTicks(sim, 1);
+    close(speedOf(ball), SKELLY_BALL_SPEED, 'Requiem over: it hands back the base speed');
+    report.push('Solar Wind hand-back keeps the boost in step');
+  }
+
+  // 3. Never an enemy's shot, nor his own once parried to the other side
+  {
+    const { sim, skelly, enemy } = duel('cat');
+    const foeBall = sim.spawnStandardAttack(enemy);
+    sim.toggleSkellyRequiem(skelly);
+    for (let i = 0; i < 5; i++) close(stepMoved(sim, foeBall), STANDARD_ATTACK_SPEED * DT, "An enemy's ball: untouched");
+    assert.equal(foeBall.requiemMult, undefined);
+    assert.equal(foeBall.requiemBoostedAt, undefined);
+  }
+  {
+    const { sim, skelly, enemy: gk } = duel('gods_knight');
+    const ball = sim.spawnSkeletonBall(skelly);
+    sim.toggleSkellyRequiem(skelly);
+    stepTicks(sim, 2);
+    close(speedOf(ball), SKELLY_BALL_SPEED * M, 'Boosted');
+    ball.x = 0;
+    (sim as unknown as { aegisParryProjectile(p: Projectile, by: FighterState): void }).aegisParryProjectile(ball, gk);
+    assert.equal(ball.ownerTeam, gk.team, "Parried: it flies for God's Knight now");
+    stepTicks(sim, 1);
+    close(speedOf(ball), SKELLY_BALL_SPEED * GK_DEFLECT_SPEED_MULT, 'Unboosted the step it changed sides');
+    assert.equal(ball.requiemMult, undefined);
+  }
+  {
+    // Flicked back by an enemy Hentopius: his now, and unboosted the step it flies for him
+    const { sim, skelly, enemy: hen } = duel('hentopius');
+    const ball = sim.spawnSkeletonBall(skelly);
+    sim.toggleSkellyRequiem(skelly);
+    stepTicks(sim, 2);
+    close(speedOf(ball), SKELLY_BALL_SPEED * M, 'Boosted');
+    ball.x = 0;
+    (sim as unknown as { flickProjectile(p: Projectile, by: FighterState): void }).flickProjectile(ball, hen);
+    assert.equal(ball.ownerTeam, hen.team, 'Flicked: it flies for Hentopius now');
+    stepTicks(sim, 1);
+    assert.ok(alive(sim, ball), 'Still in flight');
+    close(speedOf(ball), SKELLY_BALL_SPEED * TENTACLE_DEFLECT_SPEED_MULT, 'Unboosted the step it changed sides');
+    assert.equal(ball.requiemMult, undefined);
+    report.push('enemy shots never boosted; a parried or Flicked ball unboosted');
+  }
+
+  // 4. 2v2: his teammate's ball and Hellfire columns in flight, never the enemy's; gone once he is down
+  {
+    const { sim, f } = teamRig(['skelly_belly', 'cat', 'demzo', 'boar']);
+    const [skelly, cat, demzo, boar] = f;
+    skelly.x = COURT_2V2.playerMinX;
+    demzo.x = COURT_2V2.playerMaxX;
+    cat.x = 0;
+    boar.x = 0;
+    const mateBall = sim.spawnStandardAttack(demzo);
+    const foeBall = sim.spawnStandardAttack(cat);
+    demzo.ultCooldown = 0;
+    stepTicks(sim, 1, { 2: CAST_E });
+    const columns = sim.getState().projectiles.filter((p) => p.visualType === 'demzo_hellfire' && p.ownerTeam === demzo.team);
+    assert.equal(columns.length, 3, "His teammate's Firestorm is out");
+    const vz0 = columns.map((c) => c.vz);
+    stepTicks(sim, 1);
+    columns.forEach((c, k) => close(c.vz, vz0[k], 'A column creeps at a steady speed'));
+    close(speedOf(mateBall), STANDARD_ATTACK_SPEED, "His teammate's ball at base speed before Requiem");
+    sim.toggleSkellyRequiem(skelly);
+    const z0 = columns.map((c) => c.z);
+    close(stepMoved(sim, mateBall), STANDARD_ATTACK_SPEED * M * DT, "His teammate's ball in flight: boosted");
+    assert.equal(mateBall.requiemMult, M);
+    assert.equal(mateBall.requiemBoostedAt, mateBall.age, 'and popped');
+    columns.forEach((c, k) => {
+      assert.ok(alive(sim, c), 'The column is still out');
+      close(c.vz, vz0[k] * M, "His teammate's Hellfire column (an ability in flight): boosted");
+      close(c.z - z0[k], vz0[k] * M * DT, 'It creeps that much further');
+      assert.equal(c.requiemMult, M);
+    });
+    close(speedOf(foeBall), STANDARD_ATTACK_SPEED, "The enemy's ball: untouched");
+    assert.equal(foeBall.requiemMult, undefined);
+    const lateBall = sim.spawnStandardAttack(demzo);
+    close(stepMoved(sim, lateBall), STANDARD_ATTACK_SPEED * M * DT, 'Thrown while Requiem plays: boosted from its first step');
+    assert.equal(lateBall.requiemBoostedAt, undefined, 'No pop: it was never slower');
+    knockOut(sim, skelly, cat);
+    clearHitstop(sim);
+    assert.ok(alive(sim, lateBall), "His teammate's ball is still flying");
+    close(stepMoved(sim, lateBall), STANDARD_ATTACK_SPEED * DT, "He is down: his teammate's ball is back to base speed");
+    assert.equal(lateBall.requiemMult, undefined);
+    report.push(`2v2: teammate's ball and 3 Hellfire columns x${M}, enemy's untouched, gone on his KO`);
+  }
+
+  // 5. Cast rate unchanged: twins with Requiem ON and OFF, compared live tick by live tick
+  for (const mode of ['classic', 'standard'] as const) {
+    const cadence = (requiem: boolean) => {
+      const { sim, f } = teamRig(['skelly_belly', 'cat', 'sun', 'gods_knight'], mode);
+      const [skelly, cat, sun, gk] = f;
+      skelly.x = COURT_2V2.playerMinX;
+      sun.x = COURT_2V2.playerMaxX;
+      cat.x = 0;
+      gk.x = 0.6;
+      skelly.qCooldown = 1;
+      skelly.wCooldown = 3;
+      // Standard: his own Q / W would fire in the OFF twin only, so his hands stay busy in both and only
+      // the boost differs (his cooldowns are then compared in Classic, where he never casts)
+      if (mode === 'standard') skelly.skellyHandsLockTimer = 999;
+      if (requiem) sim.toggleSkellyRequiem(skelly);
+      const hold: InputsBySlot = mode === 'classic' ? { 2: { ...IDLE, q: true } } : {};
+      const trace: string[] = [];
+      let boosted = 0;
+      let throws = 0;
+      for (let i = 0; i < 2000 && sim.getState().tick < 420; i++) {
+        const tick = sim.getState().tick;
+        const events = stepTicks(sim, 1, hold);
+        for (const p of sim.getState().projectiles) if (ownerSlotOf(p) === sun.id && (p.requiemMult ?? 1) > 1) boosted += 1;
+        if (sim.getState().tick === tick) continue;
+        const thrown = events.filter((e) => e.type === 'throw' && e.warriorId === 'sun').length;
+        throws += thrown;
+        const own = mode === 'classic' ? `|${skelly.qCooldown}|${skelly.wCooldown}` : '';
+        trace.push(
+          `${sim.getState().tick}|${sun.qCooldown}|${sun.wCooldown}|${sun.ultCooldown}|${sun.attackTimer}|${sun.throwLockout}|${thrown}${own}`,
+        );
+      }
+      assert.equal(skelly.skellyRequiem, requiem, `${mode}: Requiem stayed ${requiem ? 'ON' : 'OFF'}`);
+      return { trace, boosted, throws };
+    };
+    const on = cadence(true);
+    const off = cadence(false);
+    assert.ok(on.throws >= 3, `${mode}: his teammate kept throwing (${on.throws})`);
+    assert.ok(on.boosted > 0 && off.boosted === 0, `${mode}: only the ON twin's shots were boosted`);
+    assertSameRun(on.trace, off.trace, `${mode}: teammate's cooldowns, attack cycle and throws (and his own Q / W in Classic)`);
+    report.push(`${mode}: ${on.throws} teammate throws in ${on.trace.length} live ticks, cadence identical ON / OFF`);
+  }
+
+  // 6. Deterministic: no random draw, fresh = reset, and a guest from a mid-boost snapshot
+  {
+    const twin = (requiem: boolean) => {
+      const { sim, skelly } = duel('cat');
+      const ball = sim.spawnSkeletonBall(skelly);
+      if (requiem) sim.toggleSkellyRequiem(skelly);
+      stepTicks(sim, 30);
+      return { rng: sim.getState().rngState, z: ball.z };
+    };
+    const on = twin(true);
+    const off = twin(false);
+    assert.equal(on.rng, off.rng, 'The boost draws nothing from state.rngState');
+    assert.ok(on.z < off.z - 0.5, 'while the boosted ball flew further');
+  }
+  const pair: [string, string] = ['skelly_belly', 'cat'];
+  /** Throws, switches Requiem on with the ball in flight, then off again: every 120 steps */
+  const scriptInput = (i: number): PlayerInput[] => {
+    const phase = i % 120;
+    return [
+      { ...IDLE, q: phase === 5, ult: phase === 20 || phase === 60, moveX: Math.floor(i / 45) % 2 === 0 ? 0.5 : -0.5 },
+      { ...IDLE, q: i % 37 === 3, moveX: Math.floor(i / 29) % 2 === 0 ? -1 : 1 },
+    ];
+  };
+  const scripted = (sim: Sim, steps: number) => {
+    sim.reset(pair, 'playing', 'classic');
+    sim.drainEvents();
+    const run: string[] = [];
+    let boostedFrames = 0;
+    let pops = 0;
+    for (let i = 0; i < steps; i++) {
+      sim.stepWithInputs(scriptInput(i), DT);
+      run.push(digestOf(sim, sim.drainEvents()));
+      const ps = sim.getState().projectiles;
+      if (ps.some((p) => (p.requiemMult ?? 1) > 1)) boostedFrames += 1;
+      if (ps.some((p) => p.requiemBoostedAt !== undefined && p.requiemBoostedAt === p.age)) pops += 1;
+    }
+    return { run, boostedFrames, pops };
+  };
+  const fresh = scripted(new GameSimulation(pair), 720);
+  const reused = new GameSimulation(['boar', 'witch']);
+  reused.reset(['boar', 'witch'], 'playing', 'standard');
+  stepTicks(reused, 300);
+  const again = scripted(reused, 720);
+  assert.ok(fresh.boostedFrames > 60 && fresh.pops >= 3, `The script boosts balls in flight (${fresh.boostedFrames} frames, ${fresh.pops} pops)`);
+  assertSameRun(fresh.run, again.run, 'Requiem boost replay: fresh vs reset');
+  {
+    const host = new GameSimulation(pair);
+    host.reset(pair, 'playing', 'classic');
+    let i = 0;
+    for (; i < 720; i++) {
+      host.stepWithInputs(scriptInput(i), DT);
+      if (host.getState().projectiles.some((p) => p.requiemBoostedAt !== undefined && (p.requiemMult ?? 1) > 1)) break;
+    }
+    assert.ok(i < 720, 'Snapshot taken with a boosted ball in flight');
+    host.drainEvents();
+    const guest = new GameSimulation(pair);
+    guest.reset(pair, 'playing', 'classic');
+    guest.applySnapshot(host.exportSnapshot());
+    assert.equal(guest.getState().rngState, host.getState().rngState, 'Snapshot: rng');
+    const boostOf = (s: Sim) => s.getState().projectiles.map((p) => [p.id, p.vx, p.vz, p.requiemMult ?? 1, p.requiemBoostedAt ?? -1]);
+    assert.deepEqual(boostOf(guest), boostOf(host), 'Snapshot: the boost and its pop travel');
+    const hostRun: string[] = [];
+    const guestRun: string[] = [];
+    for (let k = 1; k <= 240; k++) {
+      host.stepWithInputs(scriptInput(i + k), DT);
+      guest.stepWithInputs(scriptInput(i + k), DT);
+      hostRun.push(digestOf(host, host.drainEvents()));
+      guestRun.push(digestOf(guest, guest.drainEvents()));
+    }
+    assertSameRun(guestRun, hostRun, 'Requiem boost: guest from a mid-boost snapshot');
+  }
+  report.push(`no rng draw; ${fresh.run.length}-step replays (${fresh.boostedFrames} boosted frames, ${fresh.pops} pops) fresh = reset = snapshot guest`);
+
+  // 7. Render: the shared glow's rules, the spectral look's fade and skeletons, and the Skeleton Ball tracker
+  {
+    const POP = REQUIEM_BOOST_POP_SEC;
+    assert.ok(POP > 0 && POP <= 0.15 + 1e-9, `The pop is a blink (${POP}s, at most 0.15s)`);
+    assert.equal(requiemBoostPop(0), 1, 'The pop is full at once');
+    close(requiemBoostPop(POP / 4), 0.75, 'and fades');
+    assert.equal(requiemBoostPop(POP), 0);
+    assert.equal(requiemBoostPop(Infinity), 0);
+    assert.equal(requiemBoostPop(Number.NaN), 0);
+    const shot = { requiemMult: M, requiemBoostedAt: 1, age: 1.1 };
+    const g = requiemShotGlow(shot);
+    assert.equal(g.boosted, true, 'A boosted shot glows');
+    close(g.since, 0.1, 'Its pop clock');
+    assert.deepEqual(requiemShotGlow({ age: 1 }), { boosted: false, since: Infinity }, 'Unboosted: no glow');
+    assert.equal(requiemShotGlow({ requiemMult: M, age: 1 }).since, Infinity, 'Boosted from its first step: no pop');
+    assert.equal(requiemShotGlow({ ...shot, isStuckSword: true }).boosted, false, 'Never a planted sword');
+    assert.equal(requiemShotGlow({ ...shot, stuckWallId: 9 }).boosted, false, 'Never a sword stuck in a Bone Wall');
+    assert.equal(requiemShotGlow({ ...shot, isInvisible: true }).boosted, false, 'Never a hidden stealth eyeball');
+    const sg = requiemSkeletonGlow({ skellyRequiem: true, skellyRequiemTime: 0.05, hp: 40 });
+    assert.ok(sg.boosted && sg.since === 0.05, 'His skeletons glow, popping as Requiem comes on');
+    assert.equal(requiemSkeletonGlow({ skellyRequiem: false, skellyRequiemTime: 0, hp: 40 }).boosted, false);
+    assert.equal(requiemSkeletonGlow({ skellyRequiem: true, skellyRequiemTime: 1, hp: 0 }).boosted, false, 'Not once he is down');
+
+    // The spectral look fades in and out quickly, never switching (a shot that hits is simply gone)
+    let lit = 0;
+    let inSteps = 0;
+    while (lit < 1) {
+      const next = stepRequiemFade(lit, true, DT);
+      assert.ok(next > lit, 'Fading in');
+      lit = next;
+      inSteps += 1;
+    }
+    assert.ok(
+      inSteps * DT >= REQUIEM_FADE_IN_SEC - 1e-9 && inSteps * DT <= REQUIEM_FADE_IN_SEC + DT + 1e-9,
+      'Fully in after REQUIEM_FADE_IN_SEC',
+    );
+    let outSteps = 0;
+    while (lit > 0) {
+      const next = stepRequiemFade(lit, false, DT);
+      assert.ok(next < lit, 'Fading out');
+      lit = next;
+      outSteps += 1;
+    }
+    assert.ok(outSteps * DT <= REQUIEM_FADE_OUT_SEC + DT + 1e-9, 'Gone within REQUIEM_FADE_OUT_SEC');
+    assert.ok(REQUIEM_FADE_OUT_SEC <= 0.25, 'No lingering: the fade-out is quick');
+    assert.equal(stepRequiemFade(1, false, Infinity), 0, 'Unlit at once when asked (a hit)');
+    const book = new RequiemFadeBook();
+    book.begin();
+    assert.equal(book.level(7, true, 0), 0, 'A shot first met starts unlit');
+    book.level(8, true, DT);
+    book.end();
+    assert.equal(book.size, 2);
+    book.begin();
+    close(book.level(7, true, DT), DT / REQUIEM_FADE_IN_SEC, 'Its fade carries over by id');
+    book.end();
+    assert.equal(book.size, 1, 'A shot no longer drawn is forgotten');
+
+    // Spectral skeletons: exactly one on anything ball-sized, two or three on a Hellfire column
+    assert.equal(requiemPusherCount({ radius: SKELLY_BALL_RADIUS }), 1, 'One on his Skeleton Ball');
+    assert.equal(requiemPusherCount({ radius: STANDARD_ATTACK_RADIUS }), 1, 'One on a standard ball');
+    for (const halfWidth of [HELLFIRE_START_HALF_WIDTH, HELLFIRE_END_HALF_WIDTH]) {
+      const crew = requiemPusherCount({ radius: HELLFIRE_HALF_DEPTH, halfWidth });
+      assert.ok(crew >= 2 && crew <= 3, `A small crew on a Hellfire column (${crew})`);
+    }
+    const spots: RequiemPusherSpot[] = [];
+    requiemPusherLayout(1, STANDARD_ATTACK_RADIUS, STANDARD_ATTACK_RADIUS, 0, spots);
+    assert.ok(spots[0].role === 'push' && spots[0].side === 0, 'A ball: pushed from straight behind');
+    assert.ok(spots[0].back > STANDARD_ATTACK_RADIUS, 'from behind its back');
+    const colCrew = requiemPusherCount({ radius: HELLFIRE_HALF_DEPTH, halfWidth: HELLFIRE_END_HALF_WIDTH });
+    requiemPusherLayout(colCrew, HELLFIRE_END_HALF_WIDTH, HELLFIRE_HALF_DEPTH, 0, spots);
+    assert.ok(spots[0].back > HELLFIRE_HALF_DEPTH, 'A column: one shoving from behind it');
+    for (let k = 1; k < colCrew; k++) {
+      assert.ok(Math.abs(spots[k].side) > HELLFIRE_END_HALF_WIDTH, 'the others clinging to its flanks');
+      assert.ok(Math.abs(spots[k].back) < HELLFIRE_HALF_DEPTH, 'alongside it');
+    }
+    if (colCrew === 3) assert.ok(spots[1].side * spots[2].side < 0, 'one on each flank');
+    const stillA = { ...requiemPusherPose('push', 0.3, 1, true) };
+    const stillB = { ...requiemPusherPose('push', 1.7, 1, true) };
+    assert.deepEqual(stillA, stillB, 'Less Animation holds them still');
+    const movingB = { ...requiemPusherPose('push', 1.7, 1, false) };
+    assert.notDeepEqual({ ...requiemPusherPose('push', 0.3, 1, false) }, movingB, 'and otherwise they heave');
+
+    // The pop ring: small on a ball, smaller and fainter on a Hellfire column (the floor stays readable)
+    const ballRing = { ...requiemPopRing(1, STANDARD_ATTACK_RADIUS, STANDARD_ATTACK_RADIUS) };
+    const colRing = { ...requiemPopRing(1, HELLFIRE_END_HALF_WIDTH, HELLFIRE_HALF_DEPTH) };
+    assert.ok(colRing.opacity < ballRing.opacity * 0.5, `A column's pop is faint (${colRing.opacity.toFixed(2)} vs ${ballRing.opacity.toFixed(2)})`);
+    const colEdge = HELLFIRE_HALF_DEPTH * requiemHaloReach(HELLFIRE_END_HALF_WIDTH, HELLFIRE_HALF_DEPTH);
+    const colFar = requiemPopRing(1e-6, HELLFIRE_END_HALF_WIDTH, HELLFIRE_HALF_DEPTH).rz - colEdge;
+    const ballEdge = STANDARD_ATTACK_RADIUS * requiemHaloReach(STANDARD_ATTACK_RADIUS, STANDARD_ATTACK_RADIUS);
+    const ballFar = requiemPopRing(1e-6, STANDARD_ATTACK_RADIUS, STANDARD_ATTACK_RADIUS).rz - ballEdge;
+    assert.ok(ballFar <= REQUIEM_POP_RING_GROW + 1e-9 && colFar < ballFar, "and travels less far than a ball's");
+    assert.equal(requiemPopRing(0, STANDARD_ATTACK_RADIUS, STANDARD_ATTACK_RADIUS).opacity, 0, 'No pop, no ring');
+
+    const { sim, skelly, enemy } = duel('cat');
+    enemy.x = skelly.x;
+    const tracker = skeletonBallTracker(sim);
+    const ball = sim.spawnSkeletonBall(skelly);
+    stepTicks(sim, 3);
+    tracker.sync(sim.getState(), DT);
+    assert.equal(tracker.get(ball.id)?.requiemBoosted, false, 'Unboosted ball: no glow');
+    sim.toggleSkellyRequiem(skelly);
+    stepTicks(sim, 1);
+    tracker.sync(sim.getState(), DT);
+    const v = tracker.get(ball.id);
+    assert.ok(v && v.requiemBoosted && v.outcome === 'rolling', 'The rolling ball glows once Requiem boosts it');
+    assert.equal(requiemBoostPop(v.requiemSince), 1, 'and pops');
+    close(v.requiemLevel, DT / REQUIEM_FADE_IN_SEC, 'its spectral look fading in');
+    let rollingLevel = v.requiemLevel;
+    stepUntil(sim, 240, () => {
+      tracker.sync(sim.getState(), DT);
+      const rv = tracker.get(ball.id);
+      if (rv?.outcome === 'rolling') rollingLevel = rv.requiemLevel;
+      return sim.getState().skellyBounces.some((b) => b.ballId === ball.id);
+    });
+    assert.equal(rollingLevel, 1, 'Fully lit while it rolled on boosted');
+    tracker.sync(sim.getState(), DT);
+    const knocked = tracker.get(ball.id);
+    assert.ok(knocked && knocked.outcome === 'bouncing', 'It hit him and was knocked back');
+    assert.equal(knocked.requiemBoosted, false, 'No glow on its knock-back arc: the boost never touches it');
+    assert.equal(knocked.requiemLevel, 0, 'Its spectral look gone at once: a hit leaves nothing lingering');
+  }
+  {
+    // Requiem ending while the ball still rolls: its spectral look fades out quickly, the ball rolling on
+    const { sim, skelly } = duel('cat');
+    const tracker = skeletonBallTracker(sim);
+    const ball = sim.spawnSkeletonBall(skelly);
+    sim.toggleSkellyRequiem(skelly);
+    for (let i = 0; i < 10; i++) {
+      stepTicks(sim, 1);
+      tracker.sync(sim.getState(), DT);
+    }
+    assert.equal(tracker.get(ball.id)?.requiemLevel, 1, 'Lit');
+    sim.toggleSkellyRequiem(skelly);
+    stepTicks(sim, 1);
+    tracker.sync(sim.getState(), DT);
+    const v = tracker.get(ball.id);
+    assert.ok(v && !v.requiemBoosted && v.outcome === 'rolling', 'Requiem over: unboosted, still rolling');
+    close(v.requiemLevel, 1 - DT / REQUIEM_FADE_OUT_SEC, 'fading out, not switched off');
+    let frames = 1;
+    while (v.requiemLevel > 0) {
+      stepTicks(sim, 1);
+      tracker.sync(sim.getState(), DT);
+      frames += 1;
+      assert.ok(frames * DT <= REQUIEM_FADE_OUT_SEC + DT + 1e-9, 'and gone within REQUIEM_FADE_OUT_SEC');
+    }
+    assert.equal(v.outcome, 'rolling', 'faded out while the ball rolled on');
+    report.push('render glow, fade, spectral skeletons (1 a ball, 2-3 a column), calm column pop, Skeleton Ball tracker');
+  }
+  return report.join('; ');
 }

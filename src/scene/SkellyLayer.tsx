@@ -36,6 +36,14 @@ import {
 } from './miniSkeletonJoints';
 import { MiniSkeletonModel } from './miniSkeletonModel';
 import {
+  drawRequiemBoostFx,
+  emptyRequiemBoostFxRefs,
+  storeRequiemBoostPart,
+  type RequiemBoostFxRefs,
+} from './requiemBoostDraw';
+import { RequiemBoostFx } from './RequiemBoostFx';
+import { createRequiemGlow, requiemBoostPop, requiemSkeletonGlow } from './requiemBoostVisuals';
+import {
   clashLandingFrame,
   createClashLandingFrame,
   createDropOffFrame,
@@ -155,6 +163,8 @@ interface MiniSkelRefs extends MiniSkeletonJoints {
   reviveAura: Mesh | null;
   reviveMat: MeshBasicMaterial | null;
   ringMat: MeshBasicMaterial | null;
+  /** Skelly Belly's Requiem speed glow (halo + pop ring) while his Requiem speeds it up */
+  requiem: RequiemBoostFxRefs;
 }
 
 /**
@@ -271,6 +281,7 @@ function emptySkelRefs(): MiniSkelRefs {
     reviveAura: null,
     reviveMat: null,
     ringMat: null,
+    requiem: emptyRequiemBoostFxRefs(),
   };
 }
 
@@ -352,6 +363,7 @@ export function SkellyLayer({
   owners?: readonly FighterId[];
 }) {
   const skelRefs = useRef<MiniSkelRefs[]>(Array.from({ length: SKEL_SLOT_COUNT }, emptySkelRefs));
+  const requiemGlow = useRef(createRequiemGlow());
   /** Walk-cycle phase per skeleton slot (accumulated, so a slower stride never jumps) */
   const stridePhase = useRef<number[]>(new Array<number>(SKEL_SLOT_COUNT).fill(0));
   /** Skeleton id each slot last drew: a new id is a fresh summon */
@@ -499,7 +511,9 @@ export function SkellyLayer({
       if (drop.age >= 0) drop.age = dropping || landing ? drop.age + dt : -1;
 
       const owner = state.fighters[ownerSlotOf(skel)];
-      const boosted = owner.skellyRequiem && owner.hp > 0;
+      // Sped up by his Requiem (REQUIEM_SKELETON_SPEED_MULT): the shared teal glow, below
+      const glow = requiemSkeletonGlow(owner, requiemGlow.current);
+      const boosted = glow.boosted;
       // Inside its target's Solar Wind it crawls (85% slower): a slow, straining stride
       const foe = state.fighters[skel.targetSlot ?? (skel.ownerTeam === 0 ? 1 : 0)];
       const inWind =
@@ -645,6 +659,25 @@ export function SkellyLayer({
       if (r.ringMat) {
         r.ringMat.opacity = boosted ? 0.9 : 0.65;
       }
+
+      // Requiem's speed glow: the same teal halo his boosted Skeleton Ball and shots wear, popping a
+      // ring as Requiem comes on (its teal speed streaks are the model's speedLines, above)
+      const glowSize = MINI_SCALE * (skel.sizeMult ?? 1);
+      drawRequiemBoostFx(r.requiem, {
+        level: boosted ? 1 : 0,
+        pop: requiemBoostPop(glow.since),
+        y: (r.body?.position.y ?? 0) + 0.55 * glowSize,
+        rx: 0.42 * glowSize,
+        ry: 0.62 * glowSize,
+        rz: 0.42 * glowSize,
+        strength: 0.3,
+        // Its streaks are the model's own speedLines: no shot trail behind a running skeleton
+        heading: 0,
+        speed: 0,
+        t,
+        phase: slot * 1.7,
+        lessAnim,
+      });
     }
 
     // ---- 2. Persistent Skull Markers (0.5s burying transition, idle skull, crimson-orange burning, purple revive flare) ----
@@ -1195,6 +1228,13 @@ export function SkellyLayer({
                 side={DoubleSide}
               />
             </mesh>
+
+            {/* Requiem speed glow (halo + pop ring), sized per frame */}
+            <RequiemBoostFx
+              onPart={(part, el, index) => {
+                storeRequiemBoostPart(skelRefs.current[slot].requiem, part, el, index);
+              }}
+            />
 
             <MiniSkeletonModel
               onJoint={(joint, el) => {

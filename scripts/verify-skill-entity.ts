@@ -138,6 +138,7 @@ import {
   verifyTeamLineupRules,
   verifyTeamNetsIsolated,
   verifyTeamPassThroughNoFriendlyFire,
+  verifyRequiemShotBoost,
   verifyTeamReactiveCover,
   verifyTeamReactiveScoping,
   verifyTeamReport,
@@ -9422,6 +9423,10 @@ export async function main(): Promise<number> {
     runTest("2v2 Ink: +1/stack on every enemy hit (his teammate's, summons, hazards, each DoT tick), no time limit; never own side, self or HP costs; 1v1 unchanged", verifyTeamInkAmp);
     runTest('2v2 lineups: never one warrior twice on a team (engine, session, picks, Random, scripts); cross-team and mirror only where asked', verifyTeamLineupRules);
     runTest('ai-sim --2v2: every duo vs every other duo (shared warriors and mirrors only with --mirrors), never one warrior twice on a team, sides and teammates swap, -n 5, same games whatever else is picked', verifyTeamRoundRobinSim);
+    runTest(
+      `Requiem shot boost: his side's shots in flight x${REQUIEM_SKELETON_SPEED_MULT} (his Skeleton Ball; his teammate's ball and Hellfire in 2v2), never an enemy's or a parried one, once however re-cast, off when it ends; cooldowns / attack cycle unchanged; no rng draw, bit-identical replays; teal glow rules`,
+      verifyRequiemShotBoost,
+    );
     runTest(
       `Skeleton Ball: straight throw, a hit knocked back ${hop} into its Skeleton, passing through enemy shots, back-wall shatter (skull bounce ${bounce}), side-wall shatter (skull hop ${hop}), Flick & Aegis returns`,
       verifySkeletonBallRework,

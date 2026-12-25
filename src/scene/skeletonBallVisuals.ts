@@ -21,6 +21,7 @@
  */
 import type { FighterState, MatchStatus, Projectile, Skeleton, SkeletonBallBounce, SkullMarker, Team } from '../engine/types';
 import { SKELLY_BALL_RADIUS } from '../engine/warriors/constants/skelly_belly_skills';
+import { createRequiemGlow, requiemShotGlow, stepRequiemFade, type RequiemGlow } from './requiemBoostVisuals';
 
 /** The ball is drawn just inside its hitbox and rolls on the turf at that radius */
 export const SKELETON_BALL_DRAW_SCALE = 0.86;
@@ -131,6 +132,18 @@ export interface SkeletonBallVisual {
   age: number;
   /** Seconds since its last Flick (Infinity if never flicked) */
   flickAgo: number;
+  /**
+   * Sped up by Skelly Belly's Requiem at the last sync it rolled (requiemShotGlow: never on its
+   * knock-back arc, which the boost does not touch), and seconds since the boost reached it rolling
+   * (Infinity: from its first step, or not at all)
+   */
+  requiemBoosted: boolean;
+  requiemSince: number;
+  /**
+   * 0..1 its spectral look (halo, streaks, its spectral pusher) fading in while boosted and out once
+   * not (stepRequiemFade, on the renderer's clock); 0 at once off its knock-back, which is a hit
+   */
+  requiemLevel: number;
   outcome: SkeletonBallOutcome;
   /** Seconds since it left the court (0 while rolling) */
   goneAge: number;
@@ -258,6 +271,8 @@ export class SkeletonBallVisualTracker {
   private lastTick = -1;
   private syncs = 0;
   private clears = 0;
+  /** Scratch for requiemShotGlow */
+  private readonly glow: RequiemGlow = createRequiemGlow();
 
   /** Bumped by every clear (a reset rewinding the tick): the layer drops its clash effects with it */
   get epoch(): number {
@@ -389,6 +404,14 @@ export class SkeletonBallVisualTracker {
   //   v.arcDist = 0;
   // }
 
+  /** Its Requiem glow, from the sim's record of the ball's boost, and its fade stepped by `dt` */
+  private readRequiem(v: SkeletonBallVisual, proj: Readonly<Projectile>, dt: number): void {
+    requiemShotGlow(proj, this.glow);
+    v.requiemBoosted = this.glow.boosted;
+    v.requiemSince = this.glow.since;
+    v.requiemLevel = stepRequiemFade(v.requiemLevel, v.requiemBoosted, dt);
+  }
+
   private removeAt(i: number): void {
     const v = this.list[i];
     this.byId.delete(v.id);
@@ -420,6 +443,9 @@ export class SkeletonBallVisualTracker {
     v.stride = (proj.id * 2.399) % TAU;
     v.age = proj.age;
     v.flickAgo = proj.flickedAt !== undefined ? Math.max(0, proj.age - proj.flickedAt) : Infinity;
+    // First seen: its look starts unlit and fades in from the next frame
+    v.requiemLevel = 0;
+    this.readRequiem(v, proj, 0);
     v.outcome = 'rolling';
     v.goneAge = 0;
     v.seenSync = sync;
@@ -460,6 +486,7 @@ export class SkeletonBallVisualTracker {
     v.reflected = proj.ownerTeam !== v.team;
     v.age = proj.age;
     v.flickAgo = proj.flickedAt !== undefined ? Math.max(0, proj.age - proj.flickedAt) : Infinity;
+    this.readRequiem(v, proj, dt);
     // Shrinking in a Solar Wind: the ball smoulders (its drawRadius already follows the shrunk hitbox;
     // its rider is drawn at full size whatever the ball's)
     v.inWind = proj.windBaseSpeed !== undefined;
@@ -507,6 +534,11 @@ export class SkeletonBallVisualTracker {
     v.arcDist = arcDist;
     v.lift = bounceArcLift(p, arcDist);
     v.speed = b.airSec > 1e-9 ? arcDist / b.airSec : 0;
+    // Its knock-back is no shot in flight: Requiem never speeds it up, so it never glows (a hit: its
+    // spectral look is gone at once, nothing of it lingers)
+    v.requiemBoosted = false;
+    v.requiemSince = Infinity;
+    v.requiemLevel = 0;
     v.age += Math.max(0, dt);
     v.seenSync = sync;
   }
@@ -548,6 +580,9 @@ export class SkeletonBallVisualTracker {
     // Nominal: well past the unleash ease and the hop-on
     v.age = 1;
     v.flickAgo = Infinity;
+    v.requiemBoosted = false;
+    v.requiemSince = Infinity;
+    v.requiemLevel = 0;
     v.outcome = 'bouncing';
     v.goneAge = 0;
     v.cracked = false;

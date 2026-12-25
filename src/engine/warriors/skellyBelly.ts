@@ -187,7 +187,9 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
  *    Aura farming at REQUIEM_SPEED_MULT movement speed: arms spread wide, he revives 1 dead skeleton
  *    every REQUIEM_REVIVE_INTERVAL_SEC (closest skull to Skelly Belly first) as a hunter, each standing
  *    Bone Wall of his pops one every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC (left edge, then right), and
- *    all active allied skeletons move REQUIEM_SKELETON_SPEED_MULT times as fast. His hands are busy:
+ *    all active allied skeletons move REQUIEM_SKELETON_SPEED_MULT times as fast, and so does every shot
+ *    of his side in flight (his Skeleton Ball; his teammate's balls and abilities in a 2v2; never an
+ *    enemy's), travel speed only (no cooldown or attack rate changes). His hands are busy:
  *    no Q / W while it plays, nor for REQUIEM_QW_UNLOCK_SEC after it ends (toggled off, or interrupted
  *    by God's Hand). The countdowns only run while it plays and keep their progress, but never start
  *    ready, so flicking it on and off never raises any faster.
@@ -230,7 +232,7 @@ export const SKELLY_BELLY_WARRIOR: WarriorDefinition = {
     extraTags: ['buff'],
     shortLabel: 'REQUIEM',
     icon: '🙌',
-    description: `Toggle an aura-farming pose at ${Math.round(REQUIEM_SPEED_MULT * 100)}% movement speed, with no cooldown: arms spread wide, you revive 1 dead skeleton every ${n(REQUIEM_REVIVE_INTERVAL_SEC)}s from your Skull Markers (closest skull first; each skeleton gets only this one second life, and spends it hunting the enemy down until something hits it or it lands its last swing), each of your standing Bone Walls pops out a Skeleton every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s (by its left edge first, then its right, alternating; no Skull Marker when it ends), and all active allied skeletons move ${n(REQUIEM_SKELETON_SPEED_MULT)}x as fast. Your hands are busy: no Skeleton Ball or Bone Wall while it plays, nor for ${n(REQUIEM_QW_UNLOCK_SEC)}s after it ends (toggled off, or interrupted by God's Hand) while your arms come down; their cooldowns keep ticking. The revive and wall countdowns only run while it plays and keep their progress, so flicking it on and off never raises skeletons any faster.`,
+    description: `Toggle an aura-farming pose at ${Math.round(REQUIEM_SPEED_MULT * 100)}% movement speed, with no cooldown: arms spread wide, you revive 1 dead skeleton every ${n(REQUIEM_REVIVE_INTERVAL_SEC)}s from your Skull Markers (closest skull first; each skeleton gets only this one second life, and spends it hunting the enemy down until something hits it or it lands its last swing), each of your standing Bone Walls pops out a Skeleton every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s (by its left edge first, then its right, alternating; no Skull Marker when it ends), and all active allied skeletons move ${n(REQUIEM_SKELETON_SPEED_MULT)}x as fast, as does every shot of your side already in flight or thrown while it plays (your Skeleton Ball, and your teammate's balls and abilities in 2v2), glowing teal with spectral skeletons shoving them along while sped up; cooldowns and attack rates stay the same. Your hands are busy: no Skeleton Ball or Bone Wall while it plays, nor for ${n(REQUIEM_QW_UNLOCK_SEC)}s after it ends (toggled off, or interrupted by God's Hand) while your arms come down; their cooldowns keep ticking. The revive and wall countdowns only run while it plays and keep their progress, so flicking it on and off never raises skeletons any faster.`,
     maxCooldown: REQUIEM_COOLDOWN_SEC,
     toggle: true,
     cooldownOnEnd: true,

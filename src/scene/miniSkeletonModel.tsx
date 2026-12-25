@@ -6,6 +6,7 @@ import {
   MINI_SCALE,
   type MiniSkeletonJointSink,
 } from './miniSkeletonJoints';
+import { REQUIEM_BOOST_COLOR, REQUIEM_BOOST_HOT_COLOR } from './requiemBoostVisuals';
 
 const BONE = '#f3ead7';
 const BONE_LIGHT = '#faf4e6';
@@ -29,7 +30,7 @@ function OpenFingers({ setRef }: { setRef: (el: Group | null) => void }) {
 /**
  * Skelly Belly's cute mini skeleton (facing +Z, feet at y = 0, scaled MINI_SCALE): legs, pelvis,
  * spine and ribs, a left arm, a right arm with a short-sword, an oversized skull with Requiem eye
- * glows, golden speed lines and a sword-slash arc. Each joint is handed to `onJoint` as it mounts,
+ * glows, Requiem-teal speed lines and a sword-slash arc. Each joint is handed to `onJoint` as it mounts,
  * for the caller to animate.
  */
 export function MiniSkeletonModel({ onJoint }: { onJoint: MiniSkeletonJointSink }) {
@@ -40,7 +41,7 @@ export function MiniSkeletonModel({ onJoint }: { onJoint: MiniSkeletonJointSink 
       }}
       scale={MINI_SCALE}
     >
-      {/* Requiem +100% speed golden wind streaks trailing behind (-Z) */}
+      {/* Requiem speed boost: wind streaks trailing behind (-Z) in the shared Requiem teal (requiemBoostVisuals) */}
       <group
         ref={(el) => {
           onJoint('speedLines', el);
@@ -57,7 +58,7 @@ export function MiniSkeletonModel({ onJoint }: { onJoint: MiniSkeletonJointSink 
           <mesh key={li} position={[lx, ly, -len * 0.4]} rotation={[Math.PI / 2, 0, 0]}>
             <capsuleGeometry args={[0.02, len, 4, 6]} />
             <meshBasicMaterial
-              color={li < 2 ? '#fde047' : '#fbbf24'}
+              color={li < 2 ? REQUIEM_BOOST_HOT_COLOR : REQUIEM_BOOST_COLOR}
               transparent
               opacity={0.78}
               depthWrite={false}
@@ -218,7 +219,7 @@ export function MiniSkeletonModel({ onJoint }: { onJoint: MiniSkeletonJointSink 
             <meshStandardMaterial color={SOCKET} roughness={0.85} />
           </mesh>
         ))}
-        {/* Glowing cyan eye fire when Requiem +100% speed buff is active */}
+        {/* Glowing teal eye fire while Requiem speeds it up (the shared Requiem speed-glow color) */}
         <group
           ref={(el) => {
             onJoint('fastEyes', el);
@@ -228,7 +229,7 @@ export function MiniSkeletonModel({ onJoint }: { onJoint: MiniSkeletonJointSink 
           {([-1, 1] as const).map((side) => (
             <mesh key={side} position={[side * 0.088, 0.01, 0.215]}>
               <sphereGeometry args={[0.034, 10, 8]} />
-              <meshBasicMaterial color="#5eead4" toneMapped={false} />
+              <meshBasicMaterial color={REQUIEM_BOOST_COLOR} toneMapped={false} />
             </mesh>
           ))}
         </group>

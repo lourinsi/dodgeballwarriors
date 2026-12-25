@@ -659,6 +659,21 @@ export interface Projectile {
   skeletonTeam?: Team;
   /** 2v2 only: that Skelly Belly's fighter slot (unset in 1v1, where it is skeletonTeam) */
   skeletonSlot?: FighterId;
+  /**
+   * Skelly Belly's Requiem: the travel-speed multiplier its flight carries right now (unset = 1, never
+   * boosted). While a living Skelly Belly on its side (ownerTeam) has Requiem ON, every shot of that side
+   * in flight flies REQUIEM_SKELETON_SPEED_MULT times as fast (GameSimulation.applyRequiemShotBoost):
+   * vx / vz, and the speed a Solar Wind will hand back (windBaseSpeed), are scaled by the change from
+   * this value to the new one, so a refresh or a re-cast never stacks, and it is back to 1 the step the
+   * Requiem ends or the shot changes sides (a Flick, a Divine Aegis). Never set on a planted sword or one
+   * stuck in a Bone Wall (they are not flying); they take it up again once they fly.
+   */
+  requiemMult?: number;
+  /**
+   * The projectile `age` at which a Requiem boost reached it already in flight (unset: never, or only
+   * ever boosted from its first step): the renderer's pop ring (render only)
+   */
+  requiemBoostedAt?: number;
 }
 
 /**

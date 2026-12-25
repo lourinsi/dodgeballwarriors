@@ -203,7 +203,10 @@ export const BONE_WALL_SURVIVING_HIT_DEFLECT_DEG = 35;
  * E Requiem (toggle, "aura farming"): no cooldown; ON he moves at REQUIEM_SPEED_MULT of his speed and OFF
  * at full speed. While ON his arms are spread wide, so he cannot cast Q or W. He revives 1 dead skeleton
  * every REQUIEM_REVIVE_INTERVAL_SEC (closest skull first), and every allied skeleton moves
- * REQUIEM_SKELETON_SPEED_MULT times as fast.
+ * REQUIEM_SKELETON_SPEED_MULT times as fast. So does every shot of his side in flight (his own Skeleton
+ * Ball, and his teammate's balls and abilities in a 2v2; never an enemy's, nor one a Flick or an Aegis
+ * has turned on him), boosted once however often Requiem is re-cast and back to normal speed the step
+ * it ends. Travel speed only: no cooldown, attack cycle or cast rate changes, his or his teammate's.
  * Toggled OFF or interrupted (e.g. God's Hand): Q and W stay locked another REQUIEM_QW_UNLOCK_SEC while
  * his arms come down. Their cooldowns keep ticking.
  * The revive countdown only runs while ON and keeps its progress across toggles, but never starts a

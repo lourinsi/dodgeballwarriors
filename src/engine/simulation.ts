@@ -5246,6 +5246,9 @@ export class GameSimulation {
         activeProjectiles.push(proj);
         continue;
       } else {
+        // Skelly Belly's Requiem: a shot of his side flies REQUIEM_SKELETON_SPEED_MULT times as fast (set
+        // before the wind reads its speed, so a Solar Wind slows the boosted speed and hands it back)
+        this.applyRequiemShotBoost(proj, dt);
         // Shrunk past the burn threshold by a Solar Wind: burned up, gone. A Skeleton Ball (slowed, bent
         // out and shrinking in the wind like any ball) burns away around its rider, who pops out right
         // there as its Skeleton, full size: the shrink only ever took the ball
@@ -7349,6 +7352,39 @@ export class GameSimulation {
       x: fighter.x,
       z: fighter.z,
     });
+  }
+
+  /**
+   * Requiem's travel-speed multiplier for `team`'s shots right now: REQUIEM_SKELETON_SPEED_MULT while a
+   * living Skelly Belly on that side has it ON, else 1. In a 2v2 it reaches his teammate's shots too.
+   * That benefit was asked for with no cost to the teammate, so it is not a SHARED_TEAM_BUFFS entry
+   * (teamBuffs.ts). It only speeds shots up: no cooldown, attack cycle or cast rate is touched.
+   */
+  private requiemShotMult(team: Team): number {
+    for (const f of this.state.fighters) {
+      if (f.team === team && f.skellyRequiem && f.hp > 0 && !this.isOut(f)) return REQUIEM_SKELETON_SPEED_MULT;
+    }
+    return 1;
+  }
+
+  /**
+   * Requiem's boost on a shot in flight, before it moves this step. Its velocity, and the speed a Solar
+   * Wind holding it will hand back (windBaseSpeed), are scaled by the change from the multiplier it
+   * carries (requiemMult) to the one its side's Requiem gives now. So it is applied once however often
+   * Requiem is re-cast, and undone the step Requiem ends or the shot changes sides (only ownerTeam
+   * counts: a Flicked or parried shot flies for the enemy now). A shot it reaches already flying (past
+   * its first step) is marked for the renderer's pop (requiemBoostedAt). It draws no random number.
+   */
+  private applyRequiemShotBoost(proj: Projectile, dt: number): void {
+    const want = this.requiemShotMult(proj.ownerTeam);
+    const had = proj.requiemMult ?? 1;
+    if (want === had) return;
+    const k = want / had;
+    proj.vx *= k;
+    proj.vz *= k;
+    if (proj.windBaseSpeed !== undefined) proj.windBaseSpeed *= k;
+    if (want > had && proj.age - dt > 1e-9) proj.requiemBoostedAt = proj.age;
+    proj.requiemMult = want === 1 ? undefined : want;
   }
 
   private updateSkellyRequiem(fighter: FighterState, dt: number): void {
