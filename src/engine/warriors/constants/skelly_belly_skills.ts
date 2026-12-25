@@ -60,10 +60,12 @@ export const SKELETON_ASCEND_Z = 6.75;
  * lands. A Solar Wind slows, bends and shrinks it like any ball (the ball alone: its rider keeps its
  * size) and, once it has shrunk past SOLAR_WIND_BURN_SIZE, burns the ball away: its Skeleton pops out
  * right there, full size. A Soul Siphon stops it where it is: it bursts there. Both crack it open
- * (render only). A returning block (Flick, Divine Aegis) sends it back intact. A back wall (the far one, or his
- * own once sent back) shatters it with no Skeleton, but one Skull Marker for his side bounces out of
- * the bones back into the court (SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX), scattered to either side
- * (see below). A side wall shatters it the same way, its skull hopping the shorter
+ * (render only). A returning block (Flick, Divine Aegis) sends it back intact: the ball is theirs now,
+ * its Skeleton still his. One a Divine Aegis parried ricochets off the side walls like any parried ball
+ * (FLICK_MAX_BOUNCES). A back wall (the far one, or his own once sent back) shatters it with no
+ * Skeleton, but one Skull Marker for his side bounces out of the bones back into the court
+ * (SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX), scattered to either side (see below). A side wall it
+ * does not ricochet off shatters it the same way, its skull hopping the shorter
  * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along the court against its travel.
  */
 export const SKELLY_BALL_COOLDOWN_SEC = 1.0;
@@ -206,7 +208,17 @@ export const BONE_WALL_SURVIVING_HIT_DEFLECT_DEG = 35;
  * REQUIEM_SKELETON_SPEED_MULT times as fast. So does every shot of his side in flight (his own Skeleton
  * Ball, and his teammate's balls and abilities in a 2v2; never an enemy's, nor one a Flick or an Aegis
  * has turned on him), boosted once however often Requiem is re-cast and back to normal speed the step
- * it ends. Travel speed only: no cooldown, attack cycle or cast rate changes, his or his teammate's.
+ * it ends. Travel speed only: no cooldown, attack cycle or cast rate changes, his or his teammate's,
+ * and no flight, pierce or ricochet changes. A Flick or a Divine Aegis parry strips it at once: the shot
+ * goes back at its unboosted speed, its return and ricochets as ever.
+ * A boosted shot that ends while it still carries the boost pays out once (never his Skeleton Ball,
+ * whose own rules stand): out through a back or side wall it leaves 1 Skull Marker (the Skeleton
+ * Ball's wall-shatter skull); any other end (a hit, a Bone Wall, a Mr. Eyeball or a Divine Aegis
+ * soaking it, a Solar Wind burning it up, a Soul Siphon eating it) pops out 1 Skeleton for him (the
+ * Skeleton Ball's own: knocked back SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX off a hit or a guard, on the spot
+ * otherwise), credited to Requiem. A Hellfire column is three shots: each pays on its own end, never
+ * on its damage ticks, and a ricochet off a side wall is no end. Nothing once it is parried or Flicked
+ * away (on a ricochet or wherever it ends), Requiem has ended or he is down.
  * Toggled OFF or interrupted (e.g. God's Hand): Q and W stay locked another REQUIEM_QW_UNLOCK_SEC while
  * his arms come down. Their cooldowns keep ticking.
  * The revive countdown only runs while ON and keeps its progress across toggles, but never starts a

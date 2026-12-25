@@ -2035,8 +2035,9 @@ function verifySkeletonBallRework(): string {
   }
 
   // 10d. Divine Aegis (returning): the standard Aegis parry sends it back intact, as God's Knight's shot
-  //      (no knock-back, no burst, no damage to him); its Skeleton is still Skelly Belly's wherever it
-  //      then ends, and the renderer's roll and rider turn round with it
+  //      (no knock-back, no burst, no damage to him), ricocheting off the side walls like any parried
+  //      ball (never shattering on one it still has a ricochet for); its Skeleton is still Skelly
+  //      Belly's wherever it then ends, and the renderer's roll and rider turn round with it
   {
     const { sim, skelly, enemy: gk } = skellyRig('gods_knight');
     gk.wCooldown = 0;
@@ -2075,6 +2076,12 @@ function verifySkeletonBallRework(): string {
     });
     assert.equal(ballAlive(sim, ball), false, 'Aegis: the returned ball lands somewhere');
     assert.ok(after && after.dirZ > 0 && Math.cos(after.heading) > 0, 'Renderer: the rider turned round with it');
+    // God's Knight's ball now: off the side wall it ricochets, as any ball he parries does
+    const ricochets = eventsOfType(ending, 'wall_bounce');
+    assert.ok(ricochets.length >= 1, 'Aegis: it ricochets off a side wall');
+    for (const r of ricochets) {
+      assert.ok(Math.abs(r.x) >= ARENA_HALF_WIDTH - SKELLY_BALL_RADIUS - 1e-9, 'Aegis: on the side wall');
+    }
     // Wherever it ends, what comes of it is his: a hit on him knocks it back into his Skeleton, a wall
     // shatters it into his Skull Marker
     stepIdle(sim, 240, () => bouncesOf(sim).length === 0);
@@ -2084,9 +2091,13 @@ function verifySkeletonBallRework(): string {
     assert.equal(skels.length + skulls.length, 1, 'Wherever it ends: 1 Skeleton or 1 Skull Marker, Skelly Belly\'s');
     const shattered = eventsOfType(ending, 'skelly_ball_shatter');
     assert.equal(shattered.length, skulls.length, 'Aegis: a skull only out of a wall shatter');
+    for (const s of shattered) {
+      const onSideWall = Math.abs(s.x) >= ARENA_HALF_WIDTH - SKELLY_BALL_RADIUS - 1e-9;
+      assert.ok(!onSideWall || (ball.flickBounces ?? 0) === 0, 'Aegis: a side wall shatters it only once its ricochets are spent');
+    }
     if (skels.length === 1) assertInsideCourt(skels[0].x, skels[0].z, 'aegis');
-    const end = shattered.length > 0 ? `shattered @x=${shattered[0].x.toFixed(2)} -> skull` : 'skel';
-    report.push(`aegis: returned intact (0 dmg, owner 1, skeletonTeam 0), ${end} team 0`);
+    const end = shattered.length > 0 ? `shattered @(${shattered[0].x.toFixed(2)}, ${shattered[0].z.toFixed(2)}) -> skull` : 'skel';
+    report.push(`aegis: returned intact (0 dmg, owner 1, skeletonTeam 0), ${ricochets.length} ricochet(s), ${end} team 0`);
   }
 
   // 10e. Flick (returning): no knock-back and no burst on contact; back to sender as Hentopius's shot;
@@ -9424,7 +9435,7 @@ export async function main(): Promise<number> {
     runTest('2v2 lineups: never one warrior twice on a team (engine, session, picks, Random, scripts); cross-team and mirror only where asked', verifyTeamLineupRules);
     runTest('ai-sim --2v2: every duo vs every other duo (shared warriors and mirrors only with --mirrors), never one warrior twice on a team, sides and teammates swap, -n 5, same games whatever else is picked', verifyTeamRoundRobinSim);
     runTest(
-      `Requiem shot boost: his side's shots in flight x${REQUIEM_SKELETON_SPEED_MULT} (his Skeleton Ball; his teammate's ball and Hellfire in 2v2), never an enemy's or a parried one, once however re-cast, off when it ends; cooldowns / attack cycle unchanged; no rng draw, bit-identical replays; teal glow rules`,
+      `Requiem shot boost: his side's shots in flight x${REQUIEM_SKELETON_SPEED_MULT} (his Skeleton Ball; his teammate's ball and Hellfire in 2v2), never an enemy's, stripped at once by a parry or Flick, once however re-cast, off when it ends; cooldowns / attack cycle unchanged; the boost draws no rng; Hellfire grows by progress; a boosted shot's end pays 1 Skull Marker off a wall or 1 Skeleton (never on a ricochet, nor once parried away); parried balls ricochet as unboosted; bit-identical replays; teal glow rules`,
       verifyRequiemShotBoost,
     );
     runTest(

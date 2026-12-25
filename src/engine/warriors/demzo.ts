@@ -340,8 +340,10 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
   fighter.demzoGrabTimer = DEMZO_GRAB_SEC;
   if (target.proj) {
     sim.removeProjectile(target.proj);
-    // Eating a Skeleton Ball stops it without sending it back: it bursts open right where it was grabbed
+    // Eating a Skeleton Ball stops it without sending it back: it bursts open right where it was grabbed.
+    // A shot an enemy Skelly Belly's Requiem was speeding up leaves its Skeleton there the same way
     if (target.proj.isSkeletonBall) sim.burstSkeletonBall(target.proj, target.x, target.z, 'siphon');
+    else sim.endRequiemShot(target.proj, 'siphon', target.x, target.z);
   }
   if (target.skel) sim.eatSkeleton(target.skel);
   if (target.yarnCat) sim.consumeYarnLob(target.yarnCat.id);

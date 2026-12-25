@@ -13,11 +13,14 @@ import type {
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (11: projectiles gained requiemMult / requiemBoostedAt, Skelly Belly's Requiem speeding up his
- * side's shots; 10: fighters swapped vibrateArmed / vibrateTimer for quickStepArmed and projectiles
- * gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
+ * (12: projectiles gained requiemSpawnUsed and spreadDriftVx, Skeleton Ball bounces `requiem`, and
+ * events 'requiem_shot_end', a Requiem-boosted shot ending into a Skull Marker or a Skeleton, with a
+ * Hellfire column fanning on in a Solar Wind, a parry or Flick stripping the boost and an Aegis-parried
+ * Skeleton Ball ricocheting off the side walls; 11: projectiles gained requiemMult / requiemBoostedAt,
+ * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
+ * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 11;
+export const NET_PROTOCOL_VERSION = 12;
 
 // ------------------------------------------------------------------ timing
 

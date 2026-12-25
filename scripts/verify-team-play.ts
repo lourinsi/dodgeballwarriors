@@ -17,6 +17,7 @@ import { getTrainedNet, getTrainedTeamNet, netForState, setTrainedTeamWeights } 
 import { RITUAL_LEAVE_HP_FRAC, RITUAL_MIN_COOLDOWN_SEC, TEAM_SPREAD, teamTacticsInput } from '../src/engine/ai/teamTactics';
 import { computeSlotAiInput, teamAiView } from '../src/engine/ai/teamView';
 import {
+  ARENA_HALF_LENGTH,
   ARENA_HALF_WIDTH,
   ARENA_WIDTH,
   FIGHTER_RADIUS,
@@ -61,6 +62,9 @@ import {
   type PlayerInput,
   type Projectile,
   type SimEvent,
+  type SkeletonBallBounce,
+  type SkeletonBallBurstCause,
+  type SkeletonSourceSlot,
   type SlotController,
   type Team,
 } from '../src/engine/types';
@@ -68,16 +72,26 @@ import { BOAR_BRAWL_DAMAGE, BOAR_BRAWL_SEC } from '../src/engine/warriors/consta
 import { CAT_YARN_PATCH_DURATION_SEC, CAT_YARN_PATCH_HALF_WIDTH } from '../src/engine/warriors/constants/cat_skills';
 import {
   HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_END_SPACING,
   HELLFIRE_FLICKED_TICK_DAMAGE,
+  HELLFIRE_GUARD_ABSORB,
   HELLFIRE_HALF_DEPTH,
+  HELLFIRE_SPEED,
   HELLFIRE_START_HALF_WIDTH,
+  HELLFIRE_START_SPACING,
   HELLFIRE_TICK_DAMAGE,
   SIPHON_HEAL,
   SIPHON_RANGE,
 } from '../src/engine/warriors/constants/demzo_skills';
-import { INK_BASE_DAMAGE, TENTACLE_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/hentopius_skills';
-import { SOLAR_WIND_RADIUS } from '../src/engine/warriors/constants/sun_skills';
+import { FLICK_MAX_BOUNCES, INK_BASE_DAMAGE, TENTACLE_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/hentopius_skills';
 import {
+  SOLAR_WIND_BURN_SIZE,
+  SOLAR_WIND_RADIUS,
+  SOLAR_WIND_SHRINK_MULT,
+  SOLAR_WIND_SPEED_MULT,
+} from '../src/engine/warriors/constants/sun_skills';
+import {
+  WINION_RADIUS,
   WITCH_RITUAL_COOLDOWN_MULT,
   WITCH_RITUAL_DRAIN_HP,
   WITCH_RITUAL_DRAIN_SEC,
@@ -87,9 +101,18 @@ import {
 import { QUICK_STEP_AUTO_TRIGGER_LEAD_SEC } from '../src/engine/warriors/constants/fastboy_skills';
 import { GK_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/gods_knight_skills';
 import {
+  BONE_WALL_HALF_DEPTH,
   REQUIEM_SKELETON_SPEED_MULT,
+  SKELETON_MAX_PER_TEAM,
+  SKELETON_RADIUS,
+  SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX,
+  SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN,
   SKELLY_BALL_RADIUS,
   SKELLY_BALL_SPEED,
+  SKELLY_NON_BACKWALL_BOUNCE_MAX,
+  SKELLY_NON_BACKWALL_BOUNCE_MIN,
+  SKULL_BOUNCE_LATERAL_SPREAD,
+  SKULL_MAX_PER_TEAM,
 } from '../src/engine/warriors/constants/skelly_belly_skills';
 import { fireVoltBall, quickStepThreats } from '../src/engine/warriors/fastboy';
 import { DEFAULT_WARRIOR_ID, getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
@@ -102,10 +125,14 @@ import {
   REQUIEM_BOOST_POP_SEC,
   REQUIEM_FADE_IN_SEC,
   REQUIEM_FADE_OUT_SEC,
+  REQUIEM_HOP_FADE_SHARE,
+  REQUIEM_HOP_FLASH_SHARE,
+  REQUIEM_HOP_HEIGHT,
   REQUIEM_POP_RING_GROW,
   RequiemFadeBook,
   requiemBoostPop,
   requiemHaloReach,
+  requiemHopFrame,
   requiemPopRing,
   requiemPusherCount,
   requiemPusherLayout,
@@ -2728,15 +2755,15 @@ export function verifyTeamRoundRobinSim(): string {
  *   same multiplier, never its square. It is back to base speed the step Requiem ends.
  * - A Solar Wind handing a shot's speed back hands back the speed the boost leaves it.
  * - An enemy's shots are never boosted, nor his own ball once a Divine Aegis parries it or a Flick sends
- *   it back to the other side.
+ *   it back to the other side: either strips the boost at once, before the return speed is read.
  * - 2v2: his teammate's ball and Hellfire columns (an ability) in flight are boosted too. A ball thrown
  *   while Requiem plays is boosted from its first step, with no pop. The enemy's ball is untouched. Once
  *   he is knocked out, the boost is gone.
  * - Cast rate is unchanged. Per live tick, his teammate's cooldowns, attack cycle and throws are the same
  *   with Requiem ON and OFF: Classic holding Q, and Standard auto-fire. So are his own Q / W cooldowns,
  *   which keep ticking while his hands are busy.
- * - It draws no random number. Fresh and reset replays, and a guest from a mid-boost snapshot, stay
- *   bit-identical.
+ * - The boost itself draws no random number. Fresh and reset replays, and a guest from a mid-boost
+ *   snapshot, stay bit-identical.
  * - Render: requiemShotGlow / requiemSkeletonGlow / requiemBoostPop, the pop a blink (at most 0.15 s).
  *   The spectral look fades in and out quickly (stepRequiemFade, RequiemFadeBook by projectile id,
  *   forgetting shots no longer drawn). Exactly one spectral skeleton shoves anything ball-sized (his
@@ -2744,6 +2771,15 @@ export function verifyTeamRoundRobinSim(): string {
  *   Less Animation holds them still. A column's pop ring travels less far and is fainter than a ball's.
  *   The Skeleton Ball tracker glows while the ball rolls boosted, fades out once Requiem ends, and is
  *   unlit at once on its knock-back arc (a hit).
+ * - Hellfire grows by its travel progress, never by time: START to END exactly, Requiem sooner, a Solar
+ *   Wind later, no jump on a mid-flight toggle (8).
+ * - As a boosted shot of his side ends, Requiem pays out once. Out through a back or side wall it leaves a
+ *   Skull Marker, and any other way 1 Skeleton (9-11): per Hellfire column, never on a tick it flies on
+ *   after, nor for his Skeleton Ball. The payouts are seeded like the Skeleton Ball's and replay
+ *   bit-identical (12), and they are drawn as the shot's spectral skeleton breaking free (13).
+ * - A shot a Divine Aegis parries or a Flick sends back away from his side ricochets and returns exactly
+ *   as it would unboosted, paying nothing on a ricochet or at its end. His parried Skeleton Ball
+ *   ricochets off a side wall as God's Knight's ball, then ends by its own rules for him (14).
  */
 export function verifyRequiemShotBoost(): string {
   const M = REQUIEM_SKELETON_SPEED_MULT;
@@ -2841,6 +2877,9 @@ export function verifyRequiemShotBoost(): string {
     ball.x = 0;
     (sim as unknown as { aegisParryProjectile(p: Projectile, by: FighterState): void }).aegisParryProjectile(ball, gk);
     assert.equal(ball.ownerTeam, gk.team, "Parried: it flies for God's Knight now");
+    // Stripped by the parry itself, before its return speed was read: never sent back boosted
+    assert.equal(ball.requiemMult, undefined, 'The parry clears Requiem at once');
+    close(speedOf(ball), SKELLY_BALL_SPEED * GK_DEFLECT_SPEED_MULT, 'Sent back at its unboosted speed, there and then');
     stepTicks(sim, 1);
     close(speedOf(ball), SKELLY_BALL_SPEED * GK_DEFLECT_SPEED_MULT, 'Unboosted the step it changed sides');
     assert.equal(ball.requiemMult, undefined);
@@ -2855,11 +2894,13 @@ export function verifyRequiemShotBoost(): string {
     ball.x = 0;
     (sim as unknown as { flickProjectile(p: Projectile, by: FighterState): void }).flickProjectile(ball, hen);
     assert.equal(ball.ownerTeam, hen.team, 'Flicked: it flies for Hentopius now');
+    assert.equal(ball.requiemMult, undefined, 'The Flick clears Requiem at once');
+    close(speedOf(ball), SKELLY_BALL_SPEED * TENTACLE_DEFLECT_SPEED_MULT, 'Sent back at its unboosted speed, there and then');
     stepTicks(sim, 1);
     assert.ok(alive(sim, ball), 'Still in flight');
     close(speedOf(ball), SKELLY_BALL_SPEED * TENTACLE_DEFLECT_SPEED_MULT, 'Unboosted the step it changed sides');
     assert.equal(ball.requiemMult, undefined);
-    report.push('enemy shots never boosted; a parried or Flicked ball unboosted');
+    report.push('enemy shots never boosted; a parried or Flicked ball unboosted at once');
   }
 
   // 4. 2v2: his teammate's ball and Hellfire columns in flight, never the enemy's; gone once he is down
@@ -3017,7 +3058,7 @@ export function verifyRequiemShotBoost(): string {
     }
     assertSameRun(guestRun, hostRun, 'Requiem boost: guest from a mid-boost snapshot');
   }
-  report.push(`no rng draw; ${fresh.run.length}-step replays (${fresh.boostedFrames} boosted frames, ${fresh.pops} pops) fresh = reset = snapshot guest`);
+  report.push(`the boost draws no rng; ${fresh.run.length}-step replays (${fresh.boostedFrames} boosted frames, ${fresh.pops} pops) fresh = reset = snapshot guest`);
 
   // 7. Render: the shared glow's rules, the spectral look's fade and skeletons, and the Skeleton Ball tracker
   {
@@ -3167,5 +3208,1233 @@ export function verifyRequiemShotBoost(): string {
     assert.equal(v.outcome, 'rolling', 'faded out while the ball rolled on');
     report.push('render glow, fade, spectral skeletons (1 a ball, 2-3 a column), calm column pop, Skeleton Ball tracker');
   }
+  // 8-13. Hellfire's progress-driven growth, and Requiem's payout as a boosted shot of his side ends
+  report.push(verifyRequiemHellfireGrowth());
+  report.push(verifyRequiemHellfireEnds());
+  report.push(verifyRequiemShotEnds());
+  report.push(verifyRequiemMultiShotEnds());
+  report.push(verifyRequiemPayoutReplay());
+  report.push(verifyRequiemHopRender());
+  report.push(verifyRequiemParryRicochets());
   return report.join('; ');
+}
+
+// ---- Requiem's payout: a boosted shot of his side that ends breaks its spectral skeleton free ----
+
+type RequiemEndEvent = Extract<SimEvent, { type: 'requiem_shot_end' }>;
+type BallLandEvent = Extract<SimEvent, { type: 'skelly_ball_land' }>;
+
+const requiemEnds = (events: readonly SimEvent[]): RequiemEndEvent[] =>
+  events.filter((e): e is RequiemEndEvent => e.type === 'requiem_shot_end');
+const ballLands = (events: readonly SimEvent[]): BallLandEvent[] =>
+  events.filter((e): e is BallLandEvent => e.type === 'skelly_ball_land');
+type ShatterEvent = Extract<SimEvent, { type: 'skelly_ball_shatter' }>;
+const shattersOf = (events: readonly SimEvent[]): ShatterEvent[] =>
+  events.filter((e): e is ShatterEvent => e.type === 'skelly_ball_shatter');
+const requiemHops = (sim: Sim): SkeletonBallBounce[] => sim.getState().skellyBounces.filter((b) => b.requiem === true);
+const skeletonsOf = (sim: Sim, slot: number) => sim.getState().skeletons.filter((s) => s.active && ownerSlotOf(s) === slot);
+const skullsOf = (sim: Sim, slot: number) => sim.getState().skulls.filter((s) => s.active && ownerSlotOf(s) === slot);
+/** `team`'s Hellfire columns in flight, lane -1 first */
+const hellfireOf = (sim: Sim, team: Team): Projectile[] =>
+  sim
+    .getState()
+    .projectiles.filter((p) => p.visualType === 'demzo_hellfire' && p.ownerTeam === team)
+    .sort((a, b) => (a.spreadLane ?? 0) - (b.spreadLane ?? 0));
+
+/** The seeded draws that took state.rngState from `before` to `after` (each adds 0x6d2b79f5: nextRandom), or -1 */
+function drawsBetween(before: number, after: number): number {
+  for (let k = 0; k <= 64; k++) if (((before + k * 0x6d2b79f5) >>> 0) === after) return k;
+  return -1;
+}
+
+/** The sim's own private helpers a scenario is set up with */
+interface RequiemScenarioPrivates {
+  spawnSkeleton(owner: number, x: number, z: number, source: SkeletonSourceSlot, revived: boolean, sourceProjId: number): unknown;
+  spawnSkullMarker(owner: number, x: number, z: number): unknown;
+  endSolarWind(sun: FighterState): void;
+}
+const scenarioPrivates = (sim: Sim): RequiemScenarioPrivates => sim as unknown as RequiemScenarioPrivates;
+
+/** A 2v2 with Skelly Belly in slot 0 (Team A), out of the way in his own left lane, Requiem ON unless asked */
+function requiemRig(lineup: Lineup, requiem = true): { sim: Sim; f: FighterState[]; skelly: FighterState } {
+  const { sim, f } = teamRig(lineup);
+  const skelly = f[0];
+  assert.equal(skelly.warriorId, 'skelly_belly', 'Skelly Belly in slot 0');
+  skelly.x = COURT_2V2.playerMinX;
+  if (requiem) {
+    sim.toggleSkellyRequiem(skelly);
+    assert.equal(skelly.skellyRequiem, true, 'Requiem ON');
+  }
+  return { sim, f, skelly };
+}
+
+/** What one shot's end paid Requiem (followShot) */
+interface ShotEnd {
+  /** Every event, from the first step on */
+  events: SimEvent[];
+  /** The events of the step it left play on */
+  endStep: SimEvent[];
+  /** Requiem's payouts on that step */
+  ends: RequiemEndEvent[];
+  /** The knock-back hop that step started for his Skeleton (copied as it took off), if any */
+  hop: SkeletonBallBounce | undefined;
+  /** The seeded draws on that step */
+  draws: number;
+  /** Requiem Skeletons landing, from that step on */
+  lands: BallLandEvent[];
+  /** His (slot 0's) new Skeletons and Skull Markers once every hop is down */
+  skeletons: ReturnType<typeof skeletonsOf>;
+  skulls: ReturnType<typeof skullsOf>;
+}
+
+/**
+ * Steps until `proj` leaves play (at most `max` steps), checking that nothing pays out while it is still in
+ * play (a hit it flies on after, a guard tick, a wall bounce), then until every knock-back hop has landed.
+ * `watch` sees each of its steps (the end step too) with the seeded draws made on it.
+ */
+function followShot(
+  sim: Sim,
+  proj: Projectile,
+  max = 600,
+  inputs: InputsBySlot = {},
+  watch?: (step: readonly SimEvent[], draws: number) => void,
+): ShotEnd {
+  const skelIds = new Set(skeletonsOf(sim, 0).map((s) => s.id));
+  const skullIds = new Set(skullsOf(sim, 0).map((s) => s.id));
+  const events: SimEvent[] = [];
+  let endStep: SimEvent[] | null = null;
+  let hop: SkeletonBallBounce | undefined;
+  let draws = -1;
+  for (let i = 0; i < max && endStep === null; i++) {
+    const rng = sim.getState().rngState;
+    const step = stepTicks(sim, 1, inputs);
+    events.push(...step);
+    watch?.(step, drawsBetween(rng, sim.getState().rngState));
+    if (alive(sim, proj)) {
+      assert.equal(requiemEnds(step).length, 0, `Nothing pays while the shot is still in play (step ${i})`);
+      continue;
+    }
+    endStep = step;
+    draws = drawsBetween(rng, sim.getState().rngState);
+    const took = sim.getState().skellyBounces.find((b) => b.requiem === true && b.ballId === proj.id);
+    hop = took ? { ...took } : undefined;
+  }
+  assert.ok(endStep !== null, 'The shot left play');
+  const from = events.length - endStep.length;
+  events.push(...stepUntil(sim, 120, () => sim.getState().skellyBounces.length === 0, inputs));
+  assert.equal(sim.getState().skellyBounces.length, 0, 'Every hop landed');
+  return {
+    events,
+    endStep,
+    ends: requiemEnds(endStep),
+    hop,
+    draws,
+    lands: ballLands(events.slice(from)).filter((e) => e.requiem === true),
+    skeletons: skeletonsOf(sim, 0).filter((s) => !skelIds.has(s.id)),
+    skulls: skullsOf(sim, 0).filter((s) => !skullIds.has(s.id)),
+  };
+}
+
+/**
+ * The shot's end popped out exactly 1 Skeleton for him, knocked back like a Skeleton Ball off `cause`
+ * (one seeded draw, 2-3 against its travel: Team A's shots fly -z), credited to E on its first life
+ */
+function assertHopSkeleton(end: ShotEnd, proj: Projectile, cause: SkeletonBallBurstCause, label: string): void {
+  assert.equal(end.ends.length, 1, `${label}: one payout`);
+  const paid = end.ends[0];
+  assert.equal(paid.outcome, 'skeleton', `${label}: a Skeleton`);
+  assert.equal(paid.team, 0, `${label}: his`);
+  const hop = end.hop;
+  assert.ok(hop, `${label}: knocked back off it, as a Skeleton Ball would be`);
+  assert.equal(hop.cause, cause, `${label}: its cause`);
+  assert.equal(hop.ownerSlot, 0, `${label}: his pool`);
+  assert.equal(hop.team, 0);
+  close(hop.fromX, paid.x, `${label}: from where it ended (x)`);
+  close(hop.fromZ, Math.min(P1_BASELINE_Z, Math.max(P2_BASELINE_Z, paid.z)), `${label}: from where it ended (z)`);
+  assert.ok(
+    hop.distance >= SKELLY_NON_BACKWALL_BOUNCE_MIN && hop.distance <= SKELLY_NON_BACKWALL_BOUNCE_MAX,
+    `${label}: a ${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX} hop (${hop.distance.toFixed(2)})`,
+  );
+  close(hop.z, Math.min(P1_BASELINE_Z, hop.fromZ + hop.distance), `${label}: back against its travel`);
+  assert.equal(end.draws, 1, `${label}: one seeded draw (its distance), as a Skeleton Ball's knock-back`);
+  assert.equal(end.lands.length, 1, `${label}: one Skeleton lands`);
+  const land = end.lands[0];
+  assert.equal(land.cause, cause);
+  close(land.x, hop.x, `${label}: where the hop came down (x)`);
+  close(land.z, hop.z, `${label}: where the hop came down (z)`);
+  assertRequiemSkeleton(end, proj, label);
+}
+
+/** It popped out exactly 1 Skeleton right where it ended (a Solar Wind burn, a Soul Siphon): no hop, no draw */
+function assertSpotSkeleton(end: ShotEnd, proj: Projectile, cause: SkeletonBallBurstCause, label: string): void {
+  assert.equal(end.ends.length, 1, `${label}: one payout`);
+  const paid = end.ends[0];
+  assert.equal(paid.outcome, 'skeleton', `${label}: a Skeleton`);
+  assert.equal(end.hop, undefined, `${label}: no knock-back`);
+  assert.equal(end.draws, 0, `${label}: no draw`);
+  const lands = ballLands(end.endStep).filter((e) => e.requiem === true);
+  assert.equal(lands.length, 1, `${label}: it pops out on the spot, that same step`);
+  assert.equal(lands[0].cause, cause);
+  close(lands[0].x, paid.x, `${label}: right where it ended (x)`);
+  close(lands[0].z, paid.z, `${label}: right where it ended (z)`);
+  assertRequiemSkeleton(end, proj, label);
+}
+
+function assertRequiemSkeleton(end: ShotEnd, proj: Projectile, label: string): void {
+  assert.equal(end.skeletons.length, 1, `${label}: exactly one Skeleton for him`);
+  const skel = end.skeletons[0];
+  assert.equal(skel.sourceSlot, 'e', `${label}: credited to E (Requiem)`);
+  assert.equal(skel.revived, false, `${label}: on its first life (it leaves a skull), as a Skeleton Ball's`);
+  assert.equal(skel.noSkull, false);
+  assert.equal(skel.sourceProjId, proj.id, `${label}: its shot's`);
+  assert.equal(end.skulls.length, 0, `${label}: no Skull Marker`);
+}
+
+/** The shot went out through a back or side wall: exactly 1 Skull Marker for him, a Skeleton Ball's wall skull */
+function assertWallSkull(end: ShotEnd, wall: 'back' | 'side', label: string): void {
+  assert.equal(end.ends.length, 1, `${label}: one payout`);
+  const paid = end.ends[0];
+  assert.equal(paid.outcome, 'skull', `${label}: a Skull Marker`);
+  assert.equal(end.hop, undefined, `${label}: no hop`);
+  assert.equal(end.lands.length, 0, `${label}: no Skeleton`);
+  assert.equal(end.skeletons.length, 0);
+  assert.equal(end.skulls.length, 1, `${label}: exactly one Skull Marker`);
+  assert.equal(end.draws, 2, `${label}: two seeded draws (its depth, then across), as a shattering Skeleton Ball's`);
+  const skull = end.skulls[0];
+  close(skull.launchX, paid.x, `${label}: it flies from where the shot met the wall (x)`);
+  close(skull.launchZ, paid.z, `${label}: it flies from where the shot met the wall (z)`);
+  assert.ok(skull.airSec > 0, `${label}: in the air first`);
+  assert.ok(
+    Math.abs(skull.x - paid.x) <= SKULL_BOUNCE_LATERAL_SPREAD + 2 * SKELETON_RADIUS + 1e-9 &&
+      Math.abs(skull.x) <= COURT_2V2.halfWidth,
+    `${label}: scattered across, inside the court`,
+  );
+  if (wall === 'back') {
+    assert.equal(paid.z, -ARENA_HALF_LENGTH, `${label}: met the far back wall`);
+    const depth = skull.z - paid.z;
+    assert.ok(
+      depth >= SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN - 1e-9 && depth <= SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX + 1e-9,
+      `${label}: ${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN}-${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX} in from the back wall (${depth.toFixed(2)})`,
+    );
+  } else {
+    assert.equal(Math.abs(paid.x), COURT_2V2.halfWidth, `${label}: met a side wall`);
+    const depth = skull.z - paid.z;
+    assert.ok(
+      depth >= SKELLY_NON_BACKWALL_BOUNCE_MIN - 1e-9 && depth <= SKELLY_NON_BACKWALL_BOUNCE_MAX + 1e-9,
+      `${label}: ${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX} back against its travel (${depth.toFixed(2)})`,
+    );
+  }
+}
+
+/** The shot paid nothing */
+function assertNoPayout(end: ShotEnd, label: string): void {
+  assert.equal(requiemEnds(end.events).length, 0, `${label}: no payout`);
+  assert.equal(end.hop, undefined, `${label}: no hop`);
+  assert.equal(end.lands.length, 0, `${label}: no Skeleton landing`);
+  assert.equal(end.skeletons.length, 0, `${label}: no Skeleton`);
+  assert.equal(end.skulls.length, 0, `${label}: no Skull Marker`);
+}
+
+/**
+ * 8. Hellfire's growth follows its travel progress t = (distance crept down the court) / (its spread span),
+ * clamped to 0..1, never time: lane spacing and width run from HELLFIRE_START_* (t = 0) to HELLFIRE_END_*
+ * (t = 1) and hold there. Skelly Belly's teammate Demzo casts it four ways in a 2v2: Normal, with Requiem ON
+ * from the cast, through a Solar Wind that catches its side column mid-court for a while, and with Requiem
+ * switched on and then off mid-flight. Every step, every column's shape is that of its progress, which
+ * never goes back nor restarts. Each starts at START (t = 0 exactly, as startHellfireSpread makes it for the
+ * cast) and ends at END exactly, never past it (a Solar Wind's shrink scales the width on top: hw / sizeMult
+ * is END). Requiem has it fully spread in 1/REQUIEM_SKELETON_SPEED_MULT of the steps, the wind later (its
+ * fan still spreading, slowly, while it crawls through), the mid-flight toggle in between with no jump.
+ */
+function verifyRequiemHellfireGrowth(): string {
+  const M = REQUIEM_SKELETON_SPEED_MULT;
+  const GROW_SP = HELLFIRE_END_SPACING - HELLFIRE_START_SPACING;
+  const GROW_HW = HELLFIRE_END_HALF_WIDTH - HELLFIRE_START_HALF_WIDTH;
+  const TOGGLE_ON = 60;
+  const TOGGLE_OFF = 150;
+  const WIND_STEPS = 45;
+  type Mode = 'normal' | 'requiem' | 'wind' | 'toggle';
+  interface Sample {
+    step: number;
+    t: number;
+    off: number;
+    hw: number;
+    size: number;
+    inWind: boolean;
+  }
+  const progressOf = (c: Projectile): number => {
+    const from = c.spreadFromZ ?? c.z;
+    return Math.min(1, Math.max(0, (c.z - from) / ((c.spreadToZ ?? c.z) - from)));
+  };
+  /** A column's shape now: checked to be that of its progress */
+  const sampleOf = (c: Projectile, step: number, label: string): Sample => {
+    const lane = c.spreadLane;
+    assert.ok(lane !== undefined, `${label}: still fanning out`);
+    const t = progressOf(c);
+    const size = c.sizeMult ?? 1;
+    const off = c.x - (c.spreadCenterX ?? c.x);
+    const hw = c.halfWidth ?? 0;
+    close(off, lane * (HELLFIRE_START_SPACING + GROW_SP * t), `${label}: its lane spacing at t = ${t.toFixed(4)}`);
+    close(hw, Math.min(HELLFIRE_END_HALF_WIDTH, (HELLFIRE_START_HALF_WIDTH + GROW_HW * t) * size), `${label}: its width at t = ${t.toFixed(4)}`);
+    assert.ok(hw <= HELLFIRE_END_HALF_WIDTH, `${label}: never wider than HELLFIRE_END_HALF_WIDTH`);
+    return { step, t, off, hw, size, inWind: c.windBaseSpeed !== undefined };
+  };
+  const run = (mode: Mode) => {
+    const { sim, f } = teamRig(['skelly_belly', 'sun', 'demzo', 'cat']);
+    const [skelly, sun, demzo, cat] = f;
+    skelly.x = COURT_2V2.playerMinX;
+    demzo.x = 0;
+    // The enemies wait between the lanes, clear of every column (Sun mid-court on his side for the wind)
+    sun.x = 1.7;
+    cat.x = -1.7;
+    if (mode === 'wind') {
+      sun.x = 3;
+      sun.z = -0.5;
+      sun.sunWindArmed = true;
+    }
+    if (mode === 'requiem') sim.toggleSkellyRequiem(skelly);
+    demzo.ultCooldown = 0;
+    stepTicks(sim, 1, { 2: CAST_E });
+    const cols = hellfireOf(sim, 0);
+    assert.equal(cols.length, 3, `${mode}: the Firestorm is out`);
+    const origin = cols.map((c) => [c.spreadFromZ, c.spreadToZ]);
+    const samples = cols.map((c) => [sampleOf(c, 0, `${mode} lane ${c.spreadLane} (cast)`)]);
+    const side = cols[2];
+    let caughtAt = -1;
+    for (let step = 1; step < 1200 && cols.some((c) => alive(sim, c)); step++) {
+      if (mode === 'toggle' && (step === TOGGLE_ON || step === TOGGLE_OFF)) sim.toggleSkellyRequiem(skelly);
+      if (mode === 'wind' && caughtAt >= 0 && step === caughtAt + WIND_STEPS) scenarioPrivates(sim).endSolarWind(sun);
+      stepTicks(sim, 1);
+      cols.forEach((c, k) => {
+        if (!alive(sim, c)) return;
+        assert.deepEqual([c.spreadFromZ, c.spreadToZ], origin[k], `${mode}: its spread never restarts`);
+        const s = sampleOf(c, step, `${mode} lane ${c.spreadLane} step ${step}`);
+        const last = samples[k][samples[k].length - 1];
+        assert.ok(s.t >= last.t, `${mode}: its progress never goes back (step ${step})`);
+        samples[k].push(s);
+      });
+      if (mode === 'wind' && caughtAt < 0 && side.windBaseSpeed !== undefined) caughtAt = step;
+    }
+    assert.ok(cols.every((c) => !alive(sim, c)), `${mode}: every column flew out`);
+    if (mode === 'wind') assert.ok(caughtAt > 0, 'The Solar Wind caught the side column');
+    if (mode === 'toggle') assert.equal(skelly.skellyRequiem, false, 'Requiem switched off again');
+    const span = Math.abs((origin[0][1] ?? 0) - (origin[0][0] ?? 0));
+    const fullAt = samples.map((list) => list.find((s) => s.t === 1)?.step ?? -1);
+    cols.forEach((c, k) => {
+      const lane = c.spreadLane ?? 0;
+      const ended = samples[k].filter((s) => s.t === 1);
+      assert.ok(ended.length > 0, `${mode} lane ${lane}: fully spread before it flew out`);
+      for (const s of ended) {
+        close(s.off, lane * HELLFIRE_END_SPACING, `${mode} lane ${lane}: exactly HELLFIRE_END_SPACING at t = 1`);
+        close(s.hw / s.size, HELLFIRE_END_HALF_WIDTH, `${mode} lane ${lane}: exactly HELLFIRE_END_HALF_WIDTH at t = 1 (its shrink aside)`);
+      }
+    });
+    return { samples, fullAt, span, caughtAt };
+  };
+
+  const normal = run('normal');
+  const boosted = run('requiem');
+  const toggled = run('toggle');
+  const windy = run('wind');
+  /** One Normal step's progress */
+  const base = (HELLFIRE_SPEED * DT) / normal.span;
+  // From t = 0: the cast step creeps one step's worth (boosted from the first under Requiem)
+  for (const [label, r, mult] of [
+    ['Normal', normal, 1],
+    ['Requiem', boosted, M],
+    ['toggle', toggled, 1],
+    ['Solar Wind', windy, 1],
+  ] as const) {
+    for (const list of r.samples) close(list[0].t, base * mult, `${label}: one step's creep from t = 0 on its cast step`);
+  }
+  {
+    // t = 0 itself: the cast's startHellfireSpread gives exactly the START shape
+    const { sim, f } = teamRig(['skelly_belly', 'sun', 'demzo', 'cat']);
+    const demzo = f[2];
+    demzo.x = 0;
+    demzo.ultCooldown = 0;
+    stepTicks(sim, 1, { 2: CAST_E });
+    for (const c of hellfireOf(sim, 0)) {
+      const lane = c.spreadLane ?? 0;
+      sim.startHellfireSpread(c, lane, c.spreadCenterX ?? 0);
+      assert.equal(progressOf(c), 0, 't = 0');
+      close(c.x - (c.spreadCenterX ?? 0), lane * HELLFIRE_START_SPACING, `lane ${lane}: exactly HELLFIRE_START_SPACING at t = 0`, 1e-12);
+      assert.equal(c.halfWidth, HELLFIRE_START_HALF_WIDTH, `lane ${lane}: exactly HELLFIRE_START_HALF_WIDTH at t = 0`);
+    }
+  }
+  const N = normal.fullAt[0];
+  assert.ok(N > 0 && normal.fullAt.every((s) => s === N), `Normal: every column fully spread on the same step (${normal.fullAt})`);
+  const R = boosted.fullAt[0];
+  assert.ok(boosted.fullAt.every((s) => s === R));
+  assert.ok(Math.abs(R - N / M) <= 1, `Requiem: fully spread in 1/${M} the steps (${R} vs ${N})`);
+  const T = toggled.fullAt[0];
+  const saved = (TOGGLE_OFF - TOGGLE_ON) * (M - 1);
+  assert.ok(R < T && T < N && Math.abs(T - (N - saved)) <= 1, `Toggled mid-flight: in between (${T}: ${N} - ${saved})`);
+  // The toggle: the step it comes on creeps M steps' worth, the step it goes off one; never a jump
+  {
+    const center = toggled.samples[1];
+    const dt = (step: number) => center[step].t - center[step - 1].t;
+    close(dt(TOGGLE_ON), base * M, 'Requiem ON mid-flight: boosted from that step', 1e-9);
+    close(dt(TOGGLE_OFF), base, 'Requiem OFF mid-flight: base speed from that step', 1e-9);
+    for (const list of toggled.samples) {
+      for (let k = 1; k < list.length; k++) {
+        const lane = Math.abs(list[k].off) > 1e-9 ? 1 : 0;
+        assert.ok(Math.abs(list[k].off - list[k - 1].off) <= lane * GROW_SP * base * M + 1e-9, 'Its spacing never jumps');
+        assert.ok(Math.abs(list[k].hw - list[k - 1].hw) <= GROW_HW * base * M + 1e-9, 'Its width never jumps');
+      }
+    }
+  }
+  // The Solar Wind: the side column crawls through it, its fan spreading on, slowly, and shrinking
+  const W = windy.fullAt[2];
+  {
+    const sideCol = windy.samples[2];
+    const inWind = sideCol.filter((s) => s.inWind);
+    assert.ok(inWind.length >= WIND_STEPS - 1, `In the wind for ${inWind.length} steps`);
+    const t0 = inWind[0].t;
+    assert.ok(t0 > 0.2 && t0 < 0.6, `Caught mid-court (t = ${t0.toFixed(3)})`);
+    for (let k = 1; k < inWind.length; k++) {
+      const dt = inWind[k].t - inWind[k - 1].t;
+      assert.ok(dt > 0, 'Still progressing in the wind: never frozen');
+      assert.ok(dt <= base * SOLAR_WIND_SPEED_MULT + 1e-12, `Progressing at the wind's crawl (${(dt / base).toFixed(3)} of a step)`);
+    }
+    const first = inWind[0];
+    const lastIn = inWind[inWind.length - 1];
+    assert.ok(lastIn.off > first.off, `Its fan still spreads in the wind (${first.off.toFixed(3)} -> ${lastIn.off.toFixed(3)})`);
+    assert.ok(lastIn.size < 1, 'and the wind shrank it');
+    assert.ok(W > N + WIND_STEPS / 2, `Solar Wind: fully spread later (${W} vs ${N})`);
+  }
+  return `Hellfire spreads by progress: fully spread at step ${N} Normal, ${R} Requiem (/${M}), ${T} toggled mid-flight (no jump), ${W} through a Solar Wind (its fan still spreading); exactly START at t = 0 and END at t = 1, never past`;
+}
+
+/**
+ * 9. A Requiem-boosted Hellfire Firestorm pays per column, only as each one ends, so 3 at most. Here two flame
+ * out on an enemy Skelly Belly's Bone Walls, each after two burn ticks on its wall that paid nothing, and the
+ * third (its line bent out toward the right side wall, as a Solar Wind might) burns an enemy Witch on its way,
+ * her ticks paying nothing, then clips the wall: 1 Skull Marker and 2 Skeletons. His skeleton pool never
+ * grows: full, each payout's Skeleton recycles his oldest (several in the air at once), and his skull cap
+ * holds the same way.
+ */
+function verifyRequiemHellfireEnds(): string {
+  const report: string[] = [];
+  {
+    const { sim, f } = requiemRig(['skelly_belly', 'skelly_belly', 'demzo', 'witch']);
+    const [, foe, demzo, witch] = f;
+    demzo.x = 0;
+    witch.x = 4.9;
+    witch.z = -1.5;
+    demzo.ultCooldown = 0;
+    stepTicks(sim, 1, { 2: CAST_E });
+    const cols = hellfireOf(sim, 0);
+    assert.equal(cols.length, 3, 'The Firestorm is out');
+    for (const c of cols) assert.equal(c.requiemMult, REQUIEM_SKELETON_SPEED_MULT, 'boosted');
+    const [left, center, right] = cols;
+    // The enemy Skelly Belly's two Bone Walls, one across lane -1's path and one across lane 0's
+    assert.ok(sim.summonBoneWall(foe) && sim.summonBoneWall(foe), 'Two enemy Bone Walls');
+    const walls = sim.getState().boneWalls.filter((w) => w.active && ownerSlotOf(w) === foe.id);
+    assert.equal(walls.length, 2);
+    walls[0].x = -2.5;
+    walls[1].x = 0;
+    right.spreadDriftVx = 1;
+    const poolSize = sim.getState().skeletons.length;
+    const skelIds = new Set(skeletonsOf(sim, 0).map((s) => s.id));
+    const skullIds = new Set(skullsOf(sim, 0).map((s) => s.id));
+    const payouts: Array<{ step: number; lanes: number[]; outcomes: string[] }> = [];
+    const all: SimEvent[] = [];
+    let witchTicks = 0;
+    for (let step = 1; step < 900 && cols.some((c) => alive(sim, c)); step++) {
+      const before = cols.filter((c) => alive(sim, c));
+      const hp = witch.hp;
+      const events = stepTicks(sim, 1);
+      all.push(...events);
+      const gone = before.filter((c) => !alive(sim, c));
+      const paid = requiemEnds(events);
+      assert.equal(paid.length, gone.length, `Step ${step}: only a column that ends pays, once (${paid.length} paid, ${gone.length} ended)`);
+      if (witch.hp < hp) witchTicks += 1;
+      if (paid.length > 0) {
+        payouts.push({ step, lanes: gone.map((c) => c.spreadLane ?? 0), outcomes: paid.map((e) => e.outcome).sort() });
+      }
+      assert.equal(sim.getState().skeletons.length, poolSize, 'His pool never grows');
+    }
+    const wallTicks = all.filter((e) => e.type === 'bone_wall_hit').length;
+    assert.ok(witchTicks >= 2, `The side column burned the Witch on its way (${witchTicks} ticks), paying nothing`);
+    assert.ok(wallTicks >= 2 * walls.length, `Each wall took its burn ticks first (${wallTicks}), paying nothing`);
+    assert.equal(payouts.length, 2, `Two payout steps (${JSON.stringify(payouts)})`);
+    assert.deepEqual(payouts[0].lanes.sort(), [-1, 0], 'Lanes -1 and 0 flamed out on their walls together');
+    assert.deepEqual(payouts[0].outcomes, ['skeleton', 'skeleton'], 'a Skeleton each');
+    assert.deepEqual(payouts[1].lanes, [1], 'Lane +1 later');
+    assert.deepEqual(payouts[1].outcomes, ['skull'], 'out through the side wall: a Skull Marker');
+    assert.ok(payouts[1].step > payouts[0].step);
+    for (const c of cols) assert.equal(c.requiemSpawnUsed, true, `Lane ${c.spreadLane}: paid once`);
+    stepUntil(sim, 120, () => sim.getState().skellyBounces.length === 0);
+    const lands = ballLands(all.concat(sim.drainEvents())).filter((e) => e.requiem === true);
+    const fresh = skeletonsOf(sim, 0).filter((s) => !skelIds.has(s.id));
+    assert.equal(fresh.length, 2, '2 Skeletons for him');
+    assert.ok(fresh.every((s) => s.sourceSlot === 'e' && !s.revived), 'credited to E, on their first life');
+    assert.deepEqual(fresh.map((s) => s.sourceProjId).sort(), [left.id, center.id].sort(), "one per wall's column");
+    assert.ok(lands.length <= 2, 'no more landings than that');
+    const skulls = skullsOf(sim, 0).filter((s) => !skullIds.has(s.id));
+    assert.equal(skulls.length, 1, '1 Skull Marker for him');
+    close(Math.abs(skulls[0].launchX), COURT_2V2.halfWidth, 'flying in from the side wall');
+    report.push(
+      `boosted Firestorm: 2 Bone Wall flame-outs + 1 side-wall clip -> 2 Skeletons + 1 Skull Marker (0 paid on ${wallTicks} wall and ${witchTicks} Witch ticks)`,
+    );
+  }
+
+  // His pool full: each payout's Skeleton recycles his oldest, the pool never past SKELETON_MAX_PER_TEAM
+  {
+    const { sim, f } = requiemRig(['skelly_belly', 'cat', 'demzo', 'boar']);
+    const [, cat, demzo, boar] = f;
+    demzo.x = 2;
+    cat.x = 2;
+    boar.x = -4;
+    const poolSize = sim.getState().skeletons.length;
+    const balls = [3, 4.5, 6].map((gap) => ballAt(sim, demzo, 2, cat, gap));
+    const fillers: number[] = [];
+    let paid = 0;
+    let airborne = 0;
+    for (let i = 0; i < 300 && (balls.some((b) => alive(sim, b)) || sim.getState().skellyBounces.length > 0); i++) {
+      if (paid === 0 && fillers.length === 0 && balls.every((b) => alive(sim, b)) && Math.abs(balls[0].z - cat.z) < 1.5) {
+        // Just before the first lands: his pool filled to the cap, standing on his baseline
+        const ids = new Set(skeletonsOf(sim, 0).map((s) => s.id));
+        for (let k = skeletonsOf(sim, 0).length; k < SKELETON_MAX_PER_TEAM; k++) {
+          scenarioPrivates(sim).spawnSkeleton(0, -4 + k * 0.8, P1_BASELINE_Z, 'q', false, 0);
+        }
+        fillers.push(...skeletonsOf(sim, 0).filter((s) => !ids.has(s.id)).map((s) => s.id));
+        assert.equal(skeletonsOf(sim, 0).length, SKELETON_MAX_PER_TEAM, 'His pool is full');
+      }
+      const events = stepTicks(sim, 1);
+      paid += requiemEnds(events).length;
+      airborne = Math.max(airborne, requiemHops(sim).length);
+      if (fillers.length > 0) {
+        assert.equal(skeletonsOf(sim, 0).length, SKELETON_MAX_PER_TEAM, 'Never past the cap');
+      }
+      assert.equal(sim.getState().skeletons.length, poolSize, 'His pool never grows');
+    }
+    assert.equal(fillers.length, SKELETON_MAX_PER_TEAM, 'Filled before the first landed');
+    assert.equal(paid, 3, 'Three payouts');
+    assert.ok(airborne >= 2, `Several hops in the air at once (${airborne})`);
+    const live = skeletonsOf(sim, 0);
+    const ids = new Set(live.map((s) => s.id));
+    assert.equal(live.filter((s) => s.sourceSlot === 'e').length, 3, 'All three Requiem Skeletons standing');
+    assert.deepEqual(
+      fillers.map((id) => ids.has(id)),
+      fillers.map((_, k) => k >= 3),
+      'each recycling his oldest',
+    );
+    report.push(`pool full: 3 staggered payouts recycle his 3 oldest (never past ${SKELETON_MAX_PER_TEAM}, the pool never grows)`);
+  }
+
+  // His skull cap full: a wall payout's Skull Marker sends his deepest skull to heaven
+  {
+    const { sim, f } = requiemRig(['skelly_belly', 'cat', 'demzo', 'boar']);
+    const [, cat, demzo, boar] = f;
+    demzo.x = 2;
+    cat.x = -2;
+    boar.x = -4;
+    const ball = ballAt(sim, demzo, 2, { z: -ARENA_HALF_LENGTH }, 2);
+    // Deep in his own half (each still burying, so Requiem cannot raise one before the payout)
+    for (let k = 0; k < SKULL_MAX_PER_TEAM; k++) scenarioPrivates(sim).spawnSkullMarker(0, -4 + k * 0.8, 5);
+    assert.equal(skullsOf(sim, 0).length, SKULL_MAX_PER_TEAM, 'His skull cap is full');
+    const end = followShot(sim, ball);
+    assert.equal(end.ends.length, 1);
+    assert.equal(end.ends[0].outcome, 'skull');
+    assert.equal(skullsOf(sim, 0).length, SKULL_MAX_PER_TEAM, 'Never past the skull cap');
+    assert.equal(end.events.filter((e) => e.type === 'heaven_ascension').length, 1, 'his deepest skull went to heaven');
+    report.push(`skull cap full: a wall payout sends his deepest skull to heaven (${SKULL_MAX_PER_TEAM} kept)`);
+  }
+  return report.join('; ');
+}
+
+/**
+ * 10. Requiem's payout for one boosted shot of his side (his teammate's, in a 2v2), per way it ends. Spent
+ * on an enemy fighter, eaten by an enemy Bone Wall or Mr. Eyeball, or (a Hellfire column, the one shot a
+ * Divine Aegis wears down rather than parries) worn down on an Aegis: 1 Skeleton for him, knocked back 2-3
+ * like a Skeleton Ball off it. Burned up in a Solar Wind or eaten by a Soul Siphon: 1 Skeleton right there.
+ * Out through the back wall or a side wall: 1 Skull Marker, a shattering Skeleton Ball's. Never for a shot
+ * not boosted, nor once Requiem has ended or he is down before it ends, nor once an enemy Divine Aegis has
+ * parried it away; and never for his Skeleton Ball, whose own rules stand (exactly one Skeleton or skull).
+ */
+function verifyRequiemShotEnds(): string {
+  const lane = 2;
+  const report: string[] = [];
+  const duo = ['skelly_belly', 'cat', 'demzo', 'boar'] as const;
+
+  // Spent on an enemy fighter
+  {
+    const { sim, f } = requiemRig(duo);
+    const [, cat, demzo, boar] = f;
+    demzo.x = lane;
+    cat.x = lane;
+    boar.x = -lane;
+    const ball = ballAt(sim, demzo, lane, cat, 3);
+    const end = followShot(sim, ball);
+    assert.ok(cat.hp < cat.maxHp, 'It hit the Cat');
+    assertHopSkeleton(end, ball, 'hit', 'Spent on a hit');
+  }
+  // Eaten by an enemy Bone Wall
+  {
+    const { sim, f } = requiemRig(['skelly_belly', 'skelly_belly', 'demzo', 'witch']);
+    const [, foe, demzo, witch] = f;
+    foe.x = lane;
+    demzo.x = lane;
+    witch.x = -lane;
+    assert.ok(sim.summonBoneWall(foe), 'An enemy Bone Wall');
+    const wall = sim.getState().boneWalls.find((w) => w.active && ownerSlotOf(w) === foe.id);
+    assert.ok(wall);
+    const ball = ballAt(sim, demzo, wall.x, wall, 3);
+    const end = followShot(sim, ball);
+    assertHopSkeleton(end, ball, 'bone_wall', 'Absorbed by a Bone Wall');
+    close(end.ends[0].z, wall.z + BONE_WALL_HALF_DEPTH + SKELETON_RADIUS, 'knocked back off its face');
+  }
+  // Eaten by an enemy Mr. Eyeball
+  {
+    const { sim, f } = requiemRig(['skelly_belly', 'witch', 'demzo', 'cat']);
+    const [, witch, demzo, cat] = f;
+    witch.x = lane;
+    demzo.x = lane;
+    cat.x = -lane;
+    assert.ok(sim.summonWinion(witch), 'A Mr. Eyeball');
+    const eye = sim.getState().winions.find((w) => w.active && w.ownerTeam === witch.team);
+    assert.ok(eye);
+    eye.attackTimer = 999;
+    sim.getState().projectiles.length = 0;
+    const ball = ballAt(sim, demzo, eye.x, eye, 3);
+    const end = followShot(sim, ball);
+    assert.equal(eye.active, false, 'It ate the ball');
+    assert.equal(witch.hp, witch.maxHp, 'the Witch behind it untouched');
+    assertHopSkeleton(end, ball, 'winion', 'Absorbed by a Mr. Eyeball');
+    close(end.ends[0].z, eye.z + WINION_RADIUS + SKELETON_RADIUS, 'knocked back off its front');
+  }
+  // A Hellfire column worn down on an enemy Divine Aegis (its last guard)
+  {
+    const { sim, f } = requiemRig(['skelly_belly', 'gods_knight', 'demzo', 'cat']);
+    const [, gk, demzo, cat] = f;
+    gk.x = 0;
+    demzo.x = 0;
+    cat.x = -4;
+    demzo.ultCooldown = 0;
+    stepTicks(sim, 1, { 2: CAST_E });
+    const cols = hellfireOf(sim, 0);
+    const col = cols[1];
+    for (const c of cols) if (c !== col) sim.removeProjectile(c);
+    sim.spawnDivineAegis(gk);
+    const aegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis');
+    assert.ok(aegis, 'His Aegis is up');
+    col.winionsDestroyed = HELLFIRE_GUARD_ABSORB - 1;
+    col.z = aegis.position.z + col.radius + 0.5;
+    const end = followShot(sim, col);
+    assertHopSkeleton(end, col, 'aegis', 'Worn down on a Divine Aegis');
+    assert.equal(gk.hp, gk.maxHp, "God's Knight shielded");
+  }
+  report.push('hit / Bone Wall / Mr. Eyeball / Aegis-worn Hellfire -> 1 Skeleton knocked back 2-3 (1 draw)');
+
+  // Out through the back wall, and through a side wall
+  {
+    const { sim, f } = requiemRig(duo);
+    const [, cat, demzo, boar] = f;
+    demzo.x = lane;
+    cat.x = -lane;
+    boar.x = -2 * lane;
+    const ball = ballAt(sim, demzo, lane, { z: P2_BASELINE_Z }, 3);
+    assertWallSkull(followShot(sim, ball), 'back', 'Out through the back wall');
+  }
+  {
+    const { sim, f } = requiemRig(duo);
+    const [, cat, demzo, boar] = f;
+    demzo.x = lane;
+    cat.x = -lane;
+    boar.x = -2 * lane;
+    // From mid-way down his own half, angled out to the right
+    const ball = ballAt(sim, demzo, 3, { z: 0 }, 2);
+    ball.vx = 8;
+    ball.vz = -2;
+    assertWallSkull(followShot(sim, ball), 'side', 'Out through a side wall');
+  }
+  report.push('back / side wall -> 1 Skull Marker (2 draws)');
+
+  // Burned up in an enemy Solar Wind, and eaten by an enemy Soul Siphon: right where it ended
+  {
+    const { sim, f } = requiemRig(['skelly_belly', 'sun', 'demzo', 'cat']);
+    const [, sun, demzo, cat] = f;
+    sun.x = 1;
+    demzo.x = 2.5;
+    cat.x = -4;
+    sun.sunWindArmed = true;
+    const ball = ballAt(sim, demzo, 2.5, sun, 5);
+    // Shrunk nearly to burning already: the wind's first shrink burns it up
+    ball.radius = (SOLAR_WIND_BURN_SIZE / SOLAR_WIND_SHRINK_MULT) * 0.99;
+    const end = followShot(sim, ball);
+    assert.ok(end.endStep.some((e) => e.type === 'wind_burn'), 'It burned up in the wind');
+    assertSpotSkeleton(end, ball, 'solar_wind', 'Burned up in a Solar Wind');
+  }
+  {
+    const { sim, f } = requiemRig(['skelly_belly', 'demzo', 'cat', 'boar']);
+    const [, foeDemzo, cat, boar] = f;
+    foeDemzo.x = 0;
+    cat.x = 2;
+    boar.x = -4;
+    foeDemzo.hp = foeDemzo.maxHp - 20;
+    foeDemzo.wCooldown = 0;
+    stepTicks(sim, 1, { 1: PRESS_W });
+    assert.equal(foeDemzo.demzoSiphonArmed, true, 'The enemy Demzo arms Soul Siphon');
+    const ball = ballAt(sim, cat, (SIPHON_RANGE + BALL_REACH) / 2, foeDemzo, SIPHON_RANGE + 2, 6);
+    const end = followShot(sim, ball);
+    assert.ok(end.endStep.some((e) => e.type === 'soul_eat'), 'He ate it');
+    assertSpotSkeleton(end, ball, 'siphon', 'Eaten by a Soul Siphon');
+  }
+  report.push('Solar Wind burn / Soul Siphon -> 1 Skeleton on the spot (no draw)');
+
+  // Never: not boosted; Requiem over before it ends; Skelly Belly down before it ends; parried away
+  {
+    const { sim, f } = requiemRig(duo, false);
+    const [, cat, demzo, boar] = f;
+    demzo.x = lane;
+    cat.x = lane;
+    boar.x = -lane;
+    const ball = ballAt(sim, demzo, lane, cat, 3);
+    const end = followShot(sim, ball);
+    assert.ok(cat.hp < cat.maxHp, 'It hit');
+    assertNoPayout(end, 'Never boosted (Requiem OFF)');
+  }
+  {
+    const { sim, f, skelly } = requiemRig(duo);
+    const [, cat, demzo, boar] = f;
+    demzo.x = lane;
+    cat.x = lane;
+    boar.x = -lane;
+    const ball = ballAt(sim, demzo, lane, cat, 6);
+    stepTicks(sim, 5);
+    assert.equal(ball.requiemMult, REQUIEM_SKELETON_SPEED_MULT, 'Boosted');
+    sim.toggleSkellyRequiem(skelly);
+    const end = followShot(sim, ball);
+    assert.ok(cat.hp < cat.maxHp, 'It hit');
+    assertNoPayout(end, 'Requiem over before it ended');
+  }
+  {
+    const { sim, f, skelly } = requiemRig(duo);
+    const [, cat, demzo, boar] = f;
+    demzo.x = lane;
+    cat.x = lane;
+    boar.x = -lane;
+    const ball = ballAt(sim, demzo, lane, cat, 10);
+    stepTicks(sim, 2);
+    knockOut(sim, skelly, boar);
+    clearHitstop(sim);
+    assert.ok(alive(sim, ball), 'His teammate\'s ball still flies');
+    const end = followShot(sim, ball);
+    assert.ok(cat.hp < cat.maxHp, 'It hit');
+    assertNoPayout(end, 'Skelly Belly down before it ended');
+  }
+  {
+    const { sim, f } = requiemRig(['skelly_belly', 'gods_knight', 'demzo', 'cat']);
+    const [, gk, demzo, cat] = f;
+    gk.x = lane;
+    demzo.x = lane;
+    cat.x = -lane;
+    sim.spawnDivineAegis(gk);
+    const ball = ballAt(sim, demzo, lane, gk, 3);
+    const end = followShot(sim, ball, 900);
+    assert.equal(ball.ownerTeam, gk.team, "Parried: God's Knight's shot now");
+    assertNoPayout(end, "Parried away by an enemy Divine Aegis");
+  }
+  report.push('nothing unboosted, after Requiem ended, once he is down, or once parried away');
+
+  // His Skeleton Ball keeps its own rules: one Skeleton off a hit, one skull off a wall, never the payout
+  {
+    const { sim, f, skelly } = requiemRig(duo, false);
+    const [, cat, , boar] = f;
+    cat.x = skelly.x;
+    boar.x = 0;
+    const ball = sim.spawnSkeletonBall(skelly);
+    sim.toggleSkellyRequiem(skelly);
+    const end = followShot(sim, ball);
+    assert.equal(requiemEnds(end.events).length, 0, 'Skeleton Ball hit: never through Requiem\'s payout');
+    const lands = ballLands(end.events);
+    assert.equal(lands.length, 1, 'its own one Skeleton');
+    assert.equal(lands[0].requiem, undefined);
+    assert.equal(lands[0].cause, 'hit');
+    assert.deepEqual(end.skeletons.map((s) => s.sourceSlot), ['q'], 'credited to Q');
+    assert.equal(end.skulls.length, 0);
+  }
+  {
+    const { sim, f, skelly } = requiemRig(duo, false);
+    const [, cat, , boar] = f;
+    cat.x = 0;
+    boar.x = 2;
+    const ball = sim.spawnSkeletonBall(skelly);
+    sim.toggleSkellyRequiem(skelly);
+    const end = followShot(sim, ball);
+    assert.equal(requiemEnds(end.events).length, 0, 'Skeleton Ball shatter: never through Requiem\'s payout');
+    assert.equal(end.events.filter((e) => e.type === 'skelly_ball_shatter').length, 1, 'it shattered on the wall');
+    assert.equal(end.skulls.length, 1, 'its own one skull');
+    assert.equal(end.skeletons.length, 0);
+  }
+  report.push('Skeleton Ball: its own one Skeleton / skull, never paid twice');
+  return report.join('; ');
+}
+
+/**
+ * 11. Multi-hit and bouncing shots pay once, at their end. A 2v2 Ink glob over both enemies hits each of them
+ * and pays 1 Skeleton. An enemy ball our own God's Knight's Divine Aegis parries flies for his side now: boosted
+ * from the first step it flies on (out of the parry's hitstop), it ricochets off a side wall exactly as it does
+ * with Requiem OFF (no end: nothing paid, nothing drawn) and pays once where it finally ends.
+ */
+function verifyRequiemMultiShotEnds(): string {
+  const report: string[] = [];
+  {
+    const { sim, f } = requiemRig(['skelly_belly', 'cat', 'hentopius', 'witch']);
+    const [, e1, hen, e2] = f;
+    hen.x = 0;
+    e1.x = -0.7;
+    e2.x = 0.7;
+    const glob = sim.spawnInkGlob(hen);
+    glob.x = 0;
+    glob.z = e1.z + 2;
+    glob.vx = 0;
+    glob.homingPhase = undefined;
+    const end = followShot(sim, glob);
+    for (const e of [e1, e2]) assert.ok(e.hp < e.maxHp && e.inkStacks === 1, `${e.warriorId} hit by it`);
+    assertHopSkeleton(end, glob, 'hit', 'An Ink glob over both enemies');
+    report.push('Ink glob over both enemies: 2 hits, 1 payout');
+  }
+  {
+    // The same parry with Requiem ON and OFF: the boost speeds it up, never bends or adds a ricochet
+    const parriedByOurs = (requiem: boolean) => {
+      const { sim, f } = requiemRig(['skelly_belly', 'cat', 'gods_knight', 'boar'], requiem);
+      const [, cat, gk, boar] = f;
+      gk.x = 2;
+      cat.x = 2;
+      boar.x = -4;
+      sim.spawnDivineAegis(gk);
+      const ball = ballAt(sim, cat, gk.x, gk, 3);
+      return { ball, gk, shot: followParried(sim, ball) };
+    };
+    const on = parriedByOurs(true);
+    const off = parriedByOurs(false);
+    const label = "Parried by his own God's Knight";
+    for (const { gk, shot } of [on, off]) assert.equal(shot.team, gk.team, `${label}: his side's shot now`);
+    assert.equal(on.shot.multAt, undefined, `${label}: unboosted as it was parried (an enemy shot until then)`);
+    assert.ok(on.ball.requiemBoostedAt !== undefined, `${label}: boosted (and popped) once it flew for his side`);
+    // (the parry's hitstop holds it still a few steps: boosted from the first step it flies on)
+    const flying = on.shot.after.filter((s) => s.moved);
+    assert.ok(flying.length > 0 && flying.every((s) => s.mult === REQUIEM_SKELETON_SPEED_MULT), `${label}: boosted every step it flies`);
+    assertCleanRicochets(on.shot, on.ball, `${label}, Requiem ON`);
+    assertSameRicochets(on.shot, off.shot, label);
+    assert.equal(requiemEnds(on.shot.end.events).length, 1, `${label}: exactly one payout, at its end`);
+    assert.equal(requiemEnds(off.shot.end.events).length, 0, `${label}, Requiem OFF: none`);
+    const n = on.shot.ricochets.length;
+    report.push(`parried by his own God's Knight: ${n} ricochet(s) as with Requiem OFF (none paid), then 1 ${on.shot.end.ends[0].outcome} at its end`);
+  }
+  return report.join('; ');
+}
+
+/** One ricochet off a side wall, as followParried saw it */
+interface Ricochet {
+  x: number;
+  z: number;
+  /** Its velocity at the end of the step before, and at the end of the ricochet's step */
+  before: { vx: number; vz: number };
+  after: { vx: number; vz: number };
+  /** Ricochets it had left before, and after */
+  leftBefore: number;
+  leftAfter: number;
+  /** Still in play after it; that step's seeded draws, Requiem payouts and Skeleton Ball shatters */
+  inPlay: boolean;
+  draws: number;
+  paid: number;
+  shattered: number;
+}
+
+/** A shot followed (followShot) from before a Divine Aegis parry or a Flick sends it back to where it ends */
+interface ParriedShot {
+  end: ShotEnd;
+  /** Its Requiem multiplier on the step before it changed sides */
+  multBefore: number | undefined;
+  /** At the end of the step it changed sides on: its side, multiplier, speed and ricochets */
+  team: Team;
+  multAt: number | undefined;
+  speedAt: number;
+  bouncesAt: number;
+  /** Its multiplier and speed at the end of every later step it was still in play, and whether it moved (no hitstop) */
+  after: { mult: number | undefined; speed: number; moved: boolean }[];
+  ricochets: Ricochet[];
+}
+
+type SentBack = Pick<ParriedShot, 'multBefore' | 'team' | 'multAt' | 'speedAt' | 'bouncesAt'>;
+
+/** Follows `proj` until it ends, through the step it is sent back on (then `onSentBack`) and its ricochets */
+function followParried(sim: Sim, proj: Projectile, onSentBack?: () => void): ParriedShot {
+  const fromTeam = proj.ownerTeam;
+  const now = () => ({ x: proj.x, z: proj.z, vx: proj.vx, vz: proj.vz, mult: proj.requiemMult, left: proj.flickBounces ?? 0 });
+  let prev = now();
+  const seen: { at: SentBack | null } = { at: null };
+  const after: ParriedShot['after'] = [];
+  const ricochets: Ricochet[] = [];
+  const end = followShot(sim, proj, 900, {}, (step, draws) => {
+    const inPlay = alive(sim, proj);
+    if (seen.at === null && proj.ownerTeam !== fromTeam) {
+      seen.at = {
+        multBefore: prev.mult,
+        team: proj.ownerTeam,
+        multAt: proj.requiemMult,
+        speedAt: Math.hypot(proj.vx, proj.vz),
+        bouncesAt: proj.flickBounces ?? 0,
+      };
+      onSentBack?.();
+    } else if (seen.at !== null && inPlay) {
+      after.push({ mult: proj.requiemMult, speed: Math.hypot(proj.vx, proj.vz), moved: proj.x !== prev.x || proj.z !== prev.z });
+    }
+    for (const e of step) {
+      if (e.type !== 'wall_bounce') continue;
+      ricochets.push({
+        x: e.x,
+        z: e.z,
+        before: { vx: prev.vx, vz: prev.vz },
+        after: { vx: proj.vx, vz: proj.vz },
+        leftBefore: prev.left,
+        leftAfter: proj.flickBounces ?? 0,
+        inPlay,
+        draws,
+        paid: requiemEnds(step).length,
+        shattered: shattersOf(step).length,
+      });
+    }
+    prev = now();
+  });
+  const at = seen.at;
+  assert.ok(at !== null, 'It was sent back');
+  return { end, ...at, after, ricochets };
+}
+
+/**
+ * It ricocheted off a side wall at least once, each time as a parried ball does with nothing else to it:
+ * on the wall, still in play, its x speed turned round and its z speed kept, one ricochet spent, no draw,
+ * nothing paid, no shatter
+ */
+function assertCleanRicochets(shot: ParriedShot, proj: Projectile, label: string): void {
+  assert.ok(shot.ricochets.length >= 1, `${label}: it ricocheted off a side wall`);
+  for (const [k, r] of shot.ricochets.entries()) {
+    const tag = `${label}: ricochet ${k + 1}`;
+    close(Math.abs(r.x), COURT_2V2.halfWidth - (proj.halfWidth ?? proj.radius), `${tag}: on the side wall`);
+    assert.ok(r.inPlay, `${tag}: still in play (no end)`);
+    assert.equal(r.shattered, 0, `${tag}: no shatter`);
+    assert.equal(r.paid, 0, `${tag}: nothing paid`);
+    assert.equal(r.draws, 0, `${tag}: nothing spawned (no draw)`);
+    assert.equal(r.leftAfter, r.leftBefore - 1, `${tag}: one ricochet spent`);
+    assert.equal(r.after.vx, -r.before.vx, `${tag}: its x speed turned round`);
+    assert.equal(r.after.vz, r.before.vz, `${tag}: its z speed kept`);
+  }
+}
+
+/**
+ * Requiem ON and OFF ricocheted the same: as many times, off the same walls, along the same line (each a
+ * step's travel apart at most: the boost only changes how far it gets each step)
+ */
+function assertSameRicochets(on: ParriedShot, off: ParriedShot, label: string): void {
+  assert.equal(on.ricochets.length, off.ricochets.length, `${label}: as many ricochets as with Requiem OFF`);
+  const fastest = Math.max(...[on, off].flatMap((s) => [s.speedAt, ...s.after.map((a) => a.speed)]));
+  for (const [k, r] of on.ricochets.entries()) {
+    const o = off.ricochets[k];
+    const tag = `${label}: ricochet ${k + 1}`;
+    assert.equal(r.x, o.x, `${tag}: off the same wall as with Requiem OFF`);
+    close(r.z, o.z, `${tag}: where it was with Requiem OFF`, 2 * fastest * DT);
+    close(Math.atan2(r.after.vx, r.after.vz), Math.atan2(o.after.vx, o.after.vz), `${tag}: along the same line`);
+  }
+}
+
+/**
+ * 14. A Divine Aegis parry or a Flick sending a boosted shot back away from his side strips Requiem there and
+ * then: from that step it flies for the other side, unboosted (its return speed read without the boost), never
+ * boosted again, and it ricochets off the side walls exactly as it does with Requiem OFF (assertCleanRicochets,
+ * assertSameRicochets), paying nothing on a ricochet or at its end. His own boosted Skeleton Ball, parried, is
+ * God's Knight's ball now but its Skeleton is still his: it ricochets off a side wall rather than shattering on
+ * it, then ends by its own rules for him, never through Requiem's payout: shattered on his back wall into 1
+ * Skull Marker of his, or knocked back off a hit on his teammate into 1 Skeleton of his (Q's); with its
+ * ricochets spent, a side wall shatters it as ever. A Flicked shot goes straight back, no ricochet, and pays
+ * nothing. The parried Skeleton Ball's run replays bit-identical (state.rngState included).
+ */
+function verifyRequiemParryRicochets(): string {
+  const M = REQUIEM_SKELETON_SPEED_MULT;
+  const lane = 2;
+  const speed = 8;
+  const report: string[] = [];
+
+  // His teammate's boosted ball, parried by an enemy God's Knight
+  {
+    const run = (requiem: boolean) => {
+      const { sim, f, skelly } = requiemRig(['skelly_belly', 'gods_knight', 'demzo', 'cat'], requiem);
+      const [, gk, demzo, cat] = f;
+      // (him out of the way: its ricochet comes back across his lane)
+      skelly.x = 2 * lane;
+      gk.x = lane;
+      demzo.x = lane;
+      cat.x = -lane;
+      sim.spawnDivineAegis(gk);
+      const ball = ballAt(sim, demzo, lane, gk, 3, speed);
+      return { ball, gk, shot: followParried(sim, ball) };
+    };
+    const on = run(true);
+    const off = run(false);
+    const label = "His teammate's boosted ball, parried by an enemy God's Knight";
+    assert.equal(on.shot.multBefore, M, `${label}: boosted up to the parry`);
+    assert.equal(on.shot.team, on.gk.team, `${label}: God's Knight's shot now`);
+    assert.equal(on.shot.multAt, undefined, `${label}: Requiem cleared at once`);
+    close(on.shot.speedAt, speed * GK_DEFLECT_SPEED_MULT, `${label}: sent back at its unboosted speed`);
+    assert.equal(on.shot.bouncesAt, FLICK_MAX_BOUNCES, `${label}: its ricochets as ever`);
+    for (const s of on.shot.after) {
+      assert.equal(s.mult, undefined, `${label}: never boosted again`);
+      close(s.speed, speed * GK_DEFLECT_SPEED_MULT, `${label}: at its unboosted speed all the way`);
+    }
+    assertCleanRicochets(on.shot, on.ball, label);
+    assertSameRicochets(on.shot, off.shot, label);
+    assertNoPayout(on.shot.end, label);
+    report.push(`teammate's ball parried away: unboosted at once, ${on.shot.ricochets.length} ricochet(s) as with Requiem OFF, nothing paid`);
+  }
+
+  // His own boosted Skeleton Ball, parried by an enemy God's Knight standing in his lane by the side wall (so
+  // it is sent back steeply across the court), Requiem switched on once it rolls
+  const skeletonBallAtAegis = (requiem: boolean, teammateX = -lane) => {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'gods_knight', 'cat', 'boar'], false);
+    const [, gk, cat, boar] = f;
+    gk.x = skelly.x;
+    cat.x = teammateX;
+    boar.x = lane;
+    sim.spawnDivineAegis(gk);
+    const ball = sim.spawnSkeletonBall(skelly);
+    if (requiem) sim.toggleSkellyRequiem(skelly);
+    return { sim, skelly, gk, cat, ball };
+  };
+  const ballLabel = "His boosted Skeleton Ball, parried by an enemy God's Knight";
+  const assertSentBackBall = (shot: ParriedShot, ball: Projectile, gk: FighterState, skelly: FighterState, label: string) => {
+    assert.equal(shot.multBefore, M, `${label}: boosted up to the parry`);
+    assert.equal(shot.team, gk.team, `${label}: God's Knight's ball now`);
+    assert.equal(ball.skeletonTeam, skelly.team, `${label}: its Skeleton still his`);
+    assert.equal(shot.multAt, undefined, `${label}: Requiem cleared at once`);
+    close(shot.speedAt, SKELLY_BALL_SPEED * GK_DEFLECT_SPEED_MULT, `${label}: sent back at its unboosted speed`);
+    assert.ok(shot.after.every((s) => s.mult === undefined), `${label}: never boosted again`);
+    assert.equal(requiemEnds(shot.end.events).length, 0, `${label}: never through Requiem's payout`);
+  };
+  const onBall = skeletonBallAtAegis(true);
+  const onShot = followParried(onBall.sim, onBall.ball);
+  {
+    const offBall = skeletonBallAtAegis(false);
+    const offShot = followParried(offBall.sim, offBall.ball);
+    assertSentBackBall(onShot, onBall.ball, onBall.gk, onBall.skelly, ballLabel);
+    assertCleanRicochets(onShot, onBall.ball, ballLabel);
+    assertSameRicochets(onShot, offShot, ballLabel);
+    // Its end, by its own rules: shattered on his own back wall into 1 Skull Marker of his
+    for (const [shot, tag] of [[onShot, ballLabel], [offShot, `${ballLabel} (Requiem OFF)`]] as const) {
+      const shatters = shattersOf(shot.end.endStep);
+      assert.equal(shatters.length, 1, `${tag}: it shattered`);
+      assert.ok(shatters[0].z >= ARENA_HALF_LENGTH - SKELLY_BALL_RADIUS - 1e-9, `${tag}: on his own back wall (${shatters[0].z.toFixed(2)})`);
+      assert.equal(shot.end.skeletons.length, 0, `${tag}: no Skeleton`);
+      assert.equal(shot.end.skulls.length, 1, `${tag}: its one Skull Marker, his`);
+      assert.equal(shot.end.draws, 2, `${tag}: two seeded draws, a wall skull's`);
+      const depth = ARENA_HALF_LENGTH - shot.end.skulls[0].z;
+      assert.ok(
+        depth >= SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN - 1e-9 && depth <= SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX + 1e-9,
+        `${tag}: ${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN}-${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX} in from the back wall (${depth.toFixed(2)})`,
+      );
+    }
+    report.push(`his Skeleton Ball parried: unboosted at once, ${onShot.ricochets.length} ricochet(s) as his ball (no shatter), then his own 1 skull off his back wall`);
+  }
+  // The same ball, his teammate standing where its ricochet crosses their line: knocked back into 1 Skeleton of his
+  {
+    const r = onShot.ricochets[onShot.ricochets.length - 1];
+    const teammateX = r.x + ((onBall.cat.z - r.z) * r.after.vx) / r.after.vz;
+    assert.ok(Math.abs(teammateX) <= COURT_2V2.playerMaxX, 'His teammate can stand in its way');
+    const hit = skeletonBallAtAegis(true, teammateX);
+    const shot = followParried(hit.sim, hit.ball);
+    const label = `${ballLabel}, then hitting his teammate`;
+    assertSentBackBall(shot, hit.ball, hit.gk, hit.skelly, label);
+    assertCleanRicochets(shot, hit.ball, label);
+    assert.ok(hit.cat.hp < hit.cat.maxHp, `${label}: it hit them (God's Knight's ball)`);
+    const lands = ballLands(shot.end.events);
+    assert.equal(lands.length, 1, `${label}: its own one Skeleton`);
+    assert.equal(lands[0].cause, 'hit', `${label}: knocked back off the hit`);
+    assert.equal(lands[0].requiem, undefined, `${label}: no Requiem hop`);
+    assert.equal(lands[0].team, hit.skelly.team, `${label}: his`);
+    assert.deepEqual(shot.end.skeletons.map((s) => s.sourceSlot), ['q'], `${label}: his, credited to Q`);
+    assert.equal(shot.end.skulls.length, 0, `${label}: no Skull Marker`);
+    assert.equal(shot.end.draws, 1, `${label}: one seeded draw, its knock-back's`);
+    report.push('then on his teammate: his own 1 Skeleton (Q)');
+  }
+  // Its ricochets spent, the side wall it reaches shatters it as ever: his own 1 skull, hopping 2-3 back
+  {
+    const spent = skeletonBallAtAegis(true);
+    const shot = followParried(spent.sim, spent.ball, () => {
+      spent.ball.flickBounces = 0;
+    });
+    const label = `${ballLabel}, its ricochets spent`;
+    assertSentBackBall(shot, spent.ball, spent.gk, spent.skelly, label);
+    assert.equal(shot.ricochets.length, 0, `${label}: no ricochet`);
+    const shatters = shattersOf(shot.end.endStep);
+    assert.equal(shatters.length, 1, `${label}: it shattered`);
+    assert.ok(Math.abs(shatters[0].x) >= COURT_2V2.halfWidth - SKELLY_BALL_RADIUS - 1e-9, `${label}: on the side wall`);
+    assert.equal(shot.end.skeletons.length, 0, `${label}: no Skeleton`);
+    assert.equal(shot.end.skulls.length, 1, `${label}: its one Skull Marker, his`);
+    assert.equal(shot.end.draws, 2, `${label}: two seeded draws, a wall skull's`);
+    // (God's Knight's ball flies +z: its skull hops back -z)
+    const hop = shatters[0].z - shot.end.skulls[0].z;
+    assert.ok(
+      hop >= SKELLY_NON_BACKWALL_BOUNCE_MIN - 1e-9 && hop <= SKELLY_NON_BACKWALL_BOUNCE_MAX + 1e-9,
+      `${label}: its skull ${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX} back against its travel (${hop.toFixed(2)})`,
+    );
+    report.push('ricochets spent: a side wall shatters it, his 1 skull');
+  }
+
+  // His teammate's boosted ball, Flicked back by an enemy Hentopius: straight back to its thrower, no ricochet
+  {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'hentopius', 'demzo', 'cat']);
+    const [, hen, demzo, cat] = f;
+    skelly.x = 2 * lane;
+    hen.x = lane;
+    demzo.x = lane;
+    cat.x = -lane;
+    // (Team B faces +z: the C sits offsetDistance in front of Hentopius)
+    const ball = ballAt(sim, demzo, lane, hen, FLICK_TUNING.offsetDistance + FLICK_TUNING.curveHalfThickness + 1.5, speed);
+    stepTicks(sim, 1);
+    sim.spawnFlick(hen);
+    const shot = followParried(sim, ball);
+    const label = "His teammate's boosted ball, Flicked by an enemy Hentopius";
+    assert.equal(shot.multBefore, M, `${label}: boosted up to the Flick`);
+    assert.equal(shot.team, hen.team, `${label}: Hentopius's shot now`);
+    assert.equal(shot.multAt, undefined, `${label}: Requiem cleared at once`);
+    close(shot.speedAt, speed * TENTACLE_DEFLECT_SPEED_MULT, `${label}: sent back at its unboosted speed`);
+    assert.ok(shot.after.every((s) => s.mult === undefined), `${label}: never boosted again`);
+    assert.equal(shot.ricochets.length, 0, `${label}: no ricochet`);
+    assert.ok(demzo.hp < demzo.maxHp, `${label}: back to its thrower`);
+    assertNoPayout(shot.end, label);
+    report.push('Flicked away: unboosted at once, straight back, nothing paid');
+  }
+
+  // The parried Skeleton Ball's run, ricochet and skull, replays bit-identical
+  {
+    const play = () => {
+      const { sim } = skeletonBallAtAegis(true);
+      const rng = sim.getState().rngState;
+      const run: string[] = [];
+      for (let i = 0; i < 300; i++) run.push(digestOf(sim, stepTicks(sim, 1)));
+      return { run, rng: sim.getState().rngState, draws: drawsBetween(rng, sim.getState().rngState) };
+    };
+    const first = play();
+    const second = play();
+    assertSameRun(first.run, second.run, 'A parried Skeleton Ball, replayed');
+    assert.equal(second.rng, first.rng, 'the same rngState');
+    assert.equal(first.draws, 2, 'its skull the only draws (the parry and the ricochet draw none)');
+    report.push('replayed bit-identical (2 draws, the skull)');
+  }
+  return report.join('; ');
+}
+
+/**
+ * 12. Requiem's payouts are seeded like the Skeleton Ball's (its knock-back hop draws 1, its wall skull 2,
+ * from state.rngState): a scripted 2v2 (his teammate throwing, Requiem switched on and off, both kinds of
+ * payout) replays bit-identical fresh and after a reset, and a guest from a snapshot taken with a Requiem hop
+ * in the air stays bit-identical with its host.
+ */
+function verifyRequiemPayoutReplay(): string {
+  const lineup: Lineup = ['skelly_belly', 'cat', 'demzo', 'boar'];
+  const script = (i: number): PlayerInput[] => {
+    const phase = i % 300;
+    return [
+      { ...IDLE, ult: phase === 10 || phase === 260 },
+      { ...IDLE, moveX: Math.floor(i / 40) % 2 === 0 ? 1 : -1 },
+      { ...IDLE, q: i % 31 === 5, moveX: Math.floor(i / 70) % 2 === 0 ? 0.6 : -0.6 },
+      { ...IDLE, moveX: Math.floor(i / 55) % 2 === 0 ? -1 : 1 },
+    ];
+  };
+  const play = (sim: Sim, steps: number) => {
+    sim.reset(lineup, 'playing', 'classic');
+    sim.drainEvents();
+    const run: string[] = [];
+    const paid = { skull: 0, skeleton: 0 };
+    let hopFrames = 0;
+    for (let i = 0; i < steps; i++) {
+      sim.stepWithInputs(script(i), DT);
+      const events = sim.drainEvents();
+      for (const e of requiemEnds(events)) paid[e.outcome] += 1;
+      if (requiemHops(sim).length > 0) hopFrames += 1;
+      run.push(digestOf(sim, events));
+    }
+    return { run, paid, hopFrames };
+  };
+  const STEPS = 900;
+  const fresh = play(new GameSimulation(lineup), STEPS);
+  const reused = new GameSimulation(['boar', 'witch']);
+  reused.reset(['boar', 'witch'], 'playing', 'standard');
+  stepTicks(reused, 300);
+  const again = play(reused, STEPS);
+  assert.ok(fresh.paid.skeleton > 0 && fresh.paid.skull > 0, `Both kinds of payout (${JSON.stringify(fresh.paid)})`);
+  assert.ok(fresh.hopFrames > 0, 'Requiem hops in the air');
+  assertSameRun(fresh.run, again.run, 'Requiem payouts: fresh vs reset');
+  {
+    const host = new GameSimulation(lineup);
+    host.reset(lineup, 'playing', 'classic');
+    let i = 0;
+    for (; i < STEPS; i++) {
+      host.stepWithInputs(script(i), DT);
+      if (requiemHops(host).length > 0) break;
+    }
+    assert.ok(i < STEPS, 'Snapshot taken with a Requiem hop in the air');
+    host.drainEvents();
+    const guest = new GameSimulation(lineup);
+    guest.reset(lineup, 'playing', 'classic');
+    guest.applySnapshot(host.exportSnapshot());
+    assert.equal(guest.getState().rngState, host.getState().rngState, 'Snapshot: rng');
+    assert.deepEqual(guest.getState().skellyBounces, host.getState().skellyBounces, 'Snapshot: the hop travels');
+    const marks = (s: Sim) => s.getState().projectiles.map((p) => [p.id, p.requiemSpawnUsed ?? false, p.spreadDriftVx ?? 0]);
+    assert.deepEqual(marks(guest), marks(host), 'Snapshot: the shots and their payout marks travel');
+    const hostRun: string[] = [];
+    const guestRun: string[] = [];
+    for (let k = 1; k <= 300; k++) {
+      host.stepWithInputs(script(i + k), DT);
+      guest.stepWithInputs(script(i + k), DT);
+      hostRun.push(digestOf(host, host.drainEvents()));
+      guestRun.push(digestOf(guest, guest.drainEvents()));
+    }
+    assertSameRun(guestRun, hostRun, 'Requiem payouts: guest from a mid-hop snapshot');
+  }
+  return `payouts seeded: ${STEPS}-step 2v2 replay (${fresh.paid.skeleton} Skeletons, ${fresh.paid.skull} Skull Markers) fresh = reset = mid-hop snapshot guest`;
+}
+
+/**
+ * 13. Render: a Requiem hop is drawn as its shot's spectral skeleton leaping off it (requiemHopFrame): from
+ * where the shot ended to where its Skeleton lands, on the sim's own flight clock, standing on the turf at
+ * both ends with REQUIEM_HOP_HEIGHT at its apex, flashing as it breaks free and fading into the Skeleton as
+ * it lands; a 0 flight draws nothing. The Skeleton Ball tracker leaves Requiem hops alone.
+ */
+function verifyRequiemHopRender(): string {
+  const hop = { fromX: 1, fromZ: -2, x: 1.6, z: 0.4, airSec: 0.36, airTimer: 0.36 };
+  const at = (airTimer: number) => ({ ...requiemHopFrame({ ...hop, airTimer }) });
+  const start = at(hop.airSec);
+  close(start.x, hop.fromX, 'It breaks free where the shot ended (x)');
+  close(start.z, hop.fromZ, 'It breaks free where the shot ended (z)');
+  assert.equal(start.level, 1, 'fully there');
+  assert.equal(start.pop, 1, 'flashing as it breaks free');
+  close(start.heading, Math.atan2(hop.x - hop.fromX, hop.z - hop.fromZ), 'facing its leap');
+  const apex = at(hop.airSec / 2);
+  close(apex.y - start.y, REQUIEM_HOP_HEIGHT, 'Its arc peaks REQUIEM_HOP_HEIGHT up');
+  assert.equal(apex.pop, 0, 'its flash long over');
+  close(at(hop.airSec * (1 - REQUIEM_HOP_FLASH_SHARE / 2)).pop, 0.5, 'the flash over its first REQUIEM_HOP_FLASH_SHARE');
+  close(at((hop.airSec * REQUIEM_HOP_FADE_SHARE) / 2).level, 0.5, 'fading over its last REQUIEM_HOP_FADE_SHARE');
+  const land = at(0);
+  close(land.x, hop.x, 'It lands where its Skeleton pops up (x)');
+  close(land.z, hop.z, 'It lands where its Skeleton pops up (z)');
+  close(land.y, start.y, 'on the turf at both ends');
+  assert.equal(land.level, 0, 'gone into the Skeleton');
+  assert.equal(requiemHopFrame({ ...hop, airSec: 0, airTimer: 0 }).level, 0, 'A 0 flight draws nothing');
+
+  const { sim, f } = requiemRig(['skelly_belly', 'cat', 'demzo', 'boar']);
+  const [, cat, demzo, boar] = f;
+  demzo.x = 2;
+  cat.x = 2;
+  boar.x = -2;
+  const tracker = skeletonBallTracker(sim);
+  const ball = ballAt(sim, demzo, 2, cat, 3);
+  stepUntil(sim, 120, () => requiemHops(sim).length > 0);
+  assert.equal(requiemHops(sim).length, 1, 'A Requiem hop in the air');
+  tracker.sync(sim.getState(), DT);
+  assert.equal(tracker.get(ball.id), undefined, 'The Skeleton Ball tracker leaves it alone');
+  return 'render: the spectral hop off a shot (turf to turf, apex, flash, fade), untracked as a Skeleton Ball';
 }

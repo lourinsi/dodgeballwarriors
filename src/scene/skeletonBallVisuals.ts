@@ -315,7 +315,8 @@ export class SkeletonBallVisualTracker {
     // A ball knocked back before any frame saw it roll (it hit on its first tick): met on its arc
     const over = state.status !== undefined && state.status !== 'playing';
     for (const b of state.skellyBounces) {
-      if (!this.byId.has(b.ballId)) this.addBounce(b, sync);
+      // (a Requiem-boosted shot's Skeleton is no ball: ProjectilesLayer draws it as its spectral skeleton leaping off)
+      if (!b.requiem && !this.byId.has(b.ballId)) this.addBounce(b, sync);
       // (projectile clashing disabled) A clash's was never picked up once the match was over:
       // if (!this.byId.has(b.ballId) && !(over && b.cause === 'clash')) this.addBounce(b, sync);
     }
@@ -634,7 +635,7 @@ export function skullArcPose(
 
 /** The bounce the sim holds for a knocked-back ball, if it is still in the air */
 function bounceOf(bounces: readonly Readonly<SkeletonBallBounce>[], ballId: number): Readonly<SkeletonBallBounce> | undefined {
-  for (const b of bounces) if (b.ballId === ballId) return b;
+  for (const b of bounces) if (b.ballId === ballId && !b.requiem) return b;
   return undefined;
 }
 

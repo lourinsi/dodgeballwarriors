@@ -3481,11 +3481,13 @@ export class GameSimulation {
    * Flick: send a projectile back to sender on a straight, angled line toward the enemy who threw
    * it (where they stand right now; clamped off Hentopius's facing, `computeFlickReflection`),
    * `TENTACLE_DEFLECT_SPEED_MULT` faster and `FLICK_SIZE_MULT` larger. No homing and no side-wall
-   * ricochets. Hooked by `scripts/skill-sim.ts`.
+   * ricochets. Requiem's boost leaves it at once (clearRequiemBoost), so it goes back as fast as it would
+   * have unboosted. Hooked by `scripts/skill-sim.ts`.
    */
   private flickProjectile(proj: Projectile, hen: FighterState, entity?: SkillEntity): void {
     const hellfireCaster = this.state.fighters[ownerSlotOf(proj)];
     const activeFlick = entity ?? this.skillEntities.findActiveByOwnerAndTag(hen.id, 'reflector');
+    this.clearRequiemBoost(proj);
     proj.radius *= FLICK_SIZE_MULT;
     if (proj.halfWidth !== undefined) proj.halfWidth *= FLICK_SIZE_MULT;
     const speed = Math.hypot(proj.vx, proj.vz) * TENTACLE_DEFLECT_SPEED_MULT;
@@ -3503,6 +3505,7 @@ export class GameSimulation {
     proj.vx = dirX * speed;
     proj.vz = dirZ * speed;
     proj.spreadLane = undefined;
+    proj.spreadDriftVx = undefined;
     proj.dodgedBy = undefined;
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
@@ -3585,10 +3588,13 @@ export class GameSimulation {
 
   /**
    * Divine Aegis parry: launch the ball diagonally across the court, away from the side
-   * the blocker stands on (hooked by `scripts/skill-sim.ts`). A Skeleton Ball too: sent back intact
-   * as his shot (no burst), its Skeleton still Skelly Belly's wherever it then bursts.
+   * the blocker stands on, ricocheting off the side walls up to FLICK_MAX_BOUNCES times (hooked by
+   * `scripts/skill-sim.ts`). A Skeleton Ball too: sent back intact as his ball (no burst), ricocheting
+   * like any other, its Skeleton still Skelly Belly's wherever it then breaks. Requiem's boost leaves it
+   * at once (clearRequiemBoost), so it goes back as fast as it would have unboosted.
    */
   private aegisParryProjectile(proj: Projectile, gk: FighterState, blockerX: number = gk.x): void {
+    this.clearRequiemBoost(proj);
     const speed = Math.hypot(proj.vx, proj.vz) * GK_DEFLECT_SPEED_MULT;
     const edgeness = Math.min(1, Math.abs(blockerX) / this.court.playerMaxX);
     const offset = clamp(proj.x - blockerX, -1, 1);
@@ -3600,6 +3606,7 @@ export class GameSimulation {
     proj.vz = towardFoe * speed * Math.cos(angle);
     proj.vx = side * speed * Math.sin(angle);
     proj.spreadLane = undefined;
+    proj.spreadDriftVx = undefined;
     proj.dodgedBy = undefined;
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
@@ -3625,21 +3632,38 @@ export class GameSimulation {
     proj.spreadCenterX = centerX;
     proj.spreadFromZ = proj.z;
     proj.spreadToZ = farBaseline - dir * (HELLFIRE_HALF_DEPTH + FIGHTER_RADIUS);
-    this.updateHellfireSpread(proj);
+    proj.spreadDriftVx = undefined;
+    this.updateHellfireSpread(proj, 0);
   }
 
-  private updateHellfireSpread(proj: Projectile): void {
+  /**
+   * A fanning Hellfire column after it moved `moveDt` this step. Its shape follows its travel
+   * progress t = (distance crept down the court) / (its whole spread span), clamped to 0..1, never
+   * the time it has flown: lane spacing and width run from HELLFIRE_START_* (t = 0) to HELLFIRE_END_*
+   * (t = 1) and hold there, never past. So whatever its speed (Requiem's boost reaching it or leaving
+   * it mid-flight, a Solar Wind slowing it, a slow field), it never jumps or restarts: a faster column
+   * is fully spread sooner, a slowed one later, at the same spot on the court. The width is then scaled
+   * by what its guards and a Solar Wind shrank it to (sizeMult), never above HELLFIRE_END_HALF_WIDTH. A
+   * Solar Wind bending it outward moves its lane's own line (spreadDriftVx), the fan going on around it.
+   */
+  private updateHellfireSpread(proj: Projectile, moveDt: number): void {
     const lane = proj.spreadLane ?? 0;
     const from = proj.spreadFromZ ?? proj.z;
     const span = (proj.spreadToZ ?? proj.z) - from;
     const t = Math.abs(span) < 1e-6 ? 1 : clamp((proj.z - from) / span, 0, 1);
-    proj.x = (proj.spreadCenterX ?? proj.x) + lane * (HELLFIRE_START_SPACING + (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * t);
-    proj.halfWidth =
-      (HELLFIRE_START_HALF_WIDTH + (HELLFIRE_END_HALF_WIDTH - HELLFIRE_START_HALF_WIDTH) * t) * (proj.sizeMult ?? 1);
+    const drift = proj.spreadDriftVx ?? 0;
+    const center = (proj.spreadCenterX ?? proj.x) + drift * moveDt;
+    proj.spreadCenterX = center;
+    proj.x = center + lane * (HELLFIRE_START_SPACING + (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * t);
+    proj.halfWidth = Math.min(
+      HELLFIRE_END_HALF_WIDTH,
+      (HELLFIRE_START_HALF_WIDTH + (HELLFIRE_END_HALF_WIDTH - HELLFIRE_START_HALF_WIDTH) * t) * (proj.sizeMult ?? 1),
+    );
     proj.vx =
-      t < 1 && Math.abs(span) > 1e-6
+      drift +
+      (t < 1 && Math.abs(span) > 1e-6
         ? (lane * (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * Math.abs(proj.vz)) / Math.abs(span)
-        : 0;
+        : 0);
   }
 
   /** Returns the first beam contact distance with the segmented Bone Wall, or null if missed. */
@@ -3927,15 +3951,22 @@ export class GameSimulation {
     return step * SOLAR_WIND_SPEED_MULT + away * SOLAR_WIND_SLAP_SKEW_SPEED * dt;
   }
 
-  /** A ball leaves the Solar Wind (or the wind ends): it picks its full speed back up on its new line */
+  /**
+   * A ball leaves the Solar Wind (or the wind ends): it picks its full speed back up on its new line.
+   * A fanning Hellfire column's line is its own flight under the fan (spreadDriftVx, vz): the fan's
+   * spreading rate follows its speed back up by itself (updateHellfireSpread).
+   */
   private releaseFromWind(proj: Projectile): void {
     const base = proj.windBaseSpeed;
     if (base === undefined) return;
     proj.windBaseSpeed = undefined;
     proj.windSide = undefined;
-    const speed = Math.hypot(proj.vx, proj.vz);
+    const fanning = proj.spreadLane !== undefined;
+    const lateral = fanning ? (proj.spreadDriftVx ?? 0) : proj.vx;
+    const speed = Math.hypot(lateral, proj.vz);
     if (speed > 1e-6) {
-      proj.vx *= base / speed;
+      if (fanning) proj.spreadDriftVx = lateral * (base / speed);
+      else proj.vx *= base / speed;
       proj.vz *= base / speed;
     }
   }
@@ -3944,10 +3975,12 @@ export class GameSimulation {
    * Sun's Solar Wind on an enemy ball, before it moves this tick. Armed, the first incoming
    * ball to enter the field sets it off; while it blows, every incoming ball inside it flies
    * 85% slower and curves outward toward the sideline (away from Sun's line). Hellfire
-   * columns are caught too (they stop fanning out and keep their width, like an Aegis parry);
+   * columns are caught too: each one's own line is slowed and bent the same way while its fan
+   * spreads on around it, slowed with it (its spread follows the distance it creeps, never time:
+   * updateHellfireSpread), so it still widens to its full shape if it gets through;
    * planted swords are not flying and stay put. Everything inside also shrinks, and burns up
    * past the burn threshold: returns true then (the caller drops it; a Skeleton Ball's Skeleton
-   * pops out there).
+   * pops out there, and a Requiem-boosted shot's Skeleton too).
    */
   private applySolarWind(proj: Projectile, dt: number): boolean {
     const sun = this.state.fighters.length > 2 ? this.solarWindSunFor(proj) : this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
@@ -3963,6 +3996,8 @@ export class GameSimulation {
       this.releaseFromWind(proj);
       return false;
     }
+    // A fanning Hellfire column: the wind takes its own line (spreadDriftVx), never its fan's spreading
+    const fanning = proj.spreadLane !== undefined;
     if (proj.windBaseSpeed === undefined) {
       // Only a ball still flying at Sun is caught (one already past him flies on)
       if (dz * proj.vz >= 0) return false;
@@ -3970,25 +4005,25 @@ export class GameSimulation {
         sun.sunWindTimer = SOLAR_WIND_DURATION_SEC;
         this.emit({ type: 'solar_wind', team: sun.team, x: sun.x, z: sun.z });
       }
-      proj.windBaseSpeed = Math.hypot(proj.vx, proj.vz);
+      proj.windBaseSpeed = Math.hypot(fanning ? (proj.spreadDriftVx ?? 0) : proj.vx, proj.vz);
       // Out toward the sideline on the ball's side of Sun (dead-on: the roomier side)
       proj.windSide =
         Math.abs(dx) > 0.05 ? (dx > 0 ? 1 : -1) : Math.abs(proj.vx) > 0.05 ? (proj.vx > 0 ? 1 : -1) : sun.x >= 0 ? -1 : 1;
-      // The wind takes over the ball's flight: a Homing Ball (or raging mud) stops chasing,
-      // a Hellfire column stops fanning out (it keeps its current width)
+      // The wind takes over the ball's flight: a Homing Ball (or raging mud) stops chasing
+      // (a Hellfire column keeps fanning out, slowed with it)
       proj.homingPhase = undefined;
       proj.homingTimer = undefined;
       proj.rageMud = undefined;
-      proj.spreadLane = undefined;
     }
     const side = proj.windSide ?? 1;
     const dirZ = proj.vz >= 0 ? 1 : -1;
     // Angle off straight-on, measured toward `side`; it only ever turns further out
-    const angle = Math.atan2(side * proj.vx, Math.abs(proj.vz));
+    const angle = Math.atan2(side * (fanning ? (proj.spreadDriftVx ?? 0) : proj.vx), Math.abs(proj.vz));
     const maxTurn = (SOLAR_WIND_MAX_TURN_DEG * Math.PI) / 180;
     const turned = angle >= maxTurn ? angle : Math.min(maxTurn, angle + ((SOLAR_WIND_TURN_DEG_PER_SEC * Math.PI) / 180) * dt);
     const speed = proj.windBaseSpeed * SOLAR_WIND_SPEED_MULT;
-    proj.vx = side * Math.sin(turned) * speed;
+    if (fanning) proj.spreadDriftVx = side * Math.sin(turned) * speed;
+    else proj.vx = side * Math.sin(turned) * speed;
     proj.vz = dirZ * Math.cos(turned) * speed;
     return this.shrinkProjectileInWind(proj, dt);
   }
@@ -5014,6 +5049,7 @@ export class GameSimulation {
     proj.homingTimer = undefined;
     proj.rageMud = undefined;
     proj.spreadLane = undefined;
+    proj.spreadDriftVx = undefined;
   }
 
   /** Winions' spit clocks accelerate only while their Witch stands inside her Ritual Circle. */
@@ -5251,9 +5287,11 @@ export class GameSimulation {
         this.applyRequiemShotBoost(proj, dt);
         // Shrunk past the burn threshold by a Solar Wind: burned up, gone. A Skeleton Ball (slowed, bent
         // out and shrinking in the wind like any ball) burns away around its rider, who pops out right
-        // there as its Skeleton, full size: the shrink only ever took the ball
+        // there as its Skeleton, full size: the shrink only ever took the ball. A Requiem-boosted shot
+        // of Skelly Belly's side leaves its Skeleton there the same way (endRequiemShot)
         if (this.applySolarWind(proj, dt)) {
           if (proj.isSkeletonBall) this.burstSkeletonBall(proj, proj.x, proj.z, 'solar_wind');
+          else this.endRequiemShot(proj, 'solar_wind', proj.x, proj.z);
           continue;
         }
         // Homing Ball, retired (its flight kept commented, not deleted, so it can be restored):
@@ -5273,10 +5311,17 @@ export class GameSimulation {
         //   }
         // }
         proj.z += proj.vz * moveDt;
-        if (proj.spreadLane !== undefined) this.updateHellfireSpread(proj);
+        if (proj.spreadLane !== undefined) this.updateHellfireSpread(proj, moveDt);
         if (proj.isSkeletonBall) {
-          // Side wall: shatters as on a back wall, no Skeleton (its skull hops the shorter non-back-wall range)
-          if (Math.abs(proj.x) >= this.court.halfWidth - proj.radius && Math.sign(proj.x) === Math.sign(proj.vx)) {
+          // Side wall: shatters as on a back wall, no Skeleton (its skull hops the shorter non-back-wall range).
+          // Once a Divine Aegis has parried it, God's Knight owns the ball (never its Skeleton): it ricochets
+          // off the side walls below like any parried ball while its ricochets last, and only then shatters
+          const ricocheting = (proj.flickBounces ?? 0) > 0 && !proj.noWallBounce;
+          if (
+            !ricocheting &&
+            Math.abs(proj.x) >= this.court.halfWidth - proj.radius &&
+            Math.sign(proj.x) === Math.sign(proj.vx)
+          ) {
             this.shatterSkeletonBall(proj, 'side');
             continue;
           }
@@ -5320,6 +5365,9 @@ export class GameSimulation {
       }
 
       if (Math.abs(proj.z) > ARENA_HALF_LENGTH + 0.85 || Math.abs(proj.x) > this.court.halfWidth + 1.2) {
+        // Out through a back wall (or clipping a side one): a Requiem-boosted shot of Skelly Belly's side
+        // leaves a Skull Marker there (endRequiemShot)
+        this.endRequiemShot(proj, Math.abs(proj.z) > ARENA_HALF_LENGTH + 0.85 ? 'back_wall' : 'side_wall', proj.x, proj.z);
         continue;
       }
 
@@ -5403,7 +5451,14 @@ export class GameSimulation {
               }
               proj.winionsDestroyed = (proj.winionsDestroyed ?? 0) + 1;
               proj.wallTickTimer = HELLFIRE_TICK_SEC;
-              if (proj.winionsDestroyed >= HELLFIRE_GUARD_ABSORB) continue;
+              if (proj.winionsDestroyed >= HELLFIRE_GUARD_ABSORB) {
+                // Flamed out on the bones (its ticks before this one paid nothing): a Requiem-boosted
+                // column's Skeleton is knocked back off their face, as a Skeleton Ball would be
+                const frontZ = blockingWall.z - Math.sign(proj.vz || 1) * (blockingWall.halfDepth + SKELETON_RADIUS);
+                const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
+                this.endRequiemShot(proj, 'bone_wall', frontX, frontZ);
+                continue;
+              }
             }
           }
         } else if (isSword) {
@@ -5465,12 +5520,11 @@ export class GameSimulation {
             }
             if (dealt <= wallHpBefore) {
               // Stopped by the bones (their damage dealt): a Skeleton Ball is knocked back off their
-              // face, bursting open where it lands
-              if (proj.isSkeletonBall) {
-                const frontZ = blockingWall.z - Math.sign(proj.vz || 1) * (blockingWall.halfDepth + SKELETON_RADIUS);
-                const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
-                this.bounceSkeletonBall(proj, frontX, frontZ, 'bone_wall');
-              }
+              // face, bursting open where it lands, and so is a Requiem-boosted shot's Skeleton
+              const frontZ = blockingWall.z - Math.sign(proj.vz || 1) * (blockingWall.halfDepth + SKELETON_RADIUS);
+              const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
+              if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, frontX, frontZ, 'bone_wall');
+              else this.endRequiemShot(proj, 'bone_wall', frontX, frontZ);
               continue;
             }
             proj.boneWallPassedId = blockingWall.id;
@@ -5488,21 +5542,22 @@ export class GameSimulation {
         if (!this.projectileTouches(proj, guard.x, guard.z, guard.radius)) continue;
         if (!this.hitGuard.tryAcquire(this.state.tick, proj.id, guard.id, 'winion_hit')) continue;
         this.killWinion(guard);
+        // Eaten by the Mr. Eyeball: a Skeleton Ball is knocked back off the front of where it stood,
+        // bursting open where it lands, and so is a Requiem-boosted shot's Skeleton
+        const guardFrontZ = guard.z - Math.sign(proj.vz || 1) * (guard.radius + SKELETON_RADIUS);
         if (!proj.isUltimate && !proj.winionTough) {
           absorbed = true;
-          // Eaten by the Mr. Eyeball: a Skeleton Ball is knocked back off the front of where it stood,
-          // bursting open where it lands
-          if (proj.isSkeletonBall) {
-            const frontZ = guard.z - Math.sign(proj.vz || 1) * (guard.radius + SKELETON_RADIUS);
-            this.bounceSkeletonBall(proj, guard.x, frontZ, 'winion');
-          }
+          if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, guard.x, guardFrontZ, 'winion');
+          else this.endRequiemShot(proj, 'winion', guard.x, guardFrontZ);
           break;
         }
         const killed = (proj.winionsDestroyed ?? 0) + 1;
         proj.winionsDestroyed = killed;
         const guardAbsorb = isHellfire ? HELLFIRE_GUARD_ABSORB : ULT_WINION_ABSORB;
         if (killed >= guardAbsorb) {
+          // Worn down on its last Mr. Eyeball (the ones it burned through before paid nothing)
           absorbed = true;
+          this.endRequiemShot(proj, 'winion', guard.x, guardFrontZ);
           break;
         }
         // Centralized immunity-checked mitigation (hellfire & gk_sword exempt from dmg reduction; gk_sword exempt from size reduction)
@@ -5657,7 +5712,12 @@ export class GameSimulation {
       const shoveZ = target.team === 0 ? -1 : 1;
       swingDivineAegisEntity(blockerEntity, -proj.vx, shoveZ * Math.max(0.1, Math.abs(proj.vz)));
       const guardHits = (proj.winionsDestroyed ?? 0) + 1;
-      if (guardHits >= HELLFIRE_GUARD_ABSORB) return 'dropped';
+      if (guardHits >= HELLFIRE_GUARD_ABSORB) {
+        // Worn down on the Aegis (the hits before this one paid nothing): a Requiem-boosted column's
+        // Skeleton is knocked back off it
+        this.endRequiemShot(proj, 'aegis', proj.x, proj.z);
+        return 'dropped';
+      }
       proj.winionsDestroyed = guardHits;
       applyProjectileDamageReduction(proj, 0.5);
       if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockerEntity.id, 'shrink')) {
@@ -5676,8 +5736,12 @@ export class GameSimulation {
     }
 
     // Flicking Hellfire burns its reflector caster; its returned column does not damage Demzo on impact.
+    // (It ends there: Requiem pays out on it if it flies for a Skelly Belly's side by now.)
     if (proj.flickedHellfire && (overlapsWarrior || hitsBlocker || hitsReflector)) {
-      if (overlapsWarrior && !targetInvuln) return 'dropped';
+      if (overlapsWarrior && !targetInvuln) {
+        this.endRequiemShot(proj, 'hit', proj.x, proj.z);
+        return 'dropped';
+      }
     }
 
     // Active `reflector` SkillEntity (Flick): bat the first flying projectile at the opponent
@@ -5724,6 +5788,7 @@ export class GameSimulation {
     }
 
     if (proj.flickedHellfire) {
+      this.endRequiemShot(proj, 'hit', proj.x, proj.z);
       return 'dropped';
     }
 
@@ -5738,6 +5803,7 @@ export class GameSimulation {
       if (proj.burnShared) target.hellfireTickTimer = HELLFIRE_TICK_SEC;
       else proj.tickTimer = GK_SWORD_TICK_SEC;
     } else if (!this.hitGuard.tryAcquire(this.state.tick, proj.id, target.id, 'damage')) {
+      this.endRequiemShot(proj, 'hit', proj.x, proj.z);
       return 'dropped';
     }
 
@@ -5776,8 +5842,10 @@ export class GameSimulation {
     // Sacred Sword: only its first hit deals the full GK_SWORD_HIT_DAMAGE; then it ticks for 5
     if (proj.isSword) proj.damage = GK_SWORD_TICK_DAMAGE;
     // Skeleton Ball: spent on the hit (its damage dealt), it is knocked back off the impact and bursts
-    // open into its Skeleton where it lands
+    // open into its Skeleton where it lands. A Requiem-boosted shot spent on the hit pops its Skeleton
+    // out the same way (a persistent one's tick is no end: it pays nothing)
     if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, impact.x, impact.z, 'hit');
+    else if (!persistent) this.endRequiemShot(proj, 'hit', impact.x, impact.z);
     return persistent ? 'hitKept' : 'hit';
   }
 
@@ -5879,6 +5947,23 @@ export class GameSimulation {
     cause: SkeletonBallBurstCause,
     // sparedProjId = 0, (clash only: disabled)
   ): void {
+    this.launchSkeletonHop(proj, skeletonBallOwnerSlot(proj), proj.skeletonTeam ?? proj.ownerTeam, x, z, cause, false);
+  }
+
+  /**
+   * The Skeleton Ball's knock-back (see bounceSkeletonBall), for fighter slot `owner`'s Skelly Belly
+   * (`team` his side): a Skeleton Ball's own, or a Requiem-boosted shot's Skeleton (`requiem`, see
+   * endRequiemShot: credited to E, drawn as its spectral skeleton leaping off). One seeded draw.
+   */
+  private launchSkeletonHop(
+    proj: Readonly<Projectile>,
+    owner: FighterId,
+    team: Team,
+    x: number,
+    z: number,
+    cause: SkeletonBallBurstCause,
+    requiem: boolean,
+  ): void {
     if (this.state.status !== 'playing') return;
     const travel = Math.sign(proj.vz) || (proj.ownerTeam === 0 ? -1 : 1);
     const fromZ = clamp(z, P2_BASELINE_Z, P1_BASELINE_Z);
@@ -5896,7 +5981,7 @@ export class GameSimulation {
     const airSec = Math.abs(landZ - fromZ) / SKELLY_BALL_SPEED;
     const bounce: SkeletonBallBounce = {
       ballId: proj.id,
-      team: proj.skeletonTeam ?? proj.ownerTeam,
+      team,
       fromX: x,
       fromZ,
       x: clamp(x, -this.court.halfWidth + SKELETON_RADIUS, this.court.halfWidth - SKELETON_RADIUS),
@@ -5908,7 +5993,8 @@ export class GameSimulation {
       // (clash only, disabled: always 0)
       sparedProjId: 0,
     };
-    if (this.state.fighters.length > 2) bounce.ownerSlot = skeletonBallOwnerSlot(proj);
+    if (this.state.fighters.length > 2) bounce.ownerSlot = owner;
+    if (requiem) bounce.requiem = true;
     this.state.skellyBounces.push(bounce);
   }
 
@@ -5930,7 +6016,7 @@ export class GameSimulation {
         continue;
       }
       b.airTimer = 0;
-      this.spawnBallSkeleton(b.ownerSlot ?? b.team, b.x, b.z, b.cause, b.ballId, b.sparedProjId);
+      this.spawnBallSkeleton(b.ownerSlot ?? b.team, b.x, b.z, b.cause, b.ballId, b.sparedProjId, b.requiem === true);
     }
     bounces.length = kept;
   }
@@ -5939,7 +6025,8 @@ export class GameSimulation {
    * A Skeleton Ball's Skeleton (Q, first life) for `team` at (x, z), kept inside the court (between the
    * side walls, no deeper than the baselines), announced by 'skelly_ball_land' (`cause`; a clash's
    * spared shot too). `ballId` credits it to its ball; `sparedProjId` flies through it unharmed (always
-   * 0 while projectile clashing is disabled: see SKELLY_BALL_CLASH_BOUNCE_MIN).
+   * 0 while projectile clashing is disabled: see SKELLY_BALL_CLASH_BOUNCE_MIN). `requiem`: a
+   * Requiem-boosted shot's Skeleton (endRequiemShot), the same first-life Skeleton credited to E.
    */
   private spawnBallSkeleton(
     owner: FighterId,
@@ -5948,22 +6035,27 @@ export class GameSimulation {
     cause: SkeletonBallBurstCause,
     ballId: number,
     sparedProjId: number,
+    requiem = false,
   ): Skeleton {
     const team = teamOfSlot(owner);
     const sx = clamp(x, -this.court.halfWidth + SKELETON_RADIUS, this.court.halfWidth - SKELETON_RADIUS);
     const sz = clamp(z, P2_BASELINE_Z, P1_BASELINE_Z);
     this.emit(
-      sparedProjId > 0
-        ? { type: 'skelly_ball_land', team, x: sx, z: sz, cause, sparedProjId }
-        : { type: 'skelly_ball_land', team, x: sx, z: sz, cause },
+      requiem
+        ? { type: 'skelly_ball_land', team, x: sx, z: sz, cause, requiem: true }
+        : sparedProjId > 0
+          ? { type: 'skelly_ball_land', team, x: sx, z: sz, cause, sparedProjId }
+          : { type: 'skelly_ball_land', team, x: sx, z: sz, cause },
     );
-    const skel = this.spawnSkeleton(owner, sx, sz, 'q', false, ballId);
+    const skel = this.spawnSkeleton(owner, sx, sz, requiem ? 'e' : 'q', false, ballId);
     skel.sparedProjId = sparedProjId;
     return skel;
   }
 
   /**
-   * A Skeleton Ball reaching a wall shatters: no Skeleton, but 1 Skull Marker for `skeletonTeam` bounces
+   * A Skeleton Ball reaching a wall shatters (one a Divine Aegis parried ricochets off the side walls
+   * first, as his ball, and shatters on one only once its ricochets are spent; its back wall stays a
+   * back wall): no Skeleton, but 1 Skull Marker for `skeletonTeam` bounces
    * out of the bones into the court (bounceSkullMarker), up to SKULL_BOUNCE_LATERAL_SPREAD across the
    * ball's lane, flying there from where the ball broke, then burying like any other skull (unrevivable
    * and unburnable all along, its lifespan starting only after); the skull cap applies as always. Its
@@ -5976,27 +6068,26 @@ export class GameSimulation {
     const owner = skeletonBallOwnerSlot(proj);
     const team = teamOfSlot(owner);
     this.emit({ type: 'skelly_ball_shatter', team, x: proj.x, z: proj.z });
+    this.dropWallSkull(owner, proj.x, proj.z, proj.vz, proj.ownerTeam, wall);
+  }
+
+  /**
+   * A wall shatter's Skull Marker for fighter slot `owner`'s Skelly Belly (see shatterSkeletonBall),
+   * from (x, z) where a shot travelling `vz` (thrown by `ownerTeam`) met a back or side wall: a
+   * Skeleton Ball's, or a Requiem-boosted shot's (endRequiemShot). Two seeded draws.
+   */
+  private dropWallSkull(owner: FighterId, x: number, z: number, vz: number, ownerTeam: Team, wall: 'back' | 'side'): void {
     if (wall === 'side') {
       // Its travel along the court, as bounceSkeletonBall reads it
-      const travel = Math.sign(proj.vz) || (proj.ownerTeam === 0 ? -1 : 1);
-      this.bounceSkullMarker(
-        owner,
-        proj.x,
-        proj.z,
-        proj.z,
-        -travel,
-        SKELLY_NON_BACKWALL_BOUNCE_MIN,
-        SKELLY_NON_BACKWALL_BOUNCE_MAX,
-        0,
-        -travel,
-      );
+      const travel = Math.sign(vz) || (ownerTeam === 0 ? -1 : 1);
+      this.bounceSkullMarker(owner, x, z, z, -travel, SKELLY_NON_BACKWALL_BOUNCE_MIN, SKELLY_NON_BACKWALL_BOUNCE_MAX, 0, -travel);
       return;
     }
-    const wallSide = Math.sign(proj.z) || Math.sign(proj.vz) || 1;
+    const wallSide = Math.sign(z) || Math.sign(vz) || 1;
     this.bounceSkullMarker(
       owner,
-      proj.x,
-      proj.z,
+      x,
+      z,
       wallSide * ARENA_HALF_LENGTH,
       -wallSide,
       SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN,
@@ -7361,29 +7452,88 @@ export class GameSimulation {
    * (teamBuffs.ts). It only speeds shots up: no cooldown, attack cycle or cast rate is touched.
    */
   private requiemShotMult(team: Team): number {
+    return this.requiemSkellyOf(team) ? REQUIEM_SKELETON_SPEED_MULT : 1;
+  }
+
+  /** The living Skelly Belly on `team` with Requiem ON right now (the first in slot order), or null */
+  private requiemSkellyOf(team: Team): FighterState | null {
     for (const f of this.state.fighters) {
-      if (f.team === team && f.skellyRequiem && f.hp > 0 && !this.isOut(f)) return REQUIEM_SKELETON_SPEED_MULT;
+      if (f.team === team && f.skellyRequiem && f.hp > 0 && !this.isOut(f)) return f;
     }
-    return 1;
+    return null;
+  }
+
+  /**
+   * Requiem's payout as a boosted shot of his side ends at (x, z) (its caller drops the shot): a back
+   * or side wall leaves 1 Skull Marker there (the Skeleton Ball's wall-shatter skull: dropWallSkull);
+   * any other end pops out 1 Skeleton for him (the Skeleton Ball's own: knocked back off a hit or a
+   * guard, launchSkeletonHop, or on the spot in a Solar Wind or a Soul Siphon), credited to E, from his
+   * pool (its cap recycling the oldest, as always). Only an end pays: a hit a shot flies on after (a
+   * Hellfire tick, a Sacred Sword's pierce) or a wall bounce never does. It pays only if, right then,
+   * the shot is carrying the boost and still flies for his side with Requiem ON and him up (not once
+   * Flicked or parried away, nor once Requiem has ended or he is down), never for a Skeleton Ball (its
+   * own rules stand) or a sword no longer in flight, and at most once a shot (requiemSpawnUsed).
+   * Seeded: the bounces draw from the match's RNG like the Skeleton Ball's.
+   */
+  public endRequiemShot(proj: Projectile, cause: SkeletonBallBurstCause | 'back_wall' | 'side_wall', x: number, z: number): void {
+    if (this.state.status !== 'playing') return;
+    if (proj.isSkeletonBall || proj.requiemSpawnUsed || (proj.requiemMult ?? 1) <= 1) return;
+    if (proj.isStuckSword || proj.stuckWallId !== undefined) return;
+    const skelly = this.requiemSkellyOf(proj.ownerTeam);
+    if (!skelly) return;
+    proj.requiemSpawnUsed = true;
+    if (cause === 'back_wall' || cause === 'side_wall') {
+      // Where it went through the wall (it is dropped a little way past it)
+      const wx = clamp(x, -this.court.halfWidth, this.court.halfWidth);
+      const wz = clamp(z, -ARENA_HALF_LENGTH, ARENA_HALF_LENGTH);
+      this.emit({ type: 'requiem_shot_end', team: skelly.team, x: wx, z: wz, outcome: 'skull' });
+      this.dropWallSkull(skelly.id, wx, wz, proj.vz, proj.ownerTeam, cause === 'back_wall' ? 'back' : 'side');
+      return;
+    }
+    this.emit({ type: 'requiem_shot_end', team: skelly.team, x, z, outcome: 'skeleton' });
+    if (cause === 'solar_wind' || cause === 'siphon') {
+      this.spawnBallSkeleton(skelly.id, x, z, cause, proj.id, 0, true);
+      return;
+    }
+    this.launchSkeletonHop(proj, skelly.id, skelly.team, x, z, cause, true);
   }
 
   /**
    * Requiem's boost on a shot in flight, before it moves this step. Its velocity, and the speed a Solar
    * Wind holding it will hand back (windBaseSpeed), are scaled by the change from the multiplier it
    * carries (requiemMult) to the one its side's Requiem gives now. So it is applied once however often
-   * Requiem is re-cast, and undone the step Requiem ends or the shot changes sides (only ownerTeam
-   * counts: a Flicked or parried shot flies for the enemy now). A shot it reaches already flying (past
-   * its first step) is marked for the renderer's pop (requiemBoostedAt). It draws no random number.
+   * Requiem is re-cast, and undone the step Requiem ends; a Divine Aegis parry or a Flick undoes it at
+   * once (clearRequiemBoost: only ownerTeam counts, and such a shot flies for the other side now, boosted
+   * only if Requiem is ON there). It never changes a shot's path, pierce or ricochets. A shot it reaches
+   * already flying (past its first step) is marked for the renderer's pop (requiemBoostedAt). It draws no
+   * random number.
    */
   private applyRequiemShotBoost(proj: Projectile, dt: number): void {
     const want = this.requiemShotMult(proj.ownerTeam);
     const had = proj.requiemMult ?? 1;
     if (want === had) return;
-    const k = want / had;
+    this.rescaleRequiemBoost(proj, want);
+    if (want > had && proj.age - dt > 1e-9) proj.requiemBoostedAt = proj.age;
+  }
+
+  /**
+   * A Divine Aegis parry or a Flick sends a shot back: Requiem's boost leaves it at once, before the
+   * return's speed is read, so it goes back as fast as it would have unboosted, its return and ricochets
+   * as ever. It pays nothing for the side it left (endRequiemShot: it no longer flies for it); it is only
+   * boosted again if it flies for a side with Requiem ON (applyRequiemShotBoost, from the next step).
+   */
+  private clearRequiemBoost(proj: Projectile): void {
+    if ((proj.requiemMult ?? 1) !== 1) this.rescaleRequiemBoost(proj, 1);
+  }
+
+  /** Scales a shot's flight from the Requiem multiplier it carries to `want` (1 = unboosted) */
+  private rescaleRequiemBoost(proj: Projectile, want: number): void {
+    const k = want / (proj.requiemMult ?? 1);
     proj.vx *= k;
     proj.vz *= k;
     if (proj.windBaseSpeed !== undefined) proj.windBaseSpeed *= k;
-    if (want > had && proj.age - dt > 1e-9) proj.requiemBoostedAt = proj.age;
+    // A Hellfire column's own line under its fan (its fan rate follows its new speed by itself)
+    if (proj.spreadDriftVx !== undefined) proj.spreadDriftVx *= k;
     proj.requiemMult = want === 1 ? undefined : want;
   }
 

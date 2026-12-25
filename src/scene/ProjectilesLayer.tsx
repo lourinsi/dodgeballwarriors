@@ -55,9 +55,11 @@ import {
 import { RequiemBoostFx } from './RequiemBoostFx';
 import {
   createRequiemGlow,
+  createRequiemHopFrame,
   createRequiemPusherPose,
   RequiemFadeBook,
   requiemBoostPop,
+  requiemHopFrame,
   requiemPusherCount,
   requiemPusherLayout,
   requiemPusherPose,
@@ -511,6 +513,7 @@ export function ProjectilesLayer({
   const requiemPusherRefs = useRef(Array.from({ length: REQUIEM_PUSHER_POOL }, emptySpectralSkeletonRefs));
   const requiemPusherSpots = useRef<RequiemPusherSpot[]>([]);
   const requiemPusherPoseRef = useRef(createRequiemPusherPose());
+  const requiemHopRef = useRef(createRequiemHopFrame());
   const renderClock = useRef(0);
 
   const yarnLobRefs = useRef<(Group | null)[]>(new Array<Group | null>(MAX_FIGHTERS).fill(null));
@@ -894,6 +897,25 @@ export function ProjectilesLayer({
       }
     }
     // Shots gone since last frame take their fade and spectral skeletons with them
+    // A boosted shot that ended on a hit or a guard: its spectral skeleton breaks free and leaps back off
+    // it (the sim's Skeleton Ball knock-back, a bounce with `requiem`), fading into the Skeleton it lands as
+    for (const hop of state.skellyBounces) {
+      if (!hop.requiem || pusherCursor >= REQUIEM_PUSHER_POOL) continue;
+      const f = requiemHopFrame(hop, requiemHopRef.current);
+      if (f.level <= 0.003) continue;
+      const pose = requiemPusherPose('surge', renderClock.current, hop.ballId * 0.7, lessAnim, requiemPusherPoseRef.current);
+      drawSpectralSkeleton(requiemPusherRefs.current[pusherCursor], {
+        x: f.x,
+        y: f.y,
+        z: f.z,
+        heading: f.heading,
+        scale: f.scale,
+        level: f.level,
+        pop: f.pop,
+        pose,
+      });
+      pusherCursor++;
+    }
     requiemFades.end();
     for (let k = pusherCursor; k < REQUIEM_PUSHER_POOL; k++) drawSpectralSkeleton(requiemPusherRefs.current[k], null);
 

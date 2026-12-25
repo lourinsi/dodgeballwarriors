@@ -1,4 +1,4 @@
-import type { FighterState, Projectile } from '../engine/types';
+import type { FighterState, Projectile, SkeletonBallBounce } from '../engine/types';
 
 /**
  * Skelly Belly's Requiem speed glow (render only). Everything his Requiem is speeding up gets the same
@@ -327,6 +327,63 @@ export function requiemPopRing(
   out.rx = rx * reach + grow;
   out.rz = rz * reach + grow;
   out.opacity = pop > 0 ? REQUIEM_POP_RING_OPACITY * pop * calm * calm : 0;
+  return out;
+}
+
+// ---- Breaking free: a boosted shot's end ----
+
+/**
+ * A boosted shot ending on a hit or a guard hops its Skeleton back like a knocked-back Skeleton Ball
+ * (GameSimulation.endRequiemShot, a SkeletonBallBounce with `requiem`): drawn as the shot's spectral
+ * skeleton leaping off it, over this high an arc at its apex (world units)...
+ */
+export const REQUIEM_HOP_HEIGHT = 0.75;
+/** ...about a Skeleton's size, which it becomes where it lands... */
+export const REQUIEM_HOP_SCALE = 1.05;
+/** ...flashing as it breaks free over this first share of its hop, and fading over the last one into the Skeleton popping up there */
+export const REQUIEM_HOP_FLASH_SHARE = 0.3;
+export const REQUIEM_HOP_FADE_SHARE = 0.2;
+/** The spectral model's soles below its origin, per unit of scale: the hop starts and ends standing on the turf */
+const SPECTRAL_SOLE_DROP = 0.31;
+
+/** Where a breaking-free spectral skeleton is drawn this frame */
+export interface RequiemHopFrame {
+  x: number;
+  y: number;
+  z: number;
+  /** Facing the way it leaps (around world +y, 0 = toward +z) */
+  heading: number;
+  scale: number;
+  /** Its fade, 0 = not drawn */
+  level: number;
+  /** Its break-free flash, 1 → 0 */
+  pop: number;
+}
+
+export function createRequiemHopFrame(): RequiemHopFrame {
+  return { x: 0, y: 0, z: 0, heading: 0, scale: REQUIEM_HOP_SCALE, level: 0, pop: 0 };
+}
+
+/**
+ * The spectral skeleton on its hop, from where its shot ended (fromX, fromZ) to where its Skeleton
+ * lands (x, z), on the sim's own flight clock (airTimer counting down airSec): a 0 flight (nowhere to
+ * go: it lands on the spot) draws nothing.
+ */
+export function requiemHopFrame(
+  hop: Readonly<Pick<SkeletonBallBounce, 'fromX' | 'fromZ' | 'x' | 'z' | 'airSec' | 'airTimer'>>,
+  out: RequiemHopFrame = createRequiemHopFrame(),
+): RequiemHopFrame {
+  const flies = hop.airSec > 1e-6;
+  const p = flies ? clamp(1 - hop.airTimer / hop.airSec, 0, 1) : 1;
+  const dx = hop.x - hop.fromX;
+  const dz = hop.z - hop.fromZ;
+  out.x = hop.fromX + dx * p;
+  out.z = hop.fromZ + dz * p;
+  out.scale = REQUIEM_HOP_SCALE;
+  out.y = SPECTRAL_SOLE_DROP * REQUIEM_HOP_SCALE + REQUIEM_HOP_HEIGHT * 4 * p * (1 - p);
+  out.heading = Math.hypot(dx, dz) > 1e-6 ? Math.atan2(dx, dz) : 0;
+  out.level = flies ? Math.min(1, (1 - p) / REQUIEM_HOP_FADE_SHARE) : 0;
+  out.pop = flies ? Math.max(0, 1 - p / REQUIEM_HOP_FLASH_SHARE) : 0;
   return out;
 }
 

@@ -18,7 +18,7 @@ export const INK_SPIT_COOLDOWN_SEC = 2.0;
 export const INK_BURST_COUNT = 3 ;
 export const INK_BURST_DELAY_SEC = 0.25;
 /** Each glob deals this + 1 per Ink stack the target already has, then adds a stack (1 -> 11) */
-export const INK_BASE_DAMAGE = 1;
+export const INK_BASE_DAMAGE = 2;
 export const INK_GLOB_SPEED = 15.5;
 /**
  * Each glob is a wide U-shaped splash: a box hitbox INK_GLOB_HALF_WIDTH to each side (a

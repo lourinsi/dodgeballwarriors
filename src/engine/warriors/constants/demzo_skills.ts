@@ -53,7 +53,10 @@ export const HELLFIRE_SPEED = 2.0;
  * they creep. At the cast they are narrow and packed almost edge to edge (one tight
  * blaze); they spread apart and widen evenly until their front edge reaches a fighter
  * standing on the far baseline, and keep that final shape from there on. Then each gap
- * between two columns is HELLFIRE_END_GAP_FIGHTERS fighter widths across.
+ * between two columns is HELLFIRE_END_GAP_FIGHTERS fighter widths across. The spread follows how
+ * far a column has crept down the court, never how long it has flown: sped up (Skelly Belly's
+ * Requiem) it is fully spread sooner, slowed (a Solar Wind) later, always from the START shape to
+ * the END one and never past it (its guards and a Solar Wind still shrink it on top).
  */
 export const HELLFIRE_HALF_DEPTH = 1.4;
 /**

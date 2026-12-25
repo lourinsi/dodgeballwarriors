@@ -6,6 +6,7 @@ import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
 import { QuickStepBlinks } from './QuickStepBlinks';
+import { REQUIEM_BOOST_COLOR, REQUIEM_BOOST_HOT_COLOR } from './requiemBoostVisuals';
 
 const RING_POOL_SIZE = 18;
 const SPARK_POOL_SIZE = 64;
@@ -583,6 +584,17 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'skelly_ball_land': {
+            if (ev.requiem) {
+              // A Requiem-boosted shot's spectral skeleton taking solid form where it lands: a teal flash,
+              // ivory bone glints and a little dust (no ball to burst)
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.25, 1.3, 0.3, REQUIEM_BOOST_COLOR);
+              spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.2, 1.0, 0.26, '#faf4e6');
+              if (!lessAnim) {
+                spawnSparks(ev.x, 0.35, ev.z, 7, 1.0, 2.6, 3.0, 0.1, 0.38, ['#faf4e6', REQUIEM_BOOST_HOT_COLOR, REQUIEM_BOOST_COLOR]);
+                spawnDustPuffs(ev.x, ev.z, 4, 1.6);
+              }
+              break;
+            }
             // Skeleton Ball bursts open where its knock-back lands (on the spot in a Soul Siphon, and where
             // a Solar Wind burns it up, right after that burn's embers): golden flash + ivory bone shards + dust puffs
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.3, 1.55, 0.32, '#fde047');
@@ -590,6 +602,17 @@ export function VfxLayer({ session }: { session: GameSession }) {
             if (!lessAnim) {
               spawnSparks(ev.x, 0.35, ev.z, 9, 1.4, 3.2, 3.6, 0.12, 0.42, ['#faf4e6', '#fde047', '#dfd1b5']);
               spawnDustPuffs(ev.x, ev.z, 6, 2.0);
+            }
+            break;
+          }
+
+          case 'requiem_shot_end': {
+            // A shot Requiem was speeding up ended: its spectral skeleton breaks free in a teal flash and
+            // a few rising wisps (a Skull Marker bounces in off a wall; a Skeleton hops back off a hit)
+            const skull = ev.outcome === 'skull';
+            spawnRing('hit', ev.x, HIT_FLASH_Y * 0.7, ev.z, 0.2, skull ? 0.9 : 1.15, 0.2, REQUIEM_BOOST_HOT_COLOR);
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.6, ev.z, skull ? 5 : 7, 0.4, 1.4, 2.6, 0.08, 0.45, [REQUIEM_BOOST_COLOR, REQUIEM_BOOST_HOT_COLOR]);
             }
             break;
           }

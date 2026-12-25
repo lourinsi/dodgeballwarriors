@@ -565,12 +565,21 @@ export interface Projectile {
   halfWidth?: number;
   /**
    * Hellfire fan-out: lane (-1 / 0 / 1) around spreadCenterX, spreading from spreadFromZ
-   * (at the cast) to spreadToZ (fully spread). Cleared when the column is flicked.
+   * (at the cast) to spreadToZ (fully spread). Its progress is the distance the column has crept
+   * down the court over that span (never time), so a faster column (Requiem) spreads sooner and a
+   * slowed one (a Solar Wind) later, always from the START shape to the END one. Cleared when the
+   * column is sent back or knocked off its lane (a Flick, a Divine Aegis parry, a guard it survives).
    */
   spreadLane?: number;
   spreadCenterX?: number;
   spreadFromZ?: number;
   spreadToZ?: number;
+  /**
+   * Hellfire fan-out: the column's own sideways flight under its fan (unset = straight down the
+   * court): a Solar Wind bending it outward drifts spreadCenterX at this rate, and it keeps that line
+   * once the wind lets go, as any ball does. vx is this plus the fan's own spreading.
+   */
+  spreadDriftVx?: number;
   /** Hellfire size multiplier on the fan-out width (shrunk by each Winion it burns through) */
   sizeMult?: number;
   /** Stun applied on hit (Fastboy's retired Homing Ball used it) */
@@ -649,7 +658,8 @@ export interface Projectile {
    * knock-back (SkeletonBallBounce) that bursts open where it lands; a Soul Siphon bursts it on the
    * spot, and so does a Solar Wind once it has shrunk the ball past its burn threshold (slowed, bent
    * out and shrinking like any ball until then; its Skeleton pops out full size); a back or side wall
-   * shatters it (no Skeleton, a Skull Marker instead)
+   * shatters it (no Skeleton, a Skull Marker instead), though one a Divine Aegis parried ricochets off
+   * the side walls while its flickBounces last
    */
   isSkeletonBall?: boolean;
   /**
@@ -665,7 +675,8 @@ export interface Projectile {
    * in flight flies REQUIEM_SKELETON_SPEED_MULT times as fast (GameSimulation.applyRequiemShotBoost):
    * vx / vz, and the speed a Solar Wind will hand back (windBaseSpeed), are scaled by the change from
    * this value to the new one, so a refresh or a re-cast never stacks, and it is back to 1 the step the
-   * Requiem ends or the shot changes sides (a Flick, a Divine Aegis). Never set on a planted sword or one
+   * Requiem ends, or at once when a Flick or a Divine Aegis sends the shot back (before its return speed
+   * is read: GameSimulation.clearRequiemBoost). Never set on a planted sword or one
    * stuck in a Bone Wall (they are not flying); they take it up again once they fly.
    */
   requiemMult?: number;
@@ -674,6 +685,13 @@ export interface Projectile {
    * ever boosted from its first step): the renderer's pop ring (render only)
    */
   requiemBoostedAt?: number;
+  /**
+   * Skelly Belly's Requiem: this shot's end has already paid out (GameSimulation.endRequiemShot: a
+   * Skull Marker off a wall, else a Skeleton), so it never pays twice, whatever else it touches on
+   * its way out (a wide shot over two enemies, a Hellfire column's last tick). Each Hellfire column
+   * carries its own.
+   */
+  requiemSpawnUsed?: boolean;
 }
 
 /**
@@ -683,8 +701,11 @@ export interface Projectile {
  * bursts open there (SkeletonBallBounce); a Soul Siphon bursts it on the spot, and so does a Solar
  * Wind where the ball burns up (both crack open, render only). 'clash' (an enemy projectile it clashed with) is never produced
  * while projectile clashing is disabled (see SKELLY_BALL_CLASH_BOUNCE_MIN); kept in the union so
- * snapshots and events keep their shape. A Divine Aegis or a Flick sends it back intact instead, and a
- * back or side wall shatters it with no Skeleton ('skelly_ball_shatter').
+ * snapshots and events keep their shape. A Divine Aegis or a Flick sends it back intact instead (an
+ * Aegis-parried one ricocheting off the side walls first), and a back or side wall shatters it with no
+ * Skeleton ('skelly_ball_shatter').
+ * The same causes end a Requiem-boosted shot of his side into its Skeleton (GameSimulation.endRequiemShot),
+ * plus one only such a shot meets: 'aegis', a Hellfire column worn down on a Divine Aegis.
  */
 export type SkeletonBallBurstCause =
   | 'hit'
@@ -692,7 +713,8 @@ export type SkeletonBallBurstCause =
   | 'bone_wall'
   | 'winion'
   | 'solar_wind'
-  | 'siphon';
+  | 'siphon'
+  | 'aegis';
 
 /**
  * A Skeleton Ball knocked back off an unblocked hit (a fighter, a Bone Wall, a Mr. Eyeball), its
@@ -701,10 +723,17 @@ export type SkeletonBallBurstCause =
  * at SKELLY_BALL_SPEED (airSec 0 for a 0 flight, landing on the next tick), then lands and bursts open into its Skeleton
  * (the 'skelly_ball_land' event with `cause`). In the air it is no projectile: inert (no damage, block, parry, flick or clash),
  * nothing can destroy it, and it holds no skeleton slot.
+ * A Requiem-boosted shot of his side ending on a hit or a guard hops its Skeleton back the same way
+ * (`requiem`: drawn as its spectral skeleton leaping off, never as a ball).
  */
 export interface SkeletonBallBounce {
-  /** The ball's projectile id: its Skeleton is credited to it (Skeleton.sourceProjId, Q) */
+  /** The ball's projectile id: its Skeleton is credited to it (Skeleton.sourceProjId, Q; E for `requiem`) */
   ballId: number;
+  /**
+   * A Requiem-boosted shot's Skeleton (GameSimulation.endRequiemShot), not a Skeleton Ball's: it lands
+   * credited to E (Requiem), and the renderer draws it as the shot's spectral skeleton leaping off
+   */
+  requiem?: boolean;
   /** Skelly Belly's side (the ball's skeletonTeam): the Skeleton's, even off a reflect that hit him */
   team: Team;
   /** 2v2 only: that Skelly Belly's fighter slot (unset in 1v1, where it is `team`) */
@@ -1221,7 +1250,8 @@ export type SimEvent =
    * Skelly Belly Q: Skeleton Ball burst open into a Skeleton at (x, z) (`team` = the Skeleton's side),
    * and what stopped it; off an unblocked hit it lands there after its bounce back. `sparedProjId`: a
    * clash's enemy projectile, which that Skeleton spares (never set while projectile clashing is
-   * disabled; kept for the event shape)
+   * disabled; kept for the event shape). `requiem`: no ball, a Requiem-boosted shot's Skeleton landing
+   * (its spectral skeleton taking solid form)
    */
   | {
       type: 'skelly_ball_land';
@@ -1230,9 +1260,17 @@ export type SimEvent =
       z: number;
       cause: SkeletonBallBurstCause;
       sparedProjId?: number;
+      requiem?: true;
     }
   /** Skelly Belly Q: Skeleton Ball shattered on a back or side wall (no Skeleton); `team` = Skelly Belly's side */
   | { type: 'skelly_ball_shatter'; team: Team; x: number; z: number }
+  /**
+   * Skelly Belly E: a shot of his side Requiem was speeding up ended at (x, z), `team` = his side. Off a
+   * back or side wall it leaves a Skull Marker ('skull', bouncing in from there); any other way its
+   * spectral skeleton breaks free as a Skeleton ('skeleton': hopping back off a hit or a guard, a
+   * 'skelly_ball_land' with `requiem` once it is down; on the spot in a Solar Wind or a Soul Siphon)
+   */
+  | { type: 'requiem_shot_end'; team: Team; x: number; z: number; outcome: 'skull' | 'skeleton' }
   /** Skelly Belly W: Bone Wall burst up from the turf */
   | { type: 'bone_wall_up'; team: Team; x: number; z: number }
   /** Skelly Belly W: Bone Wall took damage without breaking */
