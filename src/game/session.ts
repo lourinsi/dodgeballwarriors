@@ -28,6 +28,7 @@ import {
   isWarriorId,
 } from '../engine/warriors/registry';
 import { GameInputController, type MatchMode } from './input';
+import { gameSettings } from './settings';
 
 /** Online guest: share of the real (non-latency) position divergence corrected per snapshot */
 const GUEST_X_BLEND = 0.18;
@@ -272,6 +273,24 @@ export class GameSession {
     this.simulation = new GameSimulation(toMatchWarriorIds(this.matchRoster));
     this.simulation.reset(undefined, 'menu', this.input.getConfig().gameplayMode);
     this.hudSnapshot = this.simulation.getSnapshot();
+
+    // Keep GameInputController synced when gameplayMode is changed via Settings.
+    // While a match is live (countdown/playing), defer applying to input/sim until the next match/restart.
+    gameSettings.subscribe(() => {
+      const nextMode = gameSettings.getSnapshot().gameplayMode;
+      if (this.isOnline()) {
+        if (this.offlineState && this.offlineState.gameplayMode !== nextMode) {
+          this.offlineState = { ...this.offlineState, gameplayMode: nextMode };
+        }
+        return;
+      }
+      if (this.flow.phase === 'countdown' || this.flow.phase === 'playing') {
+        return;
+      }
+      if (this.input.getConfig().gameplayMode !== nextMode) {
+        this.input.setGameplayMode(nextMode, false);
+      }
+    });
   }
 
   /** The warriors a match in the current format starts with, by fighter slot */
@@ -718,6 +737,12 @@ export class GameSession {
   }
 
   private restart(phase: MatchPhase, rerollRandom: boolean = false): void {
+    if (!this.isOnline()) {
+      const desiredMode = gameSettings.getSnapshot().gameplayMode;
+      if (this.input.getConfig().gameplayMode !== desiredMode) {
+        this.input.setGameplayMode(desiredMode, false);
+      }
+    }
     if (phase === 'countdown' && rerollRandom) this.resolveRandomPicks();
     const ids = this.currentFormatRoster();
     const rosterChanged = !sameIds(ids, this.matchRoster);

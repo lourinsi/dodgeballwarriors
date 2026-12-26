@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { memo, type RefObject } from 'react';
 import { getTeamPalette } from '../engine/constants';
 import { teamOfSlot } from '../engine/teams';
 import type { FighterId } from '../engine/types';
@@ -31,8 +31,10 @@ export interface OverheadPlateFrame {
   holdKind: OverheadHoldKind | null;
 }
 
-/** What was last written to a plate, so a frame only touches the DOM when something changed */
+/** What was last written to a plate + cached child element refs (zero repeated querySelector) */
 interface PlateCache {
+  px: number;
+  py: number;
   text: string;
   pct: number;
   ult: boolean;
@@ -45,18 +47,33 @@ interface PlateCache {
   shieldMax: number;
   hold: string | null;
   holdKind: OverheadHoldKind | null;
+  labelEl: HTMLElement | null;
+  fillEl: HTMLElement | null;
+  ultEl: HTMLElement | null;
+  holdEl: HTMLElement | null;
+  capEl: HTMLElement | null;
+  armorRow: HTMLElement | null;
+  armorFill: HTMLElement | null;
+  armorText: HTMLElement | null;
+  shieldRow: HTMLElement | null;
+  shieldFill: HTMLElement | null;
+  shieldText: HTMLElement | null;
 }
 
 const plateCache = new WeakMap<HTMLDivElement, PlateCache>();
 
 /**
- * Imperatively updates one overhead plate: position every frame (translate3d),
+ * Imperatively updates one overhead plate: position every frame (translate3d) when moved,
  * HP text / width / ULT READY badge only when they change. Never re-renders React.
  */
 export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame): void {
   let cache = plateCache.get(el);
   if (!cache) {
+    const armorRow = el.querySelector<HTMLElement>('[data-plate-armor]');
+    const shieldRow = el.querySelector<HTMLElement>('[data-plate-shield]');
     cache = {
+      px: Number.NaN,
+      py: Number.NaN,
       text: '',
       pct: -1,
       ult: false,
@@ -69,6 +86,17 @@ export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame
       shieldMax: -1,
       hold: null,
       holdKind: null,
+      labelEl: el.querySelector<HTMLElement>('[data-plate-text]'),
+      fillEl: el.querySelector<HTMLElement>('[data-plate-fill]'),
+      ultEl: el.querySelector<HTMLElement>('[data-plate-ult]'),
+      holdEl: el.querySelector<HTMLElement>('[data-plate-hold]'),
+      capEl: el.querySelector<HTMLElement>('[data-plate-caption]'),
+      armorRow,
+      armorFill: armorRow?.querySelector<HTMLElement>('[data-sub-fill]') ?? null,
+      armorText: armorRow?.querySelector<HTMLElement>('[data-sub-text]') ?? null,
+      shieldRow,
+      shieldFill: shieldRow?.querySelector<HTMLElement>('[data-sub-fill]') ?? null,
+      shieldText: shieldRow?.querySelector<HTMLElement>('[data-sub-text]') ?? null,
     };
     plateCache.set(el, cache);
   }
@@ -78,42 +106,45 @@ export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame
   }
   if (!frame.visible) return;
 
-  el.style.transform = `translate3d(${frame.px.toFixed(1)}px, ${frame.py.toFixed(1)}px, 0) translate(-50%, -100%)`;
+  const rx = Math.round(frame.px * 10) / 10;
+  const ry = Math.round(frame.py * 10) / 10;
+  if (rx !== cache.px || ry !== cache.py) {
+    cache.px = rx;
+    cache.py = ry;
+    el.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) translate(-50%, -100%)`;
+  }
 
   const hp = Math.max(0, Math.ceil(frame.hp));
   // 2v2: a downed warrior stays on court, out of the match, until their team falls
   const text = hp <= 0 && el.dataset.koLabel === '1' ? 'K.O.' : `${hp}/${frame.maxHp}`;
   if (text !== cache.text) {
     cache.text = text;
-    const label = el.querySelector<HTMLElement>('[data-plate-text]');
-    if (label) label.textContent = text;
+    if (cache.labelEl) cache.labelEl.textContent = text;
   }
   const pct = Math.round(Math.max(0, Math.min(1, frame.hp / Math.max(1, frame.maxHp))) * 1000) / 10;
   if (pct !== cache.pct) {
     cache.pct = pct;
-    const fill = el.querySelector<HTMLElement>('[data-plate-fill]');
-    if (fill) fill.style.width = `${pct}%`;
+    if (cache.fillEl) cache.fillEl.style.width = `${pct}%`;
   }
   const armor = Math.max(0, Math.ceil(frame.armor));
   if (armor !== cache.armor || frame.armorMax !== cache.armorMax) {
     cache.armor = armor;
     cache.armorMax = frame.armorMax;
-    paintSubBar(el, 'armor', armor, frame.armorMax);
+    paintSubBar(cache.armorRow, cache.armorFill, cache.armorText, armor, frame.armorMax);
   }
   const shield = Math.max(0, Math.ceil(frame.shield));
   if (shield !== cache.shield || frame.shieldMax !== cache.shieldMax) {
     cache.shield = shield;
     cache.shieldMax = frame.shieldMax;
-    paintSubBar(el, 'shield', shield, frame.shieldMax);
+    paintSubBar(cache.shieldRow, cache.shieldFill, cache.shieldText, shield, frame.shieldMax);
   }
   const ult = frame.ultReady && el.dataset.ultEnabled === '1';
   if (ult !== cache.ult) {
     cache.ult = ult;
-    const badge = el.querySelector<HTMLElement>('[data-plate-ult]');
-    if (badge) badge.style.visibility = ult ? 'visible' : 'hidden';
+    if (cache.ultEl) cache.ultEl.style.visibility = ult ? 'visible' : 'hidden';
   }
   if (frame.hold !== cache.hold || frame.holdKind !== cache.holdKind) {
-    const hold = el.querySelector<HTMLElement>('[data-plate-hold]');
+    const hold = cache.holdEl;
     if (hold) {
       hold.textContent = frame.hold ?? '';
       hold.style.display = frame.hold ? '' : 'none';
@@ -132,7 +163,7 @@ export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame
     const lineChanged = frame.caption !== cache.caption;
     cache.caption = frame.caption;
     cache.captionTone = frame.captionTone;
-    const cap = el.querySelector<HTMLElement>('[data-plate-caption]');
+    const cap = cache.capEl;
     if (cap) {
       if (frame.captionTone) cap.dataset.tone = frame.captionTone;
       else delete cap.dataset.tone;
@@ -151,14 +182,17 @@ export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame
 }
 
 /** Shows / hides one of the thin bars under the HP plate (Iron Hide armor, Rage shield) and sets its fill + number */
-function paintSubBar(el: HTMLDivElement, kind: 'armor' | 'shield', value: number, max: number): void {
-  const row = el.querySelector<HTMLElement>(`[data-plate-${kind}]`);
+function paintSubBar(
+  row: HTMLElement | null,
+  fill: HTMLElement | null,
+  num: HTMLElement | null,
+  value: number,
+  max: number,
+): void {
   if (!row) return;
   row.style.display = value > 0 ? 'flex' : 'none';
   if (value <= 0) return;
-  const fill = row.querySelector<HTMLElement>('[data-sub-fill]');
   if (fill) fill.style.width = `${Math.round(Math.min(1, value / Math.max(1, max)) * 100)}%`;
-  const num = row.querySelector<HTMLElement>('[data-sub-text]');
   if (num) num.textContent = String(value);
 }
 
@@ -179,7 +213,7 @@ function SubBar({ kind, icon, fill, ring, text }: { kind: 'armor' | 'shield'; ic
  * One compact HP plate per fighter (two in a 1v1, four in a 2v2) floating above them. Rendered
  * once; the scene projector moves them every frame through the refs (see App).
  */
-export function OverheadPlates({
+export const OverheadPlates = memo(function OverheadPlates({
   refs,
   ultSlots,
   fighterCount = 2,
@@ -251,4 +285,4 @@ export function OverheadPlates({
       })}
     </>
   );
-}
+});

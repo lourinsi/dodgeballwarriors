@@ -80,10 +80,10 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
 
 /**
  * Hentopius - the smug ink-stacking octopus. (Numbers come from hentopius_skills.ts.)
- *  Q Ink (2.0s): 3-splash burst (each 1.7 wide); each deals 3 + the target's Ink stacks, then adds one
- *    (permanent, max 10: up to 13 dmg a glob). Ink amplifies every enemy hit on the inked
+ *  Q Ink (3.0s): 3-splash burst (each 1.7 wide); each deals 5 + the target's Ink stacks, then adds one
+ *    (permanent, max 10: up to 15 dmg a glob). Ink amplifies every enemy hit on the inked
  *    fighter by +1 per stack (in a 2v2 his teammate's too; himself included if he gets inked),
- *    and slows them 12% per stack (max 50%), for good.
+ *    and slows them 15% per stack (max 50%), for good.
  *  W Flick (5.0s from cast): a 0.25s C-curve sweep that flicks back everything entering it.
  *  E Tentacle Slap (4.0s after): thrust down his lane, which follows him until it lands (15 dmg),
  *    then a fixed-length sweep toward where the enemy is when it lands (5 dmg).
@@ -112,7 +112,7 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'FLICK',
     icon: '🌀',
-    description: `Arm it: it waits until an enemy attack is about to reach you, then casts a ${n(FLICK_ACTIVE_SEC)}s C-shaped tentacle sweep in front of you. Every enemy attack that enters the C while it sweeps is flicked back ${n(TENTACLE_DEFLECT_SPEED_MULT)}x faster and ${n(FLICK_SIZE_MULT)}x larger: straight back to sender, angled at the enemy who threw it (no homing, no wall bounces). Enemy Skelly Belly skeletons it touches (and the nearest within ${n(FLICK_SKELETON_REACH)} units on cast) go straight to heaven, without leaving a Skull Marker. touching Hellfire still sets you burning, like any block (${n(HELLFIRE_LINGER_TICK_DAMAGE)} dmg every ${n(HELLFIRE_LINGER_TICK_SEC)}s for ${n(HELLFIRE_LINGER_BURN_SEC)}s); a Sunray is knocked off; a Tentacle Slap stops on the C. ${n(TENTACLE_DEFLECT_COOLDOWN_SEC)}s cooldown from the cast (none while it waits armed).`,
+    description: `Arm it: it waits until an enemy attack is about to reach you, then casts a ${n(FLICK_ACTIVE_SEC)}s C-shaped tentacle sweep in front of you. Every enemy attack that enters the C while it sweeps is flicked back ${n(TENTACLE_DEFLECT_SPEED_MULT)}x faster${(FLICK_SIZE_MULT as number) > 1 ? ` and ${n(FLICK_SIZE_MULT)}x larger` : ''}: straight back to sender, angled at the enemy who threw it (no homing, no wall bounces). Enemy Skelly Belly skeletons it touches (and the nearest within ${n(FLICK_SKELETON_REACH)} units on cast) go straight to heaven, without leaving a Skull Marker. Touching Hellfire still sets you burning, like any block (${n(HELLFIRE_LINGER_TICK_DAMAGE)} dmg every ${n(HELLFIRE_LINGER_TICK_SEC)}s for ${n(HELLFIRE_LINGER_BURN_SEC)}s); a Sunray is knocked off; a Tentacle Slap stops on the C. ${n(TENTACLE_DEFLECT_COOLDOWN_SEC)}s cooldown from the cast (none while it waits armed).`,
     maxCooldown: TENTACLE_DEFLECT_COOLDOWN_SEC,
     instant: true,
     armed: FLICK_ARMED,

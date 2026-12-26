@@ -83,12 +83,20 @@ function flickSweepProgress(elapsed: number): number {
 export function SkillEntityLayer({
   simulation,
   fighterCount = 2,
+  roster,
 }: {
   simulation: GameSimulation;
   /** Fighters in the match (2 for a 1v1, 4 for a 2v2): one world-entity rig per fighter slot */
   fighterCount?: number;
+  /** Optional match roster so unused warrior skill rigs are not mounted */
+  roster?: readonly string[];
 }) {
   const OWNER_SLOTS = OWNER_SLOT_LISTS[Math.max(0, Math.min(MAX_OWNERS, fighterCount))];
+  const hasGodsKnight = !roster || roster.includes('gods_knight');
+  const hasHentopius = !roster || roster.includes('hentopius');
+  const activeAegisScratchRef = useRef<(SkillEntitySnapshot | null)[]>(nulls<SkillEntitySnapshot>());
+  const activeFlickScratchRef = useRef<(SkillEntitySnapshot | null)[]>(nulls<SkillEntitySnapshot>());
+  const fadingFlickScratchRef = useRef<(SkillEntitySnapshot | null)[]>(nulls<SkillEntitySnapshot>());
   // Divine Aegis world-entity refs (indexed by owner slot so raise/drop scale eases smoothly)
   const aegisRootRefs = useRef<(Group | null)[]>(nulls<Group>());
   const aegisShieldRefs = useRef<(Group | null)[]>(nulls<Group>());
@@ -120,9 +128,12 @@ export function SkillEntityLayer({
     const t = elapsedRef.current;
     const state = simulation.getState();
 
-    const activeAegis = nulls<SkillEntitySnapshot>();
-    const activeFlick = nulls<SkillEntitySnapshot>();
-    const fadingFlick = nulls<SkillEntitySnapshot>();
+    const activeAegis = activeAegisScratchRef.current;
+    const activeFlick = activeFlickScratchRef.current;
+    const fadingFlick = fadingFlickScratchRef.current;
+    activeAegis.fill(null);
+    activeFlick.fill(null);
+    fadingFlick.fill(null);
 
     for (const entity of state.skillEntities) {
       if (entity.state === 'expired') continue;
@@ -472,9 +483,9 @@ export function SkillEntityLayer({
         </group>
       ))}
 
-      {/* Tentacle Slap & God's Hand world entities */}
-      <TentacleSlapLayer simulation={simulation} />
-      <GodsHandLayer simulation={simulation} />
+      {/* Tentacle Slap & God's Hand world entities (mounted only when those warriors are in the match) */}
+      {hasHentopius && <TentacleSlapLayer simulation={simulation} />}
+      {hasGodsKnight && <GodsHandLayer simulation={simulation} />}
     </group>
   );
 }

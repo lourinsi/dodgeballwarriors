@@ -76,7 +76,7 @@ export function MainMenu({ session, online }: { session: GameSession; online: On
         </div>
         {/* <ControlModeToggle session={session} showLabel={false} /> */}
         <GameplayModeToggle session={session} />
-        <SettingsButton size="md" />
+        <SettingsButton size="md" session={session} />
       </div>
 
       {/* Title logo */}

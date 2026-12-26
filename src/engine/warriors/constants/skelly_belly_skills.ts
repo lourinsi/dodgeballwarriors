@@ -238,7 +238,7 @@ export const BONE_WALL_SURVIVING_HIT_DEFLECT_DEG = 35;
 export const REQUIEM_COOLDOWN_SEC = 0.5;
 export const REQUIEM_REVIVE_INTERVAL_SEC = 0.5;
 export const REQUIEM_SKELETON_SPEED_MULT = 1.5;
-export const REQUIEM_QW_UNLOCK_SEC = 0.5;
+export const REQUIEM_QW_UNLOCK_SEC = 1.0;
 export const REQUIEM_SPEED_MULT = 0.5;
 /**
  * ...and his side's one Requiem spawner pops 1 Skeleton every this long while Requiem is in effect

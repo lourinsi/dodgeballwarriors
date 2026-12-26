@@ -104,6 +104,12 @@ function getSwordMaterials(group: Group): SwordMatEntry[] {
       if (!mesh.isMesh) return;
       const mat = mesh.material as MeshStandardMaterial | undefined;
       if (mat && mat.isMeshStandardMaterial) {
+        // Keep transparent enabled upfront so paintSwordFade never toggles transparent/needsUpdate
+        // mid-frame (which would trigger a synchronous WebGL shader recompilation).
+        if (!mat.transparent) {
+          mat.transparent = true;
+          mat.needsUpdate = true;
+        }
         cached!.push({ mat, baseEmissive: mat.emissiveIntensity });
       }
     });
@@ -119,17 +125,9 @@ function paintSwordFade(group: Group, fadeFrac: number): void {
   for (let i = 0; i < entries.length; i++) {
     const { mat, baseEmissive } = entries[i];
     if (fading) {
-      if (!mat.transparent) {
-        mat.transparent = true;
-        mat.needsUpdate = true;
-      }
       mat.opacity = eased;
       mat.emissiveIntensity = (baseEmissive + (1 - fadeFrac) * 1.6) * eased;
     } else {
-      if (mat.transparent) {
-        mat.transparent = false;
-        mat.needsUpdate = true;
-      }
       mat.opacity = 1;
       mat.emissiveIntensity = baseEmissive;
     }

@@ -754,7 +754,7 @@ function scriptedAiInputRaw(
 
   // 1. Scan incoming opponent projectiles heading toward aiTeam's baseline
   //    (a hidden eyeball only when it is followed; one our Winion or Bone Wall will stop is no
-  //    threat; a Skeleton Ball is a plain 5-dmg straight shot, its skeleton is read below)
+  //    threat; a Skeleton Ball is a plain 15-dmg straight shot, its skeleton is read below)
   let threats: IncomingThreat[] = [];
   const seenBalls = state.projectiles
     .filter((p) => p.ownerTeam !== aiTeam && p.vz !== 0 && inView(p))

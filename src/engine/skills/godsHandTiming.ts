@@ -7,7 +7,7 @@
  * Unhurried, the arms rise for GODS_HAND_RAISE_SEC, then the fist falls for GODS_HAND_LAUNCH_SEC and lands
  * GODS_HAND_TELEGRAPH_SEC after the cast. While a Skelly Belly of his side has Requiem ON (2v2), the fall
  * alone runs REQUIEM_SKELETON_SPEED_MULT times as fast (GameSimulation.requiemShotMult, read every tick: its
- * `pace`); the raise, the cast lock (GODS_HAND_CAST_SEC), the cooldown and the linger never change. `lead` is
+ * `pace`); the raise, the cast window (GODS_HAND_CAST_SEC), the cooldown and the linger never change. `lead` is
  * the time the fall has gained: the hand is as far along as an unhurried one `elapsed + lead` old (its
  * progress age), and it still lingers GODS_HAND_LINGER_SEC once it has landed. A hand nothing hurried never
  * carries either field.

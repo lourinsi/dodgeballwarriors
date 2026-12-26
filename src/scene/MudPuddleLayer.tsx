@@ -231,13 +231,19 @@ export function MudPuddleLayer({ simulation }: { simulation: GameSimulation }) {
       }
     }
     if (clods) {
+      const prevCount = clods.count;
       clods.count = clodCount;
-      clods.instanceMatrix.needsUpdate = true;
-      if (clods.instanceColor) clods.instanceColor.needsUpdate = true;
+      if (clodCount > 0 || prevCount > 0) {
+        clods.instanceMatrix.needsUpdate = true;
+        if (clods.instanceColor) clods.instanceColor.needsUpdate = true;
+      }
     }
     if (drops) {
+      const prevCount = drops.count;
       drops.count = dropCount;
-      drops.instanceMatrix.needsUpdate = true;
+      if (dropCount > 0 || prevCount > 0) {
+        drops.instanceMatrix.needsUpdate = true;
+      }
     }
   });
 
@@ -309,7 +315,6 @@ export function MudPuddleLayer({ simulation }: { simulation: GameSimulation }) {
         args={[clodGeometry, undefined, MUD_PUDDLE_POOL * MUD_CLODS]}
         count={0}
         frustumCulled={false}
-        castShadow
       >
         <meshStandardMaterial flatShading roughness={0.85} />
       </instancedMesh>

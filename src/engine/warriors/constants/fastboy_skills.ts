@@ -37,9 +37,9 @@ export const FASTBOY_SOS_COOLDOWN_SEC = 5.0;
  * seconds as E was held
  */
 export const SOS_CHANNEL_MAX_SEC = 3.0;
-/** Let go before this and nothing happens (no cooldown): a "hold at least 1 second" hint shows */
 /** Share of full movement speed kept while charging Speed of Sound */
 export const SOS_CHANNEL_SPEED_MULT = 0.4;
+/** Let go before this and nothing happens (no cooldown): a "hold at least 1 second" hint shows */
 export const SOS_MIN_CHANNEL_SEC = 1.0;
 /** How long that hint stays up */
 export const SOS_TOO_SHORT_HINT_SEC = 1.6;
@@ -48,6 +48,6 @@ export const SOS_MOVE_MULT = 1.85;
 export const SOS_Q_INTERVAL_SEC = 0.2;
 export const SOS_Q_SPEED = 26;
 export const SOS_Q_DAMAGE = 5;
-/** After the supersonic run ends Fastboy cramps up: 70% slower (SOS_CRAMP_SLOW_MULT = 0.3, stacks with other slows) for this long */
+/** After the supersonic run ends Fastboy cramps up: 60% slower (SOS_CRAMP_SLOW_MULT = 0.4, stacks with other slows) for this long */
 export const SOS_CRAMP_SEC = 2;
 export const SOS_CRAMP_SLOW_MULT = 0.4;

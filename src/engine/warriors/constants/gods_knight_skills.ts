@@ -59,7 +59,7 @@ export const GK_PARRY_OFFSET_DEG = 8;
  */
 export const GK_PARRY_SWING_SEC = 0.32;
 
-/** E God's Hand: cooldown starts when the cast finishes (0.75s cast + 5.0s CD = 5.75s cycle) */
+/** E God's Hand: cooldown starts when the cast finishes (0.70s cast + 5.0s CD = 5.70s cycle) */
 export const GODS_HAND_COOLDOWN_SEC = 5.0;
 export const GODS_HAND_DAMAGE = 12;
 /** On hit: true stun locking both movement and abilities for this long (also interrupts channels) */

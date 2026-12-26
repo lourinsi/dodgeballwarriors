@@ -128,32 +128,19 @@ export function QuickStepBlinks({ session }: { session: GameSession }) {
     [session],
   );
 
+  const wasActiveRef = useRef<boolean[]>(new Array<boolean>(BLINK_POOL).fill(false));
+
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const calm = gameSettings.getSnapshot().lessAnimation;
-    /** Shows (or hides) one core + glow segment between pts[i] and pts[i + 1] */
-    const showSegment = (idx: number, on: boolean, i: number, coreW: number, glowW: number, opacity: number, glowShare: number): void => {
-      const core = coreRefs.current[idx];
-      const glow = glowRefs.current[idx];
-      const coreMat = coreMatRefs.current[idx];
-      const glowMat = glowMatRefs.current[idx];
-      if (!core || !glow || !coreMat || !glowMat) return;
-      if (!on || opacity <= 0.001) {
-        core.visible = false;
-        glow.visible = false;
-        return;
-      }
-      placeSegment(core, pts[i], pts[i + 1], coreW);
-      placeSegment(glow, pts[i], pts[i + 1], glowW);
-      coreMat.opacity = opacity;
-      glowMat.opacity = opacity * glowShare;
-    };
     for (let s = 0; s < BLINK_POOL; s++) {
       const slot = slotsRef.current[s];
+      if (!slot.active && !wasActiveRef.current[s]) continue;
       if (slot.active) {
         slot.age += dt;
         if (slot.age >= GHOST_SEC) slot.active = false;
       }
+      wasActiveRef.current[s] = slot.active;
       const strike = calm ? 0 : Math.floor(slot.age / BOLT_RESTRIKE_SEC);
       const flash = calm ? 1 : 0.7 + 0.3 * blinkHash(slot.seed, strike + 5);
       const base = s * SEGS_PER_BLINK;
@@ -166,8 +153,21 @@ export function QuickStepBlinks({ session }: { session: GameSession }) {
         const w = STRAND_SCALE[strand];
         for (let i = 0; i < BOLT_SEGS; i++) {
           const idx = base + strand * BOLT_SEGS + i;
+          const core = coreRefs.current[idx];
+          const glow = glowRefs.current[idx];
+          const coreMat = coreMatRefs.current[idx];
+          const glowMat = glowMatRefs.current[idx];
+          if (!core || !glow || !coreMat || !glowMat) continue;
+          if (!boltOn || lit <= 0.001) {
+            core.visible = false;
+            glow.visible = false;
+            continue;
+          }
           const taper = 0.45 + 0.55 * Math.sin(((i + 0.5) / BOLT_SEGS) * Math.PI);
-          showSegment(idx, boltOn, i, BOLT_CORE_W * w * taper, BOLT_GLOW_W * w * taper, lit, 0.6);
+          placeSegment(core, pts[i], pts[i + 1], BOLT_CORE_W * w * taper);
+          placeSegment(glow, pts[i], pts[i + 1], BOLT_GLOW_W * w * taper);
+          coreMat.opacity = lit;
+          glowMat.opacity = lit * 0.6;
         }
       }
 
@@ -180,7 +180,20 @@ export function QuickStepBlinks({ session }: { session: GameSession }) {
         if (on) writeGhostArc(slot, arc, strike);
         for (let i = 0; i < GHOST_ARC_SEGS; i++) {
           const idx = base + STRANDS * BOLT_SEGS + arc * GHOST_ARC_SEGS + i;
-          showSegment(idx, on, i, GHOST_ARC_W, GHOST_ARC_W * 4, fade, 0.5);
+          const core = coreRefs.current[idx];
+          const glow = glowRefs.current[idx];
+          const coreMat = coreMatRefs.current[idx];
+          const glowMat = glowMatRefs.current[idx];
+          if (!core || !glow || !coreMat || !glowMat) continue;
+          if (!on || fade <= 0.001) {
+            core.visible = false;
+            glow.visible = false;
+            continue;
+          }
+          placeSegment(core, pts[i], pts[i + 1], GHOST_ARC_W);
+          placeSegment(glow, pts[i], pts[i + 1], GHOST_ARC_W * 4);
+          coreMat.opacity = fade;
+          glowMat.opacity = fade * 0.5;
         }
       }
       const ghost = ghostRefs.current[s];

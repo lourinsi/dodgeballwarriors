@@ -18,7 +18,14 @@ import {
   IRON_HIDE_UP_MOVE_MULT,
 } from '../engine/warriors/constants/boar_skills';
 import { CAT_YARN_PATCH_DPS, CAT_YARN_PATCH_SLOW_MULT } from '../engine/warriors/constants/cat_skills';
-import { SIPHON_BEAM_HEAL, SIPHON_GROWTH_PER_STACK, SIPHON_MAX_STACKS } from '../engine/warriors/constants/demzo_skills';
+import {
+  HELLFIRE_LINGER_BURN_SEC,
+  HELLFIRE_LINGER_TICK_DAMAGE,
+  HELLFIRE_LINGER_TICK_SEC,
+  SIPHON_BEAM_HEAL,
+  SIPHON_GROWTH_PER_STACK,
+  SIPHON_MAX_STACKS,
+} from '../engine/warriors/constants/demzo_skills';
 import {
   QUICK_STEP_COOLDOWN_SEC,
   QUICK_STEP_DODGE_DIST,
@@ -106,7 +113,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   if (fighter.stunned) items.push(<Badge key="stun" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-fuchsia-300/70" title="Stunned: cannot move or cast abilities until the stun ends">⚡ STUN</Badge>);
   if (fighter.burning) {
     const burnTitle = fighter.hellfireBurning
-      ? 'Burning: Hellfire keeps burning for a few seconds after you get out of it (or Flick it)'
+      ? `Burning: Hellfire deals ${HELLFIRE_LINGER_TICK_DAMAGE} dmg every ${HELLFIRE_LINGER_TICK_SEC}s for ${HELLFIRE_LINGER_BURN_SEC}s after leaving or blocking it`
       : fighter.yarnTangled
         ? `Burning: taking ${CAT_YARN_PATCH_DPS} dmg/s in Cat's Tangled Yarn Patch`
         : 'Burning: taking Hellfire Firestorm damage';
@@ -138,7 +145,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
       <Badge
         key="ritual"
         className={`bg-fuchsia-700/90 text-fuchsia-50 ring-1 ${fighter.witchRitualInside ? 'ring-emerald-300/70' : 'ring-slate-400/50'}`}
-        title={`Cursed Ritual Circle: ${fighter.witchRitualInside ? 'inside' : 'outside'}; +${Math.round((WITCH_RITUAL_CD_SPEED_MULT - 1) * 100)}% Q / W / Winion cooldown speed and lose ${WITCH_RITUAL_DRAIN_HP} HP every ${WITCH_RITUAL_DRAIN_SEC}s while inside. Full movement speed.`}
+        title={`Cursed Ritual Circle: ${fighter.witchRitualInside ? 'inside' : 'outside'}; +${Math.round((WITCH_RITUAL_CD_SPEED_MULT - 1) * 100)}% Q / W / Mr. Eyeball cooldown speed and lose ${WITCH_RITUAL_DRAIN_HP} HP every ${WITCH_RITUAL_DRAIN_SEC}s while inside. Full movement speed.`}
       >
         🕯️ {fighter.witchRitualTime.toFixed(1)}s {fighter.witchRitualInside ? 'IN' : 'OUT'}
       </Badge>,
@@ -1009,8 +1016,8 @@ function TeamMatchHud({
   paused: boolean;
   ended: boolean;
 }) {
-  const { controlMode, localTeam, gameplayMode, slotControllers, ultPressedByPlayer } = inputConfig;
-  const classic = gameplayMode === 'classic';
+  const { controlMode, localTeam, slotControllers, ultPressedByPlayer } = inputConfig;
+  const classic = snapshot.gameplayMode === 'classic';
   const mobile = controlMode !== 'pc';
   const fighterCount = snapshot.fightersHud.length;
   const controllers = slotControllers.slice(0, fighterCount);
@@ -1082,7 +1089,7 @@ function TeamMatchHud({
             >
               ⏸
             </button>
-            <SettingsButton />
+            <SettingsButton session={session} />
           </div>
           {playing && <TauntMenu session={session} fighter={primary} team={localTeam} />}
         </div>
@@ -1127,6 +1134,10 @@ function TeamMatchHud({
   );
 }
 
+const ULT_SLOTS_BOTH: readonly FighterId[] = [0, 1];
+const ULT_SLOTS_0: readonly FighterId[] = [0];
+const ULT_SLOTS_1: readonly FighterId[] = [1];
+
 export function GameHud({
   session,
   online,
@@ -1143,8 +1154,8 @@ export function GameHud({
   const settings = useSyncExternalStore(gameSettings.subscribe, gameSettings.getSnapshot);
   const flow = useSyncExternalStore(session.subscribeFlow, session.getFlow);
 
-  const { controlMode, matchMode, localTeam, ultPressedByTeam, gameplayMode } = inputConfig;
-  const classic = gameplayMode === 'classic';
+  const { controlMode, matchMode, localTeam, ultPressedByTeam } = inputConfig;
+  const classic = snapshot.gameplayMode === 'classic';
   const { lessAnimation } = settings;
   const canPause = flow.phase === 'countdown' || flow.phase === 'playing';
 
@@ -1211,7 +1222,7 @@ export function GameHud({
       }}
     >
       {/* 3D-projected overhead HP plates (imperatively positioned, no re-renders) */}
-      <OverheadPlates refs={overheadRefs} ultSlots={matchMode === 'local2p' ? [0, 1] : [localTeam]} />
+      <OverheadPlates refs={overheadRefs} ultSlots={matchMode === 'local2p' ? ULT_SLOTS_BOTH : localTeam === 0 ? ULT_SLOTS_0 : ULT_SLOTS_1} />
 
       <TauntBubbles refs={tauntBubbleRefs} fighterCount={2} />
 
@@ -1263,7 +1274,7 @@ export function GameHud({
               >
                 ⏸
               </button>
-              <SettingsButton />
+              <SettingsButton session={session} />
             </div>
           </div>
         </>
@@ -1285,7 +1296,7 @@ export function GameHud({
               >
                 ⏸
               </button>
-              <SettingsButton />
+              <SettingsButton session={session} />
             </div>
             {(onlineLink || !spectate) && (
               <div className="flex items-center gap-1.5">

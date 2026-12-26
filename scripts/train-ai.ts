@@ -4,7 +4,7 @@
  *
  * Every warrior gets its own network (same size, same data budget) that learns to copy the
  * scripted AI at perfect execution (`computeTeacherAiInput` in src/engine/ai.ts): one teacher
- * for all eight. Difficulty is not trained in. The game adds the same human model (reaction
+ * for all nine. Difficulty is not trained in. The game adds the same human model (reaction
  * time, misreads, hesitation) to every warrior at play time (HUMAN_MODELS in
  * src/engine/ai/policyNet.ts), so no warrior gets its own handicap or boost.
  *

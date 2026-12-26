@@ -548,7 +548,7 @@ export const FLICK_SKILL: SkillDefinition = {
  * entity sits on its owner with no tags and no hitbox effect, holding the W cooldown, and waits for
  * the trigger: the first reflectable attack about to reach the C (`sim.flickThreatImminent`, within
  * `FLICK_TUNING.autoTriggerLeadSec`). Then it hands off to a fresh `flick` entity (the live 0.25s
- * C-curve, whose cast starts the cooldown) and expires. No time limit, no disarm; owner death or a
+ * C-curve, whose cast starts the cooldown) and expires. No time limit (pressing W again in Classic disarms it with no cooldown); owner death or a
  * round reset tears it down like any anchored entity.
  */
 export const FLICK_ARMED_SKILL_ID = 'flick_armed';

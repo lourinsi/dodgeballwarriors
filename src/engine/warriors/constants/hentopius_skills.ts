@@ -7,7 +7,7 @@
 /** Passive: Ink stacks are permanent (never expire, never used up) and cap here; +1 dmg per stack on every hit */
 export const INK_MAX_STACKS = 10;
 /**
- * ...and each stack also slows the inked fighter's movement by 12% (INK_SLOW_PER_STACK), permanently
+ * ...and each stack also slows the inked fighter's movement by 15% (INK_SLOW_PER_STACK), permanently
  * (Boar's Rage lifts the slow, not the damage, of the stacks he pressed it with, until he is home), capped at INK_MAX_SLOW in total
  */
 export const INK_SLOW_PER_STACK = 0.15;
@@ -17,7 +17,7 @@ export const INK_MAX_SLOW = 0.5;
 export const INK_SPIT_COOLDOWN_SEC = 3.0;
 export const INK_BURST_COUNT = 3 ;
 export const INK_BURST_DELAY_SEC = 0.35;
-/** Each glob deals this + 1 per Ink stack the target already has, then adds a stack (3 -> 13) */
+/** Each glob deals this + 1 per Ink stack the target already has, then adds a stack (5 -> 15) */
 export const INK_BASE_DAMAGE = 5;
 export const INK_GLOB_SPEED = 15.5;
 /**
@@ -79,7 +79,7 @@ export const FLICK_SKELETON_REACH = 1.25;
  * E Tentacle Slap: the tentacle thrusts straight down his lane (it follows him until it
  * lands) to the far end, then sweeps a fixed length toward where the enemy stands at that
  * moment (picked once: no homing), then slithers home. No slow, no interrupt.
- * The cooldown starts when the tentacle finishes (2.15s whip + 3.0s CD = 5.15s cycle).
+ * The cooldown starts when the tentacle finishes (2.15s whip + 4.0s CD = 6.15s cycle).
  */
 export const TENTACLE_SLAP_COOLDOWN_SEC = 4.0;
 /** Thrust contact damage */

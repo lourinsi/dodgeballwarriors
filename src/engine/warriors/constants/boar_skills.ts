@@ -43,7 +43,7 @@ export const IRON_HIDE_DOWN_MOVE_MULT = 1;
 export const IRON_HIDE_BREAK_SLOW_SEC = 0;
 export const IRON_HIDE_BREAK_SLOW_MULT = 1;
 
-/** E Rage: the cooldown starts when Rage ends (after Boar returns home; 4.0s duration + 6.0s CD) */
+/** E Rage: the cooldown starts when Rage ends (after Boar returns home; 4.0s duration + 7.0s CD) */
 export const BOAR_RAGE_COOLDOWN_SEC = 7.0;
 /** Rage lasts this long from the press (the dash in counts), then Boar charges home */
 export const BOAR_RAGE_DURATION_SEC = 4.0;
@@ -94,7 +94,7 @@ export const BOAR_RAGE_HOLD_GAP_Z = 1.0;
 export const BOAR_RAGE_HOLD_Z = BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z;
 /** Mud ball radius while raging (larger than the standard 0.45) */
 export const BOAR_RAGE_MUD_RADIUS = 0.7;
-/** ...and hits this much harder (15 -> 18) */
+/** ...and hits this much harder (15 -> 20) */
 export const BOAR_RAGE_MUD_DAMAGE_BONUS = 5;
 /**
  * Boar vs Boar: two raging Boars holding the midline lock up and brawl like wild bears

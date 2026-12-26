@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Color, type Mesh, type MeshStandardMaterial } from 'three';
 import { getTeamPalette } from '../engine/constants';
@@ -223,6 +223,18 @@ export function VfxLayer({ session }: { session: GameSession }) {
 
     return session.subscribeEvents((events) => {
       const lessAnim = gameSettings.getSnapshot().lessAnimation;
+      let matchEnds = false;
+      for (let i = 0; i < events.length; i++) {
+        if (events[i].type === 'ko') {
+          matchEnds = true;
+          break;
+        }
+      }
+      let heavenBursts = 0;
+      let boneBreakBursts = 0;
+      let skelDeathBursts = 0;
+      let winionDeathBursts = 0;
+      const maxHeavenBursts = matchEnds ? 2 : 3;
 
       for (const ev of events) {
         switch (ev.type) {
@@ -517,6 +529,8 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'winion_death': {
+            if (winionDeathBursts >= 3) break;
+            winionDeathBursts++;
             // Took the hit for Witch: poof (the purple smoke column is drawn by WinionLayer)
             spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.25, 1.4, 0.24, '#a855f7');
             if (!lessAnim) spawnSparks(ev.x, 0.7, ev.z, 10, 1.6, 3.4, 3.2, 0.12, 0.4, ['#4c1d95', '#a855f7', '#f97316', '#1c1917']);
@@ -663,6 +677,8 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'bone_wall_break': {
+            if (boneBreakBursts >= 2) break;
+            boneBreakBursts++;
             spawnRing('hit', ev.x, HIT_FLASH_Y * 0.8, ev.z, 0.35, 1.9, 0.28, '#fde68a');
             spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.4, 1.8, 0.34, '#e5d8be');
             if (!lessAnim) {
@@ -673,6 +689,8 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'skeleton_death': {
+            if (skelDeathBursts >= 3) break;
+            skelDeathBursts++;
             spawnRing('dust', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.2, 0.95, 0.34, '#a8906f');
             if (!lessAnim) {
               spawnDustPuffs(ev.x, ev.z, 5, 1.55);
@@ -699,6 +717,8 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'heaven_ascension': {
+            if (heavenBursts >= maxHeavenBursts) break;
+            heavenBursts++;
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.28, 1.35, 0.45, '#fef08a');
             if (!lessAnim) {
               spawnSparks(ev.x, 0.75, ev.z, 8, 0.5, 1.4, 3.6, 0.1, 0.6, ['#fef9c3', '#fde047', '#ffffff']);
@@ -851,9 +871,12 @@ export function VfxLayer({ session }: { session: GameSession }) {
     }
   });
 
+  const roster = useSyncExternalStore(session.subscribeRoster, session.getMatchRoster);
+  const hasFastboy = roster.includes('fastboy');
+
   return (
     <group name="pooled-vfx-layer">
-      <QuickStepBlinks session={session} />
+      {hasFastboy && <QuickStepBlinks session={session} />}
       {Array.from({ length: RING_POOL_SIZE }).map((_, idx) => (
         <mesh
           key={`vfx-ring-${idx}`}

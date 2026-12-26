@@ -16,6 +16,8 @@ import {
 import { teamOfSlot } from '../engine/teams';
 import type { FighterId, SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
+import { gameSettings } from '../game/settings';
+import { shouldShowCombatEvent, shouldShowOverheadTip } from '../game/tipsLevel';
 import { MudPuddleLayer } from './MudPuddleLayer';
 import { ProjectilesLayer } from './ProjectilesLayer';
 import { SkillEntityLayer } from './SkillEntityLayer';
@@ -41,40 +43,8 @@ function teamsOf(slots: readonly FighterId[]): Team[] {
   return teams;
 }
 
-const POPUP_EVENT_TYPES: ReadonlySet<SimEvent['type']> = new Set([
-  'hit',
-  'dodge',
-  'block',
-  'ko',
-  'fighter_down',
-  'ink_stack',
-  'solar_wind',
-  'wind_burn',
-  'speed_of_sound',
-  'soul_eat',
-  'sunray_gulp_start',
-  'sunray_gulp_tick',
-  'sunray_gulp_end',
-  'shield_deflect',
-  'tentacle_deflect',
-  'regen',
-  'stun',
-  'wall_slam',
-  'witch_heal',
-  'cat_leap_heal',
-  'hp_cost',
-  'winion_death',
-  'rage_shield',
-  'hide_armor',
-  'boar_brawl',
-  'interrupt',
-  'sos_cramp',
-  'bone_wall_hit',
-  'bone_wall_break',
-  'requiem_revive',
-  'heaven_ascension',
-  'skull_cremated',
-]);
+/** Cap simultaneous repetitive burst popups in a single tick (e.g. mass skull ascension) */
+const MAX_BURST_POPUPS_PER_TICK = 2;
 
 export type TauntBubbleProjectHandler = (
   slot: FighterId,
@@ -178,13 +148,37 @@ function SceneOverlayProjector({
 
     const vec = new Vector3();
     return session.subscribeEvents((events) => {
+      const tipsLevel = gameSettings.getSnapshot().tipsLevel;
       const cam = cameraRef.current;
       const sz = sizeRef.current;
+      let matchEnds = false;
+      for (let i = 0; i < events.length; i++) {
+        if (events[i].type === 'ko') {
+          matchEnds = true;
+          break;
+        }
+      }
       const out: ProjectedCombatEvent[] = [];
+      let heavenCount = 0;
+      let winionDeathCount = 0;
+      let boneBreakCount = 0;
 
-      for (const ev of events) {
-        if (!POPUP_EVENT_TYPES.has(ev.type) || !('x' in ev)) {
+      for (let i = 0; i < events.length; i++) {
+        const ev = events[i];
+        // Pre-allocation gate: skip suppressed tips before any projection or object creation
+        if (!('x' in ev) || !shouldShowCombatEvent(ev, tipsLevel)) {
           continue;
+        }
+        // End-of-game mass cleanup: suppress cleanup spam on the KO tick & cap bursts per tick
+        if (ev.type === 'heaven_ascension') {
+          if (matchEnds || heavenCount >= MAX_BURST_POPUPS_PER_TICK) continue;
+          heavenCount++;
+        } else if (ev.type === 'winion_death') {
+          if (matchEnds || winionDeathCount >= MAX_BURST_POPUPS_PER_TICK) continue;
+          winionDeathCount++;
+        } else if (ev.type === 'bone_wall_break') {
+          if (matchEnds || boneBreakCount >= MAX_BURST_POPUPS_PER_TICK) continue;
+          boneBreakCount++;
         }
         const worldY =
           ev.type === 'dodge' ||
@@ -224,6 +218,11 @@ function SceneOverlayProjector({
     if (!onProjectTaunt && !onProjectOverhead) return;
 
     const state = session.simulation.getState();
+    const tipsLevel = gameSettings.getSnapshot().tipsLevel;
+    const allowHold = shouldShowOverheadTip('hold_prompt', tipsLevel);
+    const allowSkillDenied = shouldShowOverheadTip('skill_denied', tipsLevel);
+    const allowFunny = shouldShowOverheadTip('cramp_gag', tipsLevel);
+    const allowTaunt = shouldShowOverheadTip('taunt_bubble', tipsLevel);
     const vec = projVecRef.current;
 
     for (let slot = 0; slot < state.fighters.length; slot++) {
@@ -234,71 +233,87 @@ function SceneOverlayProjector({
           : fighter.warriorId === 'boar'
             ? OVERHEAD_PLATE_Y * (1 + (boarSizeMult(fighter) - 1) * 0.78)
             : OVERHEAD_PLATE_Y;
-      if (onProjectOverhead) {
+
+      const hasTaunt = allowTaunt && fighter.tauntTimer > 0 && Boolean(fighter.tauntText);
+      let projected = false;
+      let screenX = 0;
+      let screenY = 0;
+      let inFront = false;
+
+      if (onProjectOverhead || hasTaunt) {
         vec.set(fighter.x, fighter.y + plateY, fighter.z).project(frameCam);
-        // Skelly Belly's Requiem barks, by what it is doing (raising, commanding, or nobody at all)
-        const requiemState =
-          fighter.skellyRequiem && fighter.hp > 0 ? (state.fightersHud[slot]?.skellyRequiemState ?? null) : null;
-        const bark =
-          requiemState !== null
-            ? skellyRequiemBark(requiemState, fighter.skellyRequiemTime, fighter.skellyRequiemCount)
-            : null;
-        const caption =
-          fighter.sosCrampTimer > 0
-            ? crampCaption(fighter.sosCrampCount, SOS_CRAMP_SEC - fighter.sosCrampTimer)
-            : fighter.skillDeniedTimer > 0
-              ? skillDeniedCaption(fighter.warriorId, fighter.skillDeniedReason)
-            : fighter.sunrayEndCaptionTimer > 0 && fighter.hp > 0
-              ? sunrayEndCaption(fighter.sunrayEndCount)
-            : fighter.boarSwellTimer > 0 && fighter.hp > 0
-              ? boarSwellCaption(fighter.boarSwellCount)
-            : bark !== null
-              ? bark
-            : fighter.warriorId === 'witch' && fighter.hp > 0 && fighter.witchRitualActive
-              ? witchRitualQuote(fighter.witchRitualTime)
-              : null;
-        const captionTone: OverheadCaptionTone | null =
-          bark !== null && caption === bark ? (requiemState === 'empty' ? 'awkward' : 'aura') : null;
-        onProjectOverhead(
-          slot,
-          (vec.x * 0.5 + 0.5) * frameSize.width,
-          (-vec.y * 0.5 + 0.5) * frameSize.height,
-          fighter.hp,
-          fighter.maxHp,
-          showsUltReady(fighter, state),
-          vec.z < 1,
-          caption,
-          fighter.hideState === 'up' ? fighter.hideArmor : 0,
-          ironHideArmorOf(fighter),
-          fighter.boarRageShield,
-          rageArmorOf(fighter),
-          fighter.sosChanneling
+        screenX = (vec.x * 0.5 + 0.5) * frameSize.width;
+        screenY = (-vec.y * 0.5 + 0.5) * frameSize.height;
+        inFront = vec.z < 1;
+        projected = true;
+      }
+
+      if (onProjectOverhead) {
+        let caption: string | null = null;
+        let captionTone: OverheadCaptionTone | null = null;
+
+        if (allowFunny && fighter.sosCrampTimer > 0) {
+          caption = crampCaption(fighter.sosCrampCount, SOS_CRAMP_SEC - fighter.sosCrampTimer);
+        } else if (allowSkillDenied && fighter.skillDeniedTimer > 0) {
+          caption = skillDeniedCaption(fighter.warriorId, fighter.skillDeniedReason);
+        } else if (allowFunny && fighter.sunrayEndCaptionTimer > 0 && fighter.hp > 0) {
+          caption = sunrayEndCaption(fighter.sunrayEndCount);
+        } else if (allowFunny && fighter.boarSwellTimer > 0 && fighter.hp > 0) {
+          caption = boarSwellCaption(fighter.boarSwellCount);
+        } else if (allowFunny && fighter.skellyRequiem && fighter.hp > 0) {
+          const requiemState = state.fightersHud[slot]?.skellyRequiemState ?? null;
+          if (requiemState !== null) {
+            caption = skellyRequiemBark(requiemState, fighter.skellyRequiemTime, fighter.skellyRequiemCount);
+            captionTone = requiemState === 'empty' ? 'awkward' : 'aura';
+          }
+        } else if (allowFunny && fighter.warriorId === 'witch' && fighter.hp > 0 && fighter.witchRitualActive) {
+          caption = witchRitualQuote(fighter.witchRitualTime);
+        }
+
+        const hold = allowHold
+          ? fighter.sosChanneling
             ? `HOLD ${fighter.sosCharge.toFixed(1)}s`
             : fighter.sosTooShortTimer > 0
               ? `HOLD AT LEAST ${SOS_MIN_CHANNEL_SEC} SECOND`
-              : null,
-          fighter.sosChanneling
+              : null
+          : null;
+        const holdKind: OverheadHoldKind | null = allowHold
+          ? fighter.sosChanneling
             ? fighter.sosCharge >= SOS_MIN_CHANNEL_SEC
               ? 'ready'
               : 'charge'
             : fighter.sosTooShortTimer > 0
               ? 'warn'
-              : null,
+              : null
+          : null;
+
+        onProjectOverhead(
+          slot,
+          screenX,
+          screenY,
+          fighter.hp,
+          fighter.maxHp,
+          showsUltReady(fighter, state),
+          inFront,
+          caption,
+          fighter.hideState === 'up' ? fighter.hideArmor : 0,
+          ironHideArmorOf(fighter),
+          fighter.boarRageShield,
+          rageArmorOf(fighter),
+          hold,
+          holdKind,
           captionTone,
         );
       }
       if (!onProjectTaunt) continue;
-      if (fighter.tauntTimer > 0 && fighter.tauntText) {
-        vec.set(fighter.x, fighter.y + plateY, fighter.z).project(frameCam);
-        const px = (vec.x * 0.5 + 0.5) * frameSize.width;
-        const py = (-vec.y * 0.5 + 0.5) * frameSize.height - (onProjectOverhead ? TAUNT_ABOVE_PLATE_PX : 0);
-
+      if (hasTaunt && projected) {
+        const py = screenY - (onProjectOverhead ? TAUNT_ABOVE_PLATE_PX : 0);
         const opacity = Math.min(1, fighter.tauntTimer / 0.18);
         const popIn = Math.min(1, (1.3 - fighter.tauntTimer) / 0.12);
         const scale = 0.84 + popIn * 0.16;
 
         wasVisibleRef.current[slot] = true;
-        onProjectTaunt(slot, fighter.tauntText, px, py, opacity, scale);
+        onProjectTaunt(slot, fighter.tauntText, screenX, py, opacity, scale);
       } else if (wasVisibleRef.current[slot]) {
         wasVisibleRef.current[slot] = false;
         onProjectTaunt(slot, null, 0, 0, 0, 0.84);
@@ -348,7 +363,7 @@ export function BattleEntities({
           teams={teamsOf(skellySlots)}
         />
       )}
-      <SkillEntityLayer simulation={session.simulation} fighterCount={roster.length} />
+      <SkillEntityLayer simulation={session.simulation} fighterCount={roster.length} roster={roster} />
       {sunSlots.length > 0 && <SunrayLayer simulation={session.simulation} owners={sunSlots} />}
       {witchSlots.length > 0 && (
         <WinionLayer key={rosterKey} simulation={session.simulation} owners={witchSlots} />

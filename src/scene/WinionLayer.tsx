@@ -202,10 +202,10 @@ export function WinionLayer({
               rotation={[0, yaw, 0]}
               scale={WINION_SCALE}
             >
-              {/* Potion bottle base with a team-colored label */}
-              <mesh position={[0, 0.16, 0]} castShadow>
+              {/* Potion bottle base with a team-colored label (no transmission: avoids full-scene transmission pass) */}
+              <mesh position={[0, 0.16, 0]}>
                 <sphereGeometry args={[0.2, 20, 16]} />
-                <meshPhysicalMaterial color="#a5f3fc" roughness={0.05} transmission={0.4} transparent opacity={0.55} clearcoat={1} />
+                <meshPhysicalMaterial color="#a5f3fc" roughness={0.05} transparent opacity={0.55} clearcoat={1} />
               </mesh>
               <mesh position={[0, 0.12, 0]}>
                 <sphereGeometry args={[0.17, 16, 12, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55]} />
@@ -242,7 +242,7 @@ export function WinionLayer({
                 }}
                 position={[0, 0.72, 0]}
               >
-                <mesh castShadow scale={[1, 0.95, 0.92]}>
+                <mesh scale={[1, 0.95, 0.92]}>
                   <sphereGeometry args={[0.22, 26, 20]} />
                   <meshStandardMaterial color={SKIN} roughness={0.55} />
                 </mesh>

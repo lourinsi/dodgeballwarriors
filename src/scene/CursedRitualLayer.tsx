@@ -138,20 +138,26 @@ function CursedRitualCircle({ simulation, slot }: { simulation: GameSimulation; 
     const witch = fighters[slot];
     if (!witch) return;
     const visible = witch.witchRitualActive && witch.witchRitualTime > 0;
-    const inside = visible && ritualOccupied(fighters, witch);
+    if (!visible) {
+      if (floorRef.current) floorRef.current.visible = false;
+      if (ringRef.current) ringRef.current.visible = false;
+      if (strokeGroupRef.current) strokeGroupRef.current.visible = false;
+      return;
+    }
+    const inside = ritualOccupied(fighters, witch);
     const pulse = (Math.sin(clock.elapsedTime * 5.5) + 1) / 2;
     const color = inside ? RITUAL_RED : RITUAL_PINK;
 
     if (floorRef.current) {
-      floorRef.current.visible = visible;
+      floorRef.current.visible = true;
       floorRef.current.position.set(witch.witchRitualX, 0.025, witch.witchRitualZ);
     }
     if (ringRef.current) {
-      ringRef.current.visible = visible;
+      ringRef.current.visible = true;
       ringRef.current.position.set(witch.witchRitualX, 0.04, witch.witchRitualZ);
     }
     if (strokeGroupRef.current) {
-      strokeGroupRef.current.visible = visible;
+      strokeGroupRef.current.visible = true;
       strokeGroupRef.current.position.set(witch.witchRitualX, 0, witch.witchRitualZ);
     }
     if (floorMaterialRef.current) {

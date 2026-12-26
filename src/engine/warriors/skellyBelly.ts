@@ -59,12 +59,6 @@ function summonBoneWall(fighter: FighterState, sim: GameSimulation): boolean {
 }
 
 /**
- * W Bone Wall's line for `team` (z): `offset` (BONE_WALL_ALLY_BOAR_OFFSET) in front of where a raging
- * Boar of his own team would hold, toward the enemy. That hold line is boar_skills' BOAR_RAGE_HOLD_Z from
- * the center line on the team's own side (team 0 owns +z, its forward is -z): team 0's wall rises at
- * +1, team 1's at -1. The same on every cast, with a Boar ally or without, kept between the baselines.
- */
-/**
  * Where a bouncing Skull Marker comes down across the court: `fromX` (where it took off) moved `dx`, its
  * seeded sideways scatter (within SKULL_BOUNCE_LATERAL_SPREAD). A landing past a side wall's limit
  * (SKELETON_RADIUS inside it) is reflected back in off that limit, then held inside it as a guard: it
@@ -82,6 +76,12 @@ export function skullBounceLandingX(
   return Math.min(maxX, Math.max(-maxX, x));
 }
 
+/**
+ * W Bone Wall's line for `team` (z): `offset` (BONE_WALL_ALLY_BOAR_OFFSET) in front of where a raging
+ * Boar of his own team would hold, toward the enemy. That hold line is boar_skills' BOAR_RAGE_HOLD_Z from
+ * the center line on the team's own side (team 0 owns +z, its forward is -z): team 0's wall rises at
+ * +1, team 1's at -1. The same on every cast, with a Boar ally or without, kept between the baselines.
+ */
 export function boneWallLineZ(team: Team, offset = BONE_WALL_ALLY_BOAR_OFFSET): number {
   const ownSide = team === 0 ? 1 : -1;
   const allyBoarHoldZ = ownSide * BOAR_RAGE_HOLD_Z;

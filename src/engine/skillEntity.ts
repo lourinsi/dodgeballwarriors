@@ -1064,9 +1064,9 @@ export class SkillEntityManager {
 
   /** Advances timed locks, poses, and target-agnostic HP drain modifiers at the start of a tick. */
   public tickTimedHooks(dt: number, sim: GameSimulation): void {
-    // 1. Timed caster locks
+    // 1. Timed caster locks (in-place compaction — zero array allocations)
     if (this.locks.length > 0) {
-      const keptLocks: ScopedLock[] = [];
+      let write = 0;
       for (let i = 0; i < this.locks.length; i++) {
         const lock = this.locks[i];
         if (lock.remainingSec !== null) {
@@ -1079,23 +1079,25 @@ export class SkillEntityManager {
             continue;
           }
         }
-        keptLocks.push(lock);
+        if (write !== i) this.locks[write] = lock;
+        write++;
       }
-      this.locks = keptLocks;
+      this.locks.length = write;
     }
 
-    // 2. Timed caster poses
+    // 2. Timed caster poses (in-place compaction)
     if (this.poses.length > 0) {
-      const keptPoses: ScopedPose[] = [];
+      let write = 0;
       for (let i = 0; i < this.poses.length; i++) {
         const pose = this.poses[i];
         if (pose.remainingSec !== null) {
           pose.remainingSec = Math.max(0, pose.remainingSec - dt);
           if (pose.remainingSec <= 1e-6) continue;
         }
-        keptPoses.push(pose);
+        if (write !== i) this.poses[write] = pose;
+        write++;
       }
-      this.poses = keptPoses;
+      this.poses.length = write;
     }
 
     // 3. Target-agnostic `hpDrainPerSec` modifiers across warriors and SkillEntities
@@ -1125,12 +1127,14 @@ export class SkillEntityManager {
 
   /** Step 2 helper: advances active `applyMovement` displacements for `targetId`. Returns true if displaced. */
   public stepDisplacementsForWarrior(targetId: FighterId, dt: number, sim: GameSimulation): boolean {
+    if (this.displacements.length === 0) return false;
     let displaced = false;
-    const kept: ScopedDisplacement[] = [];
+    let write = 0;
     for (let i = 0; i < this.displacements.length; i++) {
       const disp = this.displacements[i];
       if (disp.targetId !== targetId) {
-        kept.push(disp);
+        if (write !== i) this.displacements[write] = disp;
+        write++;
         continue;
       }
       displaced = true;
@@ -1143,7 +1147,8 @@ export class SkillEntityManager {
       fighter.z = disp.fromZ + (disp.targetZ - disp.fromZ) * k;
       fighter.vx = 0;
       if (disp.elapsed < disp.duration - 1e-6) {
-        kept.push(disp);
+        if (write !== i) this.displacements[write] = disp;
+        write++;
       } else {
         fighter.x = clamp(disp.targetX, court.playerMinX, court.playerMaxX);
         fighter.z = disp.targetZ;
@@ -1152,7 +1157,8 @@ export class SkillEntityManager {
         }
       }
     }
-    this.displacements = kept;
+    // A wall slam above can end the match, which clears this list mid-loop: only ever shrink it (growing leaves a hole)
+    if (write < this.displacements.length) this.displacements.length = write;
     return displaced;
   }
 
@@ -1741,9 +1747,12 @@ export class SkillEntityManager {
   // -----------------------------------------------------------------------------------
 
   public exportEntitiesSnapshot(): SkillEntitySnapshot[] {
-    return this.entities
-      .filter((e) => e.state !== 'expired')
-      .map((e) => ({
+    if (this.entities.length === 0) return [];
+    const out: SkillEntitySnapshot[] = [];
+    for (let i = 0; i < this.entities.length; i++) {
+      const e = this.entities[i];
+      if (e.state === 'expired') continue;
+      out.push({
         id: e.id,
         skillId: e.skillId,
         ownerId: e.ownerId,
@@ -1764,7 +1773,9 @@ export class SkillEntityManager {
         maxHp: e.maxHp,
         hitTargetIds: [...e.hitTargetIds],
         data: { ...e.data },
-      }));
+      });
+    }
+    return out;
   }
 
   public exportHooksSnapshot(): SkillHooksSnapshot {

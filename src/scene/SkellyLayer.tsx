@@ -437,8 +437,23 @@ export function SkellyLayer({
   useEffect(() => {
     if (!session) return;
     return session.subscribeEvents((events) => {
-      for (const ev of events) {
+      let matchEnds = false;
+      for (let i = 0; i < events.length; i++) {
+        if (events[i].type === 'ko') {
+          matchEnds = true;
+          break;
+        }
+      }
+      let deathBurstCount = 0;
+      let ascendBurstCount = 0;
+      const maxAscendBatch = matchEnds ? 3 : 4;
+      const maxDeathBatch = 4;
+
+      for (let i = 0; i < events.length; i++) {
+        const ev = events[i];
         if (ev.type === 'skeleton_death') {
+          if (deathBurstCount >= maxDeathBatch) continue;
+          deathBurstCount++;
           const idx = deathCursorRef.current % DEATH_POOL_SIZE;
           deathCursorRef.current += 1;
           const s = deathSlotsRef.current[idx];
@@ -449,13 +464,16 @@ export function SkellyLayer({
         } else if (ev.type === 'requiem_revive') {
           recentRevivesRef.current.push({ x: ev.x, z: ev.z, team: ev.team });
         } else if (ev.type === 'heaven_ascension') {
+          if (ascendBurstCount >= maxAscendBatch) continue;
           const idx = ascendCursorRef.current % ASCEND_POOL_SIZE;
           ascendCursorRef.current += 1;
           const s = ascendSlotsRef.current[idx];
           s.active = true;
           s.x = ev.x;
           s.z = ev.z;
-          s.age = 0;
+          // Stagger simultaneous ascensions across frames so they never pop all 22 meshes on frame 0
+          s.age = -ascendBurstCount * 0.085;
+          ascendBurstCount++;
         }
       }
     });
@@ -1156,6 +1174,10 @@ export function SkellyLayer({
         continue;
       }
       s.age += dt;
+      if (s.age < 0) {
+        r.root.visible = false;
+        continue;
+      }
       if (s.age >= ASCEND_SEC) {
         s.active = false;
         r.root.visible = false;

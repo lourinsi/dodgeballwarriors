@@ -431,7 +431,7 @@ function createInitialFighter(
     tauntCount: 0,
     throwHand: 1,
     qCooldown: 0,
-    // Cat's Yarnball (W) follows her Hairball (Q) 0.2s later, so the two fire in a 1-2 rhythm
+    // Cat's Yarnball (W) follows her Hairball (Q) 0.5s later, so the two fire in a 1-2 rhythm
     wCooldown: warrior.secondary
       ? warrior.id === 'cat'
         ? mode === 'classic'
@@ -996,7 +996,7 @@ function shotTravelZ(proj: Readonly<Pick<Projectile, 'vz' | 'ownerTeam'>>): numb
 }
 
 /**
- * Permanent stack slows on a fighter's move speed: Poop (25% a stack, max 75%) and Ink (10% a
+ * Permanent stack slows on a fighter's move speed: Poop (25% a stack, max 75%) and Ink (15% a
  * stack, max INK_MAX_SLOW; those a Rage holds off do not count, nor does Poop then). Callers skip it for a Boar on
  * his Rage dashes and a Cat in mid-leap (ignoresSlows).
  */
@@ -6221,14 +6221,33 @@ export class GameSimulation {
    * a defense that sends it back, or anything that takes it out of play, ends it there. True to keep it.
    */
   private resolveTeamProjectileHits(proj: Projectile): boolean {
-    const enemies = this.enemiesOf(proj.ownerTeam);
-    if (enemies.length > 1) {
-      const d2 = (f: FighterState) => (f.x - proj.x) * (f.x - proj.x) + (f.z - proj.z) * (f.z - proj.z);
-      enemies.sort((a, b) => d2(a) - d2(b) || a.id - b.id);
+    let first: FighterState | null = null;
+    let second: FighterState | null = null;
+    const fighters = this.state.fighters;
+    for (let i = 0; i < fighters.length; i++) {
+      const f = fighters[i];
+      if (f.team === proj.ownerTeam || f.hp <= 0) continue;
+      if (first === null) first = f;
+      else {
+        second = f;
+        break;
+      }
+    }
+    if (first === null) return true;
+    if (second !== null) {
+      const d1 = (first.x - proj.x) * (first.x - proj.x) + (first.z - proj.z) * (first.z - proj.z);
+      const d2 = (second.x - proj.x) * (second.x - proj.x) + (second.z - proj.z) * (second.z - proj.z);
+      if (d2 < d1 || (d2 === d1 && second.id < first.id)) {
+        const tmp = first;
+        first = second;
+        second = tmp;
+      }
     }
     let keep = true;
     let landed = false;
-    for (const target of enemies) {
+    for (let idx = 0; idx < 2; idx++) {
+      const target = idx === 0 ? first : second;
+      if (target === null) break;
       const contact = this.projectileMeetsFighter(proj, target, landed && keep === false);
       if (contact === 'none' || contact === 'dodged') continue;
       if (contact === 'kept') return !landed || keep;
@@ -6242,15 +6261,18 @@ export class GameSimulation {
   }
 
   private decayImpactEffects(dt: number): void {
-    if (this.state.impacts.length === 0) return;
-    const remaining: ImpactEffectState[] = [];
-    for (const imp of this.state.impacts) {
+    const impacts = this.state.impacts;
+    if (impacts.length === 0) return;
+    let write = 0;
+    for (let i = 0; i < impacts.length; i++) {
+      const imp = impacts[i];
       imp.timer -= dt;
       if (imp.timer > 0) {
-        remaining.push(imp);
+        if (write !== i) impacts[write] = imp;
+        write++;
       }
     }
-    this.state.impacts = remaining;
+    impacts.length = write;
   }
 
   /**
@@ -7498,49 +7520,59 @@ export class GameSimulation {
   /** Fill vacant frontal slots from the nearest queued skeletons, without exceeding three latches. */
   private promoteWaitingSkeletons(target: FighterState): void {
     if (this.isInvulnerable(target) || target.hp <= 0) return;
-    const occupied: Record<'center' | 'left' | 'right', Skeleton | null> = {
-      center: null,
-      left: null,
-      right: null,
-    };
-    for (const skel of this.state.skeletons) {
-      if (
-        skel.active &&
-        skel.ownerTeam !== target.team &&
-        skel.latched &&
-        skel.latchTargetId === 0 &&
-        skel.frontSlot &&
-        skel.frontSlot !== 'queue' &&
-        this.skeletonTargets(skel, target)
-      ) {
-        occupied[skel.frontSlot] = skel;
-      }
-    }
-    for (const lane of ['center', 'left', 'right'] as const) {
-      if (occupied[lane]) continue;
-      let waiter: Skeleton | null = null;
-      let nearestSq = Infinity;
-      for (const skel of this.state.skeletons) {
-        if (
-          !skel.active ||
-          skel.ownerTeam === target.team ||
-          !this.skeletonTargets(skel, target) ||
-          skel.frontSlot !== 'queue' ||
-          skel.queueLane !== lane
-        ) continue;
-        const d2 = Math.hypot(skel.x - target.x, skel.z - target.z);
-        if (d2 < nearestSq) {
-          nearestSq = d2;
-          waiter = skel;
+    let occCenter = false;
+    let occLeft = false;
+    let occRight = false;
+    let waitCenter: Skeleton | null = null;
+    let waitLeft: Skeleton | null = null;
+    let waitRight: Skeleton | null = null;
+    let distCenter = Infinity;
+    let distLeft = Infinity;
+    let distRight = Infinity;
+
+    const skeletons = this.state.skeletons;
+    for (let i = 0; i < skeletons.length; i++) {
+      const skel = skeletons[i];
+      if (!skel.active || skel.ownerTeam === target.team || !this.skeletonTargets(skel, target)) continue;
+      if (skel.latched && skel.latchTargetId === 0 && skel.frontSlot && skel.frontSlot !== 'queue') {
+        if (skel.frontSlot === 'center') occCenter = true;
+        else if (skel.frontSlot === 'left') occLeft = true;
+        else if (skel.frontSlot === 'right') occRight = true;
+      } else if (skel.frontSlot === 'queue' && skel.queueLane) {
+        const d = Math.hypot(skel.x - target.x, skel.z - target.z);
+        if (skel.queueLane === 'center' && d < distCenter) {
+          distCenter = d;
+          waitCenter = skel;
+        } else if (skel.queueLane === 'left' && d < distLeft) {
+          distLeft = d;
+          waitLeft = skel;
+        } else if (skel.queueLane === 'right' && d < distRight) {
+          distRight = d;
+          waitRight = skel;
         }
       }
-      if (waiter) {
-        waiter.frontSlot = lane;
-        waiter.queueLane = null;
-        waiter.latched = true;
-        waiter.latchTargetId = 0;
-        waiter.swingTimer = this.latchWindup(waiter);
-      }
+    }
+
+    if (!occCenter && waitCenter) {
+      waitCenter.frontSlot = 'center';
+      waitCenter.queueLane = null;
+      waitCenter.latched = true;
+      waitCenter.latchTargetId = 0;
+      waitCenter.swingTimer = this.latchWindup(waitCenter);
+    }
+    if (!occLeft && waitLeft) {
+      waitLeft.frontSlot = 'left';
+      waitLeft.queueLane = null;
+      waitLeft.latched = true;
+      waitLeft.latchTargetId = 0;
+      waitLeft.swingTimer = this.latchWindup(waitLeft);
+    }
+    if (!occRight && waitRight) {
+      waitRight.frontSlot = 'right';
+      waitRight.queueLane = null;
+      waitRight.latched = true;
+      waitRight.latchTargetId = 0;
+      waitRight.swingTimer = this.latchWindup(waitRight);
     }
   }
 

@@ -22,6 +22,7 @@ import {
   type Team,
   TAUNT_CYCLE,
 } from '../engine/types';
+import { gameSettings } from './settings';
 
 export type ControlMode = 'pc' | 'mobile';
 /**
@@ -117,11 +118,7 @@ const MATCH_FORMAT_KEY = 'dodgeball-warriors:match-format:v1';
 const SLOT_CONTROLLERS_KEY = 'dodgeball-warriors:slot-controllers:v1';
 
 function loadGameplayMode(): GameplayMode {
-  try {
-    return window.localStorage.getItem(GAMEPLAY_MODE_KEY) === 'classic' ? 'classic' : 'standard';
-  } catch {
-    return 'standard';
-  }
+  return gameSettings.getSnapshot().gameplayMode;
 }
 
 function loadMatchFormat(): MatchFormat {
@@ -412,10 +409,14 @@ export class GameInputController {
 
   /** `persist = false` for temporary modes (an online host's pick) that must not become the saved default */
   public setGameplayMode = (gameplayMode: GameplayMode, persist: boolean = true): void => {
-    if (this.config.gameplayMode === gameplayMode) return;
+    if (this.config.gameplayMode === gameplayMode) {
+      if (persist) gameSettings.setGameplayMode(gameplayMode);
+      return;
+    }
     this.clearTransientInputs();
     this.config = { ...this.config, gameplayMode };
     if (persist) {
+      gameSettings.setGameplayMode(gameplayMode);
       try {
         window.localStorage.setItem(GAMEPLAY_MODE_KEY, gameplayMode);
       } catch {
@@ -498,9 +499,10 @@ export class GameInputController {
     const shared = controllers.includes('p1') && controllers.includes('p2');
     const touchPlayer: LocalPlayer = controllers.includes('p1') ? 'p1' : 'p2';
     const mirrorFactor = localTeam === 1 ? -1 : 1;
+    const classic = this.config.gameplayMode === 'classic';
     const humans = {
-      p1: this.teamPlayerInput('p1', shared, mirrorFactor, touchPlayer === 'p1' ? this.touch[localTeam] : null),
-      p2: this.teamPlayerInput('p2', shared, mirrorFactor, touchPlayer === 'p2' ? this.touch[localTeam] : null),
+      p1: this.teamPlayerInput('p1', shared, mirrorFactor, touchPlayer === 'p1' ? this.touch[localTeam] : null, classic),
+      p2: this.teamPlayerInput('p2', shared, mirrorFactor, touchPlayer === 'p2' ? this.touch[localTeam] : null, classic),
     };
     return routeSlotInputs(controllers, humans, (slot) =>
       computeSlotAiInput(state, slot, SIMULATION_STEP_SEC, aiDifficulty),
@@ -513,8 +515,8 @@ export class GameInputController {
     shared: boolean,
     mirrorFactor: number,
     touch: TouchState | null,
+    classic: boolean,
   ): PlayerInput {
-    const classic = this.config.gameplayMode === 'classic';
     const pressed = (code: string) => this.pressedCodes.has(code);
     const active = (...codes: readonly string[]) => codes.some((c) => this.isCodeActive(c));
     const solo = player === 'p1' && !shared;
@@ -579,8 +581,8 @@ export class GameInputController {
       const duel = this.config.duelControllers;
       const topTouch = this.touch[1];
       result = [
-        this.teamPlayerInput(duel[0] === 'p2' ? 'p2' : 'p1', true, mirrorFactor, this.touch[0]),
-        this.teamPlayerInput(duel[1] === 'p1' ? 'p1' : 'p2', true, mirrorFactor, { ...topTouch, moveX: -topTouch.moveX }),
+        this.teamPlayerInput(duel[0] === 'p2' ? 'p2' : 'p1', true, mirrorFactor, this.touch[0], classic),
+        this.teamPlayerInput(duel[1] === 'p1' ? 'p1' : 'p2', true, mirrorFactor, { ...topTouch, moveX: -topTouch.moveX }, classic),
       ];
     } else if (controlMode === 'mobile') {
       const localInput: PlayerInput = {
@@ -595,7 +597,7 @@ export class GameInputController {
       result = localTeam === 0 ? [localInput, botInput] : [botInput, localInput];
     } else if (matchMode === 'solo' && this.config.duelControllers[localTeam] === 'p2') {
       // P2 alone against the AI plays P2's own keys (←/→ + I O P, U taunt), as in a 2v2
-      const localInput = this.teamPlayerInput('p2', false, mirrorFactor, localTouch);
+      const localInput = this.teamPlayerInput('p2', false, mirrorFactor, localTouch, classic);
       const botTeam: Team = localTeam === 0 ? 1 : 0;
       const botInput = computeAiInput(state, botTeam, SIMULATION_STEP_SEC, this.config.aiDifficulty);
       result = localTeam === 0 ? [localInput, botInput] : [botInput, localInput];

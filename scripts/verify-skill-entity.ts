@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import {
+  verifyGameModeSettingPersistenceAndSync,
+  verifySkellyEndOfGameMassCleanup,
+  verifyTipsLevelFiltering,
+} from './verify-settings-and-perf';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -3478,12 +3483,16 @@ function verifyBoneWallLineInkBurn(): string {
     passThrough(sim, wall);
     assert.equal(wall.hellfireBurnTimer, HELLFIRE_WALL_BURN_SEC, 'Refreshed to a full burn, not stacked');
     wall.inkStacks = 2;
+    const wantTicks = Math.round(HELLFIRE_WALL_BURN_SEC / HELLFIRE_WALL_TICK_SEC);
+    const inkedTick = HELLFIRE_LINGER_TICK_DAMAGE + wall.inkStacks;
+    // A test handle: HP to outlast the whole amplified burn, whatever BONE_WALL_MAX_HP is
+    wall.hp = wantTicks * inkedTick + 1;
     const hp = wall.hp;
     const events = stepIdle(sim, Math.round(HELLFIRE_WALL_BURN_SEC / dt) + 30);
     const ticks = burnTicks(events);
-    assert.equal(ticks.length, 3, 'Three burn ticks after the refresh');
-    assert.ok(ticks.every((e) => e.damage === HELLFIRE_LINGER_TICK_DAMAGE + 2), 'Ink amplifies each burn tick');
-    assert.equal(hp - wall.hp, 3 * (HELLFIRE_LINGER_TICK_DAMAGE + 2));
+    assert.equal(ticks.length, wantTicks, 'A full burn after the refresh, one tick a second');
+    assert.ok(ticks.every((e) => e.damage === inkedTick), 'Ink amplifies each burn tick');
+    assert.equal(hp - wall.hp, wantTicks * inkedTick);
   }
   {
     // Lethal burn: the normal break (its Skeleton), every status cleared
@@ -3662,25 +3671,28 @@ function verifyRequiemBoneWallPops(): string {
 
   // 16d. OFF: its linger (REQUIEM_QW_UNLOCK_SEC, while his arms come down) runs the clock on, then no more
   //      pops. Flicking it: his one countdown keeps its progress and never starts ready
-  /** Requiem's linger after it ends: the live ticks his arms are still coming down (skellyHandsLockTimer) */
-  const lingerTicks = (sim: Sim, skelly: Fighter): number => {
+  /** Requiem's linger after it ends: the live ticks his arms are still coming down (skellyHandsLockTimer), and its pops */
+  const lingerTicks = (sim: Sim, skelly: Fighter): { linger: number; popped: number } => {
     const start = sim.getState().tick;
-    stepIdle(sim, 240, () => skelly.skellyHandsLockTimer <= 0);
+    const events = stepIdle(sim, 240, () => skelly.skellyHandsLockTimer <= 0);
     assert.equal(skelly.skellyHandsLockTimer, 0, 'The linger runs out');
     const ticks = sim.getState().tick - start - 1;
     assert.ok(Math.abs(ticks * dt - REQUIEM_QW_UNLOCK_SEC) <= dt + 1e-9, `Lingering REQUIEM_QW_UNLOCK_SEC (${ticks} ticks)`);
-    return ticks;
+    return { linger: ticks, popped: popsIn(events, 0).length };
   };
+  /** Ticks left to the next pop once the clock has run `head` ticks from a full beat */
+  const beatLeft = (head: number): number => interval - (head % interval);
   {
     const { sim, skelly } = popRig(0);
     sim.toggleSkellyRequiem(skelly);
     recordPops(sim, 0, interval * 2);
     sim.toggleSkellyRequiem(skelly);
     assert.equal(skelly.skellyRequiem, false);
-    const linger = lingerTicks(sim, skelly);
+    const { linger, popped } = lingerTicks(sim, skelly);
+    assert.equal(popped, Math.floor(linger / interval), 'On the beat through its linger');
     assert.equal(recordPops(sim, 0, interval * 4).length, 0, 'OFF, its linger over: no pops');
     assert.ok(
-      Math.abs(skelly.skellyRequiemPopTimer - (REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC - linger * dt)) < 1e-9,
+      Math.abs(skelly.skellyRequiemPopTimer - beatLeft(linger) * dt) < 1e-9,
       'A full beat after its last pop, less the linger, held there',
     );
     assert.equal(skelly.skellyRequiemSpawner, null, 'No spawner bound once it is over');
@@ -3691,8 +3703,8 @@ function verifyRequiemBoneWallPops(): string {
     sim.toggleSkellyRequiem(skelly);
     assert.equal(recordPops(sim, 0, part).length, 0);
     sim.toggleSkellyRequiem(skelly);
-    const linger = lingerTicks(sim, skelly);
-    assert.ok(part + linger < interval, 'Not due within the linger');
+    const { linger, popped } = lingerTicks(sim, skelly);
+    assert.equal(popped, Math.floor((part + linger) / interval), 'On the beat through its linger: only if it comes due');
     stepIdle(sim, 120, () => skelly.ultCooldown <= 0);
     assert.equal(recordPops(sim, 0, 30).length, 0, 'No pops while OFF');
     sim.toggleSkellyRequiem(skelly);
@@ -3700,7 +3712,7 @@ function verifyRequiemBoneWallPops(): string {
     const on = sim.getState().tick;
     const pops = recordPops(sim, 0, interval);
     assert.equal(pops.length, 1, 'One pop');
-    const left = interval - part - linger;
+    const left = beatLeft(part + linger);
     assert.equal(pops[0].tick - on, left, `The beat kept its progress: ${left} ticks left, never ready at the toggle`);
   }
   {
@@ -10220,6 +10232,9 @@ export async function main(): Promise<number> {
       verifyProportionalBounceArcs,
     );
     runTest('Back-to-back deterministic replay consistency (fresh vs reset)', verifyDeterministicReplayConsistency);
+    runTest('Tips Level (1 / 2 / 3) defaults, hydration, and pre-allocation filtering', verifyTipsLevelFiltering);
+    runTest('Game Mode setting persistence, legacy migration, and mid-match safety', verifyGameModeSettingPersistenceAndSync);
+    runTest('End-of-game Skelly Belly mass skull cleanup & determinism', verifySkellyEndOfGameMassCleanup);
 
     console.log(`\n  ALL ${results.length}/${results.length} VERIFICATION SUITES PASSED.\n`);
     return 0;

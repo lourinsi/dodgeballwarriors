@@ -1,13 +1,14 @@
 import type { AttackType } from '../engine/types';
 import { BOAR_MUD_PUDDLE_SLOW_MULT, BOAR_RAGE_SIZE_MULT, IRON_HIDE_UP_MOVE_MULT } from '../engine/warriors/constants/boar_skills';
 import { CAT_LEAP_DODGE_HEAL } from '../engine/warriors/constants/cat_skills';
-import { GK_PARRY_MAX_HITS } from '../engine/warriors/constants/gods_knight_skills';
-import { FLICK_SIZE_MULT, INK_SLOW_PER_STACK } from '../engine/warriors/constants/hentopius_skills';
+import { GK_PARRY_MAX_HITS, GODS_HAND_STUN_SEC } from '../engine/warriors/constants/gods_knight_skills';
+import { FLICK_SIZE_MULT, INK_BURST_COUNT, INK_SLOW_PER_STACK } from '../engine/warriors/constants/hentopius_skills';
 import {
   BONE_WALL_MAX_HP,
   BONE_WALL_SPAWN_SKELETONS,
   REQUIEM_SKELETON_SPEED_MULT,
   REQUIEM_SPEED_MULT,
+  SKELETON_MAX_HITS,
 } from '../engine/warriors/constants/skelly_belly_skills';
 import {
   WINION_EYEBALL_HEAL,
@@ -72,7 +73,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     blurbs: {
       q: 'Hairball straight down her lane. Gross, but honest.',
       w: 'Yarnball right behind the Hairball. One-two, meow-meow.',
-      e: `Leaps over everything, +${CAT_LEAP_DODGE_HEAL} HP per attack dodged, and lobs a Yarnball that tangles your feet.`,
+      e: `Leaps over attacks (except God's Hand), +${CAT_LEAP_DODGE_HEAL} HP per attack dodged, and lobs a Yarnball that tangles your feet.`,
     },
   },
   demzo: {
@@ -96,16 +97,16 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     speedLabel: 'Medium',
     role: ROLE_CONTROL,
     blurbs: {
-      q: `Three big U-shaped ink splashes. Every stain: +1 dmg to every hit, and ${Math.round(INK_SLOW_PER_STACK * 100)}% slower legs.`,
+      q: `${INK_BURST_COUNT} big U-shaped ink splashes. Every stain: +1 dmg to every hit, and ${Math.round(INK_SLOW_PER_STACK * 100)}% slower legs.`,
       w: (FLICK_SIZE_MULT as number) > 1 ? 'Flicks the next hit back bigger & faster.' : 'Flicks the next hit right back faster.',
-      e: 'Giant tentacle slaps, then sweeps for seconds.',
+      e: 'Giant tentacle slaps down the lane, then sweeps sideways.',
     },
   },
   boar: {
     emoji: '🐗',
     qIcon: '🟤',
     color: '#b45309',
-    tagline: 'Poop-slinging iron-hide tank',
+    tagline: 'Mud-slinging iron-hide tank',
     speedLabel: 'Slow',
     role: ROLE_TANK,
     blurbs: {
@@ -150,7 +151,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     blurbs: {
       q: 'Throws a holy sword that sticks around. Don\'t step on it.',
       w: `Golden shield parries up to ${GK_PARRY_MAX_HITS} hits (even Hellfire) right back. Rude.`,
-      e: 'Calls upstairs. A giant fist answers and you get stunned & slow.',
+      e: `Calls upstairs. A giant fist answers with a ${GODS_HAND_STUN_SEC}s stun.`,
     },
   },
   witch: {
@@ -177,7 +178,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     role: ROLE_BONE_SUMMONER,
     secondaryRole: ROLE_DEFENDER,
     blurbs: {
-      q: 'Rolls a bone ball down his lane. A tiny swordsman hops out, swings twice at your ankles, then crumbles.',
+      q: `Rolls a bone ball down his lane. A tiny swordsman hops out, swings ${SKELETON_MAX_HITS}x at your ankles, then crumbles.`,
       w: `A ${BONE_WALL_MAX_HP} HP fence of femurs. When it breaks or expires, ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a skeleton pops out' : `${BONE_WALL_SPAWN_SKELETONS} skeletons pop out`}.`,
       e: `Aura farming at ${Math.round(REQUIEM_SPEED_MULT * 100)}% speed. Skulls rise and allied skeletons & shots move ${REQUIEM_SKELETON_SPEED_MULT}x as fast. Hands busy: no Q or W.`,
     },

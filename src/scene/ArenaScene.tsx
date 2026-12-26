@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore } from 'react';
+import { memo, useRef, useSyncExternalStore } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import type { DirectionalLight } from 'three';
 import { courtForFighterCount } from '../engine/court';
@@ -87,7 +87,10 @@ export interface ArenaSceneProps {
   onProjectOverhead?: OverheadPlateProjectHandler;
 }
 
-export function ArenaScene({
+const CANVAS_DPR: [number, number] = [1, 2];
+const CANVAS_GL = { antialias: true, powerPreference: 'high-performance' as const };
+
+export const ArenaScene = memo(function ArenaScene({
   session,
   localTeam = 0,
   onProjectTaunt,
@@ -97,8 +100,8 @@ export function ArenaScene({
   return (
     <Canvas
       shadows="percentage"
-      dpr={[1, 2]}
-      gl={{ antialias: true, powerPreference: 'high-performance' }}
+      dpr={CANVAS_DPR}
+      gl={CANVAS_GL}
       className="block h-full w-full"
     >
       <color attach="background" args={['#1d4338']} />
@@ -118,4 +121,4 @@ export function ArenaScene({
       <SelectStage session={session} />
     </Canvas>
   );
-}
+});

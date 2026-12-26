@@ -4,6 +4,7 @@ import {
   SOLAR_WIND_DURATION_SEC,
   SOLAR_WIND_RADIUS,
   SOLAR_WIND_SHRINK_SEC,
+  SOLAR_WIND_SPEED_MULT,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_COOLDOWN_SEC,
   SUNRAY_DURATION_SEC,
@@ -44,7 +45,7 @@ const SOLAR_WIND_ARMED: ArmedSkillHooks = {
   },
 };
 
-/** E: Sunray - rooted beam (cooldown starts when it ends; cancellable after 0.5s), steered with move input */
+/** E: Sunray - rooted beam (cooldown starts when it ends; cancellable after 1.0s), steered with move input */
 function castSunray(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.sunrayTimer > 0 || fighter.jumpTimer > 0) return false;
   fighter.sunrayTimer = SUNRAY_DURATION_SEC;
@@ -87,7 +88,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'WIND',
     icon: '🌬️',
-    description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball, Hellfire column or Tentacle Slap inside it is slowed 85% and bent out toward the sidelines, and shrinks every ${SOLAR_WIND_SHRINK_SEC}s it stays in. Anything that shrinks too small burns up and is gone (Mr. Eyeball's eyeballs burn at the first shrink); a Skelly Belly Skeleton Ball burns away around its rider, which pops out right there as a full-size Skeleton. A Skelly Belly skeleton that walks in sets it off too, and crawls along 85% slower while it stays inside (the wind does it no damage). Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
+    description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball, Hellfire column or Tentacle Slap inside it is slowed ${Math.round((1 - SOLAR_WIND_SPEED_MULT) * 100)}% and bent out toward the sidelines, and shrinks every ${SOLAR_WIND_SHRINK_SEC}s it stays in. Anything that shrinks too small burns up and is gone (Mr. Eyeball's eyeballs burn at the first shrink); a Skelly Belly Skeleton Ball burns away around its rider, which pops out right there as a full-size Skeleton. A Skelly Belly skeleton that walks in sets it off too, crawling ${Math.round((1 - SOLAR_WIND_SPEED_MULT) * 100)}% slower and shrinking until it burns up. Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
     maxCooldown: SOLAR_WIND_COOLDOWN_SEC,
     castWhileChanneling: true,
     armed: SOLAR_WIND_ARMED,

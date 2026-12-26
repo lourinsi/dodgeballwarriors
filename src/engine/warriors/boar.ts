@@ -141,15 +141,15 @@ function startRage(fighter: FighterState, sim: GameSimulation): boolean {
 
 /**
  * Boar - the tank.
- *  Q Mud Throw (1.0s): 15 dmg mud boulder (auto in Standard mode); larger (0.7 radius), 18 dmg and
+ *  Q Mud Throw (1.0s): 15 dmg mud boulder (auto in Standard mode); larger (0.7 radius), 20 dmg and
  *              aimed straight at the enemy's spot while raging (like a Mr. Eyeball). A raging one leaves
- *              a Mud Puddle where it hits or is blocked (3.0s, no damage, 50% slow).
- *  W Iron Hide (3.0s): toggle armor, on from the start: 10 armor (15 in Classic and 2v2) soaks damage (not slows or interrupts),
+ *              a Mud Puddle where it hits or is blocked (2.0s, no damage, 50% slow).
+ *  W Iron Hide (3.0s): toggle armor, on from the start: 13 armor (15 in Classic and 2v2) soaks damage (not slows or interrupts),
  *              and he stands 1.0 ahead of his baseline while it is on;
  *              emptied it shatters and starts its cooldown (auto re-armed in Standard mode).
  *  E Rage      (7.0s after): swells to 2.5x size, charges to the midline (immune while dashing, and
  *              parrying every attack he runs into, with no limit), strafes it at half speed with a 15 HP damage
- *              shield (20 in Classic and 2v2) and larger aimed mud, then charges home (immune and parrying again).
+ *              shield (18 in Classic and 2v2) and larger aimed mud, then charges home (immune and parrying again).
  *              The press ends every temporary slow on him, and holds off Ink and Poop until he is home; new
  *              slows work on the midline.
  *              Home again he stays swollen, at half speed, for 3.0s. The cooldown starts when Rage ends.

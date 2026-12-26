@@ -94,7 +94,7 @@ function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
 
 /**
  * God's Knight - the holy paladin.
- *  Q Sacred Sword (2.0s): piercing sword (10 dmg first hit, then 3 dps) that plants at the far baseline (1.8s hazard, 3 dps).
+ *  Q Sacred Sword (1.8s): piercing sword (10 dmg first hit, then 3 dps) that plants at the far baseline (1.8s hazard, 3 dps).
  *                          Several swords can be out at once (no waiting for the last one).
  *  W Divine Aegis (5.0s): shield up until the first hit, then a 2s / 3-hit active parry: every projectile
  *                          (including Hellfire columns) is launched diagonally (away from his side) and bounces off the walls.

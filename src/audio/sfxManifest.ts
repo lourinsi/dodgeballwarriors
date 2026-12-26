@@ -182,6 +182,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.65,
     pitchJitter: 0.03,
+    minGapSec: 0.15,
   },
 
   jump_land: {
@@ -191,6 +192,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.55,
     pitchJitter: 0.03,
+    minGapSec: 0.15,
   },
 
   ko: {
@@ -562,6 +564,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Demon_Eat.wav'],
     volume: 0.85,
     pitchJitter: 0.04,
+    minGapSec: 0.15,
   },
 
   /** Hellfire Firestorm ignition */
@@ -666,6 +669,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'sfx',
     clips: ['/sfx/God\'sKnight_Fist.wav'],
     volume: 1,
+    minGapSec: 0.15,
   },
 
   wall_slam: {
@@ -674,6 +678,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/God\'sKnight_Fist.wav'],
     volume: 0.8,
     pitchJitter: 0.12,
+    minGapSec: 0.15,
   },
 
   witch_hurt: {
@@ -923,70 +928,21 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
   },
 };
 
+/**
+ * Core shared cues preloaded on first user interaction. Warrior-specific voice/skill clips
+ * load lazily on first trigger (with immediate synth fallback) to avoid a ~100-WAV fetch/decode storm.
+ */
 export const PRELOAD_COMBAT_CUE_IDS: readonly SoundCueId[] = [
   'throw',
   'hit',
   'dodge',
-  'jump_start',
-  'jump_land',
+  'block',
   'ko',
   'countdown_tick',
   'countdown_go',
   'ui_click',
-  'cat_taunt',
-  'cat_hurt',
-  'cat_jump',
-  'block',
-  'hide_on',
-  'hide_off',
-  'boar_hurt',
-  'boar_taunt',
-  'boar_poop',
-  'sun_hurt',
-  'sun_taunt',
-  'solar_wind_arm',
-  'sun_ray',
-  'solar_wind',
-  'hentopius_hurt',
-  'hentopius_taunt',
-  'ink_spit',
-  'ink_splat',
-  'tentacle_launch',
-  'fastboy_hurt',
-  'fastboy_taunt',
-  'sonic_boom',
-  // 'homing_launch', (Homing Ball retired (archived in skillBank.ts))
-  'quick_step_arm',
-  'quick_step',
-  'stun',
-  'demzo_hurt',
-  'demzo_taunt',
-  'demzo_ember',
-  'soul_eat',
-  'hellfire',
-  'burn_tick',
-  'gk_hurt',
-  'gk_taunt',
-  'gk_sword_throw',
-  'gk_sword_stuck',
-  'gk_aegis_up',
-  'shield_deflect',
-  'gods_hand_call',
-  'gods_hand_warning',
-  'gods_hand_impact',
   'wall_slam',
-  'witch_hurt',
-  'witch_taunt',
-  'winion_summon',
-  'winion_summon_voice',
-  'winion_eyeball',
-  'winion_death',
-  'winion_death_voice',
-  'winion_expire',
-  'witch_regen_start',
-  'witch_regen_voice',
-  'witch_heal_tick',
-  'witch_regen_stop',
+  'stun',
 ];
 
 /** Per-warrior voice lines (hurt grunt + taunt) */

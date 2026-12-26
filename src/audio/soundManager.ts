@@ -27,6 +27,9 @@ const IMA_STEP_TABLE = [
 /** One-shots longer than this are tracked so screen transitions can cut them */
 const LONG_ONE_SHOT_SEC = 1.5;
 
+/** Max non-essential cues triggered from a single simulation batch (prevents audio storms) */
+const MAX_CUES_PER_BATCH = 6;
+
 /**
  * A character never starts a voice line within this long of their last one (barks, grunts
  * and summon chatter queue up behind each other instead of stacking into a wall of voices)
@@ -214,8 +217,19 @@ export class SoundManager {
   ): void {
     let poopCried = false;
     let burnTicked = false;
+    let cuesInBatch = 0;
     // 2v2: the last warrior of a team going down also ends the match; its 'ko' carries the sound
     const matchEnds = events.some((e) => e.type === 'ko');
+    const playLimited = (
+      cueId: SoundCueId,
+      warriorId?: string,
+      team: Team | null = null,
+      force = false,
+    ) => {
+      if (!force && cuesInBatch >= MAX_CUES_PER_BATCH) return;
+      cuesInBatch++;
+      this.playCue(cueId, warriorId, team, force);
+    };
     for (const ev of events) {
       switch (ev.type) {
         case 'throw': {
@@ -272,40 +286,44 @@ export class SoundManager {
         }
 
         case 'bone_wall_hit': {
-          this.playCue('bone_wall_hit', undefined, ev.team);
+          playLimited('bone_wall_hit', undefined, ev.team);
           this.vibrate(18);
           break;
         }
 
         case 'bone_wall_break': {
-          this.playCue('bone_wall_break', undefined, ev.team);
+          if (matchEnds) break;
+          playLimited('bone_wall_break', undefined, ev.team);
           if (!ev.expired) this.vibrate(25);
           break;
         }
 
         case 'skeleton_death': {
-          this.playCue('skeleton_death', undefined, ev.team);
+          if (matchEnds) break;
+          playLimited('skeleton_death', undefined, ev.team);
           break;
         }
 
         case 'requiem_revive': {
-          this.playCue('requiem_revive', undefined, ev.team);
+          playLimited('requiem_revive', undefined, ev.team);
           break;
         }
 
         case 'heaven_ascension': {
-          this.playCue('heaven_ascension', undefined, ev.team);
+          if (matchEnds) break;
+          playLimited('heaven_ascension', undefined, ev.team);
           break;
         }
 
         case 'skull_cremated': {
-          this.playCue('burn_tick', undefined, ev.team);
+          if (matchEnds) break;
+          playLimited('burn_tick', undefined, ev.team);
           break;
         }
 
         case 'winion_summon': {
-          this.playCue('winion_summon', undefined, ev.team);
-          this.playCue('winion_summon_voice', undefined, ev.team);
+          playLimited('winion_summon', undefined, ev.team);
+          playLimited('winion_summon_voice', undefined, ev.team);
           break;
         }
 
@@ -313,11 +331,11 @@ export class SoundManager {
           // Every Mr. Eyeball times out on its own: that gets a faint crack, not the full
           // death sound and voice line (those are for one that took a ball for the Witch)
           if (ev.expired) {
-            this.playCue('winion_expire', undefined, ev.team);
+            if (!matchEnds) playLimited('winion_expire', undefined, ev.team);
             break;
           }
-          this.playCue('winion_death', undefined, ev.team);
-          this.playCue('winion_death_voice', undefined, ev.team);
+          playLimited('winion_death', undefined, ev.team);
+          playLimited('winion_death_voice', undefined, ev.team);
           this.vibrate(20);
           break;
         }

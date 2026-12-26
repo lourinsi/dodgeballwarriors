@@ -466,7 +466,7 @@ export function timedLane(
   return { a, b, from: Math.max(0, timeToArrival - 0.06), to: timeToArrival + staySec, cost, tick };
 }
 
-/** On top of its damage, what a hit that slows (it stuns: stunOnHit) or inks (a permanent stack) is worth avoiding */
+/** On top of its damage, what a hit that stuns (stunOnHit) or inks (a permanent stack) is worth avoiding */
 const SLOW_HIT_COST = 15;
 const INK_HIT_COST = 6;
 

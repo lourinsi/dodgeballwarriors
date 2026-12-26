@@ -428,7 +428,7 @@ export function captureWorld(
       if (Math.abs(proj.z - me.z) < 1.4 && Math.abs(proj.x - me.x) < Math.abs(swordX - me.x)) swordX = proj.x;
       continue;
     }
-    // (a Skeleton Ball is a plain 5-dmg straight shot like any other; its skeleton is tracked below)
+    // (a Skeleton Ball is a plain 15-dmg straight shot like any other; its skeleton is tracked below)
     if (proj.vz === 0) continue;
     if (proj.isStealthEyeball === true && (perception === null || perception.followsEyeball(proj))) {
       scratchFollowed.add(proj);

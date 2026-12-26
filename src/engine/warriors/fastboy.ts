@@ -144,7 +144,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     name: 'Dash Ball',
     attackType: 'projectile',
     shortLabel: 'Dash',
-    description: `Throws a speed ball (${STANDARD_ATTACK_DAMAGE} dmg). ${FASTBOY_DASH_BALL_COOLDOWN_SEC}s cooldown. During Speed of Sound: ${SOS_Q_INTERVAL_SEC}s cooldown, 2x speed, ${SOS_Q_DAMAGE} dmg each, and each one is aimed at where the enemy stands.`,
+    description: `Throws a speed ball (${STANDARD_ATTACK_DAMAGE} dmg). ${FASTBOY_DASH_BALL_COOLDOWN_SEC}s cooldown. During Speed of Sound: ${SOS_Q_INTERVAL_SEC}s cooldown, ${Number((SOS_Q_SPEED / STANDARD_ATTACK_SPEED).toFixed(1))}x speed, ${SOS_Q_DAMAGE} dmg each, and each one is aimed at where the enemy stands.`,
   },
   onPrimary: fireDashBall,
   secondary: {
@@ -169,7 +169,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     extraTags: ['channeling'],
     shortLabel: 'SONIC',
     icon: '⚡',
-    description: `HOLD to charge for at least ${SOS_MIN_CHANNEL_SEC}s (up to ${SOS_CHANNEL_MAX_SEC}s, when it fires by itself): you move at ${Math.round(SOS_CHANNEL_SPEED_MULT * 100)}% speed and cannot cast (except arming Quick Step). Release to go supersonic for as many seconds as you held: ${SOS_MOVE_MULT}x speed, ${SOS_Q_INTERVAL_SEC}s Q cooldown, and 2x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy. Let go before ${SOS_MIN_CHANNEL_SEC}s and nothing happens (no cooldown). When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower for ${SOS_CRAMP_SEC}s. The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts when the supersonic run ends; a charge that fizzles or gets interrupted costs no cooldown.`,
+    description: `HOLD to charge for at least ${SOS_MIN_CHANNEL_SEC}s (up to ${SOS_CHANNEL_MAX_SEC}s, when it fires by itself): you move at ${Math.round(SOS_CHANNEL_SPEED_MULT * 100)}% speed and cannot cast (except arming Quick Step). Release to go supersonic for as many seconds as you held: ${SOS_MOVE_MULT}x speed, ${SOS_Q_INTERVAL_SEC}s Q cooldown, and ${Number((SOS_Q_SPEED / STANDARD_ATTACK_SPEED).toFixed(1))}x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy. Let go before ${SOS_MIN_CHANNEL_SEC}s and nothing happens (no cooldown). When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower for ${SOS_CRAMP_SEC}s. The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts when the supersonic run ends; a charge that fizzles or gets interrupted costs no cooldown.`,
     maxCooldown: FASTBOY_SOS_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'channel',

@@ -3005,8 +3005,11 @@ export function verifyRequiemShotBoost(): string {
     assert.equal(ball.requiemBoostedAt, poppedAt, 'No new pop: it never lost the boost');
     sim.toggleSkellyRequiem(skelly);
     // Requiem Linger: still boosted while his arms come down (REQUIEM_QW_UNLOCK_SEC), never compounding
+    // (held mid-court, so it is still in flight when the linger ends, however long that is)
     const linger = lingerSteps();
+    const holdZ = ball.z;
     for (let i = 0; i < linger; i++) {
+      ball.z = holdZ;
       close(stepMoved(sim, ball), SKELLY_BALL_SPEED * M * DT, `Its linger: still ${M}x as his arms come down (step ${i + 1} of ${linger})`);
     }
     assert.equal(ball.requiemBoostedAt, poppedAt, 'No new pop through its linger');
@@ -3037,7 +3040,12 @@ export function verifyRequiemShotBoost(): string {
     close(speedOf(ball), SKELLY_BALL_SPEED * M, 'It handed back the boosted speed');
     sim.toggleSkellyRequiem(skelly);
     // Through its linger the boost holds; the wind letting go the step it runs out hands back the base speed
-    stepTicks(sim, lingerSteps() - 1);
+    // (the ball held mid-court, so it is still in flight then)
+    const holdZ = ball.z;
+    for (let i = 0; i < lingerSteps() - 1; i++) {
+      ball.z = holdZ;
+      stepTicks(sim, 1);
+    }
     ball.windBaseSpeed = speedOf(ball);
     stepTicks(sim, 1);
     close(speedOf(ball), SKELLY_BALL_SPEED * M, 'Requiem lingering: it hands back the boosted speed');
@@ -3398,7 +3406,10 @@ export function verifyRequiemShotBoost(): string {
     }
     assert.equal(tracker.get(ball.id)?.requiemLevel, 1, 'Lit');
     sim.toggleSkellyRequiem(skelly);
+    // (held mid-court through its linger, so it has room left to roll on as it fades)
+    const holdZ = ball.z;
     for (let i = 0; i < lingerSteps(); i++) {
+      ball.z = holdZ;
       stepTicks(sim, 1);
       tracker.sync(sim.getState(), DT);
       const lv = tracker.get(ball.id);
@@ -4151,7 +4162,8 @@ function verifyRequiemShotEnds(): string {
     demzo.x = lane;
     cat.x = lane;
     boar.x = -lane;
-    const BALL_SPEED = 8;
+    // (a slow ball, so its run fits the court over a long linger too)
+    const BALL_SPEED = 4;
     const gap = (5 + lingerSteps()) * BALL_SPEED * REQUIEM_SKELETON_SPEED_MULT * DT + 6 * BALL_SPEED * DT + BALL_REACH;
     assert.ok(gap < P1_BASELINE_Z - P2_BASELINE_Z - 1, `Its run fits the court (${gap.toFixed(2)})`);
     const ball = ballAt(sim, demzo, lane, cat, gap, BALL_SPEED);
@@ -5073,9 +5085,12 @@ function verifyRequiemPlantedSword(): string {
     const sword = throwSacredSword(sim, gk);
     const OFF_AT = 3;
     const LAPSE = OFF_AT + LINGER;
+    // (held where it was thrown until the linger is over, so it never plants first, however long that is)
+    const holdZ = sword.z;
     const fl = flySword(sim, sword, skelly, (at) => {
+      if (at <= LAPSE) sword.z = holdZ;
       if (at === OFF_AT) sim.toggleSkellyRequiem(skelly);
-    });
+    }, 240 + LAPSE);
     const label = 'A Sacred Sword in flight, Requiem switched OFF';
     assert.equal(skelly.skellyRequiem, false, `${label}: OFF`);
     assert.ok(fl.travel.length >= LAPSE + 2, `${label}: it flies on past its linger (${fl.travel.length} live ticks)`);
@@ -6907,7 +6922,10 @@ export function verifyRequiemSunrayAndLingerFade(): string {
     let poppedInLinger = 0;
     let paidInLinger = 0;
     let liveLingerTicks = 1; // 1st linger tick stepped above
+    // The first orb is kept in flight: over a long linger it would reach the back wall and pay its own end too
+    const orbHoldZ = orb.z;
     for (let guard = 0; guard < LINGER + 30 && liveLingerTicks < LINGER; guard++) {
+      orb.z = orbHoldZ;
       const tickBefore = sim.getState().tick;
       const step = stepTicks(sim, 1);
       if (sim.getState().tick !== tickBefore) liveLingerTicks += 1;
