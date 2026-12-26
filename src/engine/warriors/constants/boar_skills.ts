@@ -27,7 +27,7 @@ export const IRON_HIDE_COOLDOWN_SEC = 3.0;
 /** Armor that soaks damage (slows / interrupts still land); emptied, it shatters */
 export const IRON_HIDE_ARMOR = 10;
 /** Extra Iron Hide armor in a 2v2 or in Classic (once: a Classic 2v2 does not add it twice); none in a 1v1 Auto */
-export const BOAR_IRON_HIDE_ARMOR_BONUS = 5;
+export const BOAR_IRON_HIDE_ARMOR_BONUS = 2;
 /**
  * Distance Boar steps forward (toward the opponent half) when activating Iron Hide: he holds that spot, in
  * front of his team, while it is on, and steps back to his baseline once it shatters or comes off. Never past
@@ -53,7 +53,7 @@ export const BOAR_RAGE_DURATION_SEC = 4.0;
  */
 export const BOAR_RAGE_SHIELD = 15;
 /** Extra Rage armor in a 2v2 or in Classic (once, like BOAR_IRON_HIDE_ARMOR_BONUS); none in a 1v1 Auto */
-export const BOAR_RAGE_ARMOR_BONUS = 5;
+export const BOAR_RAGE_ARMOR_BONUS = 3;
 /**
  * Strafe speed while he holds the midline, x his own (0.5 = half speed, his own bulk; not on the dashes).
  * Pressing Rage ends every temporary slow on him for good and holds the permanent ones (Ink, Poop) off until he
@@ -69,7 +69,7 @@ export const BOAR_RAGE_SWELL_MOVE_SPEED_MULT = 0.5;
 /** Dash speed to the midline and back (immune to damage, slows and knockbacks while dashing) */
 export const BOAR_RAGE_DASH_SPEED = 16;
 /**
- * While dashing (to the midline and back home, not while holding it) he parries every enemy attack he
+ * While dashing (to the midline and back home, not while holding) he parries every enemy attack he
  * runs into, with no limit on how many: shots fly back for his side at this many times their speed...
  */
 export const BOAR_RAGE_DEFLECT_SPEED_MULT = 1.0;

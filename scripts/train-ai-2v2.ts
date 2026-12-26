@@ -61,6 +61,7 @@ import { createEmptyPlayerInput } from '../src/engine/types';
 import type { AiDifficulty, GameplayMode, GameState, PlayerInput, Team } from '../src/engine/types';
 import { getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
 import {
+  averageStick,
   chunked,
   defaultThreads,
   hashString,
@@ -299,7 +300,7 @@ export function collectTeamSamples(jobs: readonly TeamCollectJob[], stride: numb
           buildObservation(view, team, world, obs);
           let builder = builders.get(self.warriorId);
           if (!builder) builders.set(self.warriorId, (builder = new SampleBuilder()));
-          builder.push(obs, trace.want, buttons | (classic ? 8 : 0), (onset ? ONSET_WEIGHT : 1) / keep);
+          builder.push(obs, trace.want, buttons | (classic ? 8 : 0), (onset ? ONSET_WEIGHT : 1) / keep, job.noiseShift);
         }
         return input;
       }),
@@ -676,10 +677,9 @@ function* teamTraining(
     }
     nets = next;
     const frames = [...metrics.values()].reduce((n, mt) => n + mt.frames, 0);
-    const stick = [...metrics.values()].reduce((n, mt) => n + mt.stick, 0) / Math.max(1, metrics.size);
     log(
       `  Round ${round + 1}/${options.rounds}  ${jobs.length} matches · ${frames.toLocaleString('en-US')} frames so far · ` +
-        `stick ${(stick * 100).toFixed(1)}% like the teacher (${((performance.now() - roundStart) / 1000).toFixed(1)}s)`,
+        `stick ${averageStick(metrics)} like the teacher (${((performance.now() - roundStart) / 1000).toFixed(1)}s)`,
     );
   }
 
@@ -864,10 +864,11 @@ export async function main(argv: string[]): Promise<number> {
     for (const r of rows) console.log('  ' + line(r));
     console.log(
       dim(
-        '  STICK / E / Q / W / IDLE: held-out 2v2 frames where the network moves within one notch of the teacher, holds\n' +
-          '  the same button, or holds nothing when the teacher holds nothing. AUTO / CLASSIC: its teams\' win rate against\n' +
-          '  the teacher\'s team, as the teacher → as the 2v2 networks (same games). VS 1V1: its teams played by the 2v2\n' +
-          `  networks against teams played by the 1v1 networks (all at Perfect, both sides): above 50% = better in a 2v2.\n` +
+        '  STICK / E / Q / W / IDLE: 2v2 frames where the network moves within one notch of the teacher, holds the same\n' +
+          '  button, or holds nothing when the teacher holds nothing, in the 1 in 20 matches it never trained on.\n' +
+          '  AUTO / CLASSIC: its teams\' win rate against the teacher\'s team, as the teacher → as the 2v2 networks (same\n' +
+          '  games). VS 1V1: its teams played by the 2v2 networks against teams played by the 1v1 networks (all at\n' +
+          '  Perfect, both sides): above 50% = better in a 2v2.\n' +
           `  ${yellow('yellow')} > 10 points off the teacher, ${red('red')} > 20.`,
       ),
     );

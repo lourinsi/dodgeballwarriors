@@ -157,7 +157,7 @@ With the defaults, a run plays 576 training matches and 360 check matches.
 | Column | Meaning |
 |---|---|
 | FRAMES | 2v2 frames the network trained on |
-| STICK, E, Q, W, IDLE | Share of held-out frames where the network moves within one notch of the teacher, presses the same button, or presses nothing when the teacher presses nothing |
+| STICK, E, Q, W, IDLE | Share of frames where the network moves within one notch of the teacher, presses the same button, or presses nothing when the teacher presses nothing. Only counts the 1 in 20 matches it never trained on |
 | AUTO, CLASSIC | Its teams' win rate against the teacher's team over the same games, written as played by the teacher → played by the 2v2 networks. Close numbers mean a good copy. Yellow means more than 10 points off, red more than 20. |
 | VS 1V1 AUTO, VS 1V1 CLASSIC | Its teams, played by the 2v2 networks, against the other duo played by the 1v1 networks, all on Perfect. Above 50% means the 2v2 networks play a 2v2 better. |
 

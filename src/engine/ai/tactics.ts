@@ -67,6 +67,8 @@ import {
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_SWEEP_HALF_WIDTH,
   TENTACLE_SWEEP_LENGTH,
+  TENTACLE_SWEEP_SEC,
+  TENTACLE_WHIP_APEX_SEC,
   TENTACLE_WINION_ABSORB,
 } from '../warriors/constants/hentopius_skills';
 import {
@@ -151,6 +153,15 @@ export function findActiveBlockerEntity(
     };
   }
   return null;
+}
+
+/**
+ * Whether our blocker (Sacred Aegis) can be left to take a hit landing in `sec`: its parry window is
+ * already over (it soaks the hit) or still open by then (it parries it). In between, the parry would run
+ * out just before the hit. False without a blocker.
+ */
+export function blockerHoldsFor(blocker: Readonly<BlockerEntityRead> | null, sec: number): boolean {
+  return blocker !== null && (blocker.parryTimer <= 0 || blocker.parryTimer > sec + 0.05);
 }
 
 export interface ReflectorEntityRead {
@@ -641,7 +652,7 @@ export function mudPuddleExitX(p: Readonly<MudPuddleRead>, fromX: number, x: num
  * Below this HP floor, Witch steps just outside her Ritual Circle to pause its -2 HP/s self-drain
  * while keeping 100% aimed Hex Bolts and aimed Mr. Eyeball shots.
  */
-export const WITCH_RITUAL_SAFE_HP = 30;
+export const WITCH_RITUAL_SAFE_HP = 20;
 
 export function witchShouldHoldCircle(
   me: Readonly<FighterState>,
@@ -707,15 +718,18 @@ export function godsHandPlan(
 ): GodsHandPlan {
   const edgeX = courtLandmarkX(GODS_HAND_EDGE_X, court);
   const punchAbs = courtLandmarkX(GODS_HAND_PUNCH_X, court);
+  const me = state.fighters[team];
   const foe = state.fighters[team === 0 ? 1 : 0];
   const foeE = loadoutOf(foe).E;
-  // Kits with regular self-root / self-slow / swell states (plus holding God's Hand vs Sun deters Sunray!)
+  // Kits with regular self-root / self-slow / swell states. Against Sun, still look for
+  // edge-punch / sword-pinch traps (and break the stall when trailing on HP) instead of sitting
+  // on God's Hand forever in a mutual standoff.
   const waitForKitWindow =
-    foeE === 'sunray' ||
     foeE === 'requiem' ||
     foeE === 'speed_of_sound' ||
     foeE === 'rage' ||
     foeE === 'hellfire_firestorm';
+  const breakSunStandoff = foeE === 'sunray' && (me.hp + 15 < foe.hp || foe.ultCooldown > 1.0);
 
   // 1. Vulnerable target (rooted, slowed, Requiem/SoS crawling, swollen, digesting, huge):
   //    if near the punch edge, take the 2-unit Edge Punch (+5 wall slam); otherwise offset toward
@@ -768,6 +782,10 @@ export function godsHandPlan(
       const awayFromSword = foeX >= pinchSwordX ? 1 : -1;
       const clampedAim = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + awayFromSword * 0.48 + foeVx * 0.25));
       return { aimX: clampedAim, windowOpen: true, edgeAim: false };
+    }
+    if (breakSunStandoff && Math.abs(foeX) < edgeX) {
+      const leadSun = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + foeVx * GODS_HAND_TELEGRAPH_SEC * 0.55));
+      return { aimX: leadSun, windowOpen: true, edgeAim: false };
     }
   }
 
@@ -872,6 +890,57 @@ export function handEscapeSpots(
     if (Math.abs(spot - handX) >= reach + 0.05) spots.push(spot);
   }
   return spots.sort((a, b) => Math.abs(a - meX) - Math.abs(b - meX));
+}
+
+/** With less room than this to the wall on the near side, a step out of a hazard goes across it instead */
+const HAZARD_STEP_ROOM = 0.9;
+
+/**
+ * Which way to step out of a hazard centered on `hazardX` (a sword planted on our line, an enemy
+ * Sunray's lane): away from it, or across it when the wall on that side is too near.
+ */
+export function hazardStepSide(meX: number, hazardX: number, lo: number, hi: number): -1 | 1 {
+  if (meX >= hazardX) return hi - meX < HAZARD_STEP_ROOM ? -1 : 1;
+  return meX - lo < HAZARD_STEP_ROOM ? 1 : -1;
+}
+
+/**
+ * Where to step to from an enemy Tentacle Slap still thrusting out: past the end of its sweep when the
+ * court and the time allow it (never across its lane: the thrust is coming down it), else just out of
+ * the thrust's lane. Null: it can't reach us, or only its sweep can and no spot clears that in time.
+ */
+export function slapEscapeSpot(
+  me: Readonly<FighterState>,
+  slap: Readonly<Pick<ExtendingSweepThreatRead, 'laneX' | 'halfWidth' | 'elapsed'>>,
+  dodgeMargin: number,
+  lo: number,
+  hi: number,
+): number | null {
+  const lane = slap.laneX;
+  const laneHalf = slap.halfWidth + me.radius + 0.25 + dodgeMargin * 0.3;
+  const sweepReach = TENTACLE_SWEEP_HALF_WIDTH + me.radius + 0.2;
+  const inLane = Math.abs(me.x - lane) < laneHalf;
+  // The sweep will come our way: it reaches TENTACLE_SWEEP_LENGTH either side of the lane
+  const inSweep = Math.abs(me.x - lane) < TENTACLE_SWEEP_LENGTH + sweepReach;
+  const inCourt = (x: number) => x >= lo + 0.2 && x <= hi - 0.2;
+  const speed = Math.max(0.5, me.moveSpeed);
+  // Time until the sweep gets to us (it starts at the apex and slides at a steady pace)
+  const timeLeft =
+    TENTACLE_WHIP_APEX_SEC -
+    slap.elapsed +
+    (TENTACLE_SWEEP_SEC * Math.min(Math.abs(me.x - lane), TENTACLE_SWEEP_LENGTH)) / TENTACLE_SWEEP_LENGTH;
+  const options: number[] = [];
+  for (const side of [-1, 1]) {
+    const x = lane + side * (TENTACLE_SWEEP_LENGTH + sweepReach + 0.1);
+    // Never cross the lane to get there (the thrust is coming down it)
+    const crossesLane = (me.x - lane) * side < 0;
+    if (inCourt(x) && !crossesLane && timeLeft > Math.abs(x - me.x) / speed + 0.1) options.push(x);
+  }
+  if ((inLane || inSweep) && options.length > 0) {
+    return options.reduce((best, x) => (Math.abs(x - me.x) < Math.abs(best - me.x) ? x : best));
+  }
+  if (!inLane) return null;
+  return me.x >= lane ? lane + laneHalf + 0.1 : lane - laneHalf - 0.1;
 }
 
 /** The teacher's steering eases this share of the way to the wanted speed each tick in an emergency */

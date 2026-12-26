@@ -55,7 +55,8 @@ import {
 } from '../warriors/constants/cat_skills';
 import { findSiphonMeal, findSunrayGulpTarget, siphonRangeFor } from '../warriors/demzo';
 import { PLAYABLE_WARRIOR_IDS } from '../warriors/registry';
-import { closestPointOnSunray, fighterSunrayBeam } from '../warriors/sunray';
+import { closestPointOnSunray, fighterSunrayBeam, sunrayHitsBody } from '../warriors/sunray';
+import { sweepReachesBehindDefense } from '../skills/pass1Skills';
 import {
   CRAWL_DROP_SLACK_SEC,
   RAGE_WINDOW_SEC,
@@ -64,6 +65,7 @@ import {
   ballXAfter,
   barrageRunDir,
   bigHitIn,
+  blockerHoldsFor,
   boneWallGuarded,
   coveringBoneWall,
   crawlSpeedMultOf,
@@ -81,6 +83,7 @@ import {
   isBigShot,
   handEscapeSpots,
   hasOwnFlick,
+  hazardStepSide,
   leapClearsUltOf,
   // homingRun, (Homing Ball retired (archived in skillBank.ts))
   hunterAtUs,
@@ -112,6 +115,7 @@ import {
   skeletonLane,
   skeletonsOnTheirWay,
   soonestSkullExpiry,
+  slapEscapeSpot,
   slapLeapNow,
   slapSoakedBy,
   stealthInView,
@@ -144,6 +148,8 @@ const NONE_X = 99;
 const XS = PLAYER_MAX_X;
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const flag = (b: boolean) => (b ? 1 : 0);
+/** The scripted AI's (the teacher's) dodge margin at its best (ai.ts) */
+const DODGE_MARGIN = 0.8;
 
 // =====================================================================================
 // World frame (absolute; captured per AI tick, possibly shown late and misread)
@@ -214,12 +220,14 @@ const W_EPUNISH = 50;
 /** An enemy Hellfire column has yet to pass the line we would hold raging (tactics.fireOnRageLine) */
 const W_FIRERAGE = 51;
 /**
- * An enemy Homing Ball about to surge at us that stopping would not clear, and the way to run
- * from it when running does (tactics.homingRun; 0 = no run clears it). Homing Ball is retired
- * (archived in skillBank.ts): both slots stay in the vector (the trained net's input layout) and always read 0
+ * Two reads for the way out of a hazard (hazardEscapeDir). They took the slots of the retired Homing Ball
+ * (W_HOMRISK / W_HOMDIR, archived in skillBank.ts), so nothing after them moved:
+ * - we stand in the opponent's Sunray, by the teacher's own test (W_ERAYCLR alone also counts a beam that
+ *   a Bone Wall or Winion stops right in front of us), at capture time
+ * - half the width of the opponent's Tentacle Slap thrust (a Solar Wind shrinks it)
  */
-const W_HOMRISK = 52;
-const W_HOMDIR = 53;
+const W_EINRAY = 52;
+const W_ESLAPHALF = 53;
 const W_THREATS = 54;
 /**
  * Per ball: arrival x, time to arrival, half width, wide, damage, homing, raging boulder,
@@ -343,8 +351,9 @@ export function captureWorld(
   out[W_ERAGESH] = enemy.boarRageShield;
   out[W_ERAY] = enemy.sunrayTimer;
   out[W_ERAYX] = enemy.sunrayTimer > 0 ? enemy.sunrayX + aimError : NONE_X;
-  out[W_ERAYCLR] =
-    enemy.sunrayTimer > 0 ? closestPointOnSunray(fighterSunrayBeam(enemy, me, wallHalf), me.x, me.z).distance - me.radius : 9;
+  const ray = enemy.sunrayTimer > 0 ? fighterSunrayBeam(enemy, me, wallHalf) : null;
+  out[W_ERAYCLR] = ray ? closestPointOnSunray(ray, me.x, me.z).distance - me.radius : 9;
+  out[W_EINRAY] = flag(ray !== null && sunrayHitsBody(ray, me.x, me.z, me.radius, DODGE_MARGIN * 0.6));
   out[W_ERAYPUSH] = enemy.sunrayPushTimer;
   out[W_EWIND] = flag(enemy.sunWindArmed);
   const enemyBlocker = findActiveBlockerEntity(state, enemyTeam);
@@ -370,6 +379,7 @@ export function captureWorld(
   out[W_ESLAP] = flag(slap);
   out[W_ESLAPLANE] = slap && enemySlap ? enemySlap.laneX + aimError : NONE_X;
   out[W_ESLAPEL] = slap && enemySlap ? enemySlap.elapsed : 0;
+  out[W_ESLAPHALF] = slap && enemySlap ? enemySlap.halfWidth : 0;
   out[W_ESLAPRES] = flag(enemySlap ? enemySlap.thrustResolved : true);
   out[W_ESLAPTIP] = slap && enemySlap ? enemySlap.tipX + aimError : NONE_X;
   if (slap) out[W_ESLAPSOAK] = flag(slapSoakedBy(state, team, enemySlap));
@@ -436,7 +446,8 @@ export function captureWorld(
   scratchThreats.sort((a, b) => a.tta - b.tta);
   out[W_EBURN] = flag(burn);
   out[W_ESWORDX] = swordX;
-  // Homing Ball retired (archived in skillBank.ts): no ball to run from, so both slots read 0 (kept commented, not deleted):
+  // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted). Its two slots now hold W_EINRAY /
+  // W_ESLAPHALF, so bringing it back takes two new slots, two new inputs and a retrain:
   // const homing = homingRun(
   //   state,
   //   me,
@@ -447,8 +458,6 @@ export function captureWorld(
   // );
   // out[W_HOMRISK] = flag(homing !== null);
   // out[W_HOMDIR] = homing !== null && homing.missBy > 0 ? homing.dir : 0;
-  out[W_HOMRISK] = 0;
-  out[W_HOMDIR] = 0;
 
   // Soul Siphon's view (Demzo): what it would eat (a ball, skeleton, or Cat Yarnball) / gulp right now
   let siphonTarget: Projectile | null = null;
@@ -635,8 +644,8 @@ const SIPHON_SIZE = 2;
  * at its best: a ball counts as "the one to dodge" when it lands within DODGE_CORRIDOR of our
  * body, and a ball's lane is its width plus our body plus LANE_PAD.
  */
-const DODGE_CORRIDOR = 0.45 + 0.8;
-const LANE_PAD = 0.12 + 0.8 * 0.25;
+const DODGE_CORRIDOR = 0.45 + DODGE_MARGIN;
+const LANE_PAD = 0.12 + DODGE_MARGIN * 0.25;
 const DODGE_SIZE = 30;
 const WINION_OBS_SIZE = 3 + WINION_SLOTS * 3 + 3 + WINION_SLOTS * 4;
 /**
@@ -717,6 +726,40 @@ const rel = (x: number, fromX: number) => (x === NONE_X ? 1.5 : clamp((x - fromX
  */
 const AIM_SCALE = 0.6;
 const fine = (dx: number) => clamp(dx / AIM_SCALE, -1.5, 1.5);
+
+/**
+ * Which way the teacher steps out of a hazard while no ball needs dodging, in its order (ai.ts): off an
+ * enemy sword planted on our line, out of an enemy Sunray, then clear of an enemy Tentacle Slap.
+ * -1 left, +1 right; 0: no hazard, or one that our Aegis, Flick, guards or Soul Siphon deals with.
+ */
+function hazardEscapeDir(state: Readonly<GameState>, team: Team, world: Float32Array): -1 | 0 | 1 {
+  const me = state.fighters[team];
+  // Rooted: in our own Sunray (the stick steers the beam), or gulping theirs
+  if (me.sunrayTimer > 0 || me.demzoGulpingSunray) return 0;
+  const { playerMinX: lo, playerMaxX: hi } = aiCourtOf(state);
+  const swordX = world[W_ESWORDX];
+  if (swordX !== NONE_X && Math.abs(swordX - me.x) < GK_SWORD_RADIUS + me.radius + 0.35) {
+    return hazardStepSide(me.x, swordX, lo, hi);
+  }
+  const blocker = findActiveBlockerEntity(state, team);
+  const gulpsRay =
+    me.warriorId === 'demzo' && me.wCooldown <= 0 && me.demzoDigestTimer <= 0;
+  if (world[W_EINRAY] > 0 && blocker === null && !gulpsRay) return hazardStepSide(me.x, world[W_ERAYX], lo, hi);
+  if (
+    world[W_ESLAP] <= 0 ||
+    world[W_ESLAPSOAK] > 0 ||
+    world[W_ESLAPEL] >= TENTACLE_WHIP_APEX_SEC ||
+    (blocker !== null && !sweepReachesBehindDefense(blocker.entity, me.radius)) ||
+    findActiveReflectorEntity(state, team) !== null ||
+    hasOwnFlick(state, team)
+  ) {
+    return 0;
+  }
+  const slap = { laneX: world[W_ESLAPLANE], halfWidth: world[W_ESLAPHALF], elapsed: world[W_ESLAPEL] };
+  const spot = slapEscapeSpot(me, slap, DODGE_MARGIN, lo, hi);
+  if (spot === null || Math.abs(spot - me.x) <= 0.08) return 0;
+  return spot > me.x ? 1 : -1;
+}
 
 /**
  * The network input for `team`: its own fighter read from `state` now, everything else from
@@ -854,12 +897,13 @@ export function buildObservation(
   put(flag(witchHoldsCircle));
   put(me.witchRitualActive ? rel(witchRestX, me.x) : 0);
 
-  // Clock: the scripted teacher's strafing rhythm runs on these, so the network can follow it
+  // Clock: the scripted teacher's strafing rhythm runs on these, so the network can follow it. Every
+  // fighter has its own (ai.ts goes by its id: in 2v2 two teammates share a team, not a rhythm)
   const t = state.tick;
-  put(Math.sin(t * 0.011 + team * 2.3));
-  put(Math.sin(t * 0.041 + team * 1.9));
+  put(Math.sin(t * 0.011 + me.id * 2.3));
+  put(Math.sin(t * 0.041 + me.id * 1.9));
   put(Math.cos(t * 0.019));
-  put(Math.sin(t * 0.085 + team));
+  put(Math.sin(t * 0.085 + me.id));
   put(Math.sin(t * 0.05));
   put((t % 40) / 40);
   // The scripted AI's pressure throw (Classic: a ball every 40 ticks even when not lined up)
@@ -1095,16 +1139,18 @@ export function buildObservation(
   const barrage = world[W_ESOS] > 0;
   put(flag(barrage));
   put(barrage ? barrageRunDir(me.x, me.vx, speed, lo, hi) : 0);
-  // An enemy Homing Ball about to surge at us: keep running, this way (tactics.homingRun). Always 0
-  // now that it is retired (archived in skillBank.ts), kept so the net's input layout does not shift
-  put(world[W_HOMRISK]);
-  put(world[W_HOMDIR]);
   // The God's Hand fist coming down on us: step out this way, the nearer side or up to a wall
   // that clears it (tactics.handEscapeSpots)
   const handSpots =
     world[W_EHAND] > 0
       ? handEscapeSpots(me.x, world[W_EHANDX], world[W_EHANDEDGE], me.radius, court.playerMinX, court.playerMaxX)
       : [];
+  // These two inputs were the retired Homing Ball's (risk, run direction; archived in skillBank.ts):
+  // 1. The way out of a sword, a Sunray or a Tentacle Slap: -1 / +1 when that is the teacher's step now,
+  //    0 otherwise (a fist or a ball to dodge comes first, as in ai.ts, and has its own inputs)
+  put(handSpots.length > 0 || primary >= 0 ? 0 : hazardEscapeDir(state, team, world));
+  // 2. Aegis timing: our raised Aegis still parries or soaks the ball to dodge when it lands (0 without one)
+  put(flag(blockerHoldsFor(myBlocker, primaryTta)));
   put(flag(handSpots.length > 0));
   put(handSpots.length > 0 ? Math.sign(handSpots[0] - me.x) : 0);
   // The teacher's leap reads (tactics.ts), the same for every warrior: our leap used now would
@@ -1458,7 +1504,7 @@ export function buildObservation(
       (primary >= 0 && primaryTta < 0.45) ||
       brake ||
       (barrage && !batsBack) ||
-      (world[W_ERAY] > 0 && world[W_ERAYCLR] <= 0.8 * 0.6) ||
+      (world[W_ERAY] > 0 && world[W_ERAYCLR] <= DODGE_MARGIN * 0.6) ||
       slapNear ||
       handSpots.length > 0 ||
       onSword ||

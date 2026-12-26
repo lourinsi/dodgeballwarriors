@@ -233,6 +233,8 @@ export interface Samples {
   buttons: Uint8Array;
   /** 1 / chance the frame was kept (frames are thinned unequally, this undoes it in the loss) */
   weight: Float32Array;
+  /** The match the frame comes from (its noise shift): the metrics hold whole matches out (HOLDOUT_EVERY) */
+  match: Uint32Array;
 }
 
 export class SampleBuilder {
@@ -241,8 +243,9 @@ export class SampleBuilder {
   move = new Float32Array(4096);
   buttons = new Uint8Array(4096);
   weight = new Float32Array(4096);
+  match = new Uint32Array(4096);
 
-  push(obs: Float32Array, move: number, buttons: number, weight: number): void {
+  push(obs: Float32Array, move: number, buttons: number, weight: number, match: number): void {
     if (this.count === this.move.length) {
       const size = this.move.length * 2;
       const obs16 = new Int16Array(size * OBS_SIZE);
@@ -257,6 +260,9 @@ export class SampleBuilder {
       const wt = new Float32Array(size);
       wt.set(this.weight);
       this.weight = wt;
+      const from = new Uint32Array(size);
+      from.set(this.match);
+      this.match = from;
     }
     const base = this.count * OBS_SIZE;
     for (let j = 0; j < OBS_SIZE; j++) {
@@ -266,6 +272,7 @@ export class SampleBuilder {
     this.move[this.count] = move;
     this.buttons[this.count] = buttons;
     this.weight[this.count] = weight;
+    this.match[this.count] = match;
     this.count += 1;
   }
 
@@ -276,6 +283,7 @@ export class SampleBuilder {
       move: this.move.slice(0, this.count),
       buttons: this.buttons.slice(0, this.count),
       weight: this.weight.slice(0, this.count),
+      match: this.match.slice(0, this.count),
     };
   }
 }
@@ -314,7 +322,7 @@ function collect(jobs: CollectJob[], flatNets: FlatNets | null, stride: number):
           buildObservation(view, team, world, obs);
           let builder = builders.get(me.warriorId);
           if (!builder) builders.set(me.warriorId, (builder = new SampleBuilder()));
-          builder.push(obs, trace.want, buttons | (classic ? 8 : 0), (onset ? ONSET_WEIGHT : 1) / keep);
+          builder.push(obs, trace.want, buttons | (classic ? 8 : 0), (onset ? ONSET_WEIGHT : 1) / keep, job.noiseShift);
         }
         out.push(actorInput(job.actors[team], view, team, teacher, nets));
       }
@@ -339,6 +347,15 @@ export interface TrainJob {
   seed: number;
 }
 
+/**
+ * One in this many of a warrior's matches is held out of its training, for the metrics below. Always whole
+ * matches: neighboring frames are nearly the same, so holding out single frames would test a network on
+ * what it trained on. And the same ones in every round (a round's frames come after the earlier ones, so
+ * a match keeps its place), because each round goes on from the last one's networks.
+ */
+const HOLDOUT_EVERY = 20;
+
+/** (NaN where the held-out matches have no such frame: a tiny run) */
 export interface TrainMetrics {
   frames: number;
   loss: number;
@@ -399,16 +416,19 @@ export function train(job: TrainJob): { flat: Float32Array; metrics: TrainMetric
   };
   const bins = MOVE_BINS.length;
 
-  // 5% of the frames are held out for the metrics
-  const order = Array.from({ length: data.count }, (_, i) => i);
+  const order: number[] = [];
+  const holdout: number[] = [];
+  let match = 0;
+  for (let i = 0; i < data.count; i++) {
+    if (i > 0 && data.match[i] !== data.match[i - 1]) match += 1;
+    (match % HOLDOUT_EVERY === HOLDOUT_EVERY / 2 ? holdout : order).push(i);
+  }
   const shuffle = () => {
     for (let i = order.length - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1));
       [order[i], order[j]] = [order[j], order[i]];
     }
   };
-  shuffle();
-  const holdout = order.splice(0, Math.floor(order.length * 0.05));
 
   const batch = 256;
   const beta1 = 0.9;
@@ -535,7 +555,7 @@ export function train(job: TrainJob): { flat: Float32Array; metrics: TrainMetric
     metrics: {
       frames: data.count,
       loss: lastLoss,
-      stick: stickOk / Math.max(1e-9, stickAll),
+      stick: stickAll ? stickOk / stickAll : NaN,
       ult: held[0] ? heldOk[0] / held[0] : NaN,
       q: held[1] ? heldOk[1] / held[1] : NaN,
       w: held[2] ? heldOk[2] / held[2] : NaN,
@@ -602,7 +622,7 @@ type TaskResult =
   | { kind: 'check'; results: CheckResult[] };
 
 export function samplesBuffers(s: Samples): ArrayBuffer[] {
-  return [s.obs.buffer, s.move.buffer, s.buttons.buffer, s.weight.buffer] as ArrayBuffer[];
+  return [s.obs.buffer, s.move.buffer, s.buttons.buffer, s.weight.buffer, s.match.buffer] as ArrayBuffer[];
 }
 
 function runTask(task: Task): TaskResult {
@@ -732,6 +752,7 @@ export function mergeSamples(parts: readonly Samples[]): Samples {
     move: new Float32Array(count),
     buttons: new Uint8Array(count),
     weight: new Float32Array(count),
+    match: new Uint32Array(count),
   };
   let at = 0;
   for (const p of parts) {
@@ -739,6 +760,7 @@ export function mergeSamples(parts: readonly Samples[]): Samples {
     out.move.set(p.move, at);
     out.buttons.set(p.buttons, at);
     out.weight.set(p.weight, at);
+    out.match.set(p.match, at);
     at += p.count;
   }
   return out;
@@ -764,6 +786,13 @@ function progress(label: string): (done: number, total: number) => void {
 }
 
 const seconds = (since: number) => `${((performance.now() - since) / 1000).toFixed(1)}s`;
+
+/** The networks' average STICK, for a round's line */
+export function averageStick(metrics: ReadonlyMap<string, TrainMetrics>): string {
+  const sticks = [...metrics.values()].map((mt) => mt.stick).filter((v) => !Number.isNaN(v));
+  if (sticks.length === 0) return '-';
+  return `${((100 * sticks.reduce((n, v) => n + v, 0)) / sticks.length).toFixed(1)}%`;
+}
 
 export async function main(argv: string[]): Promise<number> {
   let options: TrainOptions | null;
@@ -843,10 +872,9 @@ export async function main(argv: string[]): Promise<number> {
       flatNets = nextNets;
 
       const frames = [...metrics.values()].reduce((n, mt) => n + mt.frames, 0);
-      const stick = [...metrics.values()].reduce((n, mt) => n + mt.stick, 0) / Math.max(1, metrics.size);
       console.log(
         `  Round ${round + 1}/${opts.rounds}  ${jobs.length} matches · ${frames.toLocaleString('en-US')} frames so far · ` +
-          `stick ${(stick * 100).toFixed(1)}% like the teacher ${dim(`(${seconds(roundStart)})`)}`,
+          `stick ${averageStick(metrics)} like the teacher ${dim(`(${seconds(roundStart)})`)}`,
       );
     }
     if (!flatNets) throw new Error('No networks were trained');
@@ -942,9 +970,10 @@ export async function main(argv: string[]): Promise<number> {
     for (const r of rows) console.log('  ' + line(r));
     console.log(
       dim(
-        '  STICK / E / Q / W / IDLE: held-out frames where the network moves within one notch of the teacher, holds the\n' +
-          '  same button, or holds nothing when the teacher holds nothing. AUTO / CLASSIC: win rate against the teacher,\n' +
-          '  as the teacher → as the network (same games). Close = copied well; ' +
+        '  STICK / E / Q / W / IDLE: frames where the network moves within one notch of the teacher, holds the same\n' +
+          '  button, or holds nothing when the teacher holds nothing, in the 1 in 20 matches it never trained on.\n' +
+          '  AUTO / CLASSIC: win rate against the teacher, as the teacher → as the network (same games). Close = copied\n' +
+          '  well; ' +
           `${yellow('yellow')} > 10 points off, ${red('red')} > 20.`,
       ),
     );

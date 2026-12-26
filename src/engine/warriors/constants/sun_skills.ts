@@ -12,7 +12,7 @@ export const SUN_ORB_COOLDOWN_SEC = 1.0;
  * off for SOLAR_WIND_DURATION_SEC; the cooldown starts when the wind dies down.
  */
 export const SOLAR_WIND_COOLDOWN_SEC = 3.0;
-export const SOLAR_WIND_DURATION_SEC = 2.5;
+export const SOLAR_WIND_DURATION_SEC = 3.0;
 /** Field radius around Sun's center */
 export const SOLAR_WIND_RADIUS = 3.0;
 /** Enemy balls inside the field fly at this share of their speed (85% slower) */
@@ -63,7 +63,7 @@ export const SUNRAY_TICK_SEC = 0.25;
  */
 export const SUNRAY_TICK_DAMAGE = 3;
 export const SUNRAY_TICK_DAMAGE_INCREMENT = 1;
-export const SUNRAY_STEER_SPEED = 6.5;
+export const SUNRAY_STEER_SPEED = 7.0;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */
 export const SUNRAY_HALF_WIDTH = 0.75;
 /** How far in front of Sun's center the beam starts (his hands) */
@@ -82,6 +82,6 @@ export const SUNRAY_LENGTH = 12.2;
  * SUNRAY_BLOCK_SLIDE_SEC slide (no damage while it slides). It cannot be steered for
  * SUNRAY_PUSH_LOCK_SEC from the block.
  */
-export const SUNRAY_PUSH_LOCK_SEC = 0.45;
+export const SUNRAY_PUSH_LOCK_SEC = 0.35;
 export const SUNRAY_BLOCK_SLIDE_SEC = 0.14;
 export const SUNRAY_BLOCK_CLEARANCE = 1.0;

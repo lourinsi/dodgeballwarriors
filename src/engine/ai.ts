@@ -20,9 +20,6 @@ import {
 import {
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_WHIP_APEX_SEC,
-  TENTACLE_SWEEP_HALF_WIDTH,
-  TENTACLE_SWEEP_LENGTH,
-  TENTACLE_SWEEP_SEC,
 } from './warriors/constants/hentopius_skills';
 import { SOS_MIN_CHANNEL_SEC } from './warriors/constants/fastboy_skills';
 import {
@@ -84,6 +81,7 @@ import {
   ballXAfter,
   barrageRunDir,
   bigHitIn,
+  blockerHoldsFor,
   boneWallGuarded,
   catLeapHealOpportunity,
   crawlSpeedMultOf,
@@ -96,6 +94,7 @@ import {
   fireOnRageLine,
   handEscapeSpots,
   hasFighterCastLock,
+  hazardStepSide,
   // homingRun, (Homing Ball retired (archived in skillBank.ts))
   hunterAtUs,
   huntersOut,
@@ -127,6 +126,7 @@ import {
   skeletonLane,
   skellyHandsBusy,
   soonestSkullExpiry,
+  slapEscapeSpot,
   slapLeapNow,
   slapSoakedBy,
   STEALTH_SENSE,
@@ -687,8 +687,7 @@ function scriptedAiInputRaw(
     (myBlocker === null || myBlocker.parryTimer <= 0);
   // The Aegis is still up when a ball `sec` away gets here: a running parry window (its first
   // hit taken) drops when it ends - stepping into a ball that lands just after is eating it
-  const aegisHoldsFor = (sec: number) =>
-    myBlocker !== null && (myBlocker.parryTimer <= 0 || myBlocker.parryTimer > sec + 0.05);
+  const aegisHoldsFor = (sec: number) => blockerHoldsFor(myBlocker, sec);
   // God's Knight vs a raging Boar: a parried boulder carries its damage back (enough to break
   // his Rage shield). Stand where the parry comes down on his huge body: the boulder is aimed
   // at us, so it strikes the shield dead center and the angle is down to where we stand. Human error:
@@ -991,7 +990,6 @@ function scriptedAiInputRaw(
   const slapLaneX = foeSlap ? foeSlap.laneX : opponent.x;
   const slapHalfWidth = foeSlap ? foeSlap.halfWidth : TENTACLE_SLAP_HALF_WIDTH;
   const slapResolved = foeSlap ? foeSlap.thrustResolved : false;
-  const slapLaneHalf = slapHalfWidth + ai.radius + 0.25 + tune.dodgeMargin * 0.3;
   // Our own Winions and Bone Walls standing in his lane soak the thrust for us: it takes two
   // guards (one only halves it)
   const winionSoaksSlap = enemySlap && slapSoakedBy(state, aiTeam, foeSlap);
@@ -1013,28 +1011,7 @@ function scriptedAiInputRaw(
     slapElapsed < TENTACLE_WHIP_APEX_SEC &&
     tickNoise(state.tick >> 6, 41) < tune.leapAccuracy
   ) {
-    const lane = slapLaneX;
-    const sweepReach = TENTACLE_SWEEP_HALF_WIDTH + ai.radius + 0.2;
-    const inLane = Math.abs(ai.x - lane) < slapLaneHalf;
-    // The sweep will come our way: it reaches TENTACLE_SWEEP_LENGTH either side of the lane
-    const inSweep = Math.abs(ai.x - lane) < TENTACLE_SWEEP_LENGTH + sweepReach;
-    const inCourt = (x: number) => x >= laneMin + 0.2 && x <= laneMax - 0.2;
-    const speed = Math.max(0.5, ai.moveSpeed);
-    // Time until the sweep gets to us (it starts at the apex and slides at a steady pace)
-    const timeLeft =
-      TENTACLE_WHIP_APEX_SEC - slapElapsed + (TENTACLE_SWEEP_SEC * Math.min(Math.abs(ai.x - lane), TENTACLE_SWEEP_LENGTH)) / TENTACLE_SWEEP_LENGTH;
-    const options: number[] = [];
-    for (const side of [-1, 1]) {
-      const x = lane + side * (TENTACLE_SWEEP_LENGTH + sweepReach + 0.1);
-      // Never cross the lane to get there (the thrust is coming down it)
-      const crossesLane = (ai.x - lane) * side < 0;
-      if (inCourt(x) && !crossesLane && timeLeft > Math.abs(x - ai.x) / speed + 0.1) options.push(x);
-    }
-    if ((inLane || inSweep) && options.length > 0) {
-      slapEscapeX = options.reduce((best, x) => (Math.abs(x - ai.x) < Math.abs(best - ai.x) ? x : best));
-    } else if (inLane) {
-      slapEscapeX = ai.x >= lane ? lane + slapLaneHalf + 0.1 : lane - slapLaneHalf - 0.1;
-    }
+    slapEscapeX = slapEscapeSpot(ai, foeSlap, tune.dodgeMargin, laneMin, laneMax);
   }
   const slapIncoming = slapEscapeX !== null;
   /** Tentacle Slap E aim: thrust straight at them (a dodge toward center runs into the sweep coming back) */
@@ -1171,13 +1148,9 @@ function scriptedAiInputRaw(
   // } else if (homingRunDir !== null) { (Homing Ball retired (archived in skillBank.ts))
   //   moveX = homingRunDir;
   } else if (swordHazardX !== null && !primaryThreat) {
-    const away = ai.x >= swordHazardX ? 1 : -1;
-    moveX = away === 1 ? (laneMax - ai.x < 0.9 ? -1 : 1) : ai.x - laneMin < 0.9 ? 1 : -1;
+    moveX = hazardStepSide(ai.x, swordHazardX, laneMin, laneMax);
   } else if (inBeam && !primaryThreat && myBlocker === null && !demzoCanGulpRay) {
-    const roomLeft = ai.x - laneMin;
-    const roomRight = laneMax - ai.x;
-    const away = ai.x >= opponent.sunrayX ? 1 : -1;
-    moveX = away === 1 ? (roomRight < 0.9 ? -1 : 1) : roomLeft < 0.9 ? 1 : -1;
+    moveX = hazardStepSide(ai.x, opponent.sunrayX, laneMin, laneMax);
   } else if (
     primaryThreat &&
     aegisHoldsFor(primaryThreat.timeToArrival) &&
@@ -1644,11 +1617,14 @@ function scriptedAiInputRaw(
         // Rage). Otherwise wait it out and beam him once he is home, swollen with no shield.
         const rageWait = enemyRaging && (!boarHolding || !meltsRage);
         // Rooted in the beam he can't step out of a punish: a Rage (aimed boulders) or God's
-        // Hand (it also cuts the beam). Beam while it is on cooldown (a Rage already running is
-        // handled above), not when it could come mid-beam - unless they are slowed themselves.
-        // Human error: weaker AIs beam into it anyway.
+        // Hand (it also cuts the beam). Against God's Hand, break the standoff when GK is far off
+        // (must sprint ~0.45s + 0.50s telegraph), when Sun is trailing on HP, or when Solar Wind
+        // isn't enough to stall forever. Human error: weaker AIs beam into it anyway.
+        const sunStandoffBreak =
+          foeLoadout.E === 'gods_hand' && (dxToOpponent >= 3.5 || ai.hp + 15 < opponent.hp);
         const punishWait =
           !enemyRaging &&
+          !sunStandoffBreak &&
           rootPunishIn(state, opponent) < SUNRAY_DURATION_SEC &&
           !crawling &&
           !desperate &&

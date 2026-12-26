@@ -93,7 +93,7 @@ export const HOMING_BALL: BankedSkill = {
     "A raging Boar holding the midline: on reaching the line it turns 'sideways' and runs along it at HOMING_SIDEWAYS_SPEED until it hits him or the side wall.",
     'Winion-tough: the first Mr. Eyeball it kills halves it, the second stops it (ULT_WINION_ABSORB).',
     'Stun on hit only while FASTBOY_HOMING_STUN_ENABLED (it shipped disabled).',
-    'AI: enemies ran from it (tactics.homingRun, observation slots W_HOMRISK / W_HOMDIR, which still read 0 so the net layout never shifted).',
+    'AI: enemies ran from it (tactics.homingRun, observation slots W_HOMRISK / W_HOMDIR and the two network inputs they fed, all in use for other reads since).',
     "Render: a '!' warning within HOMING_ALERT_DIST of the midline and an orange flare (ProjectilesLayer); launch cue 'homing_launch' (/sfx/FastBoy_BallBoost.wav).",
   ],
   lastReport: 'Fastboy  Homing Ball  POINTS +36 ±3  WIN% 48% → 12%  USES/G 4.5  DMG/G 32.8  DMG/USE 7.4  HIT% 59%  CC S/G 5.0',
@@ -101,6 +101,7 @@ export const HOMING_BALL: BankedSkill = {
     'Constants back into src/engine/warriors/constants/fastboy_skills.ts; the W definition (fireHomingBall) back into src/engine/warriors/fastboy.ts.',
     "Uncomment the blocks marked 'Homing Ball replaced by Fartboy' in simulation.ts (steerHoming + its imports), ai.ts / ai/tactics.ts / ai/observation.ts / ai/policyNet.ts (homingRun, homingRead), ProjectilesLayer.tsx / projectileVisuals.tsx (model, '!' alert, flare), sfxManifest.ts (homing_launch) and scripts/skill-sim.ts (slotOfShot).",
     "Restore extraProjectileVisuals: ['fastboy_homing'] on FASTBOY_WARRIOR.",
+    'Its two network inputs now carry the way out of a hazard and the Aegis timing (ai/observation.ts): give it two new world slots and two new inputs (OBS_SIZE + 2), then npm run train and npm run train:2v2.',
   ],
 };
 
