@@ -25,7 +25,7 @@ export const BOAR_MUD_PUDDLE_SLOW_MULT = 0.5;
 /** W Iron Hide (toggle): the cooldown starts when it shatters */
 export const IRON_HIDE_COOLDOWN_SEC = 3.0;
 /** Armor that soaks damage (slows / interrupts still land); emptied, it shatters */
-export const IRON_HIDE_ARMOR = 10;
+export const IRON_HIDE_ARMOR = 13;
 /** Extra Iron Hide armor in a 2v2 or in Classic (once: a Classic 2v2 does not add it twice); none in a 1v1 Auto */
 export const BOAR_IRON_HIDE_ARMOR_BONUS = 2;
 /**

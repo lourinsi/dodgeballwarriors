@@ -21,8 +21,8 @@ import type { GameSimulation } from '../simulation';
 import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types';
 
 /**
- * Q is locked only while God's Hand is being cast (`castLock`). Divine Aegis does not block it, and
- * swords already out (flying or planted) do not either: several can be on the court at once.
+ * God's Knight's Sacred Sword (Q) can be cast freely even while God's Hand or Divine Aegis is active.
+ * Only a generic external castLock (never God's Hand) blocks it; several swords can be out at once.
  */
 function canThrowSword(fighter: FighterState, sim: GameSimulation): boolean {
   return !sim.hasCastLock(fighter.id);
@@ -80,7 +80,14 @@ const DIVINE_AEGIS_ARMED: ArmedSkillHooks = {
 
 /** E: God's Hand - spawns a `detached` SkillEntity (`canceler` tag) at the enemy baseline at his x */
 function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
-  if (sim.hasCastLock(fighter.id) || fighter.jumpTimer > 0) return false;
+  const existing = sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'gods_hand', true);
+  if (
+    sim.hasCastLock(fighter.id) ||
+    fighter.jumpTimer > 0 ||
+    (existing !== undefined && (existing.state !== 'fading' || existing.data.cooldownStarted === false))
+  ) {
+    return false;
+  }
   sim.startGodsHand(fighter);
   return true;
 }
@@ -93,9 +100,9 @@ function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
  *                          (including Hellfire columns) is launched diagonally (away from his side) and bounces off the walls.
  *                          Independent of Q (he keeps throwing behind it); the cooldown
  *                          starts when it drops.
- *  E God's Hand   (4.5s after cast): fist strikes the enemy baseline at your x. Center = slam
- *                          (12 dmg + stun and slow); near an edge = a 2-unit punch at that edge
- *                          that hurls a target into the far wall (+5), or whiffs.
+ *  E God's Hand   (5.0s after cast): fist strikes the enemy baseline at your x while you stay free to
+ *                          move and cast Q / W. Center = slam (12 dmg + 2s true stun); near an edge =
+ *                          a 2-unit punch at that edge that hurls a target into the far wall (+5 + stun), or whiffs.
  */
 export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
   id: 'gods_knight',
@@ -136,7 +143,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     shortLabel: 'HAND',
     icon: '✊',
     description:
-      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the enemy baseline at your x. You keep moving at full speed while you cast. If it lands on a fighter, it cannot be blocked or dodged, even by a leap, and brings Cat back to the ground. Center = slam (${GODS_HAND_DAMAGE} dmg + ${GODS_HAND_STUN_SEC}s ${GODS_HAND_STUN_ENABLED ? 'stun (locks abilities)' : 'slow'} and slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (${GODS_HAND_DAMAGE} + ${GODS_HAND_WALL_DAMAGE} wall slam, plus the same stun and slow), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown once the cast finishes.`,
+      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the enemy baseline at your x. You keep moving at full speed and can freely cast Sacred Sword (Q) and Divine Aegis (W) while it resolves. If it lands on a fighter, it cannot be blocked or dodged, even by a leap, and brings Cat back to the ground. Center = slam (${GODS_HAND_DAMAGE} dmg + ${GODS_HAND_STUN_SEC}s ${GODS_HAND_STUN_ENABLED ? 'true stun (locks movement and abilities)' : 'stun'}). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (${GODS_HAND_DAMAGE} + ${GODS_HAND_WALL_DAMAGE} wall slam, plus the same stun), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown once the cast finishes.`,
     maxCooldown: GODS_HAND_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'skill',

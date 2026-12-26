@@ -121,8 +121,9 @@ export function threatOnSelf(state: Readonly<GameState>, self: Readonly<FighterS
   return 0;
 }
 
-/** `enemy` can barely step aside (a beam, a move lock, a gulp, a crawl), read on the match's own slots */
+/** `enemy` can barely step aside (stunned, a beam, a move lock, a gulp, a crawl), read on the match's own slots */
 function pinnedInMatch(state: Readonly<GameState>, enemy: Readonly<FighterState>): boolean {
+  if (enemy.statuses.stunned > 0) return true;
   if (state.fightersHud[enemy.id]?.boarRaging) return false;
   const hooks = state.fighterHooks?.[enemy.id];
   return (
@@ -175,6 +176,7 @@ export function mostUrgentThreat(state: Readonly<GameState>, self: Readonly<Figh
  */
 export function calmFor(state: Readonly<GameState>, view: Readonly<GameState>, self: Readonly<FighterState>): boolean {
   if (
+    self.statuses.stunned > 0 ||
     self.knockbackTimer > 0 ||
     self.boarBrawlTimer > 0 ||
     self.demzoGulpingSunray ||

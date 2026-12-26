@@ -5,7 +5,7 @@
  */
 
 /** Q Sacred Sword */
-export const GK_SWORD_COOLDOWN_SEC = 2.0;
+export const GK_SWORD_COOLDOWN_SEC = 1.8;
 /** Its first hit in flight deals this... */
 export const GK_SWORD_HIT_DAMAGE = 10;
 /** ...after that (and once planted) 3 damage, at most once per second of contact (3 dps) */
@@ -43,7 +43,7 @@ export const GK_PARRY_SEC = 2.0;
  * every parried ball / Hellfire column, blocked Tentacle Slap or Sunray block is one hit)
  */
 export const GK_PARRY_MAX_HITS = 3;
-export const GK_DEFLECT_SPEED_MULT = 1.0;
+export const GK_DEFLECT_SPEED_MULT = 1.25;
 /**
  * A parried ball is launched diagonally across the court, away from the side GK stands on
  * (dead center: away from where it struck the shield), and bounces off the side walls.
@@ -59,27 +59,27 @@ export const GK_PARRY_OFFSET_DEG = 8;
  */
 export const GK_PARRY_SWING_SEC = 0.32;
 
-/** E God's Hand: cooldown starts when the cast finishes (0.75s cast + 4.5s CD = 5.25s cycle) */
+/** E God's Hand: cooldown starts when the cast finishes (0.75s cast + 5.0s CD = 5.75s cycle) */
 export const GODS_HAND_COOLDOWN_SEC = 5.0;
 export const GODS_HAND_DAMAGE = 12;
-/** On hit: locks the target's abilities and slows them for this long (also interrupts channels) */
+/** On hit: true stun locking both movement and abilities for this long (also interrupts channels) */
 export const GODS_HAND_STUN_SEC = 2.0;
 export const GODS_HAND_STUN_ENABLED = true;
 /**
- * Timeline: GK raises both arms (RAISE, the fist charges in the sky and the rune builds on
- * the enemy baseline), then launches the hand (LAUNCH). The hand lands TELEGRAPH_SEC after
- * the cast starts; his Q / W wait a beat longer (CAST). He keeps moving at full speed.
+ * Timeline: the fist charges in the sky and the rune builds on the enemy baseline (RAISE),
+ * then launches (LAUNCH). The hand lands TELEGRAPH_SEC after the cast starts, and the cooldown
+ * starts at CAST. God's Knight moves at full speed and can freely cast Q / W throughout.
  * 2v2: a Skelly Belly teammate's Requiem in effect hurries the launch alone, REQUIEM_SKELETON_SPEED_MULT
  * times as fast (LAUNCH / that while it stays in effect: godsHandTiming.ts); RAISE, CAST and the cooldown
  * never change, and the hand still lingers LINGER once it lands.
  */
 export const GODS_HAND_RAISE_SEC = 0.25;
-export const GODS_HAND_LAUNCH_SEC = 0.25;
+export const GODS_HAND_LAUNCH_SEC = 0.20;
 export const GODS_HAND_TELEGRAPH_SEC = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC;
 export const GODS_HAND_CAST_SEC = GODS_HAND_TELEGRAPH_SEC + 0.25;
 /** How long the hand lingers (visual) after it lands */
 export const GODS_HAND_LINGER_SEC = 0.6;
-export const GODS_HAND_RADIUS = 1.15;
+export const GODS_HAND_RADIUS = 1.30;
 export const GODS_HAND_EDGE_X = 2.75;
 /** Edge punch: fist lands at +-3.4 with a 2-unit-wide hitbox (target radius added on top) */
 export const GODS_HAND_PUNCH_X = 3.4;

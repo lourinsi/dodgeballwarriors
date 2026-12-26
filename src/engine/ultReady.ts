@@ -22,7 +22,7 @@ export function isUltActive(
         e.ownerId === (fighter.id ?? fighter.team) &&
         e.skillId === loadout.E.skillId &&
         e.state !== 'expired' &&
-        e.state !== 'fading',
+        (e.state !== 'fading' || e.data.cooldownStarted === false),
     );
     const hasCastLock = hooks ? hooks.castLock : fighter.gkCastTimer > 0;
     if (hasActiveUltEntity || hasCastLock) return true;

@@ -19,13 +19,13 @@ export const CAT_LEAP_COOLDOWN_SEC = 3.0;
 export const CAT_LEAP_DURATION_SEC = 1.0;
 export const CAT_LEAP_PEAK_HEIGHT = 3.5;
 /** HP restored for each unique enemy attack dodged during Cat Leap */
-export const CAT_LEAP_DODGE_HEAL = 2;
+export const CAT_LEAP_DODGE_HEAL = 1;
 
 /**
  * E Tangled Yarn Patch: at the top of the leap she lobs a yarnball (over everything on the court)
  * at where the enemy stands; it unravels there into a patch on the floor. The enemy standing in it
  * moves at CAT_YARN_PATCH_SLOW_MULT of their speed and takes CAT_YARN_PATCH_DPS. Divine Aegis or
- * Flick can intercept the lob at impact, but not the grounded patch; Soul Siphon can consume only
+ * Flick sends the lob back as a Yarnball at impact, but not the grounded patch; Soul Siphon can consume only
  * the airborne lob.
  * Court props do not intercept the targeted lob; a newer patch from the same Cat replaces the old one.
  * 2v2: under a Skelly Belly teammate's Requiem the patch lying there pops his Skeletons, as his Bone Walls

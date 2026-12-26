@@ -29,6 +29,7 @@ import {
   PLAYER_MIN_X,
   SIMULATION_STEP_SEC,
   STANDARD_ATTACK_RADIUS,
+  STANDARD_ATTACK_DAMAGE,
   STANDARD_ATTACK_SPEED,
   SLOW_SPEED_MULT,
 } from '../src/engine/constants';
@@ -424,8 +425,14 @@ const downs = (events: readonly SimEvent[]): DownEvent[] =>
   events.filter((e): e is DownEvent => e.type === 'fighter_down');
 
 /** Everything a replay must reproduce: the full network snapshot plus the step's events */
+/** Keys in name order: a field set again after a snapshot moves to the end of its object, which is no difference in play */
+function sortedKeys(_key: string, value: unknown): unknown {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
 function digestOf(sim: Sim, events: readonly SimEvent[]): string {
-  return createHash('sha1').update(JSON.stringify(sim.exportSnapshot())).update(JSON.stringify(events)).digest('hex');
+  return createHash('sha1').update(JSON.stringify(sim.exportSnapshot(), sortedKeys)).update(JSON.stringify(events)).digest('hex');
 }
 
 function assertSameRun(a: readonly string[], b: readonly string[], label: string): void {
@@ -5492,7 +5499,7 @@ function playGodsHand(opts: {
   let skulls: SkullMarker[] = [];
   let goneAt = 0;
   for (let guard = 0; guard < 2000; guard++) {
-    if (goneAt > 0 && !sim.hasCastLock(gk.id) && sim.getState().skellyBounces.length === 0) break;
+    if (goneAt > 0 && !sim.getState().fightersHud[gk.id].ultActive && sim.getState().skellyBounces.length === 0) break;
     if (sim.getState().hitstopTimer <= 0) opts.before?.(sim, skelly, at + 1);
     const tick = sim.getState().tick;
     const rng = sim.getState().rngState;
@@ -5501,7 +5508,8 @@ function playGodsHand(opts: {
     if (sim.getState().tick === tick) continue;
     at += 1;
     const draws = drawsBetween(rng, sim.getState().rngState);
-    trace.push([sim.hasCastLock(gk.id), gk.ultCooldown]);
+    assert.equal(sim.hasCastLock(gk.id), false, "God's Hand never applies a castLock");
+    trace.push([sim.getState().fightersHud[gk.id].ultActive, gk.ultCooldown]);
     const landing = step.find((e): e is HandImpactEvent => e.type === 'gods_hand_impact' && e.team === gk.team);
     const hand = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'gods_hand', true);
     if (at === 1) assert.ok(hand, "God's Knight cast God's Hand");
@@ -5614,14 +5622,14 @@ function assertHandRead(play: HandPlay, label: string): void {
   }
 }
 
-/** God's Knight's cast lock and cooldown, tick for tick as with Requiem OFF: GODS_HAND_CAST_SEC, then GODS_HAND_COOLDOWN_SEC */
+/** God's Knight's ultActive window and cooldown, tick for tick as with Requiem OFF: GODS_HAND_CAST_SEC, then GODS_HAND_COOLDOWN_SEC */
 function assertCastAsEver(on: HandPlay, off: HandPlay, label: string): void {
   const n = Math.ceil(GODS_HAND_CAST_SEC / DT) + 5;
   assert.ok(on.trace.length >= n && off.trace.length >= n, `${label}: followed past his cast`);
-  assert.deepEqual(on.trace.slice(0, n), off.trace.slice(0, n), `${label}: his cast lock and ult cooldown tick for tick as with Requiem OFF`);
-  const held = off.trace.findIndex(([lock]) => !lock);
-  assert.ok(held > 0, `${label}: his cast lock holds, then releases`);
-  close(held * DT, GODS_HAND_CAST_SEC, `${label}: his cast lock holds GODS_HAND_CAST_SEC`, DT + 1e-9);
+  assert.deepEqual(on.trace.slice(0, n), off.trace.slice(0, n), `${label}: his active cast window and ult cooldown tick for tick as with Requiem OFF`);
+  const held = off.trace.findIndex(([active]) => !active);
+  assert.ok(held > 0, `${label}: his active cast window holds, then starts cooldown`);
+  close((held + 1) * DT, GODS_HAND_CAST_SEC, `${label}: his cast window holds GODS_HAND_CAST_SEC`, DT + 1e-9);
   close(off.trace[held][1], GODS_HAND_COOLDOWN_SEC, `${label}: then his cooldown starts at GODS_HAND_COOLDOWN_SEC`, DT + 1e-9);
 }
 
@@ -7934,8 +7942,7 @@ export function verifyBoarRageSlows(): string {
     const [boar, hen] = [f[boarId], f[1 - boarId]];
     hen.x = PLAYER_MIN_X;
     close(speedOf(sim, boar), FIGHTER_MOVE_SPEED, 'Calm and clean: full speed');
-    sim.stun(boar, oldSlow, boar.x, boar.z);
-    boar.statuses.stunned = 0;
+    sim.applyStatus(boar, 'slowed', oldSlow);
     boar.inkStacks = 3;
     const inkOf = (stacks: number) => 1 - Math.min(INK_MAX_SLOW, INK_SLOW_PER_STACK * stacks);
     close(speedOf(sim, boar), FIGHTER_MOVE_SPEED * SLOW_SPEED_MULT * inkOf(3), 'A slow and Ink on him');
@@ -7949,18 +7956,25 @@ export function verifyBoarRageSlows(): string {
     assert.equal(sim.getState().fightersHud[boarId].slowed, false, 'HUD: not slowed');
     close(speedOf(sim, boar), FIGHTER_MOVE_SPEED, 'Nothing slows him on the dash');
     sim.stun(boar, 2, boar.x, boar.z);
-    assert.equal(boar.statuses.slowed, 0, 'Nor can anything land then');
+    assert.equal(boar.statuses.stunned, 0, 'Nor can a stun land then');
+    assert.equal(boar.statuses.slowed, 0, 'Nor can a slow land then');
 
-    // In the middle: his own bulk, and slows again
+    // In the middle: his own bulk, slows, and true stuns again
     toMiddle(sim, boar);
     close(speedOf(sim, boar), HOLD, 'Half speed holding the line');
     assert.equal(sim.getState().fightersHud[boarId].slowed, false, 'His bulk is no debuff');
-    sim.stun(boar, 0.2, boar.x, boar.z);
+    sim.applyStatus(boar, 'slowed', 0.2);
     assert.ok(boar.statuses.slowed > 0, 'A slow lands on him there');
     close(speedOf(sim, boar), HOLD * SLOW_SPEED_MULT, '...and works, on top');
     assert.equal(sim.getState().fightersHud[boarId].slowed, true, 'HUD: slowed');
     stepTicks(sim, 15);
     close(speedOf(sim, boar), HOLD, 'It runs out there too');
+    sim.stun(boar, 0.2, boar.x, boar.z);
+    assert.ok(boar.statuses.stunned > 0 && boar.statuses.slowed === 0, 'A true stun lands on him there without slowed');
+    close(speedOf(sim, boar), 0, 'True stun immobilizes him on the midline');
+    assert.equal(sim.getState().fightersHud[boarId].stunned, true, 'HUD: stunned');
+    stepTicks(sim, 15);
+    close(speedOf(sim, boar), HOLD, 'Full midline speed returns when stun ends');
     const puddle = { id: 999, ownerTeam: hen.team, x: 0, z: boar.z, timer: 1 };
     puddlesOf(sim).push(puddle);
     liveTick(sim);
@@ -8467,6 +8481,76 @@ export function verifyCatLeapSlows(): string {
   return 'the press ends a stun slow & cramp; base speed (or boosted) in the air; only Ink & Poop back, on the landing tick; HUD, both sides, replays';
 }
 
+/** Cat's Tangled Yarn lob, stopped by an Aegis or a Flick as it lands, comes back at her side as a Yarnball and leaves no patch */
+export function verifyYarnLobReturn(): string {
+  const yarnOf = (sim: Sim, team: Team) => sim.getState().projectiles.filter((p) => p.visualType === 'cat_yarn' && p.ownerTeam === team);
+  /** Cat (slot 1) lobs at the defender in slot 0, whose defense is up as it lands */
+  const land = (lineup: readonly [string, string] | Lineup, defenderX: number, catX: number) => {
+    const sim = new GameSimulation(lineup as readonly [string, string]);
+    sim.reset(lineup as readonly [string, string], 'playing', 'classic');
+    sim.drainEvents();
+    const f = sim.getState().fighters.map((_, slot) => sim.getFighterById(slot as 0 | 1 | 2 | 3));
+    const cat = f.find((x) => x.warriorId === 'cat')!;
+    const by = f[0];
+    by.x = defenderX;
+    cat.x = catX;
+    if (f.length > 2) for (const x of f) if (x !== by && x !== cat) x.x = -Math.sign(defenderX || 1) * 4.5;
+    by.wCooldown = by.throwLockout = 0;
+    stepTicks(sim, 1, { 0: PRESS_W });
+    scenarioPrivates(sim).throwCatYarnLob(cat);
+    cat.yarnPatchX = clampX(by.x);
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 90 && yarnOf(sim, by.team).length === 0 && cat.yarnPatchTimer <= 0; i++) events.push(...stepTicks(sim, 1));
+    return { sim, by, cat, events, back: yarnOf(sim, by.team) };
+  };
+  const clampX = (x: number) => Math.max(-ARENA_HALF_WIDTH + CAT_YARN_PATCH_HALF_WIDTH, Math.min(ARENA_HALF_WIDTH - CAT_YARN_PATCH_HALF_WIDTH, x));
+  const assertReturned = (r: ReturnType<typeof land>, label: string) => {
+    assert.equal(r.back.length, 1, `${label}: one Yarnball comes back`);
+    assert.equal(r.events.filter((e) => e.type === 'yarn_patch').length, 0, `${label}: no patch lands`);
+    assert.equal(r.cat.yarnPatchTimer, 0, `${label}: no patch left`);
+    assert.equal(r.by.yarnTangled, false, `${label}: not tangled`);
+    assert.equal(ownerSlotOf(r.back[0]), r.by.id, `${label}: the defender's own shot now`);
+    assert.equal(r.back[0].damage, STANDARD_ATTACK_DAMAGE, `${label}: a standard Yarnball`);
+    assert.ok(Math.sign(r.back[0].vz) === Math.sign(r.cat.z - r.by.z), `${label}: toward Cat's side`);
+  };
+
+  // Divine Aegis, center and both sides: angled as its parry of any other ball, one parry hit used
+  for (const x of [0, 2.5, -2.5]) {
+    const r = land(['gods_knight', 'cat'], x, x);
+    const label = `Aegis at x ${x}`;
+    assertReturned(r, label);
+    const ball = r.back[0];
+    close(Math.hypot(ball.vx, ball.vz), STANDARD_ATTACK_SPEED * GK_DEFLECT_SPEED_MULT, `${label}: a parry's speed`);
+    const deg = (Math.atan2(Math.abs(ball.vx), Math.abs(ball.vz)) * 180) / Math.PI;
+    assert.ok(deg >= GK_PARRY_BASE_DEG - 1e-6, `${label}: a parry's angle (${deg.toFixed(1)})`);
+    if (x !== 0) assert.equal(Math.sign(ball.vx), -Math.sign(x), `${label}: away from the side he stands on`);
+    const aegis = r.sim.skillEntities.findActiveByOwnerAndSkill(0, 'divine_aegis');
+    assert.equal(aegis?.data.parryHits, 1, `${label}: one parry hit`);
+  }
+
+  // Flick: back at Cat, wherever she stands, and it hits her
+  {
+    const r = land(['hentopius', 'cat'], 1, -1.5);
+    assertReturned(r, 'Flick');
+    assert.ok(r.back[0].vx < 0, 'Flick: at Cat');
+    const hp = r.cat.hp;
+    stepUntil(r.sim, 120, () => r.cat.hp < hp);
+    assert.ok(r.cat.hp < hp, 'Flick: it hits her');
+  }
+
+  // 2v2: owned by the defender's slot, so it can hit either enemy
+  assertReturned(land(['gods_knight', 'cat', 'boar', 'witch'], 1, 1), '2v2 Aegis');
+
+  // With no defense up the patch lands as ever
+  {
+    const { sim, f } = duelRig(['gods_knight', 'cat']);
+    scenarioPrivates(sim).throwCatYarnLob(f[1]);
+    stepUntil(sim, 90, () => f[1].yarnPatchTimer > 0);
+    assert.ok(f[1].yarnPatchTimer > 0 && yarnOf(sim, 0).length === 0, 'Undefended: a patch, nothing sent back');
+  }
+  return "Aegis angled at center & both sides (1 parry hit), Flick back at Cat (hits her), 2v2 owner slot, undefended patch unchanged";
+}
+
 /**
  * 30. Boar's Rage (E) parries every enemy attack he runs into, charging in and charging home (not holding
  * the line), with no limit on how many: shots flip to his side at BOAR_RAGE_DEFLECT_SPEED_MULT on the
@@ -8684,6 +8768,9 @@ export function verifyBoarRageParry(expectedSpeedMult: number = BOAR_RAGE_DEFLEC
     assert.equal(parries(events).length, 1, 'The lob is batted off');
     assert.equal(events.filter((e) => e.type === 'yarn_patch').length, 0, 'No patch lands');
     assert.equal(f[1].yarnPatchTimer, 0);
+    const back = sim.getState().projectiles.filter((p) => p.visualType === 'cat_yarn' && p.ownerTeam === 0);
+    assert.equal(back.length, 1, 'Sent back as one Yarnball of his');
+    assert.ok(back[0].vz < 0 && Math.abs(back[0].vx) > 0.1, 'At an angle, toward Cat');
   }
 
   // 2v2 Requiem: an enemy's boost stripped, his own side's applied, his slot on the return

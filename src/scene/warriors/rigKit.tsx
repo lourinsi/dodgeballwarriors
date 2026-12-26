@@ -260,6 +260,8 @@ export function WarriorShell({
   const elevatedRef = useRef<Group>(null);
   const bodyPivotRef = useRef<Group>(null);
   const stunRef = useRef<Group>(null);
+  const stunFloorRef = useRef<Mesh>(null);
+  const slowRef = useRef<Group>(null);
   const burnRef = useRef<Group>(null);
   const ultFloorRef = useRef<Group>(null);
   const ultPulseMatRef = useRef<MeshBasicMaterial>(null);
@@ -416,20 +418,43 @@ export function WarriorShell({
       }
     }
 
-    // ---- Dizzy stars while slowed (God's Hand / blocked slap) ----
+    // ---- Distinct CC indicators: true stun (golden electric stars + floor lock ring) vs slow (violet halo) ----
+    const isKo = fighter.hp <= 0;
+    const isStunned = fighter.statuses.stunned > 0 && !isKo;
+    const slowedOnly = !isStunned && isSlowed(fighter) && !isKo;
+    const scaleY = fighter.warriorId === 'demzo' ? siphonScale(fighter.siphonStacks) : 1;
+
     const stun = stunRef.current;
     if (stun) {
-      const slowed = isSlowed(fighter) && fighter.hp > 0;
-      stun.visible = slowed;
-      if (slowed) {
-        stun.rotation.y = t * 5.5;
-        stun.position.y = 1.62 * (fighter.warriorId === 'demzo' ? siphonScale(fighter.siphonStacks) : 1) + Math.sin(t * 7) * 0.04;
+      stun.visible = isStunned;
+      if (isStunned) {
+        stun.rotation.y = t * 8.5;
+        stun.position.y = 1.66 * scaleY + Math.sin(t * 10) * 0.045;
+        const pulse = 1 + Math.sin(t * 16) * 0.08;
+        stun.scale.set(pulse, pulse, pulse);
+      }
+    }
+    const stunFloor = stunFloorRef.current;
+    if (stunFloor) {
+      stunFloor.visible = isStunned;
+      if (isStunned) {
+        const pulse = 1 + Math.sin(t * 14) * 0.07;
+        stunFloor.scale.set(pulse, pulse, 1);
+        stunFloor.rotation.z = -t * 3.2;
+      }
+    }
+    const slow = slowRef.current;
+    if (slow) {
+      slow.visible = slowedOnly;
+      if (slowedOnly) {
+        slow.rotation.y = t * 2.4;
+        slow.position.y = 1.56 * scaleY + Math.sin(t * 4.5) * 0.03;
       }
     }
 
     const burn = burnRef.current;
     if (burn) {
-      const burning = fighter.hellfireBurnTimer > 0 && fighter.hp > 0;
+      const burning = fighter.hellfireBurnTimer > 0 && !isKo;
       burn.visible = burning;
       if (burning) {
         burn.rotation.y = t * 1.6;
@@ -439,11 +464,10 @@ export function WarriorShell({
     }
 
     // ---- Shared state ----
-    const isKo = fighter.hp <= 0;
-    const speedNorm = fighter.moveSpeed > 0 ? Math.min(1, Math.abs(fighter.vx) / fighter.moveSpeed) : 0;
+    const speedNorm = !isStunned && fighter.moveSpeed > 0 ? Math.min(1, Math.abs(fighter.vx) / fighter.moveSpeed) : 0;
     // Rig faces +Z locally; team 0 is rotated by PI so its local +X is world -X
-    const strafe = fighter.moveSpeed > 0 ? (fighter.vx / fighter.moveSpeed) * (team === 0 ? -1 : 1) : 0;
-    const taunting = (fighter.tauntTimer > 0 || selectHovered) && !isKo;
+    const strafe = !isStunned && fighter.moveSpeed > 0 ? (fighter.vx / fighter.moveSpeed) * (team === 0 ? -1 : 1) : 0;
+    const taunting = (fighter.tauntTimer > 0 || selectHovered) && !isKo && !isStunned;
     const tauntProgress = selectHovered
       ? (t * 0.85) % 1
       : taunting
@@ -451,12 +475,12 @@ export function WarriorShell({
         : 0;
     const hurt = fighter.hitFlashTimer > 0 && !isKo;
     const throwProg =
-      fighter.throwAnimTimer > 0 ? fighter.throwAnimTimer / THROW_ANIM_DURATION_SEC : 0;
+      !isStunned && fighter.throwAnimTimer > 0 ? fighter.throwAnimTimer / THROW_ANIM_DURATION_SEC : 0;
     const throwPunch = Math.sin(throwProg * Math.PI);
     // Caster turn-around pose (Fastboy's retired Fartboy used it; none does now): swing round to face his own baseline while it
     // lasts, then back. Turned away, a throw comes straight out of his backside: no arm swing (the
     // body still pumps with the throw)
-    const turnTarget = !isKo && state.fighterHooks[slot]?.pose === 'turnAround' ? Math.PI : 0;
+    const turnTarget = !isKo && !isStunned && state.fighterHooks[slot]?.pose === 'turnAround' ? Math.PI : 0;
     turnYawRef.current += (turnTarget - turnYawRef.current) * Math.min(1, delta * 16);
     if (Math.abs(turnTarget - turnYawRef.current) < 1e-3) turnYawRef.current = turnTarget;
     const armPunch = turnYawRef.current > Math.PI / 2 ? 0 : throwPunch;
@@ -467,7 +491,7 @@ export function WarriorShell({
 
     // ---- Elevation: jump height + stride bob + taunt hop ----
     const strideBob =
-      !airborne && !isKo
+      !airborne && !isKo && !isStunned
         ? speedNorm > 0.06
           ? Math.abs(Math.sin(t * 16)) * 0.09 * speedNorm
           : Math.sin(t * 3.1 + team) * 0.022
@@ -477,13 +501,22 @@ export function WarriorShell({
       elevatedRef.current.position.y = fighter.y + strideBob + tauntHop;
     }
 
-    // ---- Body pivot: squash/stretch, bank, throw lean, leap flip, taunt twirl ----
+    // ---- Body pivot: squash/stretch, bank, throw lean, leap flip, taunt twirl, stunned slump ----
     const body = bodyPivotRef.current;
     if (body) {
       if (isKo) {
         body.position.y = 0.2;
         body.rotation.set(-Math.PI * 0.44, baseRotationY, 0);
         body.scale.set(1, 1, 1);
+      } else if (isStunned) {
+        const dazePitch = 0.16 + Math.sin(t * 11) * 0.05;
+        const dazeYaw = Math.cos(t * 6.5) * 0.1;
+        const dazeRoll = Math.sin(t * 7.5) * 0.15;
+        const hitWobble = hurt ? Math.sin(fighter.hitFlashTimer * 45) * 0.14 : 0;
+        const showcaseYaw = stageYaw + turntable.yaw[slot];
+        body.position.y = -0.04;
+        body.rotation.set(dazePitch + hitWobble, baseRotationY + dazeYaw + showcaseYaw, dazeRoll);
+        body.scale.set(1.04, 0.94, 1.04);
       } else {
         const jumpPitch = airborne && jumpProg > 0 ? Math.sin(jumpProg * Math.PI * 2) * -0.28 : 0;
         const tauntSpin = taunting
@@ -525,17 +558,25 @@ export function WarriorShell({
     const head = refs.head.current;
     const headBase = head && base.get(head);
     if (head && headBase) {
-      const tilt = taunting ? Math.sin(t * 14) * 0.18 : Math.sin(t * 2.5 + team) * 0.04;
-      head.rotation.set(
-        headBase.rotation.x + (airborne ? -0.18 : 0) + (isKo ? 0.25 : 0),
-        headBase.rotation.y,
-        headBase.rotation.z + tilt,
-      );
+      if (isStunned) {
+        head.rotation.set(
+          headBase.rotation.x + 0.24,
+          headBase.rotation.y + Math.cos(t * 7.5) * 0.2,
+          headBase.rotation.z + Math.sin(t * 9.5) * 0.24,
+        );
+      } else {
+        const tilt = taunting ? Math.sin(t * 14) * 0.18 : Math.sin(t * 2.5 + team) * 0.04;
+        head.rotation.set(
+          headBase.rotation.x + (airborne ? -0.18 : 0) + (isKo ? 0.25 : 0),
+          headBase.rotation.y,
+          headBase.rotation.z + tilt,
+        );
+      }
     }
 
     // ---- Ears ----
-    const earWiggle = taunting ? Math.sin(t * 24) * 0.24 : Math.sin(t * 3.8) * 0.05;
-    const earBack = airborne ? -0.22 : hurt ? -0.3 : 0;
+    const earWiggle = isStunned ? Math.sin(t * 16) * 0.12 : taunting ? Math.sin(t * 24) * 0.24 : Math.sin(t * 3.8) * 0.05;
+    const earBack = isStunned ? -0.35 : airborne ? -0.22 : hurt ? -0.3 : 0;
     for (const [ref, side] of [
       [refs.earL, 1],
       [refs.earR, -1],
@@ -561,6 +602,9 @@ export function WarriorShell({
       if (isKo) {
         dx = -0.4;
         out = 0.9;
+      } else if (isStunned) {
+        dx = -0.22 + Math.sin(t * 8 + side) * 0.08;
+        out = 0.55;
       } else if (airborne) {
         dx = -0.6;
         out = 0.22;
@@ -581,7 +625,7 @@ export function WarriorShell({
       arm.rotation.set(b.rotation.x + dx, b.rotation.y, b.rotation.z + out * side);
     }
 
-    // ---- Legs / feet: walk cycle, mid-air tuck ----
+    // ---- Legs / feet: walk cycle, mid-air tuck, immobilized on stun ----
     const walk = Math.sin(t * 16) * 0.42 * speedNorm;
     for (const [ref, phase] of [
       [refs.footL, 1],
@@ -592,6 +636,9 @@ export function WarriorShell({
       if (!foot || !b) continue;
       if (isKo) {
         foot.rotation.set(b.rotation.x - 0.3, b.rotation.y, b.rotation.z);
+        foot.position.copy(b.position);
+      } else if (isStunned) {
+        foot.rotation.copy(b.rotation);
         foot.position.copy(b.position);
       } else if (airborne) {
         foot.rotation.set(b.rotation.x + 0.55, b.rotation.y, b.rotation.z);
@@ -635,13 +682,13 @@ export function WarriorShell({
         held.position.set(basePos.x, basePos.y, basePos.z);
         held.rotation.y = 0;
         const ready = fighter.throwAnimTimer <= 0.02;
-        held.visible = !isKo && state.status === 'playing' && ready;
+        held.visible = !isKo && !isStunned && state.status === 'playing' && ready;
       }
     }
 
     // ---- Expression swaps ----
-    if (refs.face.current) refs.face.current.visible = !isKo && !(hurt && refs.faceHurt.current);
-    if (refs.faceHurt.current) refs.faceHurt.current.visible = hurt;
+    if (refs.face.current) refs.face.current.visible = !isKo && !((hurt || isStunned) && refs.faceHurt.current);
+    if (refs.faceHurt.current) refs.faceHurt.current.visible = (hurt || isStunned) && !isKo;
     if (refs.faceKo.current) refs.faceKo.current.visible = isKo;
 
     // ---- Hit flash across every lit material ----
@@ -798,6 +845,18 @@ export function WarriorShell({
         />
       </mesh>
 
+      <mesh ref={stunFloorRef} position={[0, 0.036, 0]} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
+        <ringGeometry args={[shadowRadius + 0.08, shadowRadius + 0.22, 6]} />
+        <meshBasicMaterial
+          color="#facc15"
+          transparent
+          opacity={0.88}
+          depthWrite={false}
+          blending={AdditiveBlending}
+          toneMapped={false}
+        />
+      </mesh>
+
       {ultSignal && (
         <group ref={ultFloorRef} position={[0, 0.032, 0]} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
           <mesh>
@@ -863,20 +922,33 @@ export function WarriorShell({
             </mesh>
           </group>
         )}
-        <group ref={stunRef} position={[0, 1.62, 0]} visible={false}>
-          {[0, 1, 2].map((i) => (
-            <mesh
-              key={i}
-              position={[Math.cos((i / 3) * Math.PI * 2) * 0.36, 0, Math.sin((i / 3) * Math.PI * 2) * 0.36]}
-              rotation={[0.4, (i / 3) * Math.PI * 2, 0]}
-            >
-              <octahedronGeometry args={[0.075, 0]} />
-              <meshStandardMaterial color="#fde047" emissive="#facc15" emissiveIntensity={1.4} />
-            </mesh>
-          ))}
+        <group ref={stunRef} position={[0, 1.66, 0]} visible={false}>
+          {[0, 1, 2, 3].map((i) => {
+            const angle = (i / 4) * Math.PI * 2;
+            return (
+              <mesh
+                key={i}
+                position={[Math.cos(angle) * 0.4, (i % 2 === 0 ? 0.04 : -0.04), Math.sin(angle) * 0.4]}
+                rotation={[0.45, angle, 0.35]}
+              >
+                <octahedronGeometry args={[0.09, 0]} />
+                <meshStandardMaterial color="#fef08a" emissive="#facc15" emissiveIntensity={2.0} />
+              </mesh>
+            );
+          })}
           <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.36, 0.012, 6, 32]} />
-            <meshBasicMaterial color="#c4b5fd" transparent opacity={0.6} depthWrite={false} />
+            <torusGeometry args={[0.4, 0.02, 8, 36]} />
+            <meshBasicMaterial color="#fde047" transparent opacity={0.92} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
+          </mesh>
+          <mesh rotation={[Math.PI / 2 + 0.24, 0, 0.24]}>
+            <torusGeometry args={[0.37, 0.015, 8, 32]} />
+            <meshBasicMaterial color="#e879f9" transparent opacity={0.85} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
+          </mesh>
+        </group>
+        <group ref={slowRef} position={[0, 1.56, 0]} visible={false}>
+          <mesh rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.32, 0.014, 6, 32]} />
+            <meshBasicMaterial color="#a78bfa" transparent opacity={0.55} depthWrite={false} />
           </mesh>
         </group>
         <group ref={burnRef} position={[0, 0.08, 0]} visible={false}>

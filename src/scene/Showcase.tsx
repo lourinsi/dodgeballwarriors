@@ -253,10 +253,6 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           // God's Hand: raise the arms, then launch (stretched to span the whole cast)
           const castAge = since * 1.4;
           if (e.id === 'gods_knight') {
-            const castLeft = Math.max(0, GODS_HAND_CAST_SEC - castAge);
-            state.fighterHooks[team].castLock = castLeft > 0;
-            state.fighterHooks[team].castLockRemaining = castLeft;
-            if (castLeft > 0) state.fighterHooks[team].pose = 'cast';
             const handSnap: SkillEntitySnapshot = {
               id: 1,
               skillId: 'gods_hand',
@@ -275,7 +271,7 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
               cancelled: false,
               links: { linkedEntityId: null },
               hitTargetIds: [],
-              data: { edge: 0, resolved: castAge >= GODS_HAND_TELEGRAPH_SEC, hit: false },
+              data: { edge: 0, resolved: castAge >= GODS_HAND_TELEGRAPH_SEC, hit: false, cooldownStarted: castAge >= GODS_HAND_CAST_SEC },
             };
             state.skillEntities.push(handSnap);
           }

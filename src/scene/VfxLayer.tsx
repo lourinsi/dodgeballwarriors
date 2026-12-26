@@ -588,7 +588,15 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'stun': {
-            spawnRing('hit', ev.x, 1.6, ev.z, 0.2, 1.0, 0.22, '#c4b5fd');
+            if (ev.stunned) {
+              spawnRing('hit', ev.x, 1.6, ev.z, 0.2, 1.35, 0.28, '#fde047');
+              spawnRing('hit', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.35, 1.4, 0.26, '#e879f9');
+              if (!lessAnim) {
+                spawnSparks(ev.x, 1.5, ev.z, 10, 1.6, 3.8, 3.2, 0.14, 0.34, ['#fde047', '#facc15', '#f0abfc', '#ffffff']);
+              }
+            } else {
+              spawnRing('hit', ev.x, 1.6, ev.z, 0.2, 1.0, 0.22, '#c4b5fd');
+            }
             break;
           }
 

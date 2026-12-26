@@ -34,6 +34,7 @@ import {
 } from './observation';
 import { currentMoveSpeed } from '../movement';
 import {
+  abilityLockTime,
   easeStick,
   eyeballFollowed,
   findActiveCancelerThreat,
@@ -627,6 +628,12 @@ export function runPolicy(
     world = mem.frames[(mem.head - 1 - delay + mem.frames.length * 2) % mem.frames.length];
   }
   mem.lastTime = state.timeRemaining;
+
+  // True stun: mask all movement and Q/W/E actions (perception frames above stay fresh for wake-up)
+  if (abilityLockTime(me) > 0) {
+    mem.qHeld = false;
+    return { moveX: 0, ult: false, taunt, q: false, w: false };
+  }
 
   // Think
   buildObservation(state, team, world, mem.obs, mem.reads);

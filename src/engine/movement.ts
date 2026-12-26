@@ -55,7 +55,7 @@ export function currentMoveSpeed(
   fighter: Readonly<FighterState>,
   hooks?: Readonly<FighterHookSummary>,
 ): number {
-  if (fighter.demzoGulpingSunray || hooks?.moveLock) return 0;
+  if (fighter.demzoGulpingSunray || fighter.statuses.stunned > 0 || hooks?.moveLock) return 0;
   const debuffed = !ignoresSlows(fighter);
   const hookMult = hooks ? (debuffed || hooks.speedMultiplier >= 1 ? hooks.speedMultiplier : 1) : 1;
   const slowed =

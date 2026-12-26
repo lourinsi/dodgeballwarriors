@@ -1181,23 +1181,11 @@ export const GODS_HAND_SKILL: SkillDefinition = {
       edge,
       resolved: false,
       hit: false,
+      cooldownStarted: false,
     };
 
-    // Caster locks & prayer pose (no moveLock: caster moves at full speed while Q/W/E wait out cast)
-    sim.skillEntities.setLock({
-      sourceEntityId: entity.id,
-      targetId: entity.ownerId,
-      castLock: true,
-      remainingSec: GODS_HAND_CAST_SEC,
-      startUltCooldownOnRelease: true,
-    });
-    sim.skillEntities.setPose({
-      sourceEntityId: entity.id,
-      targetId: entity.ownerId,
-      pose: 'cast',
-      priority: 3,
-      remainingSec: GODS_HAND_CAST_SEC,
-    });
+    // God's Hand executes independently on its own entity timer: no castLock or blocking pose
+    // so God's Knight can freely move and cast Sacred Sword (Q) and Divine Aegis (W) from 0.00s.
 
     sim.emitEvent({
       type: 'gods_hand_start',
@@ -1209,9 +1197,15 @@ export const GODS_HAND_SKILL: SkillDefinition = {
   },
 
   onTick(entity: SkillEntity, dt: number, sim: GameSimulation): void {
+    // Cooldown starts at GODS_HAND_CAST_SEC on the unhurried cast clock (never hurried by Requiem)
+    if (!entity.data.cooldownStarted && entity.elapsed >= GODS_HAND_CAST_SEC - 1e-6) {
+      entity.data.cooldownStarted = true;
+      const owner = sim.getFighterById(entity.ownerId);
+      owner.ultCooldown = owner.ultMaxCooldown;
+    }
     if (entity.state !== 'startup') return;
     // A Skelly Belly teammate's Requiem (2v2), ON this tick, hurries the fall alone: never the raise,
-    // the cast lock or the cooldown (godsHandTiming.ts)
+    // the cast window or the cooldown (godsHandTiming.ts)
     advanceGodsHandFall(entity, dt, sim.requiemShotMult(entity.ownerTeam));
     if (godsHandProgressAge(entity.elapsed, entity.data) >= GODS_HAND_TELEGRAPH_SEC - 1e-6) {
       entity.state = 'active';
@@ -1255,14 +1249,19 @@ export const GODS_HAND_SKILL: SkillDefinition = {
   },
 
   onCancel(entity: SkillEntity, reason: SkillCancelReason, sim: GameSimulation): void {
-    if (reason !== 'round_reset' && reason !== 'owner_death') {
+    if (reason !== 'round_reset' && reason !== 'owner_death' && !entity.data.cooldownStarted) {
+      entity.data.cooldownStarted = true;
       const owner = sim.getFighterById(entity.ownerId);
       owner.ultCooldown = owner.ultMaxCooldown;
     }
   },
 
-  onExpire(_entity: SkillEntity, _sim: GameSimulation): void {
-    // Ult cooldown was already triggered when the 0.75s castLock released (or on early cancel)
+  onExpire(entity: SkillEntity, sim: GameSimulation): void {
+    if (!entity.data.cooldownStarted) {
+      entity.data.cooldownStarted = true;
+      const owner = sim.getFighterById(entity.ownerId);
+      owner.ultCooldown = owner.ultMaxCooldown;
+    }
   },
 };
 

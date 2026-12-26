@@ -33,7 +33,7 @@ import {
   SIPHON_STANDARD_MAX_HP,
 } from './warriors/constants/demzo_skills';
 import {
-  GODS_HAND_CAST_SEC,
+  GK_SWORD_RADIUS,
   GODS_HAND_TELEGRAPH_SEC,
   GODS_HAND_EDGE_X,
   GODS_HAND_PUNCH_HALF_WIDTH,
@@ -94,6 +94,7 @@ import {
   fireOnRageLine,
   handEscapeSpots,
   hasFighterCastLock,
+  hasPendingGodsHand,
   hazardStepSide,
   // homingRun, (Homing Ball retired (archived in skillBank.ts))
   hunterAtUs,
@@ -433,7 +434,7 @@ function computeAiInputRaw(
     ai.tauntCooldown <= 0 && ai.tauntTimer <= 0 && (justLandedHit || stylishMidAirDodge) ? TAUNT_CYCLE : null;
   const policyInput = computePolicyPlayerInput(state, aiTeam, difficulty, taunt);
   const input = policyInput ?? computeHeuristicAiInput(state, aiTeam, dt, difficulty);
-  if (abilityLockTime(ai) > 0) return { ...input, ult: false, q: false, w: false };
+  if (abilityLockTime(ai) > 0) return { ...input, moveX: 0, ult: false, q: false, w: false };
   return input;
 }
 
@@ -529,6 +530,10 @@ function scriptedAiInputRaw(
 
   const ai = state.fighters[aiTeam];
   const abilityLocked = abilityLockTime(ai) > 0;
+  if (abilityLocked) {
+    if (trace) trace.want = 0;
+    return createEmptyPlayerInput();
+  }
   const opponentTeam: Team = aiTeam === 0 ? 1 : 0;
   const opponent = state.fighters[opponentTeam];
   // The court this match is played on: exactly the 1v1 constants, or a 2v2 view's wider court (its
@@ -551,6 +556,8 @@ function scriptedAiInputRaw(
   const foeCanceler = findActiveCancelerThreat(state, opponentTeam);
   const myCastLock = hasFighterCastLock(state, aiTeam);
   const foeCastLock = hasFighterCastLock(state, opponentTeam);
+  const myHandPending = hasPendingGodsHand(state, aiTeam);
+  const foeHandPending = hasPendingGodsHand(state, opponentTeam);
   const dxToOpponent = Math.abs(ai.x - opponent.x);
   const opponentAirborne = opponent.jumpTimer > 0.2;
   /** One deterministic roll per ~0.5s window, so lower difficulties hesitate with skills */
@@ -1025,7 +1032,9 @@ function scriptedAiInputRaw(
     aiLoadout.Q === 'sacred_sword' &&
     aiLoadout.E === 'gods_hand' &&
     ai.ultCooldown <= 1.2 &&
-    !myCastLock
+    !myCastLock &&
+    !myHandPending &&
+    opponent.statuses.stunned <= 0
   ) {
     let swordX: number | null = null;
     for (const p of state.projectiles) {
@@ -1327,7 +1336,7 @@ function scriptedAiInputRaw(
     let desiredX = opponent.x * 0.3 + patrol * 0.95 + organicOffset * 0.6;
     const punishesRootedSun =
       opponent.sunrayTimer > 0 &&
-      ((aiLoadout.E === 'gods_hand' && ai.ultCooldown <= 0 && !myCastLock && (!inBeam || myBlocker !== null)) ||
+      ((aiLoadout.E === 'gods_hand' && ai.ultCooldown <= 0 && !myCastLock && !myHandPending && (!inBeam || myBlocker !== null)) ||
         (aiLoadout.E === 'tentacle_slap' && ai.ultCooldown <= 0 && mySlap === null && (!inBeam || deflecting)) ||
         (aiLoadout.E === 'rage' && ai.ultCooldown <= 0.25));
     if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun' && !punishesRootedSun) {
@@ -1414,7 +1423,7 @@ function scriptedAiInputRaw(
       desiredX = lanes.reduce((best, x) => (Math.abs(x - ai.x) < Math.abs(best - ai.x) ? x : best), opponent.x);
     } else if (aiLoadout.E === 'sunray' && ai.ultCooldown <= 0 && !myCastLock) {
       desiredX = opponent.x;
-    } else if (aiLoadout.E === 'gods_hand' && ai.ultCooldown <= 0 && !myCastLock && (gkPlan.windowOpen || desperate)) {
+    } else if (aiLoadout.E === 'gods_hand' && ai.ultCooldown <= 0 && !myCastLock && !myHandPending && (gkPlan.windowOpen || desperate)) {
       // Line up the tactical God's Hand (wall seal, edge punch, sword pinch, or vulnerable target)
       desiredX = gkPlan.aimX;
     } else if (opponentPinned) {
@@ -1748,9 +1757,9 @@ function scriptedAiInputRaw(
         break;
       }
       case 'gods_hand': {
-        // God's Hand: full-speed cast (locks Q/W for GODS_HAND_CAST_SEC), hits airborne targets too
-        // (swatting Cat out of Cat Leap), cancels channels (Sunray, Requiem, Speed of Sound charge),
-        // and seals wall / sword escapes via gkPlan.
+        // God's Hand: non-blocking cast (GK moves at full speed and can freely cast Q/W while it
+        // resolves), hits airborne targets too (swatting Cat out of Cat Leap), cancels channels
+        // (Sunray, Requiem, Speed of Sound charge), and seals wall / sword escapes via gkPlan.
         const edgeX = courtLandmarkX(GODS_HAND_EDGE_X, court);
         const punchX = ai.x < 0 ? -courtLandmarkX(GODS_HAND_PUNCH_X, court) : courtLandmarkX(GODS_HAND_PUNCH_X, court);
         const predictedX = opponent.x + opponent.vx * 0.3;
@@ -1770,14 +1779,6 @@ function scriptedAiInputRaw(
           gkPunchX !== null &&
           Math.abs(ai.x) >= edgeX &&
           Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.8;
-        // Only hold for defense if casting would lock out a needed Divine Aegis right as an unavoidable ball arrives
-        const needsAegisNow =
-          myBlocker === null &&
-          ai.wCooldown <= GODS_HAND_CAST_SEC &&
-          primaryThreat !== null &&
-          !primaryThreat.proj.unblockableByShield &&
-          dodgeFails &&
-          primaryThreat.timeToArrival < GODS_HAND_CAST_SEC + 0.1;
         // A raging Boar: the hand barely dents his Rage shield - parry his mud back into him
         // instead, and only follow up with the hand once a parried ball has cracked the shield,
         // while he holds the line and the fist still lands before the Rage runs out
@@ -1788,14 +1789,19 @@ function scriptedAiInputRaw(
             rageLeft < GODS_HAND_TELEGRAPH_SEC + 0.15);
         const optimistic = tickNoise(state.tick >> 5, 79) < tune.badTiming;
         const worthCasting = gkPlan.windowOpen || trapPunch || edgePunch || desperate || optimistic;
+        const aegisCoversThreat =
+          imminentHit &&
+          primaryThreat !== null &&
+          !primaryThreat.proj.unblockableByShield &&
+          (myBlocker !== null || (hasAegisKit && ai.wCooldown <= 0 && !gkSavesAegis));
         useUlt =
           ready &&
           !rageHold &&
           !myCastLock &&
-          !needsAegisNow &&
+          !myHandPending &&
           worthCasting &&
           (gkPlantX !== null ? trapPunch || crawling : slamLined || edgePunch || trapPunch || crawling) &&
-          !imminentHit &&
+          (!imminentHit || aegisCoversThreat) &&
           skillRoll(37);
         break;
       }
@@ -1810,7 +1816,7 @@ function scriptedAiInputRaw(
             opponent.demzoHellfireCastTimer > 0 ||
             state.projectiles.some((p) => p.ownerTeam !== aiTeam && p.burnShared === true));
         // Lane attacks that ignore the Winion: Tentacle Slap and God's Hand
-        const laneSkillActive = foeSlap !== null || foeCastLock || foeCanceler !== null;
+        const laneSkillActive = foeSlap !== null || foeCastLock || foeHandPending || foeCanceler !== null;
         const laneSkillReady =
           (foeLoadout.E === 'tentacle_slap' || foeLoadout.E === 'gods_hand') &&
           (opponent.ultCooldown <= 1.2 || laneSkillActive);
@@ -1935,11 +1941,15 @@ function scriptedAiInputRaw(
     // (Skeleton Ball is a plain straight throw: aimed like any ball, since a miss lets out no Skeleton;
     // raging Boar's Mud Throw aims itself at the opponent from any lane)
     (aiLoadout.Q === 'sacred_sword'
-      ? // Sacred Sword (2.0s cooldown): aim it where they are heading, not just anywhere
-        Math.abs(opponent.x + opponent.vx * 0.35 - ai.x) < tune.aimTolerance * 0.75 || pressureTick || gkPlantX !== null
+      ? // Sacred Sword (2.0s cooldown): aim it where they are heading (or straight at a stunned/pinned target)
+        Math.abs(opponent.x + opponent.vx * 0.35 - ai.x) < tune.aimTolerance * 0.75 ||
+        pinnedShot ||
+        (opponent.statuses.stunned > 0 && Math.abs(opponent.x - ai.x) < opponent.radius + GK_SWORD_RADIUS + 0.25) ||
+        pressureTick ||
+        gkPlantX !== null
       : aligned || pressureShot || supersonic || ritualShot || aiHud.boarRaging) &&
-    // God's Knight trap: hold the sword until he is at the plant spot
-    (gkPlantX === null || Math.abs(ai.x - gkPlantX) < 0.45);
+    // God's Knight trap: hold the sword until he is at the plant spot (unless the enemy is stunned)
+    (gkPlantX === null || opponent.statuses.stunned > 0 || Math.abs(ai.x - gkPlantX) < 0.45);
   const sinceQ = CLASSIC_ATTACK_COOLDOWN - ai.qCooldown;
   const wReady = ai.wCooldown <= 0 && state.tick > 24;
   let secondaryW = canThrow && wReady && aligned;

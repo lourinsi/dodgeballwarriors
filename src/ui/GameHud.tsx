@@ -103,7 +103,7 @@ function Badge({ className, title, children }: { className: string; title?: stri
 function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' | 'end' }) {
   const items: ReactNode[] = [];
   if (fighter.slowed) items.push(<Badge key="slow" className="bg-violet-600/90 text-violet-50 ring-1 ring-violet-300/70" title="Slowed by a debuff, Cat's Tangled Yarn Patch, Boar's Mud Puddle, or Speed of Sound cramp; slows stack">🐌 SLOW</Badge>);
-  if (fighter.stunned) items.push(<Badge key="stun" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-fuchsia-300/70" title="Stunned: abilities are locked until the stun ends">⚡ STUN</Badge>);
+  if (fighter.stunned) items.push(<Badge key="stun" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-fuchsia-300/70" title="Stunned: cannot move or cast abilities until the stun ends">⚡ STUN</Badge>);
   if (fighter.burning) {
     const burnTitle = fighter.hellfireBurning
       ? 'Burning: Hellfire keeps burning for a few seconds after you get out of it (or Flick it)'

@@ -59,6 +59,7 @@ export function GodsKnightRig({ simulation, team, slot = team }: RigProps) {
   const capeRef = useRef<(Group | null)[]>([]);
   const visorGlowRef = useRef<Group>(null);
   const aegisScaleRef = useRef(0);
+  const castBlendRef = useRef(0);
   const bucklerRef = useRef<Group>(null);
   const haloRef = useRef<Group>(null);
   const handGlowRefs = useRef<(Mesh | null)[]>([]);
@@ -66,7 +67,8 @@ export function GodsKnightRig({ simulation, team, slot = team }: RigProps) {
 
   const animate = useCallback(
     (ctx: RigAnimContext) => {
-      const { t, dt, state, fighter, isKo, speedNorm, airborne } = ctx;
+      const { t, dt, state, fighter, isKo, speedNorm, airborne, throwPunch } = ctx;
+      const isStunned = fighter.statuses.stunned > 0 && !isKo;
 
       // Cape billows with speed
       capeRef.current.forEach((seg, i) => {
@@ -74,7 +76,7 @@ export function GodsKnightRig({ simulation, team, slot = team }: RigProps) {
       });
       if (visorGlowRef.current) visorGlowRef.current.visible = !isKo;
 
-      // Inspect owned SkillEntities & caster hooks (world Divine Aegis mesh is drawn by SkillEntityLayer)
+      // Inspect owned SkillEntities & caster hooks (world Divine Aegis & God's Hand visuals run independently)
       const hooks = state.fighterHooks[fighter.id];
       let aegisEntity: SkillEntitySnapshot | null = null;
       let handEntity: SkillEntitySnapshot | null = null;
@@ -84,7 +86,7 @@ export function GodsKnightRig({ simulation, team, slot = team }: RigProps) {
         else if (e.skillId === 'gods_hand') handEntity = e;
       }
 
-      const swingLeft = isKo || !aegisEntity ? 0 : Number(aegisEntity.data.swingTimer ?? 0);
+      const swingLeft = isKo || isStunned || !aegisEntity ? 0 : Number(aegisEntity.data.swingTimer ?? 0);
       let swing = 0;
       let swingYaw = 0;
       if (aegisEntity && swingLeft > 0) {
@@ -98,56 +100,89 @@ export function GodsKnightRig({ simulation, team, slot = team }: RigProps) {
         swingYaw = Math.max(-AEGIS_SWING_MAX_YAW, Math.min(AEGIS_SWING_MAX_YAW, yaw)) * swing;
       }
 
-      const blocking = (hooks.pose === 'block' || aegisEntity !== null) && !isKo;
+      const blocking = (hooks.pose === 'block' || aegisEntity !== null) && !isKo && !isStunned;
       const shieldShown = blocking || swing > 0;
       aegisScaleRef.current += ((shieldShown ? 1 : 0) - aegisScaleRef.current) * Math.min(1, dt * 14);
       const k = aegisScaleRef.current;
       if (bucklerRef.current) bucklerRef.current.visible = k < 0.5;
       const armL = refs.armL.current;
-      if (armL && k > 0.03) {
+      if (armL && k > 0.03 && !isStunned) {
         armL.rotation.set(-1.25 * k - 0.2 * swing, 0.35 * k + swingYaw * 0.85, -0.25 + 0.1 * (1 - k));
       }
 
-      // ---- Caster prayer pose (God's Hand): driven by generic caster hooks + owned SkillEntity ----
-      const casting = (hooks.castLock || hooks.pose === 'cast') && !isKo;
-      // How far along the hand is (godsHandTiming.ts): a fall a Skelly Belly teammate's Requiem hurries
-      // thrusts as fast as the fist drops, and the arms then take the rest of the (unchanged) cast lock to recover
+      // ---- Non-blocking God's Hand cast flourish: driven directly by the detached `gods_hand` entity ----
+      // Yields smoothly per-limb to Sacred Sword throws (Q) and Divine Aegis blocks/parries (W) so GK
+      // cleanly transitions into Q/W animations while the ground rune and giant fist resolve uninterrupted.
+      const lead = handEntity ? godsHandLead(handEntity.data) : 0;
       const castAge = handEntity
         ? godsHandProgressAge(handEntity.elapsed, handEntity.data)
-        : Math.max(0, GODS_HAND_CAST_SEC - hooks.castLockRemaining);
-      const lead = handEntity ? godsHandLead(handEntity.data) : 0;
+        : GODS_HAND_CAST_SEC;
+      const castSpan = GODS_HAND_CAST_SEC + lead;
+      const castActive = handEntity !== null && !isKo && !isStunned && castAge < castSpan;
+      castBlendRef.current += ((castActive ? 1 : 0) - castBlendRef.current) * Math.min(1, dt * 16);
+      if (!castActive && castBlendRef.current < 0.005) castBlendRef.current = 0;
+      const cb = isKo || isStunned ? 0 : castBlendRef.current;
+
       const raiseP = Math.min(1, castAge / GODS_HAND_RAISE_SEC);
       const launchP = Math.max(0, Math.min(1, (castAge - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
-      const recoverP = Math.max(
-        0,
-        Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / (GODS_HAND_CAST_SEC + lead - GODS_HAND_TELEGRAPH_SEC)),
-      );
+      const recoverDenom = Math.max(1e-4, castSpan - GODS_HAND_TELEGRAPH_SEC);
+      const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / recoverDenom));
+
+      const throwing = fighter.throwAnimTimer > 0.02 || throwPunch > 0.02;
+      const throwFade = throwing ? Math.max(0, 1 - throwPunch * 2.2) : 1;
+      const castL = cb * (1 - k) * (fighter.throwHand === -1 ? throwFade : 1);
+      const castR = cb * (fighter.throwHand === 1 ? throwFade : 1);
+
       if (haloRef.current) {
-        haloRef.current.visible = casting;
-        if (casting) {
+        haloRef.current.visible = cb > 0.02;
+        if (haloRef.current.visible) {
           haloRef.current.rotation.z = t * (3 + raiseP * 5);
-          haloRef.current.scale.setScalar((0.55 + raiseP * 0.75) * (1 + Math.sin(t * 18) * 0.06) * (1 - recoverP * 0.4));
+          haloRef.current.scale.setScalar((0.55 + raiseP * 0.75) * (1 + Math.sin(t * 18) * 0.06) * (1 - recoverP * 0.4) * cb);
         }
       }
-      for (const glow of handGlowRefs.current) {
+      const glowWeights = [castL, castR] as const;
+      for (let g = 0; g < handGlowRefs.current.length; g++) {
+        const glow = handGlowRefs.current[g];
         if (!glow) continue;
-        glow.visible = casting && recoverP < 1;
-        if (glow.visible) glow.scale.setScalar((0.3 + raiseP * 0.9) * (1 + Math.sin(t * 24) * 0.12) * (1 - recoverP));
+        const w = glowWeights[g] ?? 0;
+        glow.visible = w > 0.12 && recoverP < 1;
+        if (glow.visible) {
+          glow.scale.setScalar((0.3 + raiseP * 0.9) * (1 + Math.sin(t * 24) * 0.12) * (1 - recoverP) * w);
+        }
       }
-      if (casting) {
+      if (cb > 0.01) {
         const easeOut = 1 - (1 - raiseP) ** 3;
         const thrust = launchP * launchP;
         const raiseX = -2.95 * easeOut;
         const armX = (raiseX + thrust * 1.75) * (1 - recoverP);
         const tremble = Math.sin(t * 38) * 0.035 * raiseP * (1 - launchP);
-        for (const [ref, side] of [[refs.armL, -1], [refs.armR, 1]] as const) {
+        const limbs: readonly [typeof refs.armL, -1 | 1, number][] = [
+          [refs.armL, -1, castL],
+          [refs.armR, 1, castR],
+        ];
+        for (const [ref, side, weight] of limbs) {
           const a = ref.current;
-          if (a) a.rotation.set(armX + tremble, 0, side * (0.25 + 0.75 * easeOut * (1 - launchP)));
+          if (!a || weight <= 0.01) continue;
+          const targetX = armX + tremble;
+          const targetZ = side * (0.25 + 0.75 * easeOut * (1 - launchP));
+          a.rotation.set(
+            a.rotation.x + (targetX - a.rotation.x) * weight,
+            a.rotation.y * (1 - weight),
+            a.rotation.z + (targetZ - a.rotation.z) * weight,
+          );
         }
-        if (refs.head.current) refs.head.current.rotation.x = -0.45 * easeOut * (1 - launchP) + 0.2 * thrust * (1 - recoverP);
-        if (refs.footL.current) refs.footL.current.rotation.x = -0.5 * easeOut;
+        const headWeight = cb * (1 - k * 0.45) * (throwing ? 0.35 : 1);
+        if (refs.head.current && headWeight > 0.01) {
+          const headTargetX = -0.45 * easeOut * (1 - launchP) + 0.2 * thrust * (1 - recoverP);
+          refs.head.current.rotation.x += (headTargetX - refs.head.current.rotation.x) * headWeight;
+        }
+        const footWeight = cb * (1 - k * 0.6) * (1 - speedNorm * 0.65);
+        if (refs.footL.current && footWeight > 0.01) {
+          refs.footL.current.rotation.x += (-0.5 * easeOut - refs.footL.current.rotation.x) * footWeight;
+        }
       }
-      if (refs.heldBall.current && (casting || shieldShown)) refs.heldBall.current.visible = false;
+      // Keep Sacred Sword visible in right hand whenever GK can throw (hide only when right arm is high in prayer)
+      if (refs.heldBall.current && castR > 0.65 && !throwing) refs.heldBall.current.visible = false;
       if (backSwordRef.current) backSwordRef.current.visible = true;
     },
     [refs],

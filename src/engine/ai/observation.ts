@@ -20,7 +20,12 @@ import { aiCourtOf, courtLandmarkX } from '../court';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from '../movement';
 import { isBoarRageDashing } from '../warriors/boar';
 import type { GameState, Projectile, Team, Winion } from '../types';
-import { GK_SWORD_RADIUS } from '../warriors/constants/gods_knight_skills';
+import {
+  GK_SWORD_RADIUS,
+  GODS_HAND_CAST_SEC,
+  GODS_HAND_STUN_SEC,
+  GODS_HAND_TELEGRAPH_SEC,
+} from '../warriors/constants/gods_knight_skills';
 import { BOAR_RAGE_DURATION_SEC, BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../warriors/constants/boar_skills';
 import {
   DEMZO_DIGEST_SEC,
@@ -33,7 +38,6 @@ import {
   SIPHON_RANGE,
 } from '../warriors/constants/demzo_skills';
 import { SOS_CHANNEL_MAX_SEC } from '../warriors/constants/fastboy_skills';
-import { GODS_HAND_TELEGRAPH_SEC } from '../warriors/constants/gods_knight_skills';
 import { TENTACLE_SWEEP_HALF_WIDTH, TENTACLE_SWEEP_LENGTH, TENTACLE_WHIP_APEX_SEC } from '../warriors/constants/hentopius_skills';
 import { SOLAR_WIND_DURATION_SEC, SUNRAY_CANCEL_DELAY_SEC, SUNRAY_DURATION_SEC } from '../warriors/constants/sun_skills';
 import {
@@ -97,6 +101,7 @@ import {
   mudPuddleLane,
   mustSaveEscape,
   nextSpitIn,
+  pendingGodsHandRemaining,
   pickDodgeSpot,
   predictedParries,
   ownBoneWall,
@@ -272,7 +277,11 @@ const W_EMUD = W_EYARN + 5;
 const W_SIPHON_NONBALL = W_EMUD + 4;
 /** Enemy vulnerable to God's Hand (slowed, pinned, airborne, Requiem/SoS/Ritual/Swell/huge) */
 const W_EHAND_VULN = W_SIPHON_NONBALL + 1;
-export const WORLD_SIZE = W_EHAND_VULN + 1;
+/** Enemy remaining true stun duration (seconds) */
+const W_ESTUN = W_EHAND_VULN + 1;
+export const WORLD_SIZE = W_ESTUN + 1;
+/** Normalization denominator for cast-timer observation slots */
+const CAST_OBS_SCALE = 1.5;
 
 /**
  * Human misreads applied while a frame is captured (the human model in policyNet.ts):
@@ -366,7 +375,11 @@ export function captureWorld(
   out[W_ESHIELD] = flag(enemyBlocker !== null);
   // The God's Hand tell, when noticed (a fist that has landed is seen by everyone)
   const castSeen = perception === null || perception.handSeen || enemyHandResolved;
-  out[W_EGKCAST] = castSeen ? fighterCastLockRemaining(state, enemyTeam) : 0;
+  const enemyHandRem =
+    enemyCancelerAny && enemyCancelerAny.entity.data.cooldownStarted === false
+      ? Math.max(0, GODS_HAND_CAST_SEC - enemyCancelerAny.age)
+      : 0;
+  out[W_EGKCAST] = castSeen ? Math.max(fighterCastLockRemaining(state, enemyTeam), enemyHandRem) : 0;
   const handUp = enemyCancelerLive !== null && castSeen;
   out[W_EHAND] = flag(handUp);
   out[W_EHANDX] = handUp && enemyCancelerLive ? enemyCancelerLive.x + aimError : NONE_X;
@@ -557,6 +570,7 @@ export function captureWorld(
   out[W_EHAND_VULN] = flag(
     out[W_EPINNED] > 0 ||
       out[W_ESLOW] > 0 ||
+      enemy.statuses.stunned > 0 ||
       enemy.demzoHellfireCastTimer > 0 ||
       enemy.demzoDigestTimer > 0 ||
       enemy.skellyRequiem ||
@@ -565,6 +579,7 @@ export function captureWorld(
       enemy.boarSwellTimer > 0 ||
       enemy.radius >= FIGHTER_RADIUS + 0.35,
   );
+  out[W_ESTUN] = enemy.statuses.stunned;
   return out;
 }
 
@@ -633,10 +648,15 @@ function fillWinions(
 // Observation (self now + a world frame)
 // =====================================================================================
 
-const SELF_SIZE = 63;
+const SELF_SIZE = 65;
 const CLOCK_SIZE = 7;
 const HEADER_SIZE = 1 + PLAYABLE_WARRIOR_IDS.length;
-const ENEMY_SIZE = 69;
+const ENEMY_SIZE = 71;
+/** Observation indices for self & opponent stun state and normalized remaining duration */
+export const OBS_SELF_STUNNED = HEADER_SIZE + 22;
+export const OBS_SELF_STUN_REM = HEADER_SIZE + 23;
+export const OBS_ENEMY_STUNNED = HEADER_SIZE + SELF_SIZE + CLOCK_SIZE + 13;
+export const OBS_ENEMY_STUN_REM = HEADER_SIZE + SELF_SIZE + CLOCK_SIZE + 14;
 const THREAT_OBS_FIELDS = 16;
 const SIPHON_SIZE = 2;
 /**
@@ -832,6 +852,8 @@ export function buildObservation(
   put(flag(me.ultWasDown));
   put(flag(me.wWasDown));
   put(flag(isSlowed(me, myHooks)));
+  put(flag(me.statuses.stunned > 0));
+  put(Math.min(1, me.statuses.stunned / GODS_HAND_STUN_SEC));
   put(Math.min(1, elapsed / 1.5));
   put(state.timeRemaining / MATCH_DURATION_SEC);
   put(flag(state.timeRemaining < 12));
@@ -854,7 +876,8 @@ export function buildObservation(
   put(Math.min(1, me.boarSwellTimer / 3));
   put(flag(myBlocker !== null));
   put(Math.min(1, (myBlocker ? myBlocker.parryTimer : 0) / 2));
-  put(Math.min(1, fighterCastLockRemaining(state, team) / 1.5));
+  const ownCastRem = Math.max(fighterCastLockRemaining(state, team), pendingGodsHandRemaining(state, team));
+  put(Math.min(1, ownCastRem / CAST_OBS_SCALE));
   let mySwordX = NONE_X;
   const myLoadout = loadoutOf(me);
   if (myLoadout.Q === 'sacred_sword') {
@@ -925,6 +948,8 @@ export function buildObservation(
   put(flag(world[W_EJUMP] > 0.2));
   put(world[W_EINV]);
   put(world[W_ESLOW]);
+  put(flag(world[W_ESTUN] > 0));
+  put(Math.min(1, world[W_ESTUN] / GODS_HAND_STUN_SEC));
   put(Math.min(1, world[W_EULTCD] / 10));
   put(Math.min(1, world[W_EULTCD] / 1.5));
   put(flag(world[W_EULTCD] <= 0));

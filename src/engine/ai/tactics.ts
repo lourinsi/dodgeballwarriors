@@ -55,6 +55,7 @@ import {
   GK_PARRY_BASE_DEG,
   GK_PARRY_EDGE_DEG,
   GK_PARRY_OFFSET_DEG,
+  GODS_HAND_CAST_SEC,
   GODS_HAND_EDGE_X,
   GODS_HAND_PUNCH_HALF_WIDTH,
   GODS_HAND_PUNCH_X,
@@ -119,6 +120,30 @@ export function hasFighterCastLock(state: Readonly<GameState>, team: Team): bool
 export function fighterCastLockRemaining(state: Readonly<GameState>, team: Team): number {
   const hooks = state.fighterHooks?.[team];
   return hooks?.castLock ? Math.max(0, hooks.castLockRemaining) : 0;
+}
+
+/** True when `team` has a `gods_hand` entity still in its cast window before cooldown starts. */
+export function hasPendingGodsHand(state: Readonly<GameState>, team: Team): boolean {
+  const entities = state.skillEntities;
+  if (!entities) return false;
+  for (const e of entities) {
+    if (e.ownerId !== team || e.skillId !== 'gods_hand' || e.state === 'expired') continue;
+    if (e.state !== 'fading' || e.data.cooldownStarted === false) return true;
+  }
+  return false;
+}
+
+/** Remaining time (s) until `team`'s active `gods_hand` starts its cooldown (0 when none). */
+export function pendingGodsHandRemaining(state: Readonly<GameState>, team: Team): number {
+  const entities = state.skillEntities;
+  if (!entities) return 0;
+  for (const e of entities) {
+    if (e.ownerId !== team || e.skillId !== 'gods_hand' || e.state === 'expired') continue;
+    if (e.state !== 'fading' || e.data.cooldownStarted === false) {
+      return Math.max(0, GODS_HAND_CAST_SEC - e.elapsed);
+    }
+  }
+  return 0;
 }
 
 export interface BlockerEntityRead {
@@ -366,10 +391,14 @@ export function bigHitIn(state: Readonly<GameState>, foe: Readonly<FighterState>
       return foe.sosChanneling || foe.speedOfSoundTimer > 0
         ? 0
         : Math.max(abilityLockTime(foe), foe.ultCooldown);
-    case 'gods_hand':
-      return hasFighterCastLock(state, foe.team) || findActiveCancelerThreat(state, foe.team) !== null
-        ? 0
-        : castReady(foe.ultCooldown);
+    case 'gods_hand': {
+      const hand = findActiveCancelerThreat(state, foe.team, true);
+      if (hasFighterCastLock(state, foe.team) || (hand !== null && !hand.resolved)) return 0;
+      if (hand !== null && hand.entity.data.cooldownStarted === false) {
+        return Math.max(0, GODS_HAND_CAST_SEC - hand.age) + foe.ultMaxCooldown;
+      }
+      return castReady(foe.ultCooldown);
+    }
     case 'tentacle_slap':
       return findActiveExtendingSweepEntity(state, foe.team) !== null ? 0 : castReady(foe.ultCooldown);
     case 'rage':
@@ -389,6 +418,7 @@ export function isPinned(
   foe: Readonly<FighterState>,
   ignoreCastLock = false,
 ): boolean {
+  if (foe.statuses.stunned > 0) return true;
   if (state.fightersHud[foe.team].boarRaging) return false;
   const hooks = state.fighterHooks?.[foe.team];
   return (
@@ -743,8 +773,9 @@ export function godsHandPlan(
     const roomRight = court.playerMaxX - foeX;
     const escapeDir =
       Math.abs(foeVx) > 0.6 ? Math.sign(foeVx) : roomRight >= roomLeft ? 1 : -1;
-    // Rooted targets (vx == 0 and sunray/gulping/hellfire cast) get dead-center; crawling ones get led
-    const rooted = foe.sunrayTimer > 0 || foe.demzoGulpingSunray || foe.demzoHellfireCastTimer > 0;
+    // Rooted / stunned targets get dead-center; crawling ones get led
+    const rooted =
+      foe.statuses.stunned > 0 || foe.sunrayTimer > 0 || foe.demzoGulpingSunray || foe.demzoHellfireCastTimer > 0;
     const offset = rooted ? 0 : escapeDir * 0.45 + foeVx * 0.22;
     const clamped = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + offset));
     return { aimX: clamped, windowOpen: true, edgeAim: false };
@@ -2001,7 +2032,12 @@ export function rootPunishIn(state: Readonly<GameState>, foe: Readonly<FighterSt
     return state.fightersHud[foe.team].boarRaging ? 0 : Math.max(foe.ultCooldown, abilityLockTime(foe));
   }
   if (eSkillId === 'gods_hand') {
-    return hasFighterCastLock(state, foe.team) ? 0 : Math.max(foe.ultCooldown, abilityLockTime(foe));
+    const hand = findActiveCancelerThreat(state, foe.team, true);
+    if (hasFighterCastLock(state, foe.team) || (hand !== null && !hand.resolved)) return 0;
+    if (hand !== null && hand.entity.data.cooldownStarted === false) {
+      return Math.max(0, GODS_HAND_CAST_SEC - hand.age) + foe.ultMaxCooldown;
+    }
+    return Math.max(foe.ultCooldown, abilityLockTime(foe));
   }
   return Infinity;
 }

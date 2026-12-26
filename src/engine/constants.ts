@@ -177,12 +177,12 @@ export const CLASSIC_ATTACK_COOLDOWN = 1.0;
 export const CLASSIC_THROW_LOCKOUT = 0.12;
 
 // =====================================================================================
-// Shared combat: slows & stuns (stuns lock abilities and also apply the 85% slowed debuff)
+// Shared combat: slows & stuns (true stuns lock both movement and abilities)
 // =====================================================================================
 
 /**
- * The 'slowed' debuff (applied alongside stuns such as God's Hand; Fastboy's retired Homing Ball
- * also used it, archived in skillBank.ts): an 85% slow
+ * The 'slowed' debuff (Fastboy's retired Homing Ball used it, archived in skillBank.ts):
+ * an 85% slow
  */
 export const SLOW_SPEED_MULT = 0.15;
 /**

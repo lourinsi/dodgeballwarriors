@@ -2,8 +2,30 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { computeHeuristicAiInput } from '../src/engine/ai';
-import { computePolicyPlayerInput, getTrainedNet, loadTrainedWeights } from '../src/engine/ai/policyNet';
+import { computeAiInput, computeHeuristicAiInput, computeTeacherAiInput } from '../src/engine/ai';
+import {
+  buildObservation,
+  captureWorld,
+  OBS_ENEMY_STUN_REM,
+  OBS_ENEMY_STUNNED,
+  OBS_SELF_STUN_REM,
+  OBS_SELF_STUNNED,
+  OBS_SIZE,
+} from '../src/engine/ai/observation';
+import {
+  computePolicyPlayerInput,
+  getTrainedNet,
+  loadTrainedWeights,
+  MOVE_BINS,
+  netFromFlat,
+  OUT_Q,
+  OUT_ULT,
+  OUT_W,
+  POLICY_HIDDEN,
+  POLICY_OUTPUTS,
+  policyParameterCount,
+  runPolicy,
+} from '../src/engine/ai/policyNet';
 import {
   isDamageReductionImmune,
   isSizeReductionImmune,
@@ -13,6 +35,7 @@ import {
   ARENA_HALF_LENGTH,
   ARENA_HALF_WIDTH,
   ARM_TOGGLE_COOLDOWN_SEC,
+  FIGHTER_MOVE_SPEED,
   FIGHTER_RADIUS,
   P1_BASELINE_Z,
   P2_BASELINE_Z,
@@ -130,6 +153,7 @@ import { sunrayTickDamage } from '../src/engine/warriors/sunray';
 import { NET_PROTOCOL_VERSION } from '../src/net/protocol';
 import {
   verifyAegisParryHellfire,
+  verifyYarnLobReturn,
   verifyDuelControllersAndFixedSelect,
   verifyDuelUntouchedByTeamPlay,
   verifyRequiemShotBoost,
@@ -170,7 +194,20 @@ import {
   TENTACLE_SWEEP_DAMAGE,
   TENTACLE_WHIP_APEX_SEC,
 } from '../src/engine/warriors/constants/hentopius_skills';
-import { GODS_HAND_TELEGRAPH_SEC } from '../src/engine/warriors/constants/gods_knight_skills';
+import {
+  GODS_HAND_CAST_SEC,
+  GODS_HAND_COOLDOWN_SEC,
+  GODS_HAND_DAMAGE,
+  GODS_HAND_EDGE_X,
+  GODS_HAND_LAUNCH_SEC,
+  GODS_HAND_LINGER_SEC,
+  GODS_HAND_PUNCH_X,
+  GODS_HAND_RAISE_SEC,
+  GODS_HAND_STUN_SEC,
+  GODS_HAND_TELEGRAPH_SEC,
+  GODS_HAND_THROW_SEC,
+  GODS_HAND_WALL_DAMAGE,
+} from '../src/engine/warriors/constants/gods_knight_skills';
 import {
   BALL_DISSOLVE_SEC,
   BOUNCE_ARC_MAX_PEAK,
@@ -638,6 +675,9 @@ function verifyPass1LifecyclesAndEdgeCases(): string {
     enemyStartup.x = hand0.position.x;
     enemyStartup.z = hand0.position.z;
     assert.equal(enemyStartup.state, 'startup');
+    assert.equal(sim.hasCastLock(1), false, "God's Hand itself does not apply a castLock");
+    // Attach a scoped castLock to enemyStartup to verify canceler teardown releases locks on cancel
+    sim.skillEntities.setLock({ sourceEntityId: enemyStartup.id, targetId: 1, castLock: true, remainingSec: 0.5 });
     assert.equal(sim.hasCastLock(1), true);
 
     // Step across hand0's impact tick: hand0 (`canceler`) must cancel enemyStartup and strip team 1's castLock!
@@ -9453,6 +9493,542 @@ function verifySkillBankArchive(): string {
   return `${SKILL_BANK.map((s) => s.name).join(' & ')} archived (${SKILL_BANK.map((s) => Object.keys(s.constants).length).join(' / ')} constants); imported by none of ${files.length} src files`;
 }
 
+/**
+ * God's Hand rework verification:
+ *  1. E + Q combo across raise (<0.25s), launch (0.25-0.50s), and slam/linger phases in both Classic & Auto,
+ *     with full damage & stun landing on schedule and E guarded against overlap.
+ *  2. E + W reactive Divine Aegis parry immediately during God's Hand without interrupting or delaying the hand.
+ *  3. Edge-punch throw (GODS_HAND_THROW_SEC) & linger (GODS_HAND_LINGER_SEC) independence when casting Q/W.
+ *  4. True Stun (Auto & Classic): movement lockout (vx=0, directional input ignored), skill lockout (Q/W/E &
+ *     Auto-fire Q suppressed), immediate recovery on expiry, and skill-sim CC S/G crediting.
+ *  5. AI action masking & observations: GK Q/W unmasked during God's Hand (scripted + policyNet), stunned
+ *     targets masked out (Q/W/E=false, moveX=0), and observations expose self & opponent stun state/duration.
+ *  6. Deterministic replay & snapshot fidelity (fresh vs reset vs snapshot clone).
+ */
+function verifyGodsHandRework(): string {
+  const DT = SIMULATION_STEP_SEC;
+  const PRESS_Q: PlayerInput = { moveX: 0, ult: false, taunt: null, q: true, w: false };
+  const PRESS_W_ONLY: PlayerInput = { moveX: 0, ult: false, taunt: null, q: false, w: true };
+  const PRESS_E: PlayerInput = { moveX: 0, ult: true, taunt: null, q: false, w: false };
+  const FULL_SPAM = (moveX: number): PlayerInput => ({ moveX, ult: true, taunt: null, q: true, w: true });
+
+  const stepLive = (sim: GameSimulation, p0: PlayerInput, p1: PlayerInput): SimEvent[] => {
+    const t0 = sim.getState().tick;
+    const all: SimEvent[] = [];
+    for (let i = 0; i < 12; i++) {
+      sim.stepWithInputs([p0, p1], DT);
+      all.push(...sim.drainEvents());
+      if (sim.getState().tick > t0) break;
+    }
+    return all;
+  };
+
+  const countSwords = (sim: GameSimulation, team: 0 | 1) =>
+    sim.getState().projectiles.filter((p) => p.ownerTeam === team && p.isSword).length;
+
+  // ---- 1. E + Q Combo Test (Classic: raise, launch, slam/linger; plus double-E guard) ----
+  {
+    const phases = [
+      { name: 'raise', delayTicks: 3, minAge: 0, maxAge: GODS_HAND_RAISE_SEC },
+      { name: 'launch', delayTicks: 20, minAge: GODS_HAND_RAISE_SEC, maxAge: GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC },
+      { name: 'slam_linger', delayTicks: 33, minAge: GODS_HAND_TELEGRAPH_SEC, maxAge: GODS_HAND_TELEGRAPH_SEC + GODS_HAND_LINGER_SEC },
+    ] as const;
+    for (const phase of phases) {
+      const sim = new GameSimulation(['gods_knight', 'cat']);
+      sim.reset(['gods_knight', 'cat'], 'playing', 'classic');
+      sim.drainEvents();
+      const gk = sim.getFighterById(0);
+      const cat = sim.getFighterById(1);
+      gk.x = 0;
+      cat.x = 0;
+      cat.hp = 100;
+      gk.ultCooldown = 0;
+      gk.qCooldown = 0;
+      gk.throwLockout = 0;
+
+      // Tick 1: Cast God's Hand (E)
+      stepLive(sim, PRESS_E, IDLE);
+      const hand = sim.skillEntities.findActiveByOwnerAndSkill(0, 'gods_hand', true);
+      assert.ok(hand, `Classic ${phase.name}: God's Hand spawned`);
+      assert.equal(sim.hasCastLock(0), false, `Classic ${phase.name}: no castLock on God's Hand`);
+      assert.equal(sim.getState().fightersHud[0].ultActive, true, `Classic ${phase.name}: E marked active`);
+
+      // Tick 2: Verify pressing E again during startup does not overlap a second God's Hand
+      const handsBeforeDoubleE = sim.skillEntities.getEntities().filter((e) => e.skillId === 'gods_hand').length;
+      stepLive(sim, PRESS_E, IDLE);
+      assert.equal(
+        sim.skillEntities.getEntities().filter((e) => e.skillId === 'gods_hand').length,
+        handsBeforeDoubleE,
+        `Classic ${phase.name}: cannot overlap a second God's Hand`,
+      );
+
+      let landedAtTick = -1;
+      let handDamageTick = -1;
+      let swordFiredAge = -1;
+      let cooldownStartedAtTick = -1;
+      let hpBeforeImpact = cat.hp;
+      for (let t = 3; t <= 80; t++) {
+        const fireQ = t === phase.delayTicks;
+        if (fireQ) {
+          gk.qCooldown = 0;
+          gk.throwLockout = 0;
+        }
+        const swordsBefore = countSwords(sim, 0);
+        const cdBefore = gk.ultCooldown;
+        const evs = stepLive(sim, fireQ ? PRESS_Q : IDLE, IDLE);
+        if (cdBefore === 0 && gk.ultCooldown > 0 && cooldownStartedAtTick < 0) {
+          cooldownStartedAtTick = t;
+          assert.ok(
+            Math.abs(gk.ultCooldown - GODS_HAND_COOLDOWN_SEC) <= DT + 1e-5,
+            `Classic ${phase.name}: cooldown starts at GODS_HAND_COOLDOWN_SEC (${gk.ultCooldown.toFixed(3)})`,
+          );
+        }
+        if (fireQ) {
+          assert.equal(countSwords(sim, 0), swordsBefore + 1, `Classic ${phase.name}: Q fired during ${phase.name}`);
+          swordFiredAge = hand.elapsed;
+          assert.ok(
+            swordFiredAge >= phase.minAge && swordFiredAge < phase.maxAge,
+            `Classic ${phase.name}: Q fired at age=${swordFiredAge.toFixed(3)} within [${phase.minAge}, ${phase.maxAge})`,
+          );
+        }
+        if (evs.some((e) => e.type === 'gods_hand_impact' && e.team === 0)) {
+          landedAtTick = t;
+          handDamageTick = hpBeforeImpact - cat.hp;
+          assert.ok(
+            Math.abs(cat.statuses.stunned - GODS_HAND_STUN_SEC) < DT + 1e-5,
+            `Classic ${phase.name}: full ${GODS_HAND_STUN_SEC}s stun applied on impact`,
+          );
+        }
+        hpBeforeImpact = cat.hp;
+      }
+      const expectedLandTick = Math.round(GODS_HAND_TELEGRAPH_SEC / DT);
+      const expectedCooldownTick = Math.round(GODS_HAND_CAST_SEC / DT);
+      assert.equal(landedAtTick, expectedLandTick, `Classic ${phase.name}: God's Hand landed on exact schedule tick ${expectedLandTick}`);
+      assert.equal(cooldownStartedAtTick, expectedCooldownTick, `Classic ${phase.name}: E cooldown started at GODS_HAND_CAST_SEC tick ${expectedCooldownTick}`);
+      assert.ok(handDamageTick >= GODS_HAND_DAMAGE, `Classic ${phase.name}: dealt full God's Hand damage (${handDamageTick})`);
+      assert.ok(gk.ultCooldown > 0, `Classic ${phase.name}: E guarded by normal cooldown after cast`);
+    }
+  }
+
+  // ---- 1b. E + Q Combo Test (Auto / Standard mode: auto-fire Q during raise, launch, slam/linger) ----
+  {
+    const autoOffsets = [
+      { name: 'raise', attackTimer: 0.08, minAge: 0, maxAge: GODS_HAND_RAISE_SEC },
+      { name: 'launch', attackTimer: 0.34, minAge: GODS_HAND_RAISE_SEC, maxAge: GODS_HAND_TELEGRAPH_SEC },
+      { name: 'slam_linger', attackTimer: 0.62, minAge: GODS_HAND_TELEGRAPH_SEC, maxAge: GODS_HAND_TELEGRAPH_SEC + GODS_HAND_LINGER_SEC },
+    ] as const;
+    for (const c of autoOffsets) {
+      const sim = new GameSimulation(['gods_knight', 'cat']);
+      sim.reset(['gods_knight', 'cat'], 'playing', 'standard');
+      sim.drainEvents();
+      const gk = sim.getFighterById(0);
+      const cat = sim.getFighterById(1);
+      gk.x = 0;
+      cat.x = 0;
+      gk.ultCooldown = 0;
+      gk.wCooldown = 99;
+      cat.attackTimer = 99;
+      cat.wCooldown = 99;
+      gk.attackTimer = c.attackTimer;
+
+      stepLive(sim, PRESS_E, IDLE);
+      const hand = sim.skillEntities.findActiveByOwnerAndSkill(0, 'gods_hand', true);
+      assert.ok(hand, `Auto ${c.name}: God's Hand spawned`);
+      let autoSwordAge = -1;
+      let landedTick = -1;
+      for (let t = 2; t <= 75; t++) {
+        const before = countSwords(sim, 0);
+        const evs = stepLive(sim, IDLE, IDLE);
+        if (autoSwordAge < 0 && countSwords(sim, 0) > before) autoSwordAge = hand.elapsed;
+        if (evs.some((e) => e.type === 'gods_hand_impact' && e.team === 0)) {
+          landedTick = t;
+          assert.ok(Math.abs(cat.statuses.stunned - GODS_HAND_STUN_SEC) < DT + 1e-5, `Auto ${c.name}: full stun applied`);
+        }
+      }
+      assert.ok(
+        autoSwordAge >= c.minAge && autoSwordAge < c.maxAge,
+        `Auto ${c.name}: Sacred Sword auto-fired during ${c.name} (age=${autoSwordAge.toFixed(3)})`,
+      );
+      assert.equal(landedTick, Math.round(GODS_HAND_TELEGRAPH_SEC / DT), `Auto ${c.name}: God's Hand landed on exact schedule`);
+      assert.ok(cat.hp <= 100 - GODS_HAND_DAMAGE, `Auto ${c.name}: full damage dealt`);
+    }
+  }
+
+  // ---- 2. E + W Parry Test (Classic & Auto): cast E then immediately raise Divine Aegis to parry incoming shot ----
+  for (const mode of ['classic', 'standard'] as const) {
+    const sim = new GameSimulation(['gods_knight', 'cat']);
+    sim.reset(['gods_knight', 'cat'], 'playing', mode);
+    sim.drainEvents();
+    const gk = sim.getFighterById(0);
+    const cat = sim.getFighterById(1);
+    gk.x = 0;
+    cat.x = 0;
+    gk.ultCooldown = 0;
+    gk.wCooldown = 0;
+    gk.attackTimer = 99;
+    cat.attackTimer = 99;
+    cat.wCooldown = 99;
+
+    // Incoming enemy projectile heading straight at GK
+    const shot = sim.spawnStandardAttack(cat);
+    shot.x = 0;
+    shot.vx = 0;
+    shot.z = gk.z - 2.6;
+
+    // Cast God's Hand (E) on tick 1, then immediately raise Divine Aegis (W) on tick 2 (or auto-W in Standard)
+    stepLive(sim, PRESS_E, IDLE);
+    const hand = sim.skillEntities.findActiveByOwnerAndSkill(0, 'gods_hand', true);
+    assert.ok(hand, `${mode} E+W: God's Hand spawned`);
+    if (mode === 'classic') {
+      stepLive(sim, PRESS_W_ONLY, IDLE);
+    } else {
+      stepLive(sim, IDLE, IDLE);
+    }
+    const aegis = sim.skillEntities.findActiveByOwnerAndSkill(0, 'divine_aegis');
+    assert.ok(aegis, `${mode} E+W: Divine Aegis raised immediately while God's Hand is active`);
+
+    let parried = false;
+    let handLandedTick = -1;
+    for (let t = 3; t <= 60; t++) {
+      const evs = stepLive(sim, IDLE, IDLE);
+      if (evs.some((e) => e.type === 'shield_deflect' && e.team === 0) && shot.ownerTeam === 0) parried = true;
+      if (evs.some((e) => e.type === 'gods_hand_impact' && e.team === 0)) {
+        handLandedTick = t;
+      }
+    }
+    assert.equal(parried, true, `${mode} E+W: Divine Aegis parried incoming projectile during God's Hand`);
+    assert.equal(handLandedTick, Math.round(GODS_HAND_TELEGRAPH_SEC / DT), `${mode} E+W: parry did not cancel or delay God's Hand`);
+    assert.equal(gk.hp, gk.maxHp, `${mode} E+W: GK took 0 damage from parried shot`);
+    assert.ok(cat.hp <= 100 - GODS_HAND_DAMAGE, `${mode} E+W: God's Hand still dealt full damage`);
+    assert.ok(cat.statuses.stunned > 0, `${mode} E+W: God's Hand still applied true stun`);
+  }
+
+  // ---- 3. Edge-Punch & Linger Independence: cast Q & W during GODS_HAND_THROW_SEC and GODS_HAND_LINGER_SEC ----
+  {
+    const sim = new GameSimulation(['gods_knight', 'cat']);
+    sim.reset(['gods_knight', 'cat'], 'playing', 'classic');
+    sim.drainEvents();
+    const gk = sim.getFighterById(0);
+    const cat = sim.getFighterById(1);
+    gk.x = GODS_HAND_EDGE_X + 0.3;
+    cat.x = GODS_HAND_PUNCH_X;
+    gk.ultCooldown = 0;
+    gk.qCooldown = 0;
+    gk.wCooldown = 0;
+
+    stepLive(sim, PRESS_E, IDLE);
+    const hand = sim.skillEntities.findActiveByOwnerAndSkill(0, 'gods_hand', true);
+    assert.ok(hand && Number(hand.data.edge) === 1, 'Edge-punch spawned on +X edge');
+
+    let wallSlammed = false;
+    let castDuringThrow = false;
+    let aegisRaisedDuringThrow = false;
+    let castDuringLinger = false;
+    let throwPeakTimer = 0;
+    for (let t = 2; t <= 100; t++) {
+      let input0: PlayerInput = IDLE;
+      if (cat.knockbackTimer > throwPeakTimer) throwPeakTimer = cat.knockbackTimer;
+      if (cat.knockbackTimer > 0 && !castDuringThrow) {
+        // Cast Q and W right in the middle of the edge-punch throw
+        gk.qCooldown = 0;
+        gk.throwLockout = 0;
+        gk.wCooldown = 0;
+        input0 = { moveX: 0, ult: false, taunt: null, q: true, w: true };
+        castDuringThrow = true;
+      } else if (hand.state === 'fading' && cat.knockbackTimer <= 0 && hand.elapsed < GODS_HAND_TELEGRAPH_SEC + GODS_HAND_LINGER_SEC - 0.05 && !castDuringLinger) {
+        gk.qCooldown = 0;
+        gk.throwLockout = 0;
+        input0 = PRESS_Q;
+        castDuringLinger = true;
+      }
+      const evs = stepLive(sim, input0, IDLE);
+      if (castDuringThrow && !aegisRaisedDuringThrow && sim.skillEntities.findActiveByOwnerAndSkill(0, 'divine_aegis') !== undefined) {
+        aegisRaisedDuringThrow = true;
+      }
+      if (evs.some((e) => e.type === 'wall_slam' && e.team === 1)) wallSlammed = true;
+    }
+    assert.ok(
+      Math.abs(throwPeakTimer - GODS_HAND_THROW_SEC) <= DT + 1e-5,
+      `Edge-punch throw timer matches GODS_HAND_THROW_SEC (${throwPeakTimer.toFixed(3)} vs ${GODS_HAND_THROW_SEC})`,
+    );
+    assert.equal(castDuringThrow, true, 'Cast Q+W during edge-punch throw');
+    assert.equal(castDuringLinger, true, 'Cast Q during linger');
+    assert.equal(wallSlammed, true, 'Wall slam resolved cleanly without being skipped');
+    assert.ok(countSwords(sim, 0) >= 2 || gk.projectilesThrown >= 2, 'Both Q casts during throw & linger fired');
+    assert.equal(aegisRaisedDuringThrow, true, 'W Divine Aegis raised during throw');
+    assert.ok(
+      cat.hp <= 100 - (GODS_HAND_DAMAGE + GODS_HAND_WALL_DAMAGE),
+      `Enemy took at least ${GODS_HAND_DAMAGE + GODS_HAND_WALL_DAMAGE} (impact + wall slam), hp=${cat.hp}`,
+    );
+    assert.equal(
+      sim.skillEntities.findActiveByOwnerAndSkill(0, 'gods_hand', true),
+      undefined,
+      'Gods Hand expired cleanly after linger',
+    );
+    assert.ok(cat.x < -GODS_HAND_EDGE_X, `Enemy was hurled to the opposite wall (x=${cat.x.toFixed(2)})`);
+  }
+
+  // ---- 4. True Stun Tests (Auto & Classic): movement lockout, Q/W/E lockout, immediate recovery, CC S/G ----
+  for (const mode of ['classic', 'standard'] as const) {
+    const sim = new GameSimulation(['gods_knight', 'cat']);
+    sim.reset(['gods_knight', 'cat'], 'playing', mode);
+    sim.drainEvents();
+    const gk = sim.getFighterById(0);
+    const cat = sim.getFighterById(1);
+    gk.x = 0;
+    cat.x = 0;
+    gk.ultCooldown = 0;
+    gk.attackTimer = 99;
+    gk.wCooldown = 99;
+    cat.qCooldown = 0;
+    cat.wCooldown = 0;
+    cat.ultCooldown = 0;
+    cat.attackTimer = 0.01;
+
+    // Land God's Hand on Cat
+    stepLive(sim, PRESS_E, IDLE);
+    let landed = false;
+    for (let t = 0; t < 40 && !landed; t++) {
+      const evs = stepLive(sim, IDLE, IDLE);
+      if (evs.some((e) => e.type === 'gods_hand_impact' && e.team === 0)) landed = true;
+    }
+    assert.equal(landed, true, `${mode} stun: God's Hand landed`);
+    assert.ok(Math.abs(cat.statuses.stunned - GODS_HAND_STUN_SEC) < 1e-6, `${mode} stun: exact ${GODS_HAND_STUN_SEC}s stun`);
+    assert.equal(cat.statuses.slowed, 0, `${mode} stun: no super-slow debuff applied`);
+    assert.equal(sim.getState().fightersHud[1].stunned, true, `${mode} stun: HUD stunned=true`);
+    assert.equal(sim.getState().fightersHud[1].slowed, false, `${mode} stun: HUD slowed=false`);
+    assert.equal(currentMoveSpeed(cat), 0, `${mode} stun: currentMoveSpeed === 0`);
+
+    const stunnedX = cat.x;
+    const projBefore = cat.projectilesThrown;
+    const specialsBefore = cat.specialsUsed;
+    const stunTicks = Math.round(GODS_HAND_STUN_SEC / DT);
+
+    // For all ticks strictly inside the stun duration (1..stunTicks-1), hammer moveX + Q + W + E
+    for (let t = 1; t < stunTicks; t++) {
+      const dir = t < stunTicks / 2 ? 1 : -1;
+      stepLive(sim, IDLE, FULL_SPAM(dir));
+      assert.equal(cat.x, stunnedX, `${mode} stun tick ${t}: stunned enemy must not move`);
+      assert.equal(cat.vx, 0, `${mode} stun tick ${t}: stunned enemy vx must be 0`);
+      assert.equal(cat.projectilesThrown, projBefore, `${mode} stun tick ${t}: Q/W projectiles locked (Auto & Classic)`);
+      assert.equal(cat.specialsUsed, specialsBefore, `${mode} stun tick ${t}: specials/E locked`);
+      assert.equal(cat.jumpTimer, 0, `${mode} stun tick ${t}: E leap locked`);
+      assert.ok(cat.statuses.stunned > 0, `${mode} stun tick ${t}: still stunned`);
+    }
+
+    // Exact expiry tick: stun clears and movement + skills immediately restore!
+    stepLive(sim, IDLE, FULL_SPAM(1));
+    assert.equal(cat.statuses.stunned, 0, `${mode} stun: stun expired cleanly at tick ${stunTicks}`);
+    assert.equal(sim.getState().fightersHud[1].stunned, false, `${mode} stun: HUD stunned=false immediately on expiry`);
+    assert.ok(cat.x > stunnedX + 0.05, `${mode} stun: movement restored immediately on expiry (x=${cat.x.toFixed(3)})`);
+    assert.ok(Math.abs(cat.vx - FIGHTER_MOVE_SPEED) < 1e-6, `${mode} stun: full move speed restored immediately`);
+    assert.ok(
+      cat.projectilesThrown > projBefore && cat.jumpTimer > 0,
+      `${mode} stun: Q and E casting restored immediately on expiry`,
+    );
+  }
+
+  // ---- 4b. CC S/G Telemetry Check (mirrors scripts/skill-sim.ts resolveGodsHand -> stun hook) ----
+  {
+    const proto = GameSimulation.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const origResolve = proto.resolveGodsHand;
+    const origStun = proto.stun;
+    let inGodsHand = false;
+    let creditedCc = 0;
+    proto.resolveGodsHand = function (this: GameSimulation, ...args: unknown[]) {
+      inGodsHand = true;
+      try {
+        return origResolve.apply(this, args);
+      } finally {
+        inGodsHand = false;
+      }
+    };
+    proto.stun = function (this: GameSimulation, target: unknown, durationSec: unknown, ...rest: unknown[]) {
+      if (inGodsHand) creditedCc += Number(durationSec);
+      return origStun.call(this, target, durationSec, ...rest);
+    };
+    try {
+      const sim = new GameSimulation(['gods_knight', 'cat']);
+      sim.reset(['gods_knight', 'cat'], 'playing', 'standard');
+      const gk = sim.getFighterById(0);
+      const cat = sim.getFighterById(1);
+      gk.x = 0;
+      cat.x = 0;
+      gk.ultCooldown = 0;
+      stepLive(sim, PRESS_E, IDLE);
+      for (let t = 0; t < 40; t++) stepLive(sim, IDLE, IDLE);
+      assert.equal(creditedCc, GODS_HAND_STUN_SEC, `skill-sim CC telemetry credits ${GODS_HAND_STUN_SEC}s for God's Hand stun`);
+    } finally {
+      proto.resolveGodsHand = origResolve;
+      proto.stun = origStun;
+    }
+  }
+
+  // ---- 5. AI Action Masking & Observations Verification ----
+  {
+    const sim = new GameSimulation(['gods_knight', 'cat']);
+    sim.reset(['gods_knight', 'cat'], 'playing', 'classic');
+    sim.drainEvents();
+    const gk = sim.getFighterById(0);
+    const cat = sim.getFighterById(1);
+    gk.x = 0;
+    cat.x = 0;
+    // Advance past opening tick > 24
+    for (let t = 0; t < 30; t++) stepLive(sim, IDLE, IDLE);
+    gk.ultCooldown = 0;
+    gk.qCooldown = 0;
+    gk.wCooldown = 0;
+    gk.throwLockout = 0;
+
+    // 5a. Observations before stun: all stun features 0
+    const worldPre0 = captureWorld(sim.getState(), 0, null);
+    const obsPre0 = buildObservation(sim.getState(), 0, worldPre0);
+    const worldPre1 = captureWorld(sim.getState(), 1, null);
+    const obsPre1 = buildObservation(sim.getState(), 1, worldPre1);
+    assert.equal(obsPre0[OBS_SELF_STUNNED], 0, 'Pre-stun: GK self stunned obs = 0');
+    assert.equal(obsPre0[OBS_ENEMY_STUNNED], 0, 'Pre-stun: GK enemy stunned obs = 0');
+    assert.equal(obsPre1[OBS_SELF_STUNNED], 0, 'Pre-stun: Cat self stunned obs = 0');
+    assert.equal(obsPre1[OBS_ENEMY_STUNNED], 0, 'Pre-stun: Cat enemy stunned obs = 0');
+
+    // 5b. GK casts God's Hand; during startup (0.05s), Q and W must NOT be masked out for scripted AI or policyNet!
+    stepLive(sim, PRESS_E, IDLE);
+    stepLive(sim, IDLE, IDLE);
+    assert.ok(sim.skillEntities.findActiveByOwnerAndSkill(0, 'gods_hand'), "GK has active God's Hand");
+    assert.equal(sim.hasCastLock(0), false, 'GK has no castLock during God\'s Hand');
+
+    // Incoming blockable shot (already in flight past sweaty's 0.05s noticeDelay) so scripted GK AI wants W,
+    // and aligned enemy so it wants Q
+    const incoming = sim.spawnStandardAttack(cat);
+    incoming.x = 0;
+    incoming.vx = 0;
+    incoming.z = gk.z - 2.2;
+    incoming.age = 0.25;
+    const teacherInput = computeTeacherAiInput(sim.getState(), 0);
+    const heuristicInput = computeHeuristicAiInput(sim.getState(), 0, DT, 'sweaty');
+    assert.equal(teacherInput.q, true, "Teacher GK AI casts Q freely while God's Hand is active");
+    assert.equal(teacherInput.w, true, "Teacher GK AI raises W (Divine Aegis) freely while God's Hand is active");
+    assert.equal(heuristicInput.q, true, "Scripted GK AI casts Q freely while God's Hand is active");
+    assert.equal(heuristicInput.w, true, "Scripted GK AI raises W freely while God's Hand is active");
+
+    // Build a deterministic dummy PolicyNet whose biases always want move=+1, E=true, Q=true, W=true
+    const flat = new Float32Array(policyParameterCount(OBS_SIZE, POLICY_HIDDEN, POLICY_OUTPUTS));
+    const dummyNet = netFromFlat(flat, OBS_SIZE, POLICY_HIDDEN, POLICY_OUTPUTS, true);
+    dummyNet.b2[MOVE_BINS.length - 1] = 10;
+    dummyNet.b2[OUT_ULT] = 10;
+    dummyNet.b2[OUT_Q] = 10;
+    dummyNet.b2[OUT_W] = 10;
+
+    const gkPolicyInput = runPolicy(sim.getState(), 0, dummyNet, null);
+    assert.equal(gkPolicyInput.q, true, "PolicyNet GK Q is NOT masked out while God's Hand is active");
+    assert.equal(gkPolicyInput.w, true, "PolicyNet GK W is NOT masked out while God's Hand is active");
+
+    // 5c. Stunned target observations & full Q/W/E/moveX masking across Auto & Classic (scripted + policyNet)
+    sim.stun(cat, GODS_HAND_STUN_SEC, cat.x, cat.z);
+    for (const frac of [1, 0.5] as const) {
+      cat.statuses.stunned = GODS_HAND_STUN_SEC * frac;
+      const w0 = captureWorld(sim.getState(), 0, null);
+      const o0 = buildObservation(sim.getState(), 0, w0);
+      const w1 = captureWorld(sim.getState(), 1, null);
+      const o1 = buildObservation(sim.getState(), 1, w1);
+      assert.equal(o0[OBS_ENEMY_STUNNED], 1, `Stun frac=${frac}: GK observes enemy stunned=1`);
+      assert.ok(Math.abs(o0[OBS_ENEMY_STUN_REM] - frac) < 1e-6, `Stun frac=${frac}: GK observes enemy stun rem=${frac}`);
+      assert.equal(o1[OBS_SELF_STUNNED], 1, `Stun frac=${frac}: Cat observes self stunned=1`);
+      assert.ok(Math.abs(o1[OBS_SELF_STUN_REM] - frac) < 1e-6, `Stun frac=${frac}: Cat observes self stun rem=${frac}`);
+    }
+
+    for (const mode of ['classic', 'standard'] as const) {
+      const mSim = new GameSimulation(['gods_knight', 'cat']);
+      mSim.reset(['gods_knight', 'cat'], 'playing', mode);
+      const mCat = mSim.getFighterById(1);
+      for (let t = 0; t < 30; t++) stepLive(mSim, IDLE, IDLE);
+      mCat.qCooldown = 0;
+      mCat.wCooldown = 0;
+      mCat.ultCooldown = 0;
+      mSim.stun(mCat, 1.5, mCat.x, mCat.z);
+
+      for (const [label, inp] of [
+        ['teacher', computeTeacherAiInput(mSim.getState(), 1)],
+        ['heuristic', computeHeuristicAiInput(mSim.getState(), 1, DT, 'sweaty')],
+        ['computeAiInput', computeAiInput(mSim.getState(), 1, DT, 'perfect')],
+        ['policyNet', runPolicy(mSim.getState(), 1, dummyNet, null)],
+      ] as const) {
+        assert.equal(inp.moveX, 0, `${mode} ${label}: stunned target moveX masked to 0`);
+        assert.equal(inp.ult, false, `${mode} ${label}: stunned target E masked out`);
+        assert.equal(inp.q, false, `${mode} ${label}: stunned target Q masked out`);
+        assert.equal(inp.w, false, `${mode} ${label}: stunned target W masked out`);
+      }
+
+      // Clear stun: policyNet immediately unmasks actions
+      mCat.statuses.stunned = 0;
+      const unmasked = runPolicy(mSim.getState(), 1, dummyNet, null);
+      assert.equal(unmasked.ult, true, `${mode} policyNet: E unmasked immediately after stun`);
+      if (mode === 'classic') {
+        assert.equal(unmasked.q, true, 'classic policyNet: Q unmasked immediately after stun');
+        assert.equal(unmasked.w, true, 'classic policyNet: W unmasked immediately after stun');
+      }
+      assert.ok(unmasked.moveX > 0, `${mode} policyNet: moveX unmasked immediately after stun`);
+    }
+  }
+
+  // ---- 6. Deterministic Replay & Snapshot Fidelity ----
+  {
+    const runScript = (sim: GameSimulation, fromTick = 0, totalTicks = 240): { hash: string; rng: number } => {
+      const h = createHash('sha1');
+      for (let t = fromTick; t < totalTicks; t++) {
+        const p0: PlayerInput = {
+          moveX: t < 100 ? 0 : t < 160 ? 1 : -0.5,
+          ult: t === 5 || t === 145,
+          q: t === 8 || t === 25 || t === 165,
+          w: t === 7 || t === 168,
+          taunt: null,
+        };
+        const p1: PlayerInput = {
+          moveX: t < 40 ? 0 : Math.sin(t / 20),
+          ult: t === 60 || t === 180,
+          q: t % 12 === 0,
+          w: t % 25 === 0,
+          taunt: null,
+        };
+        sim.stepWithInputs([p0, p1], DT);
+        const evs = sim.drainEvents();
+        h.update(JSON.stringify([sim.exportSnapshot(), evs]));
+      }
+      return { hash: h.digest('hex'), rng: sim.getState().rngState };
+    };
+
+    const fresh = new GameSimulation(['gods_knight', 'cat'], { seed: 42 });
+    fresh.reset(['gods_knight', 'cat'], 'playing', 'classic');
+    const rFresh = runScript(fresh);
+
+    fresh.reset(['gods_knight', 'cat'], 'playing', 'classic');
+    const rReset = runScript(fresh);
+    assert.equal(rReset.hash, rFresh.hash, "God's Hand rework: fresh vs reset bit-identical");
+    assert.equal(rReset.rng, rFresh.rng, "God's Hand rework: rngState bit-identical");
+
+    // Snapshot clone mid-God's-Hand (after E+Q+W) replays identically
+    const hostHand = new GameSimulation(['gods_knight', 'cat'], { seed: 42 });
+    hostHand.reset(['gods_knight', 'cat'], 'playing', 'classic');
+    runScript(hostHand, 0, 20);
+    assert.ok(hostHand.skillEntities.findActiveByOwnerAndSkill(0, 'gods_hand', true), 'Snapshot #1 taken mid-God\'s-Hand');
+    const guestHand = new GameSimulation(['gods_knight', 'cat'], { seed: 999 });
+    guestHand.reset(['gods_knight', 'cat'], 'playing', 'classic');
+    guestHand.applySnapshot(hostHand.exportSnapshot());
+    assert.deepEqual(runScript(guestHand, 20, 240), runScript(hostHand, 20, 240), 'Mid-God\'s-Hand snapshot replay bit-identical');
+
+    // Snapshot clone mid-stun replays identically
+    const hostStun = new GameSimulation(['gods_knight', 'cat'], { seed: 42 });
+    hostStun.reset(['gods_knight', 'cat'], 'playing', 'classic');
+    runScript(hostStun, 0, 50);
+    assert.ok(hostStun.getFighterById(1).statuses.stunned > 0, 'Snapshot #2 taken mid-stun');
+    const guestStun = new GameSimulation(['gods_knight', 'cat'], { seed: 999 });
+    guestStun.reset(['gods_knight', 'cat'], 'playing', 'classic');
+    guestStun.applySnapshot(hostStun.exportSnapshot());
+    assert.deepEqual(runScript(guestStun, 50, 240), runScript(hostStun, 50, 240), 'Mid-stun snapshot replay bit-identical');
+  }
+
+  return "E+Q (Auto & Classic, raise/launch/linger), E+W parry, edge-punch+linger, true stun (move+skill lock+recovery+CC), AI masking+obs, replays verified";
+}
+
 export async function main(): Promise<number> {
   console.log('\n  DODGEBALL WARRIORS · SKILL ENTITY VERIFICATION SUITE\n');
   // The Requiem AI suite plays the trained network too
@@ -9467,6 +10043,7 @@ export async function main(): Promise<number> {
     runTest('Target-agnostic modifiers, locks, poses, movement & auto-teardown', verifyTargetAgnosticModifiersAndTeardown);
     runTest('Pass 1 lifecycles, hitTargetIds state reset, canceler & owner death', verifyPass1LifecyclesAndEdgeCases);
     runTest('Tentacle Slap rework: stop-and-sweep vs Aegis/Flick, Winion immunity, God\'s Hand cancel', verifyTentacleSlapRework);
+    runTest("God's Hand rework: non-blocking Q/W (Auto & Classic, raise/launch/linger/edge-punch, E+W parry), true stun, CC telemetry, AI masking & obs, replays", verifyGodsHandRework);
     runTest('Flick rework: armed trigger, 0.25s window, back-to-sender returns, no wall bounce, no re-reflection', verifyFlickRework);
     runTest('Armed W: Solar Wind waits for its trigger (the model Flick follows)', verifyArmedSolarWind);
     runTest('Arm toggle: 0.2s per-slot toggle cooldown, instant firing, armed Soul Siphon, clean resets', verifyArmToggle);
@@ -9523,6 +10100,7 @@ export async function main(): Promise<number> {
       `Divine Aegis vs Hellfire Firestorm true parry: ownership flip, GK_DEFLECT_SPEED_MULT & parry angle, GK_PARRY_MAX_HITS budget, Requiem strip/boost (x${REQUIEM_SKELETON_SPEED_MULT}) & per-column requiemSpawnUsed, deterministic replays`,
       verifyAegisParryHellfire,
     );
+    runTest("Cat's Tangled Yarn lob, stopped as it lands: sent back as a Yarnball (Aegis angled, Flick at Cat), no patch, 2v2 owner", verifyYarnLobReturn);
     runTest(
       'Status-label & description audit: Boar never falsely shows regen, active regen/burning/yarnTangled/requiem/linger flags match simulation, descriptions match constants',
       verifyStatusLabelsAndDescriptions,

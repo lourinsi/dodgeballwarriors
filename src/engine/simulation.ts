@@ -2111,8 +2111,8 @@ export class GameSimulation {
     if (!prediction || !predicted || !wasPlaying || snapshot.phase !== 'playing') return 0;
     const fighter = this.state.fighters[prediction.team];
     if (fighter.warriorId !== predicted.warriorId || !Number.isFinite(prediction.pastPredictedX)) return 0;
-    // Host-driven motion / locks (God's Hand throw, Sunray Gulp) are authoritative: take them as-is
-    if (fighter.knockbackTimer > 0 || fighter.demzoGulpingSunray) return fighter.x - localX;
+    // Host-driven motion / locks (God's Hand throw, Sunray Gulp, true stun) are authoritative: take them as-is
+    if (fighter.knockbackTimer > 0 || fighter.demzoGulpingSunray || fighter.statuses.stunned > 0) return fighter.x - localX;
 
     const divergence = fighter.x - prediction.pastPredictedX;
     const step =
@@ -2132,7 +2132,7 @@ export class GameSimulation {
     durationSec: number,
   ): void {
     fighter.statuses[status] = Math.max(fighter.statuses[status], durationSec);
-    if (status === 'slowed' && durationSec > 0 && fighter.demzoGulpingSunray) {
+    if ((status === 'slowed' || status === 'stunned') && durationSec > 0 && fighter.demzoGulpingSunray) {
       this.endSunrayGulp(fighter, true);
     }
   }
@@ -2385,13 +2385,17 @@ export class GameSimulation {
 
 
   /**
-   * A stun prevents new ability casts and also retains the existing movement slow.
+   * True stun: locks both movement and ability casts (Auto & Classic) for `durationSec`,
+   * zeros voluntary velocity, clears queued throws/bursts, and disarms armed skills.
    */
   public stun(target: FighterState, durationSec: number, x: number, z: number): void {
-    // Boar's Rage dashes shrug off slows too
+    // Boar's Rage dashes are immune to CC
     if (target.boarDashingMid || target.boarDashingHome) return;
     this.applyStatus(target, 'stunned', durationSec);
-    this.applyStatus(target, 'slowed', durationSec);
+    target.vx = 0;
+    target.queuedThrow = null;
+    target.inkBurstRemaining = 0;
+    target.inkBurstTimer = 0;
     // A stun interrupts anything armed and waiting (no cooldown spent)
     this.disarmArmedSkills(target, 'interrupted');
     this.emit({ type: 'stun', team: target.team, x, z, duration: durationSec, stunned: true });
@@ -2489,8 +2493,10 @@ export class GameSimulation {
       if (this.state.status !== 'playing') break;
 
       const channeling = fighter.sunrayTimer > 0;
+      const stunned = fighter.statuses.stunned > 0;
       const rooted =
         displaced ||
+        stunned ||
         hooks.moveLock ||
         fighter.knockbackTimer > 0 ||
         fighter.boarBrawlTimer > 0 ||
@@ -2498,7 +2504,7 @@ export class GameSimulation {
 
       if (channeling) {
         fighter.vx = 0;
-        if (fighter.sunrayPushTimer <= 0 && !this.sunrayGulpedBy(fighter) && !hooks.moveLock) {
+        if (fighter.sunrayPushTimer <= 0 && !this.sunrayGulpedBy(fighter) && !hooks.moveLock && !stunned) {
           // A Skelly Belly teammate's Requiem in effect sweeps it faster (requiemShotMult: its steering alone)
           fighter.sunrayX = clamp(
             fighter.sunrayX + clamp(input.moveX, -1, 1) * SUNRAY_STEER_SPEED * this.requiemShotMult(fighter.team) * dt,
@@ -2959,7 +2965,8 @@ export class GameSimulation {
       0,
       fighter.statuses.invulnerable - dt,
     );
-    fighter.statuses.stunned = Math.max(0, fighter.statuses.stunned - dt);
+    const nextStun = fighter.statuses.stunned - dt;
+    fighter.statuses.stunned = nextStun > 1e-6 ? nextStun : 0;
     fighter.sosTooShortTimer = Math.max(0, fighter.sosTooShortTimer - dt);
     fighter.skillDeniedTimer = Math.max(0, fighter.skillDeniedTimer - dt);
     fighter.skellyHandsLockTimer = Math.max(0, fighter.skellyHandsLockTimer - dt);
@@ -3063,7 +3070,7 @@ export class GameSimulation {
    * Cat Leap (E): the Tangled Yarn lobbed from the top of the leap. It arcs over everything
    * toward where the enemy stands at release (x pulled inward by half the patch width, so the
    * whole patch stays in the arena) and lands CAT_YARN_PATCH_LOB_DURATION_SEC later. It ignores
-   * court props; defender-level parries, Flick, and Soul Siphon can still clear it.
+   * court props; a defender's parry or Flick sends it back as a Yarnball, and Soul Siphon can eat it.
    */
   private throwCatYarnLob(cat: FighterState): void {
     const opponent = this.getOpponent(cat);
@@ -3168,20 +3175,50 @@ export class GameSimulation {
     }
   }
 
-  /** The enemy under Cat's landing Yarn lob clears it: a Boar's Rage dash runs through it, or a Flick / an Aegis */
+  /**
+   * The enemy under Cat's landing Yarn lob sends it back: a Boar's Rage dash runs through it, or a Flick /
+   * an Aegis. No patch is left; it returns as a plain Yarnball (stoppedYarnBall)
+   */
   private stopsYarnLob(cat: FighterState, enemy: FighterState): boolean {
     if (isBoarRageDashing(enemy)) {
+      this.rageParryProjectile(this.stoppedYarnBall(cat, enemy), enemy);
       this.noteRageParry(enemy, enemy.x, enemy.z);
-      cat.yarnPatchTimer = 0;
-      cat.yarnPatchBurnTimer = 0;
       return true;
     }
     return !this.isInvulnerable(enemy) && this.blockYarnLob(cat, enemy);
   }
 
-  /** Legacy bridge: an active `reflector` or `blocker` SkillEntity can intercept Cat's Yarn lob at impact. */
+  /**
+   * Cat's Yarn lob, stopped by `by` as it lands: its patch is gone, and what is left is a standard Yarnball
+   * of hers in front of him, coming at him. The caller sends it back like any other ball (Aegis, Rage: an
+   * angled parry; Flick: at Cat).
+   */
+  private stoppedYarnBall(cat: FighterState, by: FighterState): Projectile {
+    cat.yarnPatchTimer = 0;
+    cat.yarnPatchBurnTimer = 0;
+    const ball: Projectile = {
+      id: this.state.nextEntityId++,
+      ownerTeam: cat.team,
+      visualType: 'cat_yarn',
+      skillSlot: 'e',
+      x: clamp(cat.yarnPatchX, by.x - by.radius, by.x + by.radius),
+      y: PROJECTILE_SPAWN_Y,
+      z: by.z + by.facingZ * (by.radius + STANDARD_ATTACK_RADIUS + 0.12),
+      vx: 0,
+      vz: -by.facingZ * STANDARD_ATTACK_SPEED,
+      radius: STANDARD_ATTACK_RADIUS,
+      damage: STANDARD_ATTACK_DAMAGE,
+      damageType: 'standard',
+      age: 0,
+    };
+    if (this.state.fighters.length > 2) ball.ownerSlot = cat.id;
+    this.state.projectiles.push(ball);
+    return ball;
+  }
+
+  /** Legacy bridge: an active `reflector` or `blocker` SkillEntity sends Cat's Yarn lob back at impact. */
   private blockYarnLob(cat: FighterState, target: FighterState): boolean {
-    // A live Flick C-curve under the landing patch swats the lob away (spatially: patch box vs the C)
+    // A live Flick C-curve under the landing patch flicks it back at Cat (spatially: patch box vs the C)
     const reflector = this.skillEntities.findActiveByOwnerAndTag(target.id, 'reflector');
     if (
       reflector &&
@@ -3197,19 +3234,16 @@ export class GameSimulation {
         CAT_YARN_PATCH_DEPTH / 2,
       )
     ) {
-      const hit = computeFlickReflection(reflector, cat.yarnPatchX, cat.yarnPatchZ);
-      recordFlickContact(reflector, this, hit.contactX, hit.contactZ, hit.segment, 'projectile');
-      cat.yarnPatchTimer = 0;
-      cat.yarnPatchBurnTimer = 0;
+      this.flickProjectile(this.stoppedYarnBall(cat, target), target, reflector);
       return true;
     }
     const blocker = this.skillEntities.findActiveByOwnerAndTag(target.id, 'blocker');
     if (blocker) {
+      const ball = this.stoppedYarnBall(cat, target);
+      this.aegisParryProjectile(ball, target, blocker.position.x);
+      swingDivineAegisEntity(blocker, ball.vx, ball.vz);
       recordDivineAegisBlock(blocker, this);
-      swingDivineAegisEntity(blocker, cat.x - blocker.position.x, cat.z - blocker.position.z);
-      this.emit({ type: 'shield_deflect', team: target.team, x: blocker.position.x, z: blocker.position.z });
-      cat.yarnPatchTimer = 0;
-      cat.yarnPatchBurnTimer = 0;
+      this.emit({ type: 'shield_deflect', team: target.team, x: ball.x, z: ball.z });
       return true;
     }
     return false;
@@ -3336,7 +3370,7 @@ export class GameSimulation {
       }
     }
 
-    if (fighter.inkBurstRemaining > 0) {
+    if (fighter.inkBurstRemaining > 0 && fighter.statuses.stunned <= 0) {
       fighter.inkBurstTimer -= dt;
       if (fighter.inkBurstTimer <= 1e-6) {
         fighter.inkBurstRemaining -= 1;
