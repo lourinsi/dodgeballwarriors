@@ -15,6 +15,7 @@ import {
   GODS_HAND_RAISE_SEC,
   GODS_HAND_STUN_ENABLED,
   GODS_HAND_STUN_SEC,
+  GODS_HAND_TELEGRAPH_SEC,
   GODS_HAND_WALL_DAMAGE,
 } from './constants/gods_knight_skills';
 import type { GameSimulation } from '../simulation';
@@ -78,13 +79,15 @@ const DIVINE_AEGIS_ARMED: ArmedSkillHooks = {
   },
 };
 
-/** E: God's Hand - spawns a `detached` SkillEntity (`canceler` tag) at the enemy baseline at his x */
+/**
+ * E: God's Hand - spawns a `detached` SkillEntity (`canceler` tag) on the closest living enemy, locked where
+ * he stands right now. One hand at a time: the next waits until this one has landed.
+ */
 function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
-  const existing = sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'gods_hand', true);
   if (
     sim.hasCastLock(fighter.id) ||
     fighter.jumpTimer > 0 ||
-    (existing !== undefined && (existing.state !== 'fading' || existing.data.cooldownStarted === false))
+    sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'gods_hand') !== undefined
   ) {
     return false;
   }
@@ -96,13 +99,14 @@ function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
  * God's Knight - the holy paladin.
  *  Q Sacred Sword (1.8s): piercing sword (10 dmg first hit, then 3 dps) that plants at the far baseline (1.8s hazard, 3 dps).
  *                          Several swords can be out at once (no waiting for the last one).
- *  W Divine Aegis (5.0s): shield up until the first hit, then a 2s / 3-hit active parry: every projectile
+ *  W Divine Aegis (4.5s): shield up until the first hit, then a 2s / 3-hit active parry: every projectile
  *                          (including Hellfire columns) is launched diagonally (away from his side) and bounces off the walls.
  *                          Independent of Q (he keeps throwing behind it); the cooldown
  *                          starts when it drops.
- *  E God's Hand   (5.0s after cast): fist strikes the enemy baseline at your x while you stay free to
- *                          move and cast Q / W. Center = slam (12 dmg + 2s true stun); near an edge =
- *                          a 2-unit punch at that edge that hurls a target into the far wall (+5 + stun), or whiffs.
+ *  E God's Hand   (5.0s from the cast): locks onto the closest enemy's spot as it is cast and strikes it 0.7s
+ *                          later, never following him, while you stay free to move and cast Q / W. Center = slam
+ *                          (12 dmg + 2s true stun); an enemy near an edge = a 2-unit punch at that edge that hurls
+ *                          him into the far wall (+5 + stun), or whiffs.
  */
 export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
   id: 'gods_knight',
@@ -143,9 +147,8 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     shortLabel: 'HAND',
     icon: '✊',
     description:
-      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the enemy baseline at your x. You keep moving at full speed and can freely cast Sacred Sword (Q) and Divine Aegis (W) while it resolves. If it lands on a fighter, it cannot be blocked or dodged, even by a leap, and brings Cat back to the ground. Center = slam (${GODS_HAND_DAMAGE} dmg + ${GODS_HAND_STUN_SEC}s ${GODS_HAND_STUN_ENABLED ? 'true stun (locks movement and abilities)' : 'stun'}). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (${GODS_HAND_DAMAGE} + ${GODS_HAND_WALL_DAMAGE} wall slam, plus the same stun), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown once the cast finishes.`,
+      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the spot where the closest enemy stood when you cast. It locks on at once and never follows them, so they have ${Math.round(GODS_HAND_TELEGRAPH_SEC * 100) / 100}s to step out. You keep moving at full speed and can freely cast Sacred Sword (Q) and Divine Aegis (W) while it resolves. If it lands on a fighter, it cannot be blocked or dodged, even by a leap, and brings Cat back to the ground. Center = slam (${GODS_HAND_DAMAGE} dmg + ${GODS_HAND_STUN_SEC}s ${GODS_HAND_STUN_ENABLED ? 'true stun (locks movement and abilities)' : 'stun'}). If they stood near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (${GODS_HAND_DAMAGE} + ${GODS_HAND_WALL_DAMAGE} wall slam, plus the same stun), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown, from the moment you cast.`,
     maxCooldown: GODS_HAND_COOLDOWN_SEC,
-    cooldownOnEnd: true,
     kind: 'skill',
   },
   onAutoAttackCycle: throwSword,

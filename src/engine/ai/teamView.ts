@@ -1,6 +1,9 @@
 import { computeAiInput } from '../ai';
 import { aiCourtOf } from '../court';
 import { opponentOf, ownerSlotOf, teamOfSlot, teammateOf } from '../teams';
+import { REQUIEM_SKELETON_SPEED_MULT } from '../warriors/constants/skelly_belly_skills';
+import { requiemInEffect } from '../warriors/skellyBelly';
+import { loadoutOf } from './tactics';
 import { mostUrgentThreat, teamFoeScore, teamTacticsInput } from './teamTactics';
 import {
   createEmptyPlayerInput,
@@ -10,6 +13,7 @@ import {
   type FighterId,
   type FighterState,
   type GameState,
+  type GodsHandLock,
   type PlayerInput,
   type SkillEntitySnapshot,
   type Team,
@@ -130,6 +134,22 @@ export function teamAiView(state: Readonly<GameState>, slot: FighterId, difficul
 }
 
 /**
+ * What `self`'s God's Hand would do cast now: it locks onto the closest living enemy (as the sim picks him),
+ * whoever this AI is on, and a Skelly Belly teammate's Requiem hurries its fall. Undefined: he has no hand.
+ */
+function handLockOf(state: Readonly<GameState>, self: Readonly<FighterState>): GodsHandLock | undefined {
+  if (loadoutOf(self).E !== 'gods_hand') return undefined;
+  const foe = opponentOf(state.fighters, self);
+  const ally = teammateOf(state.fighters, self);
+  return {
+    foe,
+    hooks: state.fighterHooks[foe.id],
+    hud: state.fightersHud[foe.id],
+    pace: ally !== null && ally.hp > 0 && requiemInEffect(ally) ? REQUIEM_SKELETON_SPEED_MULT : 1,
+  };
+}
+
+/**
  * `self`'s 1v1 view of a 2v2 against `foe` (see teamAiView). `winions`: the array to show the Winion
  * pool in (a slot's own, which lasts the match: the AI keys its per-match memories on it).
  */
@@ -174,6 +194,7 @@ export function duelView(
     winions,
     // Two fighters in the view, but the match's own (wider) court
     court: aiCourtOf(state),
+    handLock: handLockOf(state, self),
   };
 }
 

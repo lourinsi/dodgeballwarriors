@@ -168,6 +168,8 @@ import {
   verifyYarnLobReturn,
   verifyDuelControllersAndFixedSelect,
   verifyDuelUntouchedByTeamPlay,
+  verifyGodsHandTeamLock,
+  verifyRequiemClocks,
   verifyRequiemShotBoost,
   verifyRequiemSunrayAndLingerFade,
   verifyRequiemTentacleSlapRender,
@@ -207,13 +209,14 @@ import {
   TENTACLE_WHIP_APEX_SEC,
 } from '../src/engine/warriors/constants/hentopius_skills';
 import {
-  GODS_HAND_CAST_SEC,
   GODS_HAND_COOLDOWN_SEC,
   GODS_HAND_DAMAGE,
   GODS_HAND_EDGE_X,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_LINGER_SEC,
+  GODS_HAND_PUNCH_HALF_WIDTH,
   GODS_HAND_PUNCH_X,
+  GODS_HAND_RADIUS,
   GODS_HAND_RAISE_SEC,
   GODS_HAND_STUN_SEC,
   GODS_HAND_TELEGRAPH_SEC,
@@ -969,15 +972,16 @@ function verifyTentacleSlapRework(): string {
   //     sweeping, with hitbox / pose / lock teardown and no further damage.
   const cancelStates: string[] = [];
   for (const target of ['extending', 'sweeping'] as const) {
-    // Probe: how many ticks from God's Hand cast to its impact frame
-    const castHandAt = target === 'extending' ? 5 : Math.round(TENTACLE_WHIP_APEX_SEC / SIMULATION_STEP_SEC) - 20;
+    // Cast so that it lands a few ticks short of the slap's full reach, or a few into its sweep
+    const apexTicks = Math.round(TENTACLE_WHIP_APEX_SEC / SIMULATION_STEP_SEC);
+    const handTicks = Math.round(GODS_HAND_TELEGRAPH_SEC / SIMULATION_STEP_SEC);
+    const castHandAt = apexTicks - handTicks + (target === 'extending' ? -4 : 10);
     const sim = new GameSimulation(['hentopius', 'gods_knight']);
     sim.reset(['hentopius', 'gods_knight'], 'playing', 'classic');
     const hen = sim.getFighterById(0);
     const gk = sim.getFighterById(1);
     // GK stands just off the thrust lane (dx 1.45 > lane half-width 0.85 + body 0.54) while the hand
-    // (radius 1.15, centred on GK's x) clearly overlaps the tentacle body near its base, both as a
-    // thrust ray (0.85 + 1.15) and as a sweep arc (0.45 + 1.15)
+    // comes down on Hentopius, right over the base of his tentacle
     hen.x = -0.85;
     gk.x = 0.6;
     hen.ultCooldown = 0;
@@ -9514,8 +9518,8 @@ function verifySkillBankArchive(): string {
 
 /**
  * God's Hand rework verification:
- *  1. E + Q combo across raise (<0.25s), launch (0.25-0.50s), and slam/linger phases in both Classic & Auto,
- *     with full damage & stun landing on schedule and E guarded against overlap.
+ *  1. E + Q combo across the raise, launch and slam/linger phases in both Classic & Auto, with full damage &
+ *     stun landing on schedule, the cooldown running from the cast and E guarded against overlap.
  *  2. E + W reactive Divine Aegis parry immediately during God's Hand without interrupting or delaying the hand.
  *  3. Edge-punch throw (GODS_HAND_THROW_SEC) & linger (GODS_HAND_LINGER_SEC) independence when casting Q/W.
  *  4. True Stun (Auto & Classic): movement lockout (vx=0, directional input ignored), skill lockout (Q/W/E &
@@ -9549,9 +9553,10 @@ function verifyGodsHandRework(): string {
   {
     const phases = [
       { name: 'raise', delayTicks: 3, minAge: 0, maxAge: GODS_HAND_RAISE_SEC },
-      { name: 'launch', delayTicks: 20, minAge: GODS_HAND_RAISE_SEC, maxAge: GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC },
-      { name: 'slam_linger', delayTicks: 33, minAge: GODS_HAND_TELEGRAPH_SEC, maxAge: GODS_HAND_TELEGRAPH_SEC + GODS_HAND_LINGER_SEC },
+      { name: 'launch', delayTicks: Math.round(GODS_HAND_RAISE_SEC / DT) + 5, minAge: GODS_HAND_RAISE_SEC, maxAge: GODS_HAND_TELEGRAPH_SEC },
+      { name: 'slam_linger', delayTicks: Math.round(GODS_HAND_TELEGRAPH_SEC / DT) + 3, minAge: GODS_HAND_TELEGRAPH_SEC, maxAge: GODS_HAND_TELEGRAPH_SEC + GODS_HAND_LINGER_SEC },
     ] as const;
+    const goneTick = Math.round((GODS_HAND_TELEGRAPH_SEC + GODS_HAND_LINGER_SEC) / DT);
     for (const phase of phases) {
       const sim = new GameSimulation(['gods_knight', 'cat']);
       sim.reset(['gods_knight', 'cat'], 'playing', 'classic');
@@ -9571,6 +9576,7 @@ function verifyGodsHandRework(): string {
       assert.ok(hand, `Classic ${phase.name}: God's Hand spawned`);
       assert.equal(sim.hasCastLock(0), false, `Classic ${phase.name}: no castLock on God's Hand`);
       assert.equal(sim.getState().fightersHud[0].ultActive, true, `Classic ${phase.name}: E marked active`);
+      assert.equal(gk.ultCooldown, GODS_HAND_COOLDOWN_SEC, `Classic ${phase.name}: E cooldown starts on the cast`);
 
       // Tick 2: Verify pressing E again during startup does not overlap a second God's Hand
       const handsBeforeDoubleE = sim.skillEntities.getEntities().filter((e) => e.skillId === 'gods_hand').length;
@@ -9584,24 +9590,20 @@ function verifyGodsHandRework(): string {
       let landedAtTick = -1;
       let handDamageTick = -1;
       let swordFiredAge = -1;
-      let cooldownStartedAtTick = -1;
       let hpBeforeImpact = cat.hp;
-      for (let t = 3; t <= 80; t++) {
+      for (let t = 3; t <= goneTick + 5; t++) {
         const fireQ = t === phase.delayTicks;
         if (fireQ) {
           gk.qCooldown = 0;
           gk.throwLockout = 0;
         }
         const swordsBefore = countSwords(sim, 0);
-        const cdBefore = gk.ultCooldown;
+        const cdBefore: number = gk.ultCooldown;
         const evs = stepLive(sim, fireQ ? PRESS_Q : IDLE, IDLE);
-        if (cdBefore === 0 && gk.ultCooldown > 0 && cooldownStartedAtTick < 0) {
-          cooldownStartedAtTick = t;
-          assert.ok(
-            Math.abs(gk.ultCooldown - GODS_HAND_COOLDOWN_SEC) <= DT + 1e-5,
-            `Classic ${phase.name}: cooldown starts at GODS_HAND_COOLDOWN_SEC (${gk.ultCooldown.toFixed(3)})`,
-          );
-        }
+        assert.ok(
+          Math.abs(cdBefore - gk.ultCooldown - DT) <= 1e-9,
+          `Classic ${phase.name}: cooldown runs on from the cast, never restarted as it lands or fades (tick ${t}: ${gk.ultCooldown.toFixed(3)})`,
+        );
         if (fireQ) {
           assert.equal(countSwords(sim, 0), swordsBefore + 1, `Classic ${phase.name}: Q fired during ${phase.name}`);
           swordFiredAge = hand.elapsed;
@@ -9621,9 +9623,7 @@ function verifyGodsHandRework(): string {
         hpBeforeImpact = cat.hp;
       }
       const expectedLandTick = Math.round(GODS_HAND_TELEGRAPH_SEC / DT);
-      const expectedCooldownTick = Math.round(GODS_HAND_CAST_SEC / DT);
       assert.equal(landedAtTick, expectedLandTick, `Classic ${phase.name}: God's Hand landed on exact schedule tick ${expectedLandTick}`);
-      assert.equal(cooldownStartedAtTick, expectedCooldownTick, `Classic ${phase.name}: E cooldown started at GODS_HAND_CAST_SEC tick ${expectedCooldownTick}`);
       assert.ok(handDamageTick >= GODS_HAND_DAMAGE, `Classic ${phase.name}: dealt full God's Hand damage (${handDamageTick})`);
       assert.ok(gk.ultCooldown > 0, `Classic ${phase.name}: E guarded by normal cooldown after cast`);
     }
@@ -9633,8 +9633,8 @@ function verifyGodsHandRework(): string {
   {
     const autoOffsets = [
       { name: 'raise', attackTimer: 0.08, minAge: 0, maxAge: GODS_HAND_RAISE_SEC },
-      { name: 'launch', attackTimer: 0.34, minAge: GODS_HAND_RAISE_SEC, maxAge: GODS_HAND_TELEGRAPH_SEC },
-      { name: 'slam_linger', attackTimer: 0.62, minAge: GODS_HAND_TELEGRAPH_SEC, maxAge: GODS_HAND_TELEGRAPH_SEC + GODS_HAND_LINGER_SEC },
+      { name: 'launch', attackTimer: GODS_HAND_RAISE_SEC + 0.1, minAge: GODS_HAND_RAISE_SEC, maxAge: GODS_HAND_TELEGRAPH_SEC },
+      { name: 'slam_linger', attackTimer: GODS_HAND_TELEGRAPH_SEC + 0.12, minAge: GODS_HAND_TELEGRAPH_SEC, maxAge: GODS_HAND_TELEGRAPH_SEC + GODS_HAND_LINGER_SEC },
     ] as const;
     for (const c of autoOffsets) {
       const sim = new GameSimulation(['gods_knight', 'cat']);
@@ -9729,7 +9729,8 @@ function verifyGodsHandRework(): string {
     sim.drainEvents();
     const gk = sim.getFighterById(0);
     const cat = sim.getFighterById(1);
-    gk.x = GODS_HAND_EDGE_X + 0.3;
+    // (nowhere near that wall himself: the punch goes by where Cat stands)
+    gk.x = -1;
     cat.x = GODS_HAND_PUNCH_X;
     gk.ultCooldown = 0;
     gk.qCooldown = 0;
@@ -9807,7 +9808,7 @@ function verifyGodsHandRework(): string {
     // Land God's Hand on Cat
     stepLive(sim, PRESS_E, IDLE);
     let landed = false;
-    for (let t = 0; t < 40 && !landed; t++) {
+    for (let t = 0; t < Math.round(GODS_HAND_TELEGRAPH_SEC / DT) + 10 && !landed; t++) {
       const evs = stepLive(sim, IDLE, IDLE);
       if (evs.some((e) => e.type === 'gods_hand_impact' && e.team === 0)) landed = true;
     }
@@ -9875,7 +9876,7 @@ function verifyGodsHandRework(): string {
       cat.x = 0;
       gk.ultCooldown = 0;
       stepLive(sim, PRESS_E, IDLE);
-      for (let t = 0; t < 40; t++) stepLive(sim, IDLE, IDLE);
+      for (let t = 0; t < Math.round(GODS_HAND_TELEGRAPH_SEC / DT) + 10; t++) stepLive(sim, IDLE, IDLE);
       assert.equal(creditedCc, GODS_HAND_STUN_SEC, `skill-sim CC telemetry credits ${GODS_HAND_STUN_SEC}s for God's Hand stun`);
     } finally {
       proto.resolveGodsHand = origResolve;
@@ -10048,9 +10049,382 @@ function verifyGodsHandRework(): string {
   return "E+Q (Auto & Classic, raise/launch/linger), E+W parry, edge-punch+linger, true stun (move+skill lock+recovery+CC), AI masking+obs, replays verified";
 }
 
+/**
+ * God's Hand locks onto the enemy on the cast (1v1; a 2v2's closest one: scripts/verify-team-play.ts):
+ *  1. For either side, in both modes and wherever God's Knight stands, it comes down where the enemy stands at t = 0
+ *     (standing or on the move) and never moves again: not after him as he walks off, nor with God's Knight, who
+ *     runs at full speed and casts Q / W meanwhile. Whoever stays is hit, whoever walked out from under it is not.
+ *  2. The edge punch goes by the locked spot alone: from GODS_HAND_EDGE_X out it is the punch at that wall, to both
+ *     sides, short of it the slam, whichever zone God's Knight stands in and wherever the enemy goes from there.
+ *  3. It lands GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC after the cast and lingers GODS_HAND_LINGER_SEC; its
+ *     cooldown runs from the cast, hit or miss, so E is back exactly GODS_HAND_COOLDOWN_SEC after it. So it does
+ *     for a hand cut short as the other God's Knight's lands on its caster first. The old cast window is gone from
+ *     the source, with its state.
+ *  4. Same seed and inputs, same match; a snapshot taken mid-fall plays on the same.
+ */
+function verifyGodsHandCastLock(): string {
+  const DT = SIMULATION_STEP_SEC;
+  const E: PlayerInput = { ...IDLE, ult: true };
+  const walk = (moveX: number, over: Partial<PlayerInput> = {}): PlayerInput => ({ ...IDLE, moveX, ...over });
+  const landTick = Math.round((GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC) / DT);
+  assert.equal(landTick, Math.round(GODS_HAND_TELEGRAPH_SEC / DT), 'The tell is the raise and the fall, nothing else');
+  const lingerTicks = Math.round(GODS_HAND_LINGER_SEC / DT);
+  const cooldownTicks = Math.round(GODS_HAND_COOLDOWN_SEC / DT);
+  const handsOf = (sim: GameSimulation) => sim.getState().skillEntities.filter((e) => e.skillId === 'gods_hand');
+
+  /** God's Knight (side `team`, at `gkX`) against a Cat at `foeX`, their own throws and shields quiet */
+  const rig = (team: 0 | 1, mode: 'classic' | 'standard', gkX: number, foeX: number) => {
+    const lineup: [string, string] = team === 0 ? ['gods_knight', 'cat'] : ['cat', 'gods_knight'];
+    const sim = new GameSimulation(lineup, { seed: 7 });
+    sim.reset(lineup, 'playing', mode);
+    sim.drainEvents();
+    const gk = sim.getFighterById(team);
+    const foe = sim.getFighterById(team === 0 ? 1 : 0);
+    gk.x = gkX;
+    foe.x = foeX;
+    gk.ultCooldown = 0;
+    for (const f of [gk, foe]) f.attackTimer = f.wCooldown = 99;
+    /** One live tick (a hit's freeze stepped through) */
+    const live = (gkInput: PlayerInput, foeInput: PlayerInput): SimEvent[] => {
+      const t0 = sim.getState().tick;
+      const events: SimEvent[] = [];
+      for (let k = 0; k < 40 && sim.getState().tick === t0; k++) {
+        sim.stepWithInputs(team === 0 ? [gkInput, foeInput] : [foeInput, gkInput], DT);
+        events.push(...sim.drainEvents());
+      }
+      return events;
+    };
+    return { sim, gk, foe, live };
+  };
+
+  /** One cast, followed until its fist is gone; tick 1 is the cast's own */
+  const cast = (opts: {
+    team?: 0 | 1;
+    mode?: 'classic' | 'standard';
+    gkX: number;
+    foeX: number;
+    foeInput?: (at: number) => PlayerInput;
+    gkInput?: (at: number) => PlayerInput;
+  }) => {
+    const { sim, gk, foe, live } = rig(opts.team ?? 0, opts.mode ?? 'classic', opts.gkX, opts.foeX);
+    const foeInput = opts.foeInput ?? (() => IDLE);
+    live(E, foeInput(1));
+    const hand = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'gods_hand', true);
+    assert.ok(hand, "God's Hand cast");
+    const lock = { x: hand.position.x, z: hand.position.z, edge: Number(hand.data.edge) };
+    const stoodAt = { x: foe.x, z: foe.z };
+    const cooldown = [gk.ultCooldown];
+    const gkWay = [gk.x];
+    let landAt = 0;
+    let goneAt = 0;
+    let hit = false;
+    let foeAtLanding = foe.x;
+    for (let at = 2; at <= landTick + lingerTicks + 10; at++) {
+      const events = live(opts.gkInput?.(at) ?? IDLE, foeInput(at));
+      cooldown.push(gk.ultCooldown);
+      gkWay.push(gk.x);
+      const impact = events.find((e) => e.type === 'gods_hand_impact');
+      if (impact && impact.type === 'gods_hand_impact') {
+        assert.equal(landAt, 0, 'It lands once');
+        landAt = at;
+        hit = impact.hit;
+        foeAtLanding = foe.x;
+      }
+      if (sim.skillEntities.getEntities().some((e) => e.id === hand.id)) {
+        assert.equal(hand.position.x, lock.x, `Never moves across (tick ${at})`);
+        assert.equal(hand.position.z, lock.z, `Never moves in depth (tick ${at})`);
+        assert.equal(Number(hand.data.edge), lock.edge, `Nor turns from a slam into a punch (tick ${at})`);
+      } else if (goneAt === 0) goneAt = at;
+      assert.equal(sim.hasCastLock(gk.id), false, 'No cast lock');
+    }
+    return { sim, gk, foe, hand, lock, stoodAt, cooldown, gkWay, landAt, goneAt, hit, foeAtLanding };
+  };
+
+  // ---- 1. Locked where he stands at t = 0, wherever God's Knight is, and never following ----
+  let locks = 0;
+  for (const team of [0, 1] as const) {
+    for (const mode of ['classic', 'standard'] as const) {
+      for (const [gkX, foeX] of [[0, 0], [-3.5, 1.3], [3.5, -0.9], [1, -2.6], [-2, 2.6]] as const) {
+        const label = `${mode}, team ${team}, God's Knight at ${gkX}, enemy at ${foeX}`;
+        const stays = cast({ team, mode, gkX, foeX });
+        assert.deepEqual(stays.lock, { x: foeX, z: stays.stoodAt.z, edge: 0 }, `${label}: right on the enemy`);
+        assert.equal(stays.hit, true, `${label}: he stayed, so it hits him`);
+        assert.ok(stays.foe.hp <= stays.foe.maxHp - GODS_HAND_DAMAGE);
+
+        // He walks off to the roomier side from the cast's own tick on, God's Knight running and casting Q / W
+        const away = foeX > 0 ? -1 : 1;
+        const leaves = cast({
+          team,
+          mode,
+          gkX,
+          foeX,
+          foeInput: () => walk(away),
+          gkInput: (at) => walk(gkX > 0 ? -1 : 1, { q: at === 6, w: at === 9 }),
+        });
+        assert.equal(leaves.lock.x, leaves.stoodAt.x, `${label}: on the move, it is still where he is on the cast`);
+        assert.ok(Math.abs(leaves.lock.x - foeX) <= FIGHTER_MOVE_SPEED * DT + 1e-9, `${label}: at t = 0, not where he is heading`);
+        assert.ok(Math.abs(leaves.foeAtLanding - leaves.lock.x) > GODS_HAND_RADIUS + leaves.foe.radius, `${label}: he is out from under it`);
+        assert.equal(leaves.hit, false, `${label}: he walked out, so it misses him`);
+        assert.equal(leaves.foe.statuses.stunned, 0, `${label}: no stun`);
+        for (let k = 1; k < 10; k++) {
+          const step = Math.abs(leaves.gkWay[k] - leaves.gkWay[k - 1]);
+          assert.ok(Math.abs(step - FIGHTER_MOVE_SPEED * DT) < 1e-9, `${label}: God's Knight runs at full speed meanwhile (${step})`);
+        }
+        locks += 2;
+      }
+    }
+  }
+
+  // ---- 2. The edge punch: by the locked spot alone, on both sides ----
+  for (const side of [-1, 1] as const) {
+    for (const gkX of [-3.5, 0, 3.5]) {
+      for (const [foeX, edge] of [
+        [side * (GODS_HAND_EDGE_X - 0.01), 0],
+        [side * GODS_HAND_EDGE_X, side],
+        [side * 3.6, side],
+      ] as const) {
+        const label = `Enemy at ${foeX}, God's Knight at ${gkX}`;
+        const play = cast({ gkX, foeX });
+        assert.equal(play.lock.edge, edge, `${label}: ${edge === 0 ? 'the slam' : 'the punch at that wall'}`);
+        assert.equal(play.lock.x, edge === 0 ? foeX : side * GODS_HAND_PUNCH_X, `${label}: where it strikes`);
+        assert.equal(play.hit, true, `${label}: he stayed, hit`);
+        const wall = edge === 0 ? 0 : GODS_HAND_WALL_DAMAGE;
+        assert.equal(play.foe.maxHp - play.foe.hp, GODS_HAND_DAMAGE + wall, `${label}: ${edge === 0 ? 'no' : 'the'} wall slam`);
+      }
+    }
+    // Off the wall in time: missed, however the punch was locked. Into the zone after the cast: still the slam
+    const out = cast({ gkX: 0, foeX: side * 3.2, foeInput: () => walk(-side) });
+    assert.equal(out.lock.edge, side);
+    assert.ok(Math.abs(out.foeAtLanding - out.lock.x) > GODS_HAND_PUNCH_HALF_WIDTH + out.foe.radius);
+    assert.equal(out.hit, false, 'Off the wall in time: the punch misses');
+    const into = cast({ gkX: 0, foeX: side * 1.2, foeInput: (at) => walk(at < 20 ? side : 0) });
+    assert.ok(Math.abs(into.foeAtLanding) >= GODS_HAND_EDGE_X, 'He walked into the edge zone after the cast');
+    assert.equal(into.lock.edge, 0, 'It is still the slam he was locked with');
+  }
+
+  // ---- 3. Timing: the tell, the linger, and the cooldown from the cast ----
+  for (const mode of ['classic', 'standard'] as const) {
+    for (const stays of [true, false]) {
+      const label = `${mode}, ${stays ? 'a hit' : 'a miss'}`;
+      const foeInput = () => (stays ? IDLE : walk(1));
+      const play = cast({ mode, gkX: -2, foeX: 0, foeInput });
+      assert.equal(play.hit, stays, label);
+      assert.equal(play.landAt, landTick, `${label}: lands GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC after the cast`);
+      assert.equal(play.goneAt - play.landAt, lingerTicks, `${label}: the fist stays GODS_HAND_LINGER_SEC`);
+      assert.equal(play.cooldown[0], GODS_HAND_COOLDOWN_SEC, `${label}: the cooldown starts with the cast`);
+      for (let k = 1; k < play.cooldown.length; k++) {
+        assert.ok(
+          Math.abs(play.cooldown[k] - (GODS_HAND_COOLDOWN_SEC - k * DT)) < 1e-6,
+          `${label}: and just runs down, through the landing and the linger (tick ${k + 1})`,
+        );
+      }
+      // E held down all along casts again the moment the cooldown is over, never sooner (a tick of rounding
+      // aside: every cooldown in the game counts down in steps of 1/60 s)
+      const { sim, live } = rig(0, mode, -2, 0);
+      live(E, foeInput());
+      let again = 0;
+      for (let at = 2; at <= cooldownTicks + 10 && again === 0; at++) {
+        if (live(E, at < 60 ? foeInput() : IDLE).some((e) => e.type === 'gods_hand_start')) again = at;
+      }
+      assert.ok(again - 1 === cooldownTicks || again - 1 === cooldownTicks + 1, `${label}: E is back ${GODS_HAND_COOLDOWN_SEC}s after the cast (${again - 1} ticks)`);
+      assert.equal(handsOf(sim).length, 1, `${label}: the first fist long gone`);
+    }
+    // Cut short: God's Knight against himself, the second hand cast while the first is still on its way
+    const duel = new GameSimulation(['gods_knight', 'gods_knight'], { seed: 7 });
+    duel.reset(['gods_knight', 'gods_knight'], 'playing', mode);
+    const [first, second] = [duel.getFighterById(0), duel.getFighterById(1)];
+    for (const f of [first, second]) {
+      f.attackTimer = f.wCooldown = 99;
+      f.ultCooldown = 0;
+    }
+    const later = Math.floor(landTick / 2);
+    for (let at = 1; at < landTick; at++) duel.stepWithInputs([at === 1 ? E : IDLE, at === later ? E : IDLE], DT);
+    assert.equal(handsOf(duel).length, 2, `${mode}: both on their way`);
+    duel.stepWithInputs([IDLE, IDLE], DT);
+    assert.ok(second.statuses.stunned > 0, `${mode}: the first one lands on the second one's caster`);
+    assert.deepEqual(handsOf(duel).filter((e) => e.state !== 'expired').map((e) => e.ownerId), [0], `${mode}: his own hand is cut short`);
+    assert.ok(
+      Math.abs(second.ultCooldown - (GODS_HAND_COOLDOWN_SEC - (landTick - later) * DT)) < 1e-6,
+      `${mode}: its cooldown still runs from its cast (${second.ultCooldown})`,
+    );
+    for (let k = 0; k < 2 * landTick; k++) duel.stepWithInputs([IDLE, IDLE], DT);
+    assert.equal(first.hp, first.maxHp, `${mode}: and it never lands`);
+  }
+  // Nothing is left of the old cast window
+  const root = resolve(process.cwd(), 'src');
+  const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
+  assert.ok(files.length > 50, 'Sources found');
+  for (const file of files) {
+    assert.ok(!/\bGODS_HAND_CAST_SEC\b/.test(readFileSync(resolve(root, file), 'utf8')), `${file} still speaks of the old cast window`);
+  }
+  const skill = /export const GODS_HAND_SKILL[\s\S]*?\n\};/.exec(stripComments(readFileSync(resolve(root, 'engine/skills/pass1Skills.ts'), 'utf8')));
+  assert.ok(skill, 'The skill found');
+  assert.ok(!/cooldown/i.test(skill[0]), 'The fist knows nothing of the cooldown: the cast alone starts it');
+
+  // ---- 4. Replays ----
+  const script = (sim: GameSimulation, from: number, to: number): string => {
+    const h = createHash('sha1');
+    for (let t = from; t < to; t++) {
+      const gkInput = walk(Math.sin(t / 17), { ult: t % 40 === 5, q: t % 30 === 8, w: t % 90 === 20 });
+      sim.stepWithInputs([gkInput, walk(Math.cos(t / 23), { q: t % 14 === 0, w: t % 33 === 0, ult: t % 200 === 60 })], DT);
+      h.update(JSON.stringify([sim.exportSnapshot(), sim.drainEvents()]));
+    }
+    return h.digest('hex');
+  };
+  const match = (seed: number) => {
+    const sim = new GameSimulation(['gods_knight', 'cat'], { seed });
+    sim.reset(['gods_knight', 'cat'], 'playing', 'classic');
+    return sim;
+  };
+  const [a, b] = [match(11), match(11)];
+  assert.equal(script(a, 0, 900), script(b, 0, 900), 'Same seed, same inputs, same match');
+  assert.equal(a.getState().rngState, b.getState().rngState, 'and the same seeded draws');
+  const host = match(11);
+  script(host, 0, 30);
+  assert.equal(handsOf(host).length, 1, 'Snapshot taken mid-fall');
+  const guest = match(99);
+  guest.applySnapshot(host.exportSnapshot());
+  assert.equal(script(guest, 30, 900), script(host, 30, 900), 'A mid-fall snapshot plays on the same');
+
+  return `${locks} casts locked on the spot at t = 0 and never moved (both sides and modes); edge punch by that spot alone; lands on tick ${landTick}, lingers ${lingerTicks}, E back ${cooldownTicks} ticks after the cast, hit, miss or cut short; replays`;
+}
+
+/**
+ * The AI against a God's Hand that locks on where its target stands, and with it: the scripted teacher every
+ * network learns from, and the trained networks at Perfect (`game`).
+ *  1. Under one, every warrior reads it from the cast on and is out from under it as it lands, from anywhere on the
+ *     court (the middle, the seam of its two zones, a wall), with nothing else in the way: the teacher always, the
+ *     networks but for a few.
+ *  2. With a ball coming down the way out on one side, the teacher takes the other, and neither hits him.
+ *  3. God's Knight has nothing to line up: he casts at an enemy who can't get away (stunned) from anywhere on the
+ *     court, never with a hand of his already coming down, and never into a raging Boar whose armor would soak it.
+ */
+function verifyGodsHandAi(): string {
+  const DT = SIMULATION_STEP_SEC;
+  const E: PlayerInput = { ...IDLE, ult: true };
+  type Brain = 'teacher' | 'game';
+  const think = (brain: Brain, sim: GameSimulation, team: 0 | 1): PlayerInput =>
+    brain === 'teacher' ? computeTeacherAiInput(sim.getState(), team) : computeAiInput(sim.getState(), team, DT, 'perfect');
+  const reachOf = (edge: number) => (edge === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH) + FIGHTER_RADIUS;
+
+  /** God's Knight (idle after the cast) against `foeId` at `foeX`, the AI on the foe; `ball(sim)` runs right after the cast */
+  const under = (brain: Brain, foeId: string, foeX: number, ball?: (sim: GameSimulation) => void) => {
+    const lineup: [string, string] = ['gods_knight', foeId];
+    const sim = new GameSimulation(lineup, { seed: 3 });
+    sim.reset(lineup, 'playing', 'classic');
+    const [gk, foe] = [sim.getFighterById(0), sim.getFighterById(1)];
+    gk.x = -foeX * 0.3;
+    foe.x = foeX;
+    // Movement alone: no throws, guards or leaps of their own meanwhile
+    gk.throwLockout = foe.throwLockout = 9;
+    foe.qCooldown = foe.wCooldown = foe.ultCooldown = 9;
+    gk.ultCooldown = 0;
+    sim.drainEvents();
+    sim.stepWithInputs([E, IDLE], DT);
+    const hand = sim.skillEntities.findActiveByOwnerAndSkill(0, 'gods_hand', true);
+    assert.ok(hand, 'Cast');
+    ball?.(sim);
+    let hit: boolean | null = null;
+    for (let k = 0; k < 90 && hit === null; k++) {
+      sim.stepWithInputs([IDLE, think(brain, sim, 1)], DT);
+      for (const e of sim.drainEvents()) if (e.type === 'gods_hand_impact') hit = e.hit;
+    }
+    assert.notEqual(hit, null, 'It landed');
+    return { hit, foe, side: Math.sign(foe.x - hand.position.x) };
+  };
+
+  // ---- 1. Out from under it, from anywhere ----
+  const spots = [-PLAYER_MAX_X, -3.2, -GODS_HAND_EDGE_X, -2.4, -1.2, 0, 0.6, 1.8, 2.5, GODS_HAND_EDGE_X + 0.1, PLAYER_MAX_X];
+  const dodged: Record<Brain, number> = { teacher: 0, game: 0 };
+  const caught: string[] = [];
+  let casts = 0;
+  for (const foeId of PLAYABLE_WARRIOR_IDS) {
+    for (const x of spots) {
+      casts += 1;
+      const teacher = under('teacher', foeId, x);
+      assert.equal(teacher.hit, false, `Teacher ${foeId} at ${x}: out from under it in time`);
+      dodged.teacher += 1;
+      if (under('game', foeId, x).hit) caught.push(`${foeId} at ${x.toFixed(2)}`);
+      else dodged.game += 1;
+    }
+  }
+  assert.ok(dodged.game >= casts * GODS_HAND_NETWORK_DODGES, `The networks at Perfect get out too: ${dodged.game} of ${casts} (caught: ${caught.join(', ')})`);
+
+  // ---- 2. A ball down one way out: he takes the other ----
+  for (const side of [-1, 1] as const) {
+    for (const x of [0, 0.4, -0.4]) {
+      const out = under('teacher', 'cat', x, (sim) => {
+        const p = sim.spawnStandardAttack(sim.getFighterById(0));
+        // Coming down on the spot just clear of the fist on that side, there as he would be
+        p.x = x + side * (reachOf(0) + 0.35);
+        p.vx = 0;
+        p.z = sim.getFighterById(1).z + Math.abs(p.vz) * 0.45;
+      });
+      assert.equal(out.hit, false, `Ball on side ${side}, from ${x}: clear of the fist`);
+      assert.equal(out.side, -side, `Ball on side ${side}, from ${x}: out on the other side`);
+      assert.equal(out.foe.hp, out.foe.maxHp, `Ball on side ${side}, from ${x}: and not hit by the ball`);
+    }
+  }
+
+  // ---- 3. God's Knight's casts ----
+  const wants = (sim: GameSimulation, team: 0 | 1): boolean => computeTeacherAiInput(sim.getState(), team).ult;
+  for (const team of [0, 1] as const) {
+    for (const mode of ['classic', 'standard'] as const) {
+      for (const gkX of [-3.5, 0, 3.5]) {
+        for (const foeX of [-3.5, 0, 3.5]) {
+          const lineup: [string, string] = team === 0 ? ['gods_knight', 'cat'] : ['cat', 'gods_knight'];
+          const sim = new GameSimulation(lineup, { seed: 4 });
+          sim.reset(lineup, 'playing', mode);
+          const [gk, foe] = [sim.getFighterById(team), sim.getFighterById(team === 0 ? 1 : 0)];
+          gk.throwLockout = foe.throwLockout = 9;
+          // (no AI casts in the first moments of a match)
+          for (let k = 0; k < 45; k++) sim.stepWithInputs([IDLE, IDLE], DT);
+          gk.x = gkX;
+          foe.x = foeX;
+          gk.ultCooldown = 0;
+          sim.stun(foe, 1, foe.x, foe.z);
+          sim.stepWithInputs([IDLE, IDLE], DT);
+          const label = `Side ${team}, ${mode}, he at ${gkX}, the stunned Cat at ${foeX}`;
+          assert.ok(foe.statuses.stunned > GODS_HAND_TELEGRAPH_SEC, `${label}: held past the landing`);
+          assert.equal(wants(sim, team), true, `${label}: cast right away`);
+          sim.stepWithInputs(team === 0 ? [E, IDLE] : [IDLE, E], DT);
+          gk.ultCooldown = 0;
+          assert.equal(wants(sim, team), false, `${label}: not with a hand already coming down`);
+        }
+      }
+    }
+  }
+  {
+    const sim = new GameSimulation(['gods_knight', 'boar'], { seed: 4 });
+    sim.reset(['gods_knight', 'boar'], 'playing', 'classic');
+    const [gk, boar] = [sim.getFighterById(0), sim.getFighterById(1)];
+    boar.maxHp = boar.hp = 1000;
+    boar.ultCooldown = 0;
+    gk.throwLockout = 99;
+    sim.stepWithInputs([IDLE, E], DT);
+    let soaking = 0;
+    let after = 0;
+    for (let k = 0; k < 900 && after === 0; k++) {
+      sim.stepWithInputs([IDLE, IDLE], DT);
+      gk.ultCooldown = 0;
+      const raging = sim.getState().fightersHud[1].boarRaging;
+      if (raging) {
+        assert.equal(wants(sim, 0), false, `Boar raging behind full armor (tick ${k}): not thrown away on it`);
+        soaking += 1;
+      } else if (soaking > 0 && wants(sim, 0)) after = k;
+    }
+    assert.ok(soaking > 60, 'He raged');
+    assert.ok(after > 0, 'Cast once the Rage is over');
+  }
+  return `${casts} casts on 9 warriors from wall to wall: the teacher out of every one, the networks at Perfect of ${dodged.game}; the way out with no ball coming down it; God's Knight casts on a held enemy from anywhere, never over his own hand, never into a raging Boar's armor`;
+}
+
+/** Share of the casts of verifyGodsHandAi the trained networks get out from under at Perfect, at the least */
+const GODS_HAND_NETWORK_DODGES = 0.9;
+
 export async function main(): Promise<number> {
   console.log('\n  DODGEBALL WARRIORS · SKILL ENTITY VERIFICATION SUITE\n');
-  // The Requiem AI suite plays the trained network too
+  // The Requiem and God's Hand AI suites play the trained networks too
   await loadTrainedWeights();
   /** The back-wall shatter's seeded bounce along the court, and every other bounce's, as tuned (suite names) */
   const bounce = `${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN}-${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX}`;
@@ -10063,6 +10437,8 @@ export async function main(): Promise<number> {
     runTest('Pass 1 lifecycles, hitTargetIds state reset, canceler & owner death', verifyPass1LifecyclesAndEdgeCases);
     runTest('Tentacle Slap rework: stop-and-sweep vs Aegis/Flick, Winion immunity, God\'s Hand cancel', verifyTentacleSlapRework);
     runTest("God's Hand rework: non-blocking Q/W (Auto & Classic, raise/launch/linger/edge-punch, E+W parry), true stun, CC telemetry, AI masking & obs, replays", verifyGodsHandRework);
+    runTest("God's Hand cast lock: closest enemy's spot at t = 0, never following, edge punch by that spot, tell / linger / cooldown from the cast", verifyGodsHandCastLock);
+    runTest("God's Hand AI: everyone reads it from the cast and gets out from under it (teacher and networks), on the side no ball comes down; God's Knight casts at a held enemy from anywhere, never into a raging Boar's armor", verifyGodsHandAi);
     runTest('Flick rework: armed trigger, 0.25s window, back-to-sender returns, no wall bounce, no re-reflection', verifyFlickRework);
     runTest('Armed W: Solar Wind waits for its trigger (the model Flick follows)', verifyArmedSolarWind);
     runTest('Arm toggle: 0.2s per-slot toggle cooldown, instant firing, armed Soul Siphon, clean resets', verifyArmToggle);
@@ -10100,7 +10476,7 @@ export async function main(): Promise<number> {
     runTest('2v2 lineups: never one warrior twice on a team (engine, session, picks, Random, scripts); cross-team and mirror only where asked', verifyTeamLineupRules);
     runTest('ai-sim --2v2: every duo vs every other duo (shared warriors and mirrors only with --mirrors), never one warrior twice on a team, sides and teammates swap, -n 5, same games whatever else is picked', verifyTeamRoundRobinSim);
     runTest(
-      `Requiem shot boost: his side's shots in flight x${REQUIEM_SKELETON_SPEED_MULT} (his Skeleton Ball; his teammate's ball and Hellfire in 2v2), never an enemy's, stripped at once by a parry or Flick, once however re-cast, off when it ends; cooldowns / attack cycle unchanged; the boost draws no rng; Hellfire grows by progress; a boosted shot's end pays 1 Skull Marker off a wall or 1 Skeleton (never on a ricochet, nor once parried away); parried balls ricochet as unboosted; 2v2 on his teammate's kit: a planted Sacred Sword or Tangled Yarn Patch pops a Skeleton every ${REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC}s while ON, an enemy shot his teammate's Aegis or Flick sends back is boosted at once and pays once, God's Hand falls x${REQUIEM_SKELETON_SPEED_MULT} (raise, cast lock and cooldown as ever) for 1 Skeleton on a hit or 1 Skull Marker on a whiff; every speed-up and beat read from its constant (audited, rerun by npm test with both overridden); bit-identical replays; teal glow rules and God's Hand's Requiem look`,
+      `Requiem shot boost: his side's shots in flight x${REQUIEM_SKELETON_SPEED_MULT} (his Skeleton Ball; his teammate's ball and Hellfire in 2v2), never an enemy's, stripped at once by a parry or Flick, once however re-cast, off when it ends; cooldowns / attack cycle unchanged; the boost draws no rng; Hellfire grows by progress; a boosted shot's end pays 1 Skull Marker off a wall or 1 Skeleton (never on a ricochet, nor once parried away); parried balls ricochet as unboosted; 2v2 on his teammate's kit: a planted Sacred Sword or Tangled Yarn Patch pops a Skeleton every ${REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC}s while ON, an enemy shot his teammate's Aegis or Flick sends back is boosted at once and pays once, God's Hand falls x${REQUIEM_SKELETON_SPEED_MULT} (raise, linger and cooldown as ever) for 1 Skeleton on a hit or 1 Skull Marker on a whiff; every speed-up and beat read from its constant (audited, rerun by npm test with both overridden); bit-identical replays; teal glow rules and God's Hand's Requiem look`,
       verifyRequiemShotBoost,
     );
     runTest(
@@ -10151,6 +10527,14 @@ export async function main(): Promise<number> {
     runTest(
       "Boar's Iron Hide bodyblock (2v2): a ball over both is his, attacks aimed at the closest enemy follow the real distances, God's Hand / Hellfire / Sunray hit both",
       verifyIronHideBodyblock,
+    );
+    runTest(
+      "God's Hand cast lock (2v2): the closest living enemy's spot, from either side and slot, never moving, hitting whoever stands there as it lands; a knocked-out one never picked; the wider court's edge punch; the AI's own read of it",
+      verifyGodsHandTeamLock,
+    );
+    runTest(
+      'Requiem hurries what moves, never a clock: every teammate kit\'s cooldowns, attack cycles, casts, channels and entities, and his own swings, skulls, wall and cooldowns, tick for tick the same ON and OFF',
+      verifyRequiemClocks,
     );
     runTest(
       "Boar's Rage parry: every attack met charging in & home, no hit limit, ownership flip on Boar's own numbers, dash unchanged, Requiem strip / boost, replays",

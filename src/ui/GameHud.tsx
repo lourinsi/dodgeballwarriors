@@ -159,7 +159,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
       <Badge
         key="requiem-ally"
         className={fighter.requiemLingering ? 'bg-teal-800/90 text-teal-100 ring-1 ring-teal-300/70' : 'bg-teal-700/90 text-cyan-50 ring-1 ring-cyan-300/70'}
-        title={`Allied Requiem${fighter.requiemLingering ? ' (Linger)' : ''}: shots and abilities boosted ${REQUIEM_SKELETON_SPEED_MULT}x and eligible planted/active abilities can spawn skeletons`}
+        title={`Allied Requiem${fighter.requiemLingering ? ' (Linger)' : ''}: your shots in flight, a Sunray's steering and a God's Hand's fall are ${REQUIEM_SKELETON_SPEED_MULT}x as fast (never a cast, an arm raise or a cooldown), and eligible planted/active abilities can spawn skeletons`}
       >
         💀 {fighter.requiemLingering ? 'LINGER' : 'REQUIEM'}
       </Badge>,

@@ -32,21 +32,14 @@ import {
   SIPHON_RANGE,
   SIPHON_STANDARD_MAX_HP,
 } from './warriors/constants/demzo_skills';
-import {
-  GK_SWORD_RADIUS,
-  GODS_HAND_TELEGRAPH_SEC,
-  GODS_HAND_EDGE_X,
-  GODS_HAND_PUNCH_HALF_WIDTH,
-  GODS_HAND_PUNCH_X,
-  GODS_HAND_RADIUS,
-} from './warriors/constants/gods_knight_skills';
+import { GK_SWORD_RADIUS, GODS_HAND_TELEGRAPH_SEC } from './warriors/constants/gods_knight_skills';
 import { WITCH_RITUAL_CIRCLE_WIDTH_FRAC } from './warriors/constants/witch_skills';
 import {
   CAT_YARN_PATCH_HALF_WIDTH,
   CAT_YARN_PATCH_LOB_DURATION_SEC,
 } from './warriors/constants/cat_skills';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from './movement';
-import { isBoarRageDashing, rageArmorOf, standZOf } from './warriors/boar';
+import { isBoarRageDashing, standZOf } from './warriors/boar';
 import { aiCourtOf, courtLandmarkX } from './court';
 import {
   TAUNT_CYCLE,
@@ -70,7 +63,6 @@ import {
   enemyMudPuddle,
   godsHandPlan,
   hasOwnFlick,
-  isGodsHandVulnerable,
   leapClearsUltOf,
   mudPuddleExitX,
   mudPuddleLane,
@@ -92,7 +84,10 @@ import {
   findActiveExtendingSweepEntity,
   findActiveReflectorEntity,
   fireOnRageLine,
+  HAND_DODGE_BALLS_SEC,
+  handDodgeX,
   handEscapeSpots,
+  handLane,
   hasFighterCastLock,
   hasPendingGodsHand,
   hazardStepSide,
@@ -118,6 +113,7 @@ import {
   requiemWorthKeeping,
   requiemWorthStarting,
   revivableSkulls,
+  rootPunishHorizon,
   rootPunishIn,
   enemyYarnPatch,
   yarnPatchExitX,
@@ -135,6 +131,7 @@ import {
   tentacleWouldBeStunnedByWall,
   type StealthSense,
   timedLane,
+  type TimedLane,
   uncrawledSpeed,
   winionGuarded,
 } from './ai/tactics';
@@ -908,29 +905,50 @@ function scriptedAiInputRaw(
         Math.abs(t.arrivalX - ai.x) <
           Math.max(dodgeCorridor + (t.proj.halfWidth ?? 0), t.proj.isSpecial || t.proj.isStuckSword ? 0 : siphonBerth),
     ) ?? null;
+  /** The balls landing within `horizon` seconds as timed lanes, for picking a way that takes none of them */
+  const ballLanesWithin = (horizon: number, berth = 0) =>
+    threats
+      // (a slow Hellfire column further off still counts: dodge into where its gap will be)
+      .filter((t) => t.timeToArrival <= horizon || t.proj.burnShared === true)
+      .map((t) => {
+        const [[a, b]] = blockedLanes([t], ai.radius, tune.dodgeMargin, Infinity, berth);
+        const burns = t.proj.burnShared === true;
+        // A column's box burns from when its front edge reaches our front (our body has depth too)
+        const zPad = burns ? ai.radius / Math.max(0.1, Math.abs(t.proj.vz)) : 0;
+        return timedLane(
+          a,
+          b,
+          t.timeToArrival - zPad,
+          laneStaySec(t.proj) + 2 * zPad,
+          burns ? t.proj.damage + ai.inkStacks : projectileHitCost(t.proj) + ai.inkStacks,
+          burns ? HELLFIRE_TICK_SEC : 0,
+        );
+      });
   // An armed Flick casts its C on its own as the ball arrives: bat it back like a live one
   const deflecting = myReflector !== null || hasOwnFlick(state, aiTeam);
   // Enemy telegraphed canceler / unblockable strike (e.g. God's Hand): sensed directly by
   // SkillEntity `'canceler'` tag, position, and hitbox extent. Nothing blocks it (it even hits
-  // through Cat Leap), so stepping out of its strike zone beats every other move.
+  // through Cat Leap), so stepping out of its strike zone beats every other move. It locked onto
+  // where we stood on the cast, so both sides are about as far: take the one no ball is coming
+  // down (tactics.handDodgeX). Human error: weaker AIs may panic and run the other way.
   let handEscapeX: number | null = null;
+  /** Its strike zone, once noticed: no dodging a ball or strolling back into it until it has landed */
+  let fistLane: TimedLane | null = null;
   if (foeCanceler !== null) {
     const castTick = state.tick - Math.round(foeCanceler.age * 60);
-    const noticed = foeCanceler.age >= tune.handReactSec && tickNoise(castTick, 97) < tune.handRead;
-    const spots = noticed
-      ? handEscapeSpots(
-          ai.x,
-          foeCanceler.x,
-          foeCanceler.edge,
-          ai.radius,
-          laneMin,
-          laneMax,
-          foeCanceler.halfExtentX,
-        )
-      : [];
-    if (spots.length > 0) {
-      const panicked = spots.length > 1 && tickNoise(castTick, 101) < (1 - tune.handRead) * 0.5;
-      handEscapeX = panicked ? spots[1] : spots[0];
+    if (foeCanceler.age >= tune.handReactSec && tickNoise(castTick, 97) < tune.handRead) {
+      const { x, edge, halfExtentX } = foeCanceler;
+      const hand = { x, edge, halfExtentX, landsIn: GODS_HAND_TELEGRAPH_SEC - foeCanceler.impactAge };
+      fistLane = handLane(hand, ai.radius, laneMin, laneMax);
+      // (a crawl of our own is dropped to run: below)
+      const runSpeed = Math.max(0.5, uncrawledSpeed(ai));
+      const balls = ballLanesWithin(hand.landsIn + HAND_DODGE_BALLS_SEC);
+      handEscapeX = handDodgeX(ai.x, runSpeed, ai.radius, hand, balls, laneMin, laneMax, tune.burnFear);
+      if (handEscapeX !== null && tickNoise(castTick, 101) < (1 - tune.handRead) * 0.5) {
+        const wrongSide = -Math.sign(handEscapeX - x);
+        const spots = handEscapeSpots(ai.x, x, edge, ai.radius, laneMin, laneMax, halfExtentX);
+        handEscapeX = spots.find((spot) => Math.sign(spot - x) === wrongSide) ?? handEscapeX;
+      }
     }
   }
 
@@ -1024,10 +1042,9 @@ function scriptedAiInputRaw(
   /** Tentacle Slap E aim: thrust straight at them (a dodge toward center runs into the sweep coming back) */
   const hentopiusSlapX = opponent.x;
 
-  // Sacred Sword + God's Hand trap: plant a sword at one wall, then punch the OTHER edge -
+  // Sacred Sword + God's Hand trap: plant a sword at one wall, then punch them at the OTHER edge -
   // the punch hurls them into the far wall, right onto the planted sword.
   let gkPlantX: number | null = null;
-  let gkPunchX: number | null = null;
   if (
     aiLoadout.Q === 'sacred_sword' &&
     aiLoadout.E === 'gods_hand' &&
@@ -1036,17 +1053,10 @@ function scriptedAiInputRaw(
     !myHandPending &&
     opponent.statuses.stunned <= 0
   ) {
-    let swordX: number | null = null;
-    for (const p of state.projectiles) {
-      if (p.ownerTeam === aiTeam && p.isSword && p.isStuckSword && Math.abs(p.x) >= courtLandmarkX(1.8, court)) {
-        swordX = p.x;
-      }
-    }
-    if (swordX !== null) {
-      const side = swordX < 0 ? 1 : -1;
-      // Only wait at the punch edge while they are actually near that half's edge zone
-      if (opponent.x * side > courtLandmarkX(1.6, court)) gkPunchX = side * courtLandmarkX(3.1, court);
-    } else {
+    const planted = state.projectiles.some(
+      (p) => p.ownerTeam === aiTeam && p.isSword && p.isStuckSword && Math.abs(p.x) >= courtLandmarkX(1.8, court),
+    );
+    if (!planted) {
       const swordSoon =
         state.gameplayMode === 'classic' ? ai.qCooldown <= 2.0 : ai.attackTimer <= 2.0;
       // Only from the wall he is already near (no sprinting across the court for it)
@@ -1054,15 +1064,8 @@ function scriptedAiInputRaw(
       if (swordSoon && Math.abs(ai.x - plant) < 1.5 && Math.abs(opponent.x) > 1.2) gkPlantX = plant;
     }
   }
-  const gkPlan = godsHandPlan(
-    state,
-    aiTeam,
-    opponent.x,
-    opponent.vx,
-    opponent.radius,
-    isGodsHandVulnerable(state, opponent),
-    court,
-  );
+  /** What casting God's Hand right now would do (null: not our kit) */
+  const gkPlan = aiLoadout.E === 'gods_hand' ? godsHandPlan(state, aiTeam) : null;
   // Witch holds her circle while healthy enough to pay its -2 HP/s drain; once no healthier than her
   // floor (or her opponent), she steps just outside to pause the drain while keeping aimed shots.
   const witchHoldsCircle = witchShouldHoldCircle(
@@ -1230,24 +1233,13 @@ function scriptedAiInputRaw(
     const isIn = (lanes: Array<[number, number]>, x: number) => lanes.some(([a, b]) => x > a && x < b);
     // The best spot whose way there never crosses a ball's lane while it passes (pickDodgeSpot)
     const pickSpot = (lanes: Array<[number, number]>, berth = 0, spd = speed): { x: number; inTime: boolean } | null => {
-      const timed = threats
-        // (a slow Hellfire column further off still counts: dodge into where its gap will be)
-        .filter((t) => t.timeToArrival <= horizon || t.proj.burnShared === true)
-        .map((t) => {
-          const [[a, b]] = blockedLanes([t], ai.radius, tune.dodgeMargin, Infinity, berth);
-          const burns = t.proj.burnShared === true;
-          // A column's box burns from when its front edge reaches our front (our body has depth too)
-          const zPad = burns ? ai.radius / Math.max(0.1, Math.abs(t.proj.vz)) : 0;
-          return timedLane(
-            a,
-            b,
-            t.timeToArrival - zPad,
-            laneStaySec(t.proj) + 2 * zPad,
-            burns ? t.proj.damage + ai.inkStacks : projectileHitCost(t.proj) + ai.inkStacks,
-            burns ? HELLFIRE_TICK_SEC : 0,
-          );
-        });
+      const timed = ballLanesWithin(horizon, berth);
       const edges = lanes.flatMap(([a, b]) => [a - 0.02, b + 0.02]);
+      // An enemy fist coming down beside us: never dodge a ball by stepping under it
+      if (fistLane !== null) {
+        timed.push(fistLane);
+        edges.push(fistLane.a - 0.02, fistLane.b + 0.02);
+      }
       // Skeleton reach: among the spots that clear the balls, keep out of it where we can
       for (const r of laneReads) {
         const lane = skeletonLane(r, true);
@@ -1336,8 +1328,8 @@ function scriptedAiInputRaw(
     let desiredX = opponent.x * 0.3 + patrol * 0.95 + organicOffset * 0.6;
     const punishesRootedSun =
       opponent.sunrayTimer > 0 &&
-      ((aiLoadout.E === 'gods_hand' && ai.ultCooldown <= 0 && !myCastLock && !myHandPending && (!inBeam || myBlocker !== null)) ||
-        (aiLoadout.E === 'tentacle_slap' && ai.ultCooldown <= 0 && mySlap === null && (!inBeam || deflecting)) ||
+      // (not God's Hand: it locks onto him from wherever we hide)
+      ((aiLoadout.E === 'tentacle_slap' && ai.ultCooldown <= 0 && mySlap === null && (!inBeam || deflecting)) ||
         (aiLoadout.E === 'rage' && ai.ultCooldown <= 0.25));
     if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun' && !punishesRootedSun) {
       // Demzo with Soul Siphon ready steps into reach of the Sunray and grabs it from there
@@ -1408,9 +1400,6 @@ function scriptedAiInputRaw(
     } else if (warriorId === 'witch' && coverWinion && ai.ultCooldown <= 0) {
       // When the circle is ready, shelter behind the nearest Winion before placing it.
       desiredX = coverWinion.x;
-    } else if (gkPunchX !== null) {
-      // Trap set: wait at the punch edge for them
-      desiredX = gkPunchX;
     } else if (gkPlantX !== null) {
       // Trap: go plant the sword at the wall away from them
       desiredX = gkPlantX;
@@ -1423,9 +1412,6 @@ function scriptedAiInputRaw(
       desiredX = lanes.reduce((best, x) => (Math.abs(x - ai.x) < Math.abs(best - ai.x) ? x : best), opponent.x);
     } else if (aiLoadout.E === 'sunray' && ai.ultCooldown <= 0 && !myCastLock) {
       desiredX = opponent.x;
-    } else if (aiLoadout.E === 'gods_hand' && ai.ultCooldown <= 0 && !myCastLock && !myHandPending && (gkPlan.windowOpen || desperate)) {
-      // Line up the tactical God's Hand (wall seal, edge punch, sword pinch, or vulnerable target)
-      desiredX = gkPlan.aimX;
     } else if (opponentPinned) {
       // They can't step aside: stand in their lane, so every straight shot goes at them
       desiredX = opponent.x + opponent.vx * 0.3;
@@ -1448,12 +1434,8 @@ function scriptedAiInputRaw(
         desiredX = opponent.x + retreatSide * retreatDistance;
       }
     }
-    // Keep off the walls (cornered = no dodge room) unless hiding from a Sunray or aiming an Edge Punch
-    const wallPad =
-      (opponent.sunrayTimer > 0 && !punishesRootedSun) ||
-      (aiLoadout.E === 'gods_hand' && ai.ultCooldown <= 0 && gkPlan.edgeAim)
-        ? 0.35
-        : 1.0;
+    // Keep off the walls (cornered = no dodge room) unless hiding from a Sunray
+    const wallPad = opponent.sunrayTimer > 0 && !punishesRootedSun ? 0.35 : 1.0;
     let targetX = Math.max(laneMin + wallPad, Math.min(laneMax - wallPad, desiredX));
     // Never stand in an enemy Yarn Patch or Mud Puddle: out by its nearer edge on the court
     if (yarnPatch !== null) targetX = yarnPatchExitX(yarnPatch, ai.x, targetX, laneMin + 0.35, laneMax - 0.35);
@@ -1467,12 +1449,14 @@ function scriptedAiInputRaw(
     for (const r of laneReads) {
       if (!r.latched && r.tta < 2) lanes.push([r.arrivalX - r.half - 0.15, r.arrivalX + r.half + 0.15]);
     }
+    // ...nor back under an enemy fist before it has landed
+    if (fistLane !== null) lanes.push([fistLane.a, fistLane.b]);
     // ...nor across an enemy Yarn Patch or Mud Puddle (standing in one, the way out is set above)
     const inPatch = yarnPatch !== null && ai.x > yarnPatch.a && ai.x < yarnPatch.b;
     if (yarnPatch !== null && !inPatch) lanes.push([yarnPatch.a, yarnPatch.b]);
     const inMud = mudPuddle !== null && ai.x > mudPuddle.a && ai.x < mudPuddle.b;
     if (mudPuddle !== null && !inMud) lanes.push([mudPuddle.a, mudPuddle.b]);
-    if (laneReads.length > 0 || (yarnPatch !== null && !inPatch) || (mudPuddle !== null && !inMud)) {
+    if (fistLane !== null || laneReads.length > 0 || (yarnPatch !== null && !inPatch) || (mudPuddle !== null && !inMud)) {
       lanes.sort((x, y) => x[0] - y[0]);
       let merged = 0;
       for (const lane of lanes) {
@@ -1626,15 +1610,12 @@ function scriptedAiInputRaw(
         // Rage). Otherwise wait it out and beam him once he is home, swollen with no shield.
         const rageWait = enemyRaging && (!boarHolding || !meltsRage);
         // Rooted in the beam he can't step out of a punish: a Rage (aimed boulders) or God's
-        // Hand (it also cuts the beam). Against God's Hand, break the standoff when GK is far off
-        // (must sprint ~0.45s + 0.50s telegraph), when Sun is trailing on HP, or when Solar Wind
-        // isn't enough to stall forever. Human error: weaker AIs beam into it anyway.
-        const sunStandoffBreak =
-          foeLoadout.E === 'gods_hand' && (dxToOpponent >= 3.5 || ai.hp + 15 < opponent.hp);
+        // Hand (it also cuts the beam, and locks onto him from anywhere on the court, so there is
+        // no being too far off for it: he beams while it is on cooldown). Human error: weaker AIs
+        // beam into it anyway.
         const punishWait =
           !enemyRaging &&
-          !sunStandoffBreak &&
-          rootPunishIn(state, opponent) < SUNRAY_DURATION_SEC &&
+          rootPunishIn(state, opponent) < rootPunishHorizon(opponent) &&
           !crawling &&
           !desperate &&
           tickNoise(state.tick >> 6, 193) >= tune.badTiming;
@@ -1757,52 +1738,12 @@ function scriptedAiInputRaw(
         break;
       }
       case 'gods_hand': {
-        // God's Hand: non-blocking cast (GK moves at full speed and can freely cast Q/W while it
-        // resolves), hits airborne targets too (swatting Cat out of Cat Leap), cancels channels
-        // (Sunray, Requiem, Speed of Sound charge), and seals wall / sword escapes via gkPlan.
-        const edgeX = courtLandmarkX(GODS_HAND_EDGE_X, court);
-        const punchX = ai.x < 0 ? -courtLandmarkX(GODS_HAND_PUNCH_X, court) : courtLandmarkX(GODS_HAND_PUNCH_X, court);
-        const predictedX = opponent.x + opponent.vx * 0.3;
-        const slamLined =
-          Math.abs(ai.x) < edgeX &&
-          Math.abs(ai.x - gkPlan.aimX) < GODS_HAND_RADIUS * 0.55 + opponent.radius * 0.35;
-        const edgePunch =
-          Math.abs(ai.x) >= edgeX &&
-          Math.abs(opponent.x - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6 &&
-          Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6;
-        const crawling =
-          isGodsHandVulnerable(state, opponent) &&
-          Math.abs(ai.x) < edgeX &&
-          dxToOpponent < GODS_HAND_RADIUS + opponent.radius * 0.85;
-        // Trap set (sword planted at the far wall): punch once they are in the edge zone
-        const trapPunch =
-          gkPunchX !== null &&
-          Math.abs(ai.x) >= edgeX &&
-          Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.8;
-        // A raging Boar: the hand barely dents his Rage shield - parry his mud back into him
-        // instead, and only follow up with the hand once a parried ball has cracked the shield,
-        // while he holds the line and the fist still lands before the Rage runs out
-        const rageHold =
-          enemyRaging &&
-          (opponent.boarRageShield >= rageArmorOf(opponent) - 1e-6 ||
-            !boarHolding ||
-            rageLeft < GODS_HAND_TELEGRAPH_SEC + 0.15);
-        const optimistic = tickNoise(state.tick >> 5, 79) < tune.badTiming;
-        const worthCasting = gkPlan.windowOpen || trapPunch || edgePunch || desperate || optimistic;
-        const aegisCoversThreat =
-          imminentHit &&
-          primaryThreat !== null &&
-          !primaryThreat.proj.unblockableByShield &&
-          (myBlocker !== null || (hasAegisKit && ai.wCooldown <= 0 && !gkSavesAegis));
-        useUlt =
-          ready &&
-          !rageHold &&
-          !myCastLock &&
-          !myHandPending &&
-          worthCasting &&
-          (gkPlantX !== null ? trapPunch || crawling : slamLined || edgePunch || trapPunch || crawling) &&
-          (!imminentHit || aegisCoversThreat) &&
-          skillRoll(37);
+        // God's Hand: locks onto the closest enemy from anywhere, and never roots or locks GK (he
+        // keeps moving and casting Q/W while it falls), so there is nothing to line up and no reason
+        // to wait out a ball: only whether they can get out of it, or it is worth a free throw
+        // (tactics.godsHandPlan). It hits airborne targets too (swatting Cat out of Cat Leap) and
+        // cancels channels (Sunray, Requiem, Speed of Sound charge).
+        useUlt = ready && !myCastLock && !myHandPending && gkPlan !== null && gkPlan.worthCasting && skillRoll(37);
         break;
       }
       case 'ritual': {

@@ -1454,6 +1454,20 @@ export interface GameStateSnapshot {
    * without it the AI would read the 1v1 court (aiCourtOf). A simulation's own state never sets it
    */
   court?: CourtGeometry;
+  /**
+   * Set only on a 2v2 AI view of a God's Knight (ai/teamView.ts): the enemy a God's Hand cast now would lock
+   * onto, the closest one, who may not be the one that AI is on. A simulation's own state never sets it
+   */
+  handLock?: GodsHandLock;
+}
+
+/** Who a 2v2 God's Knight's hand would lock onto right now, and how fast its fist would fall */
+export interface GodsHandLock {
+  readonly foe: FighterState;
+  readonly hooks: FighterHookSummary;
+  readonly hud: FighterHud;
+  /** The pace of its fall: REQUIEM_SKELETON_SPEED_MULT while a teammate's Requiem is in effect, else 1 */
+  readonly pace: number;
 }
 
 export type GameState = GameStateSnapshot;

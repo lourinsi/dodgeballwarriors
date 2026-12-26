@@ -4550,7 +4550,10 @@ export class GameSimulation {
     this.state.hitstopTimer = Math.max(this.state.hitstopTimer, HITSTOP_HIT_SEC);
   }
 
-  /** Spawns a `detached` God's Hand SkillEntity (`canceler` + `unblockable` + `undodgeable` tags). */
+  /**
+   * Spawns a `detached` God's Hand SkillEntity (`canceler` + `unblockable` + `undodgeable` tags), locked for good
+   * onto where the closest living enemy stands right now (GODS_HAND_SKILL.onSpawn).
+   */
   public startGodsHand(gk: FighterState): SkillEntity {
     return this.skillEntities.spawn(
       {

@@ -16,7 +16,6 @@
  *    `resolveClosestEnemy(actor, entities)`, SkillEntity tags, and world geometry.
  */
 import { HITSTOP_HIT_SEC } from '../constants';
-import { courtLandmarkX } from '../court';
 import { isReflectImmune } from '../combatHooks';
 import {
   GK_AEGIS_COOLDOWN_SEC,
@@ -26,11 +25,8 @@ import {
   GK_PARRY_MAX_HITS,
   GK_PARRY_SEC,
   GK_PARRY_SWING_SEC,
-  GODS_HAND_CAST_SEC,
-  GODS_HAND_EDGE_X,
   GODS_HAND_LINGER_SEC,
   GODS_HAND_PUNCH_HALF_WIDTH,
-  GODS_HAND_PUNCH_X,
   GODS_HAND_RADIUS,
   GODS_HAND_TELEGRAPH_SEC,
 } from '../warriors/constants/gods_knight_skills';
@@ -83,7 +79,7 @@ import {
 import type { GameSimulation } from '../simulation';
 import { teamOfSlot } from '../teams';
 import type { FighterState, Projectile, Team } from '../types';
-import { advanceGodsHandFall, godsHandProgressAge } from './godsHandTiming';
+import { advanceGodsHandFall, godsHandProgressAge, godsHandStrike } from './godsHandTiming';
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -1153,20 +1149,17 @@ export const GODS_HAND_SKILL: SkillDefinition = {
   tuning: {
     telegraphSec: GODS_HAND_TELEGRAPH_SEC,
     lingerSec: GODS_HAND_LINGER_SEC,
-    castSec: GODS_HAND_CAST_SEC,
     radius: GODS_HAND_RADIUS,
     punchHalfWidth: GODS_HAND_PUNCH_HALF_WIDTH,
   },
 
   onSpawn(entity: SkillEntity, sim: GameSimulation): void {
     const owner = sim.getFighterById(entity.ownerId);
-    const opponent = sim.getOpponentById(entity.ownerId);
-    const targetX = owner.x;
-    // The edge zone and the punch spot sit by the side walls (stretched with a 2v2's wider court)
-    const court = sim.getCourt();
-    const edge: -1 | 0 | 1 = Math.abs(targetX) < courtLandmarkX(GODS_HAND_EDGE_X, court) ? 0 : targetX < 0 ? -1 : 1;
-    const handX = edge === 0 ? targetX : edge * courtLandmarkX(GODS_HAND_PUNCH_X, court);
-    const handZ = sim.skillTargetZ(opponent);
+    // Locked here, once: where the closest living enemy stands on the cast. Nothing moves the hand after
+    // this, so he has its whole tell (GODS_HAND_TELEGRAPH_SEC) to step out from under it
+    const target = sim.getOpponentById(entity.ownerId);
+    const { x: handX, edge } = godsHandStrike(target.x, sim.getCourt());
+    const handZ = sim.skillTargetZ(target);
 
     entity.position.x = handX;
     entity.position.y = 0;
@@ -1181,7 +1174,6 @@ export const GODS_HAND_SKILL: SkillDefinition = {
       edge,
       resolved: false,
       hit: false,
-      cooldownStarted: false,
     };
 
     // God's Hand executes independently on its own entity timer: no castLock or blocking pose
@@ -1197,15 +1189,9 @@ export const GODS_HAND_SKILL: SkillDefinition = {
   },
 
   onTick(entity: SkillEntity, dt: number, sim: GameSimulation): void {
-    // Cooldown starts at GODS_HAND_CAST_SEC on the unhurried cast clock (never hurried by Requiem)
-    if (!entity.data.cooldownStarted && entity.elapsed >= GODS_HAND_CAST_SEC - 1e-6) {
-      entity.data.cooldownStarted = true;
-      const owner = sim.getFighterById(entity.ownerId);
-      owner.ultCooldown = owner.ultMaxCooldown;
-    }
     if (entity.state !== 'startup') return;
-    // A Skelly Belly teammate's Requiem (2v2), ON this tick, hurries the fall alone: never the raise,
-    // the cast window or the cooldown (godsHandTiming.ts)
+    // A Skelly Belly teammate's Requiem (2v2), in effect this tick, hurries the fall alone: never the raise,
+    // the linger or the cooldown, already running since the cast (godsHandTiming.ts)
     advanceGodsHandFall(entity, dt, sim.requiemShotMult(entity.ownerTeam));
     if (godsHandProgressAge(entity.elapsed, entity.data) >= GODS_HAND_TELEGRAPH_SEC - 1e-6) {
       entity.state = 'active';
@@ -1248,20 +1234,13 @@ export const GODS_HAND_SKILL: SkillDefinition = {
     if (!sim.isTeamMatch()) sim.skillEntities.transitionState(self, 'fading');
   },
 
-  onCancel(entity: SkillEntity, reason: SkillCancelReason, sim: GameSimulation): void {
-    if (reason !== 'round_reset' && reason !== 'owner_death' && !entity.data.cooldownStarted) {
-      entity.data.cooldownStarted = true;
-      const owner = sim.getFighterById(entity.ownerId);
-      owner.ultCooldown = owner.ultMaxCooldown;
-    }
+  onCancel(_entity: SkillEntity, _reason: SkillCancelReason, _sim: GameSimulation): void {
+    // Cut short in its tell (an enemy hand landed on its caster first): expires at once, its cooldown running
+    // since the cast. The caster's own knock-out does not end it: it is detached, and still lands
   },
 
-  onExpire(entity: SkillEntity, sim: GameSimulation): void {
-    if (!entity.data.cooldownStarted) {
-      entity.data.cooldownStarted = true;
-      const owner = sim.getFighterById(entity.ownerId);
-      owner.ultCooldown = owner.ultMaxCooldown;
-    }
+  onExpire(_entity: SkillEntity, _sim: GameSimulation): void {
+    // Its cooldown has been running since the cast
   },
 };
 

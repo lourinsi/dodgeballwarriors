@@ -11,7 +11,7 @@ import { BOAR_RAGE_SHIELD } from '../engine/warriors/constants/boar_skills';
 import { TENTACLE_SLAP_HALF_WIDTH, TENTACLE_WHIP_SEC } from '../engine/warriors/constants/hentopius_skills';
 import { createFlickCrescentHitbox, FLICK_TUNING } from '../engine/skills/pass1Skills';
 import { SOS_CHANNEL_MAX_SEC } from '../engine/warriors/constants/fastboy_skills';
-import { GK_PARRY_SWING_SEC, GODS_HAND_CAST_SEC, GODS_HAND_RADIUS, GODS_HAND_TELEGRAPH_SEC } from '../engine/warriors/constants/gods_knight_skills';
+import { GK_PARRY_SWING_SEC, GODS_HAND_LINGER_SEC, GODS_HAND_RADIUS, GODS_HAND_TELEGRAPH_SEC } from '../engine/warriors/constants/gods_knight_skills';
 import {
   WINION_FORWARD_OFFSET,
   WINION_MAX_PER_TEAM,
@@ -267,11 +267,11 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
               tags: ['canceler', 'unblockable', 'undodgeable'],
               state: castAge < GODS_HAND_TELEGRAPH_SEC ? 'startup' : 'fading',
               elapsed: castAge,
-              duration: GODS_HAND_TELEGRAPH_SEC + 0.5,
+              duration: GODS_HAND_TELEGRAPH_SEC + GODS_HAND_LINGER_SEC,
               cancelled: false,
               links: { linkedEntityId: null },
               hitTargetIds: [],
-              data: { edge: 0, resolved: castAge >= GODS_HAND_TELEGRAPH_SEC, hit: false, cooldownStarted: castAge >= GODS_HAND_CAST_SEC },
+              data: { edge: 0, resolved: castAge >= GODS_HAND_TELEGRAPH_SEC, hit: false },
             };
             state.skillEntities.push(handSnap);
           }

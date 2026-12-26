@@ -151,7 +151,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     blurbs: {
       q: 'Throws a holy sword that sticks around. Don\'t step on it.',
       w: `Golden shield parries up to ${GK_PARRY_MAX_HITS} hits (even Hellfire) right back. Rude.`,
-      e: `Calls upstairs. A giant fist answers with a ${GODS_HAND_STUN_SEC}s stun.`,
+      e: `Calls upstairs. A giant fist drops where the closest enemy stood: ${GODS_HAND_STUN_SEC}s stun if they still do.`,
     },
   },
   witch: {

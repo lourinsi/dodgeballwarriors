@@ -11,13 +11,14 @@ import {
   STANDARD_ATTACK_SPEED,
   ULT_WINION_ABSORB,
 } from '../constants';
-import { COURT_1V1, aiCourtOf, courtLandmarkX, type CourtGeometry } from '../court';
-import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from '../movement';
-import { godsHandImpactAge } from '../skills/godsHandTiming';
+import { COURT_1V1, aiCourtOf, type CourtGeometry } from '../court';
+import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
+import { godsHandImpactAge, godsHandImpactIn, godsHandStrike } from '../skills/godsHandTiming';
 import { FLICK_ARMED_SKILL_ID } from '../skills/pass1Skills';
 import type {
   AiDifficulty,
   BoneWall,
+  FighterHookSummary,
   FighterLoadout,
   FighterState,
   GameState,
@@ -32,7 +33,12 @@ import {
   BOAR_RAGE_HOLD_Z,
   BOAR_RAGE_SIZE_MULT,
 } from '../warriors/constants/boar_skills';
-import { SOLAR_WIND_RADIUS, SOLAR_WIND_SPEED_MULT } from '../warriors/constants/sun_skills';
+import {
+  SOLAR_WIND_RADIUS,
+  SOLAR_WIND_SPEED_MULT,
+  SUNRAY_CANCEL_DELAY_SEC,
+  SUNRAY_DURATION_SEC,
+} from '../warriors/constants/sun_skills';
 import {
   CAT_YARN_PATCH_DEPTH,
   CAT_YARN_PATCH_DURATION_SEC,
@@ -55,11 +61,11 @@ import {
   GK_PARRY_BASE_DEG,
   GK_PARRY_EDGE_DEG,
   GK_PARRY_OFFSET_DEG,
-  GODS_HAND_CAST_SEC,
-  GODS_HAND_EDGE_X,
+  GODS_HAND_DAMAGE,
+  GODS_HAND_LAUNCH_SEC,
   GODS_HAND_PUNCH_HALF_WIDTH,
-  GODS_HAND_PUNCH_X,
   GODS_HAND_RADIUS,
+  GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
 } from '../warriors/constants/gods_knight_skills';
 import {
@@ -93,6 +99,7 @@ import {
   SKELETON_SPEED,
   SKULL_MAX_PER_TEAM,
 } from '../warriors/constants/skelly_belly_skills';
+import { rageArmorOf } from '../warriors/boar';
 import { getWarriorDefinition, getWarriorLoadout } from '../warriors/registry';
 import { requiemInEffect } from '../warriors/skellyBelly';
 import { STANDARD_LEAP_DURATION_SEC } from '../warriors/standardKit';
@@ -122,28 +129,23 @@ export function fighterCastLockRemaining(state: Readonly<GameState>, team: Team)
   return hooks?.castLock ? Math.max(0, hooks.castLockRemaining) : 0;
 }
 
-/** True when `team` has a `gods_hand` entity still in its cast window before cooldown starts. */
-export function hasPendingGodsHand(state: Readonly<GameState>, team: Team): boolean {
-  const entities = state.skillEntities;
-  if (!entities) return false;
-  for (const e of entities) {
-    if (e.ownerId !== team || e.skillId !== 'gods_hand' || e.state === 'expired') continue;
-    if (e.state !== 'fading' || e.data.cooldownStarted === false) return true;
+/** `team`'s God's Hand while its fist is still coming down (one at a time: the next waits for it to land). */
+function comingGodsHand(state: Readonly<GameState>, team: Team): SkillEntitySnapshot | null {
+  for (const e of state.skillEntities ?? []) {
+    if (e.ownerId === team && e.skillId === 'gods_hand' && e.state !== 'fading' && e.state !== 'expired') return e;
   }
-  return false;
+  return null;
 }
 
-/** Remaining time (s) until `team`'s active `gods_hand` starts its cooldown (0 when none). */
+/** True while `team` has a `gods_hand` on its way down (its cooldown has been running since the cast). */
+export function hasPendingGodsHand(state: Readonly<GameState>, team: Team): boolean {
+  return comingGodsHand(state, team) !== null;
+}
+
+/** Seconds until `team`'s `gods_hand` on its way down lands (0 when none is). */
 export function pendingGodsHandRemaining(state: Readonly<GameState>, team: Team): number {
-  const entities = state.skillEntities;
-  if (!entities) return 0;
-  for (const e of entities) {
-    if (e.ownerId !== team || e.skillId !== 'gods_hand' || e.state === 'expired') continue;
-    if (e.state !== 'fading' || e.data.cooldownStarted === false) {
-      return Math.max(0, GODS_HAND_CAST_SEC - e.elapsed);
-    }
-  }
-  return 0;
+  const hand = comingGodsHand(state, team);
+  return hand !== null ? godsHandImpactIn(hand.elapsed, hand.data) : 0;
 }
 
 export interface BlockerEntityRead {
@@ -391,14 +393,11 @@ export function bigHitIn(state: Readonly<GameState>, foe: Readonly<FighterState>
       return foe.sosChanneling || foe.speedOfSoundTimer > 0
         ? 0
         : Math.max(abilityLockTime(foe), foe.ultCooldown);
-    case 'gods_hand': {
-      const hand = findActiveCancelerThreat(state, foe.team, true);
-      if (hasFighterCastLock(state, foe.team) || (hand !== null && !hand.resolved)) return 0;
-      if (hand !== null && hand.entity.data.cooldownStarted === false) {
-        return Math.max(0, GODS_HAND_CAST_SEC - hand.age) + foe.ultMaxCooldown;
-      }
-      return castReady(foe.ultCooldown);
-    }
+    case 'gods_hand':
+      // (its cooldown runs from the cast: what is left of it once the fist has landed is the wait for the next)
+      return hasFighterCastLock(state, foe.team) || findActiveCancelerThreat(state, foe.team) !== null
+        ? 0
+        : castReady(foe.ultCooldown);
     case 'tentacle_slap':
       return findActiveExtendingSweepEntity(state, foe.team) !== null ? 0 : castReady(foe.ultCooldown);
     case 'rage':
@@ -719,125 +718,97 @@ export function witchRitualRestX(
   return rightOk ? right : Math.max(lo, Math.min(hi, me.x));
 }
 
+/** What a God's Hand cast right now would do (godsHandPlan) */
 export interface GodsHandPlan {
-  /** Where God's Knight wants his x when casting God's Hand */
-  readonly aimX: number;
-  /** Target is slowed/pinned/airborne/channeling/huge, wall-pinched, or pinched beside a Sacred Sword */
+  /**
+   * They can't get out from under it unhurt: held (stunned, rooted in a beam), too slow for its tell, or with one
+   * of our shots coming down their only way out
+   */
   readonly windowOpen: boolean;
-  /** Aimed in the edge-punch zone (`|aimX| >= edgeX`) */
-  readonly edgeAim: boolean;
+  /** Worth casting now, our own cooldown apart: what the teacher casts on */
+  readonly worthCasting: boolean;
+  /** Seconds to spare on their quickest way out, leaving the moment it is cast (below 0: too late) */
+  readonly slack: number;
+}
+
+/** A sharp player needs about this long to read the tell and get moving: with less to spare, the hand catches them */
+const HAND_CATCH_SLACK_SEC = 0.2;
+/** A Sun whose Sunray is back within this long is about to root himself: no free throws, the hand waits for the beam */
+const HAND_WAITS_FOR_BEAM_SEC = 3;
+/** ...unless we are this many HP behind him: he stays out of his beam while it is ready, so we have to move first */
+const HAND_WAIT_MAX_HP_BEHIND = 15;
+
+/**
+ * How long `foe` can't take a step from now on: stunned, rooted in a Sunray he can't cancel yet, gulping one, or
+ * under a move lock (counted as the whole tell)
+ */
+function heldFor(foe: Readonly<FighterState>, hooks: Readonly<FighterHookSummary> | undefined): number {
+  if (foe.demzoGulpingSunray || hooks?.moveLock) return GODS_HAND_TELEGRAPH_SEC;
+  const beamed = SUNRAY_DURATION_SEC - foe.sunrayTimer;
+  const beam = foe.sunrayTimer > 0 ? Math.min(foe.sunrayTimer, Math.max(0, SUNRAY_CANCEL_DELAY_SEC - beamed)) : 0;
+  return Math.max(foe.statuses.stunned, beam);
 }
 
 /**
- * Tactical targeting for God's Hand (shared by the teacher and observation):
- * - Offsets toward the open escape side of a slowed / crawling / swollen / huge opponent so even a
- *   0ms-reaction opponent cannot walk 1.9+ units at 50% speed before the 0.5s slam lands;
- * - Against opponents whose kit self-roots or self-slows (Sun, Skelly Belly, Fastboy, Boar, Demzo),
- *   holds the cooldown for that vulnerable window (which also keeps Sun locked out via rootPunishIn!);
- * - Against full-speed kits (Cat, Witch, Hentopius, God's Knight), also takes tight corner-punch /
- *   Sacred Sword pinch traps.
+ * God's Hand's tactics, shared by the teacher and the observation. It locks onto the closest enemy where he
+ * stands on the cast and never follows him, so there is nothing to line up: all that counts is whether he can
+ * be gone when it lands. This walks him out both ways at his speed (a way ends at the wall; one of our swords
+ * coming down it must be let past first) and keeps the best: `slack`.
+ *
+ * Worth casting: whenever that leaves too little to react in (`windowOpen`), and otherwise as a free throw (it
+ * roots and locks nobody, and costs only its cooldown), unless he would walk out of it without even noticing, or
+ * he is a Sun about to root himself in a Sunray: it is saved for that. Not into a raging Boar whose armor would
+ * soak it.
  */
-export function godsHandPlan(
-  state: Readonly<GameState>,
-  team: Team,
-  foeX: number,
-  foeVx: number,
-  _foeRadius: number,
-  vulnerable: boolean,
-  court: CourtGeometry = aiCourtOf(state),
-): GodsHandPlan {
-  const edgeX = courtLandmarkX(GODS_HAND_EDGE_X, court);
-  const punchAbs = courtLandmarkX(GODS_HAND_PUNCH_X, court);
-  const me = state.fighters[team];
-  const foe = state.fighters[team === 0 ? 1 : 0];
-  const foeE = loadoutOf(foe).E;
-  // Kits with regular self-root / self-slow / swell states. Against Sun, still look for
-  // edge-punch / sword-pinch traps (and break the stall when trailing on HP) instead of sitting
-  // on God's Hand forever in a mutual standoff.
-  const waitForKitWindow =
-    foeE === 'requiem' ||
-    foeE === 'speed_of_sound' ||
-    foeE === 'rage' ||
-    foeE === 'hellfire_firestorm';
-  const breakSunStandoff = foeE === 'sunray' && (me.hp + 15 < foe.hp || foe.ultCooldown > 1.0);
+export function godsHandPlan(state: Readonly<GameState>, team: Team): GodsHandPlan {
+  // 2v2: the closest enemy may not be the one this AI is on (teamView.ts)
+  const lock = state.handLock;
+  const foe = lock ? lock.foe : state.fighters[team === 0 ? 1 : 0];
+  const hooks = lock ? lock.hooks : state.fighterHooks?.[foe.team];
+  const raging = (lock ? lock.hud : state.fightersHud[foe.team]).boarRaging;
+  const tell = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / (lock ? lock.pace : 1);
+  const court = aiCourtOf(state);
+  const strike = godsHandStrike(foe.x, court);
+  const reach = (strike.edge === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH) + foe.radius;
+  const held = heldFor(foe, hooks);
+  const speed = Math.max(0.5, held > 0 ? foe.moveSpeed : currentMoveSpeed(foe, hooks));
 
-  // 1. Vulnerable target (rooted, slowed, Requiem/SoS crawling, swollen, digesting, huge):
-  //    if near the punch edge, take the 2-unit Edge Punch (+5 wall slam); otherwise offset toward
-  //    their open escape direction so a 50%-speed fighter cannot clear 1.9+ units in 0.5s.
-  if (vulnerable) {
-    const side: -1 | 1 = (foeX === 0 ? (foeVx >= 0 ? 1 : -1) : Math.sign(foeX)) as -1 | 1;
-    if (Math.abs(foeX) >= punchAbs - GODS_HAND_PUNCH_HALF_WIDTH + 0.1) {
-      return { aimX: side * (edgeX + 0.15), windowOpen: true, edgeAim: true };
-    }
-    const roomLeft = foeX - court.playerMinX;
-    const roomRight = court.playerMaxX - foeX;
-    const escapeDir =
-      Math.abs(foeVx) > 0.6 ? Math.sign(foeVx) : roomRight >= roomLeft ? 1 : -1;
-    // Rooted / stunned targets get dead-center; crawling ones get led
-    const rooted =
-      foe.statuses.stunned > 0 || foe.sunrayTimer > 0 || foe.demzoGulpingSunray || foe.demzoHellfireCastTimer > 0;
-    const offset = rooted ? 0 : escapeDir * 0.45 + foeVx * 0.22;
-    const clamped = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + offset));
-    return { aimX: clamped, windowOpen: true, edgeAim: false };
-  }
-
-  if (!waitForKitWindow) {
-    const side: -1 | 1 = (foeX === 0 ? (foeVx >= 0 ? 1 : -1) : Math.sign(foeX)) as -1 | 1;
-    const foeZ = foe.z;
-    // Check for an owned Sacred Sword closing off the inward escape while they are cornered,
-    // or a leaping Cat before apex (swats her down and denies Tangled Yarn Patch)
-    if (foe.warriorId === 'cat' && foe.jumpTimer > 0.22) {
-      const leadCat = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + foeVx * 0.38));
-      return { aimX: leadCat, windowOpen: true, edgeAim: false };
-    }
-    let inwardSword = false;
-    let pinchSwordX: number | null = null;
+  let slack = -tell;
+  for (const side of [-1, 1]) {
+    const out = strike.x + side * reach;
+    if (out < court.playerMinX || out > court.playerMaxX) continue;
+    const walk = TURN_SEC + Math.max(0, (out - foe.x) * side) / speed;
+    let spare = tell - held - walk;
     for (const p of state.projectiles) {
-      if (p.ownerTeam !== team || !p.isSword) continue;
-      if (p.isStuckSword) {
-        if (Math.abs(p.z - foeZ) > 1.4) continue;
-      } else if (p.vz !== 0) {
-        const tta = (foeZ - p.z) / p.vz;
-        if (tta < 0 || tta > 0.65) continue;
-      }
-      const gap = Math.abs(p.x - foeX);
-      if (gap >= 0.5 && gap <= 2.3) {
-        if (pinchSwordX === null || gap < Math.abs(pinchSwordX - foeX)) pinchSwordX = p.x;
-        if ((foeX - p.x) * side > 0) inwardSword = true;
-      }
+      if (p.ownerTeam !== team || p.isStuckSword || p.vz === 0) continue;
+      const tta = ballArrivalSec(p, foe.z);
+      if (tta <= 0 || tta > tell) continue;
+      const at = ballXAfter(p, tta, 1, court.halfWidth);
+      const half = (p.halfWidth ?? p.radius) + foe.radius;
+      const lane = timedLane(at - half, at + half, tta, laneStaySec(p));
+      if (secondsInLane(foe.x, out, speed, lane) <= 0) continue;
+      // It would hit him on this way: he lets it past first, unless it is coming down on him where he stands
+      const standsInIt = foe.x > lane.a && foe.x < lane.b;
+      spare = standsInIt ? -tell : Math.min(spare, tell - lane.to - walk);
     }
-    if (Math.abs(foeX) >= punchAbs - 0.45 && (inwardSword || foeVx * side >= -0.2)) {
-      return { aimX: side * (edgeX + 0.15), windowOpen: true, edgeAim: true };
-    }
-    if (pinchSwordX !== null && Math.abs(foeX) >= edgeX - 1.2) {
-      const awayFromSword = foeX >= pinchSwordX ? 1 : -1;
-      const clampedAim = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + awayFromSword * 0.48 + foeVx * 0.25));
-      return { aimX: clampedAim, windowOpen: true, edgeAim: false };
-    }
-    if (breakSunStandoff && Math.abs(foeX) < edgeX) {
-      const leadSun = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + foeVx * GODS_HAND_TELEGRAPH_SEC * 0.55));
-      return { aimX: leadSun, windowOpen: true, edgeAim: false };
-    }
+    slack = Math.max(slack, spare);
   }
 
-  const leadX = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + foeVx * GODS_HAND_TELEGRAPH_SEC * 0.55));
-  return { aimX: leadX, windowOpen: false, edgeAim: false };
-}
-
-/** True when `foe` is slowed, pinned, crawling, digesting, swollen, or huge enough for God's Hand to catch */
-export function isGodsHandVulnerable(state: Readonly<GameState>, foe: Readonly<FighterState>): boolean {
-  const foeHooks = state.fighterHooks?.[foe.team];
-  return (
-    isPinned(state, foe) ||
-    isSlowed(foe, foeHooks) ||
-    foe.demzoHellfireCastTimer > 0 ||
-    foe.demzoDigestTimer > 0 ||
-    foe.skellyRequiem ||
-    foe.sosChanneling ||
-    foe.sosCrampTimer > 0 ||
-    foe.boarSwellTimer > 0 ||
-    foe.radius >= FIGHTER_RADIUS + 0.35
-  );
+  const soaked =
+    raging &&
+    (foe.boarDashingMid ||
+      foe.boarDashingHome ||
+      foe.boarRageShield >= rageArmorOf(foe) - 1e-6 ||
+      foe.boarRageTimer < tell + 0.15);
+  const windowOpen = slack < HAND_CATCH_SLACK_SEC;
+  const drift = Math.max(court.playerMinX, Math.min(court.playerMaxX, foe.x + foe.vx * tell));
+  const staysUnder = Math.abs(drift - strike.x) < reach;
+  const waitsForBeam =
+    loadoutOf(foe).E === 'sunray' &&
+    foe.sunrayTimer <= 0 &&
+    foe.ultCooldown <= HAND_WAITS_FOR_BEAM_SEC &&
+    state.fighters[team].hp + HAND_WAIT_MAX_HP_BEHIND >= foe.hp;
+  return { windowOpen, worthCasting: !soaked && (windowOpen || (staysUnder && !waitsForBeam)), slack };
 }
 
 /** Turn this far before a wall when running from a barrage */
@@ -874,9 +845,6 @@ export function leapClearsUltOf(foe: Readonly<FighterState>): boolean {
   const ult = loadoutOf(foe).E;
   return ult !== 'gods_hand' && ult !== 'speed_of_sound';
 }
-
-/** After a God's Hand cast roots him, how long he needs to step out of the lane of the next ball */
-export const GODS_HAND_STEP_OFF_SEC = 0.35;
 
 /** Our escape (a leap) used now would still be coming back when the opponent's big hit can come */
 export function mustSaveEscape(bigHitInSec: number, escapeCycleSec: number): boolean {
@@ -921,6 +889,65 @@ export function handEscapeSpots(
     if (Math.abs(spot - handX) >= reach + 0.05) spots.push(spot);
   }
   return spots.sort((a, b) => Math.abs(a - meX) - Math.abs(b - meX));
+}
+
+/** What a God's Hand on us costs, in HP as the balls' hits count: its damage, and its long true stun on top */
+const HAND_HIT_COST = GODS_HAND_DAMAGE + SLOW_HIT_COST;
+
+/** Balls landing up to this long after the fist still count when picking the side to run to (s) */
+export const HAND_DODGE_BALLS_SEC = 0.3;
+
+/** An enemy God's Hand on its way down, as whoever it is coming down on reads it */
+export interface HandRead {
+  readonly x: number;
+  /** 0: the slam; -1 / 1: the punch at that edge */
+  readonly edge: number;
+  readonly halfExtentX?: number;
+  /** Seconds until it lands */
+  readonly landsIn: number;
+}
+
+/**
+ * An enemy God's Hand as one more lane among the balls': live as it lands, and as wide as the way out from
+ * under it is long (handEscapeSpots). A side the wall leaves no way out on has no end.
+ */
+export function handLane(hand: HandRead, bodyRadius: number, lo: number, hi: number): TimedLane {
+  const reach =
+    (hand.halfExtentX ?? (hand.edge === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH)) + bodyRadius;
+  const left = Math.max(lo, hand.x - (reach + HAND_ESCAPE_PAD + 0.05));
+  const right = Math.min(hi, hand.x + (reach + HAND_ESCAPE_PAD + 0.05));
+  return {
+    a: hand.x - left >= reach + 0.05 ? left + 0.01 : -Infinity,
+    b: right - hand.x >= reach + 0.05 ? right - 0.01 : Infinity,
+    from: Math.max(0, hand.landsIn - 0.05),
+    to: hand.landsIn + 0.05,
+    cost: HAND_HIT_COST,
+    tick: 0,
+  };
+}
+
+/**
+ * Where to go from under an enemy God's Hand: the best spot past its reach (handEscapeSpots) whose way there
+ * takes no ball either. The fist is one more lane among the balls' (`lanes`), so the side with a ball coming
+ * down it, or too far to make in time, loses to the other one; after that the nearer spot wins, then the one
+ * with more room behind it (pickDodgeSpot). Null: we are not under it, or no side clears it.
+ */
+export function handDodgeX(
+  meX: number,
+  speed: number,
+  bodyRadius: number,
+  hand: HandRead,
+  lanes: readonly TimedLane[],
+  lo: number,
+  hi: number,
+  burnFear = 1,
+): number | null {
+  const spots = handEscapeSpots(meX, hand.x, hand.edge, bodyRadius, lo, hi, hand.halfExtentX);
+  if (spots.length <= 1) return spots.length === 1 ? spots[0] : null;
+  const fist = handLane(hand, bodyRadius, lo, hi);
+  const edges = [...spots, ...lanes.flatMap((l) => [l.a - 0.02, l.b + 0.02])];
+  const spot = pickDodgeSpot(meX, speed, [...lanes, fist], edges, lo, hi, burnFear);
+  return spot === null || (spot.x > fist.a && spot.x < fist.b) ? spots[0] : spot.x;
 }
 
 /** With less room than this to the wall on the near side, a step out of a hazard goes across it instead */
@@ -2032,14 +2059,20 @@ export function rootPunishIn(state: Readonly<GameState>, foe: Readonly<FighterSt
     return state.fightersHud[foe.team].boarRaging ? 0 : Math.max(foe.ultCooldown, abilityLockTime(foe));
   }
   if (eSkillId === 'gods_hand') {
-    const hand = findActiveCancelerThreat(state, foe.team, true);
-    if (hasFighterCastLock(state, foe.team) || (hand !== null && !hand.resolved)) return 0;
-    if (hand !== null && hand.entity.data.cooldownStarted === false) {
-      return Math.max(0, GODS_HAND_CAST_SEC - hand.age) + foe.ultMaxCooldown;
-    }
-    return Math.max(foe.ultCooldown, abilityLockTime(foe));
+    return hasFighterCastLock(state, foe.team) || findActiveCancelerThreat(state, foe.team) !== null
+      ? 0
+      : Math.max(foe.ultCooldown, abilityLockTime(foe));
   }
   return Infinity;
+}
+
+/**
+ * How far ahead `foe`'s root punish (rootPunishIn) keeps a Sun out of his Sunray. A Rage: the whole beam. God's
+ * Hand: only until he could drop the beam (SUNRAY_CANCEL_DELAY_SEC): one cast on him later than that leaves him
+ * its whole tell to cancel and walk out from under it.
+ */
+export function rootPunishHorizon(foe: Readonly<FighterState>): number {
+  return loadoutOf(foe).E === 'gods_hand' ? SUNRAY_CANCEL_DELAY_SEC : SUNRAY_DURATION_SEC;
 }
 
 /**

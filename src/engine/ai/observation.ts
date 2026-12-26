@@ -19,10 +19,9 @@ import { FIGHTER_MOVE_SPEED, FIGHTER_RADIUS, MATCH_DURATION_SEC, PLAYER_MAX_X } 
 import { aiCourtOf, courtLandmarkX } from '../court';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from '../movement';
 import { isBoarRageDashing } from '../warriors/boar';
-import type { GameState, Projectile, Team, Winion } from '../types';
+import type { FighterState, GameState, Projectile, Team, Winion } from '../types';
 import {
   GK_SWORD_RADIUS,
-  GODS_HAND_CAST_SEC,
   GODS_HAND_STUN_SEC,
   GODS_HAND_TELEGRAPH_SEC,
 } from '../warriors/constants/gods_knight_skills';
@@ -85,7 +84,9 @@ import {
   fireOnRageLine,
   godsHandPlan,
   isBigShot,
-  handEscapeSpots,
+  HAND_DODGE_BALLS_SEC,
+  handDodgeX,
+  handLane,
   hasOwnFlick,
   hazardStepSide,
   leapClearsUltOf,
@@ -113,6 +114,7 @@ import {
   requiemWorthKeeping,
   requiemWorthStarting,
   revivableSkulls,
+  rootPunishHorizon,
   rootPunishIn,
   SKELETON_HORIZON_SEC,
   skellyHandsBusy,
@@ -275,10 +277,14 @@ const W_EYARN = W_SKELS + SKEL_SLOTS * SKEL_FIELDS;
 const W_EMUD = W_EYARN + 5;
 /** Demzo Soul Siphon non-projectile meal (skeleton or airborne Cat Yarnball) within Classic pre-arm range */
 const W_SIPHON_NONBALL = W_EMUD + 4;
-/** Enemy vulnerable to God's Hand (slowed, pinned, airborne, Requiem/SoS/Ritual/Swell/huge) */
-const W_EHAND_VULN = W_SIPHON_NONBALL + 1;
+/**
+ * Our own God's Hand, cast in this frame (tactics.godsHandPlan): worth it or not, and the seconds to spare the
+ * enemy it would lock onto (2v2: the closest one) would have to get out of it
+ */
+const W_HANDWORTH = W_SIPHON_NONBALL + 1;
+const W_HANDSLACK = W_HANDWORTH + 1;
 /** Enemy remaining true stun duration (seconds) */
-const W_ESTUN = W_EHAND_VULN + 1;
+const W_ESTUN = W_HANDSLACK + 1;
 export const WORLD_SIZE = W_ESTUN + 1;
 /** Normalization denominator for cast-timer observation slots */
 const CAST_OBS_SCALE = 1.5;
@@ -375,10 +381,7 @@ export function captureWorld(
   out[W_ESHIELD] = flag(enemyBlocker !== null);
   // The God's Hand tell, when noticed (a fist that has landed is seen by everyone)
   const castSeen = perception === null || perception.handSeen || enemyHandResolved;
-  const enemyHandRem =
-    enemyCancelerAny && enemyCancelerAny.entity.data.cooldownStarted === false
-      ? Math.max(0, GODS_HAND_CAST_SEC - enemyCancelerAny.age)
-      : 0;
+  const enemyHandRem = enemyCancelerLive ? Math.max(0, GODS_HAND_TELEGRAPH_SEC - enemyCancelerLive.impactAge) : 0;
   out[W_EGKCAST] = castSeen ? Math.max(fighterCastLockRemaining(state, enemyTeam), enemyHandRem) : 0;
   const handUp = enemyCancelerLive !== null && castSeen;
   out[W_EHAND] = flag(handUp);
@@ -567,18 +570,11 @@ export function captureWorld(
     out[W_EMUD + 2] = puddle.b + aimError;
     out[W_EMUD + 3] = puddle.to;
   }
-  out[W_EHAND_VULN] = flag(
-    out[W_EPINNED] > 0 ||
-      out[W_ESLOW] > 0 ||
-      enemy.statuses.stunned > 0 ||
-      enemy.demzoHellfireCastTimer > 0 ||
-      enemy.demzoDigestTimer > 0 ||
-      enemy.skellyRequiem ||
-      enemy.sosChanneling ||
-      enemy.sosCrampTimer > 0 ||
-      enemy.boarSwellTimer > 0 ||
-      enemy.radius >= FIGHTER_RADIUS + 0.35,
-  );
+  if (loadoutOf(me).E === 'gods_hand') {
+    const plan = godsHandPlan(state, team);
+    out[W_HANDWORTH] = flag(plan.worthCasting);
+    out[W_HANDSLACK] = plan.slack;
+  }
   out[W_ESTUN] = enemy.statuses.stunned;
   return out;
 }
@@ -731,6 +727,39 @@ function mergedLanes(world: Float32Array, bodyRadius: number, horizon: number, t
   return merged;
 }
 
+/**
+ * The world frame's balls landing within `horizon` seconds as timed lanes (a burning column always: dodge into
+ * where its gap will be), as the teacher picks its way between them (tactics.pickDodgeSpot)
+ */
+function timedBallLanes(
+  world: Float32Array,
+  me: Readonly<FighterState>,
+  horizon: number,
+  trade: number,
+  out: TimedLane[] = [],
+): TimedLane[] {
+  out.length = 0;
+  for (let s = 0; s < THREAT_SLOTS; s++) {
+    const base = W_THREATS + s * THREAT_FIELDS;
+    const burns = world[base + T_BURNS] > 0;
+    if (!counted(world, base, trade) || (world[base + 1] > horizon && !burns)) continue;
+    const half = me.radius + world[base + 2] + LANE_PAD;
+    // A column's box burns from when its front edge reaches our front (our body has depth too)
+    const zPad = burns ? me.radius / HELLFIRE_SPEED : 0;
+    out.push(
+      timedLane(
+        world[base] - half,
+        world[base] + half,
+        world[base + 1] - zPad,
+        world[base + 11] + 2 * zPad,
+        (burns ? world[base + 4] : world[base + T_COST]) + me.inkStacks,
+        burns ? HELLFIRE_TICK_SEC : 0,
+      ),
+    );
+  }
+  return out;
+}
+
 /** The merged lane (of the first `count`) we stand in, or null */
 function laneAt(x: number, count: number): [number, number] | null {
   for (let k = 0; k < count; k++) if (x > scratchLanes[k][0] && x < scratchLanes[k][1]) return scratchLanes[k];
@@ -746,6 +775,9 @@ const rel = (x: number, fromX: number) => (x === NONE_X ? 1.5 : clamp((x - fromX
  */
 const AIM_SCALE = 0.6;
 const fine = (dx: number) => clamp(dx / AIM_SCALE, -1.5, 1.5);
+
+/** How far ahead (s) the teacher leads a moving opponent when it lines up a slow shot (Sacred Sword) */
+const AIM_LEAD_SEC = 0.35;
 
 /**
  * Which way the teacher steps out of a hazard while no ball needs dodging, in its order (ai.ts): off an
@@ -995,25 +1027,26 @@ export function buildObservation(
   put(flag(world[W_EBIG] <= 0));
   put(world[W_EPINNED]);
   // Rage / punish timing (tactics): how long their ball stopper stays down (and whether a Rage
-  // window is open), how soon their root punish can come (would a Sunray still be rooted
-  // then), and a Hellfire on the line a Rage would hold
+  // window is open), how soon their root punish can come (too soon to root ourselves in a Sunray:
+  // rootPunishHorizon), and a Hellfire on the line a Rage would hold
   const stopDown = world[W_ESTOP];
   put(Math.min(1, stopDown / 4));
   put(flag(stopDown >= RAGE_WINDOW_SEC));
   put(flag(world[W_EPINNED] > 0 || stopDown >= RAGE_WINDOW_SEC));
   put(Math.min(1, world[W_EPUNISH] / 3));
-  put(flag(world[W_EPUNISH] < SUNRAY_DURATION_SEC));
+  put(flag(world[W_EPUNISH] < rootPunishHorizon(state.fighters[team === 0 ? 1 : 0])));
   put(world[W_FIRERAGE]);
-  // Where they are heading (the scripted aim leads them by these times)
-  put(rel(ex + evx * 0.35, me.x));
-  put(rel(ex + evx * GODS_HAND_TELEGRAPH_SEC * 0.7, me.x));
+  // Where they are heading (the scripted aim leads them by AIM_LEAD_SEC), and where they would be as a
+  // God's Hand cast now lands
+  put(rel(ex + evx * AIM_LEAD_SEC, me.x));
+  put(rel(ex + evx * GODS_HAND_TELEGRAPH_SEC, me.x));
   // Our Sunray against them (how far off target it is)
   put(me.sunrayTimer > 0 ? rel(me.sunrayX, ex) : 0);
   // Aim, at aiming resolution (every warrior): them now, them a moment ahead, where a slow
-  // telegraphed hit should land, and our beam against where they are heading
+  // shot should land, and our beam against where they are heading
   put(fine(ex - me.x));
   put(fine(ex + evx * 0.15 - me.x));
-  put(fine(ex + evx * GODS_HAND_TELEGRAPH_SEC * 0.7 - me.x));
+  put(fine(ex + evx * AIM_LEAD_SEC - me.x));
   put(me.sunrayTimer > 0 ? fine(me.sunrayX - (ex + evx * 0.15)) : 0);
 
   // Soul Siphon's view (Demzo): a ball it would eat, a Sunray it would gulp
@@ -1086,27 +1119,19 @@ export function buildObservation(
   // The teacher's own pick: the best spot whose way there never crosses a ball's lane while
   // that ball is passing, else the cheapest way (a quick step through one burn tick over an
   // Ember) (tactics.pickDodgeSpot), whether it is safe, and what it costs
-  scratchTimed.length = 0;
-  for (let s = 0; s < THREAT_SLOTS; s++) {
-    const base = W_THREATS + s * THREAT_FIELDS;
-    const burns = world[base + T_BURNS] > 0;
-    if (!counted(world, base, trade) || (world[base + 1] > horizon && !burns)) continue;
-    const half = me.radius + world[base + 2] + LANE_PAD;
-    // A column's box burns from when its front edge reaches our front (our body has depth too)
-    const zPad = burns ? me.radius / HELLFIRE_SPEED : 0;
-    scratchTimed.push(
-      timedLane(
-        world[base] - half,
-        world[base] + half,
-        world[base + 1] - zPad,
-        world[base + 11] + 2 * zPad,
-        (burns ? world[base + 4] : world[base + T_COST]) + me.inkStacks,
-        burns ? HELLFIRE_TICK_SEC : 0,
-      ),
-    );
-  }
+  timedBallLanes(world, me, horizon, trade, scratchTimed);
   scratchEdges.length = 0;
   for (let k = 0; k < soon; k++) scratchEdges.push(scratchLanes[k][0] - 0.02, scratchLanes[k][1] + 0.02);
+  // The enemy's God's Hand on its way down: never dodge a ball by stepping under it
+  const hand =
+    world[W_EHAND] > 0
+      ? { x: world[W_EHANDX], edge: world[W_EHANDEDGE], landsIn: Math.max(0, GODS_HAND_TELEGRAPH_SEC - world[W_EHANDAGE]) }
+      : null;
+  if (hand !== null) {
+    const fist = handLane(hand, me.radius, court.playerMinX, court.playerMaxX);
+    scratchTimed.push(fist);
+    scratchEdges.push(fist.a - 0.02, fist.b + 0.02);
+  }
   // Skeleton reach (soft: it never makes a ball dodge unsafe): kept out of where we can, as the teacher does
   const skeletons = myHud.boarRaging ? [] : worldSkeletons(world);
   const ballTimed = scratchTimed.length;
@@ -1164,20 +1189,29 @@ export function buildObservation(
   const barrage = world[W_ESOS] > 0;
   put(flag(barrage));
   put(barrage ? barrageRunDir(me.x, me.vx, speed, lo, hi) : 0);
-  // The God's Hand fist coming down on us: step out this way, the nearer side or up to a wall
-  // that clears it (tactics.handEscapeSpots)
-  const handSpots =
-    world[W_EHAND] > 0
-      ? handEscapeSpots(me.x, world[W_EHANDX], world[W_EHANDEDGE], me.radius, court.playerMinX, court.playerMaxX)
-      : [];
+  // The God's Hand fist coming down on us: step out this way, the side no ball is coming down, up to a
+  // wall that clears it (tactics.handDodgeX, as the teacher does)
+  const handX =
+    hand !== null
+      ? handDodgeX(
+          me.x,
+          Math.max(0.5, uncrawledSpeed(me)),
+          me.radius,
+          hand,
+          timedBallLanes(world, me, hand.landsIn + HAND_DODGE_BALLS_SEC, trade),
+          court.playerMinX,
+          court.playerMaxX,
+        )
+      : null;
+  const underHand = handX !== null;
   // These two inputs were the retired Homing Ball's (risk, run direction; archived in skillBank.ts):
   // 1. The way out of a sword, a Sunray or a Tentacle Slap: -1 / +1 when that is the teacher's step now,
   //    0 otherwise (a fist or a ball to dodge comes first, as in ai.ts, and has its own inputs)
-  put(handSpots.length > 0 || primary >= 0 ? 0 : hazardEscapeDir(state, team, world));
+  put(underHand || primary >= 0 ? 0 : hazardEscapeDir(state, team, world));
   // 2. Aegis timing: our raised Aegis still parries or soaks the ball to dodge when it lands (0 without one)
   put(flag(blockerHoldsFor(myBlocker, primaryTta)));
-  put(flag(handSpots.length > 0));
-  put(handSpots.length > 0 ? Math.sign(handSpots[0] - me.x) : 0);
+  put(flag(underHand));
+  put(handX !== null ? Math.sign(handX - me.x) : 0);
   // The teacher's leap reads (tactics.ts), the same for every warrior: our leap used now would
   // still be coming back when their big hit can come; a leap now clears the Tentacle Slap
   // coming at us; the next throw would leave mid-leap (aimed-leap kits) without landing into a ball.
@@ -1198,7 +1232,7 @@ export function buildObservation(
     return true;
   })();
   const catCanLeap =
-    me.warriorId === 'cat' && me.ultCooldown <= 0 && me.jumpTimer <= 0 && !saveLeap && handSpots.length === 0;
+    me.warriorId === 'cat' && me.ultCooldown <= 0 && me.jumpTimer <= 0 && !saveLeap && !underHand;
   const catHealRead =
     catCanLeap &&
     me.hp < me.maxHp &&
@@ -1292,13 +1326,13 @@ export function buildObservation(
     !me.skellyRequiem &&
     requiemWorthStarting(skulls, hunters, state.timeRemaining, myWall, army, expiry, me.x, revivable);
   const keep = me.skellyRequiem && requiemWorthKeeping(skulls, myWall !== null);
-  if (reads) reads.requiemDrop = dropCrawl || handSpots.length > 0;
+  if (reads) reads.requiemDrop = dropCrawl || underHand;
   // The teacher's E press (ai.ts): off once nothing is left for it (no skull, no wall of his: his
   // skeletons alone never keep it on), or early to run out of a hit or a fist; on once it pays (his
   // wall up, or the army), ready, and not into a raging Boar, a ball about to land, a crawl it could
   // not leave in time or a fist coming down
   const toggleNow = me.skellyRequiem
-    ? !keep || dropCrawl || handSpots.length > 0
+    ? !keep || dropCrawl || underHand
     : startWorth &&
       !wallFirst &&
       me.ultCooldown <= 0 &&
@@ -1306,7 +1340,7 @@ export function buildObservation(
       world[W_ERAGE] === 0 &&
       !crawlTrap &&
       !(primary >= 0 && primaryTta < 0.32) &&
-      handSpots.length === 0;
+      !underHand;
   put(flag(me.skellyRequiem));
   put(flag(me.skellyRequiem ? keep : startWorth));
   put(flag(toggleNow));
@@ -1402,17 +1436,9 @@ export function buildObservation(
     catCanLeap && worldLandsClear && skeletons.some((skel) => skel.latched || skel.tta <= leapSec);
   put(flag(catSkelRead));
 
-  const gkPlan = godsHandPlan(
-    state,
-    team,
-    ex,
-    evx,
-    world[W_ERAD],
-    world[W_EHAND_VULN] > 0,
-    court,
-  );
-  put(flag(myLoadout.E === 'gods_hand' && gkPlan.windowOpen));
-  put(myLoadout.E === 'gods_hand' ? fine(gkPlan.aimX - me.x) : 0);
+  // Our God's Hand, cast now: worth it (the teacher casts on this), and the time to spare they would have
+  put(world[W_HANDWORTH]);
+  put(clamp(world[W_HANDSLACK] / GODS_HAND_TELEGRAPH_SEC, -1, 1));
 
   const hellfireLaneOn =
     myLoadout.E === 'hellfire_firestorm' &&
@@ -1531,7 +1557,7 @@ export function buildObservation(
       (barrage && !batsBack) ||
       (world[W_ERAY] > 0 && world[W_ERAYCLR] <= DODGE_MARGIN * 0.6) ||
       slapNear ||
-      handSpots.length > 0 ||
+      underHand ||
       onSword ||
       (inPatch && primary < 0) ||
       (inMud && primary < 0) ||

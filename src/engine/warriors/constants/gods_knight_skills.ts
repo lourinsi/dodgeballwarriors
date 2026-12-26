@@ -23,7 +23,7 @@ export const GK_SWORD_STICK_Z = 6.5;
 export const GK_SWORD_GROUND_SEC = 1.8;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
-export const GK_AEGIS_COOLDOWN_SEC = 4.0;
+export const GK_AEGIS_COOLDOWN_SEC = 4.5;
 /**
  * The Aegis is a spatial shield held in front of God's Knight: its block zone is a box centered
  * GK_AEGIS_OFFSET_DISTANCE ahead of him (along his facing), GK_AEGIS_ZONE_HALF_WIDTH to each side
@@ -59,27 +59,28 @@ export const GK_PARRY_OFFSET_DEG = 8;
  */
 export const GK_PARRY_SWING_SEC = 0.32;
 
-/** E God's Hand: cooldown starts when the cast finishes (0.70s cast + 5.0s CD = 5.70s cycle) */
+/** E God's Hand: the cooldown starts on the cast, so this is also the whole cycle from one cast to the next */
 export const GODS_HAND_COOLDOWN_SEC = 5.0;
 export const GODS_HAND_DAMAGE = 12;
 /** On hit: true stun locking both movement and abilities for this long (also interrupts channels) */
 export const GODS_HAND_STUN_SEC = 2.0;
 export const GODS_HAND_STUN_ENABLED = true;
 /**
- * Timeline: the fist charges in the sky and the rune builds on the enemy baseline (RAISE),
- * then launches (LAUNCH). The hand lands TELEGRAPH_SEC after the cast starts, and the cooldown
- * starts at CAST. God's Knight moves at full speed and can freely cast Q / W throughout.
+ * Timeline: on the cast the hand locks onto the closest living enemy's position and never follows him
+ * from there. The fist charges in the sky and the rune builds on that spot (RAISE), then the fist
+ * launches (LAUNCH) and lands TELEGRAPH_SEC after the cast: that long to step out from under it.
+ * God's Knight moves at full speed and can freely cast Q / W throughout.
  * 2v2: a Skelly Belly teammate's Requiem in effect hurries the launch alone, REQUIEM_SKELETON_SPEED_MULT
- * times as fast (LAUNCH / that while it stays in effect: godsHandTiming.ts); RAISE, CAST and the cooldown
- * never change, and the hand still lingers LINGER once it lands.
+ * times as fast (LAUNCH / that while it stays in effect: godsHandTiming.ts); RAISE, LINGER and the cooldown
+ * never change.
  */
-export const GODS_HAND_RAISE_SEC = 0.25;
-export const GODS_HAND_LAUNCH_SEC = 0.20;
+export const GODS_HAND_RAISE_SEC = 0.35;
+export const GODS_HAND_LAUNCH_SEC = 0.25;
 export const GODS_HAND_TELEGRAPH_SEC = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC;
-export const GODS_HAND_CAST_SEC = GODS_HAND_TELEGRAPH_SEC + 0.25;
-/** How long the hand lingers (visual) after it lands */
+/** How long the landed fist stays (visual), however fast it fell */
 export const GODS_HAND_LINGER_SEC = 0.6;
 export const GODS_HAND_RADIUS = 1.30;
+/** Locked onto an enemy this far out or more, it is a punch at that edge instead of the center slam */
 export const GODS_HAND_EDGE_X = 2.75;
 /** Edge punch: fist lands at +-3.4 with a 2-unit-wide hitbox (target radius added on top) */
 export const GODS_HAND_PUNCH_X = 3.4;

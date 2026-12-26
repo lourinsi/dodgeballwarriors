@@ -12,11 +12,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { computeAiInput } from '../src/engine/ai';
+import { computeAiInput, computeTeacherAiInput } from '../src/engine/ai';
 import { getTrainedNet, getTrainedTeamNet, netForState, setTrainedTeamWeights } from '../src/engine/ai/policyNet';
 import { findActiveCancelerThreat, type CancelerThreatRead } from '../src/engine/ai/tactics';
 import { RITUAL_LEAVE_HP_FRAC, RITUAL_MIN_COOLDOWN_SEC, TEAM_SPREAD, teamTacticsInput } from '../src/engine/ai/teamTactics';
-import { computeSlotAiInput, teamAiView } from '../src/engine/ai/teamView';
+import { computeSlotAiInput, duelView, teamAiView } from '../src/engine/ai/teamView';
 import {
   ARENA_HALF_LENGTH,
   ARENA_HALF_WIDTH,
@@ -33,7 +33,7 @@ import {
   STANDARD_ATTACK_SPEED,
   SLOW_SPEED_MULT,
 } from '../src/engine/constants';
-import { aiCourtOf, COURT_1V1, COURT_2V2, spawnXForSlot } from '../src/engine/court';
+import { aiCourtOf, COURT_1V1, COURT_2V2, courtLandmarkX, spawnXForSlot } from '../src/engine/court';
 import { GameSimulation } from '../src/engine/simulation';
 import { godsHandImpactIn, godsHandLead, godsHandProgressAge } from '../src/engine/skills/godsHandTiming';
 import { FLICK_TUNING } from '../src/engine/skills/pass1Skills';
@@ -149,11 +149,13 @@ import {
   GK_SWORD_GROUND_SEC,
   GK_SWORD_SPEED,
   GK_SWORD_STICK_Z,
-  GODS_HAND_CAST_SEC,
   GODS_HAND_COOLDOWN_SEC,
+  GODS_HAND_DAMAGE,
+  GODS_HAND_EDGE_X,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_LINGER_SEC,
   GODS_HAND_PUNCH_HALF_WIDTH,
+  GODS_HAND_PUNCH_X,
   GODS_HAND_RADIUS,
   GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
@@ -5458,7 +5460,7 @@ interface HandPlay {
   gk: FighterState;
   /** Every live tick it was there (fading included) */
   ticks: HandTick[];
-  /** God's Knight's cast lock and ult cooldown at the end of every live tick, from the cast's on */
+  /** Whether his E is active, and his ult cooldown, at the end of every live tick, from the cast's on */
   trace: [boolean, number][];
   /** The live tick it landed on, that tick, and where it struck (its gods_hand_impact) */
   landAt: number;
@@ -5479,11 +5481,11 @@ interface HandPlay {
 }
 
 /**
- * His God's Knight teammate (slot 2, at x 0: the slam) casts God's Hand at the enemy baseline, the Cat and
- * the Witch under it (`one`: the Cat), either side of its center (`both`) or clear of it (`nobody`), Requiem
- * ON or OFF from the start; `setup(sim, skelly)` runs once ahead of the cast (it may step the sim), and
- * `before(sim, skelly, at)` ahead of every live tick `at` (the cast's own is 1). Followed until it is gone,
- * his cast lock has released and every hop has landed.
+ * His God's Knight teammate (slot 2, at x 0) casts God's Hand: it locks onto the Cat, the enemy closest to him,
+ * at x 0 (the slam). She stays under it alone (`one`), with the Witch beside her (`both`), or walks out from
+ * under it from the next tick on (`nobody`), Requiem ON or OFF from the start; `setup(sim, skelly)` runs once
+ * ahead of the cast (it may step the sim), and `before(sim, skelly, at)` ahead of every live tick `at` (the
+ * cast's own is 1). Followed until it is gone and every hop has landed.
  */
 function playGodsHand(opts: {
   requiem: boolean;
@@ -5494,7 +5496,7 @@ function playGodsHand(opts: {
   const { sim, f, skelly } = requiemRig(['skelly_belly', 'cat', 'gods_knight', 'witch'], opts.requiem);
   const [, cat, gk, witch] = f;
   gk.x = 0;
-  const [catX, witchX] = opts.under === 'one' ? [0, 4] : opts.under === 'both' ? [-0.6, 0.6] : [-4, 4];
+  const [catX, witchX] = opts.under === 'both' ? [-0.6, 0.6] : [0, 4];
   cat.x = catX;
   witch.x = witchX;
   toughen(cat, witch);
@@ -5518,7 +5520,8 @@ function playGodsHand(opts: {
     if (sim.getState().hitstopTimer <= 0) opts.before?.(sim, skelly, at + 1);
     const tick = sim.getState().tick;
     const rng = sim.getState().rngState;
-    const step = stepTicks(sim, 1, at === 0 ? { 2: CAST_E } : {});
+    const walkOut: InputsBySlot = opts.under === 'nobody' ? { 1: { ...IDLE, moveX: -1 } } : {};
+    const step = stepTicks(sim, 1, at === 0 ? { 2: CAST_E } : walkOut);
     events.push(...step);
     if (sim.getState().tick === tick) continue;
     at += 1;
@@ -5637,15 +5640,20 @@ function assertHandRead(play: HandPlay, label: string): void {
   }
 }
 
-/** God's Knight's ultActive window and cooldown, tick for tick as with Requiem OFF: GODS_HAND_CAST_SEC, then GODS_HAND_COOLDOWN_SEC */
-function assertCastAsEver(on: HandPlay, off: HandPlay, label: string): void {
-  const n = Math.ceil(GODS_HAND_CAST_SEC / DT) + 5;
-  assert.ok(on.trace.length >= n && off.trace.length >= n, `${label}: followed past his cast`);
-  assert.deepEqual(on.trace.slice(0, n), off.trace.slice(0, n), `${label}: his active cast window and ult cooldown tick for tick as with Requiem OFF`);
-  const held = off.trace.findIndex(([active]) => !active);
-  assert.ok(held > 0, `${label}: his active cast window holds, then starts cooldown`);
-  close((held + 1) * DT, GODS_HAND_CAST_SEC, `${label}: his cast window holds GODS_HAND_CAST_SEC`, DT + 1e-9);
-  close(off.trace[held][1], GODS_HAND_COOLDOWN_SEC, `${label}: then his cooldown starts at GODS_HAND_COOLDOWN_SEC`, DT + 1e-9);
+/**
+ * God's Knight's cooldown runs from the cast, GODS_HAND_COOLDOWN_SEC of it, tick for tick as with Requiem OFF and
+ * whatever the hand does meanwhile; his E is active until the hand lands, sooner under Requiem
+ */
+function assertCooldownFromCast(on: HandPlay, off: HandPlay, label: string): void {
+  const n = Math.min(on.trace.length, off.trace.length);
+  assert.ok(n >= off.landAt + 5, `${label}: followed past the landing`);
+  const cooldowns = (play: HandPlay) => play.trace.slice(0, n).map(([, cooldown]) => cooldown);
+  assert.deepEqual(cooldowns(on), cooldowns(off), `${label}: his cooldown tick for tick as with Requiem OFF`);
+  assert.equal(off.trace[0][1], GODS_HAND_COOLDOWN_SEC, `${label}: it starts on the cast`);
+  for (let k = 1; k < n; k++) close(off.trace[k][1], GODS_HAND_COOLDOWN_SEC - k * DT, `${label}: and only ever runs down`, 1e-6);
+  for (const play of [on, off]) {
+    play.trace.forEach(([active], k) => assert.equal(active, k + 1 < play.landAt, `${label}: his E is active until it lands (live tick ${k + 1})`));
+  }
 }
 
 /**
@@ -5699,8 +5707,8 @@ function assertNoHandPayout(play: HandPlay, label: string): void {
  * GODS_HAND_RAISE_SEC as ever, then its progress runs REQUIEM_SKELETON_SPEED_MULT times as fast, so it lands
  * GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / REQUIEM_SKELETON_SPEED_MULT after the cast, on the first tick
  * its progress reaches its impact, the renderer's fall share reaching 1 on that very tick; it still lingers
- * GODS_HAND_LINGER_SEC, and God's Knight's cast lock (GODS_HAND_CAST_SEC) and cooldown (GODS_HAND_COOLDOWN_SEC)
- * run tick for tick as with Requiem OFF. An enemy AI reads it landing when it really does. Landing under
+ * GODS_HAND_LINGER_SEC, and God's Knight's cooldown (GODS_HAND_COOLDOWN_SEC, from the cast) runs tick for tick
+ * as with Requiem OFF. An enemy AI reads it landing when it really does. Landing under
  * Requiem it pays out once a cast: on an enemy (one or both) 1 Skeleton for him knocked back off the hit as a
  * Skeleton Ball's (one draw), on nobody 1 Skull Marker off the enemy's back wall as a shattering Skeleton
  * Ball's (two draws); nothing with Requiem OFF, nor once Requiem (and its REQUIEM_QW_UNLOCK_SEC linger) has
@@ -5723,11 +5731,11 @@ function verifyRequiemGodsHand(): string {
     for (const t of off.ticks.filter((t) => t.read)) {
       assert.ok(t.read && t.read.impactAge === t.read.age && t.read.age === t.elapsed, 'Requiem OFF: the AI reads its age, exactly as ever');
     }
-    assertCastAsEver(on, off, label);
+    assertCooldownFromCast(on, off, label);
     assert.ok(on.ticks.every((t) => t.boosted), `${label}: Requiem's look on it all along, through its linger`);
     assert.ok(off.ticks.every((t) => !t.boosted), "God's Hand, Requiem OFF: never Requiem's look");
     report.push(
-      `God's Hand: lands ${on.landAt} vs ${off.landAt} ticks after the cast (raise as ever, fall x${M}), linger, cast lock and cooldown unchanged, AI reads it to the tick`,
+      `God's Hand: lands ${on.landAt} vs ${off.landAt} ticks after the cast (raise as ever, fall x${M}), linger and cooldown (from the cast) unchanged, AI reads it to the tick`,
     );
   }
 
@@ -6029,7 +6037,7 @@ function verifyRequiemTeammateReplay(): string {
  * text, and Requiem ON / OFF twins of everything it hurries, each ON exactly REQUIEM_SKELETON_SPEED_MULT times
  * its OFF twin: a Skeleton's stride, his Skeleton Ball, his teammate's ball, Hellfire columns and Sacred Sword
  * in flight, and an enemy ball his teammate's Divine Aegis or Flick sends back; and God's Hand's fall, landing
- * GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / REQUIEM_SKELETON_SPEED_MULT after the cast, its raise, cast lock
+ * GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / REQUIEM_SKELETON_SPEED_MULT after the cast, its raise, linger
  * and cooldown as ever.
  */
 export function verifyRequiemMultScaling(expected = REQUIEM_SKELETON_SPEED_MULT): string {
@@ -6214,8 +6222,8 @@ export function verifyRequiemMultScaling(expected = REQUIEM_SKELETON_SPEED_MULT)
   assertHandClock(off, 1, `${label}, Requiem OFF`);
   close(on.land.elapsed, GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / M, `${label}: landing GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / ${M} after the cast`, DT);
   close(off.land.elapsed, GODS_HAND_TELEGRAPH_SEC, `${label}, Requiem OFF: landing GODS_HAND_TELEGRAPH_SEC after the cast`);
-  assertCastAsEver(on, off, label);
-  return `x${M} (this build's REQUIEM_SKELETON_SPEED_MULT): his side only, his kit says so (${said.length}x); ON = ${M} x OFF for ${hurried.join(', ')}; God's Hand lands ${on.landAt} vs ${off.landAt} ticks after the cast (its raise, cast lock and cooldown as ever)`;
+  assertCooldownFromCast(on, off, label);
+  return `x${M} (this build's REQUIEM_SKELETON_SPEED_MULT): his side only, his kit says so (${said.length}x); ON = ${M} x OFF for ${hurried.join(', ')}; God's Hand lands ${on.landAt} vs ${off.landAt} ticks after the cast (its raise, linger and cooldown as ever)`;
 }
 
 /**
@@ -8277,13 +8285,14 @@ export function verifyIronHideBodyblock(): string {
         close(foe.yarnPatchZ, aimed.z, `${label}: Cat's yarn, at their depth`);
       }
       {
-        // God's Hand comes down at the depth of whoever it picked
+        // God's Hand comes down right on whoever it picked, at their depth
         const { sim, foe, aimed } = setUp(['boar', 'gods_knight', 'demzo', 'witch']);
         foe.ultCooldown = 0;
         liveTick(sim, { 1: CAST_E });
         const hand = sim.getState().skillEntities.find((e) => e.skillId === 'gods_hand');
         assert.ok(hand, 'God\'s Hand cast');
-        close(hand.position.z, aimed.z, `${label}: God's Hand`);
+        close(hand.position.x, aimed.x, `${label}: God's Hand`);
+        close(hand.position.z, aimed.z, `${label}: God's Hand, at their depth`);
       }
       {
         // A Hex Bolt from the Ritual Circle, angled at its target
@@ -8315,6 +8324,309 @@ export function verifyIronHideBodyblock(): string {
   }
   report.push("God's Hand, Hellfire and Sunray hit both");
   return report.join('; ');
+}
+
+/**
+ * 37. God's Hand in a 2v2 locks onto the closest living enemy on the cast (1v1: scripts/verify-skill-entity.ts),
+ * from either side, whichever slot he is in and however far the other one stands, and stays right there: neither he
+ * walking off nor the other enemy walking up moves it. Whoever is in its zone as it lands is hit, the one it locked
+ * onto or not, and nobody else. A knocked-out enemy is never picked, however close he lay; with him or its caster
+ * knocked out while it falls, it still lands there. The edge zone and the punch keep their place by the wider
+ * court's walls. The AI's own view names that same enemy (handLock), whoever the
+ * AI is playing, with a Skelly Belly teammate's Requiem as its fall's pace; nobody without the skill has one.
+ */
+export function verifyGodsHandTeamLock(): string {
+  const report: string[] = [];
+  const REACH = GODS_HAND_RADIUS + FIGHTER_RADIUS;
+  const edgeX = courtLandmarkX(GODS_HAND_EDGE_X, COURT_2V2);
+  const punchX = courtLandmarkX(GODS_HAND_PUNCH_X, COURT_2V2);
+  assert.ok(edgeX > GODS_HAND_EDGE_X && punchX > GODS_HAND_PUNCH_X, 'The wider court stretches both');
+  const landTick = Math.round(GODS_HAND_TELEGRAPH_SEC / DT);
+
+  /** God's Knight in `slot` at `gkX`, the two enemies (slot order) at `foeX`, everyone's HP out of the way */
+  const rig = (slot: 1 | 2, gkX: number, foeX: readonly [number, number]) => {
+    const lineup: Lineup = slot === 2 ? ['demzo', 'cat', 'gods_knight', 'witch'] : ['cat', 'gods_knight', 'witch', 'demzo'];
+    const { sim, f } = teamRig(lineup);
+    const gk = f[slot];
+    const foes = f.filter((x) => x.team !== gk.team);
+    toughen(...f);
+    gk.x = gkX;
+    foes.forEach((x, k) => (x.x = foeX[k]));
+    gk.ultCooldown = 0;
+    return { sim, gk, foes };
+  };
+  const handOf = (sim: Sim) => sim.getState().skillEntities.find((e) => e.skillId === 'gods_hand');
+
+  let casts = 0;
+  for (const slot of [2, 1] as const) {
+    // [God's Knight, the near enemy, the far one]
+    for (const [gkX, nearX, farX] of [[0, 1, -3], [-3, -1.2, 2.5], [2.5, 2.9, -0.4], [4.2, 0.5, -2]]) {
+      // The nearer one in either slot
+      for (const near of [0, 1] as const) {
+        const label = `Slot ${slot} at ${gkX}, enemies ${nearX} / ${farX} away (the nearer in their slot ${near + 1})`;
+        const { sim, gk, foes } = rig(slot, gkX, near === 0 ? [nearX, farX] : [farX, nearX]);
+        const target = foes[near];
+        const other = foes[1 - near];
+        assert.ok(Math.abs(target.x - gk.x) < Math.abs(other.x - gk.x), `${label}: who is closer`);
+        const view = teamAiView(sim.getState(), slot);
+        assert.equal(view.handLock?.foe.id, target.id, `${label}: the AI knows whom it would lock onto`);
+        liveTick(sim, { [slot]: CAST_E });
+        const hand = handOf(sim);
+        assert.ok(hand, `${label}: cast`);
+        assert.deepEqual([hand.position.x, hand.position.z], [target.x, target.z], `${label}: on the closest enemy`);
+        assert.equal(hand.data.edge, 0);
+        // He walks off, and the other one walks up to God's Knight, now the closer of the two
+        const away = nearX - farX > 0 === nearX < COURT_2V2.playerMaxX - REACH - 0.6 ? Math.sign(nearX - farX) : Math.sign(farX - nearX);
+        const lock = { ...hand.position };
+        const hp = foes.map((x) => x.hp);
+        let hit: boolean | undefined;
+        let under: boolean[] = [];
+        for (let at = 2; at <= landTick + 5; at++) {
+          // (where they stand as it lands: they walk before it strikes)
+          const events = liveTick(sim, { [target.id]: { ...IDLE, moveX: away }, [other.id]: { ...IDLE, moveX: Math.sign(gk.x - other.x) } });
+          const live = handOf(sim);
+          if (live) assert.deepEqual({ ...live.position }, lock, `${label}: it never moves (tick ${at})`);
+          const impact = events.find((e): e is HandImpactEvent => e.type === 'gods_hand_impact');
+          if (impact) {
+            assert.equal(at, landTick, `${label}: on time`);
+            hit = impact.hit;
+            under = foes.map((x, k) => (x.hp < hp[k] ? true : Math.abs(x.x - lock.x) < REACH - 0.01));
+          }
+        }
+        assert.notEqual(hit, undefined, `${label}: it landed`);
+        assert.equal(target.hp, target.maxHp, `${label}: he walked out from under it`);
+        assert.equal(hit, under.some(Boolean), `${label}: whoever stands there as it lands is hit, nobody else`);
+        assert.equal(other.hp, under[1 - near] ? other.maxHp - GODS_HAND_DAMAGE : other.maxHp, `${label}: the other enemy`);
+        casts += 1;
+      }
+    }
+  }
+  report.push(`${casts} casts on the closest enemy, never moving, hitting whoever stands there as it lands`);
+
+  // The closest one knocked out: the one still up, however far
+  for (const near of [0, 1] as const) {
+    const { sim, gk, foes } = rig(2, 0, near === 0 ? [0.8, -3.6] : [-3.6, 0.8]);
+    knockOut(sim, foes[near], gk);
+    clearHitstop(sim);
+    foes[1 - near].x = -2.9;
+    assert.equal(teamAiView(sim.getState(), 2).handLock?.foe.id, foes[1 - near].id, 'The AI knows it too');
+    liveTick(sim, { 2: CAST_E });
+    const hand = handOf(sim);
+    assert.ok(hand);
+    assert.equal(hand.position.x, foes[1 - near].x, 'A knocked-out enemy is never picked');
+  }
+  report.push('a knocked-out one never picked');
+
+  // Either of the two knocked out while it falls: it still lands where it was aimed, on whoever stands there by then
+  for (const fallen of ['The enemy it locked onto', "God's Knight"] as const) {
+    const { sim, gk, foes } = rig(2, 0, [1, 3.2]);
+    const [target, other] = foes;
+    const from = sim.getState().tick;
+    liveTick(sim, { 2: CAST_E });
+    const hand = handOf(sim);
+    assert.ok(hand);
+    const lock = { ...hand.position };
+    if (fallen === "God's Knight") knockOut(sim, gk, other);
+    else knockOut(sim, target, gk);
+    let impact: HandImpactEvent | undefined;
+    while (impact === undefined && sim.getState().tick - from < landTick + 5) {
+      const under = Math.abs(other.x - lock.x) < 0.1;
+      const events = liveTick(sim, under ? {} : { [other.id]: { ...IDLE, moveX: Math.sign(lock.x - other.x) } });
+      impact = events.find((e): e is HandImpactEvent => e.type === 'gods_hand_impact');
+    }
+    assert.ok(impact, `${fallen} knocked out while it falls: it still lands`);
+    assert.equal(sim.getState().tick - from, landTick, `${fallen} knocked out while it falls: on time`);
+    assert.deepEqual([impact.x, impact.z, impact.hit], [lock.x, lock.z, true], `${fallen} knocked out while it falls: where it was aimed`);
+    assert.equal(other.hp, other.maxHp - GODS_HAND_DAMAGE, `${fallen} knocked out while it falls: on the other enemy, who walked under it`);
+  }
+  report.push('landing where it was aimed with either of the two knocked out meanwhile');
+
+  // The edge punch, at the wider court's own landmarks
+  for (const side of [-1, 1] as const) {
+    for (const [x, edge] of [[side * (edgeX - 0.01), 0], [side * edgeX, side], [side * COURT_2V2.playerMaxX, side]] as const) {
+      const { sim, foes } = rig(2, side * 2, [x, -side * 4]);
+      liveTick(sim, { 2: CAST_E });
+      const hand = handOf(sim);
+      assert.ok(hand);
+      assert.equal(hand.data.edge, edge, `Closest enemy at ${x}: ${edge === 0 ? 'the slam' : 'the punch at that wall'}`);
+      close(hand.position.x, edge === 0 ? x : side * punchX, `Closest enemy at ${x}: where it strikes`);
+      stepUntil(sim, landTick + 60, () => foes[0].hp < foes[0].maxHp);
+      assert.ok(foes[0].hp < foes[0].maxHp, 'He stayed: hit');
+      assert.equal(foes[1].hp, foes[1].maxHp, 'His teammate across the court is not');
+    }
+  }
+  report.push(`edge punch from ${edgeX.toFixed(2)} out, landing at ${punchX.toFixed(2)}`);
+
+  // The AI's view: the pace of its fall, and nobody else carries the read
+  {
+    const { sim, skelly } = requiemRig(['skelly_belly', 'cat', 'gods_knight', 'witch']);
+    assert.equal(teamAiView(sim.getState(), 2).handLock?.pace, REQUIEM_SKELETON_SPEED_MULT, "A teammate's Requiem: its pace");
+    for (const slot of [0, 1, 3] as const) assert.equal(teamAiView(sim.getState(), slot).handLock, undefined, "Not his skill: no read");
+    sim.toggleSkellyRequiem(skelly);
+    stepTicks(sim, lingerSteps() + 1);
+    assert.equal(teamAiView(sim.getState(), 2).handLock?.pace, 1, 'Requiem over: unhurried');
+  }
+
+  // His AI judges the enemy it would lock onto, not the one the AI is on
+  {
+    /** Whether the teacher casts while it is on the far enemy, the Witch */
+    const casts = (near: 'held' | 'raging' | 'down', far: 'held' | 'free'): boolean => {
+      const { sim, f } = teamRig(['demzo', near === 'raging' ? 'boar' : 'cat', 'gods_knight', 'witch']);
+      const [demzo, close1, gk, witch] = f;
+      toughen(...f);
+      for (const x of f) x.throwLockout = x.attackTimer = x.wCooldown = 99;
+      demzo.ultCooldown = witch.ultCooldown = 99;
+      gk.x = 0;
+      close1.x = 0.8;
+      witch.x = -3.6;
+      if (near === 'down') knockOut(sim, close1, gk);
+      // (no AI casts in the first moments of a match)
+      stepTicks(sim, 50);
+      if (near === 'raging') {
+        close1.ultCooldown = 0;
+        stepTicks(sim, 30, { 1: CAST_E });
+        assert.ok(sim.getState().fightersHud[1].boarRaging, 'He rages');
+      } else if (near === 'held') sim.stun(close1, 1, close1.x, close1.z);
+      if (far === 'held') sim.stun(witch, 1, witch.x, witch.z);
+      gk.ultCooldown = 0;
+      clearHitstop(sim);
+      liveTick(sim);
+      const view = duelView(sim.getState(), gk, witch, []);
+      assert.equal(view.handLock?.foe.id, near === 'down' ? witch.id : close1.id, 'Whom it would lock onto');
+      return computeTeacherAiInput(view, gk.team).ult;
+    };
+    assert.equal(casts('held', 'free'), true, 'The closest enemy held, the AI on the other: cast');
+    assert.equal(casts('raging', 'held'), false, 'The closest a raging Boar behind full armor: not cast, whoever else is held');
+    assert.equal(casts('down', 'held'), true, 'The closest knocked out: the other one held, cast');
+    report.push("his AI casts by the enemy it locks onto, not the one it is on");
+  }
+  return report.join('; ');
+}
+
+/** Every clock on a fighter: cooldowns, cast, channel and stance timers (never where anything is) */
+const FIGHTER_CLOCK = /(Timer|Cooldown|Lockout|Time|Charge)$/;
+
+/**
+ * 38. Requiem speeds up what moves, never a clock. Matches with it ON and OFF, on the same inputs, stay tick for
+ * tick the same on every one of these:
+ *  - each warrior as Skelly Belly's teammate, throwing and casting Q / W / E all the while, Auto and Classic: all of
+ *    their cooldowns, attack cycles, cast and channel timers (Hellfire's wind-up, the Speed of Sound charge, Sunray,
+ *    Rage, a Cat Leap and its yarn...), how old each of their skill entities is and how long it lasts (God's Hand
+ *    apart, whose fall it does speed up: 18), and their Winions' beat and age;
+ *  - an enemy's, all the more;
+ *  - his own Q / W cooldowns, a Skeleton's swings once latched on, a Skull Marker's flight, burying and lifespan, and
+ *    how long his Bone Wall stands.
+ */
+export function verifyRequiemClocks(): string {
+  const clocksOf = (f: FighterState): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const [key, value] of Object.entries(f)) {
+      // (his own Requiem's countdowns are what it is made of; a flash on whoever is hit is drawn, not a clock)
+      if (typeof value === 'number' && FIGHTER_CLOCK.test(key) && !/^skelly|^hitFlash/.test(key)) out[key] = value;
+    }
+    return out;
+  };
+  const TICKS = 480;
+  const tally = new Set<string>();
+  let compared = 0;
+
+  for (const mode of ['classic', 'standard'] as const) {
+    for (const ally of PLAYABLE_WARRIOR_IDS) {
+      if (ally === 'skelly_belly') continue;
+      const label = `${mode === 'classic' ? 'Classic' : 'Auto'}, ${ally}`;
+      const run = (requiem: boolean): string[] => {
+        const { sim, f } = teamRig(['skelly_belly', 'boar', ally, 'cat'], mode);
+        const [skelly, foe, mate, foe2] = f;
+        toughen(...f);
+        // The enemies in one far corner with nothing of their own to throw, Skelly Belly in the other
+        skelly.x = COURT_2V2.playerMinX;
+        mate.x = -1.5;
+        foe.x = foe2.x = COURT_2V2.playerMaxX;
+        const quiet = () => {
+          for (const x of [skelly, foe, foe2]) x.attackTimer = x.wCooldown = 9;
+        };
+        quiet();
+        if (requiem) sim.toggleSkellyRequiem(skelly);
+        const seen: string[] = [];
+        for (let at = 1; at <= TICKS; at++) {
+          quiet();
+          liveTick(sim, { 2: { ...IDLE, q: at % 9 === 0, w: at % 50 === 10, ult: at >= 30 && at < 100 ? true : at % 60 === 0 } });
+          const clocks = clocksOf(mate);
+          for (const [key, value] of Object.entries(clocks)) if (value > 0) tally.add(key);
+          seen.push(
+            JSON.stringify({
+              mate: clocks,
+              // (a hop back starts as the shot or the fist lands: sooner, as it should)
+              foe: { ...clocksOf(foe), attackTimer: 0, wCooldown: 0, knockbackTimer: 0 },
+              entities: sim
+                .getState()
+                .skillEntities.filter((e) => e.ownerId === mate.id && e.skillId !== 'gods_hand')
+                .map((e) => [e.skillId, e.state, e.elapsed, e.duration]),
+              winions: sim
+                .getState()
+                .winions.filter((w) => w.active && ownerSlotOf(w) === mate.id)
+                .map((w) => [w.age, w.attackTimer, w.spitTimer]),
+            }),
+          );
+        }
+        assert.equal(skelly.skellyRequiem, requiem, `${label}: Requiem ${requiem ? 'ON' : 'OFF'} throughout`);
+        return seen;
+      };
+      const on = run(true);
+      const off = run(false);
+      const drift = on.findIndex((x, k) => x !== off[k]);
+      if (drift >= 0) assert.deepEqual(JSON.parse(on[drift]), JSON.parse(off[drift]), `${label}: a clock Requiem moved (live tick ${drift + 1})`);
+      compared += 1;
+    }
+  }
+  for (const key of ['qCooldown', 'wCooldown', 'ultCooldown', 'attackTimer', 'sosCharge', 'demzoHellfireCastTimer', 'sunrayTimer', 'yarnLobTimer', 'yarnPatchTimer', 'boarRageTimer', 'witchRitualTime', 'speedOfSoundTimer']) {
+    assert.ok(tally.has(key), `${key} ran in these matches`);
+  }
+
+  // His own: hands' cooldowns, latched swings, a skull's life, his wall's
+  const own = (requiem: boolean) => {
+    const { sim, f, skelly } = requiemRig(['skelly_belly', 'cat', 'hentopius', 'witch'], false);
+    const [, cat, , witch] = f;
+    toughen(...f);
+    cat.x = 2;
+    witch.x = 4;
+    skelly.wCooldown = skelly.qCooldown = 0;
+    assert.ok(sim.summonBoneWall(skelly), 'Bone Wall up');
+    const wall = sim.getState().boneWalls.find((w) => w.active);
+    // One Skeleton already on the Cat; nearer skulls for the Requiem to raise, the watched one far off
+    scenarioPrivates(sim).spawnSkeleton(skelly.id, cat.x, cat.z + cat.radius + SKELETON_RADIUS + 0.1, 'q', false, 0);
+    const skel = skeletonsOf(sim, skelly.id)[0];
+    for (let k = 0; k < 6; k++) scenarioPrivates(sim).spawnSkullMarker(skelly.id, skelly.x + 0.3 * k, skelly.z - 1);
+    scenarioPrivates(sim).spawnSkullMarker(skelly.id, 3.5, cat.z + 2);
+    const skull = skullsOf(sim, skelly.id).find((s) => s.x === 3.5);
+    assert.ok(wall && skel && skull, 'All there');
+    // (on foot it does hurry: Requiem starts once it is on her)
+    const skelId = skel.id;
+    for (let k = 0; k < 60 && !skel.latched; k++) liveTick(sim);
+    assert.ok(skel.latched, 'Latched onto the Cat');
+    if (requiem) sim.toggleSkellyRequiem(skelly);
+    const seen: unknown[] = [];
+    let swings = 0;
+    for (let at = 1; at <= 150; at++) {
+      liveTick(sim);
+      const alive = skel.active && skel.id === skelId;
+      if (alive) swings = Math.max(swings, skel.hitCount);
+      seen.push({
+        cooldowns: [skelly.qCooldown, skelly.wCooldown],
+        swing: alive ? [skel.latched, skel.swingTimer, skel.hitCount] : 'gone',
+        skull: [skull.active, skull.state, skull.airTimer, skull.transitionTimer, skull.lifeTimer],
+        wall: [wall.active, wall.age, wall.maxDuration],
+      });
+    }
+    assert.ok(swings > 0, 'It swung');
+    assert.ok(skull.active && skull.state === 'skull' && skull.lifeTimer > 0, 'The far skull lies buried, its lifespan running');
+    return { seen, raised: skeletonsOf(sim, skelly.id).filter((s) => s.revived).length };
+  };
+  const on = own(true);
+  const off = own(false);
+  assert.ok(on.raised > 0 && off.raised === 0, 'Requiem did its work meanwhile');
+  assert.deepEqual(on.seen, off.seen, 'His cooldowns, a latched swing, a far skull and his wall: tick for tick the same');
+  return `${compared} teammate kits (Auto and Classic, ${TICKS} live ticks, ${tally.size} clocks run) and his own swings, skulls, wall and cooldowns: tick for tick the same with Requiem ON and OFF`;
 }
 
 /**

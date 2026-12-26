@@ -99,7 +99,7 @@ Across teams:
 
 Each AI slot runs three steps every tick (`computeSlotAiInput` in `src/engine/ai/teamView.ts`):
 
-1. **Its view** (`teamAiView`): the match as a 1v1 seen by this fighter. The view holds the fighter itself, the one enemy it plays, every enemy shot, its teammate's Winions and Bone Walls as cover, and the 2v2 court (20% wider).
+1. **Its view** (`teamAiView`): the match as a 1v1 seen by this fighter. The view holds the fighter itself, the one enemy it plays, every enemy shot, its teammate's Winions and Bone Walls as cover, and the 2v2 court (20% wider). A God's Knight's view also names the enemy his God's Hand would lock onto (`handLock`): always the closest one, whichever enemy he is playing, and whether a teammate's Requiem would speed up its fall.
 2. **The 1v1 AI on that view**: the warrior's 2v2 network if `trainedWeights2v2.json` has one, else its 1v1 network, else the scripted AI.
 3. **Team play** (`src/engine/ai/teamTactics.ts`): changes only where the fighter walks, and only on calm footing (no enemy attack near it). When to cast, and what, stays the 1v1 AI's call.
 

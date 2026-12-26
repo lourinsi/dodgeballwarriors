@@ -13,7 +13,9 @@ import type {
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (21: Boar's extra armor is 2v2 only, no longer in a 1v1 Classic (same shape, but older peers would play him
+ * (22: God's Hand locks onto the closest enemy on the cast (it struck at its caster's own x), its raise and fall
+ * take longer and its cooldown runs from the cast, its entity dropping `cooldownStarted`;
+ * 21: Boar's extra armor is 2v2 only, no longer in a 1v1 Classic (same shape, but older peers would play him
  * with it);
  * 20: fighters dropped hellfireBurnKind, a Flicked Hellfire column lighting the same linger burn as any other;
  * 19: a Boar with Iron Hide on stands a step ahead of his baseline (same shape, but older peers would play him
@@ -38,7 +40,7 @@ import type {
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 21;
+export const NET_PROTOCOL_VERSION = 22;
 
 // ------------------------------------------------------------------ timing
 

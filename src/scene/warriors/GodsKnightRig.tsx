@@ -3,12 +3,11 @@ import type { Group, Mesh } from 'three';
 import { getTeamPalette } from '../../engine/constants';
 import {
   GK_PARRY_SWING_SEC,
-  GODS_HAND_CAST_SEC,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
 } from '../../engine/warriors/constants/gods_knight_skills';
-import { godsHandLead, godsHandProgressAge } from '../../engine/skills/godsHandTiming';
+import { godsHandProgressAge } from '../../engine/skills/godsHandTiming';
 import type { SkillEntitySnapshot } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
 import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
@@ -22,6 +21,9 @@ const AEGIS_FACE = '#1f2440';
 
 /** Max yaw turn of the left brace arm during a parry swing (rad) */
 const AEGIS_SWING_MAX_YAW = 1.3;
+
+/** How long his raised arms take to come back down once God's Hand has landed (look only: he is never held) */
+const GK_HAND_RECOVER_SEC = 0.25;
 
 const gold = { color: GOLD, metalness: 0.75, roughness: 0.25, emissive: GOLD_DARK, emissiveIntensity: 0.18 } as const;
 const silver = { color: SILVER, metalness: 0.55, roughness: 0.22 } as const;
@@ -113,11 +115,10 @@ export function GodsKnightRig({ simulation, team, slot = team }: RigProps) {
       // ---- Non-blocking God's Hand cast flourish: driven directly by the detached `gods_hand` entity ----
       // Yields smoothly per-limb to Sacred Sword throws (Q) and Divine Aegis blocks/parries (W) so GK
       // cleanly transitions into Q/W animations while the ground rune and giant fist resolve uninterrupted.
-      const lead = handEntity ? godsHandLead(handEntity.data) : 0;
-      const castAge = handEntity
-        ? godsHandProgressAge(handEntity.elapsed, handEntity.data)
-        : GODS_HAND_CAST_SEC;
-      const castSpan = GODS_HAND_CAST_SEC + lead;
+      // On the hand's own clock (its progress age), so his arms rise and come down with the fist, also when
+      // a teammate's Requiem hurries its fall. Once it has landed they lower over GK_HAND_RECOVER_SEC.
+      const castSpan = GODS_HAND_TELEGRAPH_SEC + GK_HAND_RECOVER_SEC;
+      const castAge = handEntity ? godsHandProgressAge(handEntity.elapsed, handEntity.data) : castSpan;
       const castActive = handEntity !== null && !isKo && !isStunned && castAge < castSpan;
       castBlendRef.current += ((castActive ? 1 : 0) - castBlendRef.current) * Math.min(1, dt * 16);
       if (!castActive && castBlendRef.current < 0.005) castBlendRef.current = 0;
@@ -125,8 +126,7 @@ export function GodsKnightRig({ simulation, team, slot = team }: RigProps) {
 
       const raiseP = Math.min(1, castAge / GODS_HAND_RAISE_SEC);
       const launchP = Math.max(0, Math.min(1, (castAge - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
-      const recoverDenom = Math.max(1e-4, castSpan - GODS_HAND_TELEGRAPH_SEC);
-      const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / recoverDenom));
+      const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / GK_HAND_RECOVER_SEC));
 
       const throwing = fighter.throwAnimTimer > 0.02 || throwPunch > 0.02;
       const throwFade = throwing ? Math.max(0, 1 - throwPunch * 2.2) : 1;

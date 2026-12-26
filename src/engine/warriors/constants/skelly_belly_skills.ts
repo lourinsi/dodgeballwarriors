@@ -214,7 +214,7 @@ export const BONE_WALL_SURVIVING_HIT_DEFLECT_DEG = 35;
  * his teammate's Divine Aegis or Flick turns onto his side (an enemy shot) is his side's shot from that
  * moment: boosted at once, its return and ricochets as ever, paying out as below where it ends. His
  * God's Knight teammate's God's Hand falls this many times as fast too (GODS_HAND_LAUNCH_SEC /
- * REQUIEM_SKELETON_SPEED_MULT while it is in effect; never its raise, cast lock or cooldown), and
+ * REQUIEM_SKELETON_SPEED_MULT while it is in effect; never its raise, linger or cooldown), and
  * landing with Requiem in effect pays out once: 1 Skeleton knocked back off a hit (the Skeleton Ball's
  * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX), or 1 Skull Marker as off a back wall
  * (SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN..MAX) when it lands on nobody.

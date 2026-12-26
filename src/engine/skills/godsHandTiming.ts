@@ -2,23 +2,37 @@
  * God's Hand's tell as its SkillEntity carries it (`elapsed`, with `lead` and `pace` in its `data`), read the
  * same way by the sim (GODS_HAND_SKILL, pass1Skills.ts), the renderer (GodsHandLayer, GodsKnightRig) and the
  * AI's read of an enemy hand (tactics.findActiveCancelerThreat), so the fist is drawn, dodged and lands on
- * one clock.
+ * one clock. godsHandStrike is where it strikes, for the sim's cast and the AI weighing one.
  *
  * Unhurried, the arms rise for GODS_HAND_RAISE_SEC, then the fist falls for GODS_HAND_LAUNCH_SEC and lands
- * GODS_HAND_TELEGRAPH_SEC after the cast. While a Skelly Belly of his side has Requiem ON (2v2), the fall
- * alone runs REQUIEM_SKELETON_SPEED_MULT times as fast (GameSimulation.requiemShotMult, read every tick: its
- * `pace`); the raise, the cast window (GODS_HAND_CAST_SEC), the cooldown and the linger never change. `lead` is
- * the time the fall has gained: the hand is as far along as an unhurried one `elapsed + lead` old (its
- * progress age), and it still lingers GODS_HAND_LINGER_SEC once it has landed. A hand nothing hurried never
- * carries either field.
+ * GODS_HAND_TELEGRAPH_SEC after the cast, where the enemy it locked onto stood on the cast. While a Skelly
+ * Belly of his side has Requiem in effect (2v2), the fall alone runs REQUIEM_SKELETON_SPEED_MULT times as fast
+ * (GameSimulation.requiemShotMult, read every tick: its `pace`); the raise, the linger and the cooldown (which
+ * runs from the cast) never change. `lead` is the time the fall has gained: the hand is as far along as an
+ * unhurried one `elapsed + lead` old (its progress age), and it still lingers GODS_HAND_LINGER_SEC once it has
+ * landed. A hand nothing hurried never carries either field.
  */
+import { courtLandmarkX, type CourtGeometry } from '../court';
 import type { SkillEntityData } from '../skillEntity';
 import {
+  GODS_HAND_EDGE_X,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_LINGER_SEC,
+  GODS_HAND_PUNCH_X,
   GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
 } from '../warriors/constants/gods_knight_skills';
+
+/**
+ * Where a hand locked onto an enemy standing at `targetX` strikes, for good: right on him (`edge` 0, the slam),
+ * or, if he stands in the edge zone, the punch at his edge (-1 / 1). Both the zone and the punch spot sit by the
+ * side walls, so a 2v2's wider court stretches them.
+ */
+export function godsHandStrike(targetX: number, court: CourtGeometry): { x: number; edge: -1 | 0 | 1 } {
+  if (Math.abs(targetX) < courtLandmarkX(GODS_HAND_EDGE_X, court)) return { x: targetX, edge: 0 };
+  const edge = targetX < 0 ? -1 : 1;
+  return { x: edge * courtLandmarkX(GODS_HAND_PUNCH_X, court), edge };
+}
 
 /** Seconds its fall has gained on its unhurried pace (0: never hurried; below 0 had a pace under 1 held it back) */
 export function godsHandLead(data: Readonly<SkillEntityData>): number {
