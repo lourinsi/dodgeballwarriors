@@ -8318,8 +8318,8 @@ export function verifyIronHideBodyblock(): string {
 }
 
 /**
- * 34. Boar's armor bonus: Iron Hide and Rage hold their base armor in a 1v1 Auto, and base + bonus in a 1v1 Classic
- * and in any 2v2, once (a Classic 2v2 does not add it twice). The same for the hide he starts with, one raised
+ * 34. Boar's armor bonus: Iron Hide and Rage hold their base armor in any 1v1, Auto or Classic, and base + bonus
+ * in any 2v2 (the same in both modes). The same for the hide he starts with, one raised
  * again after a shatter and every Rage, for every Boar in the match, and for what each really soaks.
  */
 export function verifyBoarArmorBonus(): string {
@@ -8327,7 +8327,7 @@ export function verifyBoarArmorBonus(): string {
   for (const format of ['1v1', '2v2'] as const) {
     for (const mode of ['standard', 'classic'] as const) {
       const label = `${format} ${mode === 'classic' ? 'Classic' : 'Auto'}`;
-      const bonus = format === '2v2' || mode === 'classic' ? 1 : 0;
+      const bonus = format === '2v2' ? 1 : 0;
       const hide = IRON_HIDE_ARMOR + bonus * BOAR_IRON_HIDE_ARMOR_BONUS;
       const rage = BOAR_RAGE_SHIELD + bonus * BOAR_RAGE_ARMOR_BONUS;
       const lineup = format === '2v2' ? (['boar', 'cat', 'hentopius', 'boar'] as const) : (['boar', 'cat'] as const);
@@ -8413,8 +8413,8 @@ export function verifyBoarArmorBonus(): string {
     }
   }
   const boar = getWarriorDefinition('boar');
-  assert.ok(boar.secondary!.description.includes(`${IRON_HIDE_ARMOR + BOAR_IRON_HIDE_ARMOR_BONUS} in Classic and 2v2`), 'His kit says it');
-  assert.ok(boar.ultimate.description.includes(`${BOAR_RAGE_SHIELD + BOAR_RAGE_ARMOR_BONUS} in Classic and 2v2`), 'for Rage too');
+  assert.ok(boar.secondary!.description.includes(`${IRON_HIDE_ARMOR + BOAR_IRON_HIDE_ARMOR_BONUS} in 2v2)`), 'His kit says it');
+  assert.ok(boar.ultimate.description.includes(`${BOAR_RAGE_SHIELD + BOAR_RAGE_ARMOR_BONUS} in 2v2)`), 'for Rage too');
   return `Iron Hide / Rage: ${report.join(', ')}; soaked to the last point, raised again full, replays`;
 }
 

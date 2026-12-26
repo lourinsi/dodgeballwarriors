@@ -23,7 +23,7 @@ export const SIPHON_GROWTH_PER_STACK = 0.1;
  * Classic (W pressed by hand) reaches SIPHON_RANGE; Standard's automatic Siphon only
  * fires on something within SIPHON_AUTO_RANGE.
  */
-export const SIPHON_RANGE = 3.0;
+export const SIPHON_RANGE = 2.0;
 export const SIPHON_AUTO_RANGE = 2.0;
 export const DEMZO_GRAB_SEC = 0.25;
 /** Digesting: only Soul Siphon itself waits it out */

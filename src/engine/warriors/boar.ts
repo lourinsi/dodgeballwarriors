@@ -24,14 +24,14 @@ import {
   IRON_HIDE_UP_MOVE_MULT,
 } from './constants/boar_skills';
 import type { GameSimulation } from '../simulation';
-import type { FighterState, GameplayMode, MatchFormat, WarriorDefinition } from '../types';
+import type { FighterState, MatchFormat, WarriorDefinition } from '../types';
 
 /** A speed multiplier as the percentage it slows by (0.7 -> 30) */
 const pct = (mult: number): number => Math.round((1 - mult) * 100);
 
-/** Boar's armor bonus is on in this match: any 2v2, and Classic in a 1v1 too (only a 1v1 Auto plays without it) */
-export function boarArmorBonusApplies(format: MatchFormat, mode: GameplayMode): boolean {
-  return format === '2v2' || mode === 'classic';
+/** Boar's armor bonus is on in this match: any 2v2, Auto or Classic; never a 1v1 */
+export function boarArmorBonusApplies(format: MatchFormat): boolean {
+  return format === '2v2';
 }
 
 /** A full Iron Hide of this Boar's, his match's bonus in (FighterState.boarArmorBonus) */
@@ -144,12 +144,12 @@ function startRage(fighter: FighterState, sim: GameSimulation): boolean {
  *  Q Mud Throw (1.0s): 15 dmg mud boulder (auto in Standard mode); larger (0.7 radius), 20 dmg and
  *              aimed straight at the enemy's spot while raging (like a Mr. Eyeball). A raging one leaves
  *              a Mud Puddle where it hits or is blocked (2.0s, no damage, 50% slow).
- *  W Iron Hide (3.0s): toggle armor, on from the start: 13 armor (15 in Classic and 2v2) soaks damage (not slows or interrupts),
+ *  W Iron Hide (3.0s): toggle armor, on from the start: 13 armor (15 in 2v2) soaks damage (not slows or interrupts),
  *              and he stands 1.0 ahead of his baseline while it is on;
  *              emptied it shatters and starts its cooldown (auto re-armed in Standard mode).
  *  E Rage      (7.0s after): swells to 2.5x size, charges to the midline (immune while dashing, and
  *              parrying every attack he runs into, with no limit), strafes it at half speed with a 15 HP damage
- *              shield (18 in Classic and 2v2) and larger aimed mud, then charges home (immune and parrying again).
+ *              shield (18 in 2v2) and larger aimed mud, then charges home (immune and parrying again).
  *              The press ends every temporary slow on him, and holds off Ink and Poop until he is home; new
  *              slows work on the midline.
  *              Home again he stays swollen, at half speed, for 3.0s. The cooldown starts when Rage ends.
@@ -178,7 +178,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'HIDE',
     icon: '🛡️',
-    description: `Toggle mud armor (on from the start): ${IRON_HIDE_ARMOR} armor (${IRON_HIDE_ARMOR + BOAR_IRON_HIDE_ARMOR_BONUS} in Classic and 2v2) soaks damage in its own isolated layer before Rage armor or HP (overkill never bleeds through on the same hit). When it runs out it shatters${IRON_HIDE_BREAK_SLOW_SEC > 0 && IRON_HIDE_BREAK_SLOW_MULT < 1 ? `, staggering you (${pct(IRON_HIDE_BREAK_SLOW_MULT)}% slow for ${IRON_HIDE_BREAK_SLOW_SEC}s)` : ''}. It soaks damage only: slows and interrupts still land, and the burn Hellfire leaves goes straight to HP. While it is on you stand ${BOAR_IRON_HIDE_STEP_FORWARD} ahead of your baseline, in front of your teammate (never past the center line, or off your line while raging), and step back once it shatters or comes off. Armor left when you take it off is kept.${IRON_HIDE_UP_MOVE_MULT < 1 || IRON_HIDE_DOWN_MOVE_MULT < 1 ? ` Heavy: ${pct(IRON_HIDE_UP_MOVE_MULT)}% slower while on, ${pct(IRON_HIDE_DOWN_MOVE_MULT)}% slower while broken (no penalty while merely off).` : ''} The ${IRON_HIDE_COOLDOWN_SEC}s cooldown starts when it breaks (re-armed automatically in Standard mode).`,
+    description: `Toggle mud armor (on from the start): ${IRON_HIDE_ARMOR} armor (${IRON_HIDE_ARMOR + BOAR_IRON_HIDE_ARMOR_BONUS} in 2v2) soaks damage in its own isolated layer before Rage armor or HP (overkill never bleeds through on the same hit). When it runs out it shatters${IRON_HIDE_BREAK_SLOW_SEC > 0 && IRON_HIDE_BREAK_SLOW_MULT < 1 ? `, staggering you (${pct(IRON_HIDE_BREAK_SLOW_MULT)}% slow for ${IRON_HIDE_BREAK_SLOW_SEC}s)` : ''}. It soaks damage only: slows and interrupts still land, and the burn Hellfire leaves goes straight to HP. While it is on you stand ${BOAR_IRON_HIDE_STEP_FORWARD} ahead of your baseline, in front of your teammate (never past the center line, or off your line while raging), and step back once it shatters or comes off. Armor left when you take it off is kept.${IRON_HIDE_UP_MOVE_MULT < 1 || IRON_HIDE_DOWN_MOVE_MULT < 1 ? ` Heavy: ${pct(IRON_HIDE_UP_MOVE_MULT)}% slower while on, ${pct(IRON_HIDE_DOWN_MOVE_MULT)}% slower while broken (no penalty while merely off).` : ''} The ${IRON_HIDE_COOLDOWN_SEC}s cooldown starts when it breaks (re-armed automatically in Standard mode).`,
     maxCooldown: IRON_HIDE_COOLDOWN_SEC,
     toggle: true,
     onUse: raiseIronHide,
@@ -189,7 +189,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
     extraTags: ['buff'],
     shortLabel: 'RAGE',
     icon: '🔥',
-    description: `Swell to ${BOAR_RAGE_SIZE_MULT}x your size (a much bigger target) and charge to the center line (immune while dashing, and parrying every attack you run into: shots fly back at the enemy for your side, as many as come, though touching Hellfire still sets you burning, straight to HP) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with ${BOAR_RAGE_SHIELD} HP (${BOAR_RAGE_SHIELD + BOAR_RAGE_ARMOR_BONUS} in Classic and 2v2) layer-isolated Rage armor (overkill never bleeds into HP; when it breaks, your Rage ends and you charge home) and larger mud balls (+${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg), aimed straight at the enemy's spot, that take two Mr. Eyeballs to stop and leave Mud Puddles. Raging ends every temporary slow on you and holds off the permanent ones (Ink, Poop) until you are home, and none lands while you dash; holding the line you strafe ${pct(BOAR_RAGE_MOVE_SPEED_MULT)}% slower, and new slows work on you on top of that. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune and parrying again), still swollen and ${pct(BOAR_RAGE_SWELL_MOVE_SPEED_MULT)}% slower for ${BOAR_RAGE_SWELL_AFTER_SEC}s once there (no shield). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown once Rage ends.`,
+    description: `Swell to ${BOAR_RAGE_SIZE_MULT}x your size (a much bigger target) and charge to the center line (immune while dashing, and parrying every attack you run into: shots fly back at the enemy for your side, as many as come, though touching Hellfire still sets you burning, straight to HP) and hold it for ${BOAR_RAGE_DURATION_SEC}s, strafing left and right with ${BOAR_RAGE_SHIELD} HP (${BOAR_RAGE_SHIELD + BOAR_RAGE_ARMOR_BONUS} in 2v2) layer-isolated Rage armor (overkill never bleeds into HP; when it breaks, your Rage ends and you charge home) and larger mud balls (+${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg), aimed straight at the enemy's spot, that take two Mr. Eyeballs to stop and leave Mud Puddles. Raging ends every temporary slow on you and holds off the permanent ones (Ink, Poop) until you are home, and none lands while you dash; holding the line you strafe ${pct(BOAR_RAGE_MOVE_SPEED_MULT)}% slower, and new slows work on you on top of that. Two raging Boars on the line brawl: ${BOAR_BRAWL_DAMAGE} damage to both. Then charge home (immune and parrying again), still swollen and ${pct(BOAR_RAGE_SWELL_MOVE_SPEED_MULT)}% slower for ${BOAR_RAGE_SWELL_AFTER_SEC}s once there (no shield). ${BOAR_RAGE_COOLDOWN_SEC}s cooldown once Rage ends.`,
     maxCooldown: BOAR_RAGE_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'stance',

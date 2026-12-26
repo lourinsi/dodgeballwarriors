@@ -567,7 +567,7 @@ function createInitialFighter(
   };
   const fighter = attachFighterSkillCompatGetters(core as FighterState, getEntities, getHooks);
   if (warrior.id === 'boar') {
-    if (boarArmorBonusApplies(court.format, mode)) fighter.boarArmorBonus = true;
+    if (boarArmorBonusApplies(court.format)) fighter.boarArmorBonus = true;
     fighter.hideArmor = ironHideArmorOf(fighter);
   }
   return fighter;

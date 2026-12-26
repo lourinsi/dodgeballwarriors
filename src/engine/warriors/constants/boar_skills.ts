@@ -26,7 +26,7 @@ export const BOAR_MUD_PUDDLE_SLOW_MULT = 0.5;
 export const IRON_HIDE_COOLDOWN_SEC = 3.0;
 /** Armor that soaks damage (slows / interrupts still land); emptied, it shatters */
 export const IRON_HIDE_ARMOR = 13;
-/** Extra Iron Hide armor in a 2v2 or in Classic (once: a Classic 2v2 does not add it twice); none in a 1v1 Auto */
+/** Extra Iron Hide armor in a 2v2 (Auto or Classic); none in a 1v1 */
 export const BOAR_IRON_HIDE_ARMOR_BONUS = 2;
 /**
  * Distance Boar steps forward (toward the opponent half) when activating Iron Hide: he holds that spot, in
@@ -52,7 +52,7 @@ export const BOAR_RAGE_DURATION_SEC = 4.0;
  * Breaking it ends the Rage at once: Boar charges home.
  */
 export const BOAR_RAGE_SHIELD = 15;
-/** Extra Rage armor in a 2v2 or in Classic (once, like BOAR_IRON_HIDE_ARMOR_BONUS); none in a 1v1 Auto */
+/** Extra Rage armor in a 2v2 (Auto or Classic); none in a 1v1 */
 export const BOAR_RAGE_ARMOR_BONUS = 3;
 /**
  * Strafe speed while he holds the midline, x his own (0.5 = half speed, his own bulk; not on the dashes).

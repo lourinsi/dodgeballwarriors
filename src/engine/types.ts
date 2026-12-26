@@ -282,7 +282,7 @@ export interface FighterCoreState {
   sosCrampTimer: number;
   /** Boar Iron Hide: armor left (soaks damage while the hide is on; kept while toggled off) */
   hideArmor: number;
-  /** Boar: his match gives the armor bonus (2v2 or Classic: boarArmorBonusApplies); unset otherwise */
+  /** Boar: his match gives the armor bonus (2v2 only: boarArmorBonusApplies); unset otherwise */
   boarArmorBonus?: true;
   /** Boar: the stagger (IRON_HIDE_BREAK_SLOW_MULT slow, currently 0s / disabled) left after Iron Hide shattered */
   hideBreakSlowTimer: number;

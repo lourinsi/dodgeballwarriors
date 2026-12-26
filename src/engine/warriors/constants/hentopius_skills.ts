@@ -83,7 +83,7 @@ export const FLICK_SKELETON_REACH = 1.25;
  */
 export const TENTACLE_SLAP_COOLDOWN_SEC = 4.0;
 /** Thrust contact damage */
-export const TENTACLE_SLAP_DAMAGE = 15;
+export const TENTACLE_SLAP_DAMAGE = 12;
 /** The sweep is a second attack: it hits for this even when the thrust already landed */
 export const TENTACLE_SWEEP_DAMAGE = 5;
 /** Thrust out to the far end (a slow, readable wind-out) */

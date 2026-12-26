@@ -10134,7 +10134,7 @@ export async function main(): Promise<number> {
       verifyCatLeapSlows,
     );
     runTest(
-      "Boar's armor bonus: base Iron Hide & Rage in a 1v1 Auto, base + bonus once in a 1v1 Classic and any 2v2 (starting, re-raised, every Rage), HUD, replays",
+      "Boar's armor bonus: base Iron Hide & Rage in any 1v1 (Auto & Classic), base + bonus in any 2v2 (starting, re-raised, every Rage), HUD, replays",
       verifyBoarArmorBonus,
     );
     runTest(
