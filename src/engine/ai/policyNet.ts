@@ -32,7 +32,9 @@ import {
   type ObservationReads,
   type Perception,
 } from './observation';
+import { currentMoveSpeed } from '../movement';
 import {
+  easeStick,
   eyeballFollowed,
   findActiveCancelerThreat,
   huntersOut,
@@ -69,6 +71,11 @@ export interface PolicyNet {
   /** [outputs x hidden], row-major */
   readonly w2: Float32Array;
   readonly b2: Float32Array;
+  /**
+   * Its stick is where it wants to go, eased there as the teacher's is (tactics.easeStick). False: an
+   * older network, which learned the eased stick itself and is played as it is
+   */
+  readonly steersByWant: boolean;
 }
 
 export function policyParameterCount(inputSize = OBS_SIZE, hidden = POLICY_HIDDEN, outputs = POLICY_OUTPUTS): number {
@@ -76,13 +83,19 @@ export function policyParameterCount(inputSize = OBS_SIZE, hidden = POLICY_HIDDE
 }
 
 /** Views a flat parameter vector (w1, b1, w2, b2) as a network (no copy) */
-export function netFromFlat(flat: Float32Array, inputSize = OBS_SIZE, hidden = POLICY_HIDDEN, outputs = POLICY_OUTPUTS): PolicyNet {
+export function netFromFlat(
+  flat: Float32Array,
+  inputSize = OBS_SIZE,
+  hidden = POLICY_HIDDEN,
+  outputs = POLICY_OUTPUTS,
+  steersByWant = true,
+): PolicyNet {
   if (flat.length !== policyParameterCount(inputSize, hidden, outputs)) {
     throw new Error(`Expected ${policyParameterCount(inputSize, hidden, outputs)} parameters, got ${flat.length}`);
   }
   let o = 0;
   const take = (n: number) => flat.subarray(o, (o += n));
-  return { inputSize, hidden, outputs, w1: take(hidden * inputSize), b1: take(hidden), w2: take(outputs * hidden), b2: take(outputs) };
+  return { inputSize, hidden, outputs, w1: take(hidden * inputSize), b1: take(hidden), w2: take(outputs * hidden), b2: take(outputs), steersByWant };
 }
 
 /** Forward pass: inputSize -> hidden (tanh) -> logits. Fills `hiddenOut` too (for training). */
@@ -115,6 +128,8 @@ export interface TrainedWeightsFile {
   inputSize: number;
   hidden: number;
   outputs: number;
+  /** 'want': the networks' stick is where they want to go (PolicyNet.steersByWant); unset in older files */
+  steer?: 'want';
   /** warriorId -> base64 of the flat float16 parameters (little-endian) */
   warriors: Record<string, string>;
 }
@@ -159,13 +174,19 @@ export function encodeNet(flat: Float32Array): string {
   return btoa(bin);
 }
 
-export function decodeNet(base64: string, inputSize: number, hidden: number, outputs: number): PolicyNet | null {
+export function decodeNet(
+  base64: string,
+  inputSize: number,
+  hidden: number,
+  outputs: number,
+  steersByWant = true,
+): PolicyNet | null {
   const bin = atob(base64);
   const count = policyParameterCount(inputSize, hidden, outputs);
   if (bin.length !== count * 2) return null;
   const flat = new Float32Array(count);
   for (let i = 0; i < count; i++) flat[i] = fromHalf(bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8));
-  return netFromFlat(flat, inputSize, hidden, outputs);
+  return netFromFlat(flat, inputSize, hidden, outputs, steersByWant);
 }
 
 let bundledWeights: unknown = null;
@@ -249,7 +270,7 @@ function nets(): Map<string, PolicyNet> {
     return loadedNets;
   }
   for (const [id, blob] of Object.entries(file.warriors)) {
-    const net = typeof blob === 'string' ? decodeNet(blob, OBS_SIZE, file.hidden ?? POLICY_HIDDEN, POLICY_OUTPUTS) : null;
+    const net = typeof blob === 'string' ? decodeNet(blob, OBS_SIZE, file.hidden ?? POLICY_HIDDEN, POLICY_OUTPUTS, file.steer === 'want') : null;
     if (net) loadedNets.set(id, net);
   }
   const missing = PLAYABLE_WARRIOR_IDS.filter((id) => !loadedNets?.has(id));
@@ -290,7 +311,7 @@ function teamNets(): Map<string, PolicyNet> {
     return loadedTeamNets;
   }
   for (const [id, blob] of Object.entries(file.warriors)) {
-    const net = typeof blob === 'string' ? decodeNet(blob, OBS_SIZE, file.hidden ?? POLICY_HIDDEN, POLICY_OUTPUTS) : null;
+    const net = typeof blob === 'string' ? decodeNet(blob, OBS_SIZE, file.hidden ?? POLICY_HIDDEN, POLICY_OUTPUTS, file.steer === 'want') : null;
     if (net) loadedTeamNets.set(id, net);
   }
   return loadedTeamNets;
@@ -513,7 +534,7 @@ function hash01(a: number, b: number, c: number): number {
 class AgentMemory {
   readonly frames: Float32Array[] = Array.from({ length: MAX_REACTION_TICKS + 1 }, () => new Float32Array(WORLD_SIZE));
   readonly obs = new Float32Array(OBS_SIZE);
-  readonly reads: ObservationReads = { requiemDrop: false };
+  readonly reads: ObservationReads = { requiemDrop: false, urgent: false };
   readonly logits = new Float32Array(POLICY_OUTPUTS);
   hiddenOut = new Float32Array(POLICY_HIDDEN);
   head = 0;
@@ -639,7 +660,9 @@ export function runPolicy(
     den += p;
   }
   let moveX = den > 0 ? num / den : MOVE_BINS[pick];
-  if (Math.abs(moveX) < 0.05) moveX = 0;
+  // (Sun's own Sunray is steered straight: he is rooted, the stick moves the beam)
+  if (net.steersByWant && me.sunrayTimer <= 0) moveX = easeStick(moveX, me.vx, currentMoveSpeed(me), mem.reads.urgent);
+  else if (Math.abs(moveX) < 0.05) moveX = 0;
 
   // Buttons: pressed and held only while the network wants them, never at random (a random
   // skill press costs a precision kit far more than a press-when-ready one). Difficulty only

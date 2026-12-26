@@ -2714,7 +2714,7 @@ The renderer shows ink blots by stack count, and the AI's wall-hit predictions c
 its normal Hellfire ticks, but no burn ticks while it is in contact.
 
 - Once the column has passed, `updateBoneWallBurns` (step 5g) burns the wall for
-  `HELLFIRE_WALL_BURN_SEC`: `HELLFIRE_FLICKED_TICK_DAMAGE` every `HELLFIRE_WALL_TICK_SEC`, Ink-amplified,
+  `HELLFIRE_WALL_BURN_SEC`: `HELLFIRE_LINGER_TICK_DAMAGE` every `HELLFIRE_WALL_TICK_SEC`, Ink-amplified,
   with no hitstop unless the tick is lethal.
 - A later pass pauses the burn while it is in contact, then refreshes it to the full duration. Burns
   never stack.

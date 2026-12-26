@@ -38,12 +38,21 @@ export const HELLFIRE_TICK_SEC = 0.25;
 /** Guard hits (Mr. Eyeball, Bone Wall) before a Hellfire column is consumed (Divine Aegis parries columns) */
 export const HELLFIRE_GUARD_ABSORB = 3;
 /** Size multiplier applied per surviving guard hit (width, depth, height) */
-export const HELLFIRE_GUARD_SHRINK_MULT = 0.8;
-/** Flicked by Hentopius: Hentopius burns for 1 HP every second for 3 seconds as Hellfire returns */
-export const HELLFIRE_FLICKED_TICK_DAMAGE = 1;
-export const HELLFIRE_FLICKED_TICK_SEC = 1.0;
-export const HELLFIRE_FLICKED_BURN_SEC = 3.0;
-/** Hellfire ignites Bone Walls, adding one hit of damage per second for three seconds */
+export const HELLFIRE_GUARD_SHRINK_MULT = 0.9;
+/**
+ * Hellfire's one linger burn, the same however it was lit.
+ * An enemy who gets out of Hellfire (walks or is thrown out, or it creeps past) keeps burning: this much
+ * every HELLFIRE_LINGER_TICK_SEC for HELLFIRE_LINGER_BURN_SEC, the first tick one interval after leaving.
+ * It goes straight to HP, through Boar's Iron Hide and Rage armor (which soak the columns' own ticks).
+ * Never stacked: back in the fire it stops, and leaving again starts a full new one. Any touch lights it,
+ * even one sent back (Divine Aegis, a Rage dash, a Flick). Only Cat's leap and Fastboy's Quick Step clear
+ * it (unless his blink lands him in the fire). A Bone Wall a column has passed burns for the same
+ * HELLFIRE_LINGER_TICK_DAMAGE, on its own HELLFIRE_WALL_* timing.
+ */
+export const HELLFIRE_LINGER_TICK_DAMAGE = 2;
+export const HELLFIRE_LINGER_TICK_SEC = 1.0;
+export const HELLFIRE_LINGER_BURN_SEC = 3.0;
+/** Hellfire ignites Bone Walls: HELLFIRE_LINGER_TICK_DAMAGE every HELLFIRE_WALL_TICK_SEC for HELLFIRE_WALL_BURN_SEC */
 export const HELLFIRE_WALL_BURN_SEC = 3.0;
 export const HELLFIRE_WALL_TICK_SEC = 1.0;
 /** Very slow creep: ~6s from baseline to baseline */

@@ -1241,6 +1241,8 @@ export const GODS_HAND_SKILL: SkillDefinition = {
     if (self.state !== 'active') return;
     const targetKey = `warrior:${warrior.id}`;
     if (self.hitTargetIds.has(targetKey)) return;
+    // The one thing it misses: a Fastboy mid-blink on the very tick it lands
+    if (sim.isBlinking(warrior)) return;
 
     self.hitTargetIds.add(targetKey);
     self.data.resolved = true;

@@ -93,6 +93,7 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.hideBreakSlowTimer = 0;
       f.statuses.slowed = 0;
       f.statuses.stunned = 0;
+      f.inHellfire = false;
       f.hellfireBurnTimer = 0;
       f.hellfireBurnTickTimer = 0;
       f.hellfireBurnOwnerTeam = team;

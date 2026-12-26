@@ -80,7 +80,6 @@ import {
   IRON_HIDE_BREAK_SLOW_SEC,
   IRON_HIDE_DOWN_MOVE_MULT,
   IRON_HIDE_UP_MOVE_MULT,
-  IRON_HIDE_ARMOR,
   IRON_HIDE_COOLDOWN_SEC,
   BOAR_MUD_PUDDLE_DURATION_SEC,
   BOAR_MUD_PUDDLE_RADIUS,
@@ -91,10 +90,10 @@ import {
   BOAR_RAGE_PARRY_OFFSET_DEG,
   BOAR_RAGE_PARRY_WALL_BOUNCES,
   BOAR_RAGE_DURATION_SEC,
+  BOAR_IRON_HIDE_STEP_SPEED,
   BOAR_RAGE_HOLD_Z,
   BOAR_RAGE_SIZE_MULT,
   BOAR_RAGE_SWELL_AFTER_SEC,
-  BOAR_RAGE_SHIELD,
   BOAR_BRAWL_DAMAGE,
   BOAR_BRAWL_GAP_Z,
   BOAR_BRAWL_SEC,
@@ -175,11 +174,11 @@ import {
   CAT_YARN_PATCH_TICK_SEC,
 } from './warriors/constants/cat_skills';
 import {
-  HELLFIRE_FLICKED_BURN_SEC,
-  HELLFIRE_FLICKED_TICK_DAMAGE,
-  HELLFIRE_FLICKED_TICK_SEC,
   HELLFIRE_GUARD_ABSORB,
   HELLFIRE_GUARD_SHRINK_MULT,
+  HELLFIRE_LINGER_BURN_SEC,
+  HELLFIRE_LINGER_TICK_DAMAGE,
+  HELLFIRE_LINGER_TICK_SEC,
   HELLFIRE_TICK_SEC,
   HELLFIRE_END_HALF_WIDTH,
   HELLFIRE_END_SPACING,
@@ -331,8 +330,18 @@ import {
   siphonScale,
 } from './warriors/demzo';
 import { isUltActive, isUltReady } from './ultReady';
-import { currentMoveSpeed, isSlowed } from './movement';
-import { boarBulkSpeedMult, boarSizeMult, isBoarRageDashing, isBoarRaging } from './warriors/boar';
+import { currentMoveSpeed, ignoresSlows, isSlowed } from './movement';
+import {
+  boarArmorBonusApplies,
+  boarBulkSpeedMult,
+  boarSizeMult,
+  ironHideArmorOf,
+  isBoarRageDashing,
+  isBoarRaging,
+  rageArmorOf,
+  standZOf,
+} from './warriors/boar';
+import { isCatLeaping } from './warriors/cat';
 import { fireVoltBall, quickStepDodgesShot, quickStepThreats } from './warriors/fastboy';
 import {
   boneWallLineZ,
@@ -472,13 +481,11 @@ function createInitialFighter(
     sunraySlideToX: 0,
     inkStacks: 0,
     inkSlowHeld: 0,
-    rageHeldSlow: 0,
-    rageHeldStagger: 0,
     sunrayStacks: 0,
     inkBurstRemaining: 0,
     inkBurstTimer: 0,
     sosCrampTimer: 0,
-    hideArmor: warriorId === 'boar' ? IRON_HIDE_ARMOR : 0,
+    hideArmor: 0,
     hideBreakSlowTimer: 0,
     sosCrampCount: 0,
     speedOfSoundTimer: 0,
@@ -499,6 +506,7 @@ function createInitialFighter(
     demzoMouthZ: (isTeam0 ? P1_BASELINE_Z : P2_BASELINE_Z) + (isTeam0 ? -1 : 1) * DEMZO_MOUTH_LOCAL_Z,
     demzoHellfireCastTimer: 0,
     hellfireTickTimer: 0,
+    inHellfire: false,
     hellfireBurnTimer: 0,
     hellfireBurnTickTimer: 0,
     hellfireBurnOwnerTeam: team,
@@ -557,7 +565,12 @@ function createInitialFighter(
     projectilesThrown: 0,
     specialsUsed: 0,
   };
-  return attachFighterSkillCompatGetters(core as FighterState, getEntities, getHooks);
+  const fighter = attachFighterSkillCompatGetters(core as FighterState, getEntities, getHooks);
+  if (warrior.id === 'boar') {
+    if (boarArmorBonusApplies(court.format, mode)) fighter.boarArmorBonus = true;
+    fighter.hideArmor = ironHideArmorOf(fighter);
+  }
+  return fighter;
 }
 
 /** Column order for lining up extra Winions: her lane first, then alternating sides */
@@ -771,20 +784,9 @@ function buildFighterHud(
   }
   const requiemBuffed = alive && requiemAnyEffect;
   const requiemLingering = requiemBuffed && !requiemAnyOn;
-  const grounded = alive && fighter.jumpTimer <= 0 && fighter.y <= 0.05 && !fighter.boarDashingMid && !fighter.boarDashingHome;
-  const inEnemyHellfire =
-    grounded &&
-    projectiles.some(
-      (p) =>
-        p.ownerTeam !== fighter.team &&
-        p.visualType === 'demzo_hellfire' &&
-        !p.flickedHellfire &&
-        Math.abs(p.x - fighter.x) <= (p.halfWidth ?? p.radius) + fighter.radius &&
-        Math.abs(p.z - fighter.z) <= p.radius + fighter.radius,
-    );
   const hellfireBurning = alive && fighter.hellfireBurnTimer > 0;
   const yarnTangled = alive && fighter.yarnTangled;
-  const burning = hellfireBurning || inEnemyHellfire || (yarnTangled && CAT_YARN_PATCH_DPS > 0);
+  const burning = hellfireBurning || (alive && fighter.inHellfire) || (yarnTangled && CAT_YARN_PATCH_DPS > 0);
   const regenerating = alive && fighter.hp < fighter.maxHp && fighter.demzoGulpingSunray && SIPHON_BEAM_HEAL > 0;
 
   return {
@@ -812,6 +814,8 @@ function buildFighterHud(
     boarRageLeft: fighter.boarRageTimer,
     rageShield: fighter.boarRageShield,
     hideArmor: fighter.hideState === 'up' ? fighter.hideArmor : 0,
+    hideArmorMax: ironHideArmorOf(fighter),
+    rageShieldMax: rageArmorOf(fighter),
     boarBrawling: fighter.boarBrawlTimer > 0,
     sunWindArmed: fighter.sunWindArmed,
     sunWindLeft: fighter.sunWindArmed ? Math.max(0, fighter.sunWindTimer) : 0,
@@ -823,7 +827,7 @@ function buildFighterHud(
       SUNRAY_DURATION_SEC - fighter.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6,
     sunrayX: fighter.sunrayX,
     inkStacks: fighter.inkStacks,
-    inkSlowHeld: fighter.inkSlowHeld,
+    inkSlowHeld: isCatLeaping(fighter) ? fighter.inkStacks : fighter.inkSlowHeld,
     speedOfSoundActive: fighter.speedOfSoundTimer > 0,
     sosChanneling: fighter.sosChanneling,
     sosCharge: clamp(fighter.sosCharge / SOS_CHANNEL_MAX_SEC, 0, 1),
@@ -994,7 +998,7 @@ function shotTravelZ(proj: Readonly<Pick<Projectile, 'vz' | 'ownerTeam'>>): numb
 /**
  * Permanent stack slows on a fighter's move speed: Poop (25% a stack, max 75%) and Ink (10% a
  * stack, max INK_MAX_SLOW; those a Rage holds off do not count, nor does Poop then). Callers skip it for a Boar on
- * his Rage dashes.
+ * his Rage dashes and a Cat in mid-leap (ignoresSlows).
  */
 function stackSlowMult(fighter: Readonly<FighterState>): number {
   return (
@@ -1094,6 +1098,8 @@ export class GameSimulation {
   private events: SimEvent[] = [];
   /** Prevents double-decrementing W / digest timers on the same tick a Sunray Gulp ends */
   private gulpEndedAtTick: number[] = [-1, -1];
+  /** Tick each fighter last blinked with Quick Step: untouchable for that tick (isBlinking) */
+  private blinkedAtTick: number[] = [-1, -1];
   /** Tracks whether each Sun fighter crossed a Sunray damage tick during Step 4 */
   private pendingSunrayTicks: number[] = [0, 0];
   /** Single-tick substep guard per (entityAId, entityBId, hookType) */
@@ -1135,6 +1141,7 @@ export class GameSimulation {
     this.court = courtForFighterCount(count);
     if (this.lastInputs.length === count) return;
     this.gulpEndedAtTick = Array.from({ length: count }, () => -1);
+    this.blinkedAtTick = Array.from({ length: count }, () => -1);
     this.pendingSunrayTicks = Array.from({ length: count }, () => 0);
     this.catLeapDodgedAttacks = Array.from({ length: count }, () => new Set<string>());
     this.catLeapApexThrown = Array.from({ length: count }, () => false);
@@ -1235,6 +1242,7 @@ export class GameSimulation {
     const idle = createEmptyPlayerInput();
     for (let slot = 0; slot < this.warriorIds.length; slot++) {
       this.gulpEndedAtTick[slot] = -1;
+      this.blinkedAtTick[slot] = -1;
       this.pendingSunrayTicks[slot] = 0;
       this.catLeapDodgedAttacks[slot].clear();
       this.catLeapApexThrown[slot] = false;
@@ -1413,8 +1421,17 @@ export class GameSimulation {
       fighter.jumpTimer > 0 ||
       // Boar Rage: immune while charging to the midline and back home
       fighter.boarDashingMid ||
-      fighter.boarDashingHome
+      fighter.boarDashingHome ||
+      this.isBlinking(fighter)
     );
+  }
+
+  /**
+   * Fastboy blinked with Quick Step this very tick: nothing touches him until it is done, not even what
+   * no leap or dash escapes (God's Hand). From the next tick he is hit like anyone where he landed.
+   */
+  public isBlinking(fighter: Readonly<FighterState>): boolean {
+    return this.blinkedAtTick[fighter.id] === this.state.tick;
   }
 
   /**
@@ -1440,7 +1457,8 @@ export class GameSimulation {
   /**
    * Quick Step goes off: a coin flip on the sim's RNG picks left or right, and he blinks
    * QUICK_STEP_DODGE_DIST that way (the other way if that would leave the court, clamped inside). The
-   * attack misses him (`shots` are marked to fly past), it counts as the W cast with its cooldown from
+   * attack misses him (`shots` are marked to fly past, but a Hellfire column only misses him during the
+   * blink: still in it, or back in it, he burns), nothing touches him this tick (isBlinking), it counts as the W cast with its cooldown from
    * now, every enemy skeleton on him is taken to heaven (quickStepClearsSkeletons), and he lands firing
    * a free Volt Ball angled at the enemy (fireVoltBall).
    */
@@ -1453,10 +1471,12 @@ export class GameSimulation {
     if (landX < playerMinX - 1e-9 || landX > playerMaxX + 1e-9) dir = -dir;
     fighter.x = clamp(fromX + dir * QUICK_STEP_DODGE_DIST, playerMinX, playerMaxX);
     fighter.quickStepArmed = false;
+    this.blinkedAtTick[fighter.id] = this.state.tick;
     for (const shot of shots) {
+      shot.dodgedBy = true;
+      if (shot.burnShared) continue;
       shot.quickStepped = true;
       if (this.state.fighters.length > 2) shot.quickSteppedBy = fighter.id;
-      shot.dodgedBy = true;
     }
     fighter.dodgesCount += 1;
     fighter.wCdMult = 1;
@@ -1606,13 +1626,13 @@ export class GameSimulation {
   }
 
   /**
-   * The z a skill aims at on this fighter: their baseline, or the midline once a raging
-   * Boar is already holding it. A Boar still charging in (or heading home) is aimed at on
-   * his baseline, so skills never bend to follow the charge.
+   * The z a skill aims at on this fighter: where they stand (their baseline, or a step ahead of it for a
+   * Boar with Iron Hide on: standZOf), or the midline once a raging Boar is already holding it. A Boar still
+   * charging in (or heading home) is aimed at where he stands at home, so skills never bend to follow the charge.
    */
   public skillTargetZ(target: FighterState): number {
     if (target.boarRageTimer > 0 && !target.boarDashingMid && !target.boarDashingHome) return boarRageHoldZ(target.team);
-    return target.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
+    return standZOf(target);
   }
 
   /** Boar E Rage: charge to the midline with a damage shield (cooldown starts once Rage ends) */
@@ -1620,11 +1640,13 @@ export class GameSimulation {
     fighter.boarRageTimer = BOAR_RAGE_DURATION_SEC;
     fighter.boarDashingMid = true;
     fighter.boarDashingHome = false;
-    fighter.boarRageShield = BOAR_RAGE_SHIELD;
+    fighter.boarRageShield = rageArmorOf(fighter);
     fighter.boarBrawled = false;
     fighter.boarBrawlTimer = 0;
     fighter.boarSwellTimer = 0;
-    this.holdSlows(fighter);
+    this.clearTemporarySlows(fighter);
+    // His Ink slows him again once he is home (new stacks in the middle do at once); it keeps its damage throughout
+    fighter.inkSlowHeld = fighter.inkStacks;
     this.emit({
       type: 'skill',
       team: fighter.team,
@@ -1761,27 +1783,16 @@ export class GameSimulation {
   }
 
   /**
-   * Boar presses Rage: every slow already on him is lifted until he is home again (releaseSlows). Their clocks
-   * keep running meanwhile, and slows that land on him in the middle are their own. His Ink stacks keep their
-   * damage throughout. (A patch or puddle slows whoever stands in it, so there is nothing of it to hold.)
+   * Pressing Rage or Cat Leap ends every temporary slow on them for good. Only the permanent ones (Ink, Poop)
+   * come back, once the Boar is home or the Cat has landed. (A patch or puddle slows whoever stands in it, so
+   * one still under them then slows them anew.)
    */
-  private holdSlows(fighter: FighterState): void {
-    fighter.rageHeldSlow = fighter.statuses.slowed;
-    fighter.rageHeldStagger = fighter.hideBreakSlowTimer;
-    fighter.inkSlowHeld = fighter.inkStacks;
+  private clearTemporarySlows(fighter: FighterState): void {
     fighter.statuses.slowed = 0;
     fighter.hideBreakSlowTimer = 0;
+    fighter.sosCrampTimer = 0;
     fighter.yarnTangled = false;
     fighter.inMudPuddle = false;
-  }
-
-  /** Home from his Rage: what is left of the slows it lifted is back on him, all his Ink's included */
-  private releaseSlows(fighter: FighterState): void {
-    fighter.statuses.slowed = Math.max(fighter.statuses.slowed, fighter.rageHeldSlow);
-    fighter.hideBreakSlowTimer = Math.max(fighter.hideBreakSlowTimer, fighter.rageHeldStagger);
-    fighter.rageHeldSlow = 0;
-    fighter.rageHeldStagger = 0;
-    fighter.inkSlowHeld = 0;
   }
 
   /** Rage: dash in, hold the midline (strafing is normal movement), then dash home */
@@ -1817,11 +1828,11 @@ export class GameSimulation {
       return;
     }
     if (fighter.boarDashingHome) {
-      const home = fighter.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
+      const home = standZOf(fighter);
       fighter.z = approach(fighter.z, home, step);
       if (fighter.z === home) {
         fighter.boarDashingHome = false;
-        this.releaseSlows(fighter);
+        fighter.inkSlowHeld = 0;
         fighter.ultCooldown = fighter.ultMaxCooldown;
         // Home, but still swollen for a moment: a huge target with no shield
         fighter.boarSwellTimer = BOAR_RAGE_SWELL_AFTER_SEC;
@@ -1835,6 +1846,7 @@ export class GameSimulation {
     if (fighter.warriorId === 'cat') {
       this.catLeapDodgedAttacks[fighter.id].clear();
       this.catLeapApexThrown[fighter.id] = false;
+      this.clearTemporarySlows(fighter);
     }
     fighter.jumpDuration = durationSec;
     fighter.jumpTimer = durationSec;
@@ -1977,6 +1989,8 @@ export class GameSimulation {
     const fighterCount = fighters.length;
     this.warriorIds = fighters.map((f) => f.warriorId);
     this.sizePerFighterState();
+    // (a tick replayed from here blinks afresh)
+    this.blinkedAtTick.fill(-1);
     this.gameplayMode = snapshot.combatMode;
     for (const f of fighters) {
       f.loadout = createFighterLoadout(f.warriorId, this.gameplayMode);
@@ -1984,9 +1998,9 @@ export class GameSimulation {
       f.sunrayStacks = f.sunrayStacks ?? 0;
       // ...and from before Boar's Mud Puddles, nobody stands in one
       f.inMudPuddle = f.inMudPuddle ?? false;
+      // ...and from before Hellfire's linger burn, nobody is in the fire
+      f.inHellfire = f.inHellfire ?? false;
       f.inkSlowHeld = f.inkSlowHeld ?? 0;
-      f.rageHeldSlow = f.rageHeldSlow ?? 0;
-      f.rageHeldStagger = f.rageHeldStagger ?? 0;
       // ...and from before Requiem's one spawner no clock: a full beat, his left first, none bound
       f.skellyRequiemPopTimer = f.skellyRequiemPopTimer ?? REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC;
       f.skellyRequiemPopSide = f.skellyRequiemPopSide ?? -1;
@@ -2502,6 +2516,10 @@ export class GameSimulation {
 
       if (fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome) {
         this.updateBoarRage(fighter, dt);
+      } else if (fighter.warriorId === 'boar' && !rooted) {
+        // Iron Hide's step: forward as it goes on, back to his baseline once it is gone, as fast as his legs carry him
+        const pace = currentMoveSpeed(fighter, hooks) / getWarriorDefinition(fighter.warriorId).baseMoveSpeed;
+        fighter.z = approach(fighter.z, standZOf(fighter), BOAR_IRON_HIDE_STEP_SPEED * Math.min(1, pace) * dt);
       }
       if (fighter.warriorId === 'boar') {
         fighter.radius = FIGHTER_RADIUS * boarSizeMult(fighter);
@@ -2575,7 +2593,9 @@ export class GameSimulation {
     this.updateSkeletonBallBounces(dt);
     this.updateSkeletons(dt);
     this.updateProjectiles(dt);
-    // 5g. Bone Walls a Hellfire column has passed: their lingering burn (after this tick's contacts)
+    // 5g. Hellfire's burns, after this tick's contacts: on fighters who got out of a column (or Flicked
+    //     one), then on Bone Walls one has passed
+    this.updateHellfireBurns(dt);
     this.updateBoneWallBurns(dt);
 
     // =========================================================================
@@ -2765,6 +2785,7 @@ export class GameSimulation {
     // anything, and no Skeleton Ball still bouncing back lands into a Skeleton
     for (const fighter of this.state.fighters) this.disarmArmedSkills(fighter, 'owner_death');
     for (const fighter of this.state.fighters) this.clearSunrayStacks(fighter);
+    for (const fighter of this.state.fighters) this.clearHellfireBurn(fighter);
     this.state.skellyBounces.length = 0;
     this.skillEntities.handleRoundEnd(this);
     this.state.hitstopTimer = HITSTOP_KO_SEC;
@@ -2866,7 +2887,6 @@ export class GameSimulation {
   private updateFighterTimersAndJump(fighter: FighterState, dt: number): void {
     fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
     fighter.throwAnimTimer = Math.max(0, fighter.throwAnimTimer - dt);
-    this.updateHellfireBurn(fighter, dt);
     const cdStep = dt / Math.max(0.05, this.skillEntities.getCdrMultiplier('warrior', fighter.id));
     // Witch accelerates already-running Q / W cooldowns while she stands inside her circle (her own
     // tick in processFighterAbilityInputs); in a 2v2 her teammate's too while they stand in it, and
@@ -2909,8 +2929,18 @@ export class GameSimulation {
 
     // A shattered Iron Hide is gone for good once W is ready again (W re-arms it)
     if (fighter.hideState === 'broken' && fighter.wCooldown <= 0) fighter.hideState = 'off';
-    // Movement speed: Speed of Sound boost, Iron Hide weight (Boar), Poop stacks last all match
-    // (a Boar on his Rage dashes ignores those), a raging or still swollen Boar's bulk
+    fighter.throwLockout = Math.max(0, fighter.throwLockout - dt);
+    fighter.tauntCooldown = Math.max(0, fighter.tauntCooldown - dt);
+
+    fighter.tauntTimer = Math.max(0, fighter.tauntTimer - dt);
+    if (fighter.tauntTimer <= 0) {
+      fighter.tauntText = null;
+    }
+
+    this.updateJumpArc(fighter, dt);
+    // Movement speed: Speed of Sound boost, Iron Hide weight (Boar), Poop and Ink stacks last all
+    // match (ignored on Boar's Rage dashes and in a Cat Leap, so this comes after the leap's landing), a raging
+    // or still swollen Boar's bulk
     fighter.moveSpeed = fighter.demzoGulpingSunray
       ? 0
       : getWarriorDefinition(fighter.warriorId).baseMoveSpeed *
@@ -2923,16 +2953,7 @@ export class GameSimulation {
               : 1
           : 1) *
         boarBulkSpeedMult(fighter) *
-        (isBoarRageDashing(fighter) ? 1 : stackSlowMult(fighter));
-    fighter.throwLockout = Math.max(0, fighter.throwLockout - dt);
-    fighter.tauntCooldown = Math.max(0, fighter.tauntCooldown - dt);
-
-    fighter.tauntTimer = Math.max(0, fighter.tauntTimer - dt);
-    if (fighter.tauntTimer <= 0) {
-      fighter.tauntText = null;
-    }
-
-    this.updateJumpArc(fighter, dt);
+        (ignoresSlows(fighter) ? 1 : stackSlowMult(fighter));
 
     fighter.statuses.invulnerable = Math.max(
       0,
@@ -2945,8 +2966,6 @@ export class GameSimulation {
     fighter.statuses.slowed = Math.max(0, fighter.statuses.slowed - dt);
     fighter.sosCrampTimer = Math.max(0, fighter.sosCrampTimer - dt);
     fighter.hideBreakSlowTimer = Math.max(0, fighter.hideBreakSlowTimer - dt);
-    fighter.rageHeldSlow = Math.max(0, fighter.rageHeldSlow - dt);
-    fighter.rageHeldStagger = Math.max(0, fighter.rageHeldStagger - dt);
   }
 
   /**
@@ -2963,25 +2982,81 @@ export class GameSimulation {
     this.updateJumpArc(fighter, dt);
   }
 
-  private updateHellfireBurn(fighter: FighterState, dt: number): void {
+  /**
+   * The Hellfire burn on each fighter, after this tick's projectiles. In an enemy column none runs (the
+   * column's own HELLFIRE_TICK_DAMAGE ticks are all that lands); the tick they are out of every column, a
+   * full linger burn starts for whoever owned the last one, so its first tick comes HELLFIRE_LINGER_TICK_SEC
+   * later. One burn at a time: the 3 columns, going back in, or sending one back only ever restart it.
+   * Being invulnerable, parrying or Flicking stops a column's own ticks, never this burn (touchHellfire).
+   * Only a Cat in mid-leap and a Quick Step are clear of it, unless the blink lands him in a column.
+   */
+  private updateHellfireBurns(dt: number): void {
+    for (const fighter of this.state.fighters) {
+      if (this.state.status !== 'playing') return;
+      if (this.isOut(fighter)) continue;
+      const column = this.hellfireColumnOn(fighter);
+      if (column) {
+        fighter.inHellfire = true;
+        fighter.hellfireBurnTimer = 0;
+        fighter.hellfireBurnTickTimer = 0;
+        fighter.hellfireBurnOwnerTeam = ownerSlotOf(column);
+      } else if (fighter.inHellfire) {
+        fighter.inHellfire = false;
+        fighter.hellfireBurnTimer = HELLFIRE_LINGER_BURN_SEC;
+        fighter.hellfireBurnTickTimer = HELLFIRE_LINGER_TICK_SEC;
+      } else {
+        this.tickHellfireBurn(fighter, dt);
+      }
+    }
+  }
+
+  /**
+   * `fighter` met an enemy Hellfire column that they send back (Divine Aegis, a Rage dash, a Flick) this
+   * tick: touched all the same, so they burn for its owner, as if they had just left it
+   */
+  private touchHellfire(fighter: FighterState, proj: Readonly<Projectile>): void {
+    if (proj.burnShared !== true) return;
+    fighter.inHellfire = true;
+    fighter.hellfireBurnOwnerTeam = ownerSlotOf(proj);
+  }
+
+  /** The enemy Hellfire column on `fighter` where they stand, if any, invulnerable or not (a Cat in mid-leap is over it) */
+  private hellfireColumnOn(fighter: FighterState): Projectile | undefined {
+    if (fighter.jumpTimer > 0) return undefined;
+    return this.state.projectiles.find(
+      (p) =>
+        p.burnShared === true &&
+        p.ownerTeam !== fighter.team &&
+        this.projectileTouches(p, fighter.x, fighter.z, fighter.radius),
+    );
+  }
+
+  private tickHellfireBurn(fighter: FighterState, dt: number): void {
     if (fighter.hellfireBurnTimer <= 0) return;
     const burnStep = Math.min(dt, fighter.hellfireBurnTimer);
-    fighter.hellfireBurnTimer = Math.max(0, fighter.hellfireBurnTimer - dt);
+    fighter.hellfireBurnTimer -= burnStep;
+    if (fighter.hellfireBurnTimer <= 1e-6) fighter.hellfireBurnTimer = 0;
     fighter.hellfireBurnTickTimer -= burnStep;
-    while (fighter.hellfireBurnTickTimer <= 1e-6 && burnStep > 0) {
-      const attacker = this.state.fighters[fighter.hellfireBurnOwnerTeam];
-      this.dealDamage(attacker, fighter, HELLFIRE_FLICKED_TICK_DAMAGE, 'burn', fighter.x, fighter.z, true);
-      fighter.hellfireBurnTickTimer += HELLFIRE_FLICKED_TICK_SEC;
-      if (this.state.status !== 'playing') break;
+    while (fighter.hellfireBurnTickTimer <= 1e-6) {
+      fighter.hellfireBurnTickTimer += HELLFIRE_LINGER_TICK_SEC;
+      const owner = this.state.fighters[fighter.hellfireBurnOwnerTeam];
+      this.hellfireBurnHit(owner, fighter, HELLFIRE_LINGER_TICK_DAMAGE);
+      // (a KO clears it)
+      if (fighter.hp <= 0 || this.state.status !== 'playing') return;
     }
     if (fighter.hellfireBurnTimer <= 0) fighter.hellfireBurnTickTimer = 0;
   }
 
-  private igniteHellfire(target: FighterState, attacker: FighterState): void {
-    const wasBurning = target.hellfireBurnTimer > 0;
-    target.hellfireBurnTimer = Math.max(target.hellfireBurnTimer, HELLFIRE_FLICKED_BURN_SEC);
-    target.hellfireBurnOwnerTeam = attacker.id;
-    if (!wasBurning) target.hellfireBurnTickTimer = HELLFIRE_FLICKED_TICK_SEC;
+  /** One tick of the Hellfire burn on `target`, straight to HP through any armor (hooked by `scripts/skill-sim.ts` and `scripts/report-2v2.ts`) */
+  private hellfireBurnHit(owner: FighterState, target: FighterState, damage: number): void {
+    this.dealDamage(owner, target, damage, 'burn', target.x, target.z, true, true);
+  }
+
+  /** Knocked out, or the round is over: no burn on them, and none to come */
+  private clearHellfireBurn(fighter: FighterState): void {
+    fighter.inHellfire = false;
+    fighter.hellfireBurnTimer = 0;
+    fighter.hellfireBurnTickTimer = 0;
   }
 
   /**
@@ -3703,7 +3778,7 @@ export class GameSimulation {
    * enemy shot Skelly Belly's teammate Flicks onto his side). Hooked by `scripts/skill-sim.ts`.
    */
   private flickProjectile(proj: Projectile, hen: FighterState, entity?: SkillEntity): void {
-    const hellfireCaster = this.state.fighters[ownerSlotOf(proj)];
+    this.touchHellfire(hen, proj);
     const activeFlick = entity ?? this.skillEntities.findActiveByOwnerAndTag(hen.id, 'reflector');
     this.clearRequiemBoost(proj);
     proj.radius *= FLICK_SIZE_MULT;
@@ -3735,7 +3810,6 @@ export class GameSimulation {
     if (proj.visualType === 'demzo_hellfire') {
       proj.burnShared = undefined;
       proj.flickedHellfire = true;
-      this.igniteHellfire(hen, hellfireCaster);
     } else if (proj.tickTimer !== undefined) {
       proj.tickTimer = 0;
     }
@@ -3839,6 +3913,7 @@ export class GameSimulation {
 
   /** Sends a shot back for `by`'s side as aegisParryProjectile describes, from `blockerX`, on `parry`'s numbers */
   private parryProjectile(proj: Projectile, by: FighterState, blockerX: number, parry: ParryTuning): void {
+    this.touchHellfire(by, proj);
     this.clearRequiemBoost(proj);
     const speed = Math.hypot(proj.vx, proj.vz) * parry.speedMult;
     const edgeness = Math.min(1, Math.abs(blockerX) / this.court.playerMaxX);
@@ -4651,6 +4726,7 @@ export class GameSimulation {
 
   /**
    * Applies damage + hit flash + stats, emits 'hit' (optional) and resolves KO.
+   * `straightToHp` skips every armor layer, leaving them untouched (Hellfire's burn: hellfireBurnHit).
    * Returns the HP actually removed.
    */
   private dealDamage(
@@ -4661,11 +4737,12 @@ export class GameSimulation {
     x: number,
     z: number,
     emitHit: boolean,
+    straightToHp = false,
   ): number {
     // Ink: every hit an enemy lands on an inked fighter deals +1 per stack (inkedHitDamage)
     damage = this.inkedHitDamage(attacker, target, damage);
     // Target-agnostic `sourceEntityId`-scoped armor layers absorb damage layer-isolated before Boar / HP layers
-    const scopedAbsorb = this.skillEntities.absorbDamageWithArmorLayer('warrior', target.id, damage);
+    const scopedAbsorb = straightToHp ? null : this.skillEntities.absorbDamageWithArmorLayer('warrior', target.id, damage);
     if (scopedAbsorb !== null) {
       target.hitFlashTimer = HIT_FLASH_DURATION_SEC;
       if (emitHit && damageType === 'standard') {
@@ -4676,7 +4753,7 @@ export class GameSimulation {
     }
     // Boar's layer-isolated armor: apply damage ONLY to the active layer (ironHide -> rageArmor -> hp).
     // Overkill damage never bleeds into the next armor layer or HP on the same hit.
-    if (target.hideState === 'up' && target.hideArmor > 0 && damage > 0) {
+    if (!straightToHp && target.hideState === 'up' && target.hideArmor > 0 && damage > 0) {
       const absorbed = Math.min(target.hideArmor, damage);
       target.hideArmor = Math.max(0, target.hideArmor - damage);
       this.emit({ type: 'hide_armor', team: target.team, x, z, absorbed, remaining: target.hideArmor });
@@ -4688,7 +4765,7 @@ export class GameSimulation {
       }
       return 0;
     }
-    if (target.boarRageShield > 0 && damage > 0) {
+    if (!straightToHp && target.boarRageShield > 0 && damage > 0) {
       const absorbed = Math.min(target.boarRageShield, damage);
       target.boarRageShield = Math.max(0, target.boarRageShield - damage);
       this.emit({ type: 'rage_shield', team: target.team, x, z, absorbed, remaining: target.boarRageShield });
@@ -4771,6 +4848,7 @@ export class GameSimulation {
     this.disarmArmedSkills(target, 'owner_death');
     if (target.sunrayTimer > 0 || this.pendingSunrayTicks[target.id] > 0) this.endSunray(target, false);
     this.clearSunrayStacks(target);
+    this.clearHellfireBurn(target);
     if (target.sosChanneling) this.endSosChannel(target);
     if (target.witchRitualActive) {
       target.witchRitualActive = false;
@@ -6579,7 +6657,7 @@ export class GameSimulation {
    * Demzo Hellfire's lingering burn on Bone Walls, after this tick's projectiles. A column touching a
    * wall ignites it, but no burn ticks while it is still in contact (the pass deals its own Hellfire
    * ticks, as before); once it has passed (gone on, flamed out or expired) the wall burns for
-   * HELLFIRE_WALL_BURN_SEC, a HELLFIRE_FLICKED_TICK_DAMAGE tick (Hellfire's one burn) every
+   * HELLFIRE_WALL_BURN_SEC, a HELLFIRE_LINGER_TICK_DAMAGE tick (Hellfire's one burn) every
    * HELLFIRE_WALL_TICK_SEC on its HP (Ink-amplified, lethal like any hit). A later pass starts it over
    * once that pass is through: refreshed, never stacked.
    */
@@ -6603,7 +6681,7 @@ export class GameSimulation {
       wall.hellfireBurnTickTimer -= burnStep;
       while (wall.active && wall.hellfireBurnTickTimer <= 1e-6 && burnStep > 0) {
         wall.hellfireBurnTickTimer += HELLFIRE_WALL_TICK_SEC;
-        this.damageBoneWall(wall, HELLFIRE_FLICKED_TICK_DAMAGE, false);
+        this.damageBoneWall(wall, HELLFIRE_LINGER_TICK_DAMAGE, false);
         if (this.state.status !== 'playing') return;
       }
       if (wall.active && wall.hellfireBurnTimer <= 0) wall.hellfireBurnTickTimer = 0;
@@ -7455,7 +7533,7 @@ export class GameSimulation {
       this.promoteWaitingSkeletons(target);
       const forward = owner.facingZ;
       const hunter = skel.revived;
-      const isCatLeaping = target.warriorId === 'cat' && target.jumpTimer > 0;
+      const catLeaping = isCatLeaping(target);
       // (ON, or lingering as his arms come down)
       const requiem = requiemInEffect(owner);
       const requiemForcedChase = hunter || requiem;
@@ -7466,7 +7544,7 @@ export class GameSimulation {
       if (!skel.active) continue;
 
       if (skel.frontSlot === 'queue') {
-        if (isCatLeaping) {
+        if (catLeaping) {
           // Cat Leap never clings/holds queued skeletons: detach and continue forward (unless Requiem chases)
           skel.frontSlot = null;
           skel.queueLane = null;
@@ -7517,7 +7595,7 @@ export class GameSimulation {
       if (skel.latched) {
         const dist = Math.hypot(target.x - skel.x, target.z - skel.z);
         const breakDist = SKELETON_LATCH_BREAK_DIST + Math.max(0, target.radius - FIGHTER_RADIUS);
-        if (isCatLeaping) {
+        if (catLeaping) {
           // Cat Leap shakes it off without popping the skeleton to heaven: it stays grounded and
           // marches on (unless Requiem's forced chase applies), free to latch on again after the leap
           this.healCatLeapDodge(target, `skeleton:${skel.id}`);
@@ -7576,12 +7654,12 @@ export class GameSimulation {
 
       const fromX = skel.x;
       const fromZ = skel.z;
-      if (hunter || (isCatLeaping && requiem)) {
+      if (hunter || (catLeaping && requiem)) {
         // Requiem forced chase: straight toward its target, whichever way that is
         this.stepSkeletonToward(skel, target, speed * dt, forward, true);
       } else {
         // Gentle forward charge: never redirected by Cat Leap when Requiem is inactive
-        if (!isCatLeaping) {
+        if (!catLeaping) {
           const aheadZ = (target.z - skel.z) * forward;
           if (aheadZ > SKELETON_LOCK_AHEAD_Z) {
             const desiredAngle = clamp(Math.atan2(target.x - skel.x, aheadZ), -maxAngle, maxAngle);

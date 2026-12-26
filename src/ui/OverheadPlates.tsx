@@ -1,6 +1,5 @@
 import type { RefObject } from 'react';
 import { getTeamPalette } from '../engine/constants';
-import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../engine/warriors/constants/boar_skills';
 import { teamOfSlot } from '../engine/teams';
 import type { FighterId } from '../engine/types';
 import type { OverheadCaptionTone, OverheadHoldKind } from '../scene/BattleEntities';
@@ -21,10 +20,12 @@ export interface OverheadPlateFrame {
   caption: string | null;
   /** How the caption is dressed (Skelly Belly's Requiem barks), or null for the usual gag pill */
   captionTone: OverheadCaptionTone | null;
-  /** Iron Hide armor left while it is on (0 hides the bar) */
+  /** Iron Hide armor left while it is on (0 hides the bar), out of a full one's */
   armor: number;
-  /** Boar Rage damage shield left (0 hides the bar) */
+  armorMax: number;
+  /** Boar Rage damage shield left (0 hides the bar), out of a full one's */
   shield: number;
+  shieldMax: number;
   /** Fastboy's Speed of Sound hold helper, or null */
   hold: string | null;
   holdKind: OverheadHoldKind | null;
@@ -39,7 +40,9 @@ interface PlateCache {
   caption: string | null;
   captionTone: OverheadCaptionTone | null;
   armor: number;
+  armorMax: number;
   shield: number;
+  shieldMax: number;
   hold: string | null;
   holdKind: OverheadHoldKind | null;
 }
@@ -61,7 +64,9 @@ export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame
       caption: null,
       captionTone: null,
       armor: -1,
+      armorMax: -1,
       shield: -1,
+      shieldMax: -1,
       hold: null,
       holdKind: null,
     };
@@ -90,14 +95,16 @@ export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame
     if (fill) fill.style.width = `${pct}%`;
   }
   const armor = Math.max(0, Math.ceil(frame.armor));
-  if (armor !== cache.armor) {
+  if (armor !== cache.armor || frame.armorMax !== cache.armorMax) {
     cache.armor = armor;
-    paintSubBar(el, 'armor', armor, IRON_HIDE_ARMOR);
+    cache.armorMax = frame.armorMax;
+    paintSubBar(el, 'armor', armor, frame.armorMax);
   }
   const shield = Math.max(0, Math.ceil(frame.shield));
-  if (shield !== cache.shield) {
+  if (shield !== cache.shield || frame.shieldMax !== cache.shieldMax) {
     cache.shield = shield;
-    paintSubBar(el, 'shield', shield, BOAR_RAGE_SHIELD);
+    cache.shieldMax = frame.shieldMax;
+    paintSubBar(el, 'shield', shield, frame.shieldMax);
   }
   const ult = frame.ultReady && el.dataset.ultEnabled === '1';
   if (ult !== cache.ult) {

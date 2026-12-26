@@ -15,12 +15,12 @@ import {
   HELLFIRE_COOLDOWN_SEC,
   HELLFIRE_END_GAP_FIGHTERS,
   HELLFIRE_END_SPACING,
-  HELLFIRE_FLICKED_BURN_SEC,
-  HELLFIRE_FLICKED_TICK_DAMAGE,
-  HELLFIRE_FLICKED_TICK_SEC,
   HELLFIRE_GUARD_ABSORB,
   HELLFIRE_GUARD_SHRINK_MULT,
   HELLFIRE_HALF_DEPTH,
+  HELLFIRE_LINGER_BURN_SEC,
+  HELLFIRE_LINGER_TICK_DAMAGE,
+  HELLFIRE_LINGER_TICK_SEC,
   HELLFIRE_START_OFFSET,
   HELLFIRE_START_HALF_WIDTH,
   HELLFIRE_START_SPACING,
@@ -428,7 +428,8 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
  *                              By the far baseline each gap fits 1.8 fighters: hide in one.
  *                              Mr. Eyeballs and Bone Walls wear them down over three hits;
  *                              Divine Aegis parries them back diagonally; Flick returns one to
- *                              its caster and burns Hentopius for 3s of 1-dmg burns every 1s.
+ *                              its caster. Touching one, even to send it back, leaves the
+ *                              same linger burn (HELLFIRE_LINGER_*).
  */
 export const DEMZO_WARRIOR: WarriorDefinition = {
   id: 'demzo',
@@ -472,7 +473,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'FIRE',
     icon: '🔥',
     description:
-      `Demzo spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is ${HELLFIRE_END_GAP_FIGHTERS} fighter widths across. ${HELLFIRE_TICK_DAMAGE} dmg per ${HELLFIRE_TICK_SEC}s of contact (immune to block/wall damage reduction). Mr. Eyeballs and Bone Walls shrink a column to ${Math.round(HELLFIRE_GUARD_SHRINK_MULT * 100)}% per hit/tick and flame it out on the ${HELLFIRE_GUARD_ABSORB}rd; Divine Aegis parries columns back diagonally like standard projectiles. A Bone Wall it passes through keeps burning for ${HELLFIRE_WALL_BURN_SEC}s once the column is past (${HELLFIRE_FLICKED_TICK_DAMAGE} dmg every ${HELLFIRE_WALL_TICK_SEC}s). Continuously burning exposed Skelly Belly skulls for ${SKULL_BURN_SEC}s leaves them Cremated. Flicking a column returns it toward Demzo but burns Hentopius for ${HELLFIRE_FLICKED_TICK_DAMAGE} dmg every ${HELLFIRE_FLICKED_TICK_SEC}s for ${HELLFIRE_FLICKED_BURN_SEC}s. Hide in a gap or leap over. ${HELLFIRE_COOLDOWN_SEC}s cooldown once the cast finishes.`,
+      `Demzo spews three towering columns of hellfire. They leave him as one tight blaze and fan out as they creep very slowly down the court, growing wider and further apart: by the far baseline each gap is ${HELLFIRE_END_GAP_FIGHTERS} fighter widths across. ${HELLFIRE_TICK_DAMAGE} dmg per ${HELLFIRE_TICK_SEC}s of contact (immune to block/wall damage reduction), and whoever gets out of it keeps burning for ${HELLFIRE_LINGER_TICK_DAMAGE} dmg every ${HELLFIRE_LINGER_TICK_SEC}s for ${HELLFIRE_LINGER_BURN_SEC}s (never stacked; going back in stops it, leaving again restarts it), straight to HP through any armor. Parrying a column, Flicking it back or dashing through it still sets you burning: only Cat's leap and Fastboy's Quick Step escape (unless he blinks into the fire). Mr. Eyeballs and Bone Walls shrink a column to ${Math.round(HELLFIRE_GUARD_SHRINK_MULT * 100)}% per hit/tick and flame it out on the ${HELLFIRE_GUARD_ABSORB}rd; Divine Aegis parries columns back diagonally like standard projectiles. A Bone Wall it passes through keeps burning for ${HELLFIRE_WALL_BURN_SEC}s once the column is past (${HELLFIRE_LINGER_TICK_DAMAGE} dmg every ${HELLFIRE_WALL_TICK_SEC}s). Continuously burning exposed Skelly Belly skulls for ${SKULL_BURN_SEC}s leaves them Cremated. Hide in a gap or leap over. ${HELLFIRE_COOLDOWN_SEC}s cooldown once the cast finishes.`,
     maxCooldown: HELLFIRE_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'skill',

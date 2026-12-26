@@ -1,8 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { AdditiveBlending, DoubleSide, type Group, type Mesh, type MeshBasicMaterial, type MeshStandardMaterial } from 'three';
 import { getTeamPalette } from '../../engine/constants';
-import { BOAR_RAGE_SHIELD } from '../../engine/warriors/constants/boar_skills';
-import { boarSizeMult } from '../../engine/warriors/boar';
+import { boarSizeMult, rageArmorOf } from '../../engine/warriors/boar';
 import type { HideState } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
 import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
@@ -93,7 +92,7 @@ export function BoarRig({ simulation, team, slot = team }: RigProps) {
       const raging = !ctx.isKo && (fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome);
       const dashing = fighter.boarDashingMid || fighter.boarDashingHome;
       rageAmt.current += ((raging ? 1 : 0) - rageAmt.current) * Math.min(1, ctx.dt * 8);
-      const shieldTarget = raging ? fighter.boarRageShield / BOAR_RAGE_SHIELD : 0;
+      const shieldTarget = raging ? fighter.boarRageShield / rageArmorOf(fighter) : 0;
       shieldAmt.current += (shieldTarget - shieldAmt.current) * Math.min(1, ctx.dt * 10);
       const r = rageAmt.current;
       const sh = shieldAmt.current;

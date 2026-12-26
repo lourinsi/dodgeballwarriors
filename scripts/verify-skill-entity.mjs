@@ -21,6 +21,8 @@ const outDir = resolve(cacheDir, `run-${process.pid}`);
  * both suites still pass (each suite reads its own), so tuning one never moves the other.
  */
 const CONSTANT_OVERRIDES = [
+  // (a step longer than his half: he stops at the center line, and still at the Rage line while raging)
+  { file: 'boar_skills.ts', constants: { BOAR_IRON_HIDE_STEP_FORWARD: 9 }, suites: [['verifyIronHideStep']] },
   {
     file: 'boar_skills.ts',
     constants: {

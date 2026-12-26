@@ -15,8 +15,6 @@ import {
   BOAR_BRAWL_DAMAGE,
   BOAR_MUD_PUDDLE_SLOW_MULT,
   BOAR_RAGE_MUD_DAMAGE_BONUS,
-  BOAR_RAGE_SHIELD,
-  IRON_HIDE_ARMOR,
   IRON_HIDE_UP_MOVE_MULT,
 } from '../engine/warriors/constants/boar_skills';
 import { CAT_YARN_PATCH_DPS, CAT_YARN_PATCH_SLOW_MULT } from '../engine/warriors/constants/cat_skills';
@@ -108,7 +106,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   if (fighter.stunned) items.push(<Badge key="stun" className="bg-fuchsia-700/90 text-fuchsia-50 ring-1 ring-fuchsia-300/70" title="Stunned: abilities are locked until the stun ends">⚡ STUN</Badge>);
   if (fighter.burning) {
     const burnTitle = fighter.hellfireBurning
-      ? 'Burning: taking delayed Hellfire burn damage'
+      ? 'Burning: Hellfire keeps burning for a few seconds after you get out of it (or Flick it)'
       : fighter.yarnTangled
         ? `Burning: taking ${CAT_YARN_PATCH_DPS} dmg/s in Cat's Tangled Yarn Patch`
         : 'Burning: taking Hellfire Firestorm damage';
@@ -124,7 +122,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   if (fighter.digesting) items.push(<Badge key="digest" className="bg-red-800/85 text-red-50">😋 DIGEST</Badge>);
   if (fighter.regenerating) items.push(<Badge key="regen" className="bg-emerald-700/85 text-emerald-50 ring-1 ring-emerald-300/60" title={`Regenerating: +${SIPHON_BEAM_HEAL} HP every ${SUNRAY_TICK_SEC}s while gulping Sunray`}>💚 REGEN</Badge>);
   if (fighter.boarBrawling) items.push(<Badge key="brawl" className="bg-amber-600/95 text-amber-50 ring-1 ring-red-400/80" title={`Boar vs Boar brawl: both take ${BOAR_BRAWL_DAMAGE} damage`}>🐗💥 BRAWL!</Badge>);
-  if (fighter.boarRaging) items.push(<Badge key="rage" className="bg-red-700/90 text-orange-50 ring-1 ring-orange-300/70" title={`Rage: midline hold, ${BOAR_RAGE_SHIELD} HP shield, larger +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg aimed mud`}>🔥 RAGE{fighter.boarRageLeft > 0 ? ` ${fighter.boarRageLeft.toFixed(1)}s` : ''}</Badge>);
+  if (fighter.boarRaging) items.push(<Badge key="rage" className="bg-red-700/90 text-orange-50 ring-1 ring-orange-300/70" title={`Rage: midline hold, ${fighter.rageShieldMax} HP shield, larger +${BOAR_RAGE_MUD_DAMAGE_BONUS} dmg aimed mud`}>🔥 RAGE{fighter.boarRageLeft > 0 ? ` ${fighter.boarRageLeft.toFixed(1)}s` : ''}</Badge>);
   if (fighter.hideState === 'up') items.push(<Badge key="hide" className="bg-slate-500/85 text-white" title={`Iron Hide: armor soaks damage until it shatters (slows and interrupts still land).${(IRON_HIDE_UP_MOVE_MULT as number) < 1 ? ` ${Math.round((1 - IRON_HIDE_UP_MOVE_MULT) * 100)}% slower while on.` : ''}`}>🛡️ HIDE</Badge>);
   if (fighter.gkShieldUp) items.push(fighter.gkParryLeft > 0
     ? <Badge key="aegis" className="bg-yellow-500/95 text-yellow-950 ring-1 ring-yellow-200/80" title={`Divine Aegis active parry: projectiles and Hellfire columns are parried diagonally (${fighter.gkParryHitsLeft}/${GK_PARRY_MAX_HITS} hits left)`}>🛡️ PARRY {fighter.gkParryLeft.toFixed(1)}s</Badge>
@@ -281,7 +279,7 @@ function FighterCard({
               <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-900 ring-1 ring-slate-300/50">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-slate-500 via-slate-300 to-stone-100 shadow-[0_0_6px_rgba(226,232,240,0.6)] transition-[width] duration-150"
-                  style={{ width: `${Math.round(Math.min(1, fighter.hideArmor / IRON_HIDE_ARMOR) * 100)}%` }}
+                  style={{ width: `${Math.round(Math.min(1, fighter.hideArmor / fighter.hideArmorMax) * 100)}%` }}
                 />
               </div>
               <span className="text-[10px] font-black tabular-nums text-slate-100">{Math.ceil(fighter.hideArmor)}</span>
@@ -293,7 +291,7 @@ function FighterCard({
               <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-900 ring-1 ring-amber-300/50">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-orange-500 via-amber-300 to-yellow-100 shadow-[0_0_8px_rgba(251,191,36,0.8)] transition-[width] duration-150"
-                  style={{ width: `${Math.round((fighter.rageShield / BOAR_RAGE_SHIELD) * 100)}%` }}
+                  style={{ width: `${Math.round((fighter.rageShield / fighter.rageShieldMax) * 100)}%` }}
                 />
               </div>
               <span className="text-[10px] font-black tabular-nums text-amber-100">{Math.ceil(fighter.rageShield)}</span>

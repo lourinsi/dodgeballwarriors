@@ -4,7 +4,7 @@ import { Vector3 } from 'three';
 import { SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC } from '../engine/warriors/constants/fastboy_skills';
 import { WITCH_RITUAL_DURATION_SEC } from '../engine/warriors/constants/witch_skills';
 import { showsUltReady } from '../engine/ultReady';
-import { boarSizeMult } from '../engine/warriors/boar';
+import { boarSizeMult, ironHideArmorOf, rageArmorOf } from '../engine/warriors/boar';
 import { siphonScale } from '../engine/warriors/demzo';
 import {
   boarSwellCaption,
@@ -98,8 +98,11 @@ export type OverheadPlateProjectHandler = (
   caption: string | null,
   /** Iron Hide armor while it is on (0 = no bar) */
   armor: number,
+  /** ...and how much a full one holds in this match */
+  armorMax: number,
   /** Rage damage shield left (0 = no bar) */
   shield: number,
+  shieldMax: number,
   /** Fastboy's Speed of Sound helper ("HOLD 1.2s" / "HOLD AT LEAST 1 SECOND"), or null */
   hold: string | null,
   /** 'charge' = still under the minimum hold, 'ready' = past it, 'warn' = let go too early */
@@ -266,7 +269,9 @@ function SceneOverlayProjector({
           vec.z < 1,
           caption,
           fighter.hideState === 'up' ? fighter.hideArmor : 0,
+          ironHideArmorOf(fighter),
           fighter.boarRageShield,
+          rageArmorOf(fighter),
           fighter.sosChanneling
             ? `HOLD ${fighter.sosCharge.toFixed(1)}s`
             : fighter.sosTooShortTimer > 0

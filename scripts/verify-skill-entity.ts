@@ -21,7 +21,7 @@ import {
   SIMULATION_STEP_SEC,
 } from '../src/engine/constants';
 import {
-  HELLFIRE_FLICKED_TICK_DAMAGE,
+  HELLFIRE_LINGER_TICK_DAMAGE,
   HELLFIRE_TICK_DAMAGE,
   HELLFIRE_WALL_BURN_SEC,
   HELLFIRE_WALL_TICK_SEC,
@@ -76,7 +76,7 @@ import {
   VOLT_BALL_SPEED,
 } from '../src/engine/warriors/constants/fastboy_skills';
 import { FARTBOY, HOMING_BALL, SKILL_BANK, VIBRATE } from '../src/engine/skillBank';
-import { getWarriorDefinition } from '../src/engine/warriors/registry';
+import { PLAYABLE_WARRIOR_IDS, getWarriorDefinition } from '../src/engine/warriors/registry';
 import {
   BONE_WALL_ALLY_BOAR_OFFSET,
   BONE_WALL_MAX_HP,
@@ -136,10 +136,15 @@ import {
   verifyRequiemSunrayAndLingerFade,
   verifyRequiemTentacleSlapRender,
   verifyRequiemUniversalSpawner,
+  verifyHellfireLingerBurn,
   verifyStatusLabelsAndDescriptions,
   verifyBoarMudPuddle,
   verifyBoarRageParry,
   verifyBoarRageSlows,
+  verifyBoarArmorBonus,
+  verifyCatLeapSlows,
+  verifyIronHideBodyblock,
+  verifyIronHideStep,
   verifyTeamAiTraining,
   verifyTeamControllers,
   verifyTeamCourt,
@@ -2584,8 +2589,7 @@ function verifySkeletonBallVisualSeparation(): string {
   // 13a. The same AI match played twice, the second time with the tracker syncing every frame (once on
   //      the live state, once on a deep-frozen copy that throws on any write): every frame matches
   {
-    const pair: [string, string] = ['skelly_belly', 'hentopius'];
-    const play = (watch: boolean) => {
+    const play = (pair: [string, string], watch: boolean) => {
       const sim = new GameSimulation(pair);
       sim.reset(pair, 'playing', 'standard');
       const live = new SkeletonBallVisualTracker();
@@ -2630,17 +2634,25 @@ function verifySkeletonBallVisualSeparation(): string {
         bounced: bounced.size,
       };
     };
-    const plain = play(false);
-    const watched = play(true);
-    assert.equal(watched.frames.length, plain.frames.length, 'Same match length');
-    for (let i = 0; i < plain.frames.length; i++) {
-      assert.equal(watched.frames[i], plain.frames[i], `Sim drift at frame ${i} with the ball visuals on`);
+    // Which matches have a ball burst depends on the tuning: play foes until every kind of exit was seen
+    const watched = { matches: 0, frames: 0, balls: 0, reflected: 0, burst: 0, shatter: 0, bounced: 0 };
+    for (const foe of ['hentopius', ...PLAYABLE_WARRIOR_IDS.filter((id) => id !== 'hentopius' && id !== 'skelly_belly')]) {
+      const plain = play(['skelly_belly', foe], false);
+      const seen = play(['skelly_belly', foe], true);
+      assert.equal(seen.frames.length, plain.frames.length, 'Same match length');
+      for (let i = 0; i < plain.frames.length; i++) {
+        assert.equal(seen.frames[i], plain.frames[i], `Sim drift at frame ${i} with the ball visuals on (vs ${foe})`);
+      }
+      watched.matches += 1;
+      watched.frames += plain.frames.length;
+      for (const k of ['balls', 'reflected', 'burst', 'shatter', 'bounced'] as const) watched[k] += seen[k];
+      if (watched.balls >= 3 && watched.burst >= 1 && watched.bounced >= 1) break;
     }
     assert.ok(watched.balls >= 3, `Skeleton Balls rolled in the match (${watched.balls})`);
     assert.ok(watched.burst >= 1, `Some burst into Skeletons (${watched.burst})`);
     assert.ok(watched.bounced >= 1, `Some were knocked back first (${watched.bounced})`);
     report.push(
-      `${plain.frames.length} frames bit-identical with/without (${watched.balls} balls: ${watched.bounced} knocked back, ${watched.burst} burst, ${watched.shatter} shattered, ${watched.reflected} reflected), never written`,
+      `${watched.frames} frames (${watched.matches} matches) bit-identical with/without (${watched.balls} balls: ${watched.bounced} knocked back, ${watched.burst} burst, ${watched.shatter} shattered, ${watched.reflected} reflected), never written`,
     );
   }
 
@@ -3367,7 +3379,7 @@ function verifyBoneWallLineInkBurn(): string {
   report.push('ink amp on any hit, lethal -> normal break, cleared');
 
   // 15c. Hellfire: a column passing through ticks it (as before), ignites it, and only once past does
-  //      it burn: HELLFIRE_FLICKED_TICK_DAMAGE every HELLFIRE_WALL_TICK_SEC for HELLFIRE_WALL_BURN_SEC
+  //      it burn: HELLFIRE_LINGER_TICK_DAMAGE every HELLFIRE_WALL_TICK_SEC for HELLFIRE_WALL_BURN_SEC
   /** Wall hits that are not the column's own (Ink-amplified) pass ticks */
   const burnTicks = (events: readonly SimEvent[], passDamage = HELLFIRE_TICK_DAMAGE) =>
     eventsOfType(events, 'bone_wall_hit').filter((e) => e.damage !== passDamage);
@@ -3412,9 +3424,9 @@ function verifyBoneWallLineInkBurn(): string {
     for (let i = 1; i < burnAt.length; i++) {
       assert.ok(Math.abs(burnAt[i] - burnAt[i - 1] - HELLFIRE_WALL_TICK_SEC / dt) <= 1, 'Ticks a second apart');
     }
-    assert.equal(hpAfterPass - wall.hp, burnAt.length * HELLFIRE_FLICKED_TICK_DAMAGE, 'Each burn tick deals Hellfire\'s burn damage');
+    assert.equal(hpAfterPass - wall.hp, burnAt.length * HELLFIRE_LINGER_TICK_DAMAGE, 'Each burn tick deals Hellfire\'s burn damage');
     assert.equal(wall.hellfireBurnTimer, 0, 'Burned out');
-    report.push(`hellfire: ${passTicks} pass tick(s), then ${burnAt.length}x${HELLFIRE_FLICKED_TICK_DAMAGE} burn from +${burnAt[0] - contactEnd}t`);
+    report.push(`hellfire: ${passTicks} pass tick(s), then ${burnAt.length}x${HELLFIRE_LINGER_TICK_DAMAGE} burn from +${burnAt[0] - contactEnd}t`);
   }
   {
     // Refreshed by another pass (never stacked), and Ink amplifies the burn too
@@ -3430,13 +3442,13 @@ function verifyBoneWallLineInkBurn(): string {
     const events = stepIdle(sim, Math.round(HELLFIRE_WALL_BURN_SEC / dt) + 30);
     const ticks = burnTicks(events);
     assert.equal(ticks.length, 3, 'Three burn ticks after the refresh');
-    assert.ok(ticks.every((e) => e.damage === HELLFIRE_FLICKED_TICK_DAMAGE + 2), 'Ink amplifies each burn tick');
-    assert.equal(hp - wall.hp, 3 * (HELLFIRE_FLICKED_TICK_DAMAGE + 2));
+    assert.ok(ticks.every((e) => e.damage === HELLFIRE_LINGER_TICK_DAMAGE + 2), 'Ink amplifies each burn tick');
+    assert.equal(hp - wall.hp, 3 * (HELLFIRE_LINGER_TICK_DAMAGE + 2));
   }
   {
     // Lethal burn: the normal break (its Skeleton), every status cleared
     const { sim, wall } = wallRig('cat');
-    wall.hp = HELLFIRE_TICK_DAMAGE + HELLFIRE_FLICKED_TICK_DAMAGE;
+    wall.hp = HELLFIRE_TICK_DAMAGE + HELLFIRE_LINGER_TICK_DAMAGE;
     passThrough(sim, wall);
     assert.equal(wall.active, true, 'Survives the pass');
     const events = stepIdle(sim, Math.round(HELLFIRE_WALL_BURN_SEC / dt) + 30, () => !wall.active);
@@ -8843,6 +8855,7 @@ function verifyQuickStepBlinkAndVoltBall(): string {
     assert.equal(fastboy.dodgesCount, dodgesBefore + 1, 'One dodge counted');
     assert.equal(untouchedBody(fastboy), body, 'No damage, knock-back, slow or stun');
     assert.equal(ball.dodgedBy, true, 'The ball is marked dodged');
+    const enemyHp = enemy.hp;
     const flown = stepIdle(sim, 30);
     assert.equal(hitsOn(flown, 0).length, 0, 'The ball flew on past him');
     assert.ok(!sim.getState().projectiles.includes(ball) || ball.z > fastboy.z + fastboy.radius, 'Past him or off the court');
@@ -8852,8 +8865,8 @@ function verifyQuickStepBlinkAndVoltBall(): string {
     // The Volt Ball, angled at the enemy, hits them where they stood (outside his new lane)
     assert.ok(Math.abs(enemy.x - blink.event.toX) >= QUICK_STEP_DODGE_DIST - 1e-9, 'The enemy is not in his new lane');
     assert.notEqual(volt.vx, 0, 'So it flies angled');
-    const enemyHp = enemy.hp;
-    const voltEvents = stepUntil(sim, 240, () => !sim.getState().projectiles.includes(volt));
+    // (a fast one may have landed while the ball flew on)
+    const voltEvents = [...flown, ...stepUntil(sim, 240, () => !sim.getState().projectiles.includes(volt))];
     assert.equal(hitsOn(voltEvents, 1).length, 1, 'The Volt Ball hits the enemy it was aimed at');
     assert.equal(enemyHp - enemy.hp, VOLT_BALL_DAMAGE, `${VOLT_BALL_DAMAGE} damage`);
 
@@ -8958,7 +8971,8 @@ function verifyQuickStepBlinkAndVoltBall(): string {
 /**
  * Quick Step 3: unblockable attacks still hit. God's Hand lands on an armed Fastboy without setting
  * Quick Step off (no blink, no Volt Ball); a shot flagged `unblockableByShield` does the same, and
- * the look-ahead never reads it as a threat.
+ * the look-ahead never reads it as a threat. Only on the very tick he blinks (something else set it off)
+ * does God's Hand miss him, wherever he lands under it.
  */
 function verifyQuickStepUnblockables(): string {
   const { sim, fastboy, enemy: gk } = qsRig('gods_knight');
@@ -8974,6 +8988,29 @@ function verifyQuickStepUnblockables(): string {
   assert.equal(voltBalls(sim, 0).length, 0, 'No Volt Ball');
   const handDamage = hp - fastboy.hp;
 
+  // A hand over the whole court, landing `late` ticks after a ball made him blink
+  const handAfterBlink = (late: number) => {
+    const rig = qsRig('gods_knight');
+    armQuickStep(rig.sim, rig.fastboy);
+    rig.enemy.ultCooldown = 0;
+    rig.sim.stepWithInputs([IDLE, CAST_E], QS_STEP);
+    const hand = rig.sim.skillEntities.findActiveByOwnerAndSkill(1, 'gods_hand')!;
+    hand.hitbox = { kind: 'circle', radius: 20 };
+    stepUntil(rig.sim, 600, () => hand.elapsed >= GODS_HAND_TELEGRAPH_SEC - (late + 1.5) * QS_STEP);
+    rig.sim.drainEvents();
+    ballAt(rig.sim, rig.enemy, rig.fastboy, 0.6);
+    const before = rig.fastboy.hp;
+    const blink = stepUntil(rig.sim, 1, () => true);
+    assert.equal(quickSteps(blink, 0).length, 1, 'The ball makes him blink');
+    assert.equal(blink.some((e) => e.type === 'gods_hand_impact'), late === 0, `The hand lands ${late} tick(s) later`);
+    const events = [...blink, ...stepUntil(rig.sim, late, () => false)];
+    const impact = events.find((e) => e.type === 'gods_hand_impact');
+    assert.ok(impact, 'It landed');
+    return { hit: impact.hit, lost: before - rig.fastboy.hp };
+  };
+  assert.deepEqual(handAfterBlink(0), { hit: false, lost: 0 }, "God's Hand landing on the tick he blinks misses him");
+  assert.deepEqual(handAfterBlink(1), { hit: true, lost: handDamage }, 'A tick later the blink is done: hit');
+
   const shotRig = qsRig('witch');
   armQuickStep(shotRig.sim, shotRig.fastboy);
   const shot = ballAt(shotRig.sim, shotRig.enemy, shotRig.fastboy, 0.6);
@@ -8988,7 +9025,7 @@ function verifyQuickStepUnblockables(): string {
   assert.equal(shotRig.fastboy.x, 0, 'No blink');
   assert.equal(voltBalls(shotRig.sim, 0).length, 0, 'No Volt Ball');
   assert.equal(shotRig.fastboy.quickStepArmed, true, 'Still armed after it');
-  return `God's Hand hits armed (-${handDamage}), no blink; unblockable shot hits armed, never read as a threat`;
+  return `God's Hand hits armed (-${handDamage}), no blink; misses him only on the tick he blinks; unblockable shot hits armed, never read as a threat`;
 }
 
 /** Every number a Quick Step replay could drift on */
@@ -9491,12 +9528,32 @@ export async function main(): Promise<number> {
       verifyStatusLabelsAndDescriptions,
     );
     runTest(
-      "Boar's Mud Puddle: only a raging Mud Throw leaves one, on an enemy, the back wall or its blocker, 0 damage, 50% slow inside, full speed on exit & expiry, no stacking, no rng, 2v2, snapshots & replays, drawn to its exact radius",
+      'Hellfire linger burn: one burn on leaving a column (first tick an interval later), stopped by going back in, fresh on the next exit, never stacked with the other columns, lit the same through any parry, Flick, dash or invulnerability but Cat\'s leap and a Quick Step that lands clear, a returned column credited to who parried it, label & cleanup, replays',
+      verifyHellfireLingerBurn,
+    );
+    runTest(
+      "Boar's Mud Puddle: only a raging Mud Throw leaves one, on an enemy, the back wall or its blocker, 0 damage, slowed inside, full speed on exit & expiry, no stacking, no rng, 2v2, snapshots & replays, drawn to its exact radius",
       verifyBoarMudPuddle,
     );
     runTest(
-      "Boar's Rage & slows: the press lifts them all until he is home, none on the dashes, half speed in the middle (new ones work) and while swollen after",
+      "Boar's Rage & slows: the press ends the temporary ones and holds Ink off until he is home, none on the dashes, half speed in the middle (new ones work) and while swollen after",
       verifyBoarRageSlows,
+    );
+    runTest(
+      'Cat Leap & slows: the press ends the temporary ones, none holds her in the air (base speed or boosted), and Ink & Poop are back on the landing tick',
+      verifyCatLeapSlows,
+    );
+    runTest(
+      "Boar's armor bonus: base Iron Hide & Rage in a 1v1 Auto, base + bonus once in a 1v1 Classic and any 2v2 (starting, re-raised, every Rage), HUD, replays",
+      verifyBoarArmorBonus,
+    );
+    runTest(
+      "Boar's Iron Hide step: one step forward while it is on, back when it is gone, no creep, a walk (no jump), center line, Rage line lock, slows & roots, replays",
+      verifyIronHideStep,
+    );
+    runTest(
+      "Boar's Iron Hide bodyblock (2v2): a ball over both is his, attacks aimed at the closest enemy follow the real distances, God's Hand / Hellfire / Sunray hit both",
+      verifyIronHideBodyblock,
     );
     runTest(
       "Boar's Rage parry: every attack met charging in & home, no hit limit, ownership flip on Boar's own numbers, dash unchanged, Requiem strip / boost, replays",

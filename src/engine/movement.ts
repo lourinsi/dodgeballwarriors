@@ -6,6 +6,7 @@ import { SOS_CHANNEL_SPEED_MULT, SOS_CRAMP_SLOW_MULT } from './warriors/constant
 import { REQUIEM_SPEED_MULT } from './warriors/constants/skelly_belly_skills';
 import type { FighterState } from './types';
 import { isBoarRageDashing } from './warriors/boar';
+import { isCatLeaping } from './warriors/cat';
 import { getWarriorDefinition } from './warriors/registry';
 
 /**
@@ -18,15 +19,21 @@ export function selfCastSpeedMult(fighter: Readonly<FighterState>): number {
   return 1;
 }
 
+/** No slow has any hold on them right now: a Boar on his Rage dashes, a Cat in mid-leap */
+export function ignoresSlows(fighter: Readonly<FighterState>): boolean {
+  return isBoarRageDashing(fighter) || isCatLeaping(fighter);
+}
+
 /**
  * Under a slow debuff right now: the slowed debuff, the SoS cramp, the Iron Hide stagger,
- * Cat's Tangled Yarn, Boar's Mud Puddle, or a `sourceEntityId`-scoped `speedMultiplier < 1`. A Boar on his Rage dashes shrugs them all off.
+ * Cat's Tangled Yarn, Boar's Mud Puddle, or a `sourceEntityId`-scoped `speedMultiplier < 1`. A Boar on his Rage dashes and a Cat in
+ * mid-leap shrug them all off (ignoresSlows).
  */
 export function isSlowed(
   fighter: Readonly<FighterState>,
   hooks?: Readonly<FighterHookSummary>,
 ): boolean {
-  if (isBoarRageDashing(fighter)) return false;
+  if (ignoresSlows(fighter)) return false;
   return (
     fighter.statuses.slowed > 0 ||
     fighter.sosCrampTimer > 0 ||
@@ -41,7 +48,7 @@ export function isSlowed(
  * How fast a fighter can strafe right now (units/s). Every slow stacks multiplicatively on
  * moveSpeed (which already holds Speed of Sound, Iron Hide weight, a raging or swollen Boar's bulk and Poop), including any
  * `sourceEntityId`-scoped `speedMultiplier` modifiers; `moveLock` roots the fighter completely.
- * A Boar on his Rage dashes ignores the debuffs (and Poop, in moveSpeed). The total is
+ * A Boar on his Rage dashes and a Cat in mid-leap ignore the debuffs (and Poop and Ink, in moveSpeed). The total is
  * hard-capped: never below MIN_MOVE_SPEED_MULT of base speed.
  */
 export function currentMoveSpeed(
@@ -49,7 +56,7 @@ export function currentMoveSpeed(
   hooks?: Readonly<FighterHookSummary>,
 ): number {
   if (fighter.demzoGulpingSunray || hooks?.moveLock) return 0;
-  const debuffed = !isBoarRageDashing(fighter);
+  const debuffed = !ignoresSlows(fighter);
   const hookMult = hooks ? (debuffed || hooks.speedMultiplier >= 1 ? hooks.speedMultiplier : 1) : 1;
   const slowed =
     fighter.moveSpeed *

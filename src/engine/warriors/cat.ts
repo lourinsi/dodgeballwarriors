@@ -10,7 +10,16 @@ import {
   CAT_YARN_PATCH_WIDTH_RATIO,
 } from './constants/cat_skills';
 import { STANDARD_ATTACK_DAMAGE } from '../constants';
+import type { FighterState } from '../types';
 import { createStandardKitWarrior } from './standardKit';
+
+/**
+ * Cat is in the air on her Cat Leap: no slow has any hold on her until she lands (or a God's Hand knocks
+ * her down). The temporary ones ended as she leapt; the permanent ones (Ink, Poop) slow her again from there.
+ */
+export function isCatLeaping(fighter: Readonly<FighterState>): boolean {
+  return fighter.warriorId === 'cat' && fighter.jumpTimer > 0;
+}
 
 export const CAT_WARRIOR = createStandardKitWarrior({
   id: 'cat',
@@ -45,7 +54,7 @@ export const CAT_WARRIOR = createStandardKitWarrior({
   ultimate: {
     name: 'Cat Leap',
     shortLabel: 'LEAP',
-    description: `Leaps for ${CAT_LEAP_DURATION_SEC}s, dodging attacks; each unique attack dodged heals ${CAT_LEAP_DODGE_HEAL} HP. God's Hand still hits her and knocks her down if it lands. At the top of the leap she lobs a Yarnball over court props at the enemy; it unravels into a Tangled Yarn Patch for ${CAT_YARN_PATCH_DURATION_SEC}s (${Math.round(CAT_YARN_PATCH_WIDTH_RATIO * 100)}% of the court wide) that slows the enemy inside by ${Math.round((1 - CAT_YARN_PATCH_SLOW_MULT) * 100)}% and deals ${CAT_YARN_PATCH_DPS} dmg/s. Divine Aegis or Flick can intercept the lob at its landing; a grounded patch cannot be blocked. Soul Siphon can eat the lob before it lands, but not the patch. ${CAT_LEAP_COOLDOWN_SEC}s cooldown after landing.`,
+    description: `Leaps for ${CAT_LEAP_DURATION_SEC}s, dodging attacks; each unique attack dodged heals ${CAT_LEAP_DODGE_HEAL} HP. Leaping ends every temporary slow on her and holds off the permanent ones (Ink, Poop) until she lands. God's Hand still hits her and knocks her down if it lands. At the top of the leap she lobs a Yarnball over court props at the enemy; it unravels into a Tangled Yarn Patch for ${CAT_YARN_PATCH_DURATION_SEC}s (${Math.round(CAT_YARN_PATCH_WIDTH_RATIO * 100)}% of the court wide) that slows the enemy inside by ${Math.round((1 - CAT_YARN_PATCH_SLOW_MULT) * 100)}% and deals ${CAT_YARN_PATCH_DPS} dmg/s. Divine Aegis or Flick can intercept the lob at its landing; a grounded patch cannot be blocked. Soul Siphon can eat the lob before it lands, but not the patch. ${CAT_LEAP_COOLDOWN_SEC}s cooldown after landing.`,
     maxCooldown: CAT_LEAP_COOLDOWN_SEC,
   },
 });

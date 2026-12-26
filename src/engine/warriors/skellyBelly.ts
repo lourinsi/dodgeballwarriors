@@ -1,7 +1,7 @@
 import { ARENA_HALF_WIDTH, P1_BASELINE_Z, P2_BASELINE_Z } from '../constants';
 import { BOAR_RAGE_HOLD_Z } from './constants/boar_skills';
 import {
-  HELLFIRE_FLICKED_TICK_DAMAGE,
+  HELLFIRE_LINGER_TICK_DAMAGE,
   HELLFIRE_WALL_BURN_SEC,
   HELLFIRE_WALL_TICK_SEC,
 } from './constants/demzo_skills';
@@ -278,7 +278,7 @@ export const SKELLY_BELLY_WARRIOR: WarriorDefinition = {
     extraTags: ['summon'],
     shortLabel: 'WALL',
     icon: '🦴',
-    description: `Raises a ${BONE_WALL_MAX_HP} HP row of femur bones for up to ${n(BONE_WALL_DURATION_SEC)}s, always on the same line, ${n(BONE_WALL_ALLY_BOAR_OFFSET)} in front of where a raging Boar of your team would hold (${n(Math.abs(boneWallLineZ(0)))} units short of the center, on your side), in your lane. Standard projectiles with damage < wall HP are absorbed; damage > wall HP breaks it and continues unreduced; exact depletion breaks it and consumes non-DPS shots. Ink splashed on it adds +1 dmg per stack to every hit it takes. Hellfire ticks and shrinks against it (flaming out after 3 ticks) and leaves it burning once the column has passed (${n(HELLFIRE_FLICKED_TICK_DAMAGE)} dmg every ${n(HELLFIRE_WALL_TICK_SEC)}s for ${n(HELLFIRE_WALL_BURN_SEC)}s), Sacred Sword sticks for DPS if impact < wall HP (pausing its duration until detached), and Sunray applies DPS until broken. Enemy skeletons can't walk through it: they latch on and hack at it for ${n(SKELETON_DAMAGE)} dmg a swing. On break or expiration it releases ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a Skeleton' : `${BONE_WALL_SPAWN_SKELETONS} Skeletons`}; while Requiem plays it also pops one every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s. A Bone Wall's skeletons leave no Skull Marker: however they end, they go to heaven. ${n(BONE_WALL_COOLDOWN_SEC)}s cooldown.`,
+    description: `Raises a ${BONE_WALL_MAX_HP} HP row of femur bones for up to ${n(BONE_WALL_DURATION_SEC)}s, always on the same line, ${n(BONE_WALL_ALLY_BOAR_OFFSET)} in front of where a raging Boar of your team would hold (${n(Math.abs(boneWallLineZ(0)))} units short of the center, on your side), in your lane. Standard projectiles with damage < wall HP are absorbed; damage > wall HP breaks it and continues unreduced; exact depletion breaks it and consumes non-DPS shots. Ink splashed on it adds +1 dmg per stack to every hit it takes. Hellfire ticks and shrinks against it (flaming out after 3 ticks) and leaves it burning once the column has passed (${n(HELLFIRE_LINGER_TICK_DAMAGE)} dmg every ${n(HELLFIRE_WALL_TICK_SEC)}s for ${n(HELLFIRE_WALL_BURN_SEC)}s), Sacred Sword sticks for DPS if impact < wall HP (pausing its duration until detached), and Sunray applies DPS until broken. Enemy skeletons can't walk through it: they latch on and hack at it for ${n(SKELETON_DAMAGE)} dmg a swing. On break or expiration it releases ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a Skeleton' : `${BONE_WALL_SPAWN_SKELETONS} Skeletons`}; while Requiem plays it also pops one every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s. A Bone Wall's skeletons leave no Skull Marker: however they end, they go to heaven. ${n(BONE_WALL_COOLDOWN_SEC)}s cooldown.`,
     maxCooldown: BONE_WALL_COOLDOWN_SEC,
     onUse: summonBoneWall,
   },

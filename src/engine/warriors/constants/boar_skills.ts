@@ -13,15 +13,29 @@ export const BOAR_MUD_COOLDOWN_SEC = 1.0;
  * radius of its center move at BOAR_MUD_PUDDLE_SLOW_MULT of their speed (overlapping
  * puddles never stack). The drawn puddle reads this same radius.
  */
-export const BOAR_MUD_PUDDLE_RADIUS = 1.25;
+export const BOAR_MUD_PUDDLE_RADIUS = 1.0;
 /** Each puddle dries up after this long; every raging boulder leaves its own */
-export const BOAR_MUD_PUDDLE_DURATION_SEC = 3.0;
+export const BOAR_MUD_PUDDLE_DURATION_SEC = 2.0;
+/**
+ * Share of their speed enemies KEEP while standing in a puddle, so a LOWER number slows more:
+ * 0.8 = 20% slower (weak), 0.5 = 50% slower, 0.2 = 80% slower (strong), 1 = no slow
+ */
 export const BOAR_MUD_PUDDLE_SLOW_MULT = 0.5;
 
 /** W Iron Hide (toggle): the cooldown starts when it shatters */
 export const IRON_HIDE_COOLDOWN_SEC = 3.0;
 /** Armor that soaks damage (slows / interrupts still land); emptied, it shatters */
 export const IRON_HIDE_ARMOR = 10;
+/** Extra Iron Hide armor in a 2v2 or in Classic (once: a Classic 2v2 does not add it twice); none in a 1v1 Auto */
+export const BOAR_IRON_HIDE_ARMOR_BONUS = 5;
+/**
+ * Distance Boar steps forward (toward the opponent half) when activating Iron Hide: he holds that spot, in
+ * front of his team, while it is on, and steps back to his baseline once it shatters or comes off. Never past
+ * the center line, and while he rages the Rage line is his place, hide or no hide
+ */
+export const BOAR_IRON_HIDE_STEP_FORWARD = 1.0;
+/** How fast he takes that step, forward or back (units per second; slows work on it): 5 = 0.2s for 1.0 */
+export const BOAR_IRON_HIDE_STEP_SPEED = 5.0;
 /** Movement multiplier while Iron Hide is up / broken (1 = full speed, no slow) */
 export const IRON_HIDE_UP_MOVE_MULT = 1;
 export const IRON_HIDE_DOWN_MOVE_MULT = 1;
@@ -37,11 +51,13 @@ export const BOAR_RAGE_DURATION_SEC = 4.0;
  * Damage shield (HP) for the duration; Iron Hide armor, if up, soaks damage before it.
  * Breaking it ends the Rage at once: Boar charges home.
  */
-export const BOAR_RAGE_SHIELD = 10;
+export const BOAR_RAGE_SHIELD = 15;
+/** Extra Rage armor in a 2v2 or in Classic (once, like BOAR_IRON_HIDE_ARMOR_BONUS); none in a 1v1 Auto */
+export const BOAR_RAGE_ARMOR_BONUS = 5;
 /**
  * Strafe speed while he holds the midline, x his own (0.5 = half speed, his own bulk; not on the dashes).
- * Pressing Rage lifts every slow on him until he is home again (whatever is left of them then comes back) and
- * none lands while he dashes, but in the middle new ones slow him, on top of this.
+ * Pressing Rage ends every temporary slow on him for good and holds the permanent ones (Ink, Poop) off until he
+ * is home again. None lands while he dashes, but in the middle new ones slow him, on top of this.
  */
 export const BOAR_RAGE_MOVE_SPEED_MULT = 0.5;
 /** Raging Boar swells up: body and hitbox this many times larger (dash in, hold, dash home) */
@@ -77,15 +93,15 @@ export const BOAR_RAGE_HOLD_GAP_Z = 1.0;
 /** Where a raging Boar holds: this far from the center line, on his own side */
 export const BOAR_RAGE_HOLD_Z = BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z;
 /** Mud ball radius while raging (larger than the standard 0.45) */
-export const BOAR_RAGE_MUD_RADIUS = 0.6;
+export const BOAR_RAGE_MUD_RADIUS = 0.7;
 /** ...and hits this much harder (15 -> 18) */
-export const BOAR_RAGE_MUD_DAMAGE_BONUS = 3;
+export const BOAR_RAGE_MUD_DAMAGE_BONUS = 5;
 /**
  * Boar vs Boar: two raging Boars holding the midline lock up and brawl like wild bears
  * (once per Rage each). Both rage clocks pause; at the end each takes this much damage
  * straight to HP (shields and Iron Hide don't help).
  */
 export const BOAR_BRAWL_SEC = 1.5;
-export const BOAR_BRAWL_DAMAGE = 20;
+export const BOAR_BRAWL_DAMAGE = 15;
 /** Each brawler stands this far back from the center line, on its own side */
 export const BOAR_BRAWL_GAP_Z = 0.55;

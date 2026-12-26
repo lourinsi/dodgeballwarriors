@@ -268,9 +268,6 @@ export interface FighterCoreState {
   inkStacks: number;
   /** Boar's Rage: how many Ink stacks it holds the slow of off (those he had as he pressed it; not their damage) */
   inkSlowHeld: number;
-  /** ...and what is left, still running, of the slow debuff and the Iron Hide stagger it lifted: back once he is home */
-  rageHeldSlow: number;
-  rageHeldStagger: number;
   /**
    * Sunray's per-target ramp on this fighter: the enemy Sun's ticks that have landed on it in the
    * current cast. Its next tick there deals SUNRAY_TICK_DAMAGE + this x SUNRAY_TICK_DAMAGE_INCREMENT,
@@ -285,6 +282,8 @@ export interface FighterCoreState {
   sosCrampTimer: number;
   /** Boar Iron Hide: armor left (soaks damage while the hide is on; kept while toggled off) */
   hideArmor: number;
+  /** Boar: his match gives the armor bonus (2v2 or Classic: boarArmorBonusApplies); unset otherwise */
+  boarArmorBonus?: true;
   /** Boar: the stagger (IRON_HIDE_BREAK_SLOW_MULT slow, currently 0s / disabled) left after Iron Hide shattered */
   hideBreakSlowTimer: number;
   sosCrampCount: number;
@@ -321,10 +320,15 @@ export interface FighterCoreState {
   demzoHellfireCastTimer: number;
   /** Shared Hellfire burn tick on this fighter (one 10-dmg tick per 0.5s across a volley) */
   hellfireTickTimer: number;
-  /** Hentopius Flick: Hellfire burn remaining, tick cadence, and original caster */
+  /** In an enemy Hellfire column this tick (any number of them), invulnerable or not: no burn runs, one starts on the way out */
+  inHellfire: boolean;
+  /** The one Hellfire burn on this fighter (never stacked): seconds left (0 = none) and until its next tick */
   hellfireBurnTimer: number;
   hellfireBurnTickTimer: number;
-  /** The burning Hellfire's caster: their fighter slot (their team too in 1v1, where a slot is its team) */
+  /**
+   * Whose Hellfire burns this fighter (the column's current owner: a parried one's is whoever parried it),
+   * by fighter slot (their team too in 1v1, where a slot is its team)
+   */
   hellfireBurnOwnerTeam: FighterId;
   /**
    * Cat E: her Tangled Yarn Patch (one at a time). The lob is in the air while yarnLobTimer > 0
@@ -469,6 +473,9 @@ export interface FighterHud {
   rageShield: number;
   /** Iron Hide armor while the hide is on (0 when off / broken) */
   hideArmor: number;
+  /** A full Iron Hide and a full Rage shield in this match (its armor bonus in): what fills their bars */
+  hideArmorMax: number;
+  rageShieldMax: number;
   /** Locked in a Boar vs Boar midline brawl */
   boarBrawling: boolean;
   /** Sun: Solar Wind armed, and seconds left on the active field (0 = waiting for a ball) */
@@ -481,7 +488,7 @@ export interface FighterHud {
   sunrayCanCancel: boolean;
   sunrayX: number;
   inkStacks: number;
-  /** Of those, how many Boar's Rage is holding the slow of off */
+  /** Of those, how many Boar's Rage or a Cat Leap is holding the slow of off */
   inkSlowHeld: number;
   speedOfSoundActive: boolean;
   /** Fastboy: E is being held (rooted), charge 0..1 of the 3s channel */
@@ -541,11 +548,11 @@ export interface FighterHud {
   gkParryLeft: number;
   /** God's Knight: hits the raised Aegis can still block before it breaks */
   gkParryHitsLeft: number;
-  /** Under a slow: the slowed debuff, SoS cramp, Iron Hide stagger, Cat's Yarn Patch or Boar's Mud Puddle; never while Boar dashes on his Rage */
+  /** Under a slow: the slowed debuff, SoS cramp, Iron Hide stagger, Cat's Yarn Patch or Boar's Mud Puddle; never while Boar dashes on his Rage or Cat is in mid-leap */
   slowed: boolean;
   /** Unable to cast abilities while the timed stun is active */
   stunned: boolean;
-  /** Taking delayed Hellfire burn damage (e.g., after Hentopius Flicks a Hellfire column) */
+  /** Taking delayed Hellfire burn damage (after getting out of an enemy Hellfire column, or Flicking one) */
   hellfireBurning: boolean;
   /** Actively burning right now (delayed Hellfire burn, standing in an enemy Hellfire column, or standing in an enemy Tangled Yarn Patch) */
   burning: boolean;
@@ -691,7 +698,8 @@ export interface Projectile {
   dodgedBy?: boolean;
   /**
    * Its target Quick Stepped away from it: it cannot hit him until it is past him (a ball) or he is
-   * out of it (a planted hazard), even where it is wide enough to reach his new spot
+   * out of it (a planted hazard), even where it is wide enough to reach his new spot. Never a Hellfire
+   * column: that one misses him only during the blink itself
    */
   quickStepped?: boolean;
   /** 2v2 only: the Fastboy slot that stepped away from it (it is still live for his teammate) */

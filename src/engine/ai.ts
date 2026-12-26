@@ -2,8 +2,6 @@ import {
   CLASSIC_ATTACK_COOLDOWN,
   FIGHTER_RADIUS,
   MATCH_DURATION_SEC,
-  P1_BASELINE_Z,
-  P2_BASELINE_Z,
   PLAYER_MAX_X,
   PLAYER_MIN_X,
 } from './constants';
@@ -11,7 +9,6 @@ import {
   BOAR_RAGE_DASH_SPEED,
   BOAR_RAGE_HOLD_Z,
   BOAR_RAGE_MUD_RADIUS,
-  BOAR_RAGE_SHIELD,
 } from './warriors/constants/boar_skills';
 import {
   SUNRAY_CANCEL_DELAY_SEC,
@@ -39,6 +36,7 @@ import {
   SIPHON_STANDARD_MAX_HP,
 } from './warriors/constants/demzo_skills';
 import {
+  GODS_HAND_CAST_SEC,
   GODS_HAND_TELEGRAPH_SEC,
   GODS_HAND_EDGE_X,
   GODS_HAND_PUNCH_HALF_WIDTH,
@@ -51,12 +49,13 @@ import {
   CAT_YARN_PATCH_LOB_DURATION_SEC,
 } from './warriors/constants/cat_skills';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from './movement';
-import { isBoarRageDashing } from './warriors/boar';
+import { isBoarRageDashing, rageArmorOf, standZOf } from './warriors/boar';
 import { aiCourtOf, courtLandmarkX } from './court';
 import {
   TAUNT_CYCLE,
   createEmptyPlayerInput,
   type AiDifficulty,
+  type FighterState,
   type GameState,
   type PlayerInput,
   type Projectile,
@@ -70,7 +69,16 @@ import { FLICK_ARMED_SKILL_ID, sweepReachesBehindDefense } from './skills/pass1S
 import {
   CRAWL_DROP_SLACK_SEC,
   OPENING_SEC,
-  URGENT_STEER_EASE,
+  easeStick,
+  enemyMudPuddle,
+  godsHandPlan,
+  hasOwnFlick,
+  isGodsHandVulnerable,
+  leapClearsUltOf,
+  mudPuddleExitX,
+  mudPuddleLane,
+  witchRitualRestX,
+  witchShouldHoldCircle,
   abilityLockTime,
   ballArrivalSec,
   ballXAfter,
@@ -155,16 +163,10 @@ const RAGE_MELT_MARGIN_SEC = 0.5;
 const SUN_RAGE_BEAM_MARGIN_SEC = 0.8;
 
 /** Seconds until a raging Boar is hittable again: the rest of his dash in, or Rage + dash home */
-function boarRageTimes(boar: {
-  team: Team;
-  z: number;
-  boarRageTimer: number;
-  boarDashingMid: boolean;
-  boarDashingHome: boolean;
-}): { untilHolding: number; untilHome: number } {
+function boarRageTimes(boar: Readonly<FighterState>): { untilHolding: number; untilHome: number } {
   const side = boar.team === 0 ? 1 : -1;
   const holdZ = side * BOAR_RAGE_HOLD_Z;
-  const homeZ = boar.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
+  const homeZ = standZOf(boar);
   const untilHolding = boar.boarDashingMid ? Math.abs(boar.z - holdZ) / BOAR_RAGE_DASH_SPEED : 0;
   const untilHome = boar.boarDashingHome
     ? Math.abs(boar.z - homeZ) / BOAR_RAGE_DASH_SPEED
@@ -392,15 +394,6 @@ function quickStepArmPress(state: Readonly<GameState>, aiTeam: Team): boolean {
   return !ai.quickStepArmed;
 }
 
-/** Our Flick is armed (waiting for its trigger) or its C-curve is live */
-function hasOwnFlick(state: Readonly<GameState>, team: Team): boolean {
-  for (const e of state.skillEntities ?? []) {
-    if (e.ownerId !== team || e.state !== 'active') continue;
-    if (e.skillId === 'flick' || e.skillId === FLICK_ARMED_SKILL_ID) return true;
-  }
-  return false;
-}
-
 /**
  * Pure TypeScript AI controller for Solo ("Vs AI") and AI vs AI modes.
  * Zero React, Three.js, or DOM imports.
@@ -429,9 +422,6 @@ function computeAiInputRaw(
 
   const ai = state.fighters[aiTeam];
   const opponent = state.fighters[aiTeam === 0 ? 1 : 0];
-  const aiLoadout = loadoutOf(ai);
-  const opponentAirborne = opponent.jumpTimer > 0.2;
-  const isCat = aiLoadout.E === 'cat_leap';
   // Personality: the same cheeky taunts as the scripted AI (after landing a hit, or mid-leap over a ball)
   const justLandedHit = opponent.hitFlashTimer > 0.17 && state.tick % 5 === 0;
   const stylishMidAirDodge =
@@ -442,92 +432,9 @@ function computeAiInputRaw(
   const taunt =
     ai.tauntCooldown <= 0 && ai.tauntTimer <= 0 && (justLandedHit || stylishMidAirDodge) ? TAUNT_CYCLE : null;
   const policyInput = computePolicyPlayerInput(state, aiTeam, difficulty, taunt);
-  const input =
-    policyInput ??
-    computeHeuristicAiInput(state, aiTeam, dt, difficulty);
-  // Cat's Yarnball (W) is her second ball, thrown off cooldown alongside the Hairball (Q): Classic
-  // throws it the moment it is ready (Auto casts it by itself). Her Hairball is left to the network.
-  const catYarnReady =
-    state.gameplayMode === 'classic' &&
-    isCat &&
-    ai.wCooldown <= 0 &&
-    ai.throwLockout <= 0 &&
-    !opponentAirborne &&
-    state.tick > 24;
-  // Cat Leap (E) is chosen by the heuristic: it is both an escape / dodge-heal and an offensive
-  // Tangled Yarn Patch, so evaluate it whenever it is ready rather than letting the policy suppress it.
-  const catLeapShouldEvaluate =
-    policyInput !== null &&
-    isCat &&
-    ai.ultCooldown <= 0 &&
-    ai.jumpTimer <= 0 &&
-    abilityLockTime(ai) <= 0;
-  const classicTradeAllowed =
-    state.gameplayMode === 'classic' &&
-    aiLoadout.E !== 'requiem' &&
-    abilityLockTime(ai) <= 0 &&
-    !ai.sosChanneling &&
-    ai.sunrayTimer <= 0 &&
-    ai.boarRageTimer <= 0 &&
-    !ai.witchRitualActive &&
-    findActiveExtendingSweepEntity(state, aiTeam) === null &&
-    !ai.demzoGulpingSunray &&
-    !skellyHandsBusy(ai);
-  const classicTradePolicyOverride =
-    policyInput !== null &&
-    classicTradeAllowed &&
-    !opponentAirborne &&
-    ((ai.qCooldown <= 0 && ai.throwLockout <= 0 && state.tick > 24) ||
-      (ai.qCooldown > 0 && Math.abs(ai.x - opponent.x) < ai.radius + opponent.radius + 1.35));
-  const demzoYarnSiphonOpportunity =
-    policyInput !== null &&
-    state.gameplayMode === 'classic' &&
-    ai.warriorId === 'demzo' &&
-    ai.wCooldown <= 0 &&
-    ai.demzoDigestTimer <= 0 &&
-    !ai.demzoGulpingSunray &&
-    ai.hp < ai.maxHp &&
-    opponent.warriorId === 'cat' &&
-    findSiphonMeal(ai, state.projectiles, state.skeletons, SIPHON_RANGE, opponent)?.yarnCat != null;
-  const patchRead = policyInput === null ? null : enemyYarnPatch(state, aiTeam);
-  const policyInsidePatch =
-    patchRead !== null && ai.x > patchRead.a && ai.x < patchRead.b;
-  const heuristicInput =
-    catLeapShouldEvaluate || classicTradePolicyOverride || policyInsidePatch || demzoYarnSiphonOpportunity
-      ? computeHeuristicAiInput(state, aiTeam, dt, difficulty)
-      : null;
-  const catLeapNow = catLeapShouldEvaluate && heuristicInput?.ult === true;
-  // Flick is armed and fires itself: Classic just arms it whenever it is ready
-  const flickTimed = policyInput !== null && state.gameplayMode === 'classic' && aiLoadout.W === 'flick';
-  // ...and so is Quick Step
-  const quickStepTimed = policyInput !== null && state.gameplayMode === 'classic' && aiLoadout.W === 'quick_step';
-  const ritualHexReady =
-    state.gameplayMode === 'classic' &&
-    ai.warriorId === 'witch' &&
-    ai.witchRitualActive &&
-    ai.qCooldown <= 0 &&
-    ai.throwLockout <= 0 &&
-    !opponentAirborne &&
-    state.tick > 24;
+  const input = policyInput ?? computeHeuristicAiInput(state, aiTeam, dt, difficulty);
   if (abilityLockTime(ai) > 0) return { ...input, ult: false, q: false, w: false };
-  let adjusted = input;
-  if (policyInput && isCat && ai.ultCooldown <= 0) {
-    adjusted = { ...adjusted, ult: catLeapNow };
-  }
-  if (classicTradePolicyOverride && heuristicInput !== null) {
-    adjusted = { ...adjusted, moveX: heuristicInput.moveX, q: heuristicInput.q };
-  }
-  if (policyInsidePatch && heuristicInput !== null) {
-    adjusted = { ...adjusted, moveX: heuristicInput.moveX };
-  }
-  if (demzoYarnSiphonOpportunity && heuristicInput !== null) {
-    adjusted = { ...adjusted, w: heuristicInput.w };
-  }
-  if (flickTimed) adjusted = { ...adjusted, w: flickArmPress(state, aiTeam) };
-  if (quickStepTimed) adjusted = { ...adjusted, w: quickStepArmPress(state, aiTeam) };
-  if (ritualHexReady && !adjusted.q) adjusted = { ...adjusted, q: true };
-  if (catYarnReady && !adjusted.w) adjusted = { ...adjusted, w: true };
-  return adjusted;
+  return input;
 }
 
 /**
@@ -549,8 +456,25 @@ export function computeTeacherAiInput(state: Readonly<GameState>, aiTeam: Team):
   return scriptedAiInput(state, aiTeam, TEACHER_TUNING);
 }
 
-function scriptedAiInput(state: Readonly<GameState>, aiTeam: Team, tune: Readonly<AiTuning>): PlayerInput {
-  return keepPreToggleW(state, aiTeam, scriptedAiInputRaw(state, aiTeam, tune));
+/** What the scripted AI had in mind besides its input, for the trainers */
+export interface SteerTrace {
+  /** Where the stick wants to go (-1..1), before it is eased there (tactics.easeStick) */
+  want: number;
+}
+
+/** The teacher's input, with the stick it wants in `trace`: what the networks learn to copy */
+export function computeTeacherLabel(state: Readonly<GameState>, aiTeam: Team, trace: SteerTrace): PlayerInput {
+  trace.want = 0;
+  return scriptedAiInput(state, aiTeam, TEACHER_TUNING, trace);
+}
+
+function scriptedAiInput(
+  state: Readonly<GameState>,
+  aiTeam: Team,
+  tune: Readonly<AiTuning>,
+  trace?: SteerTrace,
+): PlayerInput {
+  return keepPreToggleW(state, aiTeam, scriptedAiInputRaw(state, aiTeam, tune, trace));
 }
 
 /**
@@ -568,11 +492,15 @@ function ownWArmedOrUp(state: Readonly<GameState>, team: Team): boolean {
   return false;
 }
 
+/** Classic Soul Siphon pre-arms slightly ahead of contact so reaction delay does not miss fast shots */
+const SIPHON_CLASSIC_ARM_RANGE = SIPHON_RANGE + 1.4;
+const SIPHON_CLASSIC_RAY_ARM_RANGE = SIPHON_RANGE + 1.2;
+
 /**
  * The AIs were built when W on an armed skill was a no-op and Soul Siphon could only be cast
  * with something in reach. Arming is now a toggle and Siphon arms with nothing in reach, so
- * keep their play unchanged: never press W while it is armed / up (that would unarm it), and
- * in Classic only press Siphon when its old gate would have let the cast through.
+ * keep their play disciplined: never press W while it is armed / up (that would unarm it), and
+ * in Classic only press Siphon when an incoming meal or enemy Sunray is within pre-arm reach.
  */
 function keepPreToggleW(state: Readonly<GameState>, team: Team, input: PlayerInput): PlayerInput {
   if (!input.w) return input;
@@ -582,14 +510,19 @@ function keepPreToggleW(state: Readonly<GameState>, team: Team, input: PlayerInp
     const opponent = state.fighters[team === 0 ? 1 : 0];
     const yarnCat = opponent.warriorId === 'cat' ? opponent : undefined;
     const inReach =
-      findSunrayGulpTarget(ai, opponent) !== null ||
-      findSiphonMeal(ai, state.projectiles, state.skeletons, SIPHON_RANGE, yarnCat) !== null;
+      findSunrayGulpTarget(ai, opponent, SIPHON_CLASSIC_RAY_ARM_RANGE, aiCourtOf(state).halfWidth) !== null ||
+      findSiphonMeal(ai, state.projectiles, state.skeletons, SIPHON_CLASSIC_ARM_RANGE, yarnCat) !== null;
     if (!inReach) return { ...input, w: false };
   }
   return input;
 }
 
-function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Readonly<AiTuning>): PlayerInput {
+function scriptedAiInputRaw(
+  state: Readonly<GameState>,
+  aiTeam: Team,
+  tune: Readonly<AiTuning>,
+  trace?: SteerTrace,
+): PlayerInput {
   if (state.phase !== 'playing' || state.status !== 'playing') {
     return createEmptyPlayerInput();
   }
@@ -641,7 +574,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     // Human error: weaker AIs lag behind a moving target and wobble around it
     const lead = opponent.x + opponent.vx * (0.15 * tune.trackSkill - (1 - tune.trackSkill) * 0.25);
     const wobble =
-      (1 - tune.trackSkill) * (Math.sin(state.tick * 0.13) * 1.6 + Math.sin(state.tick * 0.051 + ai.id) * 0.9);
+      (1 - tune.trackSkill) * (Math.sin(state.tick * 0.13) * 0.95 + Math.sin(state.tick * 0.051 + ai.id) * 0.55);
     const steer = Math.max(-1, Math.min(1, (lead + wobble - ai.sunrayX) * 2.4));
     // Solar Wind can be armed mid-beam (it waits for a ball, so arm it whenever it is ready)
     const armWind = ai.wCooldown <= 0 && !ai.sunWindArmed;
@@ -672,15 +605,30 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         const catchesSwell = ai.sunrayTimer > untilHome + 0.4;
         shielded = !breaksIt && !catchesSwell;
       }
-      // A ball about to hit him while the beam is missing anyway (or he is low): drop it and dodge
+      // A ball about to hit him while the beam is missing anyway (or he is low / lethal), or an
+      // unblockable God's Hand coming down on his rooted spot: drop it and dodge
       const onTarget = sunrayHitsBody(fighterSunrayBeam(ai, opponent, wallHalf), opponent.x, opponent.z, opponent.radius);
+      let lethalIncoming = false;
       const ballIncoming = state.projectiles.some((p) => {
         if (p.ownerTeam === aiTeam || p.isStuckSword || p.vz === 0 || !inView(p)) return false;
         const tta = (ai.z - p.z) / p.vz;
-        return tta > 0 && tta < 0.45 && Math.abs(p.x + p.vx * tta - ai.x) < ai.radius + (p.halfWidth ?? p.radius) + 0.1;
+        const hits =
+          tta > 0 && tta < 0.45 && Math.abs(p.x + p.vx * tta - ai.x) < ai.radius + (p.halfWidth ?? p.radius) + 0.1;
+        if (hits && p.damage + ai.inkStacks >= ai.hp) lethalIncoming = true;
+        return hits;
       });
-      cancelRay = !reachable || shielded || (ballIncoming && (!onTarget || ai.hp < ai.maxHp * 0.3));
+      const handOnRootedSun =
+        foeCanceler !== null &&
+        foeCanceler.age >= tune.handReactSec &&
+        tickNoise(state.tick - Math.round(foeCanceler.age * 60), 97) < tune.handRead &&
+        Math.abs(ai.x - foeCanceler.x) < foeCanceler.halfExtentX + ai.radius + 0.15;
+      cancelRay =
+        !reachable ||
+        shielded ||
+        handOnRootedSun ||
+        (ballIncoming && (!onTarget || ai.hp < ai.maxHp * 0.3 || lethalIncoming));
     }
+    if (trace) trace.want = steer;
     return { moveX: steer * (0.55 + tune.trackSkill * 0.45), ult: cancelRay, taunt: null, q: false, w: armWind };
   }
 
@@ -788,7 +736,8 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   // offense) while that big hit could come before the leap is back
   /** Seconds in the air per leap (leap ultimates) */
   const leapSec = leapDurationOf(warriorId);
-  const saveLeap = aiHud.ultLeap && mustSaveEscape(bigIn, leapSec + ai.ultMaxCooldown);
+  const saveLeap =
+    aiHud.ultLeap && leapClearsUltOf(opponent) && mustSaveEscape(bigIn, leapSec + ai.ultMaxCooldown);
   // The opponent can barely step aside right now (rooted, gulping, crawling: see isPinned):
   // shots lined up on them land. Every warrior punishes it.
   const opponentPinned = isPinned(state, opponent);
@@ -862,15 +811,17 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   const hunterClose = hunterAtUs(skeletonReads);
   // Enemy Cat's Tangled Yarn Patch (50% slow and a 1 HP burn tick every 0.5s inside, its lob
   // telegraphed where it lands): kept out of when no ball needs dodging, and a cost when picking
-  // where to dodge one (never a reason to take a ball). A Boar on his Rage dashes shrugs off its slow; a
-  // Witch holding her Ritual Circle stays in it.
-  const yarnPatch =
-    isBoarRageDashing(ai) || (warriorId === 'witch' && ai.witchRitualActive) ? null : enemyYarnPatch(state, aiTeam);
-  const classicTradeAllowed =
+  // where to dodge one (never a reason to take a ball). A Boar on his Rage dashes shrugs off its slow.
+  // Witch respects it even during Ritual (her aimed Hex Bolts & eyeballs stay active outside the circle).
+  const yarnPatch = isBoarRageDashing(ai) || ai.jumpTimer > 0 ? null : enemyYarnPatch(state, aiTeam);
+  // Enemy Boar's Mud Puddle (50% slow inside): avoided and exited the same way as a Yarn Patch.
+  const mudPuddle = isBoarRageDashing(ai) || ai.jumpTimer > 0 ? null : enemyMudPuddle(state, aiTeam);
+  const classicNeutralTrade =
     state.gameplayMode === 'classic' &&
     aiLoadout.E !== 'requiem' &&
     !abilityLocked &&
     !ai.sosChanneling &&
+    ai.speedOfSoundTimer <= 0 &&
     ai.sunrayTimer <= 0 &&
     ai.boarRageTimer <= 0 &&
     !ai.witchRitualActive &&
@@ -953,18 +904,58 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     ) ?? null;
   // An armed Flick casts its C on its own as the ball arrives: bat it back like a live one
   const deflecting = myReflector !== null || hasOwnFlick(state, aiTeam);
+  // Enemy telegraphed canceler / unblockable strike (e.g. God's Hand): sensed directly by
+  // SkillEntity `'canceler'` tag, position, and hitbox extent. Nothing blocks it (it even hits
+  // through Cat Leap), so stepping out of its strike zone beats every other move.
+  let handEscapeX: number | null = null;
+  if (foeCanceler !== null) {
+    const castTick = state.tick - Math.round(foeCanceler.age * 60);
+    const noticed = foeCanceler.age >= tune.handReactSec && tickNoise(castTick, 97) < tune.handRead;
+    const spots = noticed
+      ? handEscapeSpots(
+          ai.x,
+          foeCanceler.x,
+          foeCanceler.edge,
+          ai.radius,
+          laneMin,
+          laneMax,
+          foeCanceler.halfExtentX,
+        )
+      : [];
+    if (spots.length > 0) {
+      const panicked = spots.length > 1 && tickNoise(castTick, 101) < (1 - tune.handRead) * 0.5;
+      handEscapeX = panicked ? spots[1] : spots[0];
+    }
+  }
+
   const catHealLeap =
     warriorId === 'cat' &&
     ai.ultCooldown <= 0 &&
     ai.jumpTimer <= 0 &&
     !abilityLocked &&
     !saveLeap &&
+    handEscapeX === null &&
     primaryThreat !== null &&
     catLeapHealOpportunity(ai, primaryThreat, threats, leapSec) &&
     tickNoise(primaryThreat.proj.id, 67) < tune.leapAccuracy;
   // The patch is centered on the opponent when the lob leaves at the leap's apex. A target that
   // can sidestep farther than the patch half-width during its flight is a poor offensive cast;
-  // being pinned or moving slowly makes the slow + burn much more likely to stick.
+  // when injured and a dodgeable ball is already flying in, wait a beat to catch both the +2 HP
+  // dodge-heal and the offensive Tangled Yarn Patch.
+  const catHealBallComing =
+    ai.hp < ai.maxHp &&
+    !opponentPinned &&
+    !desperate &&
+    threats.some(
+      (t) =>
+        !t.proj.dodgedBy &&
+        !t.proj.isSpecial &&
+        !t.proj.isStuckSword &&
+        !t.proj.burnShared &&
+        t.timeToArrival > 0.08 &&
+        t.timeToArrival < 0.85,
+    ) &&
+    tickNoise(state.tick >> 5, 253) >= tune.badTiming;
   const catPatchCatchable =
     opponentPinned ||
     Math.abs(opponent.vx) * CAT_YARN_PATCH_LOB_DURATION_SEC <= CAT_YARN_PATCH_HALF_WIDTH;
@@ -974,6 +965,8 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     ai.jumpTimer <= 0 &&
     !abilityLocked &&
     !saveLeap &&
+    handEscapeX === null &&
+    !catHealBallComing &&
     catPatchCatchable &&
     leapLandsClear(ai, threats, leapSec) &&
     skillRoll(251);
@@ -986,6 +979,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     ai.jumpTimer <= 0 &&
     !abilityLocked &&
     !saveLeap &&
+    handEscapeX === null &&
     catSkeletonThreat !== undefined &&
     leapLandsClear(ai, threats, leapSec) &&
     tickNoise(catSkeletonThreat.id, 257) < tune.leapAccuracy;
@@ -1046,30 +1040,6 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   /** Tentacle Slap E aim: thrust straight at them (a dodge toward center runs into the sweep coming back) */
   const hentopiusSlapX = opponent.x;
 
-  // Enemy telegraphed canceler / unblockable strike (e.g. God's Hand): sensed directly by
-  // SkillEntity `'canceler'` tag, position, and hitbox extent. Nothing blocks it, so stepping
-  // out of its strike zone beats every other move.
-  let handEscapeX: number | null = null;
-  if (foeCanceler !== null) {
-    const castTick = state.tick - Math.round(foeCanceler.age * 60);
-    const noticed = foeCanceler.age >= tune.handReactSec && tickNoise(castTick, 97) < tune.handRead;
-    const spots = noticed
-      ? handEscapeSpots(
-          ai.x,
-          foeCanceler.x,
-          foeCanceler.edge,
-          ai.radius,
-          laneMin,
-          laneMax,
-          foeCanceler.halfExtentX,
-        )
-      : [];
-    if (spots.length > 0) {
-      const panicked = spots.length > 1 && tickNoise(castTick, 101) < (1 - tune.handRead) * 0.5;
-      handEscapeX = panicked ? spots[1] : spots[0];
-    }
-  }
-
   // Sacred Sword + God's Hand trap: plant a sword at one wall, then punch the OTHER edge -
   // the punch hurls them into the far wall, right onto the planted sword.
   let gkPlantX: number | null = null;
@@ -1082,20 +1052,40 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   ) {
     let swordX: number | null = null;
     for (const p of state.projectiles) {
-      if (p.ownerTeam === aiTeam && p.isSword && Math.abs(p.x) >= courtLandmarkX(1.8, court)) swordX = p.x;
+      if (p.ownerTeam === aiTeam && p.isSword && p.isStuckSword && Math.abs(p.x) >= courtLandmarkX(1.8, court)) {
+        swordX = p.x;
+      }
     }
     if (swordX !== null) {
       const side = swordX < 0 ? 1 : -1;
-      // Only worth it while they are on the punch side (the sword keeps them there)
-      if (opponent.x * side > 0.4) gkPunchX = side * courtLandmarkX(3.1, court);
+      // Only wait at the punch edge while they are actually near that half's edge zone
+      if (opponent.x * side > courtLandmarkX(1.6, court)) gkPunchX = side * courtLandmarkX(3.1, court);
     } else {
       const swordSoon =
         state.gameplayMode === 'classic' ? ai.qCooldown <= 2.0 : ai.attackTimer <= 2.0;
       // Only from the wall he is already near (no sprinting across the court for it)
       const plant = (opponent.x >= 0 ? -1 : 1) * courtLandmarkX(3.0, court);
-      if (swordSoon && Math.abs(ai.x - plant) < 1.8 && Math.abs(opponent.x) > 0.6) gkPlantX = plant;
+      if (swordSoon && Math.abs(ai.x - plant) < 1.5 && Math.abs(opponent.x) > 1.2) gkPlantX = plant;
     }
   }
+  const gkPlan = godsHandPlan(
+    state,
+    aiTeam,
+    opponent.x,
+    opponent.vx,
+    opponent.radius,
+    isGodsHandVulnerable(state, opponent),
+    court,
+  );
+  // Witch holds her circle while healthy enough to pay its -2 HP/s drain; once no healthier than her
+  // floor (or her opponent), she steps just outside to pause the drain while keeping aimed shots.
+  const witchHoldsCircle = witchShouldHoldCircle(
+    ai,
+    opponent.hp,
+    desperate,
+    opponent.speedOfSoundTimer > 0,
+    enemyRaging && coverWinion === null,
+  );
 
   let moveX = 0;
   let useUlt = false;
@@ -1123,7 +1113,8 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
   // Demzo with Soul Siphon ready grabs a Sunray at any HP (Standard's auto-cast reaches less far)
   const demzoCanGulpRay = siphonReady && opponent.sunrayTimer > 0;
   const rayInReach =
-    demzoCanGulpRay && findSunrayGulpTarget(ai, opponent, siphonRangeFor(state.gameplayMode === 'classic')) !== null;
+    demzoCanGulpRay &&
+    findSunrayGulpTarget(ai, opponent, siphonRangeFor(state.gameplayMode === 'classic'), wallHalf) !== null;
   /** The dodge below can't get clear of the ball about to hit in time (Demzo: eat it instead) */
   let dodgeFails = false;
   /**
@@ -1281,13 +1272,18 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         timed.push(lane);
         edges.push(lane.a - 0.02, lane.b + 0.02);
       }
-      // ...and out of an enemy Yarn Patch
+      // ...and out of an enemy Yarn Patch / Mud Puddle
       if (yarnPatch !== null) {
         const lane = yarnPatchLane(yarnPatch);
         timed.push(lane);
         edges.push(lane.a - 0.02, lane.b + 0.02);
       }
-      if (warriorId === 'witch' && ai.witchRitualActive) {
+      if (mudPuddle !== null) {
+        const lane = mudPuddleLane(mudPuddle);
+        timed.push(lane);
+        edges.push(lane.a - 0.02, lane.b + 0.02);
+      }
+      if (witchHoldsCircle) {
         const ritualRadius = ((PLAYER_MAX_X - PLAYER_MIN_X) * WITCH_RITUAL_CIRCLE_WIDTH_FRAC) / 2;
         const dz = ai.z - ai.witchRitualZ;
         const halfWidth = Math.sqrt(Math.max(0, ritualRadius * ritualRadius - dz * dz)) - 0.08;
@@ -1296,7 +1292,11 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
           const circleHi = Math.min(hi, ai.witchRitualX + halfWidth);
           if (circleLo <= circleHi) {
             const circleSpot = pickDodgeSpot(ai.x, spd, timed, edges, circleLo, circleHi, tune.burnFear);
-            if (circleSpot?.safe) return { x: circleSpot.x, inTime: circleSpot.safe };
+            const inSlowHazard =
+              circleSpot !== null &&
+              ((yarnPatch !== null && circleSpot.x > yarnPatch.a && circleSpot.x < yarnPatch.b) ||
+                (mudPuddle !== null && circleSpot.x > mudPuddle.a && circleSpot.x < mudPuddle.b));
+            if (circleSpot?.safe && !inSlowHazard) return { x: circleSpot.x, inTime: circleSpot.safe };
           }
         }
       }
@@ -1319,7 +1319,12 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
       const spot = pickSpot(blocked);
       dodgeFails = spot === null || !spot.inTime;
       moveX = spot === null ? 0 : Math.max(-1, Math.min(1, (spot.x - ai.x) * 4));
-      if (dodgeFails && selfCastSpeedMult(ai) < 1) {
+      const quickStepCovers =
+        ai.quickStepArmed &&
+        !proj.unblockableByShield &&
+        !proj.burnShared &&
+        threats.filter((t) => t.timeToArrival < 0.7).length <= 1;
+      if (dodgeFails && selfCastSpeedMult(ai) < 1 && !(ai.sosChanneling && quickStepCovers)) {
         const full = Math.max(0.5, uncrawledSpeed(ai));
         const run = pickSpot(blocked, 0, full);
         dropCrawl =
@@ -1347,16 +1352,24 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     // (its phase is keyed to the fighter slot: the team in a 1v1, and 2v2 teammates never patrol in step)
     const patrol = Math.sin(state.tick * 0.011 + ai.id * 2.3) * courtLandmarkX(2.4, court);
     let desiredX = opponent.x * 0.3 + patrol * 0.95 + organicOffset * 0.6;
-    if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun') {
+    const punishesRootedSun =
+      opponent.sunrayTimer > 0 &&
+      ((aiLoadout.E === 'gods_hand' && ai.ultCooldown <= 0 && !myCastLock && (!inBeam || myBlocker !== null)) ||
+        (aiLoadout.E === 'tentacle_slap' && ai.ultCooldown <= 0 && mySlap === null && (!inBeam || deflecting)) ||
+        (aiLoadout.E === 'rage' && ai.ultCooldown <= 0.25));
+    if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun' && !punishesRootedSun) {
       // Demzo with Soul Siphon ready steps into reach of the Sunray and grabs it from there
-      // (no need to stand in it); otherwise hide on the far edge
-      desiredX = demzoCanGulpRay
-        ? rayInReach
-          ? ai.x
-          : opponent.sunrayX
-        : opponent.x >= 0
-          ? laneMin
-          : laneMax;
+      // (no need to stand in it); otherwise hide at the wall on OUR side of the beam (never cross
+      // `opponent.sunrayX` to reach the opposite wall, which would walk straight back into the beam!)
+      const safeWall =
+        Math.abs(ai.x - opponent.sunrayX) < 0.15
+          ? opponent.x >= 0
+            ? laneMin
+            : laneMax
+          : ai.x > opponent.sunrayX
+            ? laneMax
+            : laneMin;
+      desiredX = demzoCanGulpRay ? (rayInReach ? ai.x : opponent.sunrayX) : safeWall;
     } else if (warriorId === 'fastboy' && ai.speedOfSoundTimer > 0) {
       // Supersonic: sweep the whole baseline to flood every lane with Dash Balls (a raging
       // Boar: sweep across his huge body instead, to melt his shield)
@@ -1405,7 +1418,7 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
       // passes straight through their shots)
       desiredX = opponent.x + opponent.vx * 0.16;
     } else if (warriorId === 'witch' && ai.witchRitualActive) {
-      desiredX = ai.witchRitualX;
+      desiredX = witchRitualRestX(ai, laneMin + 0.45, laneMax - 0.45, witchHoldsCircle);
     } else if (huntWitch && !(warriorId === 'witch' && coverWinion)) {
       // Go through her guard: stand right in her lane (a Winion in the way just eats one
       // ball, and the next one gets through); a crawling Witch cannot step out of it
@@ -1426,22 +1439,26 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         (x) => x > laneMin + 1 && x < laneMax - 1,
       );
       desiredX = lanes.reduce((best, x) => (Math.abs(x - ai.x) < Math.abs(best - ai.x) ? x : best), opponent.x);
-    } else if ((aiLoadout.E === 'sunray' || aiLoadout.E === 'gods_hand') && ai.ultCooldown <= 0 && !myCastLock) {
-      // Line up the Sunray / God's Hand (lining up near an edge turns it into the wall punch);
-      // the fist lands late, so God's Knight leads them
-      desiredX = aiLoadout.E === 'gods_hand' ? opponent.x + opponent.vx * GODS_HAND_TELEGRAPH_SEC * 0.7 : opponent.x;
+    } else if (aiLoadout.E === 'sunray' && ai.ultCooldown <= 0 && !myCastLock) {
+      desiredX = opponent.x;
+    } else if (aiLoadout.E === 'gods_hand' && ai.ultCooldown <= 0 && !myCastLock && (gkPlan.windowOpen || desperate)) {
+      // Line up the tactical God's Hand (wall seal, edge punch, sword pinch, or vulnerable target)
+      desiredX = gkPlan.aimX;
     } else if (opponentPinned) {
       // They can't step aside: stand in their lane, so every straight shot goes at them
       desiredX = opponent.x + opponent.vx * 0.3;
-    }
-    if (classicTradeAllowed && !opponentAirborne && !skellyHandsBusy(ai)) {
-      if (ai.qCooldown <= 0 && ai.throwLockout <= 0 && state.tick > 24) {
-        // Step into the opponent's lane before taking the next Q, instead of spending pressure
-        // shots from a bad angle.
+    } else if (classicNeutralTrade && !opponentAirborne && !skellyHandsBusy(ai)) {
+      const throwReady =
+        (ai.qCooldown <= 0 || (aiLoadout.W === 'yarnball' && ai.wCooldown <= 0)) &&
+        ai.throwLockout <= 0 &&
+        state.tick > 24;
+      if (throwReady) {
+        // Step into the opponent's lane before taking the next manual throw, instead of spending
+        // pressure shots from a bad angle.
         desiredX = opponent.x + opponent.vx * 0.18;
-      } else if (ai.qCooldown > 0) {
-        // After the throw, break the lane while Q reloads. Prefer the side with room so a later
-        // ready Q naturally starts another attack-and-reposition cycle.
+      } else {
+        // After throwing, break the lane while manual throws reload. Prefer the side with room so
+        // the next ready throw naturally starts another attack-and-reposition cycle.
         const retreatDistance = ai.radius + opponent.radius + 1.05;
         let retreatSide: -1 | 1 = aiTeam === 0 ? -1 : 1;
         const retreatX = opponent.x + retreatSide * retreatDistance;
@@ -1449,11 +1466,16 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         desiredX = opponent.x + retreatSide * retreatDistance;
       }
     }
-    // Keep off the walls (cornered = no dodge room) unless hiding from a Sunray on purpose
-    const wallPad = opponent.sunrayTimer > 0 ? 0.35 : 1.0;
+    // Keep off the walls (cornered = no dodge room) unless hiding from a Sunray or aiming an Edge Punch
+    const wallPad =
+      (opponent.sunrayTimer > 0 && !punishesRootedSun) ||
+      (aiLoadout.E === 'gods_hand' && ai.ultCooldown <= 0 && gkPlan.edgeAim)
+        ? 0.35
+        : 1.0;
     let targetX = Math.max(laneMin + wallPad, Math.min(laneMax - wallPad, desiredX));
-    // Never stand in an enemy Yarn Patch: out by its nearer edge on the court
+    // Never stand in an enemy Yarn Patch or Mud Puddle: out by its nearer edge on the court
     if (yarnPatch !== null) targetX = yarnPatchExitX(yarnPatch, ai.x, targetX, laneMin + 0.35, laneMax - 0.35);
+    if (mudPuddle !== null) targetX = mudPuddleExitX(mudPuddle, ai.x, targetX, laneMin + 0.35, laneMax - 0.35);
     // Never walk into the lane of an incoming ball (that is what made the AI jitter, or run
     // into a ball on the way somewhere): a lane between us and the spot we want means stop
     // short of it on this side, a Hellfire gap included; standing in one, with the spot we
@@ -1463,10 +1485,12 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     for (const r of laneReads) {
       if (!r.latched && r.tta < 2) lanes.push([r.arrivalX - r.half - 0.15, r.arrivalX + r.half + 0.15]);
     }
-    // ...nor across an enemy Yarn Patch (standing in one, the way out is set above)
+    // ...nor across an enemy Yarn Patch or Mud Puddle (standing in one, the way out is set above)
     const inPatch = yarnPatch !== null && ai.x > yarnPatch.a && ai.x < yarnPatch.b;
     if (yarnPatch !== null && !inPatch) lanes.push([yarnPatch.a, yarnPatch.b]);
-    if (laneReads.length > 0 || (yarnPatch !== null && !inPatch)) {
+    const inMud = mudPuddle !== null && ai.x > mudPuddle.a && ai.x < mudPuddle.b;
+    if (mudPuddle !== null && !inMud) lanes.push([mudPuddle.a, mudPuddle.b]);
+    if (laneReads.length > 0 || (yarnPatch !== null && !inPatch) || (mudPuddle !== null && !inMud)) {
       lanes.sort((x, y) => x[0] - y[0]);
       let merged = 0;
       for (const lane of lanes) {
@@ -1549,15 +1573,32 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     slapEscapeX === null &&
     !runsBarrage &&
     !skeletonReads.some((skel) => skel.latched || skel.tta < 0.45);
+  const mudExitX =
+    mudPuddle === null
+      ? null
+      : mudPuddleExitX(mudPuddle, ai.x, ai.x, laneMin + 0.35, laneMax - 0.35);
+  const mudEscapeDirection = mudExitX === null ? 0 : Math.sign(mudExitX - ai.x);
+  const mudExitDistance = mudExitX === null ? 0 : Math.abs(mudExitX - ai.x);
+  const mudEscapeUrgent =
+    mudPuddle !== null &&
+    ai.x > mudPuddle.a &&
+    ai.x < mudPuddle.b &&
+    mudEscapeDirection !== 0 &&
+    mudExitDistance > 0.12 &&
+    primaryThreat === null &&
+    !inBeam &&
+    handEscapeX === null &&
+    swordHazardX === null &&
+    slapEscapeX === null &&
+    !runsBarrage &&
+    !skeletonReads.some((skel) => skel.latched || skel.tta < 0.45);
   if (patchEscapeUrgent) moveX = patchEscapeDirection;
+  else if (mudEscapeUrgent) moveX = mudEscapeDirection;
 
   // Smooth the steering so the AI never flickers left/right ("blur"): ease from the speed it
   // is already moving at toward the wanted direction. Genuine emergencies react quickly;
   // everything else takes a few ticks, so a flip-flopping wish averages out to a calm drift.
   {
-    // Measure against the speed she can actually reach right now (slows / digesting / casts)
-    const reachable = Math.max(0.01, currentMoveSpeed(ai));
-    const current = Math.max(-1, Math.min(1, ai.vx / reachable));
     // Running toward the lane of a ball that is on its way: brake now, not in a gentle glide
     // (gliding on is how the AI ran into balls it had already stepped away from)
     const brakeForLane = threats.some(
@@ -1576,9 +1617,11 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
       // homingRunDir !== null || (Homing Ball retired (archived in skillBank.ts))
       swordHazardX !== null ||
       patchEscapeUrgent ||
+      mudEscapeUrgent ||
       (skeletonEscape !== null && laneReads.length > 0 && (laneReads[0].latched || laneReads[0].tta < 0.5));
-    moveX = current + (moveX - current) * (urgent ? URGENT_STEER_EASE : 0.12);
-    if (Math.abs(moveX) < 0.05) moveX = 0;
+    if (trace) trace.want = moveX;
+    // (measured against the speed we can actually reach right now: slows / digesting / casts)
+    moveX = easeStick(moveX, ai.vx, currentMoveSpeed(ai), urgent);
   }
 
   // Non-leap ultimates: warrior-specific triggers instead of reactive leaps
@@ -1627,12 +1670,14 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         break;
       }
       case 'tentacle_slap': {
-        // Tentacle Slap: cast from the slap lane (on them, or just off center on their side
-        // so the sweep covers that whole half), never into an airborne target
+        // Tentacle Slap: its extending whip follows Hentopius's x for 0.85s, so cast once near
+        // their predicted lane (wider on a pinned target) and steer onto them as it winds out
         if (!ready || mySlap !== null || opponentAirborne) break;
-        const wallStuns = tentacleWouldBeStunnedByWall(state, ai, hentopiusSlapX, opponent.z);
+        const slapLeadX = opponent.x + opponent.vx * 0.22;
+        const slapWindow = (opponentPinned ? 0.95 : 0.72) + targetHalf;
+        const wallStuns = tentacleWouldBeStunnedByWall(state, ai, ai.x, opponent.z);
         useUlt =
-          Math.abs(ai.x - hentopiusSlapX) < 0.3 &&
+          Math.abs(ai.x - slapLeadX) < slapWindow &&
           !imminentHit &&
           !wallStuns &&
           foeReflector === null &&
@@ -1642,21 +1687,24 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
       }
       case 'speed_of_sound': {
         // Speed of Sound is hold-to-charge: he crawls while charging, and the run lasts as long
-        // as E was held (at least SOS_MIN_CHANNEL_SEC, or it fizzles). The cramp after it is
-        // the same either way, so a short run is only worth it to get out of trouble.
+        // as E was held (at least SOS_MIN_CHANNEL_SEC, or it fizzles at zero cooldown cost).
         const hitSoon = primaryThreat !== null && primaryThreat.timeToArrival < 0.6;
-        // Danger right now: a Sunray on him, a ball about to land, a slap / God's Hand coming
-        const danger = inBeam || hitSoon || slapIncoming || handEscapeX !== null;
+        const skelLatchOrClose =
+          !ai.quickStepArmed && skeletonReads.some((skel) => skel.latched || skel.tta < 0.45);
+        // Danger right now: a Sunray on him, a ball about to land, a slap / God's Hand / skeleton coming
+        const danger = inBeam || hitSoon || slapIncoming || handEscapeX !== null || skelLatchOrClose;
         // Low enough that death is close: a short run is all it takes to get away
         const lowCap = Math.max(25, ai.maxHp * 0.3);
         const lowHp = ai.hp <= lowCap;
-        // Trouble worth cutting the charge short for: the big hits, or a ball that would put
-        // him in (or deeper into) the danger zone. A plain ball at healthy HP is tanked.
+        // Trouble worth cutting a >= 1.0s charge short for (launches supersonic immediately, breaking
+        // skeleton latches and outrunning beams/slaps/fists)
         const hurts =
           inBeam ||
+          (opponent.sunrayTimer > 0 && !ai.quickStepArmed) ||
           slapIncoming ||
           handEscapeX !== null ||
-          (hitSoon && primaryThreat !== null && ai.hp - primaryThreat.proj.damage <= lowCap);
+          skelLatchOrClose ||
+          (hitSoon && primaryThreat !== null && !ai.quickStepArmed && ai.hp - primaryThreat.proj.damage <= lowCap);
         if (ai.sosChanneling) {
           // Each charge picks its own length (weaker AIs settle for shorter runs on average)
           const chargeStart = state.tick - Math.round(ai.sosCharge * 60);
@@ -1666,25 +1714,34 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
           // In trouble: go the moment the charge counts (human error: weaker AIs notice late)
           const noticed = tickNoise(state.tick >> 3, 117) < 0.35 + tune.leapAccuracy * 0.65;
           if (hurts && noticed && ai.sosCharge >= SOS_MIN_CHANNEL_SEC) holdFor = 0;
-          // About to die before the charge even counts: drop it (it fizzles, no cooldown) and
-          // dodge on foot instead
+          // Before SOS_MIN_CHANNEL_SEC, releasing fizzles at zero cooldown cost: drop the 50% crawl
+          // right away against God's Hand, Sunray, an un-guarded Slap, latching skeletons, or heavy hits
           const untilMin = Math.max(0, SOS_MIN_CHANNEL_SEC - ai.sosCharge);
           const incoming =
             (inBeam ? (SUNRAY_TICK_DAMAGE / SUNRAY_TICK_SEC) * untilMin : 0) +
-            (primaryThreat !== null && primaryThreat.timeToArrival < untilMin ? primaryThreat.proj.damage : 0);
-          const bail = untilMin > 0 && incoming >= ai.hp && noticed;
+            (!ai.quickStepArmed && primaryThreat !== null && primaryThreat.timeToArrival < untilMin
+              ? primaryThreat.proj.damage + ai.inkStacks
+              : 0);
+          const freeCancelHazard =
+            handEscapeX !== null ||
+            inBeam ||
+            (slapIncoming && !ai.quickStepArmed) ||
+            (!ai.quickStepArmed && skeletonReads.some((skel) => skel.latched || skel.tta < untilMin + 0.25));
+          const bail = untilMin > 0 && noticed && (freeCancelHazard || incoming >= Math.min(ai.hp, 20));
           // A ball he can't crawl out of but can run out of: let go just in time (a charge that
           // counts goes supersonic, a short one fizzles at no cost) and run
           const runFor = dropCrawl && noticed;
           useUlt = !bail && !runFor && ai.sosCharge < holdFor;
         } else {
-          // Crawling while charging: only start when nothing is about to hit him, and not in
-          // reach of a Sunray that is up (human error: weaker AIs start anyway)
+          // Crawling while charging: only start when nothing is about to hit or latch onto him,
+          // and not right before an enemy Sunray comes off cooldown
+          const skelApproaching =
+            !ai.quickStepArmed && skeletonReads.some((skel) => skel.latched || skel.tta < 1.3);
           const calm =
-            (primaryThreat === null || primaryThreat.timeToArrival > 1.1) && !danger;
+            (primaryThreat === null || primaryThreat.timeToArrival > 1.1) && !danger && !skelApproaching && !crawlTrap;
           const sunrayRisk =
             opponent.warriorId === 'sun' &&
-            (opponent.sunrayTimer > 0 || (opponent.ultCooldown <= 0.5 && dxToOpponent < 2.8));
+            (opponent.sunrayTimer > 0 || (opponent.ultCooldown <= 1.3 && dxToOpponent < 3.2));
           const careless = tickNoise(state.tick >> 5, 119) < tune.badTiming;
           // A raging Boar too late in his Rage to break: save the run for when he is home
           const rageWasted = enemyRaging && !meltsRage;
@@ -1715,44 +1772,54 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         break;
       }
       case 'gods_hand': {
-        // God's Hand: aligned for the slam, or at an edge while they hug that edge (2-unit punch)
-        // The fist lands GODS_HAND_TELEGRAPH_SEC after the cast: line it up on where they are heading
-        const slamAt = opponent.x + opponent.vx * GODS_HAND_TELEGRAPH_SEC * 0.7;
-        // (its edge zone and punch spot keep their place by the walls of a wider court, as the sim's do)
+        // God's Hand: full-speed cast (locks Q/W for GODS_HAND_CAST_SEC), hits airborne targets too
+        // (swatting Cat out of Cat Leap), cancels channels (Sunray, Requiem, Speed of Sound charge),
+        // and seals wall / sword escapes via gkPlan.
         const edgeX = courtLandmarkX(GODS_HAND_EDGE_X, court);
-        const slamLined = Math.abs(ai.x) < edgeX && Math.abs(ai.x - slamAt) < GODS_HAND_RADIUS + opponent.radius * 0.3;
         const punchX = ai.x < 0 ? -courtLandmarkX(GODS_HAND_PUNCH_X, court) : courtLandmarkX(GODS_HAND_PUNCH_X, court);
         const predictedX = opponent.x + opponent.vx * 0.3;
+        const slamLined =
+          Math.abs(ai.x) < edgeX &&
+          Math.abs(ai.x - gkPlan.aimX) < GODS_HAND_RADIUS * 0.55 + opponent.radius * 0.35;
         const edgePunch =
           Math.abs(ai.x) >= edgeX &&
           Math.abs(opponent.x - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6 &&
           Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.6;
-        // A slowed target cannot sidestep the fist: slam a bit more loosely
-        const crawling = isSlowed(opponent, foeHooks) && Math.abs(ai.x) < edgeX && dxToOpponent < GODS_HAND_RADIUS + opponent.radius;
+        const crawling =
+          isGodsHandVulnerable(state, opponent) &&
+          Math.abs(ai.x) < edgeX &&
+          dxToOpponent < GODS_HAND_RADIUS + opponent.radius * 0.85;
         // Trap set (sword planted at the far wall): punch once they are in the edge zone
         const trapPunch =
           gkPunchX !== null &&
           Math.abs(ai.x) >= edgeX &&
           Math.abs(predictedX - punchX) <= GODS_HAND_PUNCH_HALF_WIDTH + opponent.radius * 0.8;
+        // Only hold for defense if casting would lock out a needed Divine Aegis right as an unavoidable ball arrives
+        const needsAegisNow =
+          myBlocker === null &&
+          ai.wCooldown <= GODS_HAND_CAST_SEC &&
+          primaryThreat !== null &&
+          !primaryThreat.proj.unblockableByShield &&
+          dodgeFails &&
+          primaryThreat.timeToArrival < GODS_HAND_CAST_SEC + 0.1;
         // A raging Boar: the hand barely dents his Rage shield - parry his mud back into him
         // instead, and only follow up with the hand once a parried ball has cracked the shield,
-        // while he holds the line and the fist still lands before the Rage runs out (after that
-        // he dashes home immune: save it for him swollen at home)
+        // while he holds the line and the fist still lands before the Rage runs out
         const rageHold =
           enemyRaging &&
-          (opponent.boarRageShield >= BOAR_RAGE_SHIELD - 1e-6 ||
+          (opponent.boarRageShield >= rageArmorOf(opponent) - 1e-6 ||
             !boarHolding ||
             rageLeft < GODS_HAND_TELEGRAPH_SEC + 0.15);
+        const optimistic = tickNoise(state.tick >> 5, 79) < tune.badTiming;
+        const worthCasting = gkPlan.windowOpen || trapPunch || edgePunch || desperate || optimistic;
         useUlt =
           ready &&
           !rageHold &&
           !myCastLock &&
-          // Casting roots him for ~1s: not with a ball on the way (human error: sometimes anyway)
-          (threats.length === 0 || tickNoise(state.tick >> 5, 79) < tune.badTiming * 0.5) &&
-          // Setting the trap: save the hand for the edge punch (a slowed target is still fair game)
-          (gkPlantX !== null || gkPunchX !== null ? trapPunch || crawling : slamLined || edgePunch || crawling) &&
+          !needsAegisNow &&
+          worthCasting &&
+          (gkPlantX !== null ? trapPunch || crawling : slamLined || edgePunch || trapPunch || crawling) &&
           !imminentHit &&
-          !opponentAirborne &&
           skillRoll(37);
         break;
       }
@@ -1778,11 +1845,12 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
         const lethalInbound = threats.some(
           (t) => t.timeToArrival < 0.9 && (t.proj.pierce === true || t.proj.damage >= ai.hp),
         );
-        // Place the circle as soon as it is safe; its cooldown starts immediately and the
-        // circle remains active while she dodges outside it.
+        // Place the circle as soon as it is safe (hold during an enemy Speed of Sound barrage when
+        // she must sprint court-to-court anyway); its cooldown starts immediately.
         const laneSkillCasting = laneSkillReady && laneSkillActive;
         useUlt =
           ready &&
+          opponent.speedOfSoundTimer <= 0 &&
           !unblockable &&
           !lethalInbound &&
           !laneSkillCasting &&
@@ -1888,19 +1956,20 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     !handsBusy &&
     canThrow &&
     ai.qCooldown <= 0 &&
-    // (Skeleton Ball is a plain straight throw: aimed like any ball, since a miss lets out no Skeleton)
+    // (Skeleton Ball is a plain straight throw: aimed like any ball, since a miss lets out no Skeleton;
+    // raging Boar's Mud Throw aims itself at the opponent from any lane)
     (aiLoadout.Q === 'sacred_sword'
-      ? // Sacred Sword (3.5s cooldown): aim it where they are heading, not just anywhere
+      ? // Sacred Sword (2.0s cooldown): aim it where they are heading, not just anywhere
         Math.abs(opponent.x + opponent.vx * 0.35 - ai.x) < tune.aimTolerance * 0.75 || pressureTick || gkPlantX !== null
-      : aligned || pressureShot || supersonic || ritualShot) &&
+      : aligned || pressureShot || supersonic || ritualShot || aiHud.boarRaging) &&
     // God's Knight trap: hold the sword until he is at the plant spot
     (gkPlantX === null || Math.abs(ai.x - gkPlantX) < 0.45);
   const sinceQ = CLASSIC_ATTACK_COOLDOWN - ai.qCooldown;
   const wReady = ai.wCooldown <= 0 && state.tick > 24;
   let secondaryW = canThrow && wReady && aligned;
   if (aiLoadout.W === 'yarnball') {
-    // Yarnball: her second ball, thrown off cooldown alongside the Hairball
-    secondaryW = canThrow && wReady;
+    // Yarnball: her second straight-line ball, aimed at the opponent just like Hairball
+    secondaryW = canThrow && wReady && (aligned || pressureShot);
   } else if (aiLoadout.W === 'solar_wind') {
     // Solar Wind: it waits for the first ball, so arm it whenever it is ready
     secondaryW = wReady && !ai.sunWindArmed;
@@ -1915,20 +1984,15 @@ function scriptedAiInputRaw(state: Readonly<GameState>, aiTeam: Team, tune: Read
     // limit), so arm it whenever W is off cooldown and it is not already armed
     secondaryW = wReady && quickStepArmPress(state, aiTeam);
   } else if (aiLoadout.W === 'soul_siphon') {
-    // Soul Siphon (Classic; Standard's fires by itself): grab an active enemy Sunray in reach
-    // at any HP, once he has reacted to it
+    // Soul Siphon (Classic; Standard's fires by itself): arm slightly ahead of an active enemy
+    // Sunray or incoming meal so it triggers on contact without keeping Siphon armed on an empty court
     const rayAge = SUNRAY_DURATION_SEC - opponent.sunrayTimer;
-    const grabRay = findSunrayGulpTarget(ai, opponent) !== null && rayAge >= tune.noticeDelay * 1.5;
-    // A ball only when eating it beats dodging it (every soul also makes him bigger, an easier
-    // target): it is about to hit and he can't step out of it in time, or he is low - or it
-    // is a big one coming his way (a Sacred Sword: its pierce and the plant it leaves; a
-    // raging Boar's boulder), worth more than the size. Eating every ball
-    // in reach was tested and is worse. While saving Siphon for a Sunray it takes both dodge
-    // failing and low HP. Human error: weaker AIs eat greedily. The cast eats the nearest meal,
-    // and now sends any skeleton meal straight to heaven.
+    const grabRay =
+      findSunrayGulpTarget(ai, opponent, SIPHON_CLASSIC_RAY_ARM_RANGE, wallHalf) !== null &&
+      rayAge >= tune.noticeDelay * 1.5;
     let eatBall = false;
     const yarnCat = opponent.warriorId === 'cat' ? opponent : undefined;
-    const siphonMeal = findSiphonMeal(ai, state.projectiles, state.skeletons, SIPHON_RANGE, yarnCat);
+    const siphonMeal = findSiphonMeal(ai, state.projectiles, state.skeletons, SIPHON_CLASSIC_ARM_RANGE, yarnCat);
     const meal = siphonMeal?.proj ?? null;
     const eatSkeleton =
       !reserveSiphon && siphonMeal !== null && siphonMeal !== undefined && siphonMeal.skel !== null;

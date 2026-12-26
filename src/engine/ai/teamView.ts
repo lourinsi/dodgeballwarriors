@@ -63,8 +63,7 @@ function slotMemory(state: Readonly<GameState>, slot: FighterId): SlotViewMemory
  * own attack is on us right now (teamTactics.threatOnSelf: a beam on us, a Rage or barrage aimed at
  * us, a Yarn Patch under us), so the 1v1 AI reads it and gets out of it. Otherwise the best
  * teamFoeScore: the nearest (the sim's own pick, and all Chill does), pulled at higher difficulties
- * toward the enemy our teammate is on, a weak one and a pinned one; we stay on the enemy we are
- * already on unless another scores AI_TARGET_SWITCH_MARGIN better.
+ * toward a weak one and a pinned one; we stay on the enemy we are already on unless another scores AI_TARGET_SWITCH_MARGIN better.
  */
 function pickFoe(
   state: Readonly<GameState>,
@@ -81,12 +80,10 @@ function pickFoe(
     if (threat) {
       foe = threat;
     } else {
-      const ally = teammateOf(fighters, self);
-      const allyFoeSlot = ally && ally.hp > 0 ? (viewMemory.get(state.winions)?.get(ally.id)?.foeSlot ?? null) : null;
       let bestScore = Infinity;
       for (const enemy of fighters) {
         if (enemy.team === self.team || enemy.hp <= 0) continue;
-        const score = teamFoeScore(state, self, enemy, allyFoeSlot, difficulty);
+        const score = teamFoeScore(state, self, enemy, difficulty);
         if (score < bestScore) {
           bestScore = score;
           foe = enemy;
@@ -94,7 +91,7 @@ function pickFoe(
       }
       const locked = memory.foeSlot === null ? null : fighters[memory.foeSlot];
       if (locked && locked !== foe && locked.hp > 0 && locked.team !== self.team) {
-        if (bestScore > teamFoeScore(state, self, locked, allyFoeSlot, difficulty) - AI_TARGET_SWITCH_MARGIN) foe = locked;
+        if (bestScore > teamFoeScore(state, self, locked, difficulty) - AI_TARGET_SWITCH_MARGIN) foe = locked;
       }
     }
   }

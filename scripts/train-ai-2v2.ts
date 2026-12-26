@@ -31,7 +31,13 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
-import { computeAiInput, computeHeuristicAiInput, computeTeacherAiInput } from '../src/engine/ai';
+import {
+  computeAiInput,
+  computeHeuristicAiInput,
+  computeTeacherAiInput,
+  computeTeacherLabel,
+  type SteerTrace,
+} from '../src/engine/ai';
 import { buildObservation, captureWorld, OBS_SIZE, WORLD_SIZE } from '../src/engine/ai/observation';
 import {
   decodeNet,
@@ -269,6 +275,7 @@ export function collectTeamSamples(jobs: readonly TeamCollectJob[], stride: numb
     const classic = job.mode === 'classic';
     const rng = mulberry32(job.noiseShift ^ 0x5bd1e995);
     const lastButtons = [0, 0, 0, 0];
+    const trace: SteerTrace = { want: 0 };
     playTeamMatch(job, (state) =>
       state.fighters.map((self, slot) => {
         if (self.hp <= 0) return createEmptyPlayerInput();
@@ -280,7 +287,8 @@ export function collectTeamSamples(jobs: readonly TeamCollectJob[], stride: numb
         const raw = actorInput(actor, view, team);
         const input = teamTacticsInput(state, view, self, view.fighters[team === 0 ? 1 : 0], raw, level);
         // The label: the teacher on the same view (team play goes over a network the same way)
-        const teacher = actor.kind === 'teacher' ? raw : computeTeacherAiInput(view, team);
+        // (its stick is where it wants to go, before the easing: tactics.easeStick)
+        const teacher = computeTeacherLabel(view, team, trace);
         const buttons = (teacher.ult ? 1 : 0) | (classic && teacher.q ? 2 : 0) | (classic && teacher.w ? 4 : 0);
         const changed = buttons !== lastButtons[slot];
         const onset = (buttons & ~lastButtons[slot]) !== 0;
@@ -291,7 +299,7 @@ export function collectTeamSamples(jobs: readonly TeamCollectJob[], stride: numb
           buildObservation(view, team, world, obs);
           let builder = builders.get(self.warriorId);
           if (!builder) builders.set(self.warriorId, (builder = new SampleBuilder()));
-          builder.push(obs, teacher.moveX, buttons | (classic ? 8 : 0), (onset ? ONSET_WEIGHT : 1) / keep);
+          builder.push(obs, trace.want, buttons | (classic ? 8 : 0), (onset ? ONSET_WEIGHT : 1) / keep);
         }
         return input;
       }),
@@ -522,10 +530,12 @@ export function flatOf(net: PolicyNet): Float32Array {
   return flat;
 }
 
+/** A weights file's networks (null: none, or older ones whose stick means something else: npm run train again) */
 function readWeights(file: string): TrainedWeightsFile | null {
   if (!existsSync(file)) return null;
   const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<TrainedWeightsFile>;
   if (parsed.version !== 2 || parsed.inputSize !== OBS_SIZE || parsed.outputs !== POLICY_OUTPUTS || !parsed.warriors) return null;
+  if (parsed.steer !== 'want') return null;
   return parsed as TrainedWeightsFile;
 }
 
@@ -551,6 +561,7 @@ export function teamWeightsFile(nets: FlatNets, hidden: number, note: string): T
     inputSize: OBS_SIZE,
     hidden,
     outputs: POLICY_OUTPUTS,
+    steer: 'want',
     warriors: Object.fromEntries(Object.entries(nets).map(([id, flat]) => [id, encodeNet(flat)])),
   };
 }
@@ -772,7 +783,7 @@ export async function main(argv: string[]): Promise<number> {
   const opts = options;
   const base = readWeights(opts.from);
   if (!base && opts.init !== 'random') {
-    console.error(red(`Error: ${opts.from} has no usable 1v1 networks (npm run train first, or --init random)`));
+    console.error(red(`Error: ${opts.from} has no usable 1v1 networks, or older ones (npm run train first, or --init random)`));
     return 1;
   }
   const duos = rosterDuos(opts.warriors).length;

@@ -27,7 +27,7 @@ import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
-import { computeHeuristicAiInput, computeTeacherAiInput } from '../src/engine/ai';
+import { computeHeuristicAiInput, computeTeacherAiInput, computeTeacherLabel, type SteerTrace } from '../src/engine/ai';
 import { buildObservation, captureWorld, OBS_SIZE, WORLD_SIZE } from '../src/engine/ai/observation';
 import {
   encodeNet,
@@ -227,7 +227,7 @@ export interface Samples {
   count: number;
   /** count x OBS_SIZE, value * OBS_QUANT */
   obs: Int16Array;
-  /** The teacher's stick (-1..1) */
+  /** Where the teacher's stick wants to go (-1..1; the easing there is no network's job: tactics.easeStick) */
   move: Float32Array;
   /** Teacher held E / Q / W (bits 0 / 1 / 2); bit 3 = Classic */
   buttons: Uint8Array;
@@ -294,6 +294,7 @@ function collect(jobs: CollectJob[], flatNets: FlatNets | null, stride: number):
   const builders = new Map<string, SampleBuilder>();
   const world = new Float32Array(WORLD_SIZE);
   const obs = new Float32Array(OBS_SIZE);
+  const trace: SteerTrace = { want: 0 };
   for (const job of jobs) {
     const classic = job.mode === 'classic';
     const rng = mulberry32(job.noiseShift ^ 0x5bd1e995);
@@ -301,7 +302,7 @@ function collect(jobs: CollectJob[], flatNets: FlatNets | null, stride: number):
     playMatch(job.warriors, job.mode, job.noiseShift, (view) => {
       const out: PlayerInput[] = [];
       for (const team of [0, 1] as Team[]) {
-        const teacher = computeTeacherAiInput(view, team);
+        const teacher = computeTeacherLabel(view, team, trace);
         const buttons = (teacher.ult ? 1 : 0) | (classic && teacher.q ? 2 : 0) | (classic && teacher.w ? 4 : 0);
         const changed = buttons !== lastButtons[team];
         const onset = (buttons & ~lastButtons[team]) !== 0;
@@ -313,7 +314,7 @@ function collect(jobs: CollectJob[], flatNets: FlatNets | null, stride: number):
           buildObservation(view, team, world, obs);
           let builder = builders.get(me.warriorId);
           if (!builder) builders.set(me.warriorId, (builder = new SampleBuilder()));
-          builder.push(obs, teacher.moveX, buttons | (classic ? 8 : 0), (onset ? ONSET_WEIGHT : 1) / keep);
+          builder.push(obs, trace.want, buttons | (classic ? 8 : 0), (onset ? ONSET_WEIGHT : 1) / keep);
         }
         out.push(actorInput(job.actors[team], view, team, teacher, nets));
       }
@@ -858,6 +859,7 @@ export async function main(argv: string[]): Promise<number> {
       inputSize: OBS_SIZE,
       hidden: opts.hidden,
       outputs: POLICY_OUTPUTS,
+      steer: 'want',
       warriors: Object.fromEntries(warriors.map((id) => [id, encodeNet(finalNets[id])])),
     };
     writeFileSync(opts.out, `${JSON.stringify(file, null, 2)}\n`, 'utf8');

@@ -926,6 +926,76 @@ function printReport(results: MatchResult[], options: SimOptions): void {
     // Each mode's own grid is already in its section: only the grand total here
     printScope('MODE', perMode, total, warriors, false, noPerfect);
   }
+
+  printAnomalyAudit(results, options);
+}
+
+/**
+ * Automatic AI health & consistency check across every simulated (mode, difficulty, warrior) cell:
+ * flags ability droughts (<0.5 specials/game, or <2.0 throws/game in Classic), damage droughts
+ * (<20 dmg/game), extreme difficulty win-rate collapses/spikes (<15% or >85% over >=20 games),
+ * and large Auto-vs-Classic mode swings (>=22 pts on the same difficulty over >=20 games).
+ */
+function printAnomalyAudit(results: MatchResult[], options: SimOptions): void {
+  const { modes, difficulties, warriors } = options;
+  const findings: Array<[string, string, string]> = [];
+  const byCell = new Map<string, WarriorTally>();
+  for (const mode of modes) {
+    for (const difficulty of difficulties) {
+      const slice = results.filter((m) => m.mode === mode && m.difficulty === difficulty);
+      const tallies = tallyWarriors(slice, warriors);
+      for (const id of warriors) {
+        const t = tallies.get(id)!;
+        if (t.games === 0) continue;
+        byCell.set(`${mode}:${difficulty}:${id}`, t);
+        const label = `${modeLabel(mode)} · ${difficulty}`;
+        const specialsPerG = t.specials / t.games;
+        const throwsPerG = t.throws / t.games;
+        const damagePerG = t.damage / t.games;
+        const rate = t.wins / t.games;
+        if (specialsPerG < 0.5) {
+          findings.push([warriorName(id), label, yellow(`Low ability usage: ${specialsPerG.toFixed(2)} specials/game`)]);
+        }
+        if (mode === 'classic' && id !== 'skelly_belly' && throwsPerG < 2.0) {
+          findings.push([warriorName(id), label, yellow(`Low throw volume: ${throwsPerG.toFixed(1)} throws/game`)]);
+        }
+        if (damagePerG < 20) {
+          findings.push([warriorName(id), label, yellow(`Low damage output: ${damagePerG.toFixed(1)} dmg/game`)]);
+        }
+        if (t.games >= 20 && (rate < 0.15 || rate > 0.85)) {
+          const tag = rate < 0.15 ? red(`Win-rate collapse: ${Math.round(rate * 100)}%`) : yellow(`Win-rate spike: ${Math.round(rate * 100)}%`);
+          findings.push([warriorName(id), label, `${tag} (${t.wins}-${t.losses}-${t.draws})`]);
+        }
+      }
+    }
+  }
+  if (modes.includes('standard') && modes.includes('classic')) {
+    for (const difficulty of difficulties) {
+      for (const id of warriors) {
+        const autoT = byCell.get(`standard:${difficulty}:${id}`);
+        const classicT = byCell.get(`classic:${difficulty}:${id}`);
+        if (!autoT || !classicT || autoT.games < 20 || classicT.games < 20) continue;
+        const autoRate = autoT.wins / autoT.games;
+        const classicRate = classicT.wins / classicT.games;
+        const gap = Math.round((classicRate - autoRate) * 100);
+        if (Math.abs(gap) >= 22) {
+          findings.push([
+            warriorName(id),
+            `Mode parity · ${difficulty}`,
+            yellow(`Auto ${Math.round(autoRate * 100)}% vs Classic ${Math.round(classicRate * 100)}% (${gap > 0 ? `+${gap}` : gap} pts)`),
+          ]);
+        }
+      }
+    }
+  }
+
+  printSection('AI HEALTH & ANOMALY AUDIT', `${num(warriors.length)} warriors · ${modes.map(modeLabel).join(' + ')} · ${difficulties.join(', ')}`);
+  if (findings.length === 0) {
+    console.log();
+    console.log(`  ${green('✓')} No ability droughts, throw-accuracy collapses, or extreme mode/difficulty outliers detected.`);
+  } else {
+    printTable(['WARRIOR', 'SLICE', 'FINDING'], findings);
+  }
 }
 
 const modeTitle = (mode: GameplayMode) => (mode === 'standard' ? 'AUTO (STANDARD)' : 'CLASSIC');

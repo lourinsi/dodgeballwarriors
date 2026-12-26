@@ -125,7 +125,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'AEGIS',
     icon: '🛡️',
-    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry (it breaks early once it has blocked ${GK_PARRY_MAX_HITS} hits, the first one included): projectiles and Hellfire Firestorm columns are parried diagonally across the court, away from the side you stand on, flipping ownership and bouncing off the side walls. The shield also blocks a Sunray (knocking the beam just off you) and a Tentacle Slap. Skelly Belly skeletons activate the parry and are sent to heaven when they reach you, without counting as parry hits. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
+    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry (it breaks early once it has blocked ${GK_PARRY_MAX_HITS} hits, the first one included): projectiles and Hellfire Firestorm columns are parried diagonally across the court, away from the side you stand on, flipping ownership and bouncing off the side walls (touching Hellfire still sets you burning). The shield also blocks a Sunray (knocking the beam just off you) and a Tentacle Slap. Skelly Belly skeletons activate the parry and are sent to heaven when they reach you, without counting as parry hits. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
     maxCooldown: GK_AEGIS_COOLDOWN_SEC,
     armed: DIVINE_AEGIS_ARMED,
     onUse: raiseAegis,

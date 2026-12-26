@@ -121,14 +121,16 @@ export function App() {
       visible: boolean,
       caption: string | null,
       armor: number,
+      armorMax: number,
       shield: number,
+      shieldMax: number,
       hold: string | null,
       holdKind: OverheadHoldKind | null,
       captionTone: OverheadCaptionTone | null,
     ) => {
       const el = overheadRefs.current[slot];
       if (el) {
-        paintOverheadPlate(el, { px, py, hp, maxHp, ultReady, visible, caption, captionTone, armor, shield, hold, holdKind });
+        paintOverheadPlate(el, { px, py, hp, maxHp, ultReady, visible, caption, captionTone, armor, armorMax, shield, shieldMax, hold, holdKind });
       }
     },
     [],

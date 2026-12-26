@@ -13,7 +13,13 @@ import type {
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (15: snapshots gained mudPuddles, fighters inMudPuddle, inkSlowHeld, rageHeldSlow and rageHeldStagger, projectiles leavesMud and events 'mud_puddle' and
+ * (20: fighters dropped hellfireBurnKind, a Flicked Hellfire column lighting the same linger burn as any other;
+ * 19: a Boar with Iron Hide on stands a step ahead of his baseline (same shape, but older peers would play him
+ * on it);
+ * 18: Boar fighters gained boarArmorBonus, his extra armor in a 2v2 or in Classic;
+ * 17: fighters dropped rageHeldSlow / rageHeldStagger, a Rage or Cat Leap ending temporary slows for good;
+ * 16: fighters gained inHellfire and hellfireBurnKind, Hellfire burning on for a while after a fighter leaves it;
+ * 15: snapshots gained mudPuddles, fighters inMudPuddle, inkSlowHeld, rageHeldSlow and rageHeldStagger, projectiles leavesMud and events 'mud_puddle' and
  * 'shield_deflect' `by`, Boar's Mud Puddles and his Rage dashes parrying;
  * 14: Requiem's one spawner, fighters swapping yarnPatchRequiemTimer / yarnPatchRequiemSide for
  * skellyRequiemPopTimer / PopSide / Spawner / SpawnerId / SpawnerX / SpawnerZ / SpawnerHalfWidth and
@@ -30,7 +36,7 @@ import type {
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 15;
+export const NET_PROTOCOL_VERSION = 20;
 
 // ------------------------------------------------------------------ timing
 

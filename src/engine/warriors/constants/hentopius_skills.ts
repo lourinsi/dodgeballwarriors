@@ -10,15 +10,15 @@ export const INK_MAX_STACKS = 10;
  * ...and each stack also slows the inked fighter's movement by 12% (INK_SLOW_PER_STACK), permanently
  * (Boar's Rage lifts the slow, not the damage, of the stacks he pressed it with, until he is home), capped at INK_MAX_SLOW in total
  */
-export const INK_SLOW_PER_STACK = 0.12;
+export const INK_SLOW_PER_STACK = 0.15;
 export const INK_MAX_SLOW = 0.5;
 
 /** Q Ink: a burst of INK_BURST_COUNT globs every INK_SPIT_COOLDOWN_SEC */
-export const INK_SPIT_COOLDOWN_SEC = 2.0;
+export const INK_SPIT_COOLDOWN_SEC = 3.0;
 export const INK_BURST_COUNT = 3 ;
-export const INK_BURST_DELAY_SEC = 0.25;
+export const INK_BURST_DELAY_SEC = 0.35;
 /** Each glob deals this + 1 per Ink stack the target already has, then adds a stack (3 -> 13) */
-export const INK_BASE_DAMAGE = 3;
+export const INK_BASE_DAMAGE = 5;
 export const INK_GLOB_SPEED = 15.5;
 /**
  * Each glob is a wide U-shaped splash: a box hitbox INK_GLOB_HALF_WIDTH to each side (a
@@ -36,7 +36,7 @@ export const INK_GLOB_RADIUS = 0.45;
  */
 export const TENTACLE_DEFLECT_COOLDOWN_SEC = 5.0;
 /** A flicked projectile flies this much faster... */
-export const TENTACLE_DEFLECT_SPEED_MULT = 1.2;
+export const TENTACLE_DEFLECT_SPEED_MULT = 1.25;
 /** ...and this much larger than it came in */
 export const FLICK_SIZE_MULT = 1.0;
 /** How long the C-curve hitbox is live (reflects everything entering it) */
@@ -79,9 +79,9 @@ export const FLICK_SKELETON_REACH = 1.25;
  * E Tentacle Slap: the tentacle thrusts straight down his lane (it follows him until it
  * lands) to the far end, then sweeps a fixed length toward where the enemy stands at that
  * moment (picked once: no homing), then slithers home. No slow, no interrupt.
- * The cooldown starts when the tentacle finishes (2.15s whip + 4.0s CD = 6.15s cycle).
+ * The cooldown starts when the tentacle finishes (2.15s whip + 3.0s CD = 5.15s cycle).
  */
-export const TENTACLE_SLAP_COOLDOWN_SEC = 3.5;
+export const TENTACLE_SLAP_COOLDOWN_SEC = 4.0;
 /** Thrust contact damage */
 export const TENTACLE_SLAP_DAMAGE = 15;
 /** The sweep is a second attack: it hits for this even when the thrust already landed */

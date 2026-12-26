@@ -78,9 +78,13 @@ import {
 import {
   BOAR_BRAWL_DAMAGE,
   BOAR_BRAWL_SEC,
+  BOAR_IRON_HIDE_ARMOR_BONUS,
+  BOAR_IRON_HIDE_STEP_FORWARD,
+  BOAR_IRON_HIDE_STEP_SPEED,
   BOAR_MUD_PUDDLE_DURATION_SEC,
   BOAR_MUD_PUDDLE_RADIUS,
   BOAR_MUD_PUDDLE_SLOW_MULT,
+  BOAR_RAGE_ARMOR_BONUS,
   BOAR_RAGE_DEFLECT_SPEED_MULT,
   BOAR_RAGE_HOLD_Z,
   BOAR_RAGE_PARRY_BASE_DEG,
@@ -88,8 +92,10 @@ import {
   BOAR_RAGE_PARRY_OFFSET_DEG,
   BOAR_RAGE_PARRY_WALL_BOUNCES,
   BOAR_RAGE_MOVE_SPEED_MULT,
+  BOAR_RAGE_SHIELD,
   BOAR_RAGE_SWELL_AFTER_SEC,
   BOAR_RAGE_SWELL_MOVE_SPEED_MULT,
+  IRON_HIDE_ARMOR,
 } from '../src/engine/warriors/constants/boar_skills';
 import {
   CAT_YARN_PATCH_DURATION_SEC,
@@ -100,16 +106,19 @@ import {
 import {
   HELLFIRE_END_HALF_WIDTH,
   HELLFIRE_END_SPACING,
-  HELLFIRE_FLICKED_TICK_DAMAGE,
   HELLFIRE_HALF_DEPTH,
+  HELLFIRE_LINGER_BURN_SEC,
+  HELLFIRE_LINGER_TICK_DAMAGE,
+  HELLFIRE_LINGER_TICK_SEC,
   HELLFIRE_SPEED,
   HELLFIRE_START_HALF_WIDTH,
   HELLFIRE_START_SPACING,
   HELLFIRE_TICK_DAMAGE,
+  HELLFIRE_TICK_SEC,
   SIPHON_HEAL,
   SIPHON_RANGE,
 } from '../src/engine/warriors/constants/demzo_skills';
-import { FLICK_MAX_BOUNCES, INK_BASE_DAMAGE, INK_SLOW_PER_STACK, TENTACLE_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/hentopius_skills';
+import { FLICK_MAX_BOUNCES, INK_BASE_DAMAGE, INK_MAX_SLOW, INK_SLOW_PER_STACK, TENTACLE_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/hentopius_skills';
 import {
   SOLAR_WIND_BURN_SIZE,
   SOLAR_WIND_RADIUS,
@@ -128,7 +137,8 @@ import {
   WITCH_RITUAL_DURATION_SEC,
   witchRitualContains,
 } from '../src/engine/warriors/constants/witch_skills';
-import { QUICK_STEP_AUTO_TRIGGER_LEAD_SEC } from '../src/engine/warriors/constants/fastboy_skills';
+import { currentMoveSpeed } from '../src/engine/movement';
+import { QUICK_STEP_AUTO_TRIGGER_LEAD_SEC, QUICK_STEP_DODGE_DIST } from '../src/engine/warriors/constants/fastboy_skills';
 import {
   GK_DEFLECT_SPEED_MULT,
   GK_PARRY_BASE_DEG,
@@ -2081,6 +2091,21 @@ export function verifyTeamTactics(): string {
     assert.equal(teamTacticsInput(state, vc, c, vc.fighters[1], IDLE, 'normal'), IDLE, 'Spread out already: left alone');
   }
 
+  // ...but behind a teammate who stands a step ahead (Boar's Iron Hide) nobody walks off: he is their cover
+  {
+    const { sim: s, f: g } = teamRig(['boar', 'fastboy', 'witch', 'sun']);
+    const [b, , w] = g;
+    b.x = w.x = 0;
+    const idle = (self: FighterState) => {
+      const view = teamAiView(s.getState(), self.id, 'normal');
+      return teamTacticsInput(s.getState(), view, self, view.fighters[1], IDLE, 'normal') === IDLE;
+    };
+    b.z = hideDepth(b);
+    assert.ok(idle(b) && idle(w), 'He stands ahead of her: both stay');
+    b.z = w.z;
+    assert.ok(!idle(b) && !idle(w), 'Side by side again: apart');
+  }
+
   // Alone against two: out of the second enemy's lane, toward the one we play
   {
     const { sim: s, f: g } = teamRig(['cat', 'fastboy', 'witch', 'sun']);
@@ -2093,7 +2118,7 @@ export function verifyTeamTactics(): string {
     const view = teamAiView(state, c.id, 'normal');
     assert.ok(teamTacticsInput(state, view, c, fb, IDLE, 'normal').moveX > 0, "1v2: off the Sun's lane, toward the Fastboy she plays");
   }
-  return 'threat first (any difficulty), Perfect focus fire vs Chill nearest; Ritual in while cooldowns run, out when low; stacked teammates spread; 1v2 off the second lane; Chill untouched';
+  return 'threat first (any difficulty), Perfect focus fire vs Chill nearest; Ritual in while cooldowns run, out when low; stacked teammates spread, but not from behind one a step ahead; 1v2 off the second lane; Chill untouched';
 }
 
 /**
@@ -2367,12 +2392,12 @@ export function verifyTeamInkAmp(): string {
     burn(witchB, demzoA);
     const hp = [catB.hp, witchB.hp];
     stepTicks(s, 1);
-    assert.equal(hp[1] - witchB.hp, HELLFIRE_FLICKED_TICK_DAMAGE, 'A burn tick on the clean enemy');
-    close(hp[0] - catB.hp, HELLFIRE_FLICKED_TICK_DAMAGE + catB.inkStacks, 'on the inked one: +1 per stack');
+    assert.equal(hp[1] - witchB.hp, HELLFIRE_LINGER_TICK_DAMAGE, 'A burn tick on the clean enemy');
+    close(hp[0] - catB.hp, HELLFIRE_LINGER_TICK_DAMAGE + catB.inkStacks, 'on the inked one: +1 per stack');
     burn(catB, henA);
     const hpOwn = catB.hp;
     stepTicks(s, 1);
-    close(hpOwn - catB.hp, HELLFIRE_FLICKED_TICK_DAMAGE + catB.inkStacks, 'His own burn: the same');
+    close(hpOwn - catB.hp, HELLFIRE_LINGER_TICK_DAMAGE + catB.inkStacks, 'His own burn: the same');
     sources.push('Hellfire burn');
   }
   const deep = 5;
@@ -2487,14 +2512,23 @@ export function verifyTeamInkAmp(): string {
     if (attacker.warriorId !== 'hentopius' && out !== damage) mateInked += 1;
     return out;
   };
-  const ticks = 900;
-  const snapAt = 450;
+  const ticks = 1500;
+  const snapAt = 750;
   let inkedInPlay = 0;
   try {
-    const lineup: Lineup = ['hentopius', 'boar', 'fastboy', 'demzo'];
     const controllers = controllersToSlots(TEAM_CONTROLLER_PRESETS.allAi);
-    const fresh = playRouted(new GameSimulation(lineup), lineup, 'standard', controllers, ticks, snapAt);
-    inkedInPlay = mateInked;
+    // (the first enemies it happens against: how the AIs' match goes changes with every retrain and retune)
+    const enemies = [['boar', 'demzo'], ['cat', 'demzo'], ['witch', 'boar'], ['sun', 'gods_knight'], ['skelly_belly', 'cat']] as const;
+    let lineup: Lineup = ['hentopius', 'boar', 'fastboy', 'demzo'];
+    let fresh: RoutedRun | null = null;
+    for (const [first, second] of enemies) {
+      lineup = ['hentopius', first, 'fastboy', second];
+      mateInked = 0;
+      fresh = playRouted(new GameSimulation(lineup), lineup, 'standard', controllers, ticks, snapAt);
+      inkedInPlay = mateInked;
+      if (inkedInPlay > 0) break;
+    }
+    assert.ok(fresh);
     const again = playRouted(new GameSimulation(lineup), lineup, 'standard', controllers, ticks);
     const reused = playRouted(new GameSimulation(['cat', 'cat']), lineup, 'standard', controllers, ticks);
     assertSameRun(fresh.digests, again.digests, 'Ink in play: fresh vs fresh');
@@ -2511,7 +2545,7 @@ export function verifyTeamInkAmp(): string {
   } finally {
     proto.inkedHitDamage = ownRule;
   }
-  // (so the replays above cover them: a retune that leaves none here wants another lineup)
+  // (so the replays above cover them)
   assert.ok(inkedInPlay > 0, "His teammate's hits on inked enemies came into play in the AI match");
   return `+1/stack on every enemy hit: his teammate's ball, ${sources.join(' / ')}, his own; no time limit (+${stacks} after ${quiet} steps); one glob inks both; own side, self and Ritual drains (${drains}) never amped; 1v1 unchanged; ${inkedInPlay} teammate hits on inked enemies in an AI 2v2, fresh / reset / snapshot replays bit-identical`;
 }
@@ -4029,7 +4063,9 @@ function verifyRequiemShotEnds(): string {
     assert.equal(col.ownerTeam, gk.team, 'Divine Aegis parried the Hellfire column to its own team');
     assert.equal(col.requiemMult, undefined, 'Enemy Requiem boost stripped on parry');
     assertNoPayout(end, 'Parried Hellfire column pays nothing for enemy Skelly Belly');
-    assert.equal(gk.hp, gk.maxHp, "God's Knight shielded");
+    const wholeBurn = Math.floor(HELLFIRE_LINGER_BURN_SEC / HELLFIRE_LINGER_TICK_SEC + 1e-6) * HELLFIRE_LINGER_TICK_DAMAGE;
+    assert.ok(gk.maxHp - gk.hp <= wholeBurn, "God's Knight shielded from the column's ticks: only the burn of touching it gets through");
+    assert.equal(gk.hellfireBurnOwnerTeam, demzo.id, "which is Demzo's");
   }
   report.push('hit / Bone Wall / Mr. Eyeball -> 1 Skeleton knocked back 2-3 (1 draw); Aegis parries Hellfire (strips Requiem)');
 
@@ -4238,6 +4274,9 @@ function verifyRequiemMultiShotEnds(): string {
       gk.x = 2;
       cat.x = 2;
       boar.x = -4;
+      // (on his baseline: a step ahead, with Iron Hide on, he would stand in the ricochet's way)
+      boar.hideState = 'off';
+      stepUntil(sim, 60, () => boar.z === P2_BASELINE_Z);
       sim.spawnDivineAegis(gk);
       const ball = ballAt(sim, cat, gk.x, gk, 3);
       return { ball, gk, shot: followParried(sim, ball) };
@@ -7401,10 +7440,14 @@ export function verifyStatusLabelsAndDescriptions(): string {
     stepLive(sim);
     assert.equal(sim.getState().fightersHud[0].burning, true, 'Standing in enemy Hellfire column reports burning=true');
     assert.equal(sim.getState().fightersHud[0].hellfireBurning, false, 'Not flick-ignited yet: hellfireBurning=false');
-    // Move away -> burning=false
+    // Move away -> the linger burn: hellfireBurning && burning until it is out
     hen.x = 4.0;
     stepLive(sim);
-    assert.equal(sim.getState().fightersHud[0].burning, false, 'Clear of Hellfire column reports burning=false');
+    assert.equal(sim.getState().fightersHud[0].hellfireBurning, true, 'Just out of the column: still burning from it');
+    assert.equal(sim.getState().fightersHud[0].burning, true, 'and labeled so');
+    hen.hellfireBurnTimer = 0;
+    stepLive(sim);
+    assert.equal(sim.getState().fightersHud[0].burning, false, 'Burned out and clear of the column reports burning=false');
     // Flick Hellfire -> hellfireBurnTimer > 0 -> both hellfireBurning and burning true, then false once expired
     hen.x = 0;
     col.x = 0;
@@ -7602,7 +7645,6 @@ function assertReplays(lineup: readonly string[], mode: GameplayMode, ticks: num
  */
 export function verifyBoarMudPuddle(): string {
   const R = BOAR_MUD_PUDDLE_RADIUS;
-  assert.equal(BOAR_MUD_PUDDLE_SLOW_MULT, 0.5, 'Mud Puddle: a 50% slow');
   const lifeTicks = Math.ceil((BOAR_MUD_PUDDLE_DURATION_SEC - 1e-6) / DT);
   const foeBaseline = (team: Team) => (team === 0 ? P2_BASELINE_Z : P1_BASELINE_Z);
 
@@ -7611,7 +7653,7 @@ export function verifyBoarMudPuddle(): string {
     const foeId = team === 0 ? 1 : 0;
     const label = `team ${team}`;
 
-    // (a) An enemy hit: one puddle at the impact, then 0 damage over its whole life, 50% slow inside
+    // (a) An enemy hit: one puddle at the impact, then 0 damage over its whole life, slowed inside
     {
       const { sim, f } = duelRig(lineup);
       const [boar, cat] = [f[team], f[foeId]];
@@ -7639,7 +7681,7 @@ export function verifyBoarMudPuddle(): string {
         live += 1;
         assert.equal(step.filter((e) => e.type === 'hit').length, 0, `${label}: the puddle never hits`);
         if (live > 1 && puddlesOf(sim).includes(puddle)) {
-          close(cat.vx, fullSpeed * BOAR_MUD_PUDDLE_SLOW_MULT, `${label}: 50% slower inside`);
+          close(cat.vx, fullSpeed * BOAR_MUD_PUDDLE_SLOW_MULT, `${label}: slower inside`);
           assert.equal(sim.getState().fightersHud[foeId].inMudPuddle, true, 'HUD: in a puddle');
           assert.equal(sim.getState().fightersHud[foeId].slowed, true, 'HUD: slowed');
         }
@@ -7702,7 +7744,7 @@ export function verifyBoarMudPuddle(): string {
     cat.x = puddlesOf(sim)[0].x;
     liveTick(sim);
     liveTick(sim, { 1: { ...IDLE, moveX: 1 } });
-    close(cat.vx, FIGHTER_MOVE_SPEED * BOAR_MUD_PUDDLE_SLOW_MULT, 'Two under her: still 50%');
+    close(cat.vx, FIGHTER_MOVE_SPEED * BOAR_MUD_PUDDLE_SLOW_MULT, 'Two under her: no slower than one');
     boar.z = puddlesOf(sim)[0].z;
     boar.x = puddlesOf(sim)[0].x;
     liveTick(sim);
@@ -7736,6 +7778,7 @@ export function verifyBoarMudPuddle(): string {
     assert.ok(sim.summonWinion(f[1]) && sim.summonWinion(f[1]), 'Two Mr. Eyeballs');
     const guards = sim.getState().winions.filter((w) => w.active);
     const boulder = throwRageMud(sim, f[0]);
+    const whole = boulder.damage;
     f[1].x = PLAYER_MAX_X;
     const at = () => {
       const w = guards.find((g) => g.active);
@@ -7746,24 +7789,27 @@ export function verifyBoarMudPuddle(): string {
     for (let i = 0; i < 240 && alive(sim, boulder); i++) {
       at();
       events.push(...stepTicks(sim, 1));
-      if (guards.filter((g) => g.active).length === 1) assert.equal(boulder.damage, 9, 'Halved by the first');
+      if (guards.filter((g) => g.active).length === 1) close(boulder.damage, whole / 2, 'Halved by the first');
     }
     assert.equal(events.filter((e) => e.type === 'winion_death').length, 2, 'It took both');
     assert.equal(puddlesOf(sim).length, 1, 'One puddle: none off the one it smashed through');
     close(puddlesOf(sim)[0].z, -3, 'Where the second stopped it');
   }
-  for (const [damage, stops] of [[9, true], [undefined, false]] as const) {
-    // A Bone Wall: a fresh one breaks under a full boulder, and stops one a Mr. Eyeball halved
+  for (const share of [0.5, 1]) {
+    // A fresh Bone Wall, against a whole boulder and one a Mr. Eyeball halved: it stops what it has the HP for
     const { sim, f } = duelRig(['boar', 'skelly_belly']);
     assert.ok(sim.summonBoneWall(f[1]), 'His Bone Wall');
     const wall = sim.getState().boneWalls.find((w) => w.active)!;
     f[0].x = f[1].x = wall.x;
     const boulder = throwRageMud(sim, f[0]);
     f[1].x = wall.x > 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
-    if (damage !== undefined) boulder.damage = damage;
+    boulder.damage *= share;
+    const holds = boulder.damage < wall.hp;
+    // (one with exactly the wall's HP left breaks it and is spent doing so)
+    const stops = boulder.damage <= wall.hp;
     const face = wall.z + wall.halfDepth;
     stepUntil(sim, 240, () => !alive(sim, boulder));
-    assert.equal(wall.active, stops, stops ? 'The bones held' : 'Smashed');
+    assert.equal(wall.active, holds, holds ? 'The bones held' : 'Smashed');
     assert.equal(puddlesOf(sim).length, 1, 'One puddle either way');
     close(puddlesOf(sim)[0].z, stops ? face : P2_BASELINE_Z, stops ? 'On the face that stopped it' : 'On past it, at the back wall');
   }
@@ -7861,15 +7907,16 @@ export function verifyBoarMudPuddle(): string {
 }
 
 /**
- * 31. Boar's Rage and slows: the press lifts every slow on him (Ink keeps its damage) and none touches him while
+ * 31. Boar's Rage and slows: the press lifts every slow on him (Ink keeps its damage), the temporary ones for
+ * good, and none touches him while
  * he dashes; holding the midline he strafes at BOAR_RAGE_MOVE_SPEED_MULT, and a slow landing there works on
- * him, on top of it. Home again, the lifted ones come back with whatever time they have left, and all his
- * Ink; and for as long as he is still swollen he moves at BOAR_RAGE_SWELL_MOVE_SPEED_MULT.
+ * him, on top of it. Home again, only the permanent ones come back, all his Ink included;
+ * and for as long as he is still swollen he moves at BOAR_RAGE_SWELL_MOVE_SPEED_MULT.
  */
 export function verifyBoarRageSlows(): string {
   const HOLD = FIGHTER_MOVE_SPEED * BOAR_RAGE_MOVE_SPEED_MULT;
   const WALK: PlayerInput = { ...IDLE, moveX: 1 };
-  assert.equal(BOAR_RAGE_MOVE_SPEED_MULT, 0.5, 'Half speed in the middle');
+  assert.ok(BOAR_RAGE_MOVE_SPEED_MULT > 0 && BOAR_RAGE_MOVE_SPEED_MULT < 1, 'Slowed in the middle');
   const speedOf = (sim: Sim, boar: FighterState) => {
     boar.x = 0;
     liveTick(sim, { [boar.id]: WALK });
@@ -7880,8 +7927,9 @@ export function verifyBoarRageSlows(): string {
     assert.ok(boar.boarRageTimer > 1 && !boar.boarDashingHome, 'Holding the midline');
   };
 
-  // (the old slow still running as he gets home, then one that ran out meanwhile)
-  for (const [boarId, oldSlow] of [[0, 9], [1, 9], [0, 0.5]] as const) {
+  // (an old slow that would still be running as he gets home)
+  const oldSlow = 9;
+  for (const boarId of [0, 1] as const) {
     const { sim, f } = duelRig(boarId === 0 ? ['boar', 'hentopius'] : ['hentopius', 'boar']);
     const [boar, hen] = [f[boarId], f[1 - boarId]];
     hen.x = PLAYER_MIN_X;
@@ -7889,13 +7937,11 @@ export function verifyBoarRageSlows(): string {
     sim.stun(boar, oldSlow, boar.x, boar.z);
     boar.statuses.stunned = 0;
     boar.inkStacks = 3;
-    const inkOf = (stacks: number) => 1 - INK_SLOW_PER_STACK * stacks;
+    const inkOf = (stacks: number) => 1 - Math.min(INK_MAX_SLOW, INK_SLOW_PER_STACK * stacks);
     close(speedOf(sim, boar), FIGHTER_MOVE_SPEED * SLOW_SPEED_MULT * inkOf(3), 'A slow and Ink on him');
 
     // The press lifts them all
     boar.ultCooldown = 0;
-    const slowLeft = boar.statuses.slowed;
-    const pressed = sim.getState().tick;
     stepTicks(sim, 1, { [boarId]: CAST_E });
     assert.equal(boar.boarDashingMid, true, 'Charging in');
     assert.equal(boar.statuses.slowed, 0, 'Lifted');
@@ -7933,24 +7979,22 @@ export function verifyBoarRageSlows(): string {
     liveTick(sim);
     close(speedOf(sim, boar), HOLD * inkOf(1), 'Only the new one slows him there');
 
-    // Home: the old slow back if it has time left (its clock never stopped), and every Ink stack's
+    // Home: the old slow is gone for good, every Ink stack's is back
     boar.boarRageTimer = DT / 2;
     stepUntil(sim, 120, () => boar.boarSwellTimer > 0);
-    const left = Math.max(0, slowLeft - (sim.getState().tick - pressed) * DT);
-    assert.equal(left > 0, oldSlow === 9, 'The case this run is for');
-    close(boar.statuses.slowed, left, 'What is left of the old slow, no more');
+    assert.equal(boar.statuses.slowed, 0, 'The old slow never comes back');
     liveTick(sim);
-    const home = FIGHTER_MOVE_SPEED * (left > 0 ? SLOW_SPEED_MULT : 1) * inkOf(4);
+    const home = FIGHTER_MOVE_SPEED * inkOf(4);
     let swollen = 0;
     while (boar.boarSwellTimer > DT + 1e-6) {
-      close(speedOf(sim, boar), home * BOAR_RAGE_SWELL_MOVE_SPEED_MULT, 'Home: slowed by all of it again, on top of his swell');
+      close(speedOf(sim, boar), home * BOAR_RAGE_SWELL_MOVE_SPEED_MULT, 'Home: slowed by all his Ink again, on top of his swell');
       swollen += 1;
     }
     assert.ok(Math.abs(swollen * DT - BOAR_RAGE_SWELL_AFTER_SEC) <= 4 * DT, 'As long as he is swollen');
     liveTick(sim);
     liveTick(sim);
     assert.ok(Math.abs(boar.radius - f[1 - boarId].radius) < 1e-9, 'His own size again');
-    close(speedOf(sim, boar), home, '...and his own speed, but for the slows');
+    close(speedOf(sim, boar), home, '...and his own speed, but for the Ink');
     assert.equal(boar.inkSlowHeld, 0, 'Nothing held off any more');
   }
 
@@ -7974,7 +8018,453 @@ export function verifyBoarRageSlows(): string {
     (t) => ({ 0: { ...IDLE, moveX: Math.sin(t / 25), ult: t === 90 }, 1: { ...IDLE, moveX: Math.cos(t / 40) } }),
     'Rage slows',
   );
-  return `the press lifts every slow (Ink keeps its damage) until he is home, where what is left comes back; none on the dashes; x${BOAR_RAGE_MOVE_SPEED_MULT} holding the midline and x${BOAR_RAGE_SWELL_MOVE_SPEED_MULT} while swollen after it; there a stun's slow, mud, yarn and new Ink all work on top; both sides, replays`;
+  return `the press ends every temporary slow and holds Ink's off (it keeps its damage) until he is home; none on the dashes; x${BOAR_RAGE_MOVE_SPEED_MULT} holding the midline and x${BOAR_RAGE_SWELL_MOVE_SPEED_MULT} while swollen after it; there a stun's slow, mud, yarn and new Ink all work on top; both sides, replays`;
+}
+
+/** Boar's depth with Iron Hide on: a step ahead of his baseline, his body never past the center line */
+const hideDepth = (boar: Readonly<FighterState>): number =>
+  Math.min(P1_BASELINE_Z, Math.max(boar.radius, P1_BASELINE_Z - BOAR_IRON_HIDE_STEP_FORWARD));
+
+/**
+ * 35. Boar's Iron Hide step: he walks BOAR_IRON_HIDE_STEP_FORWARD toward the opponents' half as it goes on, stands
+ * there while it is on and walks back once it shatters or comes off, so raising it again and again never adds up.
+ * A walk, never a jump, seeded RNG untouched, held by whatever roots him. Never past the center line, and on his
+ * Rage line no hide moves him. (npm test runs this one again with a step far too long for his half.)
+ */
+export function verifyIronHideStep(): string {
+  const WALK: PlayerInput = { ...IDLE, moveX: 1 };
+  let slowest = 0;
+  for (const format of ['1v1', '2v2'] as const) {
+    for (const mode of ['standard', 'classic'] as const) {
+      for (const team of [0, 1] as const) {
+        const label = `${format} ${mode}, team ${team}`;
+        const lineup =
+          format === '2v2'
+            ? team === 0 ? ['boar', 'cat', 'witch', 'demzo'] : ['cat', 'boar', 'demzo', 'witch']
+            : team === 0 ? ['boar', 'cat'] : ['cat', 'boar'];
+        const sim = new GameSimulation(lineup as unknown as Lineup);
+        sim.reset(lineup as unknown as Lineup, 'playing', mode);
+        sim.drainEvents();
+        const boar = sim.getFighterById(team);
+        const side = team === 0 ? 1 : -1;
+        const depth = () => boar.z * side;
+        const front = hideDepth(boar);
+        const quiet = () => {
+          for (const o of sim.getState().fighters) {
+            o.throwLockout = o.qCooldown = o.ultCooldown = o.attackTimer = 99;
+            if (o !== boar) o.wCooldown = 99;
+          }
+        };
+        /** Lets him walk to `to`, checking every tick of it: always that way, never faster than his step */
+        const walks = (to: number, what: string) => {
+          const from = depth();
+          const rng = sim.getState().rngState;
+          let ticks = 0;
+          while (depth() !== to) {
+            const z = depth();
+            quiet();
+            liveTick(sim);
+            const moved = (z - depth()) * Math.sign(from - to);
+            assert.ok(moved > 0 && moved <= BOAR_IRON_HIDE_STEP_SPEED * DT + 1e-9, `${label}, ${what}: a walk, no jump (${moved})`);
+            assert.ok(depth() >= boar.radius - 1e-9, `${label}, ${what}: his body on his own half`);
+            assert.ok((ticks += 1) < 200, `${label}, ${what}: he gets there`);
+          }
+          assert.equal(sim.getState().rngState, rng, `${label}, ${what}: no randomness`);
+          slowest = Math.max(slowest, ticks);
+          quiet();
+          stepTicks(sim, 20);
+          assert.equal(depth(), to, `${label}, ${what}: and stays`);
+        };
+        assert.equal(depth(), P1_BASELINE_Z, `${label}: he starts on his baseline`);
+        walks(front, 'the hide he starts with');
+        // Three times over: always the same one step
+        for (let n = 1; n <= 3; n++) {
+          if (mode === 'classic') {
+            boar.wCooldown = 0;
+            liveTick(sim, { [team]: PRESS_W });
+            assert.equal(boar.hideState, 'off');
+          } else {
+            boar.hideState = 'broken';
+            boar.hideArmor = 0;
+            boar.wCooldown = 99;
+          }
+          walks(P1_BASELINE_Z, `off (${n})`);
+          boar.wCooldown = 0;
+          const x = boar.x;
+          liveTick(sim, mode === 'classic' ? { [team]: PRESS_W } : {});
+          assert.equal(boar.hideState, 'up', `${label}: Iron Hide on`);
+          walks(front, `on (${n})`);
+          assert.equal(boar.x, x, `${label}: straight ahead`);
+        }
+
+        // Rage line lock: raised or raised again there, and on the way in, it never moves him off the line
+        boar.ultCooldown = 0;
+        liveTick(sim, { [team]: CAST_E });
+        assert.ok(boar.boarDashingMid, `${label}: raging`);
+        let flips = 0;
+        for (let t = 0; boar.boarRageTimer > DT * 3; t++) {
+          assert.ok(depth() >= BOAR_RAGE_HOLD_Z - 1e-9 || BOAR_RAGE_HOLD_Z > front, `${label}: never past the Rage line (${depth()})`);
+          if (!boar.boarDashingMid) assert.equal(depth(), BOAR_RAGE_HOLD_Z, `${label}: held on it`);
+          quiet();
+          boar.wCooldown = 0;
+          if (mode === 'standard' && t % 6 === 0) boar.hideState = 'off';
+          const before = boar.hideState;
+          if (mode === 'classic') {
+            // (a fresh press every other tick: off, on, off, on...)
+            liveTick(sim, { [team]: t % 2 === 0 ? PRESS_W : IDLE });
+          } else {
+            liveTick(sim);
+          }
+          if (before !== 'up' && boar.hideState === 'up') flips += 1;
+        }
+        assert.ok(flips > 10, `${label}: raised again and again on the line (${flips})`);
+        // Home again he goes where the hide, on or off, has him stand, with no jump at the end of the charge
+        const up = boar.hideState === 'up';
+        stepUntil(sim, 200, () => boar.boarDashingHome);
+        stepUntil(sim, 200, () => !boar.boarDashingHome);
+        if (up && boar.hideState === 'up') close(depth(), Math.max(front, Math.min(P1_BASELINE_Z, hideDepth(boar))), `${label}: home, a step ahead`);
+      }
+    }
+  }
+
+  // Raised right by the center line (as if something had put him there): never over it, and back to his spot
+  for (const team of [0, 1] as const) {
+    const { sim, f } = duelRig(team === 0 ? ['boar', 'cat'] : ['cat', 'boar']);
+    const boar = f[team];
+    const side = team === 0 ? 1 : -1;
+    boar.hideState = 'off';
+    boar.z = side * boar.radius;
+    boar.wCooldown = 0;
+    liveTick(sim, { [team]: PRESS_W });
+    assert.equal(boar.hideState, 'up');
+    for (let t = 0; t < 120; t++) {
+      assert.ok(boar.z * side >= boar.radius - 1e-9, 'His body never crosses the center line');
+      liveTick(sim, { [team]: WALK });
+      assert.ok(boar.x <= PLAYER_MAX_X, 'nor leaves the court');
+    }
+    assert.equal(boar.z * side, hideDepth(boar));
+    assert.equal(boar.x, PLAYER_MAX_X, 'Against the side wall');
+  }
+
+  // Slows and roots: a slowed Boar steps slower, a rooted one waits
+  {
+    const { sim, f } = duelRig(['boar', 'cat']);
+    f[0].statuses.slowed = 9;
+    liveTick(sim);
+    close(P1_BASELINE_Z - f[0].z, BOAR_IRON_HIDE_STEP_SPEED * SLOW_SPEED_MULT * DT, 'Slowed: a slower step');
+    const z = f[0].z;
+    f[0].knockbackFromX = f[0].knockbackTargetX = f[0].x;
+    f[0].knockbackTimer = 5;
+    stepTicks(sim, 5);
+    assert.equal(f[0].z, z, 'Knocked about: no step');
+  }
+
+  assertReplays(
+    ['boar', 'cat', 'witch', 'gods_knight'],
+    'classic',
+    420,
+    64,
+    (t) => ({ 0: { ...IDLE, moveX: Math.sin(t / 25), w: t % 60 === 0, ult: t === 150 }, 1: { ...IDLE, q: t % 40 === 5 }, 3: { ...IDLE, q: t % 50 === 9 } }),
+    'Iron Hide step',
+  );
+  return `${BOAR_IRON_HIDE_STEP_FORWARD} asked, ${(P1_BASELINE_Z - hideDepth({ radius: FIGHTER_RADIUS } as FighterState)).toFixed(2)} taken in at most ${slowest} ticks, 3 times over with no creep; both formats, modes and teams; on the Rage line none; center line, walls, slows, roots; replays`;
+}
+
+/**
+ * 36. What Boar's Iron Hide step does in a 2v2: a ball that would hit his teammate beside him meets him first, and
+ * everything that aims at the closest enemy finds him once the step makes him the closest one, and his teammate
+ * still when they are closer all the same. God's Hand, Hellfire and a Sunray hit both as ever.
+ */
+export function verifyIronHideBodyblock(): string {
+  const report: string[] = [];
+  const LINEUP: Lineup = ['boar', 'cat', 'demzo', 'witch'];
+  /** Boar and Demzo on their baseline, his hide off, everyone's own skills quiet; `on` raises it and lets him step */
+  const rig = (on: boolean, boarX: number, allyX: number, lineup: Lineup = LINEUP) => {
+    const { sim, f } = teamRig(lineup);
+    const [boar, foe, ally, foe2] = f;
+    foe2.x = COURT_2V2.playerMaxX;
+    foe.x = 0;
+    boar.hideState = 'off';
+    boar.x = boarX;
+    ally.x = allyX;
+    liveTick(sim);
+    assert.equal(boar.z, ally.z, 'Aligned on the baseline');
+    if (on) {
+      boar.wCooldown = 0;
+      liveTick(sim, { 0: PRESS_W });
+      stepUntil(sim, 60, () => boar.z === hideDepth(boar));
+      close(ally.z - boar.z, BOAR_IRON_HIDE_STEP_FORWARD, 'A step ahead of his teammate');
+    }
+    return { sim, boar, foe, ally, foe2 };
+  };
+
+  // A ball in both their lanes, his teammate's a little more: theirs with no step, his with it
+  for (const on of [false, true]) {
+    const { sim, boar, foe, ally } = rig(on, 0.35, -0.2);
+    const ball = ballAt(sim, foe, 0, ally, 4);
+    const hp = [boar.hp, ally.hp];
+    const armor = boar.hideArmor;
+    stepUntil(sim, 120, () => !alive(sim, ball));
+    clearHitstop(sim);
+    if (on) {
+      assert.equal(ally.hp, hp[1], 'Hide on: his teammate is unhit');
+      assert.equal(boar.hp + boar.hideArmor, hp[0] + armor - Math.min(ball.damage, armor), 'he took it, on his armor');
+      assert.ok(boar.hideArmor < armor);
+    } else {
+      assert.equal(ally.hp, hp[1] - ball.damage, 'Hide off: the ball is his teammate\'s');
+      assert.equal(boar.hp, hp[0]);
+    }
+  }
+  report.push('a ball over both is his');
+
+  // Closest target: [where Boar and his teammate stand, who is the closest once he has stepped forward]
+  const FAR = COURT_2V2.playerMaxX;
+  const cases = [
+    { name: 'even', boarX: 1.6, allyX: -1.5, foeX: 0, first: 'demzo', then: 'boar' },
+    { name: 'his teammate closer all the same', boarX: FAR, allyX: -1.5, foeX: -1.5, first: 'demzo', then: 'demzo' },
+  ] as const;
+  for (const c of cases) {
+    for (const on of [false, true]) {
+      const want = on ? c.then : c.first;
+      const label = `${c.name}, hide ${on ? 'on' : 'off'}`;
+      const setUp = (lineup: Lineup) => {
+        const r = rig(on, c.boarX, c.allyX, lineup);
+        r.foe.x = c.foeX;
+        return { ...r, aimed: want === 'boar' ? r.boar : r.ally };
+      };
+      const near = (a: FighterState, b: FighterState) => Math.hypot(a.x - b.x, a.z - b.z);
+      {
+        const { sim, foe, boar, ally, aimed } = setUp(LINEUP);
+        assert.equal(near(foe, boar) < near(foe, ally), want === 'boar', `${label}: who is really closest`);
+        assert.equal(sim.getOpponent(foe), aimed, `${label}: the enemy picked`);
+        // Cat's Tangled Yarn, lobbed from the top of her leap
+        foe.ultCooldown = 0;
+        liveTick(sim, { 1: CAST_E });
+        stepUntil(sim, 90, () => foe.yarnLobTimer > 0);
+        close(foe.yarnPatchX, aimed.x, `${label}: Cat's yarn`, 0.05);
+        close(foe.yarnPatchZ, aimed.z, `${label}: Cat's yarn, at their depth`);
+      }
+      {
+        // God's Hand comes down at the depth of whoever it picked
+        const { sim, foe, aimed } = setUp(['boar', 'gods_knight', 'demzo', 'witch']);
+        foe.ultCooldown = 0;
+        liveTick(sim, { 1: CAST_E });
+        const hand = sim.getState().skillEntities.find((e) => e.skillId === 'gods_hand');
+        assert.ok(hand, 'God\'s Hand cast');
+        close(hand.position.z, aimed.z, `${label}: God's Hand`);
+      }
+      {
+        // A Hex Bolt from the Ritual Circle, angled at its target
+        const { sim, foe, aimed } = setUp(['boar', 'witch', 'demzo', 'cat']);
+        foe.ultCooldown = 0;
+        liveTick(sim, { 1: CAST_E });
+        foe.qCooldown = foe.throwLockout = 0;
+        clearHitstop(sim);
+        liveTick(sim, { 1: PRESS_Q });
+        const hex = sim.getState().projectiles.find((p) => p.visualType === 'witch_hex');
+        assert.ok(hex, 'Hex Bolt thrown');
+        close(hex.x + (hex.vx / hex.vz) * (aimed.z - hex.z), aimed.x, `${label}: Hex Bolt`, 0.02);
+      }
+    }
+  }
+  report.push('Cat yarn, God\'s Hand and Hex Bolt pick the closest: him after the step when even, his teammate when still closer');
+
+  // Hits on an area, or that pierce: both of them, at both depths
+  for (const kind of ['gods_hand', 'hellfire_firestorm', 'sunray'] as const) {
+    const caster = kind === 'gods_hand' ? 'gods_knight' : kind === 'sunray' ? 'sun' : 'demzo';
+    const { sim, boar, foe, ally } = rig(true, 0.3, -0.3, ['boar', caster, 'hentopius', 'witch']);
+    toughen(ally);
+    foe.ultCooldown = 0;
+    const start = [boar.hideArmor + boar.hp, ally.hp];
+    const hurt = () => boar.hp + boar.hideArmor < start[0] && ally.hp < start[1];
+    stepUntil(sim, 1, () => false, { 1: CAST_E });
+    stepUntil(sim, 400, hurt);
+    assert.ok(hurt(), `${kind}: both hit (Boar ${boar.hp} + ${boar.hideArmor}, his teammate ${ally.hp})`);
+  }
+  report.push("God's Hand, Hellfire and Sunray hit both");
+  return report.join('; ');
+}
+
+/**
+ * 34. Boar's armor bonus: Iron Hide and Rage hold their base armor in a 1v1 Auto, and base + bonus in a 1v1 Classic
+ * and in any 2v2, once (a Classic 2v2 does not add it twice). The same for the hide he starts with, one raised
+ * again after a shatter and every Rage, for every Boar in the match, and for what each really soaks.
+ */
+export function verifyBoarArmorBonus(): string {
+  const report: string[] = [];
+  for (const format of ['1v1', '2v2'] as const) {
+    for (const mode of ['standard', 'classic'] as const) {
+      const label = `${format} ${mode === 'classic' ? 'Classic' : 'Auto'}`;
+      const bonus = format === '2v2' || mode === 'classic' ? 1 : 0;
+      const hide = IRON_HIDE_ARMOR + bonus * BOAR_IRON_HIDE_ARMOR_BONUS;
+      const rage = BOAR_RAGE_SHIELD + bonus * BOAR_RAGE_ARMOR_BONUS;
+      const lineup = format === '2v2' ? (['boar', 'cat', 'hentopius', 'boar'] as const) : (['boar', 'cat'] as const);
+      for (const slot of format === '2v2' ? [0, 3] : [0]) {
+        const sim = new GameSimulation(['cat', 'cat']);
+        sim.reset(lineup as unknown as Lineup, 'playing', mode);
+        sim.drainEvents();
+        const boar = sim.getFighterById(slot);
+        const foe = sim.getFighterById(slot === 0 ? 1 : 0);
+        const others = lineup.map((_, s) => sim.getFighterById(s)).filter((o) => o.id !== slot);
+        // Nothing but what the test throws: nobody else's skills or auto-attacks
+        const quiet = () => {
+          for (const o of others) o.throwLockout = o.qCooldown = o.wCooldown = o.ultCooldown = 99;
+          boar.throwLockout = boar.qCooldown = 99;
+        };
+        /** One ball of `damage` into him */
+        const hit = (damage: number) => {
+          clearHitstop(sim);
+          quiet();
+          const ball = ballAt(sim, foe, boar.x, boar, 0);
+          ball.damage = damage;
+          stepUntil(sim, 5, () => !alive(sim, ball));
+          assert.ok(!alive(sim, ball), `${label}: the ball landed`);
+        };
+        quiet();
+        const hud = () => sim.getState().fightersHud[slot];
+        assert.equal(boar.hideState, 'up');
+        assert.equal(boar.hideArmor, hide, `${label}: the Iron Hide he starts with`);
+        liveTick(sim);
+        assert.deepEqual([hud().hideArmorMax, hud().rageShieldMax], [hide, rage], `${label}: full HUD bars`);
+
+        // It soaks exactly that much: one short leaves 1, one more shatters it, and his HP is untouched
+        hit(hide - 1);
+        assert.deepEqual([boar.hideArmor, boar.hideState, boar.hp], [1, 'up', boar.maxHp], `${label}: 1 armor left`);
+        hit(1);
+        assert.equal(boar.hideArmor, 0);
+        assert.notEqual(boar.hideState, 'up', `${label}: shattered`);
+        assert.equal(boar.hp, boar.maxHp);
+
+        // Raised again (by itself in Auto, on a press in Classic): full, bonus in
+        clearHitstop(sim);
+        quiet();
+        boar.wCooldown = 0;
+        stepUntil(sim, 10, () => boar.hideState === 'up', { [slot]: mode === 'classic' ? PRESS_W : IDLE });
+        assert.equal(boar.hideArmor, hide, `${label}: a fresh Iron Hide`);
+
+        // Rage, twice, holding the line with the hide gone: the shield alone, to its last point
+        for (const nth of ['first', 'second']) {
+          clearHitstop(sim);
+          stepTicks(sim, 2);
+          quiet();
+          boar.ultCooldown = 0;
+          liveTick(sim, { [slot]: CAST_E });
+          assert.ok(boar.boarDashingMid, `${label}: raging`);
+          assert.equal(boar.boarRageShield, rage, `${label}: the ${nth} Rage`);
+          stepUntil(sim, 120, () => !boar.boarDashingMid);
+          boar.hideState = 'broken';
+          boar.hideArmor = 0;
+          boar.wCooldown = 99;
+          hit(rage - 1);
+          assert.deepEqual([boar.boarRageShield, boar.hp], [1, boar.maxHp], `${label}: 1 Rage armor left`);
+          hit(1);
+          assert.equal(boar.boarRageShield, 0);
+          assert.equal(boar.hp, boar.maxHp);
+          stepUntil(sim, 30, () => boar.boarDashingHome);
+          assert.ok(boar.boarDashingHome && boar.boarRageTimer <= 0, `${label}: its end ends the Rage`);
+          stepUntil(sim, 120, () => !boar.boarDashingHome);
+        }
+        for (const o of others) assert.equal(o.boarArmorBonus, o.warriorId === 'boar' && bonus ? true : undefined, `${label}: Boars only`);
+      }
+
+      // Replays: fresh, on a reused simulation (left in the other format or mode), and from a snapshot mid-Rage
+      const snap = assertReplays(
+        lineup,
+        mode,
+        420,
+        110,
+        (t) => ({ 0: { ...IDLE, moveX: Math.sin(t / 25), ult: t === 90, w: t === 200 }, 1: { ...IDLE, q: t % 40 === 5 } }),
+        `Boar's armor, ${label}`,
+      );
+      assert.ok(snap.fighters[0].boarRageShield > 0, 'The snapshot was taken mid-Rage');
+      report.push(`${label} ${hide} / ${rage}`);
+    }
+  }
+  const boar = getWarriorDefinition('boar');
+  assert.ok(boar.secondary!.description.includes(`${IRON_HIDE_ARMOR + BOAR_IRON_HIDE_ARMOR_BONUS} in Classic and 2v2`), 'His kit says it');
+  assert.ok(boar.ultimate.description.includes(`${BOAR_RAGE_SHIELD + BOAR_RAGE_ARMOR_BONUS} in Classic and 2v2`), 'for Rage too');
+  return `Iron Hide / Rage: ${report.join(', ')}; soaked to the last point, raised again full, replays`;
+}
+
+/**
+ * 33. Cat Leap and slows: the press ends every temporary one for good (a stun's, a cramp) and none has any hold
+ * on her in the air, so she strafes at her base speed, or a boosted one. From the tick she lands, or is knocked
+ * down, only the permanent ones (Ink, Poop) slow her again.
+ */
+export function verifyCatLeapSlows(): string {
+  const WALK: PlayerInput = { ...IDLE, moveX: 1 };
+  const inkMult = 1 - Math.min(INK_MAX_SLOW, INK_SLOW_PER_STACK * 3);
+  for (const catId of [0, 1] as const) {
+    const { sim, f } = duelRig(catId === 0 ? ['cat', 'hentopius'] : ['hentopius', 'cat']);
+    const [cat, hen] = [f[catId], f[1 - catId]];
+    hen.x = PLAYER_MIN_X;
+    const speed = () => {
+      cat.x = 0;
+      liveTick(sim, { [catId]: WALK });
+      return cat.vx;
+    };
+    const hud = () => sim.getState().fightersHud[catId];
+    close(speed(), FIGHTER_MOVE_SPEED, 'Clean: full speed');
+    cat.poopStacks = 1;
+    speed();
+    const poopMult = speed() / FIGHTER_MOVE_SPEED;
+    assert.ok(poopMult < 1, 'Poop slows her on the ground');
+    cat.inkStacks = 3;
+    cat.statuses.slowed = 9;
+    const stacks = FIGHTER_MOVE_SPEED * poopMult * inkMult;
+    close(speed(), stacks * SLOW_SPEED_MULT, 'Every slow on the ground');
+    assert.equal(hud().slowed, true, 'HUD: slowed');
+
+    cat.ultCooldown = 0;
+    cat.sosCrampTimer = 9;
+    stepTicks(sim, 1, { [catId]: CAST_E });
+    assert.ok(cat.jumpTimer > 0, 'Leaping');
+    assert.deepEqual([cat.statuses.slowed, cat.sosCrampTimer], [0, 0], 'The temporary ones end with the press');
+    let air = 0;
+    for (;;) {
+      const vx = speed();
+      if (cat.jumpTimer <= 0) {
+        close(vx, stacks, 'Ink and Poop alone slow her again, on the very tick she lands');
+        assert.equal(hud().slowed, false, 'HUD: no temporary slow left');
+        assert.equal(hud().inkSlowHeld, 0, 'HUD: her Ink slows her again');
+        break;
+      }
+      air += 1;
+      close(vx, FIGHTER_MOVE_SPEED, 'Base speed all through the leap');
+      assert.equal(hud().slowed, false, 'HUD: not slowed in the air');
+      assert.equal(hud().inkSlowHeld, 3, 'HUD: her Ink held off');
+    }
+    assert.ok(air > 30, 'A whole leap');
+    assert.deepEqual([cat.inkStacks, cat.poopStacks], [3, 1], 'Her stacks stay');
+  }
+
+  // Boosts still work up there, a slow landing there has no hold in the air, and a God's Hand stun that
+  // knocks her down slows her from there
+  {
+    const { sim, f } = duelRig(['cat', 'hentopius']);
+    const cat = f[0];
+    sim.startJump(cat, 1);
+    liveTick(sim);
+    cat.statuses.slowed = 5;
+    cat.sosCrampTimer = 5;
+    const hooks = { ...sim.skillEntities.buildFighterHookSummary(0), speedMultiplier: 1.5 };
+    close(currentMoveSpeed(cat, hooks), FIGHTER_MOVE_SPEED * 1.5, 'Faster if boosted');
+    close(currentMoveSpeed(cat, { ...hooks, speedMultiplier: 0.5 }), FIGHTER_MOVE_SPEED, 'A slowing field: nothing');
+    assert.equal(currentMoveSpeed(cat, { ...hooks, moveLock: true }), 0, 'A root is no slow');
+    assert.ok(sim.interruptAirborneLeap(cat), 'Knocked down');
+    assert.ok(currentMoveSpeed(cat) < FIGHTER_MOVE_SPEED * SLOW_SPEED_MULT + 1e-9, 'Slowed from there');
+  }
+
+  assertReplays(
+    ['cat', 'hentopius'],
+    'standard',
+    600,
+    // (mid-leap, before the lob at its top)
+    115,
+    (t) => ({ 0: { ...IDLE, moveX: Math.sin(t / 25), ult: t % 240 === 100 }, 1: { ...IDLE, moveX: Math.cos(t / 40) } }),
+    'Leap slows',
+  );
+  return 'the press ends a stun slow & cramp; base speed (or boosted) in the air; only Ink & Poop back, on the landing tick; HUD, both sides, replays';
 }
 
 /**
@@ -8158,7 +8648,8 @@ export function verifyBoarRageParry(expectedSpeedMult: number = BOAR_RAGE_DEFLEC
   {
     const { sim, f } = duelRig(['boar', 'hentopius']);
     sim.spawnTentacleSlap(f[1]);
-    stepTicks(sim, 24);
+    // (early enough that he is past the tip before it sweeps: that would be a second touch)
+    stepTicks(sim, 21);
     startLeg(sim, f[0], 'in');
     const [hp, armor] = [f[0].hp, f[0].hideArmor];
     const { events } = runLeg(sim, f[0]);
@@ -8263,4 +8754,410 @@ export function verifyBoarRageParry(expectedSpeedMult: number = BOAR_RAGE_DEFLEC
     'Rage parry',
   );
   return `charging in and home, both sides: ${SHOTS} of ${SHOTS} shots parried (Aegis stops at ${GK_PARRY_MAX_HITS}), x${BOAR_RAGE_DEFLECT_SPEED_MULT} speed on Boar's own angle, dash path unchanged; none while holding; Hellfire, sword, Skeleton Ball, Sunray, Tentacle Slap & Yarn lob; Requiem stripped / applied; replays`;
+}
+
+/**
+ * 32. Demzo's Hellfire Firestorm (E) lingers: a fighter who gets out of an enemy column (walks out, or it
+ * creeps past or is gone) burns for HELLFIRE_LINGER_TICK_DAMAGE every HELLFIRE_LINGER_TICK_SEC for
+ * HELLFIRE_LINGER_BURN_SEC, the first tick one interval after leaving. In the fire only the column's own
+ * ticks land; leaving again starts a full new burn. One burn at a time over the 3 columns, credited to the column's current owner (a parry's included), gone on a KO, a reset or the
+ * round's end. Sending a column back (Divine Aegis, a Rage dash, a Flick) stops its ticks but not the burn: only
+ * a Cat's leap and a Quick Step do, unless the blink lands him in a column. `burning` follows it on every step; it draws no random number and replays the same.
+ */
+export function verifyHellfireLingerBurn(): string {
+  const TICKS = Math.floor(HELLFIRE_LINGER_BURN_SEC / HELLFIRE_LINGER_TICK_SEC + 1e-6);
+  const beat = Math.round(HELLFIRE_LINGER_TICK_SEC / DT);
+  const burnSteps = Math.round(HELLFIRE_LINGER_BURN_SEC / DT);
+  const lingerBeats = Array.from({ length: TICKS }, (_, k) => [(k + 1) * beat, HELLFIRE_LINGER_TICK_DAMAGE]);
+  const report: string[] = [];
+
+  /** One live step: the 'burn' hits on `f`, with the label checked against the simulation's own flags */
+  const step = (sim: Sim, f: FighterState, inputs: InputsBySlot = {}): number[] => {
+    const hits = liveTick(sim, inputs).filter((e): e is HitEvent => e.type === 'hit' && e.damageType === 'burn' && e.target === f.team);
+    const hud = sim.getState().fightersHud[f.id];
+    assert.equal(hud.hellfireBurning, f.hp > 0 && f.hellfireBurnTimer > 0, 'hellfireBurning = the live burn');
+    assert.equal(hud.burning, f.hp > 0 && (f.inHellfire || f.hellfireBurnTimer > 0), 'burning = in the fire, or still burning from it');
+    assert.ok(!(f.inHellfire && f.hellfireBurnTimer > 0), 'Never a burn running inside the fire');
+    return hits.map((e) => e.damage);
+  };
+  /** The burn hits of the next `steps` live steps, as [steps from now, damage] */
+  const record = (sim: Sim, f: FighterState, steps: number): number[][] => {
+    const out: number[][] = [];
+    for (let i = 1; i <= steps; i++) for (const damage of step(sim, f)) out.push([i, damage]);
+    return out;
+  };
+  /** Demzo's three columns, cast for real, then parked out of play until a test sets one down */
+  const castColumns = (sim: Sim, demzo: FighterState): Projectile[] => {
+    demzo.ultCooldown = 0;
+    stepTicks(sim, 1, { [demzo.id]: CAST_E });
+    const cols = hellfireOf(sim, demzo.team);
+    assert.equal(cols.length, 3, 'E casts the Firestorm');
+    for (const col of cols) {
+      col.spreadLane = undefined;
+      col.vx = 0;
+      col.vz = 0;
+      park(col);
+    }
+    return cols;
+  };
+  const park = (col: Projectile) => {
+    col.x = 0;
+    col.z = 0;
+  };
+  const setOn = (col: Projectile, f: FighterState) => {
+    col.x = f.x;
+    col.z = f.z;
+  };
+  /** A clean run of the linger burn from the step `f` left the fire: every tick on its beat, then out */
+  const assertFullLinger = (sim: Sim, f: FighterState, label: string) => {
+    assert.equal(f.inHellfire, false, `${label}: out of the fire`);
+    assert.equal(f.hellfireBurnTimer, HELLFIRE_LINGER_BURN_SEC, `${label}: a full burn`);
+    const hp = f.hp;
+    assert.deepEqual(record(sim, f, burnSteps - 1), lingerBeats.filter(([at]) => at < burnSteps), `${label}: on its beats`);
+    assert.equal(sim.getState().fightersHud[f.id].burning, true, `${label}: labeled to its last step`);
+    assert.deepEqual(record(sim, f, 1), lingerBeats.filter(([at]) => at === burnSteps).map(([, dmg]) => [1, dmg]));
+    assert.equal(hp - f.hp, TICKS * HELLFIRE_LINGER_TICK_DAMAGE, `${label}: its whole damage`);
+    assert.equal(sim.getState().fightersHud[f.id].burning, false, `${label}: burned out, label gone`);
+    assert.deepEqual(record(sim, f, beat * 2), [], `${label}: nothing after`);
+  };
+
+  // (a) Every way out: walking, the column creeping past, the column gone. No tick on the way out
+  for (const team of [0, 1] as const) {
+    for (const exit of ['walk', 'passes', 'gone'] as const) {
+      const label = `team ${team}, ${exit}`;
+      const { sim, f } = duelRig(team === 0 ? ['cat', 'demzo'] : ['demzo', 'cat']);
+      const [cat, demzo] = [f[team], f[1 - team]];
+      const [col] = castColumns(sim, demzo);
+      const rng = sim.getState().rngState;
+      setOn(col, cat);
+      const inside: number[] = [];
+      for (let i = 0; i < 40; i++) inside.push(...step(sim, cat));
+      assert.equal(inside.length, Math.ceil(40 / Math.round(HELLFIRE_TICK_SEC / DT)), `${label}: the column's own ticks`);
+      assert.ok(inside.every((d) => d === HELLFIRE_TICK_DAMAGE), `${label}: at full damage`);
+      if (exit === 'gone') sim.removeProjectile(col);
+      if (exit === 'passes') col.vz = Math.sign(cat.z) * HELLFIRE_SPEED * 3;
+      const walk: InputsBySlot = exit === 'walk' ? { [cat.id]: { ...IDLE, moveX: 1 } } : {};
+      let last: number[] = [];
+      for (let i = 0; i < 200 && cat.inHellfire; i++) last = step(sim, cat, walk);
+      assert.deepEqual(last, [], `${label}: no tick on the step they leave`);
+      assertFullLinger(sim, cat, label);
+      assert.equal(sim.getState().rngState, rng, `${label}: no random number drawn`);
+    }
+  }
+  report.push(`leaving (walk, pass, gone): ${TICKS} x ${HELLFIRE_LINGER_TICK_DAMAGE} HP on the ${HELLFIRE_LINGER_TICK_SEC}s beat, none on exit`);
+
+  // (b) Back in on the very step a linger tick is due: only the column's tick lands. Out again: a new burn
+  {
+    const { sim, f } = duelRig(['cat', 'demzo']);
+    const [cat, demzo] = f;
+    const [col] = castColumns(sim, demzo);
+    setOn(col, cat);
+    step(sim, cat);
+    park(col);
+    step(sim, cat);
+    assert.deepEqual(record(sim, cat, 2 * beat - 1), lingerBeats.slice(0, 1), 'One tick in, the second a step away');
+    setOn(col, cat);
+    assert.deepEqual(step(sim, cat), [HELLFIRE_TICK_DAMAGE], 'Back in: the column tick alone');
+    assert.equal(cat.hellfireBurnTimer, 0, 'The burn stopped');
+    const back = record(sim, cat, beat);
+    assert.ok(back.length > 0 && back.every(([, d]) => d === HELLFIRE_TICK_DAMAGE), 'Column ticks only while inside');
+    park(col);
+    step(sim, cat);
+    assertFullLinger(sim, cat, 'second exit');
+    report.push('re-entry stops it, the next exit starts it over');
+  }
+
+  // (c) Three columns at once, left one by one: one burn. A Flicked one lights the very same burn
+  {
+    const { sim, f } = duelRig(['cat', 'demzo']);
+    const [cat, demzo] = f;
+    const cols = castColumns(sim, demzo);
+    for (const col of cols) setOn(col, cat);
+    const inside = record(sim, cat, 30);
+    assert.equal(inside.length, 2, 'Three columns tick as one');
+    for (const col of cols) {
+      assert.equal(cat.inHellfire, true, 'A column still on them: still in the fire');
+      park(col);
+      step(sim, cat);
+    }
+    assertFullLinger(sim, cat, 'three columns');
+  }
+  {
+    const { sim, f } = duelRig(['hentopius', 'demzo']);
+    const [hen, demzo] = f;
+    const cols = castColumns(sim, demzo);
+    const flick = (col: Projectile) => {
+      col.x = hen.x;
+      col.z = hen.z - FLICK_TUNING.offsetDistance - col.radius;
+      col.vz = HELLFIRE_SPEED;
+      sim.spawnFlick(hen);
+      stepUntil(sim, 15, () => col.flickedHellfire === true);
+      assert.equal(col.flickedHellfire, true, 'Flicked');
+      assert.equal(hen.hellfireBurnOwnerTeam, demzo.id, 'Burning for Demzo, who cast it');
+      sim.removeProjectile(col);
+    };
+    const dealt = demzo.damageDealt;
+    flick(cols[0]);
+    // A second one Flicked mid-burn starts it over, as a second parried one would
+    record(sim, hen, 10);
+    flick(cols[1]);
+    assertFullLinger(sim, hen, 'Flicked twice');
+    assert.equal(demzo.damageDealt - dealt, TICKS * HELLFIRE_LINGER_TICK_DAMAGE, 'credited to Demzo');
+    // Burning from a Flick, then through the fire: stopped inside, a full new one on the way out
+    sim.removeProjectile(cols[2]);
+    const [again, fire] = castColumns(sim, demzo);
+    flick(again);
+    record(sim, hen, 10);
+    setOn(fire, hen);
+    fire.vz = 0;
+    assert.deepEqual(step(sim, hen), [HELLFIRE_TICK_DAMAGE]);
+    assert.equal(hen.hellfireBurnTimer, 0, "Flick's burn stops in the fire too");
+    park(fire);
+    step(sim, hen);
+    // ...then a Flick mid-linger: started over
+    record(sim, hen, 10);
+    flick(fire);
+    assertFullLinger(sim, hen, 'Flicked mid-linger');
+    report.push('3 columns / Flick: the same one burn');
+  }
+
+  // (d) Parried: the touch alone sets the parrying warrior burning, for Demzo; then the returned column is
+  //     theirs (their own slot in a 2v2), and burns Demzo for them
+  for (const parrier of ['gods_knight', 'boar'] as const) {
+    const { sim, f } = teamRig(['cat', 'demzo', parrier, 'witch']);
+    const [cat, demzo, by, witch] = f;
+    cat.x = COURT_2V2.playerMinX;
+    witch.x = COURT_2V2.playerMinX;
+    by.x = 1;
+    demzo.x = 1;
+    // (the other two gone: a dash would run into them, and be lit again)
+    const [col, ...others] = castColumns(sim, demzo);
+    for (const other of others) sim.removeProjectile(other);
+    col.x = by.x;
+    if (parrier === 'boar') {
+      by.ultCooldown = 0;
+      stepTicks(sim, 1, { [by.id]: CAST_E });
+      assert.equal(by.boarDashingMid, true, 'Charging in');
+      col.z = by.z - 1;
+    } else {
+      sim.spawnDivineAegis(by);
+      col.z = by.z - col.radius - by.radius;
+      col.vz = HELLFIRE_SPEED;
+    }
+    stepUntil(sim, 60, () => col.ownerTeam === by.team);
+    assert.equal(ownerSlotOf(col), by.id, `${parrier} parried it`);
+    assert.equal(by.hp, by.maxHp, 'taking none of its own ticks');
+    assert.equal(by.hellfireBurnOwnerTeam, demzo.id, 'but burning, for Demzo');
+    col.vx = 0;
+    col.vz = 0;
+    park(col);
+    const demzoDealt = demzo.damageDealt;
+    const [hide, armor, shield] = [by.hideState, by.hideArmor, by.boarRageShield];
+    if (parrier === 'boar') {
+      assert.ok(hide === 'up' && armor > 0 && shield > 0, 'Boar in both his armors');
+      // (held raging the whole burn, so his shield is up for every tick)
+      by.boarRageTimer = HELLFIRE_LINGER_BURN_SEC + 2 * HELLFIRE_LINGER_TICK_SEC + 1;
+    }
+    assertFullLinger(sim, by, `${parrier}, for parrying`);
+    assert.deepEqual([by.hideState, by.hideArmor, by.boarRageShield], [hide, armor, shield], 'straight to HP, no armor touched');
+    assert.equal(demzo.damageDealt - demzoDealt, TICKS * HELLFIRE_LINGER_TICK_DAMAGE, 'credited to Demzo');
+    setOn(col, demzo);
+    step(sim, demzo);
+    assert.equal(demzo.inHellfire, true, 'Demzo in his own fire, turned');
+    sim.removeProjectile(col);
+    step(sim, demzo);
+    assert.equal(demzo.hellfireBurnOwnerTeam, by.id, `Burning for ${parrier}`);
+    const dealt = f.map((x) => x.damageDealt);
+    assertFullLinger(sim, demzo, `parried by ${parrier}`);
+    assert.deepEqual(
+      f.map((x, k) => x.damageDealt - dealt[k]),
+      f.map((x) => (x === by ? TICKS * HELLFIRE_LINGER_TICK_DAMAGE : 0)),
+      `All of it credited to ${parrier}`,
+    );
+  }
+  // The columns' own ticks are still soaked by Iron Hide; the burn after them is not
+  {
+    const { sim, f } = duelRig(['boar', 'demzo']);
+    const [boar, demzo] = f;
+    const [col] = castColumns(sim, demzo);
+    const armor = boar.hideArmor;
+    assert.ok(boar.hideState === 'up' && armor > HELLFIRE_TICK_DAMAGE, 'Iron Hide on');
+    setOn(col, boar);
+    step(sim, boar);
+    assert.equal(boar.hp, boar.maxHp, 'The column tick soaked');
+    assert.equal(boar.hideArmor, armor - HELLFIRE_TICK_DAMAGE);
+    park(col);
+    step(sim, boar);
+    assertFullLinger(sim, boar, 'Iron Hide');
+    assert.equal(boar.hideArmor, armor - HELLFIRE_TICK_DAMAGE, 'The burn left it alone');
+  }
+  // It can knock a Boar out mid-Rage, shield and all: a 2v2 plays on
+  {
+    const { sim, f } = teamRig(['boar', 'demzo', 'witch', 'cat']);
+    const [boar, demzo] = f;
+    boar.ultCooldown = 0;
+    stepTicks(sim, 1, { [boar.id]: CAST_E });
+    boar.hp = 1;
+    boar.hellfireBurnOwnerTeam = demzo.id;
+    boar.hellfireBurnTimer = HELLFIRE_LINGER_BURN_SEC;
+    boar.hellfireBurnTickTimer = DT / 2;
+    assert.ok(boar.boarDashingMid && boar.boarRageShield > 0, 'Dashing, shield up');
+    step(sim, boar);
+    assert.ok(sim.isOut(boar), 'Out');
+    stepTicks(sim, 300);
+    assert.equal(sim.getState().status, 'playing', 'His Witch plays on');
+  }
+  // Invulnerable inside a column: none of its ticks, in the fire all the same
+  {
+    const { sim, f } = duelRig(['cat', 'demzo']);
+    const [cat, demzo] = f;
+    const [col] = castColumns(sim, demzo);
+    cat.statuses.invulnerable = 0.5;
+    setOn(col, cat);
+    assert.deepEqual(record(sim, cat, 10), [], 'Invulnerable: no column ticks');
+    assert.equal(cat.inHellfire, true, 'but in the fire');
+    park(col);
+    step(sim, cat);
+    assertFullLinger(sim, cat, 'invulnerable');
+  }
+  // Quick Step blinks out of a column's way, clear of its burn; into the columns beside it, or not clear of
+  // the one he dodged (as wide as his blink), he is in the fire
+  for (const lands of ['clear', 'beside', 'same'] as const) {
+    const { sim, f } = duelRig(['fastboy', 'demzo']);
+    const [fastboy, demzo] = f;
+    const [col, left, right] = castColumns(sim, demzo);
+    if (lands === 'same') col.halfWidth = QUICK_STEP_DODGE_DIST;
+    if (lands === 'beside') {
+      [left.x, left.z] = [fastboy.x - QUICK_STEP_DODGE_DIST, fastboy.z];
+      [right.x, right.z] = [fastboy.x + QUICK_STEP_DODGE_DIST, fastboy.z];
+      for (const c of [left, right]) assert.ok(!covers(c, fastboy), 'Beside him, not on him');
+    }
+    fastboy.quickStepArmed = true;
+    col.x = fastboy.x;
+    col.z = fastboy.z - col.radius - fastboy.radius - 0.5;
+    col.vz = HELLFIRE_SPEED;
+    stepUntil(sim, 60, () => !fastboy.quickStepArmed);
+    assert.equal(fastboy.quickStepArmed, false, 'He blinked');
+    assert.equal(fastboy.hp, fastboy.maxHp, 'Untouchable during the blink, even landing in a column');
+    col.vz = 0;
+    if (lands === 'clear') {
+      park(col);
+      assert.equal(fastboy.inHellfire, false, 'Clear of the fire');
+      assert.deepEqual(record(sim, fastboy, burnSteps), [], 'Not singed');
+      assert.equal(fastboy.hp, fastboy.maxHp);
+      continue;
+    }
+    if (lands === 'same') setOn(col, fastboy);
+    assert.deepEqual(step(sim, fastboy), [HELLFIRE_TICK_DAMAGE], `${lands}: the blink done, the column ticks him`);
+    assert.equal(fastboy.inHellfire, true, `${lands}: he landed in the fire`);
+    for (const c of [col, left, right]) park(c);
+    step(sim, fastboy);
+    assertFullLinger(sim, fastboy, `Quick Step, ${lands}`);
+  }
+  report.push("straight to HP through Boar's armors");
+  report.push('Aegis / Rage parry: the parrying warrior burns, and the return is credited to them; invulnerable burns too; Quick Step clear unless it lands in fire');
+
+  // (e) Leaping over the fire lights nothing; leaping out of it does
+  {
+    const { sim, f } = duelRig(['cat', 'demzo']);
+    const [cat, demzo] = f;
+    const [col] = castColumns(sim, demzo);
+    cat.ultCooldown = 0;
+    stepTicks(sim, 1, { 0: CAST_E });
+    assert.ok(cat.jumpTimer > 0, 'Leaping');
+    setOn(col, cat);
+    step(sim, cat);
+    assert.equal(cat.inHellfire, false, 'Over the fire');
+    park(col);
+    step(sim, cat);
+    assert.equal(cat.hellfireBurnTimer, 0, 'Never touched it: no burn');
+    stepUntil(sim, 200, () => cat.jumpDuration === 0);
+    setOn(col, cat);
+    step(sim, cat);
+    cat.ultCooldown = 0;
+    stepTicks(sim, 1, { 0: CAST_E });
+    assert.ok(cat.jumpTimer > 0 && !cat.inHellfire, 'Leapt out');
+    assert.equal(cat.hellfireBurnTimer, HELLFIRE_LINGER_BURN_SEC, 'Burning from the leap on');
+  }
+
+  // (f) Gone on a KO (by the burn itself, by anything else), at the round's end and on a reset
+  {
+    const { sim, f } = teamRig(['cat', 'demzo', 'witch', 'boar']);
+    const [cat, demzo, witch] = f;
+    witch.x = COURT_2V2.playerMinX;
+    cat.x = 1;
+    const [col] = castColumns(sim, demzo);
+    const leave = (x: FighterState) => {
+      setOn(col, x);
+      step(sim, x);
+      park(col);
+      step(sim, x);
+      assert.ok(x.hellfireBurnTimer > 0, 'Burning');
+    };
+    leave(cat);
+    cat.hp = HELLFIRE_LINGER_TICK_DAMAGE;
+    record(sim, cat, beat);
+    assert.ok(sim.isOut(cat), 'The burn knocked her out');
+    assert.equal(cat.hellfireBurnTimer, 0, 'and went out with her');
+    assert.equal(sim.getState().status, 'playing');
+    leave(witch);
+    witch.hp = HELLFIRE_LINGER_TICK_DAMAGE;
+    record(sim, witch, beat);
+    assert.equal(sim.getState().status, 'ko', 'The whole team down');
+    assert.equal(sim.getState().winner, demzo.team);
+    assert.ok(sim.getState().fightersHud.every((h) => !h.burning), 'Nobody burning');
+  }
+  {
+    const { sim, f } = duelRig(['cat', 'demzo']);
+    const [cat, demzo] = f;
+    const [col] = castColumns(sim, demzo);
+    const leave = () => {
+      setOn(col, cat);
+      step(sim, cat);
+      park(col);
+      step(sim, cat);
+      assert.ok(cat.hellfireBurnTimer > 0, 'Burning');
+    };
+    leave();
+    knockOut(sim, demzo, cat);
+    assert.equal(sim.getState().status, 'ko');
+    assert.equal(cat.hellfireBurnTimer, 0, "The round's end puts the winner out");
+    sim.reset(['cat', 'demzo'], 'playing', 'classic');
+    const again = sim.getFighterById(0);
+    const [other] = castColumns(sim, sim.getFighterById(1));
+    setOn(other, again);
+    step(sim, again);
+    assert.equal(again.inHellfire, true);
+    sim.reset(['cat', 'demzo'], 'playing', 'classic');
+    assert.deepEqual(record(sim, sim.getFighterById(0), burnSteps), [], 'A reset: neither the fire nor its burn');
+    report.push('cleared on KO, round end & reset');
+  }
+
+  // (g) Its numbers are Demzo's own literals, the only burn numbers there are, and his kit says them
+  {
+    const source = readFileSync(resolve(process.cwd(), 'src/engine/warriors/constants/demzo_skills.ts'), 'utf8');
+    for (const name of ['HELLFIRE_LINGER_TICK_DAMAGE', 'HELLFIRE_LINGER_TICK_SEC', 'HELLFIRE_LINGER_BURN_SEC']) {
+      assert.match(source, new RegExp(`export const ${name} = [0-9.]+;`), `${name}: a plain number`);
+    }
+    assert.ok(!source.includes('HELLFIRE_FLICKED'), 'No burn of its own for a Flick');
+    const text = getWarriorDefinition('demzo').ultimate.description;
+    assert.ok(text.includes(`${HELLFIRE_LINGER_TICK_DAMAGE} dmg every ${HELLFIRE_LINGER_TICK_SEC}s for ${HELLFIRE_LINGER_BURN_SEC}s (never stacked`), 'His kit describes it');
+    assert.ok(text.includes("only Cat's leap and Fastboy's Quick Step escape"), 'and what escapes it');
+    for (const [id, slot] of [['gods_knight', 'secondary'], ['boar', 'ultimate'], ['hentopius', 'secondary']] as const) {
+      assert.match(getWarriorDefinition(id)[slot]!.description, /Hellfire still sets you burning/, `${id} says it burns through`);
+    }
+  }
+
+  // (h) The whole match replays: fresh, on a reused simulation, and from a snapshot taken mid-burn
+  const snap = assertReplays(
+    ['cat', 'demzo'],
+    'classic',
+    700,
+    480,
+    (t) => ({ 0: { ...IDLE, moveX: t >= 380 && t < 420 ? 1 : 0 }, 1: t === 1 ? CAST_E : IDLE }),
+    'Hellfire linger',
+  );
+  assert.ok(snap.fighters[0].hellfireBurnTimer > 0, 'The snapshot was taken mid-burn');
+  report.push('replays');
+  return report.join('; ');
 }

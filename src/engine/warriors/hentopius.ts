@@ -22,9 +22,9 @@ import {
 } from './constants/hentopius_skills';
 import { FIGHTER_MOVE_SPEED, STANDARD_ATTACK_RADIUS } from '../constants';
 import {
-  HELLFIRE_FLICKED_BURN_SEC,
-  HELLFIRE_FLICKED_TICK_DAMAGE,
-  HELLFIRE_FLICKED_TICK_SEC,
+  HELLFIRE_LINGER_BURN_SEC,
+  HELLFIRE_LINGER_TICK_DAMAGE,
+  HELLFIRE_LINGER_TICK_SEC,
 } from './constants/demzo_skills';
 import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
@@ -112,7 +112,7 @@ export const HENTOPIUS_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'FLICK',
     icon: '🌀',
-    description: `Arm it: it waits until an enemy attack is about to reach you, then casts a ${n(FLICK_ACTIVE_SEC)}s C-shaped tentacle sweep in front of you. Every enemy attack that enters the C while it sweeps is flicked back ${n(TENTACLE_DEFLECT_SPEED_MULT)}x faster and ${n(FLICK_SIZE_MULT)}x larger: straight back to sender, angled at the enemy who threw it (no homing, no wall bounces). Enemy Skelly Belly skeletons it touches (and the nearest within ${n(FLICK_SKELETON_REACH)} units on cast) go straight to heaven, without leaving a Skull Marker. Flicking Hellfire burns you for ${n(HELLFIRE_FLICKED_TICK_DAMAGE)} dmg every ${n(HELLFIRE_FLICKED_TICK_SEC)}s for ${n(HELLFIRE_FLICKED_BURN_SEC)}s; a Sunray is knocked off; a Tentacle Slap stops on the C. ${n(TENTACLE_DEFLECT_COOLDOWN_SEC)}s cooldown from the cast (none while it waits armed).`,
+    description: `Arm it: it waits until an enemy attack is about to reach you, then casts a ${n(FLICK_ACTIVE_SEC)}s C-shaped tentacle sweep in front of you. Every enemy attack that enters the C while it sweeps is flicked back ${n(TENTACLE_DEFLECT_SPEED_MULT)}x faster and ${n(FLICK_SIZE_MULT)}x larger: straight back to sender, angled at the enemy who threw it (no homing, no wall bounces). Enemy Skelly Belly skeletons it touches (and the nearest within ${n(FLICK_SKELETON_REACH)} units on cast) go straight to heaven, without leaving a Skull Marker. touching Hellfire still sets you burning, like any block (${n(HELLFIRE_LINGER_TICK_DAMAGE)} dmg every ${n(HELLFIRE_LINGER_TICK_SEC)}s for ${n(HELLFIRE_LINGER_BURN_SEC)}s); a Sunray is knocked off; a Tentacle Slap stops on the C. ${n(TENTACLE_DEFLECT_COOLDOWN_SEC)}s cooldown from the cast (none while it waits armed).`,
     maxCooldown: TENTACLE_DEFLECT_COOLDOWN_SEC,
     instant: true,
     armed: FLICK_ARMED,

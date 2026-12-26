@@ -20,21 +20,21 @@ import { aiCourtOf, courtLandmarkX } from '../court';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from '../movement';
 import { isBoarRageDashing } from '../warriors/boar';
 import type { GameState, Projectile, Team, Winion } from '../types';
+import { GK_SWORD_RADIUS } from '../warriors/constants/gods_knight_skills';
 import { BOAR_RAGE_DURATION_SEC, BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../warriors/constants/boar_skills';
 import {
   DEMZO_DIGEST_SEC,
   HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_END_SPACING,
   HELLFIRE_SPEED,
   HELLFIRE_TICK_SEC,
+  SIPHON_COOLDOWN_SEC,
   SIPHON_MAX_STACKS,
+  SIPHON_RANGE,
 } from '../warriors/constants/demzo_skills';
 import { SOS_CHANNEL_MAX_SEC } from '../warriors/constants/fastboy_skills';
-import {
-  GODS_HAND_PUNCH_HALF_WIDTH,
-  GODS_HAND_RADIUS,
-  GODS_HAND_TELEGRAPH_SEC,
-} from '../warriors/constants/gods_knight_skills';
-import { TENTACLE_WHIP_APEX_SEC } from '../warriors/constants/hentopius_skills';
+import { GODS_HAND_TELEGRAPH_SEC } from '../warriors/constants/gods_knight_skills';
+import { TENTACLE_SWEEP_HALF_WIDTH, TENTACLE_SWEEP_LENGTH, TENTACLE_WHIP_APEX_SEC } from '../warriors/constants/hentopius_skills';
 import { SOLAR_WIND_DURATION_SEC, SUNRAY_CANCEL_DELAY_SEC, SUNRAY_DURATION_SEC } from '../warriors/constants/sun_skills';
 import {
   WINION_EYEBALL_COOLDOWN_SEC,
@@ -48,7 +48,11 @@ import {
   REQUIEM_QW_UNLOCK_SEC,
   SKULL_MAX_PER_TEAM,
 } from '../warriors/constants/skelly_belly_skills';
-import { CAT_YARN_PATCH_DURATION_SEC, CAT_YARN_PATCH_LOB_DURATION_SEC } from '../warriors/constants/cat_skills';
+import {
+  CAT_YARN_PATCH_DURATION_SEC,
+  CAT_YARN_PATCH_HALF_WIDTH,
+  CAT_YARN_PATCH_LOB_DURATION_SEC,
+} from '../warriors/constants/cat_skills';
 import { findSiphonMeal, findSunrayGulpTarget, siphonRangeFor } from '../warriors/demzo';
 import { PLAYABLE_WARRIOR_IDS } from '../warriors/registry';
 import { closestPointOnSunray, fighterSunrayBeam } from '../warriors/sunray';
@@ -63,6 +67,7 @@ import {
   boneWallGuarded,
   coveringBoneWall,
   crawlSpeedMultOf,
+  enemyMudPuddle,
   enemySkeletons,
   enemyYarnPatch,
   eyeballBeatSec,
@@ -72,8 +77,11 @@ import {
   findActiveExtendingSweepEntity,
   findActiveReflectorEntity,
   fireOnRageLine,
+  godsHandPlan,
   isBigShot,
   handEscapeSpots,
+  hasOwnFlick,
+  leapClearsUltOf,
   // homingRun, (Homing Ball retired (archived in skillBank.ts))
   hunterAtUs,
   huntersOut,
@@ -81,8 +89,9 @@ import {
   isSupersonicBolt,
   laneStaySec,
   leapDurationOf,
-  leapThrowWindow,
   loadoutOf,
+  mudPuddleExitX,
+  mudPuddleLane,
   mustSaveEscape,
   nextSpitIn,
   pickDodgeSpot,
@@ -98,6 +107,7 @@ import {
   revivableSkulls,
   rootPunishIn,
   SKELETON_HORIZON_SEC,
+  skellyHandsBusy,
   skeletonEscapeX,
   skeletonLane,
   skeletonsOnTheirWay,
@@ -105,12 +115,17 @@ import {
   slapLeapNow,
   slapSoakedBy,
   stealthInView,
+  sunrayBlockerWillExpireBeforeBreak,
+  tentacleWouldBeStunnedByWall,
   timedLane,
   uncrawledSpeed,
   wallCoversRequiem,
   winionGuarded,
+  witchRitualRestX,
+  witchShouldHoldCircle,
   yarnPatchExitX,
   yarnPatchLane,
+  type MudPuddleRead,
   type SkeletonRead,
   type StealthSense,
   type TimedLane,
@@ -243,7 +258,13 @@ const W_SKELS = W_EREQ + 3;
  * (left, right), and when it is live (from: its lob still in the air; to: it unravels)
  */
 const W_EYARN = W_SKELS + SKEL_SLOTS * SKEL_FIELDS;
-export const WORLD_SIZE = W_EYARN + 5;
+/** Enemy Boar's Mud Puddle on our line (tactics.enemyMudPuddle): present, left, right, seconds left */
+const W_EMUD = W_EYARN + 5;
+/** Demzo Soul Siphon non-projectile meal (skeleton or airborne Cat Yarnball) within Classic pre-arm range */
+const W_SIPHON_NONBALL = W_EMUD + 4;
+/** Enemy vulnerable to God's Hand (slowed, pinned, airborne, Requiem/SoS/Ritual/Swell/huge) */
+const W_EHAND_VULN = W_SIPHON_NONBALL + 1;
+export const WORLD_SIZE = W_EHAND_VULN + 1;
 
 /**
  * Human misreads applied while a frame is captured (the human model in policyNet.ts):
@@ -429,15 +450,17 @@ export function captureWorld(
   out[W_HOMRISK] = 0;
   out[W_HOMDIR] = 0;
 
-  // Soul Siphon's view (Demzo): what it would eat (a ball or a skeleton) / gulp right now
+  // Soul Siphon's view (Demzo): what it would eat (a ball, skeleton, or Cat Yarnball) / gulp right now
   let siphonTarget: Projectile | null = null;
   if (me.warriorId === 'demzo') {
-    const range = siphonRangeFor(classic);
+    const mealRange = classic ? SIPHON_RANGE + 1.4 : siphonRangeFor(false);
+    const rayRange = classic ? SIPHON_RANGE + 1.2 : siphonRangeFor(false);
     const yarnCat = enemy.warriorId === 'cat' ? enemy : undefined;
-    const meal = findSiphonMeal(me, state.projectiles, state.skeletons, range, yarnCat);
+    const meal = findSiphonMeal(me, state.projectiles, state.skeletons, mealRange, yarnCat);
     siphonTarget = meal ? meal.proj : null;
     out[W_SIPHONX] = meal ? meal.x : NONE_X;
-    out[W_GULPRAY] = flag(findSunrayGulpTarget(me, enemy, range) !== null);
+    out[W_GULPRAY] = flag(findSunrayGulpTarget(me, enemy, rayRange, wallHalf) !== null);
+    out[W_SIPHON_NONBALL] = flag(meal !== null && (meal.skel !== null || meal.yarnCat !== null));
   } else {
     out[W_SIPHONX] = NONE_X;
   }
@@ -515,18 +538,42 @@ export function captureWorld(
     out[W_EYARN + 3] = patch.from;
     out[W_EYARN + 4] = patch.to;
   }
+  const puddle = enemyMudPuddle(state, team);
+  if (puddle !== null) {
+    out[W_EMUD] = 1;
+    out[W_EMUD + 1] = puddle.a + aimError;
+    out[W_EMUD + 2] = puddle.b + aimError;
+    out[W_EMUD + 3] = puddle.to;
+  }
+  out[W_EHAND_VULN] = flag(
+    out[W_EPINNED] > 0 ||
+      out[W_ESLOW] > 0 ||
+      enemy.demzoHellfireCastTimer > 0 ||
+      enemy.demzoDigestTimer > 0 ||
+      enemy.skellyRequiem ||
+      enemy.sosChanneling ||
+      enemy.sosCrampTimer > 0 ||
+      enemy.boarSwellTimer > 0 ||
+      enemy.radius >= FIGHTER_RADIUS + 0.35,
+  );
   return out;
 }
 
 /**
  * The world frame's enemy Yarn Patch as the teacher reads it, or null: none, or one it ignores
- * (a Boar on his Rage dashes shrugs off its slow; a Witch holding her Ritual Circle stays in it)
+ * (a Boar on his Rage dashes or an airborne fighter shrugs off its slow)
  */
 function worldYarnPatch(state: Readonly<GameState>, team: Team, world: Float32Array): YarnPatchRead | null {
   const me = state.fighters[team];
-  if (world[W_EYARN] <= 0 || isBoarRageDashing(me)) return null;
-  if (me.warriorId === 'witch' && me.witchRitualActive) return null;
+  if (world[W_EYARN] <= 0 || isBoarRageDashing(me) || me.jumpTimer > 0) return null;
   return { a: world[W_EYARN + 1], b: world[W_EYARN + 2], from: world[W_EYARN + 3], to: world[W_EYARN + 4] };
+}
+
+/** The world frame's enemy Mud Puddle as the teacher reads it, or null */
+function worldMudPuddle(state: Readonly<GameState>, team: Team, world: Float32Array): MudPuddleRead | null {
+  const me = state.fighters[team];
+  if (world[W_EMUD] <= 0 || isBoarRageDashing(me) || me.jumpTimer > 0) return null;
+  return { a: world[W_EMUD + 1], b: world[W_EMUD + 2], to: world[W_EMUD + 3] };
 }
 
 /** The world frame's skeleton slots as tactics reads (soonest first) */
@@ -577,7 +624,7 @@ function fillWinions(
 // Observation (self now + a world frame)
 // =====================================================================================
 
-const SELF_SIZE = 58;
+const SELF_SIZE = 63;
 const CLOCK_SIZE = 7;
 const HEADER_SIZE = 1 + PLAYABLE_WARRIOR_IDS.length;
 const ENEMY_SIZE = 69;
@@ -599,6 +646,10 @@ const WINION_OBS_SIZE = 3 + WINION_SLOTS * 3 + 3 + WINION_SLOTS * 4;
 const SKELLY_OBS_SIZE = 18 + 5 + SKEL_SLOTS * 6 + 4;
 /** An enemy Yarn Patch on our line: there, its edges, lob and time left, standing in it, the way out */
 const YARN_OBS_SIZE = 7;
+/** An enemy Boar's Mud Puddle on our line: there, its edges, standing in it, the way out */
+const MUD_OBS_SIZE = 5;
+/** Shared teacher tactical reads (Cat Leap, God's Hand, Hellfire, Tentacle Slap, Sunray, Soul Siphon, Classic trade) */
+const TACTICS_OBS_SIZE = 9;
 /** Network input size */
 export const OBS_SIZE =
   HEADER_SIZE +
@@ -610,7 +661,9 @@ export const OBS_SIZE =
   DODGE_SIZE +
   WINION_OBS_SIZE +
   SKELLY_OBS_SIZE +
-  YARN_OBS_SIZE;
+  YARN_OBS_SIZE +
+  MUD_OBS_SIZE +
+  TACTICS_OBS_SIZE;
 
 /** Scratch lanes for the dodge reading: [from, to] */
 const scratchLanes: Array<[number, number]> = [];
@@ -676,6 +729,11 @@ export interface ObservationReads {
    * Hand fist coming down on us (both seen through `world`, the human model's late look)
    */
   requiemDrop: boolean;
+  /**
+   * Something to get out of the way of right now: the stick reacts quickly instead of drifting (the
+   * teacher's own reading of it, seen through `world`; tactics.easeStick)
+   */
+  urgent: boolean;
 }
 
 export function buildObservation(
@@ -755,8 +813,13 @@ export function buildObservation(
   put(Math.min(1, (myBlocker ? myBlocker.parryTimer : 0) / 2));
   put(Math.min(1, fighterCastLockRemaining(state, team) / 1.5));
   let mySwordX = NONE_X;
-  if (loadoutOf(me).Q === 'sacred_sword') {
-    for (const p of state.projectiles) if (p.ownerTeam === team && p.isSword && Math.abs(p.x) >= courtLandmarkX(1.8, court)) mySwordX = p.x;
+  const myLoadout = loadoutOf(me);
+  if (myLoadout.Q === 'sacred_sword') {
+    for (const p of state.projectiles) {
+      if (p.ownerTeam === team && p.isSword && p.isStuckSword && Math.abs(p.x) >= courtLandmarkX(1.8, court)) {
+        mySwordX = p.x;
+      }
+    }
   }
   put(flag(mySwordX !== NONE_X));
   put(mySwordX === NONE_X ? 0 : mySwordX / XS);
@@ -775,6 +838,21 @@ export function buildObservation(
   put(flag(me.burstShotsRemaining > 0));
   put(me.inkStacks / 10);
   put(myHud.winionCount / 4);
+  // Armed secondary states & Witch Ritual self-drain pause
+  put(flag(hasOwnFlick(state, team)));
+  put(flag(me.quickStepArmed));
+  put(flag(me.demzoSiphonArmed));
+  const desperate = state.timeRemaining < 12 && me.hp < world[W_EHP];
+  const witchHoldsCircle = witchShouldHoldCircle(
+    me,
+    world[W_EHP],
+    desperate,
+    world[W_ESOS] > 0,
+    world[W_ERAGE] > 0 && myHud.winionCount === 0,
+  );
+  const witchRestX = witchRitualRestX(me, court.playerMinX + 0.45, court.playerMaxX - 0.45, witchHoldsCircle);
+  put(flag(witchHoldsCircle));
+  put(me.witchRitualActive ? rel(witchRestX, me.x) : 0);
 
   // Clock: the scripted teacher's strafing rhythm runs on these, so the network can follow it
   const t = state.tick;
@@ -969,10 +1047,16 @@ export function buildObservation(
     scratchTimed.push(lane);
     scratchEdges.push(lane.a - 0.02, lane.b + 0.02);
   }
-  // ...and out of an enemy Yarn Patch (soft too: it costs per burn tick inside)
+  // ...and out of an enemy Yarn Patch / Mud Puddle (soft too: never makes a ball dodge unsafe)
   const yarnPatch = worldYarnPatch(state, team, world);
   if (yarnPatch !== null) {
     const lane = yarnPatchLane(yarnPatch);
+    scratchTimed.push(lane);
+    scratchEdges.push(lane.a - 0.02, lane.b + 0.02);
+  }
+  const mudPuddle = worldMudPuddle(state, team, world);
+  if (mudPuddle !== null) {
+    const lane = mudPuddleLane(mudPuddle);
     scratchTimed.push(lane);
     scratchEdges.push(lane.a - 0.02, lane.b + 0.02);
   }
@@ -986,7 +1070,14 @@ export function buildObservation(
   let dropCrawl = false;
   let crawlTrap = false;
   if (primary >= 0 && lane !== null) {
-    if (selfCastSpeedMult(me) < 1 && (spot === null || !spot.safe)) {
+    let soonCount = 0;
+    for (let s = 0; s < THREAT_SLOTS; s++) {
+      const b = W_THREATS + s * THREAT_FIELDS;
+      if (counted(world, b, trade) && world[b + 1] < 0.7) soonCount += 1;
+    }
+    const qsCovers =
+      me.quickStepArmed && world[primary + 7] === 0 && world[primary + T_BURNS] === 0 && soonCount <= 1;
+    if (selfCastSpeedMult(me) < 1 && (spot === null || !spot.safe) && !(me.sosChanneling && qsCovers)) {
       const full = Math.max(0.5, uncrawledSpeed(me));
       const run = pickDodgeSpot(me.x, full, scratchTimed, scratchEdges, lo, hi);
       dropCrawl = run !== null && run.safe && primaryTta <= Math.abs(run.x - me.x) / full + CRAWL_DROP_SLACK_SEC;
@@ -1020,21 +1111,51 @@ export function buildObservation(
   // still be coming back when their big hit can come; a leap now clears the Tentacle Slap
   // coming at us; the next throw would leave mid-leap (aimed-leap kits) without landing into a ball.
   const leapSec = leapDurationOf(me.warriorId);
-  put(flag(mustSaveEscape(world[W_EBIG], leapSec + me.ultMaxCooldown)));
+  const saveLeap = leapClearsUltOf(state.fighters[team === 0 ? 1 : 0]) && mustSaveEscape(world[W_EBIG], leapSec + me.ultMaxCooldown);
+  put(flag(saveLeap));
   const slapComing = world[W_ESLAP] > 0 && world[W_ESLAPSOAK] === 0 && world[W_ESLAPRES] === 0;
   put(flag(slapComing && slapLeapNow(Math.abs(me.x - world[W_ESLAPLANE]), TENTACLE_WHIP_APEX_SEC - world[W_ESLAPEL], me.radius)));
-  const handIn = GODS_HAND_TELEGRAPH_SEC - world[W_EHANDAGE];
-  const handReach =
-    (world[W_EHANDEDGE] === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH) + me.radius + 0.4;
-  put(
-    flag(
-      world[W_EHAND] > 0 &&
-        handIn > 0 &&
-        handIn < 0.25 &&
-        Math.abs(me.x - world[W_EHANDX]) < handReach,
-    ),
-  );
-  put(flag(leapThrowWindow(classic, me, leapSec, primary >= 0 ? primaryTta : null)));
+  // Cat's teacher leap reads (from world): dodge-heal opportunity and offensive Yarn Patch window
+  const worldLandsClear = (() => {
+    for (let s = 0; s < THREAT_SLOTS; s++) {
+      const b = W_THREATS + s * THREAT_FIELDS;
+      if (!counted(world, b, trade)) continue;
+      if (world[b + 1] >= leapSec - 0.1 && world[b + 1] < leapSec + 0.2) {
+        if (Math.abs(world[b] - me.x) <= me.radius + world[b + 2] + 0.15) return false;
+      }
+    }
+    return true;
+  })();
+  const catCanLeap =
+    me.warriorId === 'cat' && me.ultCooldown <= 0 && me.jumpTimer <= 0 && !saveLeap && handSpots.length === 0;
+  const catHealRead =
+    catCanLeap &&
+    me.hp < me.maxHp &&
+    primary >= 0 &&
+    world[primary + 8] === 0 &&
+    world[primary + T_BURNS] === 0 &&
+    primaryTta > 0.08 &&
+    primaryTta < leapSec - 0.1 &&
+    Math.abs(world[primary] - me.x) <= me.radius + world[primary + 2] + 0.15 &&
+    worldLandsClear;
+  let catHealBallComing = false;
+  if (me.hp < me.maxHp && world[W_EPINNED] <= 0 && !desperate) {
+    for (let s = 0; s < THREAT_SLOTS; s++) {
+      const b = W_THREATS + s * THREAT_FIELDS;
+      if (!counted(world, b, trade)) continue;
+      if (world[b + 8] === 0 && world[b + T_BURNS] === 0 && world[b + 1] > 0.08 && world[b + 1] < 0.85) {
+        catHealBallComing = true;
+        break;
+      }
+    }
+  }
+  const catOffensiveRead =
+    catCanLeap &&
+    !catHealBallComing &&
+    (world[W_EPINNED] > 0 || Math.abs(evx) * CAT_YARN_PATCH_LOB_DURATION_SEC <= CAT_YARN_PATCH_HALF_WIDTH) &&
+    worldLandsClear;
+  put(flag(catHealRead));
+  put(flag(catOffensiveRead));
   // Every lane in view (where not to wander back into)
   const all = mergedLanes(world, me.radius, Infinity, trade);
   const anyLane = laneAt(me.x, all);
@@ -1192,6 +1313,159 @@ export function buildObservation(
       ? Math.sign(yarnPatchExitX(yarnPatch, me.x, me.x, court.playerMinX + 0.35, court.playerMaxX - 0.35) - me.x)
       : 0,
   );
+
+  // Enemy Boar's Mud Puddle on our line (5)
+  put(flag(mudPuddle !== null));
+  put(mudPuddle ? rel(mudPuddle.a, me.x) : 0);
+  put(mudPuddle ? rel(mudPuddle.b, me.x) : 0);
+  const inMud = mudPuddle !== null && me.x > mudPuddle.a && me.x < mudPuddle.b;
+  put(flag(inMud));
+  put(
+    inMud && mudPuddle
+      ? Math.sign(mudPuddleExitX(mudPuddle, me.x, me.x, court.playerMinX + 0.35, court.playerMaxX - 0.35) - me.x)
+      : 0,
+  );
+
+  // Shared teacher tactical reads (9): exact kit decision windows seen through `world`
+  const catSkelRead =
+    catCanLeap && worldLandsClear && skeletons.some((skel) => skel.latched || skel.tta <= leapSec);
+  put(flag(catSkelRead));
+
+  const gkPlan = godsHandPlan(
+    state,
+    team,
+    ex,
+    evx,
+    world[W_ERAD],
+    world[W_EHAND_VULN] > 0,
+    court,
+  );
+  put(flag(myLoadout.E === 'gods_hand' && gkPlan.windowOpen));
+  put(myLoadout.E === 'gods_hand' ? fine(gkPlan.aimX - me.x) : 0);
+
+  const hellfireLaneOn =
+    myLoadout.E === 'hellfire_firestorm' &&
+    [0, -1, 1].some(
+      (k) => Math.abs(me.x + k * HELLFIRE_END_SPACING - ex) < HELLFIRE_END_HALF_WIDTH + world[W_ERAD] * 0.5,
+    );
+  put(flag(hellfireLaneOn));
+
+  const targetHalf = Math.max(0, world[W_ERAD] - FIGHTER_RADIUS);
+  const slapInWindow =
+    myLoadout.E === 'tentacle_slap' &&
+    mySlap === null &&
+    world[W_EJUMP] <= 0.2 &&
+    world[W_EFLICK] === 0 &&
+    world[W_ESHIELD] === 0 &&
+    Math.abs(me.x - (ex + evx * 0.22)) < (world[W_EPINNED] > 0 ? 0.95 : 0.72) + targetHalf &&
+    !tentacleWouldBeStunnedByWall(state, me, me.x, state.fighters[team === 0 ? 1 : 0].z);
+  put(flag(slapInWindow));
+
+  const sunrayBlockerExpiring =
+    myLoadout.E === 'sunray' && sunrayBlockerWillExpireBeforeBreak(state, team, ex);
+  put(flag(sunrayBlockerExpiring));
+
+  let siphonWantW = false;
+  if (
+    classic &&
+    myLoadout.W === 'soul_siphon' &&
+    me.wCooldown <= 0 &&
+    me.demzoDigestTimer <= 0 &&
+    !me.demzoGulpingSunray &&
+    !me.demzoSiphonArmed &&
+    state.tick > 24
+  ) {
+    const reserve =
+      enemyId === 'sun' &&
+      world[W_ERAY] <= 0 &&
+      world[W_EULTCD] < DEMZO_DIGEST_SEC + SIPHON_COOLDOWN_SEC + 1;
+    const grabRay = world[W_GULPRAY] > 0;
+    const eatNonBall = !reserve && world[W_SIPHON_NONBALL] > 0 && me.hp < me.maxHp;
+    let eatBall = false;
+    if (me.hp < me.maxHp) {
+      const low = me.hp < me.maxHp * 0.35;
+      const dodgeFails = spot === null || !spot.safe;
+      for (let s = 0; s < THREAT_SLOTS; s++) {
+        const b = W_THREATS + s * THREAT_FIELDS;
+        if (world[b] === NONE_X || world[b + 10] <= 0) continue;
+        const off = Math.abs(world[b] - me.x);
+        const wouldHit = off < me.radius + world[b + 2] + 0.15;
+        const bigComing = (world[b + T_BIG] > 0 || world[b + 9] > 0) && off < me.radius + world[b + 2] + 0.6;
+        if ((b === primary && wouldHit && (reserve ? dodgeFails && low : dodgeFails || low)) || (!reserve && bigComing)) {
+          eatBall = true;
+          break;
+        }
+      }
+    }
+    siphonWantW = grabRay || eatNonBall || eatBall;
+  }
+  put(flag(siphonWantW));
+
+  const classicNeutral =
+    classic &&
+    myLoadout.E !== 'requiem' &&
+    !me.sosChanneling &&
+    me.speedOfSoundTimer <= 0 &&
+    me.sunrayTimer <= 0 &&
+    me.boarRageTimer <= 0 &&
+    !me.witchRitualActive &&
+    mySlap === null &&
+    !me.demzoGulpingSunray &&
+    !skellyHandsBusy(me) &&
+    world[W_EJUMP] <= 0.2;
+  const classicStepIn =
+    classicNeutral &&
+    (me.qCooldown <= 0 || (myLoadout.W === 'yarnball' && me.wCooldown <= 0)) &&
+    me.throwLockout <= 0 &&
+    state.tick > 24;
+  let classicRetreatX = me.x;
+  if (classicNeutral && !classicStepIn) {
+    const retreatDistance = me.radius + world[W_ERAD] + 1.05;
+    let retreatSide: -1 | 1 = team === 0 ? -1 : 1;
+    const candidate = ex + retreatSide * retreatDistance;
+    if (candidate < court.playerMinX + 0.5 || candidate > court.playerMaxX - 0.5) {
+      retreatSide = retreatSide === -1 ? 1 : -1;
+    }
+    classicRetreatX = ex + retreatSide * retreatDistance;
+  }
+  put(flag(classicStepIn));
+  put(classicNeutral && !classicStepIn ? rel(classicRetreatX, me.x) : 0);
+
+  if (reads) {
+    const deflecting = myReflector !== null || hasOwnFlick(state, team);
+    const batsBack = myBlocker !== null || deflecting;
+    // Running toward the lane of a ball on its way: brake now
+    let brake = false;
+    for (let s = 0; s < THREAT_SLOTS; s++) {
+      const base = W_THREATS + s * THREAT_FIELDS;
+      if (!counted(world, base, trade) || world[base + 1] >= 1) continue;
+      const off = world[base] - me.x;
+      if (
+        Math.sign(off) === Math.sign(me.vx) &&
+        Math.abs(off) < me.radius + world[base + 2] + 0.3 + Math.abs(me.vx) * 0.25
+      ) {
+        brake = true;
+      }
+    }
+    const slapNear =
+      slapComing &&
+      !batsBack &&
+      Math.abs(me.x - world[W_ESLAPLANE]) < TENTACLE_SWEEP_LENGTH + TENTACLE_SWEEP_HALF_WIDTH + me.radius + 0.2;
+    const onSword =
+      world[W_ESWORDX] !== NONE_X && Math.abs(world[W_ESWORDX] - me.x) < GK_SWORD_RADIUS + me.radius + 0.35;
+    const marching = skeletons.find((r) => !r.hunter);
+    reads.urgent =
+      (primary >= 0 && primaryTta < 0.45) ||
+      brake ||
+      (barrage && !batsBack) ||
+      (world[W_ERAY] > 0 && world[W_ERAYCLR] <= 0.8 * 0.6) ||
+      slapNear ||
+      handSpots.length > 0 ||
+      onSword ||
+      (inPatch && primary < 0) ||
+      (inMud && primary < 0) ||
+      (escapeX !== null && marching !== undefined && (marching.latched || marching.tta < 0.5));
+  }
 
   if (i !== OBS_SIZE) throw new Error(`observation size ${i} != OBS_SIZE ${OBS_SIZE}`);
   return out;

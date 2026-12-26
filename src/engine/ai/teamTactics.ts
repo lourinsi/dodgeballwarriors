@@ -23,20 +23,20 @@ import { ballXAfter, findActiveCancelerThreat, findActiveExtendingSweepEntity, l
  * - Foe pick (teamFoeScore, threatOnSelf): an enemy whose own attack is on us right now (a Sunray
  *   beam on our body, a raging Boar's mud or a Speed of Sound barrage aimed at us, a Yarn Patch under
  *   us) is the one we play, so the 1v1 AI sees it and gets out of it. Otherwise the nearest, pulled
- *   toward the enemy our teammate is on, the weaker one and a pinned one (focus fire), with
- *   AI_TARGET_SWITCH_MARGIN hysteresis.
+ *   toward the weaker one and a pinned one (focus fire), with AI_TARGET_SWITCH_MARGIN hysteresis.
  * - Calm footing only (calmFor: no enemy attack near us), a spot to walk to (teamSpotX), in order:
  *   1. a Sunray beam steered to catch both enemies at once (sunraySteerX);
  *   2. our teammate Witch's Ritual Circle: in while our cooldowns run and our HP can pay its drain,
  *      out once it can't (ritualSpotX);
  *   3. a wide shot lined up on both enemies when they bunch up: Ink, Hellfire (clusterSpotX);
- *   4. never stacked on our teammate (TEAM_SPREAD apart: one beam or glob can't catch us both);
+ *   4. never standing inside our teammate (TEAM_SPREAD apart), but free to stay behind one who stands a
+ *      step ahead (a Boar with Iron Hide on): a ball over both of us stops on them;
  *   5. alone against two, out of the second enemy's lane.
  */
 
 /** Per-difficulty team play */
 export interface TeamTuning {
-  /** Focus fire, in court units of pull toward the enemy the teammate is on, a weak or a pinned one (0: nearest) */
+  /** Focus fire, in court units of pull toward a weak or a pinned enemy (0: nearest) */
   readonly focus: number;
   /** Calm footing: the Ritual Circle in / out, spacing, 1v2 lanes */
   readonly positioning: boolean;
@@ -55,13 +55,17 @@ export const TEAM_TUNING: Readonly<Record<AiDifficulty, TeamTuning>> = {
   perfect: { focus: 1, positioning: true, punishClusters: true },
 };
 
-/** Focus fire pulls (court units at focus 1): the enemy our teammate is on, a nearly KO'd one, a pinned one */
-export const FOCUS_ALLY_PULL = 1.5;
+/** Focus fire pulls (court units at focus 1): a nearly KO'd enemy, a pinned one */
 export const FOCUS_LOW_HP_PULL = 3.0;
 export const FOCUS_PINNED_PULL = 2.0;
 
-/** Teammates keep this far apart on calm footing: one Sunray can't catch both, nor most Ink globs */
-export const TEAM_SPREAD = 2.5;
+/**
+ * Teammates keep this far apart on calm footing: side by side, not inside each other. No wider: walking
+ * further off to split up costs more lined-up shots than the odd beam that catches both
+ */
+export const TEAM_SPREAD = 1.1;
+/** A teammate at least this much nearer the center line than the other stands ahead: no need to split up */
+const AHEAD_DEPTH = 0.4;
 /** ...and stop walking back toward each other within this much more */
 const TEAM_SPREAD_HOLD = 0.25;
 
@@ -117,13 +121,13 @@ export function threatOnSelf(state: Readonly<GameState>, self: Readonly<FighterS
   return 0;
 }
 
-/** `enemy` can barely step aside (a beam, a cast lock, a gulp, a crawl), read on the match's own slots */
+/** `enemy` can barely step aside (a beam, a move lock, a gulp, a crawl), read on the match's own slots */
 function pinnedInMatch(state: Readonly<GameState>, enemy: Readonly<FighterState>): boolean {
   if (state.fightersHud[enemy.id]?.boarRaging) return false;
   const hooks = state.fighterHooks?.[enemy.id];
   return (
     enemy.sunrayTimer > 0 ||
-    Boolean(hooks?.castLock) ||
+    Boolean(hooks?.moveLock) ||
     enemy.demzoGulpingSunray ||
     currentMoveSpeed(enemy, hooks) < getWarriorDefinition(enemy.warriorId).baseMoveSpeed * 0.45
   );
@@ -131,21 +135,19 @@ function pinnedInMatch(state: Readonly<GameState>, enemy: Readonly<FighterState>
 
 /**
  * How good a pick `enemy` is for `self` (lower is better): the distance to them, minus the focus
- * pulls (TEAM_TUNING.focus) toward the enemy `allyFoeSlot` our teammate is on, a nearly KO'd one
- * and a pinned one. With focus 0 it is the plain distance (the nearest enemy, as the sim aims).
+ * pulls (TEAM_TUNING.focus) toward a nearly KO'd one and a pinned one. With focus 0 it is the plain
+ * distance (the nearest enemy, as the sim aims).
  */
 export function teamFoeScore(
   state: Readonly<GameState>,
   self: Readonly<FighterState>,
   enemy: Readonly<FighterState>,
-  allyFoeSlot: number | null,
   difficulty: AiDifficulty,
 ): number {
   const dist = Math.hypot(enemy.x - self.x, enemy.z - self.z);
   const focus = TEAM_TUNING[difficulty].focus;
   if (focus <= 0) return dist;
   const pull =
-    (allyFoeSlot === enemy.id ? FOCUS_ALLY_PULL : 0) +
     FOCUS_LOW_HP_PULL * (1 - Math.max(0, enemy.hp) / Math.max(1, enemy.maxHp)) +
     (pinnedInMatch(state, enemy) ? FOCUS_PINNED_PULL : 0);
   return dist - focus * pull;
@@ -172,7 +174,15 @@ export function mostUrgentThreat(state: Readonly<GameState>, self: Readonly<Figh
  * AI's dodging always comes first). `view` is our 1v1 view (its enemy skills read as the foe team's).
  */
 export function calmFor(state: Readonly<GameState>, view: Readonly<GameState>, self: Readonly<FighterState>): boolean {
-  if (self.knockbackTimer > 0 || self.boarBrawlTimer > 0 || self.demzoGulpingSunray || self.jumpTimer > 0) return false;
+  if (
+    self.knockbackTimer > 0 ||
+    self.boarBrawlTimer > 0 ||
+    self.demzoGulpingSunray ||
+    self.jumpTimer > 0 ||
+    self.inMudPuddle
+  ) {
+    return false;
+  }
   const wallHalf = aiCourtOf(state).halfWidth;
   for (const p of state.projectiles) {
     if (p.ownerTeam === self.team || p.vz === 0 || p.isStuckSword) continue;
@@ -243,7 +253,7 @@ export function clusterSpotX(state: Readonly<GameState>, self: Readonly<FighterS
   if (loadout.Q === 'ink' && (classic ? self.qCooldown < 0.35 : self.attackTimer < 0.45)) {
     if (oneBoxCovers(a.x, b.x, hitsBothHalf(INK_GLOB_HALF_WIDTH, a))) return (a.x + b.x) / 2 + ((a.vx + b.vx) / 2) * 0.16;
   }
-  if (loadout.E === 'hellfire' && self.ultCooldown <= 0.5 && self.demzoHellfireCastTimer <= 0) {
+  if (loadout.E === 'hellfire_firestorm' && self.ultCooldown <= 0.5 && self.demzoHellfireCastTimer <= 0) {
     const reach = HELLFIRE_END_HALF_WIDTH + a.radius - 0.2;
     const covered = (x: number, at: number) =>
       [-1, 0, 1].some((k) => Math.abs(x - (at + k * HELLFIRE_END_SPACING)) <= reach);
@@ -295,6 +305,7 @@ export function teamSpotX(
   }
   const ally = teammateOf(state.fighters, self);
   if (ally && ally.hp > 0) {
+    if (Math.abs(ally.z - self.z) >= AHEAD_DEPTH) return null;
     const gap = self.x - ally.x;
     const away = gap === 0 ? (self.id < ally.id ? -1 : 1) : Math.sign(gap);
     const court = aiCourtOf(state);

@@ -107,7 +107,7 @@ Each AI slot runs three steps every tick (`computeSlotAiInput` in `src/engine/ai
 
 1. A Demzo gulping a Sun's beam and that Sun always play each other.
 2. Otherwise, an enemy whose own attack is on this fighter right now: a Sunray beam on its body, a raging Boar's mud or a Speed of Sound barrage aimed at it, or a Yarn Patch under it. Playing that enemy lets the 1v1 AI read the attack and get out of it.
-3. Otherwise, the best `teamFoeScore`: the nearest enemy, pulled toward the enemy its teammate is on, a nearly KO'd one and a pinned one (focus fire).
+3. Otherwise, the best `teamFoeScore`: the nearest enemy, pulled toward a nearly KO'd one and a pinned one (focus fire).
 4. It stays on its current enemy unless another one scores `AI_TARGET_SWITCH_MARGIN` better.
 
 **Team play by difficulty** (`TEAM_TUNING`):
@@ -123,7 +123,7 @@ On calm footing, team play walks the fighter to the first of these that applies:
 1. Steer a Sunray so that one beam catches both enemies.
 2. Stand inside its teammate Witch's circle while at least `RITUAL_MIN_COOLDOWN_SEC` of Q and W cooldowns are still running and its HP can pay the drain. Step out below `RITUAL_LEAVE_HP_FRAC` of max HP.
 3. Line an Ink glob or the Hellfire fan up on both enemies when they bunch up.
-4. Stay `TEAM_SPREAD` away from its teammate, so one beam or glob can't catch both.
+4. Stay `TEAM_SPREAD` (one body) away from its teammate, so they never stand inside each other. If one of them stands a step ahead, as a Boar with Iron Hide on does, both stay where they are: a ball over both stops on the one in front.
 5. Alone against two, stay out of the second enemy's lane.
 
 **Reactive Ws.** These are engine rules, so they apply to players too:

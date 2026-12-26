@@ -684,6 +684,13 @@ export function installReportHooks(): void {
       },
     );
   }
+  // Hellfire's burn on a fighter: Demzo's E, or the skill that parried the column back
+  hook('hellfireBurnHit', (original) =>
+    function (this: GameSimulation, owner: FighterState, ...rest: unknown[]) {
+      const skill: Slot = owner.warriorId === 'gods_knight' ? 'w' : 'e';
+      return castWithin(original, this, [owner, ...rest], { slot: owner.id, skill });
+    },
+  );
   // God's Hand's wall slam lands when the throw ends: the God's Knight who threw him (as the engine credits it)
   hook('updateKnockback', (original) =>
     function (this: GameSimulation, fighter: FighterState, ...rest: unknown[]) {

@@ -11,9 +11,10 @@ import {
   STANDARD_ATTACK_SPEED,
   ULT_WINION_ABSORB,
 } from '../constants';
-import { COURT_1V1, aiCourtOf, type CourtGeometry } from '../court';
-import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
+import { COURT_1V1, aiCourtOf, courtLandmarkX, type CourtGeometry } from '../court';
+import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from '../movement';
 import { godsHandImpactAge } from '../skills/godsHandTiming';
+import { FLICK_ARMED_SKILL_ID } from '../skills/pass1Skills';
 import type {
   AiDifficulty,
   BoneWall,
@@ -26,7 +27,11 @@ import type {
   Team,
   Winion,
 } from '../types';
-import { BOAR_RAGE_HOLD_Z, BOAR_RAGE_SIZE_MULT } from '../warriors/constants/boar_skills';
+import {
+  BOAR_MUD_PUDDLE_RADIUS,
+  BOAR_RAGE_HOLD_Z,
+  BOAR_RAGE_SIZE_MULT,
+} from '../warriors/constants/boar_skills';
 import { SOLAR_WIND_RADIUS, SOLAR_WIND_SPEED_MULT } from '../warriors/constants/sun_skills';
 import {
   CAT_YARN_PATCH_DEPTH,
@@ -50,8 +55,11 @@ import {
   GK_PARRY_BASE_DEG,
   GK_PARRY_EDGE_DEG,
   GK_PARRY_OFFSET_DEG,
+  GODS_HAND_EDGE_X,
   GODS_HAND_PUNCH_HALF_WIDTH,
+  GODS_HAND_PUNCH_X,
   GODS_HAND_RADIUS,
+  GODS_HAND_TELEGRAPH_SEC,
 } from '../warriors/constants/gods_knight_skills';
 import {
   TENTACLE_BLOCKED_STUN_ENABLED,
@@ -65,8 +73,10 @@ import {
   WINION_EYEBALL_COOLDOWN_SEC,
   WINION_LIFESPAN_SEC,
   WITCH_RITUAL_CD_SPEED_MULT,
+  WITCH_RITUAL_CIRCLE_WIDTH_FRAC,
   witchRitualContains,
 } from '../warriors/constants/witch_skills';
+import { PLAYER_MAX_X, PLAYER_MIN_X } from '../constants';
 import { SUNRAY_TICK_SEC } from '../warriors/constants/sun_skills';
 import { getAbilityId } from '../combatHooks';
 import {
@@ -372,7 +382,7 @@ export function isPinned(
   const hooks = state.fighterHooks?.[foe.team];
   return (
     foe.sunrayTimer > 0 ||
-    (!ignoreCastLock && hasFighterCastLock(state, foe.team)) ||
+    (!ignoreCastLock && Boolean(hooks?.moveLock)) ||
     foe.demzoGulpingSunray ||
     currentMoveSpeed(foe, hooks) < getWarriorDefinition(foe.warriorId).baseMoveSpeed * 0.45
   );
@@ -570,6 +580,217 @@ export function yarnPatchExitX(p: Readonly<YarnPatchRead>, fromX: number, x: num
   return rightOk ? right : x;
 }
 
+/**
+ * An enemy Boar's Mud Puddle on our line: its x interval (where our center is slowed by 50%),
+ * and how many seconds remain (`to`). Overlapping enemy puddles on our line merge into one span.
+ */
+export interface MudPuddleRead {
+  a: number;
+  b: number;
+  to: number;
+}
+
+export function enemyMudPuddle(state: Readonly<GameState>, team: Team): MudPuddleRead | null {
+  const puddles = state.mudPuddles;
+  if (!puddles || puddles.length === 0) return null;
+  const me = state.fighters[team];
+  const spans: MudPuddleRead[] = [];
+  for (const m of puddles) {
+    if (m.ownerTeam === team || m.timer <= 0.05) continue;
+    const dz = Math.abs(me.z - m.z);
+    if (dz >= BOAR_MUD_PUDDLE_RADIUS) continue;
+    const half = Math.sqrt(Math.max(0, BOAR_MUD_PUDDLE_RADIUS * BOAR_MUD_PUDDLE_RADIUS - dz * dz));
+    if (half <= 0.05) continue;
+    spans.push({ a: m.x - half, b: m.x + half, to: m.timer });
+  }
+  if (spans.length === 0) return null;
+  spans.sort((x, y) => x.a - y.a);
+  const merged: MudPuddleRead[] = [];
+  for (const s of spans) {
+    const last = merged.length > 0 ? merged[merged.length - 1] : null;
+    if (last && s.a <= last.b + 0.1) {
+      last.b = Math.max(last.b, s.b);
+      last.to = Math.max(last.to, s.to);
+    } else {
+      merged.push({ ...s });
+    }
+  }
+  const distTo = (p: MudPuddleRead) => (me.x < p.a ? p.a - me.x : me.x > p.b ? me.x - p.b : 0);
+  return merged.reduce((best, cur) => (distTo(cur) < distTo(best) ? cur : best));
+}
+
+const MUD_PUDDLE_TICK_COST = 3;
+
+/** A Mud Puddle as a soft dodge lane (never a reason to eat a boulder): prefer dry turf where safe */
+export function mudPuddleLane(p: Readonly<MudPuddleRead>): TimedLane {
+  return { a: p.a, b: p.b, from: 0, to: p.to, cost: MUD_PUDDLE_TICK_COST, tick: 0.5, soft: true };
+}
+
+/** Nearest dry spot outside an enemy Mud Puddle that stays within `lo`..`hi` */
+export function mudPuddleExitX(p: Readonly<MudPuddleRead>, fromX: number, x: number, lo: number, hi: number): number {
+  if (x <= p.a || x >= p.b) return x;
+  const left = p.a - 0.2;
+  const right = p.b + 0.2;
+  const leftOk = left >= lo;
+  const rightOk = right <= hi;
+  if (leftOk && (!rightOk || Math.abs(fromX - left) <= Math.abs(fromX - right))) return left;
+  return rightOk ? right : x;
+}
+
+/**
+ * Below this HP floor, Witch steps just outside her Ritual Circle to pause its -2 HP/s self-drain
+ * while keeping 100% aimed Hex Bolts and aimed Mr. Eyeball shots.
+ */
+export const WITCH_RITUAL_SAFE_HP = 30;
+
+export function witchShouldHoldCircle(
+  me: Readonly<FighterState>,
+  _foeHp: number,
+  desperate: boolean,
+  foeBarrage: boolean,
+  unGuardedRage: boolean,
+): boolean {
+  if (me.warriorId !== 'witch' || !me.witchRitualActive) return false;
+  if (foeBarrage || unGuardedRage) return false;
+  if (desperate) return me.hp > 16;
+  return me.hp > WITCH_RITUAL_SAFE_HP;
+}
+
+/** Where Witch stands while her Cursed Ritual Circle is active (`holdCircle`: inside for CDR, else just outside) */
+export function witchRitualRestX(
+  me: Readonly<FighterState>,
+  lo: number,
+  hi: number,
+  holdCircle: boolean,
+): number {
+  if (!me.witchRitualActive) return me.x;
+  if (holdCircle) return Math.max(lo, Math.min(hi, me.witchRitualX));
+  const ritualRadius = ((PLAYER_MAX_X - PLAYER_MIN_X) * WITCH_RITUAL_CIRCLE_WIDTH_FRAC) / 2;
+  const dz = me.z - me.witchRitualZ;
+  const half = Math.sqrt(Math.max(0, ritualRadius * ritualRadius - dz * dz));
+  if (half <= 0.05) return me.x;
+  const left = me.witchRitualX - half - 0.28;
+  const right = me.witchRitualX + half + 0.28;
+  if (me.x <= me.witchRitualX - half - 0.05 || me.x >= me.witchRitualX + half + 0.05) return me.x;
+  const leftOk = left >= lo;
+  const rightOk = right <= hi;
+  if (leftOk && (!rightOk || Math.abs(me.x - left) <= Math.abs(me.x - right))) return left;
+  return rightOk ? right : Math.max(lo, Math.min(hi, me.x));
+}
+
+export interface GodsHandPlan {
+  /** Where God's Knight wants his x when casting God's Hand */
+  readonly aimX: number;
+  /** Target is slowed/pinned/airborne/channeling/huge, wall-pinched, or pinched beside a Sacred Sword */
+  readonly windowOpen: boolean;
+  /** Aimed in the edge-punch zone (`|aimX| >= edgeX`) */
+  readonly edgeAim: boolean;
+}
+
+/**
+ * Tactical targeting for God's Hand (shared by the teacher and observation):
+ * - Offsets toward the open escape side of a slowed / crawling / swollen / huge opponent so even a
+ *   0ms-reaction opponent cannot walk 1.9+ units at 50% speed before the 0.5s slam lands;
+ * - Against opponents whose kit self-roots or self-slows (Sun, Skelly Belly, Fastboy, Boar, Demzo),
+ *   holds the cooldown for that vulnerable window (which also keeps Sun locked out via rootPunishIn!);
+ * - Against full-speed kits (Cat, Witch, Hentopius, God's Knight), also takes tight corner-punch /
+ *   Sacred Sword pinch traps.
+ */
+export function godsHandPlan(
+  state: Readonly<GameState>,
+  team: Team,
+  foeX: number,
+  foeVx: number,
+  _foeRadius: number,
+  vulnerable: boolean,
+  court: CourtGeometry = aiCourtOf(state),
+): GodsHandPlan {
+  const edgeX = courtLandmarkX(GODS_HAND_EDGE_X, court);
+  const punchAbs = courtLandmarkX(GODS_HAND_PUNCH_X, court);
+  const foe = state.fighters[team === 0 ? 1 : 0];
+  const foeE = loadoutOf(foe).E;
+  // Kits with regular self-root / self-slow / swell states (plus holding God's Hand vs Sun deters Sunray!)
+  const waitForKitWindow =
+    foeE === 'sunray' ||
+    foeE === 'requiem' ||
+    foeE === 'speed_of_sound' ||
+    foeE === 'rage' ||
+    foeE === 'hellfire_firestorm';
+
+  // 1. Vulnerable target (rooted, slowed, Requiem/SoS crawling, swollen, digesting, huge):
+  //    if near the punch edge, take the 2-unit Edge Punch (+5 wall slam); otherwise offset toward
+  //    their open escape direction so a 50%-speed fighter cannot clear 1.9+ units in 0.5s.
+  if (vulnerable) {
+    const side: -1 | 1 = (foeX === 0 ? (foeVx >= 0 ? 1 : -1) : Math.sign(foeX)) as -1 | 1;
+    if (Math.abs(foeX) >= punchAbs - GODS_HAND_PUNCH_HALF_WIDTH + 0.1) {
+      return { aimX: side * (edgeX + 0.15), windowOpen: true, edgeAim: true };
+    }
+    const roomLeft = foeX - court.playerMinX;
+    const roomRight = court.playerMaxX - foeX;
+    const escapeDir =
+      Math.abs(foeVx) > 0.6 ? Math.sign(foeVx) : roomRight >= roomLeft ? 1 : -1;
+    // Rooted targets (vx == 0 and sunray/gulping/hellfire cast) get dead-center; crawling ones get led
+    const rooted = foe.sunrayTimer > 0 || foe.demzoGulpingSunray || foe.demzoHellfireCastTimer > 0;
+    const offset = rooted ? 0 : escapeDir * 0.45 + foeVx * 0.22;
+    const clamped = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + offset));
+    return { aimX: clamped, windowOpen: true, edgeAim: false };
+  }
+
+  if (!waitForKitWindow) {
+    const side: -1 | 1 = (foeX === 0 ? (foeVx >= 0 ? 1 : -1) : Math.sign(foeX)) as -1 | 1;
+    const foeZ = foe.z;
+    // Check for an owned Sacred Sword closing off the inward escape while they are cornered,
+    // or a leaping Cat before apex (swats her down and denies Tangled Yarn Patch)
+    if (foe.warriorId === 'cat' && foe.jumpTimer > 0.22) {
+      const leadCat = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + foeVx * 0.38));
+      return { aimX: leadCat, windowOpen: true, edgeAim: false };
+    }
+    let inwardSword = false;
+    let pinchSwordX: number | null = null;
+    for (const p of state.projectiles) {
+      if (p.ownerTeam !== team || !p.isSword) continue;
+      if (p.isStuckSword) {
+        if (Math.abs(p.z - foeZ) > 1.4) continue;
+      } else if (p.vz !== 0) {
+        const tta = (foeZ - p.z) / p.vz;
+        if (tta < 0 || tta > 0.65) continue;
+      }
+      const gap = Math.abs(p.x - foeX);
+      if (gap >= 0.5 && gap <= 2.3) {
+        if (pinchSwordX === null || gap < Math.abs(pinchSwordX - foeX)) pinchSwordX = p.x;
+        if ((foeX - p.x) * side > 0) inwardSword = true;
+      }
+    }
+    if (Math.abs(foeX) >= punchAbs - 0.45 && (inwardSword || foeVx * side >= -0.2)) {
+      return { aimX: side * (edgeX + 0.15), windowOpen: true, edgeAim: true };
+    }
+    if (pinchSwordX !== null && Math.abs(foeX) >= edgeX - 1.2) {
+      const awayFromSword = foeX >= pinchSwordX ? 1 : -1;
+      const clampedAim = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + awayFromSword * 0.48 + foeVx * 0.25));
+      return { aimX: clampedAim, windowOpen: true, edgeAim: false };
+    }
+  }
+
+  const leadX = Math.max(-(edgeX - 0.08), Math.min(edgeX - 0.08, foeX + foeVx * GODS_HAND_TELEGRAPH_SEC * 0.55));
+  return { aimX: leadX, windowOpen: false, edgeAim: false };
+}
+
+/** True when `foe` is slowed, pinned, crawling, digesting, swollen, or huge enough for God's Hand to catch */
+export function isGodsHandVulnerable(state: Readonly<GameState>, foe: Readonly<FighterState>): boolean {
+  const foeHooks = state.fighterHooks?.[foe.team];
+  return (
+    isPinned(state, foe) ||
+    isSlowed(foe, foeHooks) ||
+    foe.demzoHellfireCastTimer > 0 ||
+    foe.demzoDigestTimer > 0 ||
+    foe.skellyRequiem ||
+    foe.sosChanneling ||
+    foe.sosCrampTimer > 0 ||
+    foe.boarSwellTimer > 0 ||
+    foe.radius >= FIGHTER_RADIUS + 0.35
+  );
+}
+
 /** Turn this far before a wall when running from a barrage */
 const BARRAGE_TURN_PAD = 0.7;
 
@@ -585,6 +806,28 @@ export function barrageRunDir(x: number, vx: number, speed: number, lo: number, 
   else if (dir < 0 && x < lo + BARRAGE_TURN_PAD) dir = 1;
   return dir;
 }
+
+/** Our Flick is armed (waiting for its trigger) or its C-curve is live */
+export function hasOwnFlick(state: Readonly<GameState>, team: Team): boolean {
+  for (const e of state.skillEntities ?? []) {
+    if (e.ownerId !== team || e.state !== 'active') continue;
+    if (e.skillId === 'flick' || e.skillId === FLICK_ARMED_SKILL_ID) return true;
+  }
+  return false;
+}
+
+/**
+ * A leap carries us over `foe`'s ultimate, so it is worth keeping one for it. Not over God's Hand: the fist
+ * comes down from above and hits a leaper just the same (it is stepped out of: handEscapeSpots). Nor over Speed
+ * of Sound: its stream of balls outlasts any leap, so it is run from (barrageRunDir).
+ */
+export function leapClearsUltOf(foe: Readonly<FighterState>): boolean {
+  const ult = loadoutOf(foe).E;
+  return ult !== 'gods_hand' && ult !== 'speed_of_sound';
+}
+
+/** After a God's Hand cast roots him, how long he needs to step out of the lane of the next ball */
+export const GODS_HAND_STEP_OFF_SEC = 0.35;
 
 /** Our escape (a leap) used now would still be coming back when the opponent's big hit can come */
 export function mustSaveEscape(bigHitInSec: number, escapeCycleSec: number): boolean {
@@ -633,6 +876,19 @@ export function handEscapeSpots(
 
 /** The teacher's steering eases this share of the way to the wanted speed each tick in an emergency */
 export const URGENT_STEER_EASE = 0.55;
+/** ...and this share the rest of the time, so a flip-flopping wish averages out to a calm drift */
+export const CALM_STEER_EASE = 0.12;
+
+/**
+ * The stick for a fighter who wants to go `want` (-1..1): eased there from the speed he is already moving
+ * at (`vx`, out of the `reachable` he can do right now). Shared by the scripted AI and the trained one, so a
+ * network only has to learn where to go, never how the stick glides there.
+ */
+export function easeStick(want: number, vx: number, reachable: number, urgent: boolean): number {
+  const current = Math.max(-1, Math.min(1, vx / Math.max(0.01, reachable)));
+  const stick = current + (want - current) * (urgent ? URGENT_STEER_EASE : CALM_STEER_EASE);
+  return Math.abs(stick) < 0.05 ? 0 : stick;
+}
 
 // Homing Ball retired (archived in skillBank.ts): the AI's run from it (kept commented, not deleted, so it can be restored).
 // /** A Homing Ball still drifting this close (in seconds) to the midline, or already surging, is run from */
