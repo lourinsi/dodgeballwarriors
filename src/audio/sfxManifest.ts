@@ -22,6 +22,7 @@ export type SoundCueId =
   | 'block'
   | 'hide_on'
   | 'hide_off'
+  | 'mud_puddle'
   | 'boar_hurt'
   | 'boar_taunt'
   | 'boar_poop'
@@ -35,9 +36,11 @@ export type SoundCueId =
   | 'ink_spit'
   | 'ink_splat'
   | 'tentacle_launch'
+  | 'tentacle_flick'
   | 'fastboy_hurt'
   | 'fastboy_taunt'
   | 'sonic_boom'
+  | 'fastboy_fast'
   // | 'homing_launch' (Homing Ball retired (archived in skillBank.ts))
   | 'quick_step_arm'
   | 'quick_step'
@@ -52,7 +55,7 @@ export type SoundCueId =
   | 'gk_taunt'
   | 'gk_sword_throw'
   | 'gk_sword_stuck'
-  | 'gk_aegis_up'
+  | 'gk_parry_voice'
   | 'shield_deflect'
   | 'gods_hand_call'
   | 'gods_hand_warning'
@@ -94,15 +97,18 @@ export interface SoundCueConfig {
   /** Random playbackRate jitter around 1.0 (e.g. 0.04 => 0.96..1.04) */
   readonly pitchJitter?: number;
   readonly loop?: boolean;
+  /** Any clip may come up again right after itself (otherwise two clips would simply take turns) */
+  readonly allowRepeats?: boolean;
   /**
    * Spam guard: never replays within this many seconds of its last play for the same player
-   * (bursts of balls, stacks of Mr. Eyeballs and the like play one sound, not a wall of them)
+   * (bursts of balls, stacks of Mr. Eyeballs and the like play one sound, not a wall of them).
+   * Ignored while the cue is in IMPORTANT_SFX.
    */
   readonly minGapSec?: number;
   /**
    * Routine barks (a voice line on a skill used over and over): plays only this share of the
    * times it comes up. Voice lines also never talk over the same character's last one (see
-   * VOICE_GAP_SEC in the sound manager).
+   * VOICE_GAP_SEC in the sound manager). Ignored while the cue is in IMPORTANT_SFX.
    */
   readonly chance?: number;
 }
@@ -321,6 +327,16 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     minGapSec: 0.5,
   },
 
+  /** A raging Mud Throw splashes into a Mud Puddle: one of the two squelches at random */
+  mud_puddle: {
+    id: 'mud_puddle',
+    bus: 'sfx',
+    clips: ['/sfx/Boar_Flummery.wav', '/sfx/Boar_Flummery1.wav'],
+    volume: 0.85,
+    pitchJitter: 0.04,
+    allowRepeats: true,
+  },
+
   boar_hurt: {
     id: 'boar_hurt',
     bus: 'voice',
@@ -441,7 +457,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
   ink_splat: {
     id: 'ink_splat',
     bus: 'sfx',
-    clips: ['/sfx/Hentopius_Flicked.wav'],
+    clips: ['/sfx/Hentopius_Squirt.wav'],
     volume: 0.75,
     pitchJitter: 0.06,
     minGapSec: 0.2,
@@ -452,6 +468,15 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'sfx',
     clips: ['/sfx/Hentopius_TentacleLaunch.wav'],
     volume: 0.85,
+  },
+
+  /** Hentopius's Flick bats an attack away */
+  tentacle_flick: {
+    id: 'tentacle_flick',
+    bus: 'sfx',
+    clips: ['/sfx/Hentopius_Flicked.wav'],
+    volume: 0.9,
+    pitchJitter: 0.04,
   },
 
   fastboy_hurt: {
@@ -482,6 +507,14 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'sfx',
     clips: ['/sfx/FastBoy_DodgeIncrease.wav'],
     volume: 0.85,
+  },
+
+  /** ...and his shout as the charge completes */
+  fastboy_fast: {
+    id: 'fastboy_fast',
+    bus: 'voice',
+    clips: ['/sfx/FastboyVoice Fast!.wav'],
+    volume: 0.9,
   },
 
   // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted, so it can be restored):
@@ -626,13 +659,13 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     minGapSec: 0.4,
   },
 
-  /** Divine Aegis raised */
-  gk_aegis_up: {
-    id: 'gk_aegis_up',
+  /** Sometimes said when his Divine Aegis parries something (the parry's own sound always plays) */
+  gk_parry_voice: {
+    id: 'gk_parry_voice',
     bus: 'voice',
     clips: ['/sfx/God\'sKnightVoice Blocked.wav'],
-    volume: 0.7,
-    chance: 0.5,
+    volume: 0.8,
+    chance: 0.4,
     minGapSec: 5,
   },
 
@@ -929,8 +962,53 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
 };
 
 /**
- * Core shared cues preloaded on first user interaction. Warrior-specific voice/skill clips
- * load lazily on first trigger (with immediate synth fallback) to avoid a ~100-WAV fetch/decode storm.
+ * Important sound effects: moments the player must always hear (skills going off, parries, blocks).
+ * They play no matter how crowded it gets: no minGapSec, chance, voice gap or per-batch cap. Everything
+ * not listed here (grunts, taunts, chatter, throws, heal and burn ticks) is thinned out as usual.
+ * Their clips are loaded ahead of time, so even the first one of a session is heard.
+ */
+export const IMPORTANT_SFX: ReadonlySet<SoundCueId> = new Set<SoundCueId>([
+  // Parries and blocks
+  'shield_deflect', // Divine Aegis / Boar's Rage parry
+  'tentacle_flick',
+  'block', // Iron Hide / Rage shield soaks a hit
+  'hide_on',
+  'hide_off',
+  'bone_wall_up',
+  'bone_wall_hit',
+  'bone_wall_break',
+  'winion_death', // a Mr. Eyeball takes a ball for the Witch
+
+  // God's Hand
+  'gods_hand_call',
+  'gods_hand_warning',
+  'gods_hand_impact',
+  'wall_slam',
+  'stun',
+
+  // Other skills going off
+  'sun_ray',
+  'solar_wind_arm',
+  'solar_wind',
+  'tentacle_launch',
+  'mud_puddle',
+  'sonic_boom',
+  'fastboy_fast',
+  'quick_step_arm',
+  'quick_step',
+  'soul_eat',
+  'hellfire',
+  'witch_regen_start',
+  'witch_regen_stop',
+  'requiem_start',
+  'requiem_end',
+  'requiem_empty',
+]);
+
+/**
+ * Core shared cues preloaded on first user interaction, all at once. The WARRIOR_INTRO and
+ * IMPORTANT_SFX clips follow one by one; the other warrior-specific voice/skill clips load lazily on first trigger, to avoid a ~100-WAV
+ * fetch/decode storm.
  */
 export const PRELOAD_COMBAT_CUE_IDS: readonly SoundCueId[] = [
   'throw',
@@ -956,6 +1034,21 @@ export const WARRIOR_VOICE: Readonly<Record<string, { hurt: SoundCueId; taunt: S
   gods_knight: { hurt: 'gk_hurt', taunt: 'gk_taunt' },
   witch: { hurt: 'witch_hurt', taunt: 'witch_taunt' },
   skelly_belly: { hurt: 'skelly_hurt', taunt: 'skelly_taunt' },
+};
+
+/**
+ * The line a warrior introduces themselves with when clicked in the warrior pick. One without a
+ * recording (Skelly Belly) gives their taunt instead.
+ */
+export const WARRIOR_INTRO: Readonly<Record<string, string>> = {
+  cat: '/sfx/CatVoice Intro.wav',
+  boar: '/sfx/BoarVoice Intro.wav',
+  sun: '/sfx/SunVoice Intro.wav',
+  hentopius: '/sfx/HentopiusVoice Intro.wav',
+  fastboy: '/sfx/FastboyVoice Intro.wav',
+  demzo: '/sfx/DemonVoice Intro.wav',
+  gods_knight: '/sfx/God\'sKnightVoice Intro.wav',
+  witch: '/sfx/WitchVoice Intro.wav',
 };
 
 /** Throw cue by projectile visual (skills sound different from the basic toss) */
@@ -984,8 +1077,5 @@ export const WARRIOR_CUE_CLIPS: Readonly<
   fastboy: {
     dodge: ['/sfx/FastBoy_Dodges1.wav', '/sfx/FastBoy_Dodges2.wav', '/sfx/FastBoy_Dodges3.wav'],
     jump_start: ['/sfx/FastBoy_DodgeIncrease.wav', '/sfx/FastBoy_BallBoost.wav'],
-  },
-  hentopius: {
-    hit: ['/sfx/Hentopius_Flicked.wav'],
   },
 };

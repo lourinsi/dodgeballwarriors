@@ -4,6 +4,13 @@ import {
   verifySkellyEndOfGameMassCleanup,
   verifyTipsLevelFiltering,
 } from './verify-settings-and-perf';
+import {
+  verifyFirstUseIsHeard,
+  verifyImportantSfxAlwaysPlay,
+  verifyPickIntros,
+  verifySkillClips,
+  verifyTipsLevelNeverChangesSound,
+} from './verify-sound';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -10235,6 +10242,17 @@ export async function main(): Promise<number> {
     runTest('Tips Level (1 / 2 / 3) defaults, hydration, and pre-allocation filtering', verifyTipsLevelFiltering);
     runTest('Game Mode setting persistence, legacy migration, and mid-match safety', verifyGameModeSettingPersistenceAndSync);
     runTest('End-of-game Skelly Belly mass skull cleanup & determinism', verifySkellyEndOfGameMassCleanup);
+    // (these wait on pretend clip loads, so they run before runTest records them)
+    const importantSfx = await verifyImportantSfxAlwaysPlay();
+    runTest('Important sound effects play however crowded it gets; voices stay thinned out', () => importantSfx);
+    const firstUse = await verifyFirstUseIsHeard();
+    runTest('Sound effects are heard on their very first use', () => firstUse);
+    const skillClips = await verifySkillClips();
+    runTest('SOS, Flick, ink, Mud Throw, Mud Puddle and Aegis parry play the right clips', () => skillClips);
+    const pickIntros = await verifyPickIntros();
+    runTest('Every click in the warrior pick says that warrior\'s intro', () => pickIntros);
+    const tipsSound = await verifyTipsLevelNeverChangesSound();
+    runTest('Tips Level never changes what is heard', () => tipsSound);
 
     console.log(`\n  ALL ${results.length}/${results.length} VERIFICATION SUITES PASSED.\n`);
     return 0;

@@ -1,10 +1,12 @@
 import type { SimEvent, Team } from '../engine/types';
 import { gameSettings, type GameSettingsStore } from '../game/settings';
 import {
+  IMPORTANT_SFX,
   PRELOAD_COMBAT_CUE_IDS,
   SFX_MANIFEST,
   THROW_CUE_BY_VISUAL,
   WARRIOR_CUE_CLIPS,
+  WARRIOR_INTRO,
   WARRIOR_VOICE,
   type AudioBus,
   type SoundCueId,
@@ -35,6 +37,24 @@ const MAX_CUES_PER_BATCH = 6;
  * and summon chatter queue up behind each other instead of stacking into a wall of voices)
  */
 const VOICE_GAP_SEC = 0.9;
+
+/**
+ * An IMPORTANT_SFX cue is never thinned out, but copies of it from the same team on the same instant
+ * (one shield parrying two balls at once) are one sound: stacked, they would only clip
+ */
+const IMPORTANT_MERGE_SEC = 0.05;
+
+/** A clip still loading when its cue comes up plays once it is in, unless that is this late */
+const LATE_CLIP_MAX_SEC = 0.3;
+
+/** Volume of the intro lines in the warrior pick */
+const INTRO_VOLUME = 0.85;
+
+/** A clip that is playing, with its own volume */
+interface PlayingClip {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+}
 
 /**
  * Decodes 4-bit IMA ADPCM WAV files (format tag 0x0011, used by the BGM WAVs
@@ -160,7 +180,11 @@ export class SoundManager {
   /** When each player's last voice line started (seconds), for VOICE_GAP_SEC */
   private readonly lastVoiceAt = new Map<string, number>();
 
-  private readonly longOneShots = new Set<{ source: AudioBufferSourceNode; gain: GainNode }>();
+  private readonly longOneShots = new Set<PlayingClip>();
+  /** The last intro line started in the warrior pick: the next one cuts it off */
+  private intro: PlayingClip | null = null;
+  /** Counts intro requests, so one still loading never plays over a later pick's */
+  private introRequest = 0;
   private bgmSource: AudioBufferSourceNode | null = null;
   private bgmLoading = false;
   private unlocked = false;
@@ -208,6 +232,33 @@ export class SoundManager {
   };
 
   /**
+   * A warrior was clicked in the warrior pick: they say their intro line. Every click plays it, cutting
+   * off the one before, so running through the roster never stacks voices.
+   */
+  public playIntro = (warriorId: string): void => {
+    this.stopIntro();
+    const ctx = this.ctx;
+    if (!ctx || !this.unlocked || document.hidden || !this.isBusEnabled('voice')) return;
+    const clip = WARRIOR_INTRO[warriorId];
+    if (!clip) {
+      const voice = WARRIOR_VOICE[warriorId];
+      if (voice) this.playCue(voice.taunt, undefined, null, true);
+      return;
+    }
+    const request = this.introRequest;
+    void this.loadAudioBuffer(ctx, clip).then((buffer) => {
+      if (!buffer || request !== this.introRequest || document.hidden) return;
+      this.intro = this.startBufferSource(ctx, buffer, 'voice', INTRO_VOLUME);
+    });
+  };
+
+  private stopIntro(): void {
+    this.introRequest++;
+    if (this.intro) this.fadeOut(this.intro);
+    this.intro = null;
+  }
+
+  /**
    * @param perspectiveTeam The local player's team (solo / online) used to pick
    *   a victory vs defeat sting on KO, or null for shared-screen local 2P.
    */
@@ -226,8 +277,10 @@ export class SoundManager {
       team: Team | null = null,
       force = false,
     ) => {
-      if (!force && cuesInBatch >= MAX_CUES_PER_BATCH) return;
-      cuesInBatch++;
+      if (!force && !IMPORTANT_SFX.has(cueId)) {
+        if (cuesInBatch >= MAX_CUES_PER_BATCH) return;
+        cuesInBatch++;
+      }
       this.playCue(cueId, warriorId, team, force);
     };
     for (const ev of events) {
@@ -257,7 +310,6 @@ export class SoundManager {
 
         case 'skill': {
           if (ev.skillId === 'solar_wind') this.playCue('solar_wind_arm', undefined, ev.team);
-          else if (ev.skillId === 'divine_aegis') this.playCue('gk_aegis_up', undefined, ev.team);
           else if (ev.skillId === 'boar_rage') {
             // Rage is rare and big: its roar always plays
             this.playCue('boar_taunt', undefined, ev.team, true);
@@ -352,7 +404,7 @@ export class SoundManager {
 
         case 'soul_eat':
         case 'sunray_gulp_start': {
-          this.playCue('soul_eat');
+          this.playCue('soul_eat', undefined, ev.team);
           this.vibrate(15);
           break;
         }
@@ -373,9 +425,16 @@ export class SoundManager {
           break;
         }
 
-        case 'shield_deflect':
-        case 'tentacle_deflect': {
+        case 'shield_deflect': {
           this.playCue('shield_deflect', undefined, ev.team);
+          // (a raging Boar parries too: that is not God's Knight talking)
+          if (ev.by !== 'boar_rage') this.playCue('gk_parry_voice', undefined, ev.team);
+          this.vibrate(30);
+          break;
+        }
+
+        case 'tentacle_deflect': {
+          this.playCue('tentacle_flick', undefined, ev.team);
           this.vibrate(30);
           break;
         }
@@ -397,13 +456,13 @@ export class SoundManager {
         }
 
         case 'gods_hand_impact': {
-          this.playCue('gods_hand_impact');
+          this.playCue('gods_hand_impact', undefined, ev.team);
           this.vibrate(ev.hit ? 50 : 25);
           break;
         }
 
         case 'wall_slam': {
-          this.playCue('wall_slam');
+          this.playCue('wall_slam', undefined, ev.team);
           this.vibrate(45);
           break;
         }
@@ -445,6 +504,7 @@ export class SoundManager {
 
         case 'speed_of_sound': {
           this.playCue('sonic_boom', undefined, ev.team);
+          this.playCue('fastboy_fast', undefined, ev.team);
           this.vibrate(15);
           break;
         }
@@ -517,12 +577,13 @@ export class SoundManager {
         }
 
         case 'yarn_lob': {
-          this.playCue('cat_yarn', undefined, ev.team);
+          // Cat's E shares its whoosh with her basic yarn: a burst just thrown never swallows it
+          this.playCue('cat_yarn', undefined, ev.team, true);
           break;
         }
 
         case 'mud_puddle': {
-          this.playCue('hide_off', undefined, ev.team);
+          this.playCue('mud_puddle', undefined, ev.team);
           break;
         }
 
@@ -598,10 +659,9 @@ export class SoundManager {
 
     const override = warriorId ? WARRIOR_CUE_CLIPS[warriorId]?.[cueId] : undefined;
     const clips = override ?? cue.clips;
-    const clipUrl = this.pickNonRepeatingClip(
-      override ? `${cueId}:${warriorId}` : cueId,
-      clips,
-    );
+    const clipUrl = cue.allowRepeats
+      ? clips[Math.floor(Math.random() * clips.length)]
+      : this.pickNonRepeatingClip(override ? `${cueId}:${warriorId}` : cueId, clips);
     if (!clipUrl) {
       this.playSynthFallback(ctx, cueId, cue.bus, team);
       return;
@@ -613,17 +673,22 @@ export class SoundManager {
       return;
     }
 
-    // Play lightweight synth immediately on first uncached trigger while loading buffer
-    if (cue.bus !== 'bgm') {
-      this.playSynthFallback(ctx, cueId, cue.bus, team);
-    }
-    void this.loadAudioBuffer(ctx, clipUrl);
+    // First use of a clip: a lightweight synth stands in for it right away while it loads. A cue
+    // with no synth plays the clip itself as soon as it is in, so it is never silently skipped.
+    const synthPlayed = this.playSynthFallback(ctx, cueId, cue.bus, team);
+    const askedAt = performance.now();
+    void this.loadAudioBuffer(ctx, clipUrl).then((buffer) => {
+      if (!buffer || synthPlayed || document.hidden) return;
+      if (performance.now() - askedAt > LATE_CLIP_MAX_SEC * 1000) return;
+      this.startBufferSource(ctx, buffer, cue.bus, cue.volume, cue.pitchJitter, cue.loop);
+    });
   }
 
   /**
    * Thins out repeated sounds: a cue never replays inside its minGapSec for the same player,
    * a voice line never starts inside VOICE_GAP_SEC of that player's last one, and routine
-   * barks only play `chance` of the time. Records the play when it lets the cue through.
+   * barks only play `chance` of the time. IMPORTANT_SFX always get through (see
+   * IMPORTANT_MERGE_SEC). Records the play when it lets the cue through.
    */
   private passesSpamGuard(cueId: SoundCueId, team: Team | null, force: boolean): boolean {
     const cue = SFX_MANIFEST[cueId];
@@ -631,7 +696,9 @@ export class SoundManager {
     const who = team === null ? 'any' : String(team);
     const cueKey = `${cueId}|${who}`;
     const isVoice = cue.bus === 'voice';
-    if (!force) {
+    if (!force && IMPORTANT_SFX.has(cueId)) {
+      if (now - (this.lastCueAt.get(cueKey) ?? -Infinity) < IMPORTANT_MERGE_SEC) return false;
+    } else if (!force) {
       if (cue.minGapSec && now - (this.lastCueAt.get(cueKey) ?? -Infinity) < cue.minGapSec) {
         return false;
       }
@@ -654,6 +721,7 @@ export class SoundManager {
           void this.loadAudioBuffer(ctx, clip);
         }
       }
+      void this.preloadInTurn(ctx);
     }
 
     if (ctx.state === 'suspended' && !document.hidden) {
@@ -662,6 +730,17 @@ export class SoundManager {
 
     this.syncBusGains();
     this.ensureBgmState();
+  }
+
+  /**
+   * The intros (the warrior pick comes first), then the important sound effects. One clip at a time, so
+   * they never compete with the core cues and the music for bandwidth.
+   */
+  private async preloadInTurn(ctx: AudioContext): Promise<void> {
+    const important = [...IMPORTANT_SFX].flatMap((cueId) => SFX_MANIFEST[cueId].clips);
+    for (const clip of [...Object.values(WARRIOR_INTRO), ...important]) {
+      await this.loadAudioBuffer(ctx, clip);
+    }
   }
 
   private ensureContext(): AudioContext | null {
@@ -835,8 +914,8 @@ export class SoundManager {
     volume: number,
     pitchJitter = 0,
     loop = false,
-  ): void {
-    if (!this.busGains) return;
+  ): PlayingClip | null {
+    if (!this.busGains) return null;
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -853,45 +932,49 @@ export class SoundManager {
     gain.connect(this.busGains[bus]);
     source.start(0);
 
+    const playing: PlayingClip = { source, gain };
     // Track long one-shots (KO gong, long whooshes) so screen changes can cut them
     if (!loop && buffer.duration > LONG_ONE_SHOT_SEC) {
-      const entry = { source, gain };
-      this.longOneShots.add(entry);
+      this.longOneShots.add(playing);
       source.onended = () => {
-        this.longOneShots.delete(entry);
+        this.longOneShots.delete(playing);
       };
+    }
+    return playing;
+  }
+
+  private fadeOut({ source, gain }: PlayingClip): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    try {
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setTargetAtTime(0, now, 0.05);
+      source.stop(now + 0.3);
+    } catch {
+      // Already stopped
     }
   }
 
-  /** Quickly fades out lingering long one-shots (e.g. the 10s KO gong) */
+  /** Quickly fades out lingering long one-shots (e.g. the 10s KO gong) and an intro still being said */
   public stopLongOneShots = (): void => {
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    for (const { source, gain } of this.longOneShots) {
-      try {
-        gain.gain.cancelScheduledValues(now);
-        gain.gain.setTargetAtTime(0, now, 0.05);
-        source.stop(now + 0.3);
-      } catch {
-        // Already stopped
-      }
-    }
+    this.stopIntro();
+    for (const playing of this.longOneShots) this.fadeOut(playing);
     this.longOneShots.clear();
   };
 
   /**
    * Lightweight Web Audio synthesized fallback so missing/uncached files never
-   * fail silently or break gameplay feedback.
+   * fail silently or break gameplay feedback. Returns false if this cue has no synth (nothing played).
    */
   private playSynthFallback(
     ctx: AudioContext,
     cueId: SoundCueId,
     bus: AudioBus,
     team: Team | null = null,
-  ): void {
-    if (!this.busGains) return;
+  ): boolean {
+    if (!this.busGains) return false;
 
-    if (this.playSkellySynth(ctx, cueId, this.busGains[bus], SFX_MANIFEST[cueId].volume, team)) return;
+    if (this.playSkellySynth(ctx, cueId, this.busGains[bus], SFX_MANIFEST[cueId].volume, team)) return true;
 
     if (cueId === 'victory') {
       // Bright rising C-major arpeggio, timed to land just after the KO gong
@@ -901,7 +984,7 @@ export class SoundManager {
         [783.99, 0.22, 0.12],
         [1046.5, 0.33, 0.42],
       ]);
-      return;
+      return true;
     }
     if (cueId === 'defeat') {
       // Short descending minor phrase
@@ -911,7 +994,7 @@ export class SoundManager {
         [311.13, 0.34, 0.18],
         [261.63, 0.51, 0.5],
       ]);
-      return;
+      return true;
     }
 
     const now = ctx.currentTime;
@@ -994,7 +1077,7 @@ export class SoundManager {
         duration = 0.16;
         break;
       default:
-        return;
+        return false;
     }
 
     osc.type = wave;
@@ -1008,6 +1091,7 @@ export class SoundManager {
     gain.connect(this.busGains[bus]);
     osc.start(now);
     osc.stop(now + duration);
+    return true;
   }
 
   /**

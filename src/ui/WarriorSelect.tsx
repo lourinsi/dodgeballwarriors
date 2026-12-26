@@ -947,6 +947,7 @@ function DuelWarriorSelect({ session, online }: { session: GameSession; online?:
     if (!editable) return;
     if (activeTeam === localTeam) session.choosePlayerWarrior(id);
     else session.chooseOpponentWarrior(id);
+    soundManager.playIntro(id);
   };
   const pickRandom = () => {
     if (!editable) return;
@@ -1358,7 +1359,10 @@ function TeamWarriorSelect({ session }: { session: GameSession }) {
               teammate={has(mateSlot)}
               selectColor={activePalette.light}
               badges={badgesFor(has)}
-              onClick={() => session.setSlotWarrior(activeSlot, w.id)}
+              onClick={() => {
+                session.setSlotWarrior(activeSlot, w.id);
+                soundManager.playIntro(w.id);
+              }}
             />
           );
         })}
