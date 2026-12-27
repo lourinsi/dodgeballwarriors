@@ -193,7 +193,7 @@ function SettingsPopover({
               💀 Arena Mode
             </span>
             <span className="text-[9px] font-bold text-slate-400">
-              {deathmatch ? '0.8x Tight Court' : '1.0x Full Court'}
+              {deathmatch ? '60s + 30s Shrink' : '60s Standard'}
             </span>
           </div>
           <div role="radiogroup" aria-label="Arena Mode" className="grid grid-cols-2 gap-1">

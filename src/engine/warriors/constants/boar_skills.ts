@@ -51,7 +51,7 @@ export const BOAR_RAGE_DURATION_SEC = 3.0;
  * Damage shield (HP) for the duration; Iron Hide armor, if up, soaks damage before it.
  * Breaking it ends the Rage at once: Boar charges home.
  */
-export const BOAR_RAGE_SHIELD = 15;
+export const BOAR_RAGE_SHIELD = 17;
 /** Extra Rage armor in a 2v2 (Auto or Classic); none in a 1v1 */
 export const BOAR_RAGE_ARMOR_BONUS = 3;
 /**
@@ -93,7 +93,7 @@ export const BOAR_RAGE_HOLD_GAP_Z = 1.0;
 /** Where a raging Boar holds: this far from the center line, on his own side */
 export const BOAR_RAGE_HOLD_Z = BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z;
 /** Mud ball radius while raging (larger than the standard 0.45) */
-export const BOAR_RAGE_MUD_RADIUS = 0.7;
+export const BOAR_RAGE_MUD_RADIUS = 0.75;
 /** ...and hits this much harder (15 -> 20) */
 export const BOAR_RAGE_MUD_DAMAGE_BONUS = 5;
 /**

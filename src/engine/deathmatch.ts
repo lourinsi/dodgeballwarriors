@@ -2,9 +2,10 @@
  * Deathmatch mode constants and deterministic court-bounds helpers.
  * Pure TypeScript only — zero React, Three.js, or DOM imports.
  *
- * Deathmatch shrinks the playable court by 20% in both width and length (0.8x x 0.8x)
- * across 1v1 and 2v2 (Auto, Classic, and Draft loadouts) while preserving standard
- * dodgeball HP / elimination win conditions, match timer, and deterministic RNG.
+ * Deathmatch starts on the regular 1.0x court for the 1-minute regulation timer.
+ * When the 1-minute timer ends without a KO, True Deathmatch begins: the court
+ * smoothly shrinks by 20% in both width and length (0.8x x 0.8x) and a 30-second
+ * Deathmatch overtime timer begins.
  */
 import {
   ARENA_HALF_LENGTH,
@@ -42,6 +43,56 @@ export const DEATHMATCH_LENGTH_SCALE = 0.8;
 
 /** Subtle tabletop camera zoom factor so the tighter 0.8x Deathmatch court fills the frame */
 export const DEATHMATCH_CAMERA_ZOOM = 0.86;
+
+/** Duration of True Deathmatch overtime (seconds) after the 1-minute regulation timer expires */
+export const DEATHMATCH_OVERTIME_DURATION_SEC = 30;
+
+/** Duration (seconds) of the smooth court-shrinking transition from 1.0x to 0.8x */
+export const DEATHMATCH_SHRINK_DURATION_SEC = 1.6;
+
+/** Smoothstep easing for the Deathmatch court shrink animation (0 -> 1) */
+export function deathmatchShrinkEase(progress: number): number {
+  const t = Math.max(0, Math.min(1, progress));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Deterministic court bounds at a given Deathmatch shrink progress in [0, 1].
+ * - `progress <= 0`: exact `COURT_1V1` / `COURT_2V2` (1.0x)
+ * - `progress >= 1`: exact `COURT_1V1_DEATHMATCH` / `COURT_2V2_DEATHMATCH` (0.8x)
+ * - `0 < progress < 1`: smoothly interpolated bounds between 1.0x and 0.8x
+ */
+export function interpolateCourtBounds(format: MatchFormat, progress: number): CourtBounds {
+  const isTeam = format === '2v2';
+  if (progress <= 0) return isTeam ? COURT_2V2 : COURT_1V1;
+  if (progress >= 1) return isTeam ? COURT_2V2_DEATHMATCH : COURT_1V1_DEATHMATCH;
+
+  const ease = deathmatchShrinkEase(progress);
+  const widthScale = 1 + (DEATHMATCH_WIDTH_SCALE - 1) * ease;
+  const lengthScale = 1 + (DEATHMATCH_LENGTH_SCALE - 1) * ease;
+  const teamMult = isTeam ? TEAM_COURT_WIDTH_MULT : 1;
+  const halfWidth = ARENA_HALF_WIDTH * teamMult * widthScale;
+  const halfLength = ARENA_HALF_LENGTH * lengthScale;
+  return {
+    format,
+    isDeathmatch: true,
+    widthScale,
+    lengthScale,
+    width: ARENA_WIDTH * teamMult * widthScale,
+    halfWidth,
+    minX: -halfWidth,
+    maxX: halfWidth,
+    length: ARENA_LENGTH * lengthScale,
+    halfLength,
+    minZ: -halfLength,
+    maxZ: halfLength,
+    playerMinX: PLAYER_MIN_X * teamMult * widthScale,
+    playerMaxX: PLAYER_MAX_X * teamMult * widthScale,
+    p1BaselineZ: P1_BASELINE_Z * lengthScale,
+    p2BaselineZ: P2_BASELINE_Z * lengthScale,
+    centerLineZ: CENTER_LINE_Z,
+  };
+}
 
 /** Active 2D playable court bounds (lateral X + depth Z + baselines + center line) */
 export type CourtBounds = CourtGeometry;
@@ -89,6 +140,8 @@ export const COURT_2V2_DEATHMATCH: CourtBounds = {
 /** Minimal state shape accepted by `getActiveCourtBounds` / `getCourtBounds(state)` */
 export interface CourtStateLike {
   readonly isDeathmatch?: boolean;
+  readonly deathmatchActive?: boolean;
+  readonly deathmatchShrinkProgress?: number;
   readonly court?: CourtGeometry;
   readonly courtBounds?: CourtBounds;
   readonly fighters?: readonly unknown[];
@@ -96,16 +149,17 @@ export interface CourtStateLike {
 
 /**
  * Resolves the active `CourtBounds` from a `GameState` (or 2v2 AI view).
- * Standard modes return the exact `COURT_1V1` / `COURT_2V2` constants (`1.0x`).
+ * Standard modes (and the first 60s of Deathmatch before overtime) return 1.0x bounds;
+ * once Deathmatch overtime triggers, bounds smoothly shrink to 0.8x.
  */
 export function getActiveCourtBounds(state: CourtStateLike): CourtBounds {
   if (state.court) return state.court;
   if (state.courtBounds) return state.courtBounds;
-  const isTeam = (state.fighters?.length ?? 2) > 2;
-  if (state.isDeathmatch) {
-    return isTeam ? COURT_2V2_DEATHMATCH : COURT_1V1_DEATHMATCH;
+  const format: MatchFormat = (state.fighters?.length ?? 2) > 2 ? '2v2' : '1v1';
+  if (state.deathmatchActive) {
+    return interpolateCourtBounds(format, state.deathmatchShrinkProgress ?? 1);
   }
-  return isTeam ? COURT_2V2 : COURT_1V1;
+  return format === '2v2' ? COURT_2V2 : COURT_1V1;
 }
 
 /**

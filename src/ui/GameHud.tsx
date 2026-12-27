@@ -940,15 +940,33 @@ function TauntBubbles({ refs, fighterCount }: { refs?: RefObject<TauntBubbleDomR
   );
 }
 
-function MatchClockPill({ timeRemaining, low }: { timeRemaining: number; low: boolean }) {
+function MatchClockPill({
+  timeRemaining,
+  low,
+  deathmatchActive = false,
+}: {
+  timeRemaining: number;
+  low: boolean;
+  deathmatchActive?: boolean;
+}) {
   return (
     <div
       className={`flex h-9 items-center gap-1.5 rounded-full border px-3 shadow-md backdrop-blur-md ${
-        low ? 'border-red-400/70 bg-red-950/85 text-red-100' : 'border-amber-300/40 bg-slate-950/85 text-white'
+        deathmatchActive
+          ? 'border-rose-400/85 bg-rose-950/90 text-rose-100 shadow-[0_0_12px_rgba(244,63,94,0.45)]'
+          : low
+            ? 'border-red-400/70 bg-red-950/85 text-red-100'
+            : 'border-amber-300/40 bg-slate-950/85 text-white'
       }`}
-      aria-label="Match time"
+      aria-label={deathmatchActive ? 'Deathmatch overtime' : 'Match time'}
     >
-      <span className={`h-1.5 w-1.5 rounded-full ${low ? 'animate-ping bg-red-400' : 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'}`} />
+      {deathmatchActive ? (
+        <span aria-hidden="true" className="text-xs leading-none">
+          💀
+        </span>
+      ) : (
+        <span className={`h-1.5 w-1.5 rounded-full ${low ? 'animate-ping bg-red-400' : 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'}`} />
+      )}
       <span className="font-mono text-sm font-black tracking-tight tabular-nums">{formatMatchClock(timeRemaining)}</span>
     </div>
   );
@@ -1078,7 +1096,7 @@ function TeamMatchHud({
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1.5">
           <div className="flex items-center gap-1.5">
-            <MatchClockPill timeRemaining={snapshot.timeRemaining} low={lowTime} />
+            <MatchClockPill timeRemaining={snapshot.timeRemaining} low={lowTime} deathmatchActive={snapshot.deathmatchActive === true} />
             <button
               type="button"
               tabIndex={-1}
@@ -1256,11 +1274,21 @@ export function GameHud({
           <div className="pointer-events-none absolute right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col items-end gap-1.5">
             <div
               className={`flex h-7 items-center gap-1.5 rounded-full border px-2.5 shadow-md backdrop-blur-md ${
-                lowTime ? 'border-red-400/70 bg-red-950/85 text-red-100' : 'border-amber-300/40 bg-slate-950/85 text-white'
+                snapshot.deathmatchActive
+                  ? 'border-rose-400/85 bg-rose-950/90 text-rose-100 shadow-[0_0_12px_rgba(244,63,94,0.45)]'
+                  : lowTime
+                    ? 'border-red-400/70 bg-red-950/85 text-red-100'
+                    : 'border-amber-300/40 bg-slate-950/85 text-white'
               }`}
-              aria-label="Match time"
+              aria-label={snapshot.deathmatchActive ? 'Deathmatch overtime' : 'Match time'}
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${lowTime ? 'animate-ping bg-red-400' : 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'}`} />
+              {snapshot.deathmatchActive ? (
+                <span aria-hidden="true" className="text-[11px] leading-none">
+                  💀
+                </span>
+              ) : (
+                <span className={`h-1.5 w-1.5 rounded-full ${lowTime ? 'animate-ping bg-red-400' : 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'}`} />
+              )}
               <span className="font-mono text-xs font-black tracking-tight tabular-nums">{formatMatchClock(snapshot.timeRemaining)}</span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1285,7 +1313,7 @@ export function GameHud({
 
           <div className="flex shrink-0 flex-col items-end gap-1.5">
             <div className="flex items-center gap-1.5">
-              <MatchClockPill timeRemaining={snapshot.timeRemaining} low={lowTime} />
+              <MatchClockPill timeRemaining={snapshot.timeRemaining} low={lowTime} deathmatchActive={snapshot.deathmatchActive === true} />
               <button
                 type="button"
                 tabIndex={-1}

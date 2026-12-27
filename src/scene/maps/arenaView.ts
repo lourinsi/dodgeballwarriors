@@ -53,19 +53,24 @@ function billboards(size: number, bottom: number, top: number): InstancedBufferG
 export class ArenaView {
   public readonly group = new Group();
   public readonly model: ArenaModel;
+  private readonly arenaRoot = new Group();
   private readonly clock = createArenaClock();
   private readonly owned: { dispose: () => void }[] = [];
   private readonly light: MeshBasicMaterial;
   private readonly ends: readonly [Mesh, Mesh];
   private readonly particles: Mesh;
+  private readonly deathmatchRim: Mesh;
+  private readonly deathmatchRimMat: MeshBasicMaterial;
 
   constructor(model: ArenaModel) {
     this.model = model;
     const { map } = model;
     const { court } = map.theme;
     this.group.name = `arena:${map.id}`;
+    this.arenaRoot.name = 'arena-root';
+    this.group.add(this.arenaRoot);
 
-    this.add('sky', model.sky, new MeshBasicMaterial({ vertexColors: true, fog: false, depthWrite: false, toneMapped: false, side: DoubleSide }), ORDER.sky);
+    this.add('sky', model.sky, new MeshBasicMaterial({ vertexColors: true, fog: false, depthWrite: false, toneMapped: false, side: DoubleSide }), ORDER.sky, this.group);
     this.add('floor', model.floor, new MeshLambertMaterial(model.floorTexture ? { map: model.floorTexture } : { color: court.surround })).receiveShadow = true;
     this.add('zones', model.zones, new MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false }), ORDER.zones).receiveShadow = true;
     const glowing = court.lineGlow >= 1;
@@ -93,6 +98,26 @@ export class ArenaView {
     this.addCrowd();
     this.addFlames();
     this.particles = this.addParticles();
+    const { rim, mat } = this.addDeathmatchRim();
+    this.deathmatchRim = rim;
+    this.deathmatchRimMat = mat;
+  }
+
+  /** Smoothly scales the playable court & stands for Deathmatch shrink (1.0x -> 0.8x) while keeping the sky fixed */
+  public setDeathmatchShrink(widthScale: number, lengthScale: number, active: boolean, progress: number, calm: boolean): void {
+    this.arenaRoot.scale.set(widthScale, 1, lengthScale);
+    this.deathmatchRim.visible = active;
+    if (active) {
+      const t = this.clock.time.value;
+      const shrinking = progress < 1;
+      if (calm) {
+        this.deathmatchRimMat.opacity = shrinking ? 0.55 : 0.3;
+      } else {
+        this.deathmatchRimMat.opacity = shrinking
+          ? 0.58 + 0.32 * Math.sin(t * 14)
+          : 0.28 + 0.14 * Math.sin(t * 4.5);
+      }
+    }
   }
 
   /** Moves everything on by `delta` seconds. `calm`: Less Animation is on */
@@ -120,22 +145,47 @@ export class ArenaView {
    * Adds a part. One that this arena has nothing of is there all the same, only never drawn: that way
    * every arena uses the same shaders, and the next one finds them ready (see MapArena).
    */
-  private add(name: string, geometry: BufferGeometry, material: Material, order: number = 0): Mesh {
+  private add(name: string, geometry: BufferGeometry, material: Material, order: number = 0, parent: Group = this.arenaRoot): Mesh {
     this.owned.push(material);
-    const mesh = this.place(name, new Mesh(geometry, material), order);
+    const mesh = this.place(name, new Mesh(geometry, material), order, parent);
     mesh.visible = geometry.attributes.position.count > 0;
     return mesh;
   }
 
-  private place<T extends Mesh>(name: string, mesh: T, order: number = 0): T {
+  private place<T extends Mesh>(name: string, mesh: T, order: number = 0, parent: Group = this.arenaRoot): T {
     mesh.name = name;
     mesh.renderOrder = order;
     mesh.updateMatrix();
     mesh.matrixAutoUpdate = false;
     // All of it runs right round the court: some of it is always in view
     mesh.frustumCulled = false;
-    this.group.add(mesh);
+    parent.add(mesh);
     return mesh;
+  }
+
+  private addDeathmatchRim(): { rim: Mesh; mat: MeshBasicMaterial } {
+    const { halfWidth: hw, halfLength: hl } = this.model.bounds;
+    const thickness = 0.26;
+    const batch = new GroundBatch();
+    const color = '#ff2a4b';
+    batch.rect(0, hl - thickness * 0.5, hw * 2, thickness, 0.045, color);
+    batch.rect(0, -hl + thickness * 0.5, hw * 2, thickness, 0.045, color);
+    batch.rect(hw - thickness * 0.5, 0, thickness, hl * 2, 0.045, color);
+    batch.rect(-hw + thickness * 0.5, 0, thickness, hl * 2, 0.045, color);
+    const geometry = batch.build();
+    const mat = new MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      toneMapped: false,
+      fog: false,
+      blending: AdditiveBlending,
+    });
+    this.owned.push(geometry, mat);
+    const rim = this.place('deathmatch-rim', new Mesh(geometry, mat), ORDER.light + 1);
+    rim.visible = false;
+    return { rim, mat };
   }
 
   private addEnds(): readonly [Mesh, Mesh] {

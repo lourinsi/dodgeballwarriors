@@ -39,7 +39,7 @@ function keep(view: ArenaView): void {
 }
 
 /** One arena, for as long as it is up: everything it made goes with it */
-function Arena({ mapId, bounds }: { mapId: ConcreteMapId; bounds: MapCourtBounds }) {
+function Arena({ mapId, bounds, session }: { mapId: ConcreteMapId; bounds: MapCourtBounds; session?: GameSession }) {
   const getThree = useThree((state) => state.get);
   const view = useMemo(() => new ArenaView(buildArena(mapId, bounds)), [mapId, bounds]);
   useLayoutEffect(() => {
@@ -50,16 +50,28 @@ function Arena({ mapId, bounds }: { mapId: ConcreteMapId; bounds: MapCourtBounds
     return () => disposeSoon(view);
   }, [view, getThree]);
   useFrame(({ camera }, delta) => {
-    view.update(delta, camera.position.z, gameSettings.getSnapshot().lessAnimation);
+    const calm = gameSettings.getSnapshot().lessAnimation;
+    view.update(delta, camera.position.z, calm);
+    if (session) {
+      const activeCourt = session.simulation.getCourt();
+      view.setDeathmatchShrink(
+        activeCourt.widthScale,
+        activeCourt.lengthScale,
+        session.simulation.isDeathmatchActive(),
+        session.simulation.getDeathmatchShrinkProgress(),
+        calm,
+      );
+    }
   });
   return <primitive object={view.group} dispose={null} />;
 }
 
 /**
  * The arena of the current match: sky, stands, crowd, floor and court lines, built around `court`
- * whatever its size. A new arena, or another court size, replaces the whole of it.
+ * whatever its size. When `session` is passed, Deathmatch overtime smoothly shrinks the arena
+ * from 1.0x to 0.8x in-place without rebuilding geometry.
  */
-export function MapArena({ court }: { court?: CourtBoundsSource }) {
+export function MapArena({ court, session }: { court?: CourtBoundsSource; session?: GameSession }) {
   const { id: mapId, theme } = useActiveMap();
   const bounds = useMemo(() => resolveCourtBounds(court), [court]);
   const { skyHorizon, fog } = theme.lighting;
@@ -67,7 +79,7 @@ export function MapArena({ court }: { court?: CourtBoundsSource }) {
     <>
       <color attach="background" args={[skyHorizon]} />
       <fog attach="fog" args={[fog.color, fog.near, fog.far]} />
-      <Arena key={`${mapId}|${courtBoundsKey(bounds)}`} mapId={mapId} bounds={bounds} />
+      <Arena key={`${mapId}|${courtBoundsKey(bounds)}`} mapId={mapId} bounds={bounds} session={session} />
     </>
   );
 }

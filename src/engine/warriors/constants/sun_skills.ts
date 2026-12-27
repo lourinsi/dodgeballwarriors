@@ -16,7 +16,7 @@ export const SOLAR_WIND_DURATION_SEC = 3.0;
 /** Field radius around Sun's center */
 export const SOLAR_WIND_RADIUS = 3.0;
 /** Enemy balls inside the field fly at this share of their speed (85% slower) */
-export const SOLAR_WIND_SPEED_MULT = 0.25;
+export const SOLAR_WIND_SPEED_MULT = 0.15;
 /**
  * ...and curve outward toward the sideline at this rate, up to SOLAR_WIND_MAX_TURN_DEG off
  * their line. A ball thrown dead-on still lands on a Sun who stands still (it just takes

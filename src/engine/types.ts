@@ -1424,7 +1424,9 @@ export type SimEvent =
       cast?: number;
     }
   /** Skelly Belly Passive: Skeleton sent to Heaven (no skull) */
-  | { type: 'heaven_ascension'; team: Team; x: number; z: number };
+  | { type: 'heaven_ascension'; team: Team; x: number; z: number }
+  /** Deathmatch overtime triggered after 1 minute: court shrinks to 0.8x for 30s */
+  | { type: 'deathmatch_start' };
 
 export type SimEventType = SimEvent['type'];
 
@@ -1480,9 +1482,13 @@ export interface GameStateSnapshot {
   mudPuddles: MudPuddle[];
   /** Quick Step's landing shockwaves still rolling out, oldest first (one is removed the tick after it reaches full size) */
   quickStepWaves: QuickStepWave[];
-  /** True when Deathmatch (0.8x x 0.8x arena) is active for this match */
+  /** True when Deathmatch mode is enabled for this match (triggers 30s shrinking overtime after 1 min) */
   isDeathmatch?: boolean;
-  /** Active playable court bounds (1.0x standard or 0.8x Deathmatch; wider in 2v2) */
+  /** True once the 1-minute regulation timer has expired and True Deathmatch (30s) has begun */
+  deathmatchActive?: boolean;
+  /** Court shrink progress in [0, 1] (0 = 1.0x regular court, 1 = 0.8x Deathmatch court) */
+  deathmatchShrinkProgress?: number;
+  /** Active playable court bounds (1.0x standard, smoothly shrinking to 0.8x in Deathmatch overtime) */
   courtBounds?: CourtGeometry;
   /**
    * Set only on a 2v2 AI view (ai/teamView.ts): its match's court. A view holds two fighters, so
@@ -1563,8 +1569,12 @@ export interface NetMatchSnapshot {
   skellyBounces?: SkeletonBallBounce[];
   mudPuddles?: MudPuddle[];
   quickStepWaves?: QuickStepWave[];
-  /** Present and true when the snapshot's match is running on the 0.8x Deathmatch court */
+  /** Present and true when Deathmatch mode is enabled for this match */
   deathmatch?: boolean;
+  /** Present and true once True Deathmatch overtime (30s) is active */
+  deathmatchActive?: boolean;
+  /** Present when shrinking/shrunk: court shrink progress in [0, 1] */
+  deathmatchShrinkProgress?: number;
   impacts: ImpactEffectState[];
   /** The inputs each fighter last stepped with (taunts stripped): lets a guest extrapolate */
   lastInputs: PlayerInput[];

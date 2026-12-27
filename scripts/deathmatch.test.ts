@@ -22,6 +22,8 @@ import {
   COURT_1V1_DEATHMATCH,
   COURT_2V2_DEATHMATCH,
   DEATHMATCH_LENGTH_SCALE,
+  DEATHMATCH_OVERTIME_DURATION_SEC,
+  DEATHMATCH_SHRINK_DURATION_SEC,
   DEATHMATCH_WIDTH_SCALE,
   getActiveCourtBounds,
   getCourtBounds,
@@ -29,6 +31,7 @@ import {
   godsHandEdgeX,
   godsHandPunchX,
   godsHandThrowX,
+  interpolateCourtBounds,
   skeletonAscendZ,
 } from '../src/engine/deathmatch';
 import { GameSimulation } from '../src/engine/simulation';
@@ -62,6 +65,29 @@ function close(actual: number, expected: number, message: string, eps = 1e-6): v
     Math.abs(actual - expected) <= eps,
     `${message}: expected ${expected}, got ${actual} (diff=${Math.abs(actual - expected)})`,
   );
+}
+
+/**
+ * Steps a classic-mode Deathmatch simulation with idle inputs past the 1-minute regulation timer
+ * and through the smooth court-shrink transition so True Deathmatch (0.8x, 30s overtime) is fully active.
+ */
+function advanceToDeathmatchOvertime(sim: GameSimulation): SimEvent[] {
+  const count = sim.getState().fighters.length;
+  const idleAll = Array.from({ length: count }, () => IDLE);
+  const events: SimEvent[] = [];
+  const maxRegTicks = Math.round(MATCH_DURATION_SEC / DT) + 5;
+  for (let t = 0; t < maxRegTicks && !sim.isDeathmatchActive(); t++) {
+    sim.stepWithInputs(idleAll, DT);
+    events.push(...sim.drainEvents());
+  }
+  assert.equal(sim.isDeathmatchActive(), true, 'True Deathmatch must activate after 1-minute regulation');
+  const shrinkTicks = Math.ceil(DEATHMATCH_SHRINK_DURATION_SEC / DT) + 2;
+  for (let t = 0; t < shrinkTicks; t++) {
+    sim.stepWithInputs(idleAll, DT);
+    events.push(...sim.drainEvents());
+  }
+  assert.equal(sim.getDeathmatchShrinkProgress(), 1, 'Court shrink must complete to 1.0');
+  return events;
 }
 
 /**
@@ -118,38 +144,119 @@ export function verifyDeathmatchBoundsScaling(): string {
   close(dm2v2.p1BaselineZ, P1_BASELINE_Z * 0.8, '2v2 Deathmatch p1BaselineZ');
   close(dm2v2.p2BaselineZ, P2_BASELINE_Z * 0.8, '2v2 Deathmatch p2BaselineZ');
 
-  // GameState exposure & getCourtBounds(state) / getActiveCourtBounds(state) / aiCourtOf(state)
+  // GameState exposure: Deathmatch starts on regular 1.0x court, shrinks after 60s for 30s overtime
   const sim = new GameSimulation(['cat', 'boar'], { deathmatch: true });
+  sim.reset(['cat', 'boar'], 'playing', 'classic', true);
   assert.equal(sim.isDeathmatch(), true);
-  assert.equal(sim.getCourt(), COURT_1V1_DEATHMATCH);
+  assert.equal(sim.isDeathmatchActive(), false, 'Deathmatch overtime is not active at match start');
+  assert.equal(sim.getDeathmatchShrinkProgress(), 0, 'Shrink progress starts at 0');
+  assert.equal(sim.getCourt(), COURT_1V1, 'Deathmatch starts with regular 1.0x map size');
   assert.equal(sim.getState().isDeathmatch, true);
-  assert.equal(sim.getState().courtBounds, COURT_1V1_DEATHMATCH);
-  assert.equal(getCourtBounds(sim.getState()), COURT_1V1_DEATHMATCH);
-  assert.equal(getActiveCourtBounds(sim.getState()), COURT_1V1_DEATHMATCH);
-  assert.equal(aiCourtOf(sim.getState()), COURT_1V1_DEATHMATCH);
+  assert.equal(sim.getState().deathmatchActive, false);
+  assert.equal(sim.getState().courtBounds, COURT_1V1);
+  assert.equal(getCourtBounds(sim.getState()), COURT_1V1);
+  assert.equal(getActiveCourtBounds(sim.getState()), COURT_1V1);
+  assert.equal(aiCourtOf(sim.getState()), COURT_1V1);
 
-  // Standard match rules unchanged: 100 HP, 60s timer, normal elimination KO
+  // Standard match rules during regulation: 100 HP, 60s timer
   assert.equal(sim.getState().timeRemaining, MATCH_DURATION_SEC);
   assert.equal(sim.getState().fighters[0].maxHp, FIGHTER_MAX_HP);
   assert.equal(sim.getState().fighters[1].maxHp, FIGHTER_MAX_HP);
 
-  return `1v1 DM ${dm1v1.width}x${dm1v1.length} (0.8x of ${ARENA_WIDTH}x${ARENA_LENGTH}), 2v2 DM ${dm2v2.width.toFixed(1)}x${dm2v2.length} (0.8x of ${COURT_2V2.width}x${COURT_2V2.length}), std 1.0x intact`;
+  // Run 60s regulation: stays 1.0x until 0:00, then emits deathmatch_start and starts 30s overtime
+  const regTicks = Math.round(MATCH_DURATION_SEC / DT);
+  let dmStartCount = 0;
+  let elapsedRegTicks = 0;
+  for (let t = 0; t < regTicks + 5 && !sim.isDeathmatchActive(); t++) {
+    assert.equal(sim.getCourt(), COURT_1V1, `Court remains 1.0x during regulation tick ${t}`);
+    sim.stepWithInputs([IDLE, IDLE], DT);
+    elapsedRegTicks += 1;
+    for (const ev of sim.drainEvents()) {
+      if (ev.type === 'deathmatch_start') dmStartCount += 1;
+    }
+  }
+  assert.ok(elapsedRegTicks >= regTicks && elapsedRegTicks <= regTicks + 2, `Regulation lasted ~60s (${elapsedRegTicks} ticks)`);
+  assert.equal(dmStartCount, 1, 'deathmatch_start emitted exactly once when 1-minute timer ends');
+  assert.equal(sim.getState().status, 'playing', 'Match continues into Deathmatch overtime instead of ending');
+  assert.equal(sim.isDeathmatchActive(), true, 'True Deathmatch is now active');
+  close(sim.getState().timeRemaining, DEATHMATCH_OVERTIME_DURATION_SEC, 'Overtime timer starts at 30s');
+
+  // Verify smooth shrinking effect midway through DEATHMATCH_SHRINK_DURATION_SEC
+  const halfShrinkTicks = Math.round((DEATHMATCH_SHRINK_DURATION_SEC * 0.5) / DT);
+  for (let t = 0; t < halfShrinkTicks; t++) {
+    sim.stepWithInputs([IDLE, IDLE], DT);
+    sim.drainEvents();
+  }
+  const midCourt = sim.getCourt();
+  assert.ok(
+    midCourt.width < COURT_1V1.width && midCourt.width > COURT_1V1_DEATHMATCH.width,
+    `Court smoothly shrinks mid-transition: width=${midCourt.width}`,
+  );
+  assert.ok(
+    midCourt.length < COURT_1V1.length && midCourt.length > COURT_1V1_DEATHMATCH.length,
+    `Court smoothly shrinks mid-transition: length=${midCourt.length}`,
+  );
+  close(
+    midCourt.width,
+    interpolateCourtBounds('1v1', sim.getDeathmatchShrinkProgress()).width,
+    'Interpolated court width matches progress',
+  );
+
+  // Finish shrinking and verify exact 0.8x bounds
+  const remainShrinkTicks = Math.ceil((DEATHMATCH_SHRINK_DURATION_SEC * 0.5) / DT) + 2;
+  for (let t = 0; t < remainShrinkTicks; t++) {
+    sim.stepWithInputs([IDLE, IDLE], DT);
+    sim.drainEvents();
+  }
+  assert.equal(sim.getCourt(), COURT_1V1_DEATHMATCH, 'Court locks into exact 0.8x COURT_1V1_DEATHMATCH');
+  assert.equal(getActiveCourtBounds(sim.getState()), COURT_1V1_DEATHMATCH);
+  assert.equal(aiCourtOf(sim.getState()), COURT_1V1_DEATHMATCH);
+
+  // Run remainder of 30s overtime: match ends by timeup at 0:00 of overtime
+  const overtimeTicksLeft = Math.ceil(sim.getState().timeRemaining / DT) + 5;
+  for (let t = 0; t < overtimeTicksLeft && sim.getState().status === 'playing'; t++) {
+    sim.stepWithInputs([IDLE, IDLE], DT);
+    sim.drainEvents();
+  }
+  assert.equal(sim.getState().status, 'timeup', 'Match ends by timeup after 30s Deathmatch overtime');
+  assert.equal(sim.getState().winner, 'draw', 'Equal HP ends in draw after 30s overtime');
+
+  // Verify Standard mode (deathmatch: false) still ends immediately at 60s
+  const simStd = new GameSimulation(['cat', 'boar'], { deathmatch: false });
+  simStd.reset(['cat', 'boar'], 'playing', 'classic', false);
+  for (let t = 0; t < regTicks + 5 && simStd.getState().status === 'playing'; t++) {
+    simStd.stepWithInputs([IDLE, IDLE], DT);
+    simStd.drainEvents();
+  }
+  assert.equal(simStd.getState().status, 'timeup', 'Standard mode ends after 60s without Deathmatch overtime');
+  assert.equal(simStd.isDeathmatchActive(), false);
+
+  return `1v1 DM starts 1.0x (${ARENA_WIDTH}x${ARENA_LENGTH}) for 60s, smoothly shrinks to 0.8x (${dm1v1.width}x${dm1v1.length}) for 30s overtime, 2v2 DM ${dm2v2.width.toFixed(1)}x${dm2v2.length}, std 1.0x intact`;
 }
 
 /**
  * 2. Spawns, movement clamping, Boar baseline return, and Fastboy / Draft Quick Step side-wall flip.
  */
 export function verifyDeathmatchSpawnsAndClamping(): string {
-  // 1v1 Deathmatch spawns & sideline clamping
+  // 1v1 Deathmatch starts at 1.0x spawns, then pulls fighters inward to 0.8x baselines & sidelines on shrink
   const sim1 = new GameSimulation(['cat', 'boar'], { deathmatch: true });
   sim1.reset(['cat', 'boar'], 'playing', 'classic', true);
   const [f0, f1] = sim1.getState().fighters;
-  close(f0.x, 0, '1v1 DM Team 0 spawn X');
-  close(f0.z, P1_BASELINE_Z * 0.8, '1v1 DM Team 0 spawn Z (+4.96)');
-  close(f1.x, 0, '1v1 DM Team 1 spawn X');
-  close(f1.z, P2_BASELINE_Z * 0.8, '1v1 DM Team 1 spawn Z (-4.96)');
+  close(f0.x, 0, '1v1 DM Team 0 start X');
+  close(f0.z, P1_BASELINE_Z, '1v1 DM Team 0 starts at regular baseline (+6.2)');
+  close(f1.x, 0, '1v1 DM Team 1 start X');
+  close(f1.z, P2_BASELINE_Z, '1v1 DM Team 1 starts at regular baseline (-6.2)');
 
-  for (let t = 0; t < 180; t++) {
+  // Walk to the 1.0x sidelines before shrink, then let the shrink pull both fighters inside 0.8x!
+  f0.x = PLAYER_MAX_X;
+  f1.x = PLAYER_MIN_X;
+  advanceToDeathmatchOvertime(sim1);
+  close(f0.z, P1_BASELINE_Z * 0.8, '1v1 DM Team 0 pulled inward to +4.96 baseline');
+  close(f1.z, P2_BASELINE_Z * 0.8 + 1.0, '1v1 DM Team 1 (Boar with Iron Hide) stands 1.0 ahead of -4.96 baseline (-3.96)');
+  close(f0.x, COURT_1V1_DEATHMATCH.playerMaxX, '1v1 DM shrink pulls right-edge fighter inward to +3.36');
+  close(f1.x, COURT_1V1_DEATHMATCH.playerMinX, '1v1 DM shrink pulls left-edge fighter inward to -3.36');
+
+  for (let t = 0; t < 120; t++) {
     sim1.stepWithInputs(
       [
         { ...IDLE, moveX: 1 },
@@ -167,23 +274,26 @@ export function verifyDeathmatchSpawnsAndClamping(): string {
   for (let t = 0; t < 60; t++) sim1.stepWithInputs([IDLE, IDLE], DT);
   close(f1.z, COURT_1V1_DEATHMATCH.p2BaselineZ, 'Boar returns to Deathmatch baseline (-4.96), never -6.2');
 
-  // 2v2 Deathmatch proportional spawns & clamping
+  // 2v2 Deathmatch starts at 1.0x 2v2 spawns, then shrinks to 0.8x 2v2 court
   const sim2 = new GameSimulation(['cat', 'boar', 'witch', 'demzo'], { deathmatch: true });
   sim2.reset(['cat', 'boar', 'witch', 'demzo'], 'playing', 'classic', true);
   const fighters2 = sim2.getState().fighters;
+  assert.equal(sim2.getCourt(), COURT_2V2, '2v2 Deathmatch starts on regular 2v2 court');
+  for (let slot = 0; slot < 4; slot++) {
+    const f = fighters2[slot];
+    close(f.x, spawnXForSlot(slot, COURT_2V2), `2v2 DM slot ${slot} starts at regular 2v2 spawn X`);
+    close(f.z, f.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z, `2v2 DM slot ${slot} starts at regular baseline Z`);
+  }
+  advanceToDeathmatchOvertime(sim2);
   assert.equal(sim2.getCourt(), COURT_2V2_DEATHMATCH);
   assert.equal(aiCourtOf(teamAiView(sim2.getState(), 0, 'perfect')), COURT_2V2_DEATHMATCH);
   for (let slot = 0; slot < 4; slot++) {
     const f = fighters2[slot];
-    const stdSpawnX = spawnXForSlot(slot, COURT_2V2);
-    close(f.x, stdSpawnX * 0.8, `2v2 DM slot ${slot} spawn X scaled 0.8x`);
-    close(
-      f.z,
-      (f.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z) * 0.8,
-      `2v2 DM slot ${slot} spawn Z scaled 0.8x`,
-    );
+    const baseZ = (f.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z) * 0.8;
+    const expectedZ = f.warriorId === 'boar' && f.hideState === 'up' ? baseZ + f.facingZ * 1.0 : baseZ;
+    close(f.z, expectedZ, `2v2 DM slot ${slot} baseline Z shrunk to 0.8x`);
   }
-  for (let t = 0; t < 200; t++) {
+  for (let t = 0; t < 180; t++) {
     sim2.stepWithInputs(
       [
         { ...IDLE, moveX: -1 },
@@ -204,6 +314,7 @@ export function verifyDeathmatchSpawnsAndClamping(): string {
     const isDraft = seed > 18;
     const sim = new GameSimulation([isDraft ? 'cat' : 'fastboy', 'sun'], { seed, deathmatch: true });
     sim.reset([isDraft ? 'cat' : 'fastboy', 'sun'], 'playing', 'classic', true);
+    advanceToDeathmatchOvertime(sim);
     const stepper = sim.getFighterById(0);
     const enemy = sim.getFighterById(1);
     if (isDraft) {
@@ -267,6 +378,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
   {
     const simCenter = new GameSimulation(['gods_knight', 'cat'], { deathmatch: true });
     simCenter.reset(['gods_knight', 'cat'], 'playing', 'classic', true);
+    advanceToDeathmatchOvertime(simCenter);
     simCenter.getFighterById(1).x = 2.1; // < 2.20 -> center slam
     simCenter.drainEvents();
     simCenter.stepWithInputs([{ ...IDLE, ult: true }, IDLE], DT);
@@ -277,6 +389,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
     // Target at x=2.45: below full-court 2.75, but >= Deathmatch 2.20 -> edge punch + cross-court wall slam!
     const simEdge = new GameSimulation(['gods_knight', 'cat'], { deathmatch: true });
     simEdge.reset(['gods_knight', 'cat'], 'playing', 'classic', true);
+    advanceToDeathmatchOvertime(simEdge);
     const cat = simEdge.getFighterById(1);
     cat.x = 2.45;
     simEdge.drainEvents();
@@ -307,6 +420,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
   {
     const sim = new GameSimulation(['gods_knight', 'gods_knight'], { deathmatch: true });
     sim.reset(['gods_knight', 'gods_knight'], 'playing', 'classic', true);
+    advanceToDeathmatchOvertime(sim);
     const gk0 = sim.getFighterById(0);
     const gk1 = sim.getFighterById(1);
     gk0.x = -2.0;
@@ -327,6 +441,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
     // Parry a ball diagonally into the Deathmatch side wall and confirm wall_bounce at |x| <= 4.0
     const simParry = new GameSimulation(['cat', 'gods_knight'], { deathmatch: true });
     simParry.reset(['cat', 'gods_knight'], 'playing', 'classic', true);
+    advanceToDeathmatchOvertime(simParry);
     const cat0 = simParry.getFighterById(0);
     const gkParry = simParry.getFighterById(1);
     cat0.x = -2.0;
@@ -354,6 +469,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
   {
     const sim = new GameSimulation(['skelly_belly', 'cat'], { seed: 7, deathmatch: true });
     sim.reset(['skelly_belly', 'cat'], 'playing', 'classic', true);
+    advanceToDeathmatchOvertime(sim);
     const skelly = sim.getFighterById(0);
     const cat = sim.getFighterById(1);
     skelly.x = -2.5;
@@ -399,6 +515,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
     // Witch Winions & Ritual near DM corner
     const simW = new GameSimulation(['witch', 'boar'], { deathmatch: true });
     simW.reset(['witch', 'boar'], 'playing', 'classic', true);
+    advanceToDeathmatchOvertime(simW);
     const witch = simW.getFighterById(0);
     witch.x = dm.playerMaxX;
     for (let k = 0; k < 6; k++) {
@@ -419,6 +536,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
     // Cat Yarn Patch + Hentopius Tentacle Slap at DM sideline
     const simCH = new GameSimulation(['cat', 'hentopius'], { deathmatch: true });
     simCH.reset(['cat', 'hentopius'], 'playing', 'classic', true);
+    advanceToDeathmatchOvertime(simCH);
     const cat = simCH.getFighterById(0);
     const hen = simCH.getFighterById(1);
     cat.x = dm.playerMaxX;
@@ -442,6 +560,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
     // Demzo Hellfire spread & Boar Mud Puddle on DM back wall
     const simDB = new GameSimulation(['demzo', 'boar'], { deathmatch: true });
     simDB.reset(['demzo', 'boar'], 'playing', 'classic', true);
+    advanceToDeathmatchOvertime(simDB);
     const demzo = simDB.getFighterById(0);
     const boar = simDB.getFighterById(1);
     demzo.x = dm.playerMaxX;
@@ -473,11 +592,10 @@ export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
     difficulty: AiDifficulty,
     seed: number,
     deathmatch: boolean,
-    maxTicks = 3800,
+    maxTicks = 5600,
   ) => {
     const sim = new GameSimulation(pair, { seed, deathmatch });
     sim.reset(pair, 'playing', mode, deathmatch);
-    const bounds = sim.getCourt();
     const h = createHash('sha1');
     let ticks = 0;
     while (sim.getState().status === 'playing' && ticks < maxTicks) {
@@ -486,6 +604,7 @@ export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
       const i1 = computeAiInput(s, 1, DT, difficulty);
       assert.ok(Number.isFinite(i0.moveX) && Number.isFinite(i1.moveX), 'AI moveX must never be NaN');
       sim.stepWithInputs([i0, i1], DT);
+      const bounds = sim.getCourt();
       const evs = sim.drainEvents();
       for (const f of sim.getState().fighters) {
         assert.ok(Number.isFinite(f.x) && Number.isFinite(f.z) && Number.isFinite(f.hp), 'Fighter state finite');
@@ -531,13 +650,13 @@ export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
   ] as const) {
     const sim2 = new GameSimulation(lineup, { seed: 505, deathmatch: true });
     sim2.reset(lineup, 'playing', mode, true);
-    const bounds2 = sim2.getCourt();
     let ticks = 0;
-    while (sim2.getState().status === 'playing' && ticks < 3800) {
+    while (sim2.getState().status === 'playing' && ticks < 5600) {
       const s = sim2.getState();
       const inputs: PlayerInput[] = [0, 1, 2, 3].map((slot) => computeSlotAiInput(s, slot, DT, 'sweaty'));
       for (const inp of inputs) assert.ok(Number.isFinite(inp.moveX), '2v2 AI moveX finite');
       sim2.stepWithInputs(inputs, DT);
+      const bounds2 = sim2.getCourt();
       sim2.drainEvents();
       for (const f of sim2.getState().fighters) {
         if (f.hp <= 0) continue;
@@ -557,6 +676,7 @@ export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
   {
     const host = new GameSimulation(['gods_knight', 'skelly_belly'], { seed: 888, deathmatch: true });
     host.reset(['gods_knight', 'skelly_belly'], 'playing', 'classic', true);
+    advanceToDeathmatchOvertime(host);
     const script = (t: number): [PlayerInput, PlayerInput] => [
       { moveX: Math.sin(t / 13), ult: t % 55 === 10, q: t % 18 === 3, w: t % 45 === 15, taunt: null },
       { moveX: Math.cos(t / 17), ult: t % 70 === 20, q: t % 16 === 5, w: t % 50 === 12, taunt: null },
@@ -567,10 +687,13 @@ export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
     }
     const snap = host.exportSnapshot();
     assert.equal(snap.deathmatch, true, 'Deathmatch NetMatchSnapshot carries deathmatch: true');
+    assert.equal(snap.deathmatchActive, true, 'Active Deathmatch snapshot carries deathmatchActive: true');
+    assert.equal(snap.deathmatchShrinkProgress, 1, 'Completed shrink snapshot carries deathmatchShrinkProgress: 1');
 
     const guest = new GameSimulation(['cat', 'cat'], { seed: 1, deathmatch: false });
     guest.applySnapshot(JSON.parse(JSON.stringify(snap)) as typeof snap);
     assert.equal(guest.isDeathmatch(), true, 'Guest simulation switches to Deathmatch from snapshot');
+    assert.equal(guest.isDeathmatchActive(), true, 'Guest simulation syncs deathmatchActive from snapshot');
     assert.equal(guest.getCourt(), COURT_1V1_DEATHMATCH);
 
     for (let t = 120; t < 360; t++) {
@@ -582,7 +705,7 @@ export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
     assert.equal(JSON.stringify(guest.exportSnapshot()), JSON.stringify(host.exportSnapshot()), 'Snapshot state bit-identical');
   }
 
-  // 4d. GameSession Deathmatch lobby toggle & 1v1/2v2 court switching
+  // 4d. GameSession Deathmatch lobby toggle & 1v1/2v2 court switching (starts at 1.0x until overtime)
   {
     const session = new GameSession();
     assert.equal(session.input.getConfig().deathmatch, false);
@@ -590,11 +713,12 @@ export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
 
     session.setDeathmatch(true);
     assert.equal(session.input.getConfig().deathmatch, true);
-    assert.equal(session.getMatchCourt(), COURT_1V1_DEATHMATCH);
+    assert.equal(session.getMatchCourt(), COURT_1V1, 'Deathmatch starts on regular 1.0x 1v1 court');
     assert.equal(session.simulation.getState().isDeathmatch, true);
+    assert.equal(session.simulation.getState().deathmatchActive, false);
 
     session.setMatchFormat('2v2');
-    assert.equal(session.getMatchCourt(), COURT_2V2_DEATHMATCH);
+    assert.equal(session.getMatchCourt(), COURT_2V2, '2v2 Deathmatch starts on regular 1.0x 2v2 court');
 
     session.enterOnline(0);
     assert.equal(session.getMatchCourt(), COURT_1V1, 'Online room temporarily uses standard 1v1 court');

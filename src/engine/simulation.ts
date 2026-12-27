@@ -350,9 +350,12 @@ import {
 } from './warriors/skellyBelly';
 import { COURT_1V1, spawnXForSlot, type CourtGeometry } from './court';
 import {
+  DEATHMATCH_OVERTIME_DURATION_SEC,
+  DEATHMATCH_SHRINK_DURATION_SEC,
   courtForMatch,
   gkSwordStickZ,
   godsHandThrowX,
+  interpolateCourtBounds,
   skeletonAscendZ,
 } from './deathmatch';
 import {
@@ -965,7 +968,11 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
     mudPuddles: source.mudPuddles.map((m) => ({ ...m })),
     quickStepWaves: source.quickStepWaves.map((w) => ({ ...w })),
     isDeathmatch: source.isDeathmatch ?? false,
-    courtBounds: source.courtBounds ?? courtForMatch(fighters.length, source.isDeathmatch ?? false),
+    deathmatchActive: source.deathmatchActive ?? false,
+    deathmatchShrinkProgress: source.deathmatchShrinkProgress ?? 0,
+    courtBounds:
+      source.courtBounds ??
+      interpolateCourtBounds(fighters.length > 2 ? '2v2' : '1v1', source.deathmatchShrinkProgress ?? 0),
   };
 }
 
@@ -1107,7 +1114,11 @@ export class GameSimulation {
   private warriorIds: string[];
   private gameplayMode: GameplayMode = 'standard';
   private deathmatch = false;
-  /** The court this match plays on (COURT_1V1, COURT_2V2, or their 0.8x Deathmatch variants) */
+  /** True once the 1-minute regulation timer expires and 30s Deathmatch overtime begins */
+  private deathmatchActive = false;
+  /** Court shrink progress in [0, 1] (0 = 1.0x regular court, 1 = 0.8x Deathmatch court) */
+  private deathmatchShrinkProgress = 0;
+  /** The active court this match plays on (starts 1.0x, shrinks to 0.8x during Deathmatch overtime) */
   private court: CourtGeometry = COURT_1V1;
   private state: GameStateSnapshot;
   private events: SimEvent[] = [];
@@ -1157,7 +1168,7 @@ export class GameSimulation {
   /** Sizes the per-fighter bookkeeping (and the court) for the current roster: 2 slots or 4 */
   private sizePerFighterState(): void {
     const count = this.warriorIds.length;
-    this.court = courtForMatch(count, this.deathmatch);
+    this.court = interpolateCourtBounds(count > 2 ? '2v2' : '1v1', this.deathmatchShrinkProgress);
     if (this.lastInputs.length === count) return;
     this.gulpEndedAtTick = Array.from({ length: count }, () => -1);
     this.blinkedAtTick = Array.from({ length: count }, () => -1);
@@ -1167,14 +1178,24 @@ export class GameSimulation {
     this.lastInputs = Array.from({ length: count }, () => createEmptyPlayerInput());
   }
 
-  /** The court of the current match (1v1, or the 20% wider 2v2 court; 0.8x in Deathmatch) */
+  /** The court of the current match (1.0x regulation; shrinks to 0.8x in Deathmatch overtime) */
   public getCourt(): CourtGeometry {
     return this.court;
   }
 
-  /** True while Deathmatch (0.8x x 0.8x court) is active */
+  /** True when Deathmatch mode is enabled for this match */
   public isDeathmatch(): boolean {
     return this.deathmatch;
+  }
+
+  /** True once the 1-minute regulation timer has ended and 30s Deathmatch overtime is active */
+  public isDeathmatchActive(): boolean {
+    return this.deathmatchActive;
+  }
+
+  /** Court shrink progress in [0, 1] (0 = 1.0x regular court, 1 = 0.8x Deathmatch court) */
+  public getDeathmatchShrinkProgress(): number {
+    return this.deathmatchShrinkProgress;
   }
 
   /** True while this match is a 2v2 (four fighters) */
@@ -1242,6 +1263,8 @@ export class GameSimulation {
       mudPuddles: [],
       quickStepWaves: [],
       isDeathmatch: this.deathmatch,
+      deathmatchActive: this.deathmatchActive,
+      deathmatchShrinkProgress: this.deathmatchShrinkProgress,
       courtBounds: this.court,
     };
   }
@@ -1274,13 +1297,16 @@ export class GameSimulation {
     mode?: GameplayMode,
     deathmatch?: boolean,
   ): void {
-    if (deathmatch !== undefined && deathmatch !== this.deathmatch) {
+    if (deathmatch !== undefined) {
       this.deathmatch = deathmatch;
-      this.court = courtForMatch(this.warriorIds.length, this.deathmatch);
     }
+    this.deathmatchActive = false;
+    this.deathmatchShrinkProgress = 0;
     if (warriorIds) {
       this.warriorIds = normalizeWarriorIds(warriorIds);
       this.sizePerFighterState();
+    } else {
+      this.court = courtForMatch(this.warriorIds.length, false);
     }
     if (mode) {
       this.gameplayMode = mode;
@@ -2040,6 +2066,8 @@ export class GameSimulation {
       mudPuddles: s.mudPuddles.map((m) => ({ ...m })),
       quickStepWaves: s.quickStepWaves.map((w) => ({ ...w })),
       ...(this.deathmatch ? { deathmatch: true } : {}),
+      ...(this.deathmatchActive ? { deathmatchActive: true } : {}),
+      ...(this.deathmatchShrinkProgress > 0 ? { deathmatchShrinkProgress: this.deathmatchShrinkProgress } : {}),
       impacts: s.impacts.map((imp) => ({ ...imp })),
       lastInputs: this.lastInputs.map((input) => ({ ...input, taunt: null })),
     };
@@ -2073,6 +2101,8 @@ export class GameSimulation {
     );
     const fighterCount = fighters.length;
     this.deathmatch = snapshot.deathmatch === true;
+    this.deathmatchActive = snapshot.deathmatchActive === true;
+    this.deathmatchShrinkProgress = snapshot.deathmatchShrinkProgress ?? (this.deathmatchActive ? 1 : 0);
     this.warriorIds = fighters.map((f) => f.warriorId);
     this.sizePerFighterState();
     // (a tick replayed from here blinks afresh)
@@ -2196,6 +2226,8 @@ export class GameSimulation {
       mudPuddles: (snapshot.mudPuddles ?? []).map((m) => ({ ...m })),
       quickStepWaves: (snapshot.quickStepWaves ?? []).map((w) => ({ ...w })),
       isDeathmatch: this.deathmatch,
+      deathmatchActive: this.deathmatchActive,
+      deathmatchShrinkProgress: this.deathmatchShrinkProgress,
       courtBounds: this.court,
     };
 
@@ -2558,6 +2590,11 @@ export class GameSimulation {
     this.state.tick += 1;
     this.state.timeRemaining = Math.max(0, this.state.timeRemaining - dt);
 
+    // Smoothly shrink the playable court during the opening beat of Deathmatch overtime
+    if (this.deathmatchActive && this.deathmatchShrinkProgress < 1) {
+      this.stepDeathmatchShrink(dt);
+    }
+
     // =========================================================================
     // STEP 1: Inputs / AI decisions & pre-tick hook/timer decay
     // =========================================================================
@@ -2703,31 +2740,107 @@ export class GameSimulation {
     this.skillEntities.cleanupExpired(this);
 
     // Resolve match timer expiration
-    if (this.state.status === 'playing' && this.state.timeRemaining <= 0 && fighters.length > 2) {
-      // 2v2: the team with more HP left between its warriors wins
-      this.state.status = 'timeup';
-      let hp0 = 0;
-      let hp1 = 0;
-      for (const f of fighters) {
-        if (f.team === 0) hp0 += Math.max(0, f.hp);
-        else hp1 += Math.max(0, f.hp);
-      }
-      this.state.winner = hp0 > hp1 ? 0 : hp1 > hp0 ? 1 : 'draw';
-      this.emitKo(this.state.winner);
-    } else if (this.state.status === 'playing' && this.state.timeRemaining <= 0) {
-      this.state.status = 'timeup';
-      const [p0, p1] = this.state.fighters;
-      if (p0.hp > p1.hp) {
-        this.state.winner = 0;
-      } else if (p1.hp > p0.hp) {
-        this.state.winner = 1;
+    if (this.state.status === 'playing' && this.state.timeRemaining <= 0) {
+      if (this.deathmatch && !this.deathmatchActive) {
+        // 1-minute regulation ended in Deathmatch mode: begin 30s True Deathmatch & shrink court
+        this.deathmatchActive = true;
+        this.deathmatchShrinkProgress = 0;
+        this.state.deathmatchActive = true;
+        this.state.deathmatchShrinkProgress = 0;
+        this.state.timeRemaining = DEATHMATCH_OVERTIME_DURATION_SEC;
+        this.emit({ type: 'deathmatch_start' });
+      } else if (fighters.length > 2) {
+        // 2v2: the team with more HP left between its warriors wins
+        this.state.status = 'timeup';
+        let hp0 = 0;
+        let hp1 = 0;
+        for (const f of fighters) {
+          if (f.team === 0) hp0 += Math.max(0, f.hp);
+          else hp1 += Math.max(0, f.hp);
+        }
+        this.state.winner = hp0 > hp1 ? 0 : hp1 > hp0 ? 1 : 'draw';
+        this.emitKo(this.state.winner);
       } else {
-        this.state.winner = 'draw';
+        this.state.status = 'timeup';
+        const [p0, p1] = this.state.fighters;
+        if (p0.hp > p1.hp) {
+          this.state.winner = 0;
+        } else if (p1.hp > p0.hp) {
+          this.state.winner = 1;
+        } else {
+          this.state.winner = 'draw';
+        }
+        this.emitKo(this.state.winner);
       }
-      this.emitKo(this.state.winner);
     }
 
     this.syncHudSummary();
+  }
+
+  /**
+   * Advances the Deathmatch court shrink (1.0x -> 0.8x over DEATHMATCH_SHRINK_DURATION_SEC)
+   * and smoothly pulls all fighters and arena entities inward inside the closing bounds.
+   */
+  private stepDeathmatchShrink(dt: number): void {
+    const format = this.warriorIds.length > 2 ? '2v2' : '1v1';
+    this.deathmatchShrinkProgress = Math.min(1, this.deathmatchShrinkProgress + dt / DEATHMATCH_SHRINK_DURATION_SEC);
+    this.court = interpolateCourtBounds(format, this.deathmatchShrinkProgress);
+    this.state.deathmatchShrinkProgress = this.deathmatchShrinkProgress;
+    this.state.courtBounds = this.court;
+
+    const { halfWidth, halfLength, playerMinX, playerMaxX, p1BaselineZ, p2BaselineZ } = this.court;
+
+    for (const fighter of this.state.fighters) {
+      fighter.x = clamp(fighter.x, playerMinX, playerMaxX);
+      if (fighter.sunrayTimer > 0) {
+        fighter.sunrayX = clamp(fighter.sunrayX, playerMinX, playerMaxX);
+      }
+      if (this.isOut(fighter)) {
+        fighter.z = fighter.team === 0 ? p1BaselineZ : p2BaselineZ;
+      } else if (fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome || fighter.boarBrawlTimer > 0) {
+        fighter.z = clamp(fighter.z, p2BaselineZ, p1BaselineZ);
+      } else if (fighter.warriorId === 'boar') {
+        fighter.z = clamp(fighter.z, p2BaselineZ, p1BaselineZ);
+      } else {
+        fighter.z = fighter.team === 0 ? p1BaselineZ : p2BaselineZ;
+      }
+    }
+
+    for (const w of this.state.winions) {
+      if (!w.active) continue;
+      w.x = clamp(w.x, -halfWidth + w.radius, halfWidth - w.radius);
+      w.z = clamp(w.z, p2BaselineZ, p1BaselineZ);
+    }
+
+    for (const wall of this.state.boneWalls) {
+      if (!wall.active) continue;
+      wall.x = clamp(wall.x, playerMinX, playerMaxX);
+      wall.z = boneWallLineZ(wall.ownerTeam, undefined, p1BaselineZ);
+    }
+
+    for (const skel of this.state.skeletons) {
+      if (!skel.active) continue;
+      skel.x = clamp(skel.x, -halfWidth + skel.radius, halfWidth - skel.radius);
+      skel.z = clamp(skel.z, -halfLength + 0.35, halfLength - 0.35);
+    }
+
+    for (const skull of this.state.skulls) {
+      if (!skull.active) continue;
+      skull.x = clamp(skull.x, -halfWidth + 0.35, halfWidth - 0.35);
+      skull.z = clamp(skull.z, -halfLength + 0.4, halfLength - 0.4);
+    }
+
+    for (const puddle of this.state.mudPuddles) {
+      puddle.x = clamp(puddle.x, -halfWidth, halfWidth);
+      puddle.z = clamp(puddle.z, p2BaselineZ, p1BaselineZ);
+    }
+
+    for (const proj of this.state.projectiles) {
+      proj.x = clamp(proj.x, -halfWidth, halfWidth);
+      if (proj.vz === 0) {
+        proj.z = clamp(proj.z, -halfLength + 0.3, halfLength - 0.3);
+      }
+    }
   }
 
   private processFighterAbilityInputs(fighter: FighterState, input: PlayerInput, dt: number): void {

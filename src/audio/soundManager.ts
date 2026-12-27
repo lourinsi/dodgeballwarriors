@@ -616,6 +616,12 @@ export class SoundManager {
           break;
         }
 
+        case 'deathmatch_start': {
+          this.playCue('countdown_go');
+          this.vibrate(45);
+          break;
+        }
+
         case 'fighter_down': {
           if (!matchEnds) {
             this.playCue('ko');

@@ -81,7 +81,7 @@ export const FLICK_SKELETON_REACH = 1.25;
  * moment (picked once: no homing), then slithers home. No slow, no interrupt.
  * The cooldown starts when the tentacle finishes (2.15s whip + 4.0s CD = 6.15s cycle).
  */
-export const TENTACLE_SLAP_COOLDOWN_SEC = 4.0;
+export const TENTACLE_SLAP_COOLDOWN_SEC = 4.5;
 /** Thrust contact damage */
 export const TENTACLE_SLAP_DAMAGE = 12;
 /** The sweep is a second attack: it hits for this even when the thrust already landed */

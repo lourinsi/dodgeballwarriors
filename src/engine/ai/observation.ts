@@ -15,17 +15,25 @@
  * so every fighter sees the same court), and `buildObservation` turns them into offsets
  * from where the fighter stands *now*. Every value is scaled to roughly [-1, 1].
  */
-import { FIGHTER_MOVE_SPEED, FIGHTER_RADIUS, MATCH_DURATION_SEC, PLAYER_MAX_X } from '../constants';
+import { FIGHTER_MOVE_SPEED, FIGHTER_RADIUS, MATCH_DURATION_SEC, PLAYER_MAX_X, PLAYER_MIN_X } from '../constants';
 import { aiCourtOf, courtLandmarkX } from '../court';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from '../movement';
-import { isBoarRageDashing } from '../warriors/boar';
+import { isBoarRageDashing, standZOf } from '../warriors/boar';
 import type { FighterState, GameState, Projectile, Team, Winion } from '../types';
 import {
   GK_SWORD_RADIUS,
+  GODS_HAND_PUNCH_HALF_WIDTH,
+  GODS_HAND_RADIUS,
   GODS_HAND_STUN_SEC,
   GODS_HAND_TELEGRAPH_SEC,
 } from '../warriors/constants/gods_knight_skills';
-import { BOAR_RAGE_DURATION_SEC, BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../warriors/constants/boar_skills';
+import {
+  BOAR_RAGE_DASH_SPEED,
+  BOAR_RAGE_DURATION_SEC,
+  BOAR_RAGE_HOLD_Z,
+  BOAR_RAGE_SHIELD,
+  IRON_HIDE_ARMOR,
+} from '../warriors/constants/boar_skills';
 import {
   DEMZO_DIGEST_SEC,
   HELLFIRE_END_HALF_WIDTH,
@@ -38,9 +46,18 @@ import {
 } from '../warriors/constants/demzo_skills';
 import { SOS_CHANNEL_MAX_SEC } from '../warriors/constants/fastboy_skills';
 import { TENTACLE_SWEEP_HALF_WIDTH, TENTACLE_SWEEP_LENGTH, TENTACLE_WHIP_APEX_SEC } from '../warriors/constants/hentopius_skills';
-import { SOLAR_WIND_DURATION_SEC, SUNRAY_CANCEL_DELAY_SEC, SUNRAY_DURATION_SEC } from '../warriors/constants/sun_skills';
+import {
+  SOLAR_WIND_DURATION_SEC,
+  SUNRAY_CANCEL_DELAY_SEC,
+  SUNRAY_DURATION_SEC,
+  SUNRAY_TICK_DAMAGE,
+  SUNRAY_TICK_DAMAGE_INCREMENT,
+  SUNRAY_TICK_SEC,
+} from '../warriors/constants/sun_skills';
 import {
   WINION_EYEBALL_COOLDOWN_SEC,
+  WINION_RADIUS,
+  WITCH_RITUAL_CIRCLE_WIDTH_FRAC,
   WITCH_RITUAL_DURATION_SEC,
   witchRitualContains,
 } from '../warriors/constants/witch_skills';
@@ -58,10 +75,11 @@ import {
 } from '../warriors/constants/cat_skills';
 import { findSiphonMeal, findSunrayGulpTarget, siphonRangeFor } from '../warriors/demzo';
 import { PLAYABLE_WARRIOR_IDS } from '../warriors/registry';
-import { closestPointOnSunray, fighterSunrayBeam, sunrayHitsBody } from '../warriors/sunray';
+import { closestPointOnSunray, fighterSunrayBeam, sunrayBeam, sunrayHitsBody } from '../warriors/sunray';
 import { sweepReachesBehindDefense } from '../skills/pass1Skills';
 import {
   CRAWL_DROP_SLACK_SEC,
+  OPENING_SEC,
   RAGE_WINDOW_SEC,
   ballArrivalSec,
   ballStopperDownFor,
@@ -674,8 +692,8 @@ const SKELLY_OBS_SIZE = 18 + 5 + SKEL_SLOTS * 6 + 4;
 const YARN_OBS_SIZE = 7;
 /** An enemy Boar's Mud Puddle on our line: there, its edges, standing in it, the way out */
 const MUD_OBS_SIZE = 5;
-/** Shared teacher tactical reads (Cat Leap, God's Hand, Hellfire, Tentacle Slap, Sunray, Soul Siphon, Classic trade) */
-const TACTICS_OBS_SIZE = 9;
+/** Shared teacher tactical reads (Cat Leap, God's Hand, Hellfire, Tentacle Slap, Sunray, Witch Ritual, Soul Siphon, Classic Q/trade, dodge stick) */
+const TACTICS_OBS_SIZE = 16;
 /** Network input size */
 export const OBS_SIZE =
   HEADER_SIZE +
@@ -1157,7 +1175,27 @@ export function buildObservation(
     scratchTimed.push(lane);
     scratchEdges.push(lane.a - 0.02, lane.b + 0.02);
   }
-  const spot = primary >= 0 ? pickDodgeSpot(me.x, speed, scratchTimed, scratchEdges, lo, hi) : null;
+  let spot: { x: number; safe: boolean; cost: number } | null = null;
+  if (primary >= 0) {
+    if (witchHoldsCircle) {
+      const ritualRadius = ((PLAYER_MAX_X - PLAYER_MIN_X) * WITCH_RITUAL_CIRCLE_WIDTH_FRAC) / 2;
+      const dz = me.z - me.witchRitualZ;
+      const halfWidth = Math.sqrt(Math.max(0, ritualRadius * ritualRadius - dz * dz)) - 0.08;
+      if (halfWidth > 0) {
+        const circleLo = Math.max(lo, me.witchRitualX - halfWidth);
+        const circleHi = Math.min(hi, me.witchRitualX + halfWidth);
+        if (circleLo <= circleHi) {
+          const circleSpot = pickDodgeSpot(me.x, speed, scratchTimed, scratchEdges, circleLo, circleHi);
+          const inSlowHazard =
+            circleSpot !== null &&
+            ((yarnPatch !== null && circleSpot.x > yarnPatch.a && circleSpot.x < yarnPatch.b) ||
+              (mudPuddle !== null && circleSpot.x > mudPuddle.a && circleSpot.x < mudPuddle.b));
+          if (circleSpot?.safe && !inSlowHazard) spot = circleSpot;
+        }
+      }
+    }
+    spot ??= pickDodgeSpot(me.x, speed, scratchTimed, scratchEdges, lo, hi);
+  }
   scratchTimed.length = ballTimed;
   put(spot ? rel(spot.x, me.x) : 0);
   put(flag(spot !== null && spot.safe));
@@ -1530,6 +1568,232 @@ export function buildObservation(
   }
   put(flag(classicStepIn));
   put(classicNeutral && !classicStepIn ? rel(classicRetreatX, me.x) : 0);
+
+  // Additional teacher kit-decision reads seen through `world`: Sunray cancel/cast, Hellfire cast,
+  // Witch Ritual cast, reactive leap, and Classic Q trigger.
+  const enemy = state.fighters[team === 0 ? 1 : 0];
+  const imminentHit = primary >= 0 && primaryTta < 0.32;
+  const dxEx = Math.abs(ex - me.x);
+  const sunRageDps = (SUNRAY_TICK_DAMAGE + 1.5 * SUNRAY_TICK_DAMAGE_INCREMENT) / SUNRAY_TICK_SEC;
+  const enemySide = enemy.team === 0 ? 1 : -1;
+  const boarHoldZ = enemySide * BOAR_RAGE_HOLD_Z;
+  const boarUntilHolding = world[W_EDASHMID] > 0 ? Math.abs(enemy.z - boarHoldZ) / BOAR_RAGE_DASH_SPEED : 0;
+
+  let sunrayCancelRead = false;
+  if (
+    myLoadout.E === 'sunray' &&
+    me.sunrayTimer > 0 &&
+    world[W_EGULP] <= 0 &&
+    SUNRAY_DURATION_SEC - me.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6 &&
+    !me.ultWasDown
+  ) {
+    const reachable = sunrayHitsBody(
+      sunrayBeam(me.x, me.z, me.facingZ, clamp(ex, court.playerMinX, court.playerMaxX), null, court.halfWidth, court),
+      ex,
+      enemy.z,
+      world[W_ERAD],
+    );
+    let shielded = false;
+    if (enemyId === 'boar' && world[W_ERAGE] > 0) {
+      const homeZ = standZOf(enemy, court.p1BaselineZ);
+      const untilHome =
+        world[W_EDASHHOME] > 0
+          ? Math.abs(enemy.z - homeZ) / BOAR_RAGE_DASH_SPEED
+          : world[W_ERAGET] + Math.abs(boarHoldZ - homeZ) / BOAR_RAGE_DASH_SPEED;
+      const meltIn = boarUntilHolding + world[W_ERAGESH] / sunRageDps;
+      const breaksIt = world[W_EDASHHOME] === 0 && meltIn <= Math.min(world[W_ERAGET], me.sunrayTimer) - 0.05;
+      const catchesSwell = me.sunrayTimer > untilHome + 0.4;
+      shielded = !breaksIt && !catchesSwell;
+    }
+    const onTarget = sunrayHitsBody(
+      fighterSunrayBeam(me, enemy, court.halfWidth, court),
+      ex,
+      enemy.z,
+      world[W_ERAD],
+    );
+    let ballIncoming = false;
+    let lethalIncoming = false;
+    for (let s = 0; s < THREAT_SLOTS; s++) {
+      const b = W_THREATS + s * THREAT_FIELDS;
+      if (world[b] === NONE_X) continue;
+      const tta = world[b + 1];
+      if (tta > 0 && tta < 0.45 && Math.abs(world[b] - me.x) < me.radius + world[b + 2] + 0.1) {
+        ballIncoming = true;
+        if (world[b + 4] + me.inkStacks >= me.hp) lethalIncoming = true;
+      }
+    }
+    const handHalfExtent = world[W_EHANDEDGE] === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH;
+    const handOnRootedSun =
+      world[W_EHAND] > 0 && Math.abs(me.x - world[W_EHANDX]) < handHalfExtent + me.radius + 0.15;
+    sunrayCancelRead =
+      !reachable ||
+      shielded ||
+      handOnRootedSun ||
+      (ballIncoming && (!onTarget || me.hp < me.maxHp * 0.3 || lethalIncoming));
+  }
+  put(flag(sunrayCancelRead));
+
+  let sunrayCastRead = false;
+  if (myLoadout.E === 'sunray' && me.sunrayTimer <= 0 && me.ultCooldown <= 0 && state.tick > 40) {
+    const healthy = me.hp / me.maxHp >= 0.45;
+    const crawling = world[W_ESLOW] > 0;
+    const boarHolding = world[W_ERAGE] > 0 && world[W_EDASHMID] === 0 && world[W_EDASHHOME] === 0;
+    const sunWindCovers =
+      me.sunWindArmed && (me.sunWindTimer <= 0 || me.sunWindTimer >= world[W_ERAGESH] / sunRageDps);
+    const sunBeamsRage =
+      sunWindCovers &&
+      world[W_ERAGE] > 0 &&
+      world[W_EDASHHOME] === 0 &&
+      world[W_ERAGET] >= boarUntilHolding + world[W_ERAGESH] / sunRageDps + 0.8;
+    const rageWait = world[W_ERAGE] > 0 && (!boarHolding || !sunBeamsRage);
+    const punishWait =
+      world[W_ERAGE] === 0 &&
+      world[W_EPUNISH] < rootPunishHorizon(enemy) &&
+      !crawling &&
+      !desperate;
+    sunrayCastRead =
+      !rageWait &&
+      !punishWait &&
+      !imminentHit &&
+      world[W_EJUMP] <= 0.2 &&
+      !sunrayBlockerExpiring &&
+      (dxEx < 1.6 + targetHalf || (healthy && dxEx < 2.6 + targetHalf) || (crawling && dxEx < 3.2));
+  }
+  put(flag(sunrayCastRead));
+
+  let hellfireCastRead = false;
+  if (myLoadout.E === 'hellfire_firestorm' && me.ultCooldown <= 0 && me.demzoHellfireCastTimer <= 0) {
+    const opening = elapsed < OPENING_SEC;
+    const ready = state.tick > 40;
+    const boarHolding = world[W_ERAGE] > 0 && world[W_EDASHMID] === 0 && world[W_EDASHHOME] === 0;
+    const demzoMeltsRage =
+      world[W_ERAGE] > 0 &&
+      world[W_EDASHHOME] === 0 &&
+      world[W_ERAGET] >= boarUntilHolding + world[W_ERAGESH] / 13 + 0.5;
+    const rageWasted = world[W_ERAGE] > 0 && (!boarHolding || !demzoMeltsRage);
+    hellfireCastRead =
+      (ready || opening) &&
+      !rageWasted &&
+      world[W_EJUMP] <= 0.2 &&
+      !imminentHit &&
+      (hellfireLaneOn || desperate || opening);
+  }
+  put(flag(hellfireCastRead));
+
+  let witchRitualRead = false;
+  if (myLoadout.E === 'ritual' && !me.witchRitualActive && me.ultCooldown <= 0 && state.tick > 40) {
+    const closeSkels = skeletons.filter((sk) => sk.latched || sk.tta <= 2.5).length;
+    const skeletonSwarm = closeSkels >= 2;
+    let sheltered = false;
+    for (let k = 0; k < WINION_SLOTS; k++) {
+      const wx = world[W_MYWIN + WIN_X + k];
+      if (wx !== NONE_X && Math.abs(me.x - wx) < WINION_RADIUS + 0.25) sheltered = true;
+    }
+    const unblockable =
+      !sheltered &&
+      ((world[W_EINRAY] > 0 && world[W_ERAYPUSH] <= 0) || world[W_EHELL] > 0 || world[W_EBURN] > 0);
+    const foeLoadoutE = loadoutOf(enemy).E;
+    const laneSkillActive = world[W_ESLAP] > 0 || world[W_EGKCAST] > 0 || world[W_EHAND] > 0;
+    const laneSkillCasting =
+      (foeLoadoutE === 'tentacle_slap' || foeLoadoutE === 'gods_hand') && laneSkillActive;
+    let lethalInbound = false;
+    for (let s = 0; s < THREAT_SLOTS; s++) {
+      const b = W_THREATS + s * THREAT_FIELDS;
+      if (world[b] === NONE_X) continue;
+      if (world[b + 1] < 0.9 && (world[b + 9] > 0 || world[b + 4] >= me.hp)) {
+        lethalInbound = true;
+        break;
+      }
+    }
+    witchRitualRead =
+      world[W_ESOS] <= 0 &&
+      !unblockable &&
+      !lethalInbound &&
+      !laneSkillCasting &&
+      !crawlTrap &&
+      !skeletonSwarm;
+  }
+  put(flag(witchRitualRead));
+
+  let reactiveLeapRead = false;
+  if (myHud.ultLeap && me.ultCooldown <= 0 && me.jumpTimer <= 0 && primary >= 0) {
+    const tta = primaryTta;
+    const half = world[primary + 2];
+    const hitDangerWidth = me.radius + half + 0.16;
+    const lateralGap = Math.abs(world[primary] - me.x);
+    const secondPresent = world[W_THREATS + THREAT_FIELDS] !== NONE_X;
+    const multiBallPinch =
+      secondPresent &&
+      Math.abs(world[W_THREATS] - world[W_THREATS + THREAT_FIELDS]) > 0.65 &&
+      tta < 0.36;
+    const wantsLeap = (tta > 0 && tta < 0.3 && lateralGap < hitDangerWidth) || multiBallPinch;
+    const dodgeFails = lane !== null && (spot === null || !spot.safe);
+    const outlastsLeap = world[primary + 8] > 0 && world[primary + 11] > leapSec;
+    const lowCap = Math.max(25, me.maxHp * 0.3);
+    const leapWorthIt = outlastsLeap
+      ? dodgeFails
+      : !saveLeap ||
+        world[primary + T_BIG] > 0 ||
+        world[W_ESOS] > 0 ||
+        (dodgeFails && me.hp - world[primary + 4] <= lowCap);
+    reactiveLeapRead = wantsLeap && leapWorthIt;
+  }
+  put(flag(reactiveLeapRead));
+
+  let classicQRead = false;
+  if (
+    classic &&
+    !skellyHandsBusy(me) &&
+    me.qCooldown <= 0 &&
+    me.throwLockout <= 0 &&
+    state.tick > 24 &&
+    world[W_EJUMP] <= 0.2
+  ) {
+    let winionInLane = false;
+    for (let k = 0; k < WINION_SLOTS; k++) {
+      const wx = world[W_ENWIN + WIN_X + k];
+      if (wx !== NONE_X && Math.abs(wx - me.x) < WINION_RADIUS + 0.35) winionInLane = true;
+    }
+    const huntWitch = enemyId === 'witch' && (world[W_ENWIN] > 0 || world[W_ERITUAL] > 0);
+    const pinnedShot = world[W_EPINNED] > 0 && dxEx < 1.6 * 0.5 + world[W_ERAD] + targetHalf;
+    const aligned = dxEx < 1.6 + targetHalf || (huntWitch && winionInLane) || pinnedShot;
+    const pressureTick = state.tick % 40 === 0;
+    const pressureShot = pressureTick && dxEx < 1.6 + targetHalf + 0.65;
+    if (myLoadout.Q === 'sacred_sword') {
+      let gkPlantX: number | null = null;
+      if (
+        myLoadout.E === 'gods_hand' &&
+        me.ultCooldown <= 1.2 &&
+        ownCastRem <= 0 &&
+        world[W_ESTUN] <= 0 &&
+        mySwordX === NONE_X
+      ) {
+        const plant = (ex >= 0 ? -1 : 1) * courtLandmarkX(3.0, court);
+        if (Math.abs(me.x - plant) < 1.5 && Math.abs(ex) > 1.2) gkPlantX = plant;
+      }
+      classicQRead =
+        (Math.abs(ex + evx * 0.35 - me.x) < 1.6 * 0.75 ||
+          pinnedShot ||
+          (world[W_ESTUN] > 0 && dxEx < world[W_ERAD] + GK_SWORD_RADIUS + 0.25) ||
+          pressureTick ||
+          gkPlantX !== null) &&
+        (gkPlantX === null || world[W_ESTUN] > 0 || Math.abs(me.x - gkPlantX) < 0.45);
+    } else {
+      classicQRead =
+        aligned ||
+        pressureShot ||
+        me.speedOfSoundTimer > 0 ||
+        (myLoadout.E === 'ritual' && me.witchRitualActive) ||
+        myHud.boarRaging;
+    }
+  }
+  put(flag(classicQRead));
+
+  // Full-range [-1, 1] dodge stick (spotRel is court-scaled by XS=4.6, squeezing +-0.25u into +-0.054)
+  const needsDodgeSpot =
+    primary >= 0 && (lane !== null || Math.abs(world[primary] - me.x) < me.radius + world[primary + 2]);
+  const dodgeWant = needsDodgeSpot && spot !== null ? clamp((spot.x - me.x) * 4, -1, 1) : 0;
+  put(dodgeWant);
 
   if (reads) {
     const deflecting = myReflector !== null || hasOwnFlick(state, team);

@@ -94,7 +94,7 @@ function ModeBadge({ online }: { online: boolean }) {
   );
 }
 
-/** Offline: a 1v1 duel or a 2v2 team battle, alongside the Deathmatch (0.8x court) toggle */
+/** Offline: a 1v1 duel or a 2v2 team battle, alongside the Deathmatch (60s + 30s shrinking court) toggle */
 function FormatToggle({ session, format }: { session: GameSession; format: MatchFormat }) {
   const { deathmatch } = useSyncExternalStore(session.input.subscribe, session.input.getConfig);
   return (
@@ -104,7 +104,7 @@ function FormatToggle({ session, format }: { session: GameSession; format: Match
         role="switch"
         aria-checked={deathmatch}
         aria-label="Deathmatch mode"
-        title="Deathmatch: 20% shorter & narrower arena (0.8x)"
+        title="Deathmatch: After 1 min, court shrinks to 0.8x for 30s overtime"
         tabIndex={-1}
         onClick={blurOnClick(() => session.setDeathmatch(!deathmatch))}
         className={`flex shrink-0 items-center gap-0.5 rounded-full border px-2 py-0.5 text-[9.5px] font-black uppercase tracking-wider shadow-md transition active:scale-95 ${

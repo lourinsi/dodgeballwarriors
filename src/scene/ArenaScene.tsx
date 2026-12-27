@@ -1,6 +1,7 @@
 import { memo, useRef, useSyncExternalStore } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import type { DirectionalLight } from 'three';
+import { courtForFormat } from '../engine/court';
 import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import {
@@ -68,10 +69,10 @@ function ArenaLighting() {
   );
 }
 
-/** The court of the current match: standard 1v1 / 2v2, or their 0.8x Deathmatch arena */
+/** The court of the current match: built at 1.0x for the match format and smoothly scaled during Deathmatch shrink */
 function MatchCourt({ session }: { session: GameSession }) {
   const court = useSyncExternalStore(session.subscribeRoster, session.getMatchCourt);
-  return <Court court={court} />;
+  return <Court court={courtForFormat(court.format)} session={session} />;
 }
 
 function SimulationTicker({ session }: { session: GameSession }) {
