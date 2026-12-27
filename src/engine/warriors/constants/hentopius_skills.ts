@@ -10,7 +10,7 @@ export const INK_MAX_STACKS = 10;
  * ...and each stack also slows the inked fighter's movement by 15% (INK_SLOW_PER_STACK), permanently
  * (Boar's Rage lifts the slow, not the damage, of the stacks he pressed it with, until he is home), capped at INK_MAX_SLOW in total
  */
-export const INK_SLOW_PER_STACK = 0.15;
+export const INK_SLOW_PER_STACK = 0.18;
 export const INK_MAX_SLOW = 0.5;
 
 /** Q Ink: a burst of INK_BURST_COUNT globs every INK_SPIT_COOLDOWN_SEC */

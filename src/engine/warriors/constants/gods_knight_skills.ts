@@ -79,7 +79,7 @@ export const GODS_HAND_LAUNCH_SEC = 0.25;
 export const GODS_HAND_TELEGRAPH_SEC = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC;
 /** How long the landed fist stays (visual), however fast it fell */
 export const GODS_HAND_LINGER_SEC = 0.6;
-export const GODS_HAND_RADIUS = 1.30;
+export const GODS_HAND_RADIUS = 1.2;
 /** Locked onto an enemy this far out or more, it is a punch at that edge instead of the center slam */
 export const GODS_HAND_EDGE_X = 2.75;
 /** Edge punch: fist lands at +-3.4 with a 2-unit-wide hitbox (target radius added on top) */

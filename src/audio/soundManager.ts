@@ -490,6 +490,11 @@ export class SoundManager {
           break;
         }
 
+        case 'quick_step_zap': {
+          playLimited('quick_step_zap', undefined, ev.team);
+          break;
+        }
+
         case 'wind_burn': {
           // Something shrank to nothing in the Solar Wind and burned up
           this.playCue('burn_tick', undefined, ev.team);
@@ -975,6 +980,17 @@ export class SoundManager {
     if (!this.busGains) return false;
 
     if (this.playSkellySynth(ctx, cueId, this.busGains[bus], SFX_MANIFEST[cueId].volume, team)) return true;
+
+    if (cueId === 'quick_step_zap') {
+      // A bug-zapper snap: a bright crackle over a falling buzz, and a last little spit
+      const at = ctx.currentTime + 0.005;
+      const volume = SFX_MANIFEST[cueId].volume;
+      const out = this.busGains[bus];
+      this.noiseBurst(ctx, out, at, 0.09, 0.2 * volume, 'bandpass', 5600, 1500, 1.1);
+      this.tone(ctx, out, at, 'sawtooth', 1500, 170, 0.1, 0.07 * volume, 3800);
+      this.noiseBurst(ctx, out, at + 0.075, 0.05, 0.1 * volume, 'highpass', 4200, 6400, 0.8);
+      return true;
+    }
 
     if (cueId === 'victory') {
       // Bright rising C-major arpeggio, timed to land just after the KO gong

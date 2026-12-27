@@ -355,6 +355,16 @@ export async function verifySkillClips(): Promise<string> {
     assert.ok(a >= 15 && b >= 15, `both squelches come up (${a} / ${b})`);
     assert.ok(audio.started.some((clip, i) => i > 0 && clip === audio.started[i - 1]), 'they do not just take turns');
 
+    // Quick Step's landing shockwave zapping skeletons: a synthesized snap, one for a bunch zapped at once
+    manager = await readyManager(audio);
+    const zap: SimEvent = { type: 'quick_step_zap', team: 0, x: 0, z: 0, fromX: 0, fromZ: 1 };
+    manager.handleSimEvents([zap]);
+    const snap = audio.started.length;
+    assert.ok(snap > 0 && heard(audio, 'quick_step_zap') === 0, 'a zapped skeleton snaps (no clip: synthesized)');
+    await audio.advance(1);
+    manager.handleSimEvents([zap, zap, zap]);
+    assert.equal(audio.started.length, snap * 2, 'three at once: one snap');
+
     // Divine Aegis: raising it is quiet, a parry sometimes gets a "Blocked!", never one after another
     const BLOCKED = "God'sKnightVoice Blocked.wav";
     manager = await readyManager(audio);

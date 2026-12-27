@@ -182,7 +182,7 @@ export const BONE_WALL_MAX_HP = 15;
  * leaves a Skull Marker: killed, crumbled, touched by a Divine Aegis or past the far baseline, it is
  * taken to heaven (Skeleton.noSkull)
  */
-export const BONE_WALL_SPAWN_SKELETONS = 2;
+export const BONE_WALL_SPAWN_SKELETONS = 1;
 export const BONE_WALL_DURATION_SEC = 3.0;
 /**
  * It always rises on one fixed line across the court, wherever he stands: this far in front of where a
@@ -235,7 +235,7 @@ export const BONE_WALL_SURVIVING_HIT_DEFLECT_DEG = 35;
  * The revive countdown only runs while in effect and keeps its progress across toggles, but never starts
  * a Requiem ready: switching it on is never an instant revive, and flicking it never revives faster.
  */
-export const REQUIEM_COOLDOWN_SEC = 0.5;
+export const REQUIEM_COOLDOWN_SEC = 1.0;
 export const REQUIEM_REVIVE_INTERVAL_SEC = 0.5;
 export const REQUIEM_SKELETON_SPEED_MULT = 1.5;
 export const REQUIEM_QW_UNLOCK_SEC = 1.0;

@@ -13,7 +13,8 @@ import type {
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (22: God's Hand locks onto the closest enemy on the cast (it struck at its caster's own x), its raise and fall
+ * (23: snapshots gained quickStepWaves and event 'quick_step_zap', Quick Step's landing shockwave;
+ * 22: God's Hand locks onto the closest enemy on the cast (it struck at its caster's own x), its raise and fall
  * take longer and its cooldown runs from the cast, its entity dropping `cooldownStarted`;
  * 21: Boar's extra armor is 2v2 only, no longer in a 1v1 Classic (same shape, but older peers would play him
  * with it);
@@ -40,7 +41,7 @@ import type {
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 22;
+export const NET_PROTOCOL_VERSION = 23;
 
 // ------------------------------------------------------------------ timing
 

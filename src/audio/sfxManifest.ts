@@ -44,6 +44,7 @@ export type SoundCueId =
   // | 'homing_launch' (Homing Ball retired (archived in skillBank.ts))
   | 'quick_step_arm'
   | 'quick_step'
+  | 'quick_step_zap'
   | 'stun'
   | 'demzo_hurt'
   | 'demzo_taunt'
@@ -546,6 +547,15 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     volume: 0.8,
     pitchJitter: 0.04,
     minGapSec: 0.5,
+  },
+
+  /** Its landing shockwave fries a skeleton: a short electric snap (synthesized), one for a whole bunch */
+  quick_step_zap: {
+    id: 'quick_step_zap',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.7,
+    minGapSec: 0.08,
   },
 
   /** God's Hand stun (Fastboy's retired Homing Ball used it too) */

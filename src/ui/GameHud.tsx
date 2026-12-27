@@ -29,6 +29,7 @@ import {
 import {
   QUICK_STEP_COOLDOWN_SEC,
   QUICK_STEP_DODGE_DIST,
+  QUICK_STEP_SHOCKWAVE_RADIUS,
   QUICK_STEP_SHOT_NAME,
 } from '../engine/warriors/constants/fastboy_skills';
 import { GK_PARRY_MAX_HITS, GK_PARRY_SEC } from '../engine/warriors/constants/gods_knight_skills';
@@ -138,7 +139,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   if (fighter.sunWindArmed) items.push(fighter.sunWindLeft > 0
     ? <Badge key="wind" className="bg-amber-200/95 text-amber-950 ring-1 ring-amber-50/80" title="Solar Wind: incoming attacks are slowed, curved toward the sidelines, and shrunk">🌬️ {fighter.sunWindLeft.toFixed(1)}s</Badge>
     : <Badge key="wind" className="bg-amber-200/70 text-amber-950">🌬️ WIND</Badge>);
-  if (fighter.quickStepArmed) items.push(<Badge key="step" className="bg-yellow-300/90 text-yellow-950 ring-1 ring-sky-200/80" title={`Quick Step armed: the instant a dodgeable attack reaches him he blinks ${QUICK_STEP_DODGE_DIST} units left or right out of its way (no damage, knockback, slow or stun), sends every Skeleton on him to heaven and fires a free ${QUICK_STEP_SHOT_NAME}. Unblockable attacks (God's Hand) still hit. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink`}>🌩️ ARMED</Badge>);
+  if (fighter.quickStepArmed) items.push(<Badge key="step" className="bg-yellow-300/90 text-yellow-950 ring-1 ring-sky-200/80" title={`Quick Step armed: the instant a dodgeable attack reaches him he blinks ${QUICK_STEP_DODGE_DIST} units left or right out of its way (no damage, knockback, slow or stun), sends every Skeleton on him to heaven, zaps every enemy Skeleton within ${QUICK_STEP_SHOCKWAVE_RADIUS} units of where he lands with a lightning shockwave and fires a free ${QUICK_STEP_SHOT_NAME}. Unblockable attacks (God's Hand) still hit. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink`}>🌩️ ARMED</Badge>);
   if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀️ RAY</Badge>);
   if (fighter.witchRitualActive) {
     items.push(

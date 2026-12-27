@@ -11,13 +11,20 @@ export const FASTBOY_DASH_BALL_COOLDOWN_SEC = 1.0;
 /**
  * W Quick Step: pressing W arms it (W holds its cooldown while it waits; no time limit, no lockout).
  * The instant a dodgeable enemy attack reaches him, he blinks QUICK_STEP_DODGE_DIST sideways (left
- * or right, a coin flip) out of its way and fires a free Volt Ball angled at the enemy.
+ * or right, a coin flip) out of its way and fires a free Volt Ball angled at the enemy. Every enemy
+ * skeleton on him goes to heaven as he blinks, and where he lands (never where he left) a lightning
+ * shockwave rolls out and zaps every enemy skeleton it reaches, whoever it is after. The wave touches
+ * nothing else: no warrior, ball, Bone Wall or allied skeleton.
  * Unblockable attacks (God's Hand) never set it off and still hit, unless they land on the very tick he
  * blinks: nothing touches him then. The cooldown starts the moment it goes off.
  */
 export const QUICK_STEP_COOLDOWN_SEC = 4.0;
 /** How far sideways the blink takes him (the other way when a side wall is in the way) */
 export const QUICK_STEP_DODGE_DIST = 2.0;
+/** The landing shockwave: how far from his landing spot it reaches */
+export const QUICK_STEP_SHOCKWAVE_RADIUS = 2.0;
+/** ...and how long it takes to roll out there from 0, at one steady speed (2.0 in 0.30s: about 6.7 units/sec) */
+export const QUICK_STEP_SHOCKWAVE_DURATION_SEC = 0.30;
 /**
  * Armed, it goes off when an enemy ball will reach his body within this lead (any other attack
  * sets it off the moment it touches him)

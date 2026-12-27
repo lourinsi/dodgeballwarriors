@@ -773,6 +773,25 @@ export interface MudPuddle {
 }
 
 /**
+ * The lightning shockwave of a Quick Step, rolling out from where he landed. It kills `ownerTeam`'s
+ * enemies' skeletons once their center is within `radius`, and touches nothing else. It takes no entity
+ * id (landTick and its spot tell one from another), so it never shifts the ids the AI reads.
+ */
+export interface QuickStepWave {
+  /** The side whose Quick Step it is */
+  ownerTeam: Team;
+  /** Where he landed: its center all along, wherever he goes next */
+  x: number;
+  z: number;
+  /** The tick he landed: its radius is 0 on it */
+  landTick: number;
+  /** Seconds it has been rolling out */
+  age: number;
+  /** How far out it is right now: 0 to QUICK_STEP_SHOCKWAVE_RADIUS, at one steady speed */
+  radius: number;
+}
+
+/**
  * What burst a Skeleton Ball open: a fighter it hit, or a defense that stops it without sending it
  * back (the last four). An unblocked hit (a fighter, a Bone Wall, a Mr. Eyeball) knocks it back
  * first: it lands SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along the court and
@@ -1220,9 +1239,15 @@ export type SimEvent =
   | { type: 'solar_wind'; team: Team; x: number; z: number }
   /**
    * Fastboy's armed Quick Step was set off by an enemy attack reaching him (`team` = Fastboy's team):
-   * he blinked from fromX to toX (at z) and fired a Volt Ball from there
+   * he blinked from fromX to toX (at z) and fired a Volt Ball from there, his landing shockwave
+   * rolling out from the same spot (GameStateSnapshot.quickStepWaves)
    */
   | { type: 'quick_step'; team: Team; fromX: number; toX: number; z: number }
+  /**
+   * A Quick Step's landing shockwave zapped an enemy skeleton at (x, z) (`team` = the Quick Step's
+   * side; (fromX, fromZ) = the wave's center). Its 'heaven_ascension' comes with it
+   */
+  | { type: 'quick_step_zap'; team: Team; x: number; z: number; fromX: number; fromZ: number }
   /**
    * Solar Wind shrank something past the burn threshold: it burned up and is gone (`team` =
    * its owner; `size` = its last hitbox radius, for the size of the flash). A Skeleton Ball's
@@ -1449,6 +1474,8 @@ export interface GameStateSnapshot {
   skellyBounces: SkeletonBallBounce[];
   /** Boar's live Mud Puddles, oldest first (an expired one is removed) */
   mudPuddles: MudPuddle[];
+  /** Quick Step's landing shockwaves still rolling out, oldest first (one is removed the tick after it reaches full size) */
+  quickStepWaves: QuickStepWave[];
   /**
    * Set only on a 2v2 AI view (ai/teamView.ts): its match's court. A view holds two fighters, so
    * without it the AI would read the 1v1 court (aiCourtOf). A simulation's own state never sets it
@@ -1524,6 +1551,7 @@ export interface NetMatchSnapshot {
   /** Skeleton Balls still bouncing back to land (GameStateSnapshot.skellyBounces) */
   skellyBounces?: SkeletonBallBounce[];
   mudPuddles?: MudPuddle[];
+  quickStepWaves?: QuickStepWave[];
   impacts: ImpactEffectState[];
   /** The inputs each fighter last stepped with (taunts stripped): lets a guest extrapolate */
   lastInputs: PlayerInput[];

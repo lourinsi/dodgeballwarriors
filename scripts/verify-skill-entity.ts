@@ -106,6 +106,8 @@ import {
   QUICK_STEP_AUTO_TRIGGER_LEAD_SEC,
   QUICK_STEP_COOLDOWN_SEC,
   QUICK_STEP_DODGE_DIST,
+  QUICK_STEP_SHOCKWAVE_DURATION_SEC,
+  QUICK_STEP_SHOCKWAVE_RADIUS,
   QUICK_STEP_SHOT_NAME,
   VOLT_BALL_DAMAGE,
   VOLT_BALL_SPEED,
@@ -121,6 +123,7 @@ import {
   REQUIEM_SKELETON_SPEED_MULT,
   SKELETON_ASCEND_Z,
   SKELETON_DAMAGE,
+  SKELETON_ENGAGE_RANGE,
   SKELETON_FIRST_SWING_SEC,
   SKELETON_FRONT_DEPTH,
   SKELETON_HP,
@@ -264,6 +267,15 @@ import {
   type SkeletonBallVisual,
   type SkullArcPose,
 } from '../src/scene/skeletonBallVisuals';
+import {
+  addQuickStepZap,
+  createQuickStepFx,
+  QUICK_STEP_FX_MAX_QUADS,
+  stepQuickStepFx,
+  WAVE_FIZZLE_SEC,
+  WAVE_POOL,
+  ZAP_POOL,
+} from '../src/scene/quickStepWaveVisuals';
 
 interface TestResult {
   name: string;
@@ -9103,6 +9115,7 @@ function qsDigest(sim: Sim, events: readonly SimEvent[]): string {
       f.knockbackTimer, f.statuses, f.sosChanneling, f.speedOfSoundTimer, f.dodgesCount,
     ]),
     projectiles: st.projectiles.map((p) => [p.id, p.visualType, p.x, p.z, p.vx, p.vz, p.damage, p.dodgedBy ?? false, p.quickStepped ?? false]),
+    waves: st.quickStepWaves,
     hud: st.fightersHud.map((h) => h.quickStepArmed),
     events,
   });
@@ -9337,6 +9350,359 @@ function verifyQuickStepClearsSkeletons(): string {
     assert.equal(blinks, 1, 'The snapshot replay blinked once');
     report.push('replays bit-identical (fresh vs reset, latched snapshot)');
   }
+  return report.join('; ');
+}
+
+/** Ticks a landing shockwave takes to roll out to full size */
+const QS_WAVE_TICKS = Math.ceil((QUICK_STEP_SHOCKWAVE_DURATION_SEC - 1e-6) / QS_STEP);
+const wavesOf = (sim: Sim) => sim.getState().quickStepWaves;
+const zapsOf = (events: readonly SimEvent[]) => eventsOfType(events, 'quick_step_zap');
+
+/** Holds a skeleton at a spot: put back there before every step, it only ever walks one step off it */
+interface Pinned {
+  skel: Skeleton;
+  x: number;
+  z: number;
+}
+
+function pinSkeleton(sim: Sim, owner: 0 | 1, x: number, z: number): Pinned {
+  return { skel: privates(sim).spawnSkeleton(owner, x, z, 'q', false, 0), x, z };
+}
+
+/** Takes his free Volt Ball off the court: on its way it would kill a skeleton ahead of him before the wave gets there */
+function dropVoltBall(sim: Sim): void {
+  const { projectiles } = sim.getState();
+  for (const volt of voltBalls(sim, 0)) projectiles.splice(projectiles.indexOf(volt), 1);
+}
+
+/**
+ * Follows the one live wave from its landing tick to the end, tick by tick: it stays where he landed,
+ * grows by the same amount every tick, is exactly QUICK_STEP_SHOCKWAVE_RADIUS on its last one and gone the
+ * tick after; no enemy skeleton is ever left standing inside it, every zap is at a skeleton it has just
+ * reached, and it draws nothing from state.rngState. `pinned` skeletons are held in place. Returns
+ * every event, and the tick (1 = the first after landing) each pinned skeleton died on (0: it lived).
+ */
+function followWave(
+  sim: Sim,
+  blink: Blink,
+  pinned: readonly Pinned[] = [],
+  inputs: PlayerInput[] = [IDLE, IDLE],
+  onTick?: () => void,
+): { events: SimEvent[]; diedAt: number[] } {
+  const landed = wavesOf(sim);
+  assert.equal(landed.length, 1, 'One wave, on the tick he lands');
+  const { ownerTeam, x, z, landTick } = landed[0];
+  assert.deepEqual([ownerTeam, x, z, landTick], [blink.event.team, blink.event.toX, blink.event.z, sim.getState().tick], 'Where and when he landed');
+  assert.equal(landed[0].radius, 0, 'It starts at 0');
+  assert.equal(zapsOf(blink.events).length, 0, 'It reaches nothing on the landing tick');
+  const events: SimEvent[] = [];
+  const diedAt = pinned.map(() => 0);
+  const rng = sim.getState().rngState;
+  let last = 0;
+  for (let k = 1; k <= QS_WAVE_TICKS; k++) {
+    for (const p of pinned) if (p.skel.active) [p.skel.x, p.skel.z] = [p.x, p.z];
+    sim.stepWithInputs(inputs, QS_STEP);
+    const now = sim.drainEvents();
+    events.push(...now);
+    const waves = wavesOf(sim);
+    assert.equal(waves.length, 1, `Still the one wave at tick ${k}`);
+    const [wave] = waves;
+    assert.deepEqual([wave.ownerTeam, wave.x, wave.z, wave.landTick], [ownerTeam, x, z, landTick], 'Anchored where he landed');
+    const expected = Math.min(QUICK_STEP_SHOCKWAVE_RADIUS, (QUICK_STEP_SHOCKWAVE_RADIUS * k * QS_STEP) / QUICK_STEP_SHOCKWAVE_DURATION_SEC);
+    assert.ok(Math.abs(wave.radius - expected) < 1e-9, `Tick ${k}: radius ${wave.radius}, one steady speed (${expected})`);
+    assert.ok(wave.radius > last, 'Growing');
+    for (const e of zapsOf(now)) {
+      assert.equal(e.team, ownerTeam, 'Credited to his side');
+      assert.deepEqual([e.fromX, e.fromZ], [x, z]);
+      const dist = Math.hypot(e.x - x, e.z - z);
+      assert.ok(dist <= wave.radius, 'Zapped only once the wave is there');
+      // (it may have walked a step into the wave)
+      assert.ok(dist > last - SKELETON_SPEED * REQUIEM_SKELETON_SPEED_MULT * QS_STEP - 1e-9, 'and the moment it is');
+      assert.ok(now.some((up) => up.type === 'heaven_ascension' && up.x === e.x && up.z === e.z && up.team !== ownerTeam), 'It goes to heaven there');
+    }
+    for (const s of sim.getState().skeletons) {
+      if (s.active && s.ownerTeam !== ownerTeam) assert.ok(Math.hypot(s.x - x, s.z - z) > wave.radius, `Tick ${k}: no enemy skeleton stands inside the wave`);
+    }
+    pinned.forEach((p, i) => {
+      if (!p.skel.active && diedAt[i] === 0) diedAt[i] = k;
+    });
+    last = wave.radius;
+    onTick?.();
+  }
+  assert.equal(last, QUICK_STEP_SHOCKWAVE_RADIUS, 'Full size at the end');
+  assert.equal(sim.getState().rngState, rng, 'It draws no random number, whatever it kills');
+  for (const p of pinned) if (p.skel.active) [p.skel.x, p.skel.z] = [p.x, p.z];
+  sim.stepWithInputs(inputs, QS_STEP);
+  events.push(...sim.drainEvents());
+  assert.equal(wavesOf(sim).length, 0, 'Gone the tick after');
+  return { events, diedAt };
+}
+
+/**
+ * Quick Step 6: the landing shockwave. Every Quick Step (set off by a ball, a Sunray or a Skeleton, with or
+ * without a skeleton in the match, by whoever has it) rolls one lightning wave out from where he landed, 0
+ * to QUICK_STEP_SHOCKWAVE_RADIUS over QUICK_STEP_SHOCKWAVE_DURATION_SEC, anchored there. It takes every enemy
+ * skeleton to heaven as it reaches it (walking, or latched onto a teammate), none beyond it and none back
+ * where he left; the ones latched onto him still die on the blink itself. Nothing else is touched: a twin
+ * match without the wave stays bit-identical. No RNG; KO / time-up / reset clear it; snapshots carry it.
+ */
+function verifyQuickStepShockwave(): string {
+  const report: string[] = [];
+  assert.ok(QUICK_STEP_SHOCKWAVE_RADIUS > 0 && QUICK_STEP_SHOCKWAVE_DURATION_SEC > QS_STEP * 3, 'It rolls out: not a one-tick pop');
+  const def = getWarriorDefinition('fastboy');
+  assert.match(def.secondary?.description ?? '', /shockwave/, 'Its tooltip tells of the shockwave');
+  assert.ok(def.secondary?.description?.includes(`${QUICK_STEP_SHOCKWAVE_RADIUS} units`), 'and its reach, from the constant');
+
+  // 6a. Always there, no skeleton in the match: set off by a ball or a Sunray, it rolls out in full (he may walk off)
+  for (const cause of ['ball', 'sunray'] as const) {
+    const { sim, fastboy, enemy } = qsRig(cause === 'ball' ? 'witch' : 'sun');
+    armQuickStep(sim, fastboy);
+    if (cause === 'ball') ballAt(sim, enemy, fastboy);
+    else {
+      enemy.ultCooldown = 0;
+      sim.stepWithInputs([IDLE, CAST_E], QS_STEP);
+    }
+    const blink = stepToBlink(sim, fastboy);
+    assert.ok(sim.getState().skeletons.every((s) => !s.active), 'No skeleton anywhere');
+    const { events } = followWave(sim, blink, [], [{ ...IDLE, moveX: -Math.sign(blink.event.toX - blink.event.fromX) }, IDLE]);
+    assert.ok(Math.abs(fastboy.x - blink.event.toX) > 0.5, 'He walked off, the wave did not follow');
+    assert.equal(zapsOf(events).length, 0, 'Nothing to zap');
+  }
+  report.push(`rolls out in full with no skeleton (ball, Sunray): 0 -> ${QUICK_STEP_SHOCKWAVE_RADIUS} in ${QS_WAVE_TICKS} ticks`);
+
+  // 6b. Latched onto him: still dead on the blink itself, not by the wave
+  {
+    const { sim, fastboy } = qsRig('skelly_belly');
+    const skels = latchThreeSkeletons(sim, fastboy);
+    clearOfSwings(sim, skels);
+    armQuickStep(sim, fastboy);
+    const blink = stepToBlink(sim, fastboy, Math.ceil(SKELETON_SWING_SEC / QS_STEP) + 2);
+    assertTakenToHeaven(sim, blink, skels, 0, 'latched');
+    assert.equal(zapsOf(followWave(sim, blink).events).length, 0, 'None left for the wave');
+    report.push('3 latched: dead on the blink');
+  }
+
+  // 6c. Walking skeletons near the landing spot die as the wave reaches them; one beyond it lives, whichever way he blinks
+  {
+    const ways = new Set<number>();
+    for (let seed = 1; seed <= 6; seed++) {
+      const { sim, fastboy, enemy } = qsRig('skelly_belly');
+      (sim.getState() as { rngState: number }).rngState = seed * 7919;
+      const { blink } = setOffQuickStep(sim, fastboy, enemy);
+      dropVoltBall(sim);
+      const { toX, fromX, z } = blink.event;
+      ways.add(Math.sign(toX - fromX));
+      const step = SKELETON_SPEED * QS_STEP;
+      const near = pinSkeleton(sim, 1, toX, z - QUICK_STEP_SHOCKWAVE_RADIUS * 0.3);
+      const edge = pinSkeleton(sim, 1, toX, z - (QUICK_STEP_SHOCKWAVE_RADIUS - 0.1));
+      const beyond = pinSkeleton(sim, 1, toX, z - (QUICK_STEP_SHOCKWAVE_RADIUS + step + 0.1));
+      const skulls = activeSkulls(sim).length;
+      const { events, diedAt } = followWave(sim, blink, [near, edge, beyond]);
+      assert.ok(diedAt[0] >= QS_WAVE_TICKS * 0.2 && diedAt[0] <= QS_WAVE_TICKS * 0.45, `seed ${seed}: the near one early (tick ${diedAt[0]})`);
+      assert.ok(diedAt[1] >= QS_WAVE_TICKS * 0.8, `seed ${seed}: the far one only near the end (tick ${diedAt[1]} of ${QS_WAVE_TICKS})`);
+      assert.equal(beyond.skel.active, true, `seed ${seed}: beyond its reach, it lives`);
+      assert.equal(zapsOf(events).length, 2, 'One zap each');
+      assert.equal(eventsOfType(events, 'skeleton_death').length, 0);
+      assert.equal(activeSkulls(sim).length, skulls, 'No Skull Marker, as off the blink');
+      if (seed === 1) report.push(`walkers at ${(QUICK_STEP_SHOCKWAVE_RADIUS * 0.3).toFixed(1)} / ${(QUICK_STEP_SHOCKWAVE_RADIUS - 0.1).toFixed(1)} die at ticks ${diedAt[0]} / ${diedAt[1]}, one beyond lives`);
+    }
+    assert.equal(ways.size, 2, 'Both ways');
+  }
+
+  // 6d. No takeoff wave: beside where he left (out of the blink's own reach), too far from where he landed
+  {
+    const { sim, fastboy, enemy } = qsRig('skelly_belly');
+    armQuickStep(sim, fastboy);
+    const depth = SKELETON_RADIUS + fastboy.radius + SKELETON_ENGAGE_RANGE + 0.4;
+    assert.ok(Math.hypot(QUICK_STEP_DODGE_DIST, depth) > QUICK_STEP_SHOCKWAVE_RADIUS + 0.1, 'Out of the landing wave, either way he blinks');
+    assert.ok(depth < QUICK_STEP_SHOCKWAVE_RADIUS, 'though a takeoff wave would reach it');
+    const left = pinSkeleton(sim, 1, fastboy.x, fastboy.z - depth);
+    ballAt(sim, enemy, fastboy, 2);
+    const blink = stepToBlink(sim, fastboy, 240, () => ([left.skel.x, left.skel.z] = [left.x, left.z]));
+    const { events } = followWave(sim, blink, [left]);
+    assert.equal(left.skel.active, true, 'Beside the takeoff spot, it lives');
+    assert.equal(zapsOf(events).length, 0);
+    report.push('beside the takeoff spot: lives');
+  }
+
+  // 6e. Skeletons only: an enemy warrior, his ball, his Skeleton Ball and his Bone Wall, and Fastboy's own side's
+  // skeleton, all standing in it: a twin match with the wave taken out stays bit-identical (the RNG too)
+  {
+    const twin = (withWave: boolean) => {
+      const { sim, fastboy, enemy } = qsRig('skelly_belly');
+      const { ball, blink } = setOffQuickStep(sim, fastboy, enemy);
+      const { toX, z } = blink.event;
+      const st = sim.getState();
+      st.projectiles.splice(0, st.projectiles.length, ball);
+      if (!withWave) st.quickStepWaves.length = 0;
+      ball.quickStepped = false;
+      const skeletonBall = sim.spawnSkeletonBall(enemy);
+      for (const [p, dx] of [[ball, -1.2], [skeletonBall, 1.2]] as const) [p.x, p.z, p.vx, p.vz] = [toX + dx, z - 0.9, 0, 0];
+      assert.equal(sim.summonBoneWall(enemy), true);
+      const wall = st.boneWalls.find((w) => w.active)!;
+      [wall.x, wall.z] = [toX, z - 1.7];
+      [enemy.x, enemy.z] = [toX, z - 1.4];
+      // (it walks down the middle, clear of the enemy's balls)
+      const ally = privates(sim).spawnSkeleton(0, toX, z + 0.1, 'q', false, 0);
+      const before = { hp: enemy.hp, wall: wall.hp, damage: [ball.damage, skeletonBall.damage] };
+      let digests: string[] = [];
+      const digest = () => {
+        const { quickStepWaves: _waves, ...rest } = sim.exportSnapshot();
+        digests = [...digests, JSON.stringify(rest)];
+      };
+      if (withWave) followWave(sim, blink, [], [IDLE, IDLE], digest);
+      else
+        for (let k = 0; k <= QS_WAVE_TICKS; k++) {
+          sim.stepWithInputs([IDLE, IDLE], QS_STEP);
+          sim.drainEvents();
+          if (k < QS_WAVE_TICKS) digest();
+        }
+      return { sim, digests, enemy, wall, ally, balls: [ball, skeletonBall], before };
+    };
+    const a = twin(true);
+    const b = twin(false);
+    assert.equal(a.digests.length, QS_WAVE_TICKS);
+    assert.deepEqual(a.digests, b.digests, 'The wave changes nothing but skeletons of the enemy side');
+    assert.equal(a.ally.active, true, 'An allied skeleton walks through it');
+    assert.ok(a.balls.every((p) => a.sim.getState().projectiles.includes(p)), 'The ball and the Skeleton Ball fly on');
+    assert.deepEqual(a.balls.map((p) => p.damage), a.before.damage);
+    assert.ok(a.wall.active, 'The Bone Wall stands');
+    report.push('warrior, ball, Skeleton Ball, Bone Wall, allied skeleton: untouched (bit-identical twin)');
+  }
+
+  // 6f. 2v2: an enemy skeleton latched onto his teammate dies too
+  {
+    const lineup = ['fastboy', 'skelly_belly', 'cat', 'boar'] as const;
+    const sim = new GameSimulation(lineup);
+    sim.reset(lineup, 'playing', 'classic');
+    const idle = [IDLE, IDLE, IDLE, IDLE];
+    const [fastboy, skelly, cat] = [0, 1, 2].map((slot) => sim.getFighterById(slot));
+    assert.equal(cat.team, fastboy.team, 'The Cat is his teammate');
+    fastboy.x = -2.5;
+    cat.x = 3;
+    const skel = privates(sim).spawnSkeleton(skelly.id as 0 | 1, cat.x, cat.z - 1.2, 'q', false, 0);
+    for (let i = 0; i < 120 && !skel.latched; i++) sim.stepWithInputs(idle, QS_STEP);
+    assert.ok(skel.latched && skel.targetSlot === cat.id, 'Latched onto the Cat');
+    skel.swingTimer = 5;
+    fastboy.wCooldown = 0;
+    sim.stepWithInputs([PRESS_W, IDLE, IDLE, IDLE], QS_STEP);
+    sim.drainEvents();
+    const ball = ballAt(sim, skelly, fastboy, 1);
+    let blinked: SimEvent[] = [];
+    for (let i = 0; i < 60 && quickSteps(blinked, 0).length === 0; i++) {
+      sim.stepWithInputs(idle, QS_STEP);
+      blinked = sim.drainEvents();
+    }
+    const [event] = quickSteps(blinked, 0);
+    assert.ok(event && ball.quickStepped, 'He blinked');
+    assert.equal(skel.active, true, "On his teammate, not on him: the blink itself leaves it");
+    const dx = event.toX > 0 ? -0.9 : 0.9;
+    [cat.x, skel.x] = [event.toX + dx, event.toX + dx];
+    const hp = cat.hp;
+    const { events } = followWave(sim, { tick: 0, event, events: blinked, rngBefore: 0, rngAfter: 0, qBefore: 0, idsBefore: new Set() }, [], idle);
+    assert.equal(skel.active || skel.latched, false, 'Zapped off the Cat');
+    assert.equal(zapsOf(events).length, 1);
+    assert.equal(cat.hp, hp, 'His teammate is unhurt');
+    report.push('2v2: zapped off his teammate');
+  }
+
+  // 6g. It belongs to the skill, not to Fastboy: a Cat holding Quick Step (as a draft would give it) gets the wave
+  {
+    const sim = new GameSimulation(['cat', 'skelly_belly']);
+    sim.reset(['cat', 'skelly_belly'], 'playing', 'classic');
+    const [cat, skelly] = [sim.getFighterById(0), sim.getFighterById(1)];
+    cat.quickStepArmed = true;
+    ballAt(sim, skelly, cat, 1);
+    const blink = stepToBlink(sim, cat);
+    dropVoltBall(sim);
+    const walker = pinSkeleton(sim, 1, blink.event.toX, blink.event.z - QUICK_STEP_SHOCKWAVE_RADIUS * 0.6);
+    const { diedAt } = followWave(sim, blink, [walker]);
+    assert.ok(diedAt[0] > 0, "The Cat's wave zaps too");
+    report.push('any warrior holding Quick Step');
+  }
+
+  // 6h. Taken half rolled out, a snapshot (through JSON) plays on bit-identically; one from before the wave has none
+  {
+    const { sim: host, fastboy, enemy } = qsRig('skelly_belly');
+    const { blink } = setOffQuickStep(host, fastboy, enemy);
+    dropVoltBall(host);
+    privates(host).spawnSkeleton(1, blink.event.toX, blink.event.z - QUICK_STEP_SHOCKWAVE_RADIUS * 0.9, 'q', false, 0);
+    stepIdle(host, Math.floor(QS_WAVE_TICKS / 3));
+    const snapshot = host.exportSnapshot();
+    assert.equal(snapshot.quickStepWaves?.length, 1, 'Mid-wave');
+    const guest = new GameSimulation(['fastboy', 'skelly_belly']);
+    guest.applySnapshot(JSON.parse(JSON.stringify(snapshot)) as typeof snapshot);
+    let zaps = 0;
+    for (let i = 0; i < 60; i++) {
+      host.stepWithInputs([IDLE, IDLE], QS_STEP);
+      guest.stepWithInputs([IDLE, IDLE], QS_STEP);
+      const he = host.drainEvents();
+      zaps += zapsOf(he).length;
+      assert.equal(qsSkeletonDigest(guest, guest.drainEvents()), qsSkeletonDigest(host, he), `Mid-wave snapshot: guest drifted at step ${i}`);
+    }
+    assert.equal(zaps, 1, 'It zapped on both');
+    delete snapshot.quickStepWaves;
+    guest.applySnapshot(snapshot);
+    assert.deepEqual(wavesOf(guest), [], 'An older snapshot: none');
+    assert.ok(NET_PROTOCOL_VERSION >= 23, 'NET_PROTOCOL_VERSION 23 or later (23: the snapshot gained quickStepWaves)');
+    report.push('mid-wave snapshot bit-identical');
+  }
+
+  // 6i. A KO, a time-up or a reset leaves none behind
+  for (const end of ['ko', 'timeup', 'reset'] as const) {
+    const { sim, fastboy, enemy } = qsRig('witch');
+    setOffQuickStep(sim, fastboy, enemy);
+    stepIdle(sim, 3);
+    assert.equal(wavesOf(sim).length, 1, `${end}: mid-wave`);
+    if (end === 'reset') sim.reset(['fastboy', 'witch'], 'playing', 'classic');
+    else {
+      if (end === 'timeup') (sim.getState() as { timeRemaining: number }).timeRemaining = QS_STEP;
+      else {
+        enemy.hp = 1;
+        const shot = sim.spawnStandardAttack(fastboy);
+        [shot.x, shot.z] = [enemy.x, enemy.z];
+      }
+      stepUntil(sim, 5, () => sim.getState().status !== 'playing');
+      assert.equal(sim.getState().status, end);
+    }
+    assert.deepEqual(wavesOf(sim), [], `${end}: no wave left`);
+  }
+  report.push('KO / time-up / reset clean');
+
+  // 6j. Drawn in lockstep: every tick the ring's outer edge is the wave's radius (with Less Animation too),
+  // it fizzles out right after, the zap's arc shows, and drawing never writes the sim
+  for (const calm of [false, true]) {
+    const { sim, fastboy, enemy } = qsRig('witch');
+    const fx = createQuickStepFx();
+    stepQuickStepFx(fx, sim.getState(), QS_STEP, calm);
+    assert.equal(fx.quads, 0, 'Nothing drawn before');
+    const { blink } = setOffQuickStep(sim, fastboy, enemy);
+    let drawn = 0;
+    followWave(sim, blink, [], [IDLE, IDLE], () => {
+      const state = sim.getState();
+      const untouched = JSON.stringify(state);
+      stepQuickStepFx(fx, state, QS_STEP, calm);
+      assert.equal(JSON.stringify(state), untouched, 'Drawing only reads the sim');
+      const [wave] = wavesOf(sim);
+      let reach = 0;
+      for (let v = 0; v < fx.quads * 4; v++) {
+        reach = Math.max(reach, Math.hypot(fx.pos[v * 3] - wave.x, fx.pos[v * 3 + 2] - wave.z));
+        assert.ok(fx.pos[v * 3 + 1] > 0 && fx.pos[v * 3 + 1] < 0.25, 'Low to the ground');
+      }
+      assert.ok(Math.abs(reach - wave.radius) < 0.05, `Drawn to ${reach.toFixed(3)}, the wave is at ${wave.radius.toFixed(3)}`);
+      drawn += 1;
+    });
+    assert.equal(drawn, QS_WAVE_TICKS, 'Drawn on every tick of it, with no skeleton in the match');
+    for (let t = 0; t < WAVE_FIZZLE_SEC + QS_STEP * 2; t += QS_STEP) stepQuickStepFx(fx, sim.getState(), QS_STEP, calm);
+    assert.equal(fx.quads, 0, 'Fizzled out');
+    addQuickStepZap(fx, { x: 1, z: 5, fromX: 0, fromZ: 6 });
+    stepQuickStepFx(fx, sim.getState(), QS_STEP, calm);
+    assert.ok(fx.quads > 0, 'A zap shows');
+    for (let k = 0; k < ZAP_POOL * 3; k++) addQuickStepZap(fx, { x: 1, z: 5, fromX: 0, fromZ: 6 });
+    stepQuickStepFx(fx, { tick: sim.getState().tick, quickStepWaves: Array.from({ length: WAVE_POOL * 2 }, (_, i) => ({ ownerTeam: 0 as const, x: i, z: 0, landTick: i, age: 0.1, radius: 1.5 })) }, QS_STEP, calm);
+    assert.ok(fx.quads <= QUICK_STEP_FX_MAX_QUADS, 'Never past its buffers');
+  }
+  report.push('drawn edge = sim radius every tick');
   return report.join('; ');
 }
 
@@ -10455,6 +10821,10 @@ export async function main(): Promise<number> {
     runTest(
       'Quick Step: clears every enemy skeleton on him to heaven (3 latched on the next swing, any seed; a queued one; the walker that set it off), no Skull Markers, 0 follow-up damage; a dodged Skeleton Ball still shatters with its skull; bit-identical replays',
       verifyQuickStepClearsSkeletons,
+    );
+    runTest(
+      `Quick Step landing shockwave: 0 to ${QUICK_STEP_SHOCKWAVE_RADIUS} units over ${QUICK_STEP_SHOCKWAVE_DURATION_SEC}s from where he landed (never where he left), every time, by whoever holds it; enemy skeletons only (a teammate's latched one too), as it reaches them; no RNG, snapshots, cleanup, drawn at the sim's radius`,
+      verifyQuickStepShockwave,
     );
     runTest('Skill Bank: Homing Ball, Fartboy & Vibrate archived as pure data, imported by nothing in src/', verifySkillBankArchive);
     runTest('2v2 court: 1.2x the 1v1 width (walls and lane), two evenly spaced spawns a side, 1v1 court untouched', verifyTeamCourt);

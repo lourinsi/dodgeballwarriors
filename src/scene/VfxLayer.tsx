@@ -7,6 +7,7 @@ import { BOAR_MUD_PUDDLE_RADIUS } from '../engine/warriors/constants/boar_skills
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
 import { QuickStepBlinks } from './QuickStepBlinks';
+import { QuickStepWaves } from './QuickStepWaves';
 import { REQUIEM_BOOST_COLOR, REQUIEM_BOOST_HOT_COLOR } from './requiemBoostVisuals';
 
 const RING_POOL_SIZE = 18;
@@ -231,6 +232,7 @@ export function VfxLayer({ session }: { session: GameSession }) {
         }
       }
       let heavenBursts = 0;
+      let zapBursts = 0;
       let boneBreakBursts = 0;
       let skelDeathBursts = 0;
       let winionDeathBursts = 0;
@@ -323,14 +325,24 @@ export function VfxLayer({ session }: { session: GameSession }) {
 
           case 'quick_step': {
             // Quick Step: a blue-white scorch where he vanished, a white-gold flash where he lands
-            // (the lightning streak between and his afterimage are QuickStepBlinks')
+            // (the lightning streak between and his afterimage are QuickStepBlinks', the shockwave rolling
+            // out from there QuickStepWaves': no other ring on the floor to mistake for its reach)
             spawnRing('dodge', ev.fromX, FLOOR_RING_Y + 0.01, ev.z, 0.45, 1.6, 0.3, '#7dd3fc');
             spawnRing('hit', ev.toX, HIT_FLASH_Y, ev.z, 0.3, 1.5, 0.22, '#ffffff');
-            spawnRing('dodge', ev.toX, FLOOR_RING_Y + 0.012, ev.z, 0.5, 1.9, 0.3, '#fde047');
             if (!lessAnim) {
               spawnSparks(ev.fromX, HIT_FLASH_Y, ev.z, 6, 1.2, 2.6, 0.6, 0.07, 0.3, ['#ffffff', '#bae6fd']);
               spawnSparks(ev.toX, HIT_FLASH_Y, ev.z, 9, 2.0, 4.0, 1.2, 0.08, 0.3, ['#ffffff', '#fde047', '#bae6fd']);
             }
+            break;
+          }
+
+          case 'quick_step_zap': {
+            // His landing shockwave fried a skeleton: a pop of white-blue where it stood (QuickStepWaves
+            // draws the arcs)
+            if (zapBursts >= 3) break;
+            zapBursts++;
+            spawnRing('hit', ev.x, 0.55, ev.z, 0.2, 1.15, 0.2, '#bae6fd');
+            if (!lessAnim) spawnSparks(ev.x, 0.5, ev.z, 8, 1.6, 3.4, 2.6, 0.08, 0.32, ['#ffffff', '#7dd3fc', '#fde047']);
             break;
           }
 
@@ -877,6 +889,7 @@ export function VfxLayer({ session }: { session: GameSession }) {
   return (
     <group name="pooled-vfx-layer">
       {hasFastboy && <QuickStepBlinks session={session} />}
+      <QuickStepWaves session={session} />
       {Array.from({ length: RING_POOL_SIZE }).map((_, idx) => (
         <mesh
           key={`vfx-ring-${idx}`}

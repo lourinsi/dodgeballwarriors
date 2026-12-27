@@ -161,6 +161,8 @@ import {
   QUICK_STEP_AUTO_TRIGGER_LEAD_SEC,
   QUICK_STEP_COOLDOWN_SEC,
   QUICK_STEP_DODGE_DIST,
+  QUICK_STEP_SHOCKWAVE_DURATION_SEC,
+  QUICK_STEP_SHOCKWAVE_RADIUS,
 } from './warriors/constants/fastboy_skills';
 import {
   CAT_LEAP_DODGE_HEAL,
@@ -957,6 +959,7 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
     boneWalls: source.boneWalls.map((bw) => ({ ...bw })),
     skellyBounces: source.skellyBounces.map((b) => ({ ...b })),
     mudPuddles: source.mudPuddles.map((m) => ({ ...m })),
+    quickStepWaves: source.quickStepWaves.map((w) => ({ ...w })),
   };
 }
 
@@ -1215,6 +1218,7 @@ export class GameSimulation {
       boneWalls,
       skellyBounces: [],
       mudPuddles: [],
+      quickStepWaves: [],
     };
   }
 
@@ -1460,7 +1464,8 @@ export class GameSimulation {
    * attack misses him (`shots` are marked to fly past, but a Hellfire column only misses him during the
    * blink: still in it, or back in it, he burns), nothing touches him this tick (isBlinking), it counts as the W cast with its cooldown from
    * now, every enemy skeleton on him is taken to heaven (quickStepClearsSkeletons), and he lands firing
-   * a free Volt Ball angled at the enemy (fireVoltBall).
+   * a free Volt Ball angled at the enemy (fireVoltBall), a lightning shockwave rolling out from where he
+   * landed (updateQuickStepWaves). None from where he left.
    */
   private triggerQuickStep(fighter: FighterState, shots: readonly Projectile[]): void {
     const fromX = fighter.x;
@@ -1485,7 +1490,36 @@ export class GameSimulation {
     const { team, warriorId, z } = fighter;
     this.emit({ type: 'dodge', team, warriorId, x: fromX, z, by: 'quick_step' });
     this.emit({ type: 'quick_step', team, fromX, toX: fighter.x, z });
+    this.state.quickStepWaves.push({ ownerTeam: team, x: fighter.x, z, landTick: this.state.tick, age: 0, radius: 0 });
     fireVoltBall(fighter, this);
+  }
+
+  /**
+   * Quick Step's landing shockwaves, once everything has moved this tick: each rolls out from 0 to
+   * QUICK_STEP_SHOCKWAVE_RADIUS at one steady speed (0 on the tick he lands, full size
+   * QUICK_STEP_SHOCKWAVE_DURATION_SEC later, gone the tick after), and every enemy skeleton whose center
+   * it has reached dies: walking, queued, or latched onto anyone or anything. Like one the blink shakes
+   * off, it is taken to heaven (no Skull Marker), so a wave never draws a random number. It reads
+   * nothing but skeletons: no fighter, ball, Bone Wall or Winion.
+   */
+  private updateQuickStepWaves(dt: number): void {
+    if (this.state.status !== 'playing' || this.state.quickStepWaves.length === 0) return;
+    const done = QUICK_STEP_SHOCKWAVE_DURATION_SEC - 1e-6;
+    this.state.quickStepWaves = this.state.quickStepWaves.filter((wave) => wave.age < done);
+    for (const wave of this.state.quickStepWaves) {
+      if (wave.landTick === this.state.tick) continue;
+      wave.age += dt;
+      wave.radius =
+        wave.age < done
+          ? (QUICK_STEP_SHOCKWAVE_RADIUS * wave.age) / QUICK_STEP_SHOCKWAVE_DURATION_SEC
+          : QUICK_STEP_SHOCKWAVE_RADIUS;
+      for (const skel of this.state.skeletons) {
+        if (!skel.active || skel.ownerTeam === wave.ownerTeam) continue;
+        if (Math.hypot(skel.x - wave.x, skel.z - wave.z) > wave.radius) continue;
+        this.emit({ type: 'quick_step_zap', team: wave.ownerTeam, x: skel.x, z: skel.z, fromX: wave.x, fromZ: wave.z });
+        this.ascendSkeleton(skel);
+      }
+    }
   }
 
   /**
@@ -1955,6 +1989,7 @@ export class GameSimulation {
       boneWalls,
       skellyBounces: s.skellyBounces.map((b) => ({ ...b })),
       mudPuddles: s.mudPuddles.map((m) => ({ ...m })),
+      quickStepWaves: s.quickStepWaves.map((w) => ({ ...w })),
       impacts: s.impacts.map((imp) => ({ ...imp })),
       lastInputs: this.lastInputs.map((input) => ({ ...input, taunt: null })),
     };
@@ -2106,6 +2141,7 @@ export class GameSimulation {
       boneWalls,
       skellyBounces: (snapshot.skellyBounces ?? []).map((b) => ({ ...b })),
       mudPuddles: (snapshot.mudPuddles ?? []).map((m) => ({ ...m })),
+      quickStepWaves: (snapshot.quickStepWaves ?? []).map((w) => ({ ...w })),
     };
 
     if (!prediction || !predicted || !wasPlaying || snapshot.phase !== 'playing') return 0;
@@ -2603,6 +2639,8 @@ export class GameSimulation {
     //     one), then on Bone Walls one has passed
     this.updateHellfireBurns(dt);
     this.updateBoneWallBurns(dt);
+    // 5h. Quick Step's landing shockwaves, over where every skeleton stands now
+    this.updateQuickStepWaves(dt);
 
     // =========================================================================
     // STEP 6: Expiry / cancel teardown and modifier cleanup
@@ -2788,11 +2826,13 @@ export class GameSimulation {
     const loser =
       lastDown ?? (winner === 'draw' ? null : this.state.fighters[winner === 0 ? 1 : 0]);
     // The round is over: nothing stays armed (a KO'd owner's especially), no Sunray ramp is left on
-    // anything, and no Skeleton Ball still bouncing back lands into a Skeleton
+    // anything, no Skeleton Ball still bouncing back lands into a Skeleton, and no shockwave stays frozen
+    // half rolled out
     for (const fighter of this.state.fighters) this.disarmArmedSkills(fighter, 'owner_death');
     for (const fighter of this.state.fighters) this.clearSunrayStacks(fighter);
     for (const fighter of this.state.fighters) this.clearHellfireBurn(fighter);
     this.state.skellyBounces.length = 0;
+    this.state.quickStepWaves.length = 0;
     this.skillEntities.handleRoundEnd(this);
     this.state.hitstopTimer = HITSTOP_KO_SEC;
     this.state.phase = 'ended';
@@ -7036,8 +7076,8 @@ export class GameSimulation {
 
   /**
    * Taken to Heaven (a Q / W skeleton past the far end unlatched, GK Sword, Flick, a Divine Aegis it
-   * touches, an enemy Quick Step going off while it is on him, a second-life one dying or crumbling
-   * after its last hit, or a Bone Wall's (`noSkull`) however it ends): NO Skull Marker left. A
+   * touches, an enemy Quick Step going off while it is on him or its landing shockwave reaching it, a
+   * second-life one dying or crumbling after its last hit, or a Bone Wall's (`noSkull`) however it ends): NO Skull Marker left. A
    * broken latch (its target got away, or the guard it hacked at is gone) never sends one here: it
    * lets go.
    */
