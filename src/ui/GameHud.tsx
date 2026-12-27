@@ -28,9 +28,12 @@ import {
 } from '../engine/warriors/constants/demzo_skills';
 import {
   QUICK_STEP_COOLDOWN_SEC,
+  QUICK_STEP_SOS_COOLDOWN_SEC,
   QUICK_STEP_DODGE_DIST,
   QUICK_STEP_SHOCKWAVE_RADIUS,
   QUICK_STEP_SHOT_NAME,
+  VOLT_BALL_DAMAGE,
+  VOLT_BALL_SOS_DAMAGE,
 } from '../engine/warriors/constants/fastboy_skills';
 import { GK_PARRY_MAX_HITS, GK_PARRY_SEC } from '../engine/warriors/constants/gods_knight_skills';
 import { SUNRAY_TICK_SEC } from '../engine/warriors/constants/sun_skills';
@@ -69,6 +72,7 @@ import {
 import type { InputConfigSnapshot } from '../game/input';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
+import { shouldShowOverheadTip, type TipsLevel } from '../game/tipsLevel';
 import { getWarriorMeta } from '../game/warriorMeta';
 import type { OnlineSession } from '../net/onlineSession';
 import { SettingsButton, blurOnClick } from './controls';
@@ -139,7 +143,22 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   if (fighter.sunWindArmed) items.push(fighter.sunWindLeft > 0
     ? <Badge key="wind" className="bg-amber-200/95 text-amber-950 ring-1 ring-amber-50/80" title="Solar Wind: incoming attacks are slowed, curved toward the sidelines, and shrunk">🌬️ {fighter.sunWindLeft.toFixed(1)}s</Badge>
     : <Badge key="wind" className="bg-amber-200/70 text-amber-950">🌬️ WIND</Badge>);
-  if (fighter.quickStepArmed) items.push(<Badge key="step" className="bg-yellow-300/90 text-yellow-950 ring-1 ring-sky-200/80" title={`Quick Step armed: the instant a dodgeable attack reaches him he blinks ${QUICK_STEP_DODGE_DIST} units left or right out of its way (no damage, knockback, slow or stun), sends every Skeleton on him to heaven, zaps every enemy Skeleton within ${QUICK_STEP_SHOCKWAVE_RADIUS} units of where he lands with a lightning shockwave and fires a free ${QUICK_STEP_SHOT_NAME}. Unblockable attacks (God's Hand) still hit. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink`}>🌩️ ARMED</Badge>);
+  if (fighter.quickStepArmed) items.push(<Badge key="step" className="bg-yellow-300/90 text-yellow-950 ring-1 ring-sky-200/80" title={`Quick Step armed: the instant a dodgeable attack reaches him he blinks ${QUICK_STEP_DODGE_DIST} units left or right out of its way (no damage, knockback, slow or stun), sends every Skeleton on him to heaven, zaps every enemy Skeleton within ${QUICK_STEP_SHOCKWAVE_RADIUS} units of where he lands with a lightning shockwave and fires a free ${QUICK_STEP_SHOT_NAME} (${VOLT_BALL_DAMAGE} dmg; ${VOLT_BALL_SOS_DAMAGE} dmg during Speed of Sound). Unblockable attacks (God's Hand) still hit. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink (${QUICK_STEP_SOS_COOLDOWN_SEC}s during Speed of Sound)`}>🌩️ ARMED</Badge>);
+  if (fighter.sosAllyQuickStepActive) {
+    items.push(
+      <Badge
+        key="sos-ally-step"
+        className={
+          fighter.sosAllyQuickStepCooldown <= 0.01
+            ? 'bg-cyan-300/95 text-slate-950 ring-1 ring-yellow-300/90'
+            : 'bg-cyan-800/85 text-cyan-100 ring-1 ring-cyan-300/60'
+        }
+        title={`Quick Step Buff (from Fastboy's Speed of Sound): Auto-blinks ${QUICK_STEP_DODGE_DIST} units away from incoming dodgeable attacks every ${QUICK_STEP_SOS_COOLDOWN_SEC}s and fires a ${VOLT_BALL_SOS_DAMAGE}-dmg ${QUICK_STEP_SHOT_NAME}. Your W skill stays untouched — no shockwave or cramp.`}
+      >
+        {fighter.sosAllyQuickStepCooldown <= 0.01 ? '⚡ STEP READY' : `⚡ STEP ${fighter.sosAllyQuickStepCooldown.toFixed(1)}s`}
+      </Badge>,
+    );
+  }
   if (fighter.sunrayActive) items.push(<Badge key="ray" className="bg-yellow-500/90 text-yellow-950">☀️ RAY</Badge>);
   if (fighter.witchRitualActive) {
     items.push(
@@ -336,8 +355,10 @@ interface SkillState {
    * busy with Requiem): a one-word tag under the cooldown number instead of hiding it
    */
   busyText?: string;
-  /** Seconds until the hold ends (his arms coming down): the center number once the cooldown is done */
+  /** Seconds until the hold ends (his arms coming down or Fastboy cramp): the center number once the cooldown is done */
   busyLeft?: number;
+  /** Visual tone for `busyText`: 'aura' (default fuchsia) or 'locked' (grayed/locked cramp) */
+  busyTone?: 'aura' | 'locked';
   /** The skill is up and doing its thing (Aegis raised, Winion standing) */
   activeText?: string;
 }
@@ -358,9 +379,10 @@ function SkillBadge({
   const cooling = skill.remaining > 0.01 && !skill.lockedText;
   const ratio = cooling && skill.max > 0 ? Math.min(1, skill.remaining / skill.max) : 0;
   const busy = !skill.lockedText && skill.busyText !== undefined;
+  const busyLocked = busy && skill.busyTone === 'locked';
   const ready = !cooling && !skill.lockedText && !busy;
   const compact = auto;
-  const ring = skill.lockedText
+  const ring = skill.lockedText || busyLocked
     ? 'border-slate-500/80'
     : busy
       ? 'border-fuchsia-400/85 shadow-[0_0_10px_rgba(217,70,239,0.55)]'
@@ -397,7 +419,7 @@ function SkillBadge({
         <span
           aria-hidden="true"
           className={`leading-none ${compact ? 'text-[19px]' : 'text-[24px]'} ${
-            skill.lockedText || (busy && !cooling) ? 'opacity-40 grayscale' : ''
+            skill.lockedText || busyLocked || (busy && !cooling) ? 'opacity-40 grayscale' : ''
           }`}
         >
           {skill.icon}
@@ -405,7 +427,7 @@ function SkillBadge({
         {cooling && (
           <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center rounded-full" style={sweepStyle(ratio)}>
             <span
-              className={`font-mono font-black tabular-nums text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)] ${
+              className={`font-mono font-black tabular-nums ${busyLocked ? 'text-slate-200' : 'text-white'} [text-shadow:0_1px_3px_rgba(0,0,0,0.9)] ${
                 compact ? 'text-[13px]' : 'text-[17px]'
               }`}
             >
@@ -417,10 +439,10 @@ function SkillBadge({
           <span className="absolute inset-x-0 bottom-1 text-center text-[7.5px] font-black tracking-wider text-slate-200">{skill.lockedText}</span>
         )}
         {busy && !cooling && skill.busyLeft !== undefined && (
-          // Cooldown done, arms still coming down: the center counts the hold out instead
+          // Cooldown done, hold still running (arms lowering or cramp lockout): center counts it out
           <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center rounded-full">
             <span
-              className={`font-mono font-black tabular-nums text-fuchsia-200 [text-shadow:0_1px_3px_rgba(0,0,0,0.9)] ${
+              className={`font-mono font-black tabular-nums ${busyLocked ? 'text-slate-300' : 'text-fuchsia-200'} [text-shadow:0_1px_3px_rgba(0,0,0,0.9)] ${
                 compact ? 'text-[13px]' : 'text-[17px]'
               }`}
             >
@@ -430,7 +452,11 @@ function SkillBadge({
         )}
         {busy && (
           // One word under the center number: the cooldown keeps counting above it
-          <span className="absolute inset-x-0 bottom-0.5 whitespace-nowrap text-center text-[7.5px] font-black leading-none tracking-wider text-fuchsia-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+          <span
+            className={`absolute inset-x-0 bottom-0.5 whitespace-nowrap text-center text-[7.5px] font-black leading-none tracking-wider ${
+              busyLocked ? 'text-slate-200' : 'text-fuchsia-100'
+            } [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]`}
+          >
             {skill.busyText}
           </span>
         )}
@@ -561,17 +587,21 @@ function buildSkills(f: FighterHud, classic: boolean, mobile: boolean): { q: Ski
     busyLeft: handsLeft,
   };
   if (!classic && !f.hasSecondary) return { q, w: null };
+  const fastboyCramped = f.warriorId === 'fastboy' && f.sosCrampLeft > 0;
   const w: SkillState = {
     icon: f.wIcon,
     slot: 'W',
     label: f.wShortLabel || f.wName,
-    remaining: f.gkShieldUp || f.sunWindArmed || f.quickStepArmed || f.gulpingSunray || f.digesting ? 0 : f.wCooldown,
+    remaining: f.gkShieldUp || f.sunWindArmed || (f.quickStepArmed && !fastboyCramped) || f.gulpingSunray || f.digesting ? 0 : f.wCooldown,
     max: f.wMaxCooldown,
     // Classic: a gated skill (Soul Siphon) is disabled while it can't be armed (digesting, full HP)
     lockedText: classic && !f.gulpingSunray && f.wCooldown <= 0 && f.wGateReason !== null ? skillGateTag(f.wGateReason) : undefined,
-    busyText: handsText,
-    busyLeft: handsLeft,
-    activeText: f.gulpingSunray
+    busyText: fastboyCramped ? 'CRAMP' : handsText,
+    busyLeft: fastboyCramped ? f.sosCrampLeft : handsLeft,
+    busyTone: fastboyCramped ? 'locked' : undefined,
+    activeText: fastboyCramped
+      ? 'LOCKED'
+      : f.gulpingSunray
       ? 'GULPING!'
       : f.digesting
         ? 'DIGESTING'
@@ -606,6 +636,7 @@ function SkillCluster({
   interactive,
   ultPressed,
   lessAnimation,
+  tipsLevel,
 }: {
   fighter: FighterHud;
   team: Team;
@@ -616,25 +647,52 @@ function SkillCluster({
   interactive: boolean;
   ultPressed: boolean;
   lessAnimation: boolean;
+  tipsLevel: TipsLevel;
 }) {
   const { q, w } = buildSkills(fighter, classic, mobile);
   const input = session.input;
   const tappable = interactive && classic;
+  const showAllyStepTip =
+    fighter.sosAllyQuickStepActive && shouldShowOverheadTip('ally_buff_helper', tipsLevel);
+  const allyStepReady = fighter.sosAllyQuickStepCooldown <= 0.01;
   return (
-    <div className="flex shrink-0 items-end gap-1.5">
-      <div className="flex flex-col items-center gap-1">
-        {w && <SkillBadge skill={w} auto={!classic} mobile={mobile} interactive={tappable} onPress={(p) => input.setTouchAttack('w', p, team)} />}
-        <SkillBadge skill={q} auto={!classic} mobile={mobile} interactive={tappable} onPress={(p) => input.setTouchAttack('q', p, team)} />
+    <div className="flex shrink-0 flex-col items-end gap-1">
+      {showAllyStepTip && (
+        <div
+          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-black uppercase tracking-wider shadow-md backdrop-blur-md ${
+            allyStepReady
+              ? 'border-yellow-300/85 bg-cyan-950/90 text-cyan-100 shadow-[0_0_12px_rgba(56,189,248,0.55)]'
+              : 'border-sky-400/50 bg-slate-950/85 text-sky-200'
+          }`}
+          title={`Quick Step Buff from Fastboy's Speed of Sound: auto-blinks ${QUICK_STEP_DODGE_DIST} units out of incoming dodgeable attacks every ${QUICK_STEP_SOS_COOLDOWN_SEC}s and fires a ${VOLT_BALL_SOS_DAMAGE}-dmg ${QUICK_STEP_SHOT_NAME}. Your own W stays yours (no shockwave or cramp).`}
+        >
+          <span aria-hidden="true">⚡</span>
+          <span>
+            {allyStepReady
+              ? mobile
+                ? 'QUICK STEP READY'
+                : classic
+                  ? `QUICK STEP BUFF · AUTO-DODGE + ${VOLT_BALL_SOS_DAMAGE} DMG VOLT (W STAYS YOURS)`
+                  : `QUICK STEP BUFF · AUTO-DODGE + ${VOLT_BALL_SOS_DAMAGE} DMG VOLT READY`
+              : `QUICK STEP BUFF · RECHARGING ${fighter.sosAllyQuickStepCooldown.toFixed(1)}s`}
+          </span>
+        </div>
+      )}
+      <div className="flex shrink-0 items-end gap-1.5">
+        <div className="flex flex-col items-center gap-1">
+          {w && <SkillBadge skill={w} auto={!classic} mobile={mobile} interactive={tappable} onPress={(p) => input.setTouchAttack('w', p, team)} />}
+          <SkillBadge skill={q} auto={!classic} mobile={mobile} interactive={tappable} onPress={(p) => input.setTouchAttack('q', p, team)} />
+        </div>
+        <UltButton
+          fighter={fighter}
+          pressed={ultPressed}
+          interactive={interactive}
+          mobile={mobile}
+          keyLabel={ultKeyLabel}
+          lessAnimation={lessAnimation}
+          onPressChange={(p) => input.setTouchUlt(p, team)}
+        />
       </div>
-      <UltButton
-        fighter={fighter}
-        pressed={ultPressed}
-        interactive={interactive}
-        mobile={mobile}
-        keyLabel={ultKeyLabel}
-        lessAnimation={lessAnimation}
-        onPressChange={(p) => input.setTouchUlt(p, team)}
-      />
     </div>
   );
 }
@@ -1020,6 +1078,7 @@ function TeamMatchHud({
   inputConfig,
   canPause,
   lessAnimation,
+  tipsLevel,
   tauntBubbleRefs,
   overheadRefs,
   paused,
@@ -1030,6 +1089,7 @@ function TeamMatchHud({
   inputConfig: InputConfigSnapshot;
   canPause: boolean;
   lessAnimation: boolean;
+  tipsLevel: TipsLevel;
   tauntBubbleRefs?: RefObject<TauntBubbleDomRefs>;
   overheadRefs?: RefObject<OverheadPlateDomRefs>;
   paused: boolean;
@@ -1144,6 +1204,7 @@ function TeamMatchHud({
               interactive={playing}
               ultPressed={ultPressed}
               lessAnimation={lessAnimation}
+              tipsLevel={tipsLevel}
             />
           )}
         </div>
@@ -1175,7 +1236,7 @@ export function GameHud({
 
   const { controlMode, matchMode, localTeam, ultPressedByTeam } = inputConfig;
   const classic = snapshot.gameplayMode === 'classic';
-  const { lessAnimation } = settings;
+  const { lessAnimation, tipsLevel } = settings;
   const canPause = flow.phase === 'countdown' || flow.phase === 'playing';
 
   if (snapshot.fightersHud.length > 2) {
@@ -1186,6 +1247,7 @@ export function GameHud({
         inputConfig={inputConfig}
         canPause={canPause}
         lessAnimation={lessAnimation}
+        tipsLevel={tipsLevel}
         tauntBubbleRefs={tauntBubbleRefs}
         overheadRefs={overheadRefs}
         paused={flow.paused}
@@ -1266,6 +1328,7 @@ export function GameHud({
                 interactive
                 ultPressed={ultPressedByTeam[opponentTeam]}
                 lessAnimation={lessAnimation}
+                tipsLevel={tipsLevel}
               />
             </div>
           </header>
@@ -1365,6 +1428,7 @@ export function GameHud({
             interactive={!spectate}
             ultPressed={ultPressedByTeam[localTeam]}
             lessAnimation={lessAnimation}
+            tipsLevel={tipsLevel}
           />
         </div>
 

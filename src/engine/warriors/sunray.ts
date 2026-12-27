@@ -1,8 +1,8 @@
 import { ARENA_HALF_LENGTH, ARENA_HALF_WIDTH, P1_BASELINE_Z } from '../constants';
 import type { CourtGeometry } from '../court';
+import { sunrayLengthForCourt } from '../deathmatch';
 import {
   SUNRAY_HALF_WIDTH,
-  SUNRAY_LENGTH,
   SUNRAY_MUZZLE_OFFSET,
   SUNRAY_TICK_DAMAGE,
   SUNRAY_TICK_DAMAGE_INCREMENT,
@@ -21,6 +21,9 @@ export function sunrayTickDamage(stacks: number): number {
   return SUNRAY_TICK_DAMAGE + Math.max(0, stacks) * SUNRAY_TICK_DAMAGE_INCREMENT;
 }
 
+/** What a beam reads off the court */
+export type SunrayCourt = Pick<CourtGeometry, 'width' | 'length' | 'halfWidth' | 'halfLength' | 'p1BaselineZ'>;
+
 /** The drawn Sunray: a straight beam from Sun's hands to a tip (shared by sim, AI and scene) */
 export interface SunrayBeam {
   startX: number;
@@ -36,7 +39,7 @@ export interface SunrayBeam {
 
 /**
  * The beam is angled so it crosses the target baseline exactly at `sunrayX`, runs
- * toward the far wall and is cut off at SUNRAY_LENGTH from Sun's center. While grabbed
+ * toward the far wall and is cut off at `maxLength` from Sun's center. While grabbed
  * by Demzo's Soul Siphon (`mouthAnchor`), its aim is pulled straight into Demzo's mouth
  * and its effective length is truncated there.
  */
@@ -48,7 +51,9 @@ export function sunrayBeam(
   mouthAnchor?: { readonly x: number; readonly z: number } | null,
   /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2; 0.8x in Deathmatch) */
   courtHalfWidth: number = ARENA_HALF_WIDTH,
-  court?: Pick<CourtGeometry, 'halfWidth' | 'halfLength' | 'p1BaselineZ' | 'lengthScale'>,
+  court?: SunrayCourt,
+  /** Longest it gets, from Sun's center: a cast's own locked-in length, or what `court` gives a new one */
+  maxLength: number = sunrayLengthForCourt(court),
 ): SunrayBeam {
   const startX = sunX;
   const startZ = sunZ + facingZ * SUNRAY_MUZZLE_OFFSET;
@@ -71,7 +76,6 @@ export function sunrayBeam(
   const halfW = court ? court.halfWidth : courtHalfWidth;
   const targetZ = facingZ * Math.abs(court ? court.p1BaselineZ : P1_BASELINE_Z);
   const farZ = facingZ * (court ? court.halfLength : ARENA_HALF_LENGTH);
-  const maxBeamLen = court && court.lengthScale !== 1 ? SUNRAY_LENGTH * court.lengthScale : SUNRAY_LENGTH;
   const reach = Math.abs(farZ - startZ) / Math.max(0.5, Math.abs(targetZ - startZ));
   const endX = Math.max(
     -halfW + 0.1,
@@ -85,8 +89,21 @@ export function sunrayBeam(
     startZ,
     dirX: dx / full,
     dirZ: dz / full,
-    length: Math.min(full, maxBeamLen - SUNRAY_MUZZLE_OFFSET),
+    length: Math.min(full, maxLength - SUNRAY_MUZZLE_OFFSET),
   };
+}
+
+/**
+ * The length of `sun`'s beam: the one his cast locked in when it went off (a Deathmatch court closing in
+ * around it does not change it), or, with no cast on, the one a cast on `court` would get.
+ */
+export function sunrayLengthOf(sun: Readonly<FighterState>, court?: SunrayCourt): number {
+  return sun.sunrayLength > 0 ? sun.sunrayLength : sunrayLengthForCourt(court);
+}
+
+/** `sun`'s beam steered to cross the target baseline at `laneX`, with nothing in its way */
+export function sunrayLaneBeam(sun: Readonly<FighterState>, laneX: number, court: SunrayCourt): SunrayBeam {
+  return sunrayBeam(sun.x, sun.z, sun.facingZ, laneX, null, court.halfWidth, court, sunrayLengthOf(sun, court));
 }
 
 /** Live Sunray beam for `sun`, clipped at a Bone Wall/Winion or anchored at Demzo's mouth */
@@ -94,14 +111,23 @@ export function fighterSunrayBeam(
   sun: Readonly<FighterState>,
   opponent?: Readonly<FighterState>,
   courtHalfWidth: number = ARENA_HALF_WIDTH,
-  court?: Pick<CourtGeometry, 'halfWidth' | 'halfLength' | 'p1BaselineZ' | 'lengthScale'>,
+  court?: SunrayCourt,
 ): SunrayBeam {
   // Only the Demzo gulping this beam anchors it (1v1: the enemy gulping at all)
   const anchor =
     opponent && opponent.demzoGulpingSunray && (opponent.demzoGulpSunSlot ?? sun.id) === sun.id
       ? { x: opponent.demzoMouthX, z: opponent.demzoMouthZ }
       : null;
-  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, anchor, courtHalfWidth, court);
+  const beam = sunrayBeam(
+    sun.x,
+    sun.z,
+    sun.facingZ,
+    sun.sunrayX,
+    anchor,
+    courtHalfWidth,
+    court,
+    sunrayLengthOf(sun, court),
+  );
   if (!anchor && (sun.sunrayWallId !== 0 || sun.sunrayWinionId !== 0)) {
     const stopDistance = sun.sunrayWinionId !== 0 ? sun.sunrayWinionDistance : sun.sunrayWallDistance;
     beam.length = Math.min(beam.length, stopDistance);

@@ -68,6 +68,29 @@ export function verifyTipsLevelFiltering(): string {
   const skullCremated: SimEvent = { type: 'skull_cremated', team: 0, x: 0, z: 0 };
   const requiemRise: SimEvent = { type: 'requiem_revive', team: 0, x: 0, z: 0 };
 
+  // Every HP gain and loss shows at every level
+  const hpChanges: SimEvent[] = [
+    damageHit,
+    wallSlam,
+    { type: 'bone_wall_hit', team: 1, x: 0, z: -4, hpLeft: 5, damage: 5 },
+    { type: 'hp_cost', team: 0, x: 0, z: 5, amount: 2, label: 'RITUAL' },
+    { type: 'soul_eat', team: 0, x: 0, z: 5, grabX: 0, grabZ: 3, hpGained: 5, stacks: 1, grew: true },
+    { type: 'sunray_gulp_tick', team: 0, x: 0, z: 5, hpGained: 2, stacks: 2, grew: true },
+    { type: 'cat_leap_heal', team: 0, x: 0, z: 5, amount: 5 },
+    { type: 'witch_heal', team: 0, x: 0, z: 5, amount: 1, label: 'WINION' },
+    { type: 'regen', team: 0, x: 0, z: 5, amount: 1, label: 'REGEN' },
+  ];
+  for (const level of [1, 2, 3] as const) {
+    for (const ev of hpChanges) {
+      assert.equal(shouldShowCombatEvent(ev, level), true, `Level ${level} must show the HP change of ${ev.type}`);
+    }
+  }
+  // At full HP a gulp tick heals nothing: its Soul stack count is a Level 3 tip
+  const fullHpGulp: SimEvent = { type: 'sunray_gulp_tick', team: 0, x: 0, z: 5, hpGained: 0, stacks: 3, grew: true };
+  assert.equal(shouldShowCombatEvent(fullHpGulp, 1), false, 'L1 hides a gulp tick that heals nothing');
+  assert.equal(shouldShowCombatEvent(fullHpGulp, 2), false, 'L2 hides a gulp tick that heals nothing');
+  assert.equal(shouldShowCombatEvent(fullHpGulp, 3), true, 'L3 allows a gulp tick that heals nothing');
+
   // 2. Level 3 — All Tips
   for (const ev of [
     damageHit,
@@ -116,7 +139,7 @@ export function verifyTipsLevelFiltering(): string {
   assert.equal(shouldShowCombatEvent(skullCremated, 2), false, 'L2 hides routine skull cremated');
   assert.equal(shouldShowCombatEvent(requiemRise, 2), false, 'L2 hides routine requiem rise');
 
-  // 4. Level 1 — Minimal (Damage Only)
+  // 4. Level 1 — Minimal (HP Only)
   assert.equal(shouldShowCombatEvent(damageHit, 1), true, 'L1 allows damage hit');
   assert.equal(shouldShowCombatEvent(wallSlam, 1), true, 'L1 allows wall slam damage');
   assert.equal(shouldShowCombatEvent(brokenArmor, 1), false, 'L1 hides broken armor');
@@ -128,7 +151,7 @@ export function verifyTipsLevelFiltering(): string {
   assert.equal(shouldShowOverheadTip('cramp_gag', 1), false, 'L1 hides funny captions');
   assert.equal(shouldShowOverheadTip('taunt_bubble', 1), false, 'L1 hides taunt bubbles');
 
-  return 'default=2, L1 damage-only, L2 important+fun, L3 all';
+  return 'default=2, L1 HP changes only, L2 important+fun, L3 all';
 }
 
 /**

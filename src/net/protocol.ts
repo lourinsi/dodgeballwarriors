@@ -13,7 +13,11 @@ import type {
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (23: snapshots gained quickStepWaves and event 'quick_step_zap', Quick Step's landing shockwave;
+ * (25: Sunray's length follows the court (getSunrayLength; 12.0 in a 1v1, it was 12.2) and fighters gained
+ * `sunrayLength`, the one a cast locked in;
+ * 24: Fastboy Quick Step Active-SOS 1.0s CD / entry clamp / 2-dmg Volt Ball / cramp lockout, plus
+ * 2v2 Active-SOS ally borrowed Quick Step (`sosAllyQuickStepCooldown`, `quickSteppedBy2`, `sos_ally_quick_step`);
+ * 23: snapshots gained quickStepWaves and event 'quick_step_zap', Quick Step's landing shockwave;
  * 22: God's Hand locks onto the closest enemy on the cast (it struck at its caster's own x), its raise and fall
  * take longer and its cooldown runs from the cast, its entity dropping `cooldownStarted`;
  * 21: Boar's extra armor is 2v2 only, no longer in a 1v1 Classic (same shape, but older peers would play him
@@ -41,7 +45,7 @@ import type {
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 23;
+export const NET_PROTOCOL_VERSION = 25;
 
 // ------------------------------------------------------------------ timing
 

@@ -27,6 +27,7 @@ type PopupVariant =
   | 'ink'
   | 'wind'
   | 'sonic'
+  | 'quickstepbuff'
   | 'heal'
   | 'digest'
   | 'deflect'
@@ -180,7 +181,17 @@ export const CombatPopups = memo(function CombatPopups({
                 break;
               }
               case 'dodge': {
-                queuePopup(event.by === 'quick_step' ? '🌩️ QUICK STEP!' : '💨 DODGE!', 'dodge', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`, calm);
+                queuePopup(
+                  event.by === 'quick_step'
+                    ? event.warriorId !== 'fastboy'
+                      ? '⚡ QUICK STEP!'
+                      : '🌩️ QUICK STEP!'
+                    : '💨 DODGE!',
+                  'dodge',
+                  `${px.toFixed(1)}px`,
+                  `${py.toFixed(1)}px`,
+                  calm,
+                );
                 break;
               }
               case 'ink_stack': {
@@ -199,6 +210,13 @@ export const CombatPopups = memo(function CombatPopups({
                 queuePopup('⚡ SONIC!', 'sonic', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`, calm);
                 break;
               }
+              case 'sos_ally_quick_step': {
+                queuePopup('⚡ QUICK STEP BUFF!', 'quickstepbuff', `${px.toFixed(1)}px`, `${(py - 24).toFixed(1)}px`, calm);
+                if (tipsLevel >= 3) {
+                  queuePopup('AUTO-DODGE ACTIVE', 'sonic', `${px.toFixed(1)}px`, `${(py + 6).toFixed(1)}px`, calm);
+                }
+                break;
+              }
               case 'soul_eat': {
                 queuePopup(
                   event.grew ? `+${event.hpGained} HP ⬆️` : `+${event.hpGained} HP`,
@@ -207,7 +225,10 @@ export const CombatPopups = memo(function CombatPopups({
                   `${py.toFixed(1)}px`,
                   calm,
                 );
-                queuePopup('😋 DIGEST', 'digest', `${px.toFixed(1)}px`, `${(py + 30).toFixed(1)}px`, calm);
+                // The heal shows at every level; the callout under it is a tip
+                if (tipsLevel >= 2) {
+                  queuePopup('😋 DIGEST', 'digest', `${px.toFixed(1)}px`, `${(py + 30).toFixed(1)}px`, calm);
+                }
                 break;
               }
               case 'sunray_gulp_start': {

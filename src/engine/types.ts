@@ -233,6 +233,11 @@ export interface FighterCoreState {
    * and fires a Volt Ball, and the cooldown starts)
    */
   quickStepArmed: boolean;
+  /**
+   * 2v2 only: remaining cooldown on the borrowed reactive Quick Step granted by a living teammate
+   * Fastboy while in Active Speed of Sound (0 = ready; unset in 1v1 and outside Active SOS)
+   */
+  sosAllyQuickStepCooldown?: number;
   /** Demzo: Soul Siphon armed (waiting for something to eat within reach) */
   demzoSiphonArmed: boolean;
   /**
@@ -250,6 +255,8 @@ export interface FighterCoreState {
   sunrayTimer: number;
   sunrayX: number;
   sunrayTickTimer: number;
+  /** Sunray: this cast's beam length from Sun's center, locked in as it went off (getSunrayLength); 0 with no cast on */
+  sunrayLength: number;
   /** Sunray: blocking Bone Wall or Winion and distance from the beam start to its front */
   sunrayWallId: number;
   sunrayWallDistance: number;
@@ -492,6 +499,12 @@ export interface FighterHud {
   /** Of those, how many Boar's Rage or a Cat Leap is holding the slow of off */
   inkSlowHeld: number;
   speedOfSoundActive: boolean;
+  /** Fastboy: seconds left on post-SOS cramp (blocks Quick Step while its CD keeps ticking) */
+  sosCrampLeft: number;
+  /** 2v2 ally: receiving Fastboy's Active-SOS borrowed reactive Quick Step right now */
+  sosAllyQuickStepActive: boolean;
+  /** 2v2 ally: remaining cooldown on the borrowed Quick Step (0 = ready or inactive) */
+  sosAllyQuickStepCooldown: number;
   /** Fastboy: E is being held (rooted), charge 0..1 of the 3s channel */
   sosChanneling: boolean;
   sosCharge: number;
@@ -703,8 +716,10 @@ export interface Projectile {
    * column: that one misses him only during the blink itself
    */
   quickStepped?: boolean;
-  /** 2v2 only: the Fastboy slot that stepped away from it (it is still live for his teammate) */
+  /** 2v2 only: the fighter slot that stepped away from it (it is still live for their teammate) */
   quickSteppedBy?: FighterId;
+  /** 2v2 only: second fighter slot that stepped away from the same wide shot */
+  quickSteppedBy2?: FighterId;
   /** Winion stealth eyeball: seconds in flight, hidden mid-flight, and revealed near its target (stays visible) */
   isStealthEyeball?: boolean;
   flightElapsed?: number;
@@ -1369,6 +1384,8 @@ export type SimEvent =
     }
   /** Fastboy's Speed of Sound ran out and he cramps up (SOS_CRAMP_SLOW_MULT slow for `duration`); `count` rotates the gag line */
   | { type: 'sos_cramp'; team: Team; x: number; z: number; duration: number; count: number }
+  /** 2v2 only: Fastboy entered Active Speed of Sound and granted his living teammate a borrowed reactive Quick Step */
+  | { type: 'sos_ally_quick_step'; team: Team; slot: FighterId; warriorId: string; x: number; z: number }
   /**
    * Skelly Belly Q: Skeleton Ball burst open into a Skeleton at (x, z) (`team` = the Skeleton's side),
    * and what stopped it; off an unblocked hit it lands there after its bounce back. `sparedProjId`: a

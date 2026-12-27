@@ -78,6 +78,9 @@ export const RITUAL_LEAVE_HP_FRAC = 0.35;
 /** Alone against two: keep this far off the second enemy's lane on calm footing */
 const SECOND_LANE_CLEAR = 1.5;
 
+/** Walking to a spot (steerTo) ends this close to it */
+const STEER_REST = 0.16;
+
 /** Nothing comes at us within this long (an enemy ball reaching our line near us) */
 const CALM_HORIZON_SEC = 0.9;
 /** ...nor passes closer than this beside our body */
@@ -257,14 +260,17 @@ export function clusterSpotX(state: Readonly<GameState>, self: Readonly<FighterS
     if (oneBoxCovers(a.x, b.x, hitsBothHalf(INK_GLOB_HALF_WIDTH, a))) return (a.x + b.x) / 2 + ((a.vx + b.vx) / 2) * 0.16;
   }
   if (loadout.E === 'hellfire_firestorm' && self.ultCooldown <= 0.5 && self.demzoHellfireCastTimer <= 0) {
-    const reach = HELLFIRE_END_HALF_WIDTH + a.radius - 0.2;
-    const covered = (x: number, at: number) =>
-      [-1, 0, 1].some((k) => Math.abs(x - (at + k * HELLFIRE_END_SPACING)) <= reach);
+    // Lined up the way his cast rule wants it, on whichever of the two he plays, and still so STEER_REST off the
+    // spot: on any other one he would stand there with it ready and never fire
+    const covered = (e: Readonly<FighterState>, at: number) =>
+      [-1, 0, 1].some(
+        (k) => Math.abs(e.x - (at + k * HELLFIRE_END_SPACING)) < HELLFIRE_END_HALF_WIDTH + e.radius * 0.5 - STEER_REST,
+      );
     let best: number | null = null;
     for (const anchor of [a.x, b.x]) {
       for (const k of [-1, 0, 1]) {
         const at = anchor - k * HELLFIRE_END_SPACING;
-        if (!covered(a.x, at) || !covered(b.x, at)) continue;
+        if (!covered(a, at) || !covered(b, at)) continue;
         if (best === null || Math.abs(at - self.x) < Math.abs(best - self.x)) best = at;
       }
     }
@@ -313,7 +319,12 @@ export function teamSpotX(
     const away = gap === 0 ? (self.id < ally.id ? -1 : 1) : Math.sign(gap);
     const court = aiCourtOf(state);
     const roomAway = away > 0 ? court.playerMaxX - self.x : self.x - court.playerMinX;
-    if (Math.abs(gap) < TEAM_SPREAD && roomAway > 0.3) return { x: self.x + away * (TEAM_SPREAD - Math.abs(gap) + 0.1), hold: false };
+    if (Math.abs(gap) < TEAM_SPREAD && roomAway > 0.3) {
+      // Aimed past STEER_REST: short of it, both stopped a hair too close and stood there, whatever they wanted
+      const x = self.x + away * (TEAM_SPREAD - Math.abs(gap) + STEER_REST + 0.05);
+      // (Already walking off, and faster: his own move stands)
+      return baseMoveX * away > Math.abs(steerTo(self.x, x)) ? null : { x, hold: false };
+    }
     if (Math.abs(gap) < TEAM_SPREAD + TEAM_SPREAD_HOLD && baseMoveX * away < 0) return { x: self.x, hold: true };
     return null;
   }
@@ -329,7 +340,7 @@ export function teamSpotX(
 /** Walk toward `x` (full speed when well off it, easing in), the scripted AI's own steering */
 function steerTo(selfX: number, x: number): number {
   const delta = x - selfX;
-  return Math.abs(delta) > 0.16 ? Math.max(-1, Math.min(1, delta * 1.75)) : 0;
+  return Math.abs(delta) > STEER_REST ? Math.max(-1, Math.min(1, delta * 1.75)) : 0;
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   SUNRAY_TICK_SEC,
 } from './constants/sun_skills';
 import { FIGHTER_MOVE_SPEED, STANDARD_ATTACK_DAMAGE } from '../constants';
+import { getSunrayLength } from '../deathmatch';
 import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 
@@ -50,6 +51,7 @@ function castSunray(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.sunrayTimer > 0 || fighter.jumpTimer > 0) return false;
   fighter.sunrayTimer = SUNRAY_DURATION_SEC;
   fighter.sunrayX = fighter.x;
+  fighter.sunrayLength = getSunrayLength(sim.getState());
   fighter.sunrayTickTimer = SUNRAY_TICK_SEC;
   fighter.sunrayPushTimer = 0;
   fighter.sunraySlideTimer = 0;

@@ -139,7 +139,8 @@ import {
   witchRitualContains,
 } from '../src/engine/warriors/constants/witch_skills';
 import { currentMoveSpeed } from '../src/engine/movement';
-import { QUICK_STEP_AUTO_TRIGGER_LEAD_SEC, QUICK_STEP_DODGE_DIST } from '../src/engine/warriors/constants/fastboy_skills';
+import { QUICK_STEP_AUTO_TRIGGER_LEAD_SEC, QUICK_STEP_COOLDOWN_SEC, QUICK_STEP_DODGE_DIST, QUICK_STEP_SOS_COOLDOWN_SEC, SOS_CHANNEL_MAX_SEC, SOS_CRAMP_SEC, SOS_MIN_CHANNEL_SEC, VOLT_BALL_DAMAGE, VOLT_BALL_SOS_DAMAGE } from '../src/engine/warriors/constants/fastboy_skills';
+import { getCourtBounds } from '../src/engine/deathmatch';
 import {
   GK_DEFLECT_SPEED_MULT,
   GK_PARRY_BASE_DEG,
@@ -189,6 +190,7 @@ import { requiemInEffect } from '../src/engine/warriors/skellyBelly';
 import { fighterSunrayBeam, sunrayTickDamage } from '../src/engine/warriors/sunray';
 import { GameInputController, duelLocalTeamOf, duelModeOf, type DuelControllers } from '../src/game/input';
 import { GameSession } from '../src/game/session';
+import { shouldShowCombatEvent, shouldShowOverheadTip } from '../src/game/tipsLevel';
 import { turnAboutCourt, viewAzimuthFor } from '../src/scene/cameraView';
 import {
   GODS_HAND_BEAM_HEIGHT,
@@ -326,6 +328,8 @@ const TEAM_ONLY_KEYS = [
   'skeletonSlot',
   'targetSlot',
   'quickSteppedBy',
+  'quickSteppedBy2',
+  'sosAllyQuickStepCooldown',
   'boarBrawlWith',
   'demzoGulpSunSlot',
   'knockbackBySlot',
@@ -9640,5 +9644,361 @@ export function verifyHellfireLingerBurn(): string {
   );
   assert.ok(snap.fighters[0].hellfireBurnTimer > 0, 'The snapshot was taken mid-burn');
   report.push('replays');
+  return report.join('; ');
+}
+
+/**
+ * 2v2 Fastboy Active-SOS ally borrowed Quick Step:
+ * - Inactive outside Active SOS (normal, SOS channel-up, and cramp); active immediately when Active SOS starts.
+ * - Automatic reactive-only dodge on its own 1.0s cooldown tracker; never hijacks Classic W or touches wCooldown.
+ * - Safe interrupt guards skip dead, stunned, knocked-back, Cat Leap, God's Hand startup, Sunray, Hellfire, and Tentacle Slap.
+ * - Pure mobility copy: no Volt Ball, no landing shockwave, no skeleton wipe, and no cramp applied to the ally.
+ * - Cleared immediately when Fastboy enters cramp, cancels SOS, or is KO'd; symmetric across slots 0 and 2.
+ * - Clamps/flips against active court bounds on both 1.0x and 0.8x Deathmatch courts; deterministic replays & AI.
+ */
+export function verifyTeamFastboySosAllySynergy(): string {
+  const report: string[] = [];
+  const quickStepsOn = (events: readonly SimEvent[], team: Team) =>
+    events.filter((e): e is Extract<SimEvent, { type: 'quick_step' }> => e.type === 'quick_step' && e.team === team);
+  const voltBallsOf = (sim: Sim, team: Team) =>
+    sim.getState().projectiles.filter((p) => p.ownerTeam === team && p.visualType === 'fastboy_volt');
+
+  // 1. Not active during normal or SOS channel-up; activates on Active SOS entry (starts ready at 0s CD),
+  //    triggers reactively with 1.0s CD, leaves Classic W untouched, spawns no Volt Ball / shockwave, applies no cramp.
+  {
+    const { sim, f } = teamRig(['fastboy', 'witch', 'cat', 'boar'], 'classic');
+    const [fastboy, foe, ally] = f;
+    fastboy.x = -3.0;
+    ally.x = 2.0;
+    ally.wCooldown = 0;
+
+    // Normal state: incoming ball hits ally (no borrowed Quick Step)
+    assert.equal(sim.getState().fightersHud[ally.id].sosAllyQuickStepActive, false, 'Inactive in normal state');
+    const normalBall = ballAt(sim, foe, ally.x, ally, 1.5, 16);
+    const normalEvs = stepUntil(sim, 40, () => !alive(sim, normalBall));
+    assert.equal(quickStepsOn(normalEvs, 0).length, 0, 'No borrowed blink outside SOS');
+    assert.ok(ally.hp < ally.maxHp, 'Hit normally outside SOS');
+    ally.hp = ally.maxHp;
+
+    // Channelling SOS: still no borrowed Quick Step
+    fastboy.ultCooldown = 0;
+    stepTicks(sim, Math.ceil((SOS_MIN_CHANNEL_SEC + 0.25) / DT), { 0: CAST_E });
+    assert.equal(fastboy.sosChanneling, true, 'Fastboy is channelling SOS');
+    assert.equal(sim.getState().fightersHud[ally.id].sosAllyQuickStepActive, false, 'Inactive during SOS channel');
+    const chanBall = ballAt(sim, foe, ally.x, ally, 1.2, 18);
+    const chanEvs = stepUntil(sim, 30, () => !alive(sim, chanBall), { 0: CAST_E });
+    assert.equal(quickStepsOn(chanEvs, 0).length, 0, 'No borrowed blink during SOS channel');
+    assert.ok(ally.hp < ally.maxHp, 'Hit normally during SOS channel');
+    ally.hp = ally.maxHp;
+
+    // Release E -> Active SOS begins (step past hitstop from chanBall hit); ally immediately starts ready (0s CD) and emits buff callout
+    clearHitstop(sim);
+    const startEvs = stepUntil(sim, 5, () => fastboy.speedOfSoundTimer > 0);
+    assert.ok(fastboy.speedOfSoundTimer > 0, 'Active SOS started');
+    const buffEvents = startEvs.filter((e): e is Extract<SimEvent, { type: 'sos_ally_quick_step' }> => e.type === 'sos_ally_quick_step');
+    assert.equal(buffEvents.length, 1, '2v2 emits sos_ally_quick_step callout event on Active SOS entry');
+    assert.equal(buffEvents[0].slot, ally.id, 'Callout targets the living ally');
+    assert.equal(shouldShowCombatEvent(buffEvents[0], 1), false, 'Tips Level 1 hides buff callout');
+    assert.equal(shouldShowCombatEvent(buffEvents[0], 2), true, 'Tips Level 2 shows buff callout');
+    assert.equal(shouldShowCombatEvent(buffEvents[0], 3), true, 'Tips Level 3 shows buff callout');
+    assert.equal(shouldShowOverheadTip('ally_buff_helper', 1), false, 'Tips Level 1 hides ally overhead helper');
+    assert.equal(shouldShowOverheadTip('ally_buff_helper', 2), true, 'Tips Level 2 shows ally overhead helper');
+    assert.equal(shouldShowOverheadTip('ally_buff_helper', 3), true, 'Tips Level 3 shows ally overhead helper');
+    assert.equal(ally.sosAllyQuickStepCooldown, 0, 'Borrowed Quick Step starts ready on Active SOS entry');
+    assert.equal(sim.getState().fightersHud[ally.id].sosAllyQuickStepActive, true, 'HUD shows borrowed Quick Step active');
+    assert.equal(sim.getState().fightersHud[ally.id].sosAllyQuickStepCooldown, 0, 'HUD shows borrowed Quick Step ready');
+
+    // Classic W still works as Cat's own Yarnball (not hijacked)
+    stepTicks(sim, 1, { 2: PRESS_W });
+    const allyYarn = sim.getState().projectiles.filter((p) => p.ownerTeam === 0 && (p.ownerSlot ?? 0) === ally.id);
+    assert.ok(allyYarn.length >= 1, 'Ally keeps own Classic W (Yarnball)');
+    assert.ok(ally.wCooldown > 0, 'Ally W entered its own cooldown');
+    const allyOwnWCdBefore = ally.wCooldown;
+    for (const p of allyYarn) sim.removeProjectile(p);
+
+    // Borrowed Quick Step triggers reactively on incoming ball and releases a 2-dmg Volt Ball
+    const allyX0 = ally.x;
+    const sosBall1 = ballAt(sim, foe, ally.x, ally, 1.5, 18);
+    const evs1 = stepUntil(sim, 40, () => ally.x !== allyX0);
+    const steps1 = quickStepsOn(evs1, 0);
+    assert.equal(steps1.length, 1, 'Ally performed one borrowed Quick Step blink');
+    close(Math.abs(ally.x - allyX0), QUICK_STEP_DODGE_DIST, 'Borrowed blink distance = 2.0', 1e-6);
+    assert.equal(ally.hp, ally.maxHp, 'Dodged cleanly (0 damage)');
+    assert.equal(ally.quickStepArmed, false, 'Did not touch quickStepArmed');
+    assert.ok(Math.abs((ally.sosAllyQuickStepCooldown ?? 0) - QUICK_STEP_SOS_COOLDOWN_SEC) <= DT + 1e-6, '1.0s borrowed CD started');
+    assert.ok(ally.wCooldown < allyOwnWCdBefore, 'Ally own W cooldown ticked independently (untouched by borrowed blink)');
+    const allyVolts1 = voltBallsOf(sim, 0);
+    assert.equal(allyVolts1.length, 1, 'Ally borrowed Quick Step fires 1 Volt Ball');
+    assert.equal(allyVolts1[0].ownerSlot, ally.id, 'Volt Ball belongs to the ally');
+    assert.equal(allyVolts1[0].damage, VOLT_BALL_SOS_DAMAGE, 'Ally Volt Ball deals 2 dmg');
+    assert.equal(sim.getState().quickStepWaves.length, 0, 'Ally borrowed Quick Step spawns NO landing shockwave');
+    assert.equal(sosBall1.quickStepped, true, 'Ball marked dodged');
+    // Remove the ally Volt Ball before the next sub-check (or let the second blink's Volt Ball impact an enemy below)
+    sim.removeProjectile(allyVolts1[0]);
+
+    // Second threat inside the 1.0s cooldown does NOT blink
+    const hpBefore2 = ally.hp;
+    const sosBall2 = ballAt(sim, foe, ally.x, ally, 1.0, 20);
+    const evs2 = stepUntil(sim, 25, () => !alive(sim, sosBall2));
+    assert.equal(quickStepsOn(evs2, 0).length, 0, 'No second borrowed blink while on 1.0s CD');
+    assert.ok(ally.hp < hpBefore2, 'Hit while borrowed Quick Step is on cooldown');
+    ally.hp = ally.maxHp;
+
+    // Wait out the remaining 1.0s CD while Active SOS is still running -> blinks again and fires a 2-dmg Volt Ball!
+    fastboy.speedOfSoundTimer = 2.0;
+    stepUntil(sim, Math.ceil(QUICK_STEP_SOS_COOLDOWN_SEC / DT) + 5, () => (ally.sosAllyQuickStepCooldown ?? 0) <= 0);
+    assert.equal(ally.sosAllyQuickStepCooldown, 0, 'Borrowed CD ready again during Active SOS');
+    const allyX1 = ally.x;
+    ballAt(sim, foe, ally.x, ally, 1.5, 18);
+    const evs3 = stepUntil(sim, 40, () => ally.x !== allyX1);
+    assert.equal(quickStepsOn(evs3, 0).length, 1, 'Second borrowed blink fires once 1.0s CD is up');
+    const allyVolts2 = voltBallsOf(sim, 0);
+    assert.equal(allyVolts2.length, 1, 'Second borrowed blink also fires 1 Volt Ball');
+    assert.equal(allyVolts2[0].damage, VOLT_BALL_SOS_DAMAGE, 'Second ally Volt Ball spawns with 2 dmg');
+    assert.equal(sim.getState().quickStepWaves.length, 0, 'Still no shockwave');
+
+    // Fastboy SOS ends -> enters cramp: in-flight 2-dmg Volt Ball still deals 2 dmg, ally buff cleared immediately, NO cramp on ally
+    const voltInFlight = allyVolts2[0];
+    const enemyEffectiveHpBefore = f[1].hp + f[3].hp + f[3].hideArmor;
+    fastboy.speedOfSoundTimer = DT * 0.5;
+    stepTicks(sim, 1);
+    assert.equal(fastboy.speedOfSoundTimer, 0, 'Fastboy left Active SOS');
+    assert.ok(fastboy.sosCrampTimer > 0, 'Fastboy entered cramp');
+    assert.equal(ally.sosCrampTimer, 0, 'Ally receives NO cramp when SOS ends');
+    assert.equal(ally.sosAllyQuickStepCooldown, undefined, 'Borrowed cooldown cleared immediately on cramp entry');
+    assert.equal(sim.getState().fightersHud[ally.id].sosAllyQuickStepActive, false, 'HUD cleared immediately');
+    // Confirm the in-flight ally Volt Ball deals exactly 2 dmg on impact even after SOS ended
+    stepUntil(sim, 90, () => !alive(sim, voltInFlight));
+    assert.equal(enemyEffectiveHpBefore - (f[1].hp + f[3].hp + f[3].hideArmor), VOLT_BALL_SOS_DAMAGE, 'Ally Volt Ball deals 2 dmg on impact');
+    const afterX = ally.x;
+    const postBall = ballAt(sim, foe, ally.x, ally, 1.0, 20);
+    const postEvs = stepUntil(sim, 25, () => !alive(sim, postBall));
+    assert.equal(quickStepsOn(postEvs, 0).length, 0, 'No borrowed blink during Fastboy cramp');
+    assert.equal(ally.x, afterX, 'Ally did not blink during cramp');
+    report.push('lifecycle, 1.0s CD, Classic W preserved, 2-dmg Volt Ball, no shockwave/cramp');
+  }
+
+  // 2. Pure mobility copy: does NOT wipe/ascend enemy skeletons around ally
+  {
+    const { sim, f } = teamRig(['fastboy', 'skelly_belly', 'witch', 'boar'], 'classic');
+    const [fastboy, skelly, ally] = f;
+    fastboy.x = -4.0;
+    fastboy.speedOfSoundTimer = 2.0;
+    ally.x = 2.0;
+    ally.sosAllyQuickStepCooldown = 0;
+    // Spawn a walking skeleton near ally and a ball to trigger the borrowed blink
+    const ball = sim.spawnSkeletonBall(skelly);
+    ball.x = ally.x + 1.1;
+    ball.z = ally.z - 2.0;
+    ball.vx = 0;
+    const skel = (sim as unknown as { spawnSkeleton: (owner: number, x: number, z: number, source: 'q', raised: boolean, slot: number) => Skeleton }).spawnSkeleton(
+      skelly.id,
+      ally.x + 0.4,
+      ally.z - 0.8,
+      'q',
+      false,
+      0,
+    );
+    sim.removeProjectile(ball);
+    const triggerBall = ballAt(sim, skelly, ally.x, ally, 1.2, 20);
+    const allyX0 = ally.x;
+    const evs = stepUntil(sim, 30, () => ally.x !== allyX0);
+    assert.equal(quickStepsOn(evs, 0).length, 1, 'Ally blinked away from ball');
+    assert.equal(triggerBall.quickStepped, true);
+    assert.equal(skel.active, true, 'Borrowed Quick Step does NOT wipe nearby enemy skeletons');
+    assert.equal(evs.filter((e) => e.type === 'heaven_ascension' || e.type === 'quick_step_zap').length, 0, 'No skeleton ascension or zap');
+    assert.equal(sim.getState().quickStepWaves.length, 0, 'No shockwave');
+    report.push('no skeleton wipe/wave');
+  }
+
+  // 3. Safe interrupt guards: skips dead, stunned, knockback, Cat Leap, God's Hand startup, Sunray, Hellfire, Tentacle Slap
+  {
+    const assertSkipped = (label: string, lineup: Lineup, setup: (sim: Sim, f: FighterState[]) => void) => {
+      const { sim, f } = teamRig(lineup, 'classic');
+      const [fastboy, foe, ally] = f;
+      fastboy.x = -4.0;
+      fastboy.speedOfSoundTimer = 2.5;
+      ally.x = 2.0;
+      ally.sosAllyQuickStepCooldown = 0;
+      setup(sim, f);
+      const startX = ally.x;
+      ballAt(sim, foe, ally.x, ally, 0.9, 20);
+      const evs = stepTicks(sim, 8);
+      assert.equal(quickStepsOn(evs, 0).length, 0, `${label}: borrowed blink skipped`);
+      assert.equal(ally.sosAllyQuickStepCooldown ?? 0, 0, `${label}: borrowed CD not spent`);
+      if (ally.knockbackTimer <= 0) assert.equal(ally.x, startX, `${label}: position not blinked`);
+    };
+
+    assertSkipped('dead', ['fastboy', 'witch', 'cat', 'boar'], (_sim, f) => {
+      f[2].hp = 0;
+    });
+    assertSkipped('stunned', ['fastboy', 'witch', 'cat', 'boar'], (sim, f) => {
+      sim.stun(f[2], 1.0, f[2].x, f[2].z);
+    });
+    assertSkipped('knockback', ['fastboy', 'witch', 'cat', 'boar'], (_sim, f) => {
+      f[2].knockbackTimer = 0.4;
+      f[2].knockbackFromX = f[2].x;
+      f[2].knockbackTargetX = f[2].x + 2;
+    });
+    assertSkipped('Cat Leap', ['fastboy', 'witch', 'cat', 'boar'], (sim, f) => {
+      f[2].ultCooldown = 0;
+      stepTicks(sim, 1, { 2: CAST_E });
+      assert.ok(f[2].jumpTimer > 0, 'Cat is leaping');
+    });
+    assertSkipped("God's Hand startup", ['fastboy', 'witch', 'gods_knight', 'boar'], (sim, f) => {
+      f[2].ultCooldown = 0;
+      stepTicks(sim, 1, { 2: CAST_E });
+      const hand = sim.skillEntities.findActiveByOwnerAndSkill(f[2].id, 'gods_hand', true);
+      assert.ok(hand && hand.state === 'startup', "God's Hand in startup");
+    });
+    assertSkipped('Sunray channel', ['fastboy', 'witch', 'sun', 'boar'], (sim, f) => {
+      f[2].ultCooldown = 0;
+      stepTicks(sim, 1, { 2: CAST_E });
+      assert.ok(f[2].sunrayTimer > 0, 'Sun is channelling Sunray');
+    });
+    assertSkipped('Hellfire cast', ['fastboy', 'witch', 'demzo', 'boar'], (sim, f) => {
+      f[2].ultCooldown = 0;
+      stepTicks(sim, 1, { 2: CAST_E });
+      assert.ok(f[2].demzoHellfireCastTimer > 0, 'Demzo is casting Hellfire');
+    });
+    assertSkipped('Tentacle Slap extending', ['fastboy', 'witch', 'hentopius', 'boar'], (sim, f) => {
+      f[2].ultCooldown = 0;
+      stepTicks(sim, 1, { 2: CAST_E });
+      const slap = sim.skillEntities.findActiveByOwnerAndSkill(f[2].id, 'tentacle_slap', true);
+      assert.ok(slap && slap.state === 'extending', 'Hentopius Tentacle Slap extending');
+    });
+    report.push('8 interrupt guards verified');
+  }
+
+  // 4. Immediate cleanup on Fastboy KO & cancel, plus slot-order symmetry (Fastboy in slot 0 vs slot 2)
+  {
+    // KO cleanup
+    const { sim, f } = teamRig(['fastboy', 'witch', 'cat', 'boar'], 'classic');
+    const [fastboy, foe, ally] = f;
+    fastboy.speedOfSoundTimer = 2.0;
+    ally.sosAllyQuickStepCooldown = 0;
+    knockOut(sim, fastboy, foe);
+    assert.equal(fastboy.speedOfSoundTimer, 0, 'KO clears Fastboy speedOfSoundTimer');
+    assert.equal(ally.sosAllyQuickStepCooldown, undefined, 'KO immediately clears ally borrowed Quick Step');
+    assert.equal(sim.getState().fightersHud[ally.id].sosAllyQuickStepActive, false, 'HUD cleared on Fastboy KO');
+    const ball = ballAt(sim, foe, ally.x, ally, 1.0, 20);
+    const evs = stepUntil(sim, 25, () => !alive(sim, ball));
+    assert.equal(quickStepsOn(evs, 0).length, 0, 'No borrowed blink after Fastboy KO');
+
+    // Cancel cleanup (speedOfSoundTimer cleared externally)
+    const cancelRig = teamRig(['fastboy', 'witch', 'cat', 'boar'], 'classic');
+    cancelRig.f[0].speedOfSoundTimer = 2.0;
+    cancelRig.f[2].sosAllyQuickStepCooldown = 0;
+    cancelRig.f[0].speedOfSoundTimer = 0;
+    stepTicks(cancelRig.sim, 1);
+    assert.equal(cancelRig.f[2].sosAllyQuickStepCooldown, undefined, 'Cancel immediately clears ally tracker');
+    assert.equal(cancelRig.sim.getState().fightersHud[2].sosAllyQuickStepActive, false, 'HUD cleared on cancel');
+
+    // Slot-order symmetry: Fastboy in slot 2 expiring on this exact tick still blocks slot 0 ally on that same tick
+    const symRig = teamRig(['cat', 'witch', 'fastboy', 'boar'], 'classic');
+    const [catSlot0, foeB, fastboySlot2] = symRig.f;
+    fastboySlot2.x = -4.0;
+    fastboySlot2.speedOfSoundTimer = DT * 0.5;
+    catSlot0.x = 2.0;
+    catSlot0.sosAllyQuickStepCooldown = 0;
+    ballAt(symRig.sim, foeB, catSlot0.x, catSlot0, 0.5, 20);
+    const symEvs = stepTicks(symRig.sim, 1);
+    assert.equal(fastboySlot2.speedOfSoundTimer, 0, 'Fastboy slot 2 expired on this tick');
+    assert.equal(catSlot0.sosAllyQuickStepCooldown, undefined, 'Slot 0 ally cleared on same tick');
+    assert.equal(quickStepsOn(symEvs, 0).length, 0, 'Slot 0 ally did not blink on expiry tick');
+    report.push('KO/cancel/slot-order cleanup');
+  }
+
+  // 5. Dynamic bounds safety: 1.0x and 0.8x Deathmatch 2v2 wall flips for BOTH Fastboy and ally
+  {
+    for (const deathmatch of [false, true] as const) {
+      for (const side of [-1, 1] as const) {
+        for (let seed = 1; seed <= 8; seed++) {
+          const sim = new GameSimulation(['fastboy', 'witch', 'cat', 'boar'], { seed: seed * 101, deathmatch });
+          sim.reset(['fastboy', 'witch', 'cat', 'boar'], 'playing', 'classic');
+          if (deathmatch) {
+            (sim.getState() as { timeRemaining: number }).timeRemaining = DT;
+            stepTicks(sim, Math.ceil(2.0 / DT));
+          }
+          const bounds = getCourtBounds(sim.getState());
+          if (deathmatch) assert.ok(bounds.isDeathmatch && Math.abs(bounds.widthScale - 0.8) < 1e-6, '0.8x Deathmatch bounds active');
+          const [fastboy, foe, ally] = [0, 1, 2].map((s) => sim.getFighterById(s));
+          fastboy.x = side > 0 ? bounds.playerMaxX - 0.2 : bounds.playerMinX + 0.2;
+          ally.x = 0;
+          fastboy.speedOfSoundTimer = 2.0;
+          fastboy.quickStepArmed = true;
+          ally.sosAllyQuickStepCooldown = 0;
+          // Test Fastboy near wall first
+          const fbFrom = fastboy.x;
+          ballAt(sim, foe, fastboy.x, fastboy, 1.0, 20);
+          stepUntil(sim, 20, () => fastboy.x !== fbFrom);
+          assert.ok(fastboy.x >= bounds.playerMinX - 1e-9 && fastboy.x <= bounds.playerMaxX + 1e-9, `Fastboy inside bounds (dm=${deathmatch})`);
+          assert.equal(Math.sign(fastboy.x - fbFrom), -side, `Fastboy flipped away from wall (dm=${deathmatch})`);
+          close(Math.abs(fastboy.x - fbFrom), QUICK_STEP_DODGE_DIST, 'Fastboy full blink distance', 1e-6);
+
+          // Test Ally near wall (clear of Fastboy's lane)
+          fastboy.x = 0;
+          ally.x = side > 0 ? bounds.playerMaxX - 0.15 : bounds.playerMinX + 0.15;
+          ally.sosAllyQuickStepCooldown = 0;
+          const allyFrom = ally.x;
+          ballAt(sim, foe, ally.x, ally, 1.0, 20);
+          stepUntil(sim, 20, () => ally.x !== allyFrom);
+          assert.ok(ally.x >= bounds.playerMinX - 1e-9 && ally.x <= bounds.playerMaxX + 1e-9, `Ally inside bounds (dm=${deathmatch})`);
+          assert.equal(Math.sign(ally.x - allyFrom), -side, `Ally flipped away from wall (dm=${deathmatch})`);
+          close(Math.abs(ally.x - allyFrom), QUICK_STEP_DODGE_DIST, 'Ally full blink distance', 1e-6);
+        }
+      }
+    }
+    report.push('1.0x & 0.8x Deathmatch wall flips');
+  }
+
+  // 6. 2v2 AI + deterministic snapshot replay with Active SOS ally synergy
+  {
+    const run = (sim: Sim) => {
+      sim.reset(['fastboy', 'fastboy', 'cat', 'gods_knight'], 'playing', 'classic');
+      sim.getFighterById(0).ultCooldown = 0;
+      sim.getFighterById(1).ultCooldown = 0;
+      const digests: string[] = [];
+      for (let t = 0; t < 360; t++) {
+        const st = sim.getState();
+        if (st.status !== 'playing') break;
+        const inputs = [0, 1, 2, 3].map((slot) => computeSlotAiInput(st, slot, DT, 'sweaty'));
+        for (const inp of inputs) {
+          assert.ok(Number.isFinite(inp.moveX), `Finite AI moveX at tick ${t}`);
+        }
+        sim.stepWithInputs(inputs, DT);
+        const evs = sim.drainEvents();
+        for (const f of sim.getState().fighters) {
+          assert.ok(Number.isFinite(f.x) && Number.isFinite(f.wCooldown), `Finite fighter state at tick ${t}`);
+          if (f.sosAllyQuickStepCooldown !== undefined) {
+            assert.ok(Number.isFinite(f.sosAllyQuickStepCooldown), `Finite ally CD at tick ${t}`);
+          }
+        }
+        digests.push(digestOf(sim, evs));
+      }
+      return digests;
+    };
+    const shared = new GameSimulation(['cat', 'boar', 'witch', 'sun']);
+    const d1 = run(new GameSimulation(['fastboy', 'fastboy', 'cat', 'gods_knight']));
+    const d2 = run(shared);
+    assertSameRun(d1, d2, '2v2 Fastboy mirror fresh vs reset');
+
+    // Mid-Active-SOS snapshot round-trip
+    const host = teamRig(['fastboy', 'witch', 'cat', 'boar'], 'classic');
+    host.f[0].speedOfSoundTimer = 2.0;
+    host.f[2].sosAllyQuickStepCooldown = 0.6;
+    const snap = JSON.parse(JSON.stringify(host.sim.exportSnapshot())) as ReturnType<Sim['exportSnapshot']>;
+    const guest = new GameSimulation(['fastboy', 'witch', 'cat', 'boar']);
+    guest.applySnapshot(snap);
+    close(guest.getFighterById(2).sosAllyQuickStepCooldown ?? -1, 0.6, 'Snapshot preserves sosAllyQuickStepCooldown', 1e-6);
+    assert.equal(guest.getState().fightersHud[2].sosAllyQuickStepActive, true, 'Snapshot HUD preserves sosAllyQuickStepActive');
+    report.push('2v2 AI & snapshot replays bit-identical');
+  }
+
+  void QUICK_STEP_COOLDOWN_SEC;
+  void SOS_CHANNEL_MAX_SEC;
+  void SOS_CRAMP_SEC;
+  void VOLT_BALL_DAMAGE;
+  void VOLT_BALL_SOS_DAMAGE;
   return report.join('; ');
 }

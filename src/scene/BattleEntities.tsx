@@ -73,15 +73,15 @@ export type OverheadPlateProjectHandler = (
   /** Rage damage shield left (0 = no bar) */
   shield: number,
   shieldMax: number,
-  /** Fastboy's Speed of Sound helper ("HOLD 1.2s" / "HOLD AT LEAST 1 SECOND"), or null */
+  /** Fastboy's Speed of Sound helper ("HOLD 1.2s" / "HOLD AT LEAST 1 SECOND") or 2v2 ally Quick Step helper, or null */
   hold: string | null,
-  /** 'charge' = still under the minimum hold, 'ready' = past it, 'warn' = let go too early */
+  /** 'charge' = under min hold, 'ready' = past min hold, 'warn' = too early, 'quickstep' = ally Quick Step ready, 'quickstep-cd' = ally Quick Step CD */
   holdKind: OverheadHoldKind | null,
   /** How the caption is dressed: null = the usual gag pill */
   captionTone: OverheadCaptionTone | null,
 ) => void;
 
-export type OverheadHoldKind = 'charge' | 'ready' | 'warn';
+export type OverheadHoldKind = 'charge' | 'ready' | 'warn' | 'quickstep' | 'quickstep-cd';
 
 /** Skelly Belly's Requiem barks: 'aura' = raising / commanding, 'awkward' = aura farming for nobody */
 export type OverheadCaptionTone = 'aura' | 'awkward';
@@ -184,6 +184,7 @@ function SceneOverlayProjector({
           ev.type === 'dodge' ||
           ev.type === 'ink_stack' ||
           ev.type === 'speed_of_sound' ||
+          ev.type === 'sos_ally_quick_step' ||
           ev.type === 'soul_eat' ||
           ev.type === 'sunray_gulp_start' ||
           ev.type === 'sunray_gulp_tick' ||
@@ -220,6 +221,7 @@ function SceneOverlayProjector({
     const state = session.simulation.getState();
     const tipsLevel = gameSettings.getSnapshot().tipsLevel;
     const allowHold = shouldShowOverheadTip('hold_prompt', tipsLevel);
+    const allowAllyBuffHelper = shouldShowOverheadTip('ally_buff_helper', tipsLevel);
     const allowSkillDenied = shouldShowOverheadTip('skill_denied', tipsLevel);
     const allowFunny = shouldShowOverheadTip('cramp_gag', tipsLevel);
     const allowTaunt = shouldShowOverheadTip('taunt_bubble', tipsLevel);
@@ -270,22 +272,30 @@ function SceneOverlayProjector({
           caption = witchRitualQuote(fighter.witchRitualTime);
         }
 
-        const hold = allowHold
-          ? fighter.sosChanneling
+        const hud = state.fightersHud[slot];
+        const allyStepBuff = allowAllyBuffHelper && fighter.hp > 0 && hud?.sosAllyQuickStepActive === true;
+        const hold =
+          allowHold && fighter.sosChanneling
             ? `HOLD ${fighter.sosCharge.toFixed(1)}s`
-            : fighter.sosTooShortTimer > 0
+            : allowHold && fighter.sosTooShortTimer > 0
               ? `HOLD AT LEAST ${SOS_MIN_CHANNEL_SEC} SECOND`
-              : null
-          : null;
-        const holdKind: OverheadHoldKind | null = allowHold
-          ? fighter.sosChanneling
+              : allyStepBuff
+                ? hud.sosAllyQuickStepCooldown <= 0.01
+                  ? '⚡ AUTO-DODGE READY'
+                  : `⚡ STEP CD ${hud.sosAllyQuickStepCooldown.toFixed(1)}s`
+                : null;
+        const holdKind: OverheadHoldKind | null =
+          allowHold && fighter.sosChanneling
             ? fighter.sosCharge >= SOS_MIN_CHANNEL_SEC
               ? 'ready'
               : 'charge'
-            : fighter.sosTooShortTimer > 0
+            : allowHold && fighter.sosTooShortTimer > 0
               ? 'warn'
-              : null
-          : null;
+              : allyStepBuff
+                ? hud.sosAllyQuickStepCooldown <= 0.01
+                  ? 'quickstep'
+                  : 'quickstep-cd'
+                : null;
 
         onProjectOverhead(
           slot,

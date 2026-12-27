@@ -11,7 +11,7 @@ export const SUN_ORB_COOLDOWN_SEC = 1.0;
  * W Solar Wind: armed like the Divine Aegis. The first enemy ball to enter the field sets it
  * off for SOLAR_WIND_DURATION_SEC; the cooldown starts when the wind dies down.
  */
-export const SOLAR_WIND_COOLDOWN_SEC = 2.5;
+export const SOLAR_WIND_COOLDOWN_SEC = 3.0;
 export const SOLAR_WIND_DURATION_SEC = 3.0;
 /** Field radius around Sun's center */
 export const SOLAR_WIND_RADIUS = 3.0;
@@ -42,11 +42,11 @@ export const SOLAR_WIND_SHRINK_MULT = 0.85;
  * half-size, in court units) burns it up on the spot and it is gone. A Winion eyeball
  * burns on its very first shrink; a standard ball after 5 (1.25s in the wind).
  */
-export const SOLAR_WIND_BURN_SIZE = 0.22;
+export const SOLAR_WIND_BURN_SIZE = 0.25;
 
-/** E Sunray: a steerable beam; cooldown starts when Sunray ends (3.0s channel + 6.0s CD = 9.0s cycle) */
+/** E Sunray: a steerable beam; cooldown starts when Sunray ends (3.0s channel + 5.0s CD = 8.0s cycle) */
 export const SUNRAY_COOLDOWN_SEC = 5.0;
-export const SUNRAY_DURATION_SEC = 4.0;
+export const SUNRAY_DURATION_SEC = 2.5;
 /** Earliest time (s) after casting Sunray that pressing E again can cancel it */
 export const SUNRAY_CANCEL_DELAY_SEC = 1.0;
 /** Cosmetic: how long the beam takes to shrink back into Sun's mouth when Sunray ends */
@@ -63,19 +63,23 @@ export const SUNRAY_TICK_SEC = 0.25;
  */
 export const SUNRAY_TICK_DAMAGE = 3;
 export const SUNRAY_TICK_DAMAGE_INCREMENT = 1;
-export const SUNRAY_STEER_SPEED = 7.0;
+export const SUNRAY_STEER_SPEED = 6.5;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */
 export const SUNRAY_HALF_WIDTH = 0.75;
 /** How far in front of Sun's center the beam starts (his hands) */
 export const SUNRAY_MUZZLE_OFFSET = 0.42;
 /**
- * Beam length from Sun's center to the drawn tip. The hitbox is the drawn beam
- * (a rounded capsule), so damage matches the animation. The baselines are 12.4
- * apart, so a Sun standing mid-court only reaches about 3.3 to either side of its
- * own x on the far baseline: the far edges are out of range and a warrior there
- * can hide. Steering is unchanged (the lane still sweeps the whole width).
+ * Beam length from Sun's center to the drawn tip, on the 1v1 court. The hitbox is the drawn
+ * beam (a rounded capsule), so damage matches the animation. Read it through getSunrayLength
+ * (deathmatch.ts), which fits it to the match's court: the wider 2v2 court and the smaller
+ * Deathmatch one.
  */
-export const SUNRAY_LENGTH = 12.2;
+export const BASE_SUNRAY_LENGTH = 12.0;
+/**
+ * How much of the court's change in size the beam follows (0 = none, 1 = all of it): the court's
+ * diagonal over the 1v1 court's, so at 0.5 a court 20% smaller trims the beam 10%.
+ */
+export const SUNRAY_COURT_SCALE_FACTOR = 0.5;
 /**
  * A blocked Sunray (Divine Aegis, Flick, Winion) is knocked just off the blocker - its lane
  * slides away until the beam clears their body by SUNRAY_BLOCK_CLEARANCE - in a quick

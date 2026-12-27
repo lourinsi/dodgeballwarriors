@@ -40,11 +40,10 @@ import {
 } from './constants/demzo_skills';
 import { CAT_YARN_PATCH_LOB_DURATION_SEC } from './constants/cat_skills';
 import { SKULL_BURN_SEC } from './constants/skelly_belly_skills';
-import type { CourtGeometry } from '../court';
 import type { GameSimulation } from '../simulation';
 import type { ArmedSkillHooks, FighterState, Projectile, Skeleton, WarriorDefinition } from '../types';
 import { resolveClosestEnemy } from '../combatHooks';
-import { closestPointOnSunray, fighterSunrayBeam, type SunrayBeam } from './sunray';
+import { closestPointOnSunray, fighterSunrayBeam, type SunrayBeam, type SunrayCourt } from './sunray';
 
 /** Demzo's wide-open mouth offset in unscaled rig space (scales with `siphonScale`) */
 export const DEMZO_MOUTH_LOCAL_Y = 0.95;
@@ -142,7 +141,7 @@ export function findSunrayGulpTarget(
   range = SIPHON_RANGE,
   /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2) */
   courtHalfWidth: number = ARENA_HALF_WIDTH,
-  court?: Pick<CourtGeometry, 'halfWidth' | 'halfLength' | 'p1BaselineZ' | 'lengthScale'>,
+  court?: SunrayCourt,
 ): { grabX: number; grabZ: number } | null {
   if (opponent.sunrayTimer <= 0 || opponent.hp <= 0) return null;
   const full = fighterSunrayBeam(opponent, fighter, courtHalfWidth, court);
@@ -450,7 +449,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     name: 'Ember Toss',
     attackType: 'projectile',
     shortLabel: 'Ember',
-    description: `Throws a burning ember (15 dmg). ${DEMZO_EMBER_COOLDOWN_SEC}s cooldown.`,
+    description: `Throws a burning ember (${STANDARD_ATTACK_DAMAGE} dmg). ${DEMZO_EMBER_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: fireEmber,
   canPrimary: canCastEmber,

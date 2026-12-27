@@ -8,6 +8,7 @@ import {
   ARENA_HALF_WIDTH,
   DOUBLE_SHOT_DELAY_SEC,
   FIGHTER_RADIUS,
+  SIMULATION_STEP_SEC,
   STANDARD_ATTACK_SPEED,
   ULT_WINION_ABSORB,
 } from '../constants';
@@ -55,7 +56,7 @@ import {
   SOS_CHANNEL_SPEED_MULT,
   SOS_Q_SPEED,
 } from '../warriors/constants/fastboy_skills';
-import { HELLFIRE_GUARD_ABSORB } from '../warriors/constants/demzo_skills';
+import { HELLFIRE_GUARD_ABSORB, SIPHON_COOLDOWN_SEC } from '../warriors/constants/demzo_skills';
 import {
   GK_DEFLECT_SPEED_MULT,
   GK_PARRY_BASE_DEG,
@@ -104,7 +105,7 @@ import { getWarriorDefinition, getWarriorLoadout } from '../warriors/registry';
 import { requiemInEffect } from '../warriors/skellyBelly';
 import { STANDARD_LEAP_DURATION_SEC } from '../warriors/standardKit';
 import { tentacleWhipEndZ, tentacleWhipStartZ } from '../warriors/tentacle';
-import { sunrayBeam, sunrayHitsBody, sunrayTickDamage } from '../warriors/sunray';
+import { sunrayHitsBody, sunrayLaneBeam, sunrayTickDamage } from '../warriors/sunray';
 import { ownerSlotOf } from '../teams';
 
 // =====================================================================================
@@ -611,18 +612,39 @@ export function yarnPatchLane(p: Readonly<YarnPatchRead>): TimedLane {
   return { a: p.a, b: p.b, from: p.from, to: p.to, cost: YARN_PATCH_TICK_COST, tick: CAT_YARN_PATCH_TICK_SEC, soft: true };
 }
 
+/** The lanes of incoming balls ([from, to]) as the steering keeps out of them */
+export type BallLanes = ReadonlyArray<readonly [number, number]>;
+
+/** Walking from `x` to `to` means stepping into one of these lanes (one we already stand in does not count) */
+export function laneInTheWay(lanes: BallLanes, x: number, to: number): boolean {
+  return lanes.some(([a, b]) => (to > x ? a >= x && a < to : b <= x && b > to));
+}
+
+/**
+ * The nearer of two ways out (`left` / `right`) that stays on the court (`lo`..`hi`), or the other one when a ball
+ * is coming down the near way and not that one. Null: neither is on the court
+ */
+function wayOut(left: number, right: number, fromX: number, lo: number, hi: number, lanes: BallLanes): number | null {
+  if (left < lo || right > hi) return left >= lo ? left : right <= hi ? right : null;
+  const [near, far] = Math.abs(fromX - left) <= Math.abs(fromX - right) ? [left, right] : [right, left];
+  return laneInTheWay(lanes, fromX, near) && !laneInTheWay(lanes, fromX, far) ? far : near;
+}
+
 /**
  * Free movement around a Yarn Patch: a spot we want inside it moves out to its nearer edge
- * that stays on the court (`lo`..`hi`), the one on our side first
+ * that stays on the court (`lo`..`hi`), the one on our side first, unless a ball in `lanes` is
+ * coming down that way (wayOut)
  */
-export function yarnPatchExitX(p: Readonly<YarnPatchRead>, fromX: number, x: number, lo: number, hi: number): number {
+export function yarnPatchExitX(
+  p: Readonly<YarnPatchRead>,
+  fromX: number,
+  x: number,
+  lo: number,
+  hi: number,
+  lanes: BallLanes = [],
+): number {
   if (x <= p.a || x >= p.b) return x;
-  const left = p.a - 0.25;
-  const right = p.b + 0.25;
-  const leftOk = left >= lo;
-  const rightOk = right <= hi;
-  if (leftOk && (!rightOk || Math.abs(fromX - left) <= Math.abs(fromX - right))) return left;
-  return rightOk ? right : x;
+  return wayOut(p.a - 0.25, p.b + 0.25, fromX, lo, hi, lanes) ?? x;
 }
 
 /**
@@ -672,14 +694,16 @@ export function mudPuddleLane(p: Readonly<MudPuddleRead>): TimedLane {
 }
 
 /** Nearest dry spot outside an enemy Mud Puddle that stays within `lo`..`hi` */
-export function mudPuddleExitX(p: Readonly<MudPuddleRead>, fromX: number, x: number, lo: number, hi: number): number {
+export function mudPuddleExitX(
+  p: Readonly<MudPuddleRead>,
+  fromX: number,
+  x: number,
+  lo: number,
+  hi: number,
+  lanes: BallLanes = [],
+): number {
   if (x <= p.a || x >= p.b) return x;
-  const left = p.a - 0.2;
-  const right = p.b + 0.2;
-  const leftOk = left >= lo;
-  const rightOk = right <= hi;
-  if (leftOk && (!rightOk || Math.abs(fromX - left) <= Math.abs(fromX - right))) return left;
-  return rightOk ? right : x;
+  return wayOut(p.a - 0.2, p.b + 0.2, fromX, lo, hi, lanes) ?? x;
 }
 
 /**
@@ -723,6 +747,18 @@ export function witchRitualRestX(
   return rightOk ? right : Math.max(lo, Math.min(hi, me.x));
 }
 
+/** The initiative (hasInitiative) changes hands this often */
+const INITIATIVE_SEC = 3.0;
+
+/**
+ * Two fighters who each hold a skill back because of the other's (a Sunray, and the God's Hand waiting for it)
+ * would sit on both all match. So one of the two always has the initiative, and that one stops waiting. They take
+ * turns by the match clock, so both sides agree on whose turn it is.
+ */
+export function hasInitiative(tick: number, team: Team): boolean {
+  return Math.floor((tick * SIMULATION_STEP_SEC) / INITIATIVE_SEC) % 2 === team;
+}
+
 /** What a God's Hand cast right now would do (godsHandPlan) */
 export interface GodsHandPlan {
   /**
@@ -740,7 +776,10 @@ export interface GodsHandPlan {
 const HAND_CATCH_SLACK_SEC = 0.2;
 /** A Sun whose Sunray is back within this long is about to root himself: no free throws, the hand waits for the beam */
 const HAND_WAITS_FOR_BEAM_SEC = 3;
-/** ...unless we are this many HP behind him: he stays out of his beam while it is ready, so we have to move first */
+/**
+ * ...unless we are this many HP behind him, or have the initiative (hasInitiative): he stays out of his beam
+ * while it is ready, so we have to move first
+ */
 const HAND_WAIT_MAX_HP_BEHIND = 15;
 
 /**
@@ -812,6 +851,7 @@ export function godsHandPlan(state: Readonly<GameState>, team: Team): GodsHandPl
     loadoutOf(foe).E === 'sunray' &&
     foe.sunrayTimer <= 0 &&
     foe.ultCooldown <= HAND_WAITS_FOR_BEAM_SEC &&
+    !hasInitiative(state.tick, team) &&
     state.fighters[team].hp + HAND_WAIT_MAX_HP_BEHIND >= foe.hp;
   return { windowOpen, worthCasting: !soaked && (windowOpen || (staysUnder && !waitsForBeam)), slack };
 }
@@ -1022,6 +1062,80 @@ export function slapEscapeSpot(
   }
   if (!inLane) return null;
   return me.x >= lane ? lane + laneHalf + 0.1 : lane - laneHalf - 0.1;
+}
+
+/** A fighter's idle side-to-side stroll (units, about -1.5..1.5): slow, uneven, and never in step with another's */
+export function strollOffset(tick: number, fighterId: number): number {
+  return Math.sin(tick * 0.041 + fighterId * 1.9) * 1.08 + Math.cos(tick * 0.019) * 0.42;
+}
+
+/** The Classic reload spot strolls: this much further out on average, and by this share of strollOffset */
+const RELOAD_STROLL_OUT = 0.6;
+const RELOAD_STROLL_SHARE = 0.6;
+
+/**
+ * Classic, while the throws reload: a spot out of the opponent's lane, on our usual side of them unless a wall is
+ * there. It strolls: at a fixed distance, two fighters who had both backed off to it stood frozen, facing each
+ * other, until the next throw was ready.
+ */
+export function classicReloadX(
+  me: Readonly<FighterState>,
+  foeX: number,
+  foeRadius: number,
+  tick: number,
+  minX: number,
+  maxX: number,
+): number {
+  const distance = me.radius + foeRadius + 1.05;
+  let side = me.team === 0 ? -1 : 1;
+  const x = foeX + side * distance;
+  if (x < minX + 0.5 || x > maxX - 0.5) side = -side;
+  return foeX + side * (distance + RELOAD_STROLL_OUT + strollOffset(tick, me.id) * RELOAD_STROLL_SHARE);
+}
+
+/** Waiting beside a patch (besidePatchX): this far from its edge at the least, and by this share of strollOffset further out */
+const PATCH_WAIT_GAP = 0.25;
+const PATCH_WAIT_STROLL_SHARE = 0.5;
+
+/**
+ * Classic: the spot we want (`x`) lies in or beyond a Yarn Patch or Mud Puddle (`p`) beside us. Where to wait for it to
+ * go: on our side of it, strolling. (At its edge, two fighters it kept apart stood still until it was gone.) Null:
+ * nothing in the way, we stand in it (the way out comes first), or a wall leaves no room to wait there
+ */
+export function besidePatchX(
+  p: Readonly<{ a: number; b: number }> | null,
+  me: Readonly<FighterState>,
+  x: number,
+  tick: number,
+  minX: number,
+  maxX: number,
+): number | null {
+  if (p === null || (me.x > p.a && me.x < p.b)) return null;
+  const side = me.x >= p.b ? 1 : -1;
+  const edge = side > 0 ? p.b : p.a;
+  const room = side > 0 ? maxX - 0.35 - edge : edge - (minX + 0.35);
+  if ((x - edge) * side >= 0 || room < PATCH_WAIT_GAP) return null;
+  const out = PATCH_WAIT_GAP + PATCH_WAIT_STROLL_SHARE * (1.5 + strollOffset(tick, me.id));
+  return edge + side * Math.min(room, out);
+}
+
+/**
+ * Classic, with a throw ready: one of `fences` (a Yarn Patch, a Mud Puddle, Hellfire columns) keeps us at `x` from
+ * lining up on the opponent (within `reach` of `foeX`) for `backIn` seconds or longer. The throw is back by then, so
+ * nothing is gained by saving it: two fighters penned in on different sides both stood there with their throws ready.
+ */
+export function pennedIn(
+  fences: ReadonlyArray<Readonly<{ a: number; b: number; to: number }> | null>,
+  x: number,
+  foeX: number,
+  reach: number,
+  backIn: number,
+): boolean {
+  if (Math.abs(foeX - x) <= reach) return false;
+  const spot = foeX + Math.sign(x - foeX) * reach;
+  const lo = Math.min(x, spot);
+  const hi = Math.max(x, spot);
+  return fences.some((f) => f !== null && f.to >= backIn && Math.max(f.a, lo) < Math.min(f.b, hi));
 }
 
 /** The teacher's steering eases this share of the way to the wanted speed each tick in an emergency */
@@ -1587,7 +1701,7 @@ export function sunrayBlockerWillExpireBeforeBreak(
   const sun = state.fighters[team];
   const enemyTeam: Team = team === 0 ? 1 : 0;
   const court = aiCourtOf(state);
-  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, targetX, null, court.halfWidth, court);
+  const beam = sunrayLaneBeam(sun, targetX, court);
   let blockers = 0;
   for (const winion of state.winions) {
     if (!winion.active || winion.ownerTeam !== enemyTeam || !sunrayHitsBody(beam, winion.x, winion.z, winion.radius)) {
@@ -2112,6 +2226,81 @@ export function rootPunishIn(state: Readonly<GameState>, foe: Readonly<FighterSt
  */
 export function rootPunishHorizon(foe: Readonly<FighterState>): number {
   return loadoutOf(foe).E === 'gods_hand' ? SUNRAY_CANCEL_DELAY_SEC : SUNRAY_DURATION_SEC;
+}
+
+/**
+ * Does `foe`'s root punish, `punishIn` seconds away (rootPunishIn), keep a Sun out of his Sunray for now? Not a
+ * God's Hand while we have the initiative: it is being saved for this very beam (godsHandPlan), and one of the two
+ * has to move first.
+ */
+export function rootPunishWait(foe: Readonly<FighterState>, punishIn: number, tick: number, team: Team): boolean {
+  if (punishIn >= rootPunishHorizon(foe)) return false;
+  return !(loadoutOf(foe).E === 'gods_hand' && hasInitiative(tick, team));
+}
+
+/**
+ * Seconds until `foe`'s Soul Siphon can grab a Sunray (0: ready, or armed; its cooldown only starts once he has
+ * digested). Infinity: he has none
+ */
+export function siphonReadyIn(foe: Readonly<FighterState>): number {
+  if (loadoutOf(foe).W !== 'soul_siphon') return Infinity;
+  if (foe.demzoSiphonArmed || foe.demzoGulpingSunray) return 0;
+  const back = foe.demzoDigestTimer > 0 ? foe.demzoDigestTimer + SIPHON_COOLDOWN_SEC : foe.wCooldown;
+  return Math.max(0, back, abilityLockTime(foe));
+}
+
+/**
+ * A Soul Siphon back sooner than this keeps a Sun out of his Sunray. It grabs the beam at any HP and drinks it to
+ * the end: healing and growing on it, with both of them rooted there and no way to drop it any more. So he beams
+ * while it is spent, for as long as he must hold the beam and a tick...
+ */
+export const SIPHON_BEAM_WAIT_SEC = SUNRAY_CANCEL_DELAY_SEC + SUNRAY_TICK_SEC;
+/** ...and drops it this long before the Siphon is back */
+export const SIPHON_BEAM_DROP_SEC = 0.15;
+
+/** One side of two Sunrays burning each other: when its beam KOs `hp` (Infinity: it ends first), and what it deals */
+function sunrayBurn(hp: number, stacks: number, nextTick: number, left: number): { koIn: number; damage: number } {
+  let damage = 0;
+  for (let t = nextTick, s = stacks; t <= left + 1e-6; t += SUNRAY_TICK_SEC, s++) {
+    damage += sunrayTickDamage(s);
+    if (damage >= hp) return { koIn: t, damage };
+  }
+  return { koIn: Infinity, damage };
+}
+
+/**
+ * Sun against Sun, both rooted in each other's Sunray (ours running, or cast now; `foeLeft`: seconds theirs still
+ * has): does ours win the race? Every tick burns harder than the last, so from even HP whoever started first does.
+ * The other would only stand there until he drops: he is better off stepping out of the beam.
+ */
+export function winsSunrayRace(me: Readonly<FighterState>, foe: Readonly<FighterState>, foeLeft: number): boolean {
+  const beaming = me.sunrayTimer > 0;
+  const ours = sunrayBurn(
+    foe.hp,
+    foe.sunrayStacks,
+    beaming ? me.sunrayTickTimer : SUNRAY_TICK_SEC,
+    beaming ? me.sunrayTimer : SUNRAY_DURATION_SEC,
+  );
+  const theirTick = Math.max(0, Math.min(SUNRAY_TICK_SEC, foe.sunrayTickTimer));
+  const theirs = sunrayBurn(me.hp, me.sunrayStacks, theirTick, foeLeft);
+  if (ours.koIn !== Infinity || theirs.koIn !== Infinity) return ours.koIn < theirs.koIn - 1e-6;
+  return ours.damage > theirs.damage;
+}
+
+/**
+ * Sun against Sun: hold our Sunray for now? With theirs out (`foeLeft` seconds to go), we answer it only in a race
+ * ours wins. With theirs ready too, only the one with the initiative beams, so they never both root themselves in
+ * the other's beam at the same moment.
+ */
+export function sunrayDuelWait(
+  me: Readonly<FighterState>,
+  foe: Readonly<FighterState>,
+  foeLeft: number,
+  tick: number,
+): boolean {
+  if (loadoutOf(foe).E !== 'sunray') return false;
+  if (foeLeft > 0) return !winsSunrayRace(me, foe, foeLeft);
+  return foe.ultCooldown <= SUNRAY_CANCEL_DELAY_SEC && !hasInitiative(tick, me.team);
 }
 
 /**

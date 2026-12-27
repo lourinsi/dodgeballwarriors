@@ -26,7 +26,9 @@ import { isSlowed } from '../../engine/movement';
 import { showsUltReady } from '../../engine/ultReady';
 import { siphonScale } from '../../engine/warriors/demzo';
 import { STANDARD_TAUNT_DURATION_SEC } from '../../engine/warriors/standardKit';
+import { gameSettings } from '../../game/settings';
 import { STAGE_TOP_Y, stagePose, turntable } from '../turntable';
+import { QuickStepAuraFx, type QuickStepAuraHandle } from './QuickStepAuraFx';
 
 /**
  * Animated joints every warrior rig exposes to the shared WarriorShell.
@@ -263,6 +265,7 @@ export function WarriorShell({
   const stunFloorRef = useRef<Mesh>(null);
   const slowRef = useRef<Group>(null);
   const burnRef = useRef<Group>(null);
+  const sosAllyStepAuraRef = useRef<QuickStepAuraHandle | null>(null);
   const ultFloorRef = useRef<Group>(null);
   const ultPulseMatRef = useRef<MeshBasicMaterial>(null);
   const ultRuneRef = useRef<Mesh>(null);
@@ -461,6 +464,37 @@ export function WarriorShell({
         const pulse = 1 + Math.sin(t * 12) * 0.08;
         burn.scale.set(pulse, pulse, pulse);
       }
+    }
+
+    // ---- 2v2 Fastboy Active-SOS ally synergy: exact same Quick Step electric aura as Fastboy ----
+    if (sosAllyStepAuraRef.current) {
+      let allySosActive = false;
+      if (!isKo && state.phase === 'playing' && state.fighters.length > 2 && fighter.warriorId !== 'fastboy') {
+        for (let i = 0; i < state.fighters.length; i++) {
+          const other = state.fighters[i];
+          if (
+            other.id !== fighter.id &&
+            other.team === fighter.team &&
+            other.warriorId === 'fastboy' &&
+            other.hp > 0 &&
+            other.speedOfSoundTimer > 0
+          ) {
+            allySosActive = true;
+            break;
+          }
+        }
+      }
+      const allySosReady = allySosActive && (fighter.sosAllyQuickStepCooldown ?? 0) <= 1e-6;
+      // Full Fastboy Quick Step bolts when ready; snaps off on blink and gently crackles while on 1.0s CD
+      const targetAmt = allySosReady ? 1 : allySosActive ? 0.32 : 0;
+      sosAllyStepAuraRef.current.step(
+        t,
+        delta,
+        targetAmt,
+        !allySosReady,
+        gameSettings.getSnapshot().lessAnimation,
+        scaleY,
+      );
     }
 
     // ---- Shared state ----
@@ -945,6 +979,7 @@ export function WarriorShell({
             <meshBasicMaterial color="#e879f9" transparent opacity={0.85} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
           </mesh>
         </group>
+        <QuickStepAuraFx handleRef={sosAllyStepAuraRef} />
         <group ref={slowRef} position={[0, 1.56, 0]} visible={false}>
           <mesh rotation={[Math.PI / 2, 0, 0]}>
             <torusGeometry args={[0.32, 0.014, 6, 32]} />

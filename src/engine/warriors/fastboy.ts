@@ -17,13 +17,15 @@ import {
   SOS_Q_INTERVAL_SEC,
   SOS_Q_SPEED,
   QUICK_STEP_COOLDOWN_SEC,
+  QUICK_STEP_SOS_COOLDOWN_SEC,
   QUICK_STEP_DODGE_DIST,
   QUICK_STEP_SHOCKWAVE_RADIUS,
   QUICK_STEP_SHOT_NAME,
   VOLT_BALL_DAMAGE,
+  VOLT_BALL_SOS_DAMAGE,
   VOLT_BALL_SPEED,
 } from './constants/fastboy_skills';
-import type { ArmedSkillHooks, FighterState, Projectile, WarriorDefinition } from '../types';
+import type { ArmedSkillHooks, FighterId, FighterState, Projectile, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 
 /**
@@ -54,7 +56,7 @@ function fireDashBall(fighter: FighterState, sim: GameSimulation): void {
  * Retired Ws (Homing Ball, Fartboy, Vibrate) are archived in src/engine/skillBank.ts.
  */
 function armQuickStep(fighter: FighterState, sim: GameSimulation): boolean {
-  if (fighter.quickStepArmed) return false;
+  if (fighter.quickStepArmed || fighter.sosCrampTimer > 0) return false;
   fighter.quickStepArmed = true;
   sim.emitSkillActivated(fighter.id, 'quick_step', fighter.x, fighter.z);
   // Cooldown starts when it goes off, not now
@@ -75,16 +77,30 @@ const QUICK_STEP_ARMED: ArmedSkillHooks = {
  * answers from his new lane instead of flying past them). It costs no Q cooldown and leaves his
  * throwing hand alone.
  */
-export function fireVoltBall(fighter: FighterState, sim: GameSimulation): Projectile {
+export function fireVoltBall(
+  fighter: FighterState,
+  sim: GameSimulation,
+  damage: number = fighter.speedOfSoundTimer > 0 ? VOLT_BALL_SOS_DAMAGE : VOLT_BALL_DAMAGE,
+): Projectile {
   return sim.spawnProjectile(fighter, {
     visualType: 'fastboy_volt',
     skillSlot: 'w',
     speed: VOLT_BALL_SPEED,
-    damage: VOLT_BALL_DAMAGE,
+    damage,
     aimX: sim.getOpponent(fighter).x,
     offsetX: 0,
     swapHand: false,
   });
+}
+
+/** True when `fighterId` has already Quick Stepped away from `p` */
+export function hasQuickSteppedShot(
+  p: Readonly<Pick<Projectile, 'quickStepped' | 'quickSteppedBy' | 'quickSteppedBy2'>>,
+  fighterId: FighterId,
+): boolean {
+  if (p.quickStepped !== true) return false;
+  if (p.quickSteppedBy === undefined) return true;
+  return p.quickSteppedBy === fighterId || p.quickSteppedBy2 === fighterId;
 }
 
 /**
@@ -109,7 +125,7 @@ export function quickStepThreats(
   const threats: Projectile[] = [];
   for (const p of projectiles) {
     if (p.ownerTeam === owner.team || !quickStepDodgesShot(p)) continue;
-    if (p.quickStepped && (p.quickSteppedBy ?? owner.id) === owner.id) continue;
+    if (hasQuickSteppedShot(p, owner.id)) continue;
     const hitRadius = p.radius + owner.radius;
     for (let i = 0; i * SIMULATION_STEP_SEC <= lookaheadSec + 1e-9; i++) {
       const t = i * SIMULATION_STEP_SEC;
@@ -154,7 +170,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'STEP',
     icon: '🌩️',
-    description: `Arm it: lightning crackles around you while it waits for an incoming attack (no time limit), and you keep moving, throwing and casting, even charging Speed of Sound. The instant a dodgeable enemy attack reaches you (a ball, a Hellfire column, a Tentacle Slap, a Sunray, a Skeleton, Tangled Yarn), you blink ${QUICK_STEP_DODGE_DIST} units left or right (at random; away from a side wall) and it misses you completely: no damage, knockback, slow or stun (unless you land in Hellfire). Every Skeleton on you (latched on, waiting for a slot, or about to grab you) is sent to heaven, leaving no Skull Marker. Where you land, a lightning shockwave rolls out ${QUICK_STEP_SHOCKWAVE_RADIUS} units and zaps every enemy Skeleton it reaches to heaven too, even one on your teammate (it touches nothing else). You land firing a free ${QUICK_STEP_SHOT_NAME}, a lightning-charged Dash Ball (${VOLT_BALL_DAMAGE} dmg), angled straight at the enemy. Unblockable attacks (God's Hand) do not set it off and still hit, unless they land at the very instant you blink. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink (none while it waits armed).`,
+    description: `Arm it: lightning crackles around you while it waits for an incoming attack (no time limit), and you keep moving, throwing and casting, even charging Speed of Sound without cancelling it. The instant a dodgeable enemy attack reaches you (a ball, a Hellfire column, a Tentacle Slap, a Sunray, a Skeleton, Tangled Yarn), you blink ${QUICK_STEP_DODGE_DIST} units left or right (at random; away from a side wall) and it misses you completely: no damage, knockback, slow or stun (unless you land in Hellfire). Every Skeleton on you (latched on, waiting for a slot, or about to grab you) is sent to heaven, leaving no Skull Marker. Where you land, a lightning shockwave rolls out ${QUICK_STEP_SHOCKWAVE_RADIUS} units and zaps every enemy Skeleton it reaches to heaven too, even one on your teammate (it touches nothing else). You land firing a free ${QUICK_STEP_SHOT_NAME}, a lightning-charged Dash Ball (${VOLT_BALL_DAMAGE} dmg; ${VOLT_BALL_SOS_DAMAGE} dmg during Speed of Sound), angled straight at the enemy. Unblockable attacks (God's Hand) do not set it off and still hit, unless they land at the very instant you blink. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink (${QUICK_STEP_SOS_COOLDOWN_SEC}s during Speed of Sound; locked during cramp while cooldown keeps ticking).`,
     maxCooldown: QUICK_STEP_COOLDOWN_SEC,
     // The sim starts the cooldown when it goes off (never on arming)
     cooldownOnEnd: true,
@@ -171,7 +187,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     extraTags: ['channeling'],
     shortLabel: 'SONIC',
     icon: '⚡',
-    description: `HOLD to charge for at least ${SOS_MIN_CHANNEL_SEC}s (up to ${SOS_CHANNEL_MAX_SEC}s, when it fires by itself): you move at ${Math.round(SOS_CHANNEL_SPEED_MULT * 100)}% speed and cannot cast (except arming Quick Step). Release to go supersonic for as many seconds as you held: ${SOS_MOVE_MULT}x speed, ${SOS_Q_INTERVAL_SEC}s Q cooldown, and ${Number((SOS_Q_SPEED / STANDARD_ATTACK_SPEED).toFixed(1))}x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy. Let go before ${SOS_MIN_CHANNEL_SEC}s and nothing happens (no cooldown). When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower for ${SOS_CRAMP_SEC}s. The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts when the supersonic run ends; a charge that fizzles or gets interrupted costs no cooldown.`,
+    description: `HOLD to charge for at least ${SOS_MIN_CHANNEL_SEC}s (up to ${SOS_CHANNEL_MAX_SEC}s, when it fires by itself): you move at ${Math.round(SOS_CHANNEL_SPEED_MULT * 100)}% speed and cannot cast (except arming/using Quick Step without cancelling the charge). Release to go supersonic for as many seconds as you held: ${SOS_MOVE_MULT}x speed, ${SOS_Q_INTERVAL_SEC}s Q cooldown, ${Number((SOS_Q_SPEED / STANDARD_ATTACK_SPEED).toFixed(1))}x-speed ${SOS_Q_DAMAGE}-damage balls aimed at the enemy, and ${QUICK_STEP_SOS_COOLDOWN_SEC}s Quick Step cooldown (remaining CD clamps to ${QUICK_STEP_SOS_COOLDOWN_SEC}s on entry; ${QUICK_STEP_SHOT_NAME} deals ${VOLT_BALL_SOS_DAMAGE} dmg). In 2v2, your living teammate gains a reactive-only ${QUICK_STEP_SOS_COOLDOWN_SEC}s Quick Step while supersonic that also fires a ${VOLT_BALL_SOS_DAMAGE}-dmg ${QUICK_STEP_SHOT_NAME} (no shockwave or cramp). Let go before ${SOS_MIN_CHANNEL_SEC}s and nothing happens (no cooldown). When it runs out your legs cramp: ${Math.round((1 - SOS_CRAMP_SLOW_MULT) * 100)}% slower and Quick Step locked for ${SOS_CRAMP_SEC}s (cooldown keeps ticking). The ${FASTBOY_SOS_COOLDOWN_SEC}s cooldown starts when the supersonic run ends; a charge that fizzles or gets interrupted costs no cooldown.`,
     maxCooldown: FASTBOY_SOS_COOLDOWN_SEC,
     cooldownOnEnd: true,
     kind: 'channel',

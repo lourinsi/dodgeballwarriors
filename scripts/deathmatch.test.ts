@@ -27,6 +27,7 @@ import {
   DEATHMATCH_WIDTH_SCALE,
   getActiveCourtBounds,
   getCourtBounds,
+  getSunrayLength,
   gkSwordStickZ,
   godsHandEdgeX,
   godsHandPunchX,
@@ -39,6 +40,7 @@ import {
   createEmptyPlayerInput,
   type AiDifficulty,
   type GameplayMode,
+  type GameState,
   type PlayerInput,
   type SimEvent,
 } from '../src/engine/types';
@@ -54,7 +56,16 @@ import {
   GODS_HAND_WALL_DAMAGE,
 } from '../src/engine/warriors/constants/gods_knight_skills';
 import { SKELETON_ASCEND_Z, SKELETON_RADIUS } from '../src/engine/warriors/constants/skelly_belly_skills';
+import {
+  BASE_SUNRAY_LENGTH,
+  SUNRAY_COURT_SCALE_FACTOR,
+  SUNRAY_DURATION_SEC,
+  SUNRAY_HALF_WIDTH,
+  SUNRAY_MUZZLE_OFFSET,
+  SUNRAY_TICK_SEC,
+} from '../src/engine/warriors/constants/sun_skills';
 import { WITCH_RITUAL_CIRCLE_WIDTH_FRAC } from '../src/engine/warriors/constants/witch_skills';
+import { fighterSunrayBeam, sunrayLaneBeam, sunrayTickDamage } from '../src/engine/warriors/sunray';
 import { GameSession } from '../src/game/session';
 
 const DT = SIMULATION_STEP_SEC;
@@ -730,4 +741,159 @@ export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
   }
 
   return `4 1v1 + 2 2v2 full AI matches (all difficulties, Auto & Classic), replay hash=${runA.hash.slice(0, 10)} rng=${runA.rngState}, snapshot sync & session toggle verified`;
+}
+
+/** A classic match of a Sun (slot 0) against a Cat (slot 1), on the 1v1 or 2v2 court, in Deathmatch overtime or not */
+function sunrayRig(format: '1v1' | '2v2', deathmatch: boolean): GameSimulation {
+  const ids = format === '2v2' ? (['sun', 'cat', 'boar', 'witch'] as const) : (['sun', 'cat'] as const);
+  const sim = new GameSimulation(ids, { deathmatch });
+  sim.reset(ids, 'playing', 'classic', deathmatch);
+  if (deathmatch) advanceToDeathmatchOvertime(sim);
+  sim.getFighterById(0).ultCooldown = 0;
+  sim.drainEvents();
+  return sim;
+}
+
+function stepSun(sim: GameSimulation, input: PlayerInput = IDLE): void {
+  sim.stepWithInputs(sim.getState().fighters.map((_, slot) => (slot === 0 ? input : IDLE)), DT);
+  sim.drainEvents();
+}
+
+/**
+ * One real Sunray tick on an enemy standing `offset` past the farthest spot the beam should reach (its
+ * tip, rounded by its half-width, plus his body). That spot comes from the length and the lane alone,
+ * never from the engine's own beam. Returns the HP he lost.
+ */
+function sunrayTickAtReach(format: '1v1' | '2v2', deathmatch: boolean, offset: number): number {
+  const sim = sunrayRig(format, deathmatch);
+  const court = sim.getCourt();
+  const sun = sim.getFighterById(0);
+  const foe = sim.getFighterById(1);
+  const label = `${format}${deathmatch ? ' Deathmatch' : ''}`;
+  const length = getSunrayLength(sim.getState());
+  // From one side wall, across the court: the lane is long enough there for the tip to end inside it
+  sun.x = court.playerMinX;
+  stepSun(sim, { ...IDLE, ult: true });
+  assert.ok(sun.sunrayTimer > 0, `${label}: Sunray cast`);
+  assert.equal(sun.sunrayLength, length, `${label}: the cast locks in the court's length`);
+  sun.sunrayX = court.playerMaxX * 0.4;
+
+  const startZ = sun.z + sun.facingZ * SUNRAY_MUZZLE_OFFSET;
+  const dx = sun.sunrayX - sun.x;
+  const dz = sun.facingZ * Math.abs(court.p1BaselineZ) - startZ;
+  const lane = Math.hypot(dx, dz);
+  const reach = length - SUNRAY_MUZZLE_OFFSET + SUNRAY_HALF_WIDTH + foe.radius + offset;
+  const spot = { x: sun.x + (dx / lane) * reach, z: startZ + (dz / lane) * reach };
+  assert.ok(Math.abs(spot.x) < court.playerMaxX && Math.abs(spot.z) < court.halfLength, `${label}: the spot is on the court`);
+
+  // What SunrayLayer draws (the same call, on the same court) ends where the hitbox does
+  const drawn = fighterSunrayBeam(sun, foe, court.halfWidth, court);
+  close(drawn.length + SUNRAY_MUZZLE_OFFSET, length, `${label}: drawn length`);
+  assert.deepEqual(drawn, sunrayLaneBeam(sun, sun.sunrayX, court), `${label}: the drawn beam is the one the engine and AI test`);
+
+  const hp = foe.hp;
+  for (let t = 0; t < Math.round(SUNRAY_TICK_SEC / DT) + 1 && sun.sunrayTickTimer > DT + 1e-6; t++) {
+    foe.x = spot.x;
+    foe.z = spot.z;
+    stepSun(sim);
+  }
+  assert.equal(foe.hp, hp, `${label}: no tick yet`);
+  foe.x = spot.x;
+  foe.z = spot.z;
+  stepSun(sim);
+  close(foe.x, spot.x, `${label}: he stood still (x)`);
+  close(foe.z, spot.z, `${label}: he stood still (z)`);
+  return hp - foe.hp;
+}
+
+/**
+ * 5. Sunray's length follows the court (getSunrayLength): BASE_SUNRAY_LENGTH on the 1v1 court, elsewhere
+ *    SUNRAY_COURT_SCALE_FACTOR of the way along with the court's diagonal. Real ticks land just inside it and
+ *    miss just past it, the drawn beam ends there too, and a cast keeps its length while the court closes in.
+ */
+export function verifySunrayCourtScaling(): string {
+  const base = Math.hypot(COURT_1V1.width, COURT_1V1.length);
+  const lengths: string[] = [];
+  const measured: Record<string, number> = {};
+  for (const [label, format, deathmatch] of [
+    ['1v1', '1v1', false],
+    ['2v2', '2v2', false],
+    ['1v1 DM', '1v1', true],
+    ['2v2 DM', '2v2', true],
+  ] as const) {
+    const sim = sunrayRig(format, deathmatch);
+    const court = getCourtBounds(deathmatch, format);
+    assert.equal(sim.getCourt(), court, `${label}: on its court`);
+    const length = getSunrayLength(sim.getState());
+    const expected = BASE_SUNRAY_LENGTH * (1 + (Math.hypot(court.width, court.length) / base - 1) * SUNRAY_COURT_SCALE_FACTOR);
+    close(length, expected, `${label}: length`, 1e-9);
+    assert.equal(getSunrayLength(teamAiView(sim.getState(), 0)), length, `${label}: a Sun AI reads the same length`);
+    measured[label] = length;
+    lengths.push(`${label} ${length.toFixed(2)}`);
+  }
+  assert.equal(measured['1v1'], BASE_SUNRAY_LENGTH, '1v1: exactly the base length');
+  close(measured['1v1 DM'], BASE_SUNRAY_LENGTH * (1 - 0.2 * SUNRAY_COURT_SCALE_FACTOR), '1v1 Deathmatch: 0.8x on both sides, dampened');
+  assert.ok(measured['2v2'] > measured['1v1'], '2v2: a little longer');
+  assert.ok(measured['2v2'] < BASE_SUNRAY_LENGTH * (COURT_2V2.width / COURT_1V1.width), '2v2: by less than the court widens');
+  assert.ok(measured['2v2 DM'] > measured['1v1 DM'] && measured['2v2 DM'] < measured['1v1'], '2v2 Deathmatch: between the two');
+
+  for (const format of ['1v1', '2v2'] as const) {
+    for (const deathmatch of [false, true]) {
+      const label = `${format}${deathmatch ? ' Deathmatch' : ''}`;
+      assert.equal(sunrayTickAtReach(format, deathmatch, -0.05), sunrayTickDamage(0), `${label}: just inside its reach, hit`);
+      assert.equal(sunrayTickAtReach(format, deathmatch, 0.05), 0, `${label}: just past its reach, missed`);
+    }
+  }
+
+  // A cast as regulation runs out: the court closes in around it, its length stays; the next one is shorter
+  const sim = new GameSimulation(['sun', 'cat'], { deathmatch: true });
+  sim.reset(['sun', 'cat'], 'playing', 'classic', true);
+  const sun = sim.getFighterById(0);
+  sun.ultCooldown = 0;
+  // (a whole cast on an enemy who never moves would KO her and end the match)
+  sim.getFighterById(1).maxHp = 1000;
+  sim.getFighterById(1).hp = 1000;
+  (sim.getState() as { timeRemaining: number }).timeRemaining = 0.5;
+  stepSun(sim, { ...IDLE, ult: true });
+  let castTicks = 0;
+  let guest: GameSimulation | null = null;
+  while (sun.sunrayTimer > 0 && castTicks < 2 * Math.round(SUNRAY_DURATION_SEC / DT)) {
+    assert.equal(sun.sunrayLength, BASE_SUNRAY_LENGTH, `Locked in through the shrink (${sim.getDeathmatchShrinkProgress().toFixed(2)})`);
+    if (!guest && sim.getDeathmatchShrinkProgress() > 0.5) {
+      // Mid-cast, mid-shrink snapshot: an online guest draws and plays the very same beam
+      const snapshot = sim.exportSnapshot();
+      guest = new GameSimulation(['sun', 'cat'], { deathmatch: true });
+      guest.applySnapshot(snapshot);
+      assert.equal(guest.getFighterById(0).sunrayLength, BASE_SUNRAY_LENGTH, 'The locked length travels');
+      const old = structuredClone(snapshot);
+      delete (old.fighters[0] as Partial<GameState['fighters'][number]>).sunrayLength;
+      const older = new GameSimulation(['sun', 'cat'], { deathmatch: true });
+      older.applySnapshot(old);
+      assert.equal(older.getFighterById(0).sunrayLength, 0, 'An older snapshot carries none: the beam reads the court');
+    }
+    stepSun(sim);
+    if (guest) {
+      stepSun(guest);
+      const court = sim.getCourt();
+      assert.deepEqual(
+        fighterSunrayBeam(guest.getFighterById(0), guest.getFighterById(1), guest.getCourt().halfWidth, guest.getCourt()),
+        fighterSunrayBeam(sun, sim.getFighterById(1), court.halfWidth, court),
+        'Guest and host: the same beam',
+      );
+      assert.equal(guest.getFighterById(1).hp, sim.getFighterById(1).hp, 'Guest and host: the same damage');
+    }
+    castTicks += 1;
+  }
+  assert.ok(guest, 'The court was closing in mid-cast');
+  assert.equal(sim.getCourt(), COURT_1V1_DEATHMATCH, 'It had closed in by the end of the cast');
+  assert.equal(sim.getState().status, 'playing', 'The match goes on');
+  assert.ok(sim.getFighterById(1).hp < 1000, 'It hit her');
+  assert.equal(sun.sunrayLength, 0, 'Let go of with the cast');
+  sun.ultCooldown = 0;
+  stepSun(sim);
+  stepSun(sim, { ...IDLE, ult: true });
+  assert.ok(sun.sunrayTimer > 0, 'Cast again');
+  assert.equal(sun.sunrayLength, measured['1v1 DM'], 'The next cast: the Deathmatch length');
+
+  return `${lengths.join(', ')}; hit 0.05 inside / missed 0.05 past in all four; a cast keeps its length through the shrink`;
 }

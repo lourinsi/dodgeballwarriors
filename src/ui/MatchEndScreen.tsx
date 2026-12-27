@@ -104,7 +104,42 @@ function StatRow({ icon, label, left, right, colors }: {
   );
 }
 
-/** Online post-match buttons: Rematch & Change Warriors votes (both must agree) + Leave */
+/** Offline post-match buttons: Menu, Rematch, Warrior Select, and New Matchup when Random is picked */
+function OfflineEndActions({ session }: { session: GameSession }) {
+  const hasRandom = session.hasRandomPick();
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <div className="flex w-full gap-2">
+        <button type="button" onClick={blurOnClick(session.goToMenu)} className="end-btn end-btn-menu flex-1">
+          🏠 Menu
+        </button>
+        <button type="button" onClick={blurOnClick(session.rematch)} className="end-btn end-btn-rematch flex-[1.5]">
+          🔁 REMATCH
+        </button>
+      </div>
+      <div className="flex w-full gap-2">
+        <button
+          type="button"
+          onClick={blurOnClick(session.goToSelect)}
+          className="flex-1 rounded-xl border border-white/15 bg-slate-900/80 py-1.5 text-xs font-extrabold text-slate-200 transition hover:bg-slate-800/90 hover:text-white active:scale-95"
+        >
+          🐾 Warrior Select
+        </button>
+        {hasRandom && (
+          <button
+            type="button"
+            onClick={blurOnClick(session.rerollMatch)}
+            className="flex-1 rounded-xl border border-white/15 bg-slate-900/80 py-1.5 text-xs font-extrabold text-slate-200 transition hover:bg-slate-800/90 hover:text-white active:scale-95"
+          >
+            🎲 New Matchup
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Online post-match buttons: Menu (leave room), Rematch & Warrior Select votes (both must agree) */
 function OnlineEndActions({ online }: { online: OnlineSession }) {
   const { localRematch, opponentRematch, localReturnSelect, opponentReturnSelect } = useSyncExternalStore(
     online.subscribe,
@@ -129,42 +164,53 @@ function OnlineEndActions({ online }: { online: OnlineSession }) {
       <div className="flex w-full gap-2">
         <button
           type="button"
-          aria-pressed={localReturnSelect}
-          onClick={blurOnClick(online.voteReturnSelect)}
-          className={`end-btn end-btn-menu flex-1 !text-[14px] ${localReturnSelect ? 'end-btn-voted' : ''}`}
+          onClick={blurOnClick(() => online.leaveToMenu())}
+          className="end-btn end-btn-menu flex-1"
         >
-          {localReturnSelect ? `✓ Warriors (${selectVotes}/2)` : selectVotes > 0 ? `🐾 Warriors (${selectVotes}/2)` : '🐾 Warriors'}
+          🏠 Menu
         </button>
         <button
           type="button"
           aria-pressed={localRematch}
           onClick={blurOnClick(online.voteRematch)}
-          className={`end-btn end-btn-rematch flex-[1.2] !text-[15px] ${localRematch ? 'end-btn-voted' : ''}`}
+          className={`end-btn end-btn-rematch flex-[1.5] ${localRematch ? 'end-btn-voted' : ''}`}
         >
           {localRematch ? `✓ Rematch (${rematchVotes}/2)` : rematchVotes > 0 ? `🔁 Rematch (${rematchVotes}/2)` : '🔁 REMATCH'}
         </button>
       </div>
+      <button
+        type="button"
+        aria-pressed={localReturnSelect}
+        onClick={blurOnClick(online.voteReturnSelect)}
+        className={`w-full rounded-xl border py-1.5 text-xs font-extrabold transition active:scale-95 ${
+          localReturnSelect
+            ? 'border-sky-300/70 bg-sky-700/80 text-white'
+            : selectVotes > 0
+              ? 'border-sky-300/60 bg-sky-900/80 text-sky-100 hover:bg-sky-800/90'
+              : 'border-white/15 bg-slate-900/80 text-slate-200 hover:bg-slate-800/90 hover:text-white'
+        }`}
+      >
+        {localReturnSelect
+          ? `✓ Warrior Select (${selectVotes}/2)`
+          : selectVotes > 0
+            ? `🐾 Warrior Select (${selectVotes}/2)`
+            : '🐾 Warrior Select'}
+      </button>
       {waiting && (
         <p className="text-center text-[10px] font-bold text-slate-300">Waiting for opponent… tap again to cancel</p>
       )}
-      <button
-        type="button"
-        onClick={blurOnClick(() => online.leaveToMenu())}
-        className="w-full rounded-xl border border-white/15 bg-slate-900/80 py-1.5 text-xs font-extrabold text-slate-300 transition hover:bg-slate-800/90 hover:text-white active:scale-95"
-      >
-        🏠 Leave Room
-      </button>
     </div>
   );
 }
 
 /** A 2v2 team's match stats, both warriors added up, and how many enemies it knocked out */
 function teamTotals(fighters: readonly FighterState[], team: Team) {
-  const totals = { hits: 0, damage: 0, throws: 0, skills: 0, kos: 0 };
+  const totals = { hits: 0, damage: 0, hpLeft: 0, throws: 0, skills: 0, kos: 0 };
   for (const f of fighters) {
     if (f.team === team) {
       totals.hits += f.hitsLanded;
       totals.damage += f.damageDealt;
+      totals.hpLeft += Math.max(0, Math.ceil(f.hp));
       totals.throws += f.projectilesThrown;
       totals.skills += f.specialsUsed;
     } else if (f.hp <= 0) {
@@ -304,31 +350,14 @@ function TeamMatchEndScreen({
             <StatRow icon="💀" label="KOs" left={left.kos} right={right.kos} colors={statColors} />
             <StatRow icon="🎯" label="Hits" left={left.hits} right={right.hits} colors={statColors} />
             <StatRow icon="💥" label="Damage" left={left.damage} right={right.damage} colors={statColors} />
+            <StatRow icon="❤️" label="HP Left" left={left.hpLeft} right={right.hpLeft} colors={statColors} />
             <StatRow icon="☄️" label="Throws" left={left.throws} right={right.throws} colors={statColors} />
             <StatRow icon="✨" label="Skills" left={left.skills} right={right.skills} colors={statColors} />
           </div>
         </div>
 
         <div className="mt-1 w-full max-w-[320px]">
-          <div className="flex w-full flex-col gap-2">
-            <div className="flex w-full gap-2">
-              <button type="button" onClick={blurOnClick(session.goToMenu)} className="end-btn end-btn-menu flex-1">
-                🏠 Menu
-              </button>
-              <button type="button" onClick={blurOnClick(session.rematch)} className="end-btn end-btn-rematch flex-[1.5]">
-                🔁 REMATCH
-              </button>
-            </div>
-            {session.hasRandomPick() && (
-              <button
-                type="button"
-                onClick={blurOnClick(session.rerollMatch)}
-                className="w-full rounded-xl border border-white/15 bg-slate-900/80 py-1.5 text-xs font-extrabold text-slate-200 transition hover:bg-slate-800/90 hover:text-white active:scale-95"
-              >
-                🎲 New Matchup
-              </button>
-            )}
-          </div>
+          <OfflineEndActions session={session} />
         </div>
       </div>
     </div>
@@ -337,7 +366,7 @@ function TeamMatchEndScreen({
 
 /**
  * Post-match celebration: result chip, ribbon banner, the winner crowned on a podium
- * (the loser holds up a GG sign), a stats card and Menu / Rematch. Left column = the
+ * (the loser holds up a GG sign), a stats card and Menu / Rematch / Warrior Select. Left column = the
  * local (bottom-screen) side, right = the rival, matching the HUD.
  */
 export function MatchEndScreen({
@@ -447,6 +476,7 @@ export function MatchEndScreen({
           <div className="flex flex-col gap-1.5">
             <StatRow icon="🎯" label="Hits" left={left.hitsLanded} right={right.hitsLanded} colors={statColors} />
             <StatRow icon="💥" label="Damage" left={left.damageDealt} right={right.damageDealt} colors={statColors} />
+            <StatRow icon="❤️" label="HP Left" left={Math.max(0, Math.ceil(left.hp))} right={Math.max(0, Math.ceil(right.hp))} colors={statColors} />
             <StatRow icon="☄️" label="Throws" left={left.projectilesThrown} right={right.projectilesThrown} colors={statColors} />
             <StatRow icon="✨" label="Skills" left={left.specialsUsed} right={right.specialsUsed} colors={statColors} />
           </div>
@@ -454,29 +484,7 @@ export function MatchEndScreen({
 
         {/* Actions */}
         <div className="mt-1 w-full max-w-[320px]">
-          {online ? (
-            <OnlineEndActions online={online} />
-          ) : (
-            <div className="flex w-full flex-col gap-2">
-              <div className="flex w-full gap-2">
-                <button type="button" onClick={blurOnClick(session.goToMenu)} className="end-btn end-btn-menu flex-1">
-                  🏠 Menu
-                </button>
-                <button type="button" onClick={blurOnClick(session.rematch)} className="end-btn end-btn-rematch flex-[1.5]">
-                  🔁 REMATCH
-                </button>
-              </div>
-              {session.hasRandomPick() && (
-                <button
-                  type="button"
-                  onClick={blurOnClick(session.rerollMatch)}
-                  className="w-full rounded-xl border border-white/15 bg-slate-900/80 py-1.5 text-xs font-extrabold text-slate-200 transition hover:bg-slate-800/90 hover:text-white active:scale-95"
-                >
-                  🎲 New Matchup
-                </button>
-              )}
-            </div>
-          )}
+          {online ? <OnlineEndActions online={online} /> : <OfflineEndActions session={session} />}
         </div>
       </div>
     </div>

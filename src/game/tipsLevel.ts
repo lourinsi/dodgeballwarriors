@@ -2,19 +2,20 @@ import type { SimEvent } from '../engine/types';
 
 /**
  * Floating tips & combat callout verbosity levels:
- * - 1: Minimal (Damage Only) — damage numbers / taking-damage feedback only.
- * - 2: Important & Fun (Default) — damage, broken armor, hold prompts, major mechanics, and funny callouts.
+ * - 1: Minimal (HP Only) — every HP change: damage, heals (Soul Siphon, lifesteal, ...) and HP costs (Ritual).
+ * - 2: Important & Fun (Default) — HP changes, broken armor, hold prompts, major mechanics, and funny callouts.
  * - 3: All Tips — every callout including skulls to heaven, routine armor chips, slowed, blocked, burned, etc.
  */
 export type TipsLevel = 1 | 2 | 3;
 
 export const DEFAULT_TIPS_LEVEL: TipsLevel = 2;
 
-export type TipCategory = 'damage' | 'important' | 'funny' | 'verbose';
+/** 'hp' = any HP gained or lost, by whatever means: shown at every level */
+export type TipCategory = 'hp' | 'important' | 'funny' | 'verbose';
 
 /** Minimum TipsLevel required to display each tip category. */
 export const TIP_CATEGORY_MIN_LEVEL: Readonly<Record<TipCategory, TipsLevel>> = {
-  damage: 1,
+  hp: 1,
   important: 2,
   funny: 2,
   verbose: 3,
@@ -32,13 +33,13 @@ export const TIPS_LEVEL_OPTIONS: readonly TipsLevelOption[] = [
     level: 1,
     label: 'Level 1 — Minimal',
     shortLabel: 'Lv 1',
-    description: 'Damage numbers only. No tips or status callouts.',
+    description: 'HP changes only: damage, heals & HP costs. No other callouts.',
   },
   {
     level: 2,
     label: 'Level 2 — Important & Fun',
     shortLabel: 'Lv 2',
-    description: 'Damage, broken armor, hold prompts, key mechanics & fun lines.',
+    description: 'HP changes, broken armor, hold prompts, key mechanics & fun lines.',
   },
   {
     level: 3,
@@ -58,12 +59,20 @@ export function isTipsLevel(value: unknown): value is TipsLevel {
  */
 export function categorizeCombatEvent(event: SimEvent): TipCategory | null {
   switch (event.type) {
-    // Level 1: Taking-damage / direct damage feedback
+    // Level 1: every HP change. Damage and HP costs, then heals
     case 'hit':
     case 'wall_slam':
     case 'bone_wall_hit':
     case 'hp_cost':
-      return 'damage';
+    case 'soul_eat':
+    case 'cat_leap_heal':
+    case 'witch_heal':
+    case 'regen':
+      return 'hp';
+
+    // Level 1 while the gulp heals; Level 3 (verbose) at full HP, where it only counts Soul stacks
+    case 'sunray_gulp_tick':
+      return event.hpGained > 0 ? 'hp' : 'verbose';
 
     // Level 2 (important): Broken armor/shield; Level 3 (verbose): routine armor-damaged chip tick
     case 'hide_armor':
@@ -75,9 +84,8 @@ export function categorizeCombatEvent(event: SimEvent): TipCategory | null {
     case 'fighter_down':
     case 'interrupt':
     case 'speed_of_sound':
+    case 'sos_ally_quick_step':
     case 'solar_wind':
-    case 'soul_eat':
-    case 'cat_leap_heal':
     case 'tentacle_deflect':
       return 'important';
 
@@ -115,10 +123,7 @@ export function categorizeCombatEvent(event: SimEvent): TipCategory | null {
     case 'block':
     case 'ink_stack':
     case 'winion_death':
-    case 'sunray_gulp_tick':
     case 'sunray_gulp_end':
-    case 'regen':
-    case 'witch_heal':
       return 'verbose';
 
     default:
@@ -141,6 +146,7 @@ export function shouldShowCombatEvent(event: SimEvent, level: TipsLevel): boolea
  */
 export type OverheadTipKind =
   | 'hold_prompt'
+  | 'ally_buff_helper'
   | 'skill_denied'
   | 'cramp_gag'
   | 'sunray_end'
@@ -151,6 +157,7 @@ export type OverheadTipKind =
 
 export const OVERHEAD_TIP_CATEGORY: Readonly<Record<OverheadTipKind, TipCategory>> = {
   hold_prompt: 'important',
+  ally_buff_helper: 'important',
   skill_denied: 'important',
   cramp_gag: 'funny',
   sunray_end: 'funny',

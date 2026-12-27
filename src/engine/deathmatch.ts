@@ -25,7 +25,7 @@ import {
   courtLandmarkX,
   type CourtGeometry,
 } from './court';
-import type { MatchFormat } from './types';
+import type { GameState, MatchFormat } from './types';
 import {
   GK_SWORD_STICK_Z,
   GODS_HAND_EDGE_X,
@@ -33,7 +33,7 @@ import {
   GODS_HAND_THROW_X,
 } from './warriors/constants/gods_knight_skills';
 import { SKELETON_ASCEND_Z } from './warriors/constants/skelly_belly_skills';
-import { SUNRAY_LENGTH } from './warriors/constants/sun_skills';
+import { BASE_SUNRAY_LENGTH, SUNRAY_COURT_SCALE_FACTOR } from './warriors/constants/sun_skills';
 
 /** Playable court width multiplier in Deathmatch (20% shorter width) */
 export const DEATHMATCH_WIDTH_SCALE = 0.8;
@@ -213,7 +213,19 @@ export function skeletonAscendZ(court: CourtBounds = COURT_1V1): number {
   return court.lengthScale === 1 ? SKELETON_ASCEND_Z : SKELETON_ASCEND_Z * court.lengthScale;
 }
 
-/** Sunray beam reach from Sun's center for `court` (preserves corner blind-spot geometry on 0.8x) */
-export function sunrayLengthForCourt(court: CourtBounds = COURT_1V1): number {
-  return court.lengthScale === 1 ? SUNRAY_LENGTH : SUNRAY_LENGTH * court.lengthScale;
+/**
+ * Sunray's length (from Sun's center to the tip) on `court`: BASE_SUNRAY_LENGTH on the 1v1 court, and
+ * SUNRAY_COURT_SCALE_FACTOR of the way along with the court's diagonal on any other.
+ */
+export function sunrayLengthForCourt(court: Pick<CourtBounds, 'width' | 'length'> = COURT_1V1): number {
+  const diagRatio = Math.hypot(court.width, court.length) / Math.hypot(COURT_1V1.width, COURT_1V1.length);
+  return BASE_SUNRAY_LENGTH * (1 + (diagRatio - 1) * SUNRAY_COURT_SCALE_FACTOR);
+}
+
+/**
+ * The length a Sunray cast right now would get, on the match's live court. A cast locks it in
+ * (FighterState.sunrayLength), so read a beam that is already on through sunrayLengthOf (sunray.ts).
+ */
+export function getSunrayLength(state: Readonly<GameState>): number {
+  return sunrayLengthForCourt(getCourtBounds(state));
 }

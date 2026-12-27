@@ -75,7 +75,7 @@ import {
 } from '../warriors/constants/cat_skills';
 import { findSiphonMeal, findSunrayGulpTarget, siphonRangeFor } from '../warriors/demzo';
 import { PLAYABLE_WARRIOR_IDS } from '../warriors/registry';
-import { closestPointOnSunray, fighterSunrayBeam, sunrayBeam, sunrayHitsBody } from '../warriors/sunray';
+import { closestPointOnSunray, fighterSunrayBeam, sunrayHitsBody, sunrayLaneBeam } from '../warriors/sunray';
 import { sweepReachesBehindDefense } from '../skills/pass1Skills';
 import {
   CRAWL_DROP_SLACK_SEC,
@@ -85,9 +85,11 @@ import {
   ballStopperDownFor,
   ballXAfter,
   barrageRunDir,
+  besidePatchX,
   bigHitIn,
   blockerHoldsFor,
   boneWallGuarded,
+  classicReloadX,
   coveringBoneWall,
   crawlSpeedMultOf,
   enemyMudPuddle,
@@ -105,6 +107,7 @@ import {
   HAND_DODGE_BALLS_SEC,
   handDodgeX,
   handLane,
+  hasInitiative,
   hasOwnFlick,
   hazardStepSide,
   leapClearsUltOf,
@@ -113,6 +116,7 @@ import {
   huntersOut,
   isPinned,
   isSupersonicBolt,
+  laneInTheWay,
   laneStaySec,
   leapDurationOf,
   loadoutOf,
@@ -124,6 +128,7 @@ import {
   pickDodgeSpot,
   predictedParries,
   ownBoneWall,
+  pennedIn,
   projectileHitCost,
   REQUIEM_ARMY_SKULLS,
   requiemArmyAt,
@@ -134,6 +139,10 @@ import {
   revivableSkulls,
   rootPunishHorizon,
   rootPunishIn,
+  rootPunishWait,
+  SIPHON_BEAM_DROP_SEC,
+  SIPHON_BEAM_WAIT_SEC,
+  siphonReadyIn,
   SKELETON_HORIZON_SEC,
   skellyHandsBusy,
   skeletonEscapeX,
@@ -145,11 +154,13 @@ import {
   slapSoakedBy,
   stealthInView,
   sunrayBlockerWillExpireBeforeBreak,
+  sunrayDuelWait,
   tentacleWouldBeStunnedByWall,
   timedLane,
   uncrawledSpeed,
   wallCoversRequiem,
   winionGuarded,
+  winsSunrayRace,
   witchRitualRestX,
   witchShouldHoldCircle,
   yarnPatchExitX,
@@ -303,7 +314,9 @@ const W_HANDWORTH = W_SIPHON_NONBALL + 1;
 const W_HANDSLACK = W_HANDWORTH + 1;
 /** Enemy remaining true stun duration (seconds) */
 const W_ESTUN = W_HANDSLACK + 1;
-export const WORLD_SIZE = W_ESTUN + 1;
+/** Seconds until their Soul Siphon can grab a Sunray (tactics.siphonReadyIn; capped) */
+const W_ESIPHON = W_ESTUN + 1;
+export const WORLD_SIZE = W_ESIPHON + 1;
 /** Normalization denominator for cast-timer observation slots */
 const CAST_OBS_SCALE = 1.5;
 
@@ -595,6 +608,7 @@ export function captureWorld(
     out[W_HANDSLACK] = plan.slack;
   }
   out[W_ESTUN] = enemy.statuses.stunned;
+  out[W_ESIPHON] = Math.min(9, siphonReadyIn(enemy));
   return out;
 }
 
@@ -711,6 +725,8 @@ export const OBS_SIZE =
 
 /** Scratch lanes for the dodge reading: [from, to] */
 const scratchLanes: Array<[number, number]> = [];
+/** How far past us the networks see the edge of a patch they are to step away from (waitBeside) */
+const PATCH_STEP = 0.3;
 /** Scratch timed lanes and lane edges for the teacher's dodge spot */
 const scratchTimed: TimedLane[] = [];
 const scratchEdges: number[] = [];
@@ -894,9 +910,10 @@ export function buildObservation(
   put(Math.min(1, me.ultCooldown / 10));
   put(Math.min(1, me.ultCooldown));
   put(flag(me.ultCooldown <= 0));
+  const myLoadout = loadoutOf(me);
   put(Math.min(1, me.wCooldown / 6));
   put(Math.min(1, me.wCooldown));
-  put(flag(me.wCooldown <= 0));
+  put(flag(me.wCooldown <= 0 && !(myLoadout.W === 'quick_step' && me.sosCrampTimer > 0)));
   put(Math.min(1, qTimer / 4));
   put(Math.min(1, qTimer));
   put(flag(qTimer <= 0));
@@ -932,7 +949,6 @@ export function buildObservation(
   const ownCastRem = Math.max(fighterCastLockRemaining(state, team), pendingGodsHandRemaining(state, team));
   put(Math.min(1, ownCastRem / CAST_OBS_SCALE));
   let mySwordX = NONE_X;
-  const myLoadout = loadoutOf(me);
   if (myLoadout.Q === 'sacred_sword') {
     for (const p of state.projectiles) {
       if (p.ownerTeam === team && p.isSword && p.isStuckSword && Math.abs(p.x) >= courtLandmarkX(1.8, court)) {
@@ -1115,6 +1131,9 @@ export function buildObservation(
     const off = Math.abs(world[base] - me.x);
     // A Hellfire column we already stand clear of is a wall to keep out of, not the ball to dodge
     if (world[base + T_BURNS] > 0 && off >= world[base + 2] + me.radius + 0.05) continue;
+    // Nor is a ball whose lane we already stand clear of: it only ever said "hold", and two fighters whose shots
+    // kept landing just beside each other froze
+    if (off >= me.radius + world[base + 2] + LANE_PAD) continue;
     const corridor = me.radius + DODGE_CORRIDOR + (world[base + 3] > 0 ? world[base + 2] : 0);
     if (off < corridor && (primary < 0 || world[base + 1] < world[primary + 1])) primary = base;
   }
@@ -1289,6 +1308,8 @@ export function buildObservation(
     for (let s = 0; s < THREAT_SLOTS; s++) {
       const b = W_THREATS + s * THREAT_FIELDS;
       if (!counted(world, b, trade)) continue;
+      // (one landing beside her heals nothing)
+      if (Math.abs(world[b] - me.x) > me.radius + world[b + 2] + 0.15) continue;
       if (world[b + 8] === 0 && world[b + T_BURNS] === 0 && world[b + 1] > 0.08 && world[b + 1] < 0.85) {
         catHealBallComing = true;
         break;
@@ -1445,31 +1466,73 @@ export function buildObservation(
   // A hunter on us, or about to be: only a ball stopper (Flick, Aegis, Soul Siphon) or a ball gets rid of it
   put(flag(hunterAtUs(skeletons)));
 
+  // Classic, nothing else going on: into their lane with a throw ready, off it while reloading
+  const classicNeutral =
+    classic &&
+    myLoadout.E !== 'requiem' &&
+    !me.sosChanneling &&
+    me.speedOfSoundTimer <= 0 &&
+    me.sunrayTimer <= 0 &&
+    me.boarRageTimer <= 0 &&
+    !me.witchRitualActive &&
+    mySlap === null &&
+    !me.demzoGulpingSunray &&
+    !skellyHandsBusy(me) &&
+    world[W_EJUMP] <= 0.2;
+  let classicStepIn =
+    classicNeutral &&
+    (me.qCooldown <= 0 || (myLoadout.W === 'yarnball' && me.wCooldown <= 0)) &&
+    me.throwLockout <= 0 &&
+    state.tick > 24;
+  let classicSpotX = classicStepIn
+    ? ex
+    : classicReloadX(me, ex, world[W_ERAD], state.tick, court.playerMinX, court.playerMaxX);
+  // The balls on their way, for the way out of a patch and the wait beside one
+  scratchLanes.length = yarnPatch !== null || mudPuddle !== null ? mergedLanes(world, me.radius, Infinity, trade) : 0;
+  // A patch in between: wait beside it, as the teacher does. The networks only step away from a patch they see
+  // themselves in, so to have them stroll there, each step away from it moves its edge past us (-1 / 1: that way)
+  const waitBeside = (patch: Readonly<{ a: number; b: number }> | null): number => {
+    const waitX = classicNeutral
+      ? besidePatchX(patch, me, classicSpotX, state.tick, court.playerMinX, court.playerMaxX)
+      : null;
+    if (patch === null || waitX === null) return 0;
+    classicSpotX = waitX;
+    classicStepIn = false;
+    const away = me.x >= patch.b ? 1 : -1;
+    return (waitX - me.x) * away > 0.15 && !laneInTheWay(scratchLanes, me.x, waitX) ? away : 0;
+  };
+  const yarnStep = waitBeside(yarnPatch);
+  const mudStep = waitBeside(mudPuddle);
+
   // An enemy Yarn Patch on our line (7): the teacher keeps out of it and never walks across it
   // (the way out: its nearer edge that stays on the court)
   put(flag(yarnPatch !== null));
-  put(yarnPatch ? rel(yarnPatch.a, me.x) : 0);
-  put(yarnPatch ? rel(yarnPatch.b, me.x) : 0);
+  put(yarnPatch ? rel(yarnStep < 0 ? me.x - PATCH_STEP : yarnPatch.a, me.x) : 0);
+  put(yarnPatch ? rel(yarnStep > 0 ? me.x + PATCH_STEP : yarnPatch.b, me.x) : 0);
   put(yarnPatch ? Math.min(1, yarnPatch.from / CAT_YARN_PATCH_LOB_DURATION_SEC) : 0);
   put(yarnPatch ? Math.min(1, yarnPatch.to / CAT_YARN_PATCH_DURATION_SEC) : 0);
   const inPatch = yarnPatch !== null && me.x > yarnPatch.a && me.x < yarnPatch.b;
-  put(flag(inPatch));
+  put(flag(inPatch || yarnStep !== 0));
   put(
     inPatch && yarnPatch
-      ? Math.sign(yarnPatchExitX(yarnPatch, me.x, me.x, court.playerMinX + 0.35, court.playerMaxX - 0.35) - me.x)
-      : 0,
+      ? Math.sign(
+          yarnPatchExitX(yarnPatch, me.x, me.x, court.playerMinX + 0.35, court.playerMaxX - 0.35, scratchLanes) - me.x,
+        )
+      : yarnStep,
   );
 
   // Enemy Boar's Mud Puddle on our line (5)
   put(flag(mudPuddle !== null));
-  put(mudPuddle ? rel(mudPuddle.a, me.x) : 0);
-  put(mudPuddle ? rel(mudPuddle.b, me.x) : 0);
+  put(mudPuddle ? rel(mudStep < 0 ? me.x - PATCH_STEP : mudPuddle.a, me.x) : 0);
+  put(mudPuddle ? rel(mudStep > 0 ? me.x + PATCH_STEP : mudPuddle.b, me.x) : 0);
   const inMud = mudPuddle !== null && me.x > mudPuddle.a && me.x < mudPuddle.b;
-  put(flag(inMud));
+  put(flag(inMud || mudStep !== 0));
   put(
     inMud && mudPuddle
-      ? Math.sign(mudPuddleExitX(mudPuddle, me.x, me.x, court.playerMinX + 0.35, court.playerMaxX - 0.35) - me.x)
-      : 0,
+      ? Math.sign(
+          mudPuddleExitX(mudPuddle, me.x, me.x, court.playerMinX + 0.35, court.playerMaxX - 0.35, scratchLanes) - me.x,
+        )
+      : mudStep,
   );
 
   // Shared teacher tactical reads (9): exact kit decision windows seen through `world`
@@ -1516,7 +1579,8 @@ export function buildObservation(
     const reserve =
       enemyId === 'sun' &&
       world[W_ERAY] <= 0 &&
-      world[W_EULTCD] < DEMZO_DIGEST_SEC + SIPHON_COOLDOWN_SEC + 1;
+      world[W_EULTCD] < DEMZO_DIGEST_SEC + SIPHON_COOLDOWN_SEC + 1 &&
+      !hasInitiative(state.tick, team);
     const grabRay = world[W_GULPRAY] > 0;
     const eatNonBall = !reserve && world[W_SIPHON_NONBALL] > 0 && me.hp < me.maxHp;
     let eatBall = false;
@@ -1539,35 +1603,8 @@ export function buildObservation(
   }
   put(flag(siphonWantW));
 
-  const classicNeutral =
-    classic &&
-    myLoadout.E !== 'requiem' &&
-    !me.sosChanneling &&
-    me.speedOfSoundTimer <= 0 &&
-    me.sunrayTimer <= 0 &&
-    me.boarRageTimer <= 0 &&
-    !me.witchRitualActive &&
-    mySlap === null &&
-    !me.demzoGulpingSunray &&
-    !skellyHandsBusy(me) &&
-    world[W_EJUMP] <= 0.2;
-  const classicStepIn =
-    classicNeutral &&
-    (me.qCooldown <= 0 || (myLoadout.W === 'yarnball' && me.wCooldown <= 0)) &&
-    me.throwLockout <= 0 &&
-    state.tick > 24;
-  let classicRetreatX = me.x;
-  if (classicNeutral && !classicStepIn) {
-    const retreatDistance = me.radius + world[W_ERAD] + 1.05;
-    let retreatSide: -1 | 1 = team === 0 ? -1 : 1;
-    const candidate = ex + retreatSide * retreatDistance;
-    if (candidate < court.playerMinX + 0.5 || candidate > court.playerMaxX - 0.5) {
-      retreatSide = retreatSide === -1 ? 1 : -1;
-    }
-    classicRetreatX = ex + retreatSide * retreatDistance;
-  }
   put(flag(classicStepIn));
-  put(classicNeutral && !classicStepIn ? rel(classicRetreatX, me.x) : 0);
+  put(classicNeutral && !classicStepIn ? rel(classicSpotX, me.x) : 0);
 
   // Additional teacher kit-decision reads seen through `world`: Sunray cancel/cast, Hellfire cast,
   // Witch Ritual cast, reactive leap, and Classic Q trigger.
@@ -1588,7 +1625,7 @@ export function buildObservation(
     !me.ultWasDown
   ) {
     const reachable = sunrayHitsBody(
-      sunrayBeam(me.x, me.z, me.facingZ, clamp(ex, court.playerMinX, court.playerMaxX), null, court.halfWidth, court),
+      sunrayLaneBeam(me, clamp(ex, court.playerMinX, court.playerMaxX), court),
       ex,
       enemy.z,
       world[W_ERAD],
@@ -1625,9 +1662,14 @@ export function buildObservation(
     const handHalfExtent = world[W_EHANDEDGE] === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH;
     const handOnRootedSun =
       world[W_EHAND] > 0 && Math.abs(me.x - world[W_EHANDX]) < handHalfExtent + me.radius + 0.15;
+    // A Soul Siphon about to be back would grab the beam for good; and burning in theirs too, ours must finish first
+    const siphonBack = world[W_ESIPHON] < SIPHON_BEAM_DROP_SEC;
+    const losingRace = world[W_ERAY] > 0 && world[W_ERAYCLR] <= 0 && !winsSunrayRace(me, enemy, world[W_ERAY]);
     sunrayCancelRead =
       !reachable ||
       shielded ||
+      siphonBack ||
+      losingRace ||
       handOnRootedSun ||
       (ballIncoming && (!onTarget || me.hp < me.maxHp * 0.3 || lethalIncoming));
   }
@@ -1648,12 +1690,16 @@ export function buildObservation(
     const rageWait = world[W_ERAGE] > 0 && (!boarHolding || !sunBeamsRage);
     const punishWait =
       world[W_ERAGE] === 0 &&
-      world[W_EPUNISH] < rootPunishHorizon(enemy) &&
+      rootPunishWait(enemy, world[W_EPUNISH], state.tick, team) &&
       !crawling &&
       !desperate;
+    const beamWait =
+      world[W_ESIPHON] < SIPHON_BEAM_WAIT_SEC ||
+      (!desperate && sunrayDuelWait(me, enemy, world[W_ERAY], state.tick));
     sunrayCastRead =
       !rageWait &&
       !punishWait &&
+      !beamWait &&
       !imminentHit &&
       world[W_EJUMP] <= 0.2 &&
       !sunrayBlockerExpiring &&
@@ -1784,7 +1830,15 @@ export function buildObservation(
         pressureShot ||
         me.speedOfSoundTimer > 0 ||
         (myLoadout.E === 'ritual' && me.witchRitualActive) ||
-        myHud.boarRaging;
+        myHud.boarRaging ||
+        // Kept from lining up for longer than it takes to come back
+        pennedIn(
+          [yarnPatch, mudPuddle, ...timedBallLanes(world, me, 0, trade)],
+          me.x,
+          ex,
+          1.6 + targetHalf,
+          myHud.qMaxCooldown,
+        );
     }
   }
   put(flag(classicQRead));

@@ -4,7 +4,9 @@ import {
   verifyDeathmatchBoundsScaling,
   verifyDeathmatchEdgeAndSkillMechanics,
   verifyDeathmatchSpawnsAndClamping,
+  verifySunrayCourtScaling,
 } from './deathmatch.test';
+import { verifyNoAiStandoffs, verifyStandoffRules } from './ai-standoffs.test';
 import {
   verifyGameModeSettingPersistenceAndSync,
   verifySkellyEndOfGameMassCleanup,
@@ -111,15 +113,19 @@ import {
 import {
   QUICK_STEP_AUTO_TRIGGER_LEAD_SEC,
   QUICK_STEP_COOLDOWN_SEC,
+  QUICK_STEP_SOS_COOLDOWN_SEC,
   QUICK_STEP_DODGE_DIST,
   QUICK_STEP_SHOCKWAVE_DURATION_SEC,
   QUICK_STEP_SHOCKWAVE_RADIUS,
   QUICK_STEP_SHOT_NAME,
   SOS_CHANNEL_MAX_SEC,
+  SOS_CRAMP_SEC,
   SOS_MIN_CHANNEL_SEC,
   VOLT_BALL_DAMAGE,
+  VOLT_BALL_SOS_DAMAGE,
   VOLT_BALL_SPEED,
 } from '../src/engine/warriors/constants/fastboy_skills';
+import { getCourtBounds } from '../src/engine/deathmatch';
 import { FARTBOY, HOMING_BALL, SKILL_BANK, VIBRATE } from '../src/engine/skillBank';
 import { PLAYABLE_WARRIOR_IDS, getWarriorDefinition } from '../src/engine/warriors/registry';
 import {
@@ -198,6 +204,7 @@ import {
   verifyTeamAiTraining,
   verifyTeamControllers,
   verifyTeamCourt,
+  verifyTeamFastboySosAllySynergy,
   verifyTeamInkAmp,
   verifyTeamKnockouts,
   verifyTeamLineupRules,
@@ -9759,6 +9766,246 @@ function verifyQuickStepShockwave(): string {
 }
 
 /**
+ * Quick Step 7: Fastboy SOS state matrix, channel persistence, entry CD clamp, Active-SOS 1.0s CD,
+ * Volt Ball 5 -> 2 dmg scaling (captured on spawn), Cramp lockout (underlying CD keeps ticking),
+ * AI zero-NaN / no-stall after cramp, and 1v1 / 2v2 Active-SOS mirror stability (1.0x & 0.8x Deathmatch).
+ */
+function verifyQuickStepSosTransitionsAndCramp(): string {
+  const report: string[] = [];
+  assert.equal(QUICK_STEP_COOLDOWN_SEC, 4.0, 'Base Quick Step CD is 4.0s');
+  assert.equal(QUICK_STEP_SOS_COOLDOWN_SEC, 1.0, 'Active-SOS Quick Step CD is 1.0s');
+  assert.equal(VOLT_BALL_DAMAGE, 5, 'Base Volt Ball damage is 5');
+  assert.equal(VOLT_BALL_SOS_DAMAGE, 2, 'Active-SOS Volt Ball damage is 2');
+
+  // 7a. Channel persistence + base 5 dmg Volt Ball + 4.0s CD during SOS channel, then 3.5s -> 1.0s clamp on Active SOS entry
+  {
+    const { sim, fastboy, enemy } = qsRig('witch', 'classic', 0);
+    fastboy.ultCooldown = 0;
+    armQuickStep(sim, fastboy);
+    for (let i = 0; i < 36; i++) {
+      sim.stepWithInputs([CAST_E, IDLE], QS_STEP);
+    }
+    assert.equal(fastboy.sosChanneling, true, 'Channelling SOS');
+    const chargeBeforeBall = fastboy.sosCharge;
+    assert.ok(chargeBeforeBall >= 0.5, 'Channel progressed');
+
+    const ball = ballAt(sim, enemy, fastboy, 1.2);
+    let blinkTick = -1;
+    let blinkEvents: SimEvent[] = [];
+    for (let i = 0; i < 60; i++) {
+      const chargePrev = fastboy.sosCharge;
+      sim.stepWithInputs([CAST_E, IDLE], QS_STEP);
+      const evs = sim.drainEvents();
+      assert.equal(fastboy.sosChanneling, true, `SOS channel never cancelled (tick ${i})`);
+      assert.ok(fastboy.sosCharge > chargePrev, `SOS channel timer kept advancing (tick ${i})`);
+      if (quickSteps(evs, 0).length > 0) {
+        blinkTick = i;
+        blinkEvents = evs;
+        break;
+      }
+    }
+    assert.ok(blinkTick >= 0, 'Quick Step triggered while channelling SOS');
+    assert.equal(quickSteps(blinkEvents, 0).length, 1);
+    assert.equal(ball.quickStepped, true, 'Ball dodged during channel');
+    assert.equal(sim.getState().quickStepWaves.length, 1, 'Landing shockwave spawned during channel');
+    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_COOLDOWN_SEC) < 1e-9, 'Channel blink applies base 4.0s CD');
+    const channelVolts = voltBalls(sim, 0);
+    assert.equal(channelVolts.length, 1, 'Volt Ball spawned during channel');
+    assert.equal(channelVolts[0].damage, VOLT_BALL_DAMAGE, 'Channel Volt Ball spawns with base 5 dmg');
+    const channelVolt = channelVolts[0];
+
+    for (let i = 0; i < 30; i++) {
+      sim.stepWithInputs([CAST_E, IDLE], QS_STEP);
+    }
+    assert.equal(fastboy.sosChanneling, true, 'Still channelling past min duration');
+    assert.ok(fastboy.sosCharge >= SOS_MIN_CHANNEL_SEC, 'Past SOS_MIN_CHANNEL_SEC');
+    assert.ok(fastboy.wCooldown > 3.2 && fastboy.wCooldown < 3.7, `Remaining CD is ~3.5s (${fastboy.wCooldown.toFixed(2)}s)`);
+
+    sim.stepWithInputs([IDLE, IDLE], QS_STEP);
+    assert.equal(fastboy.sosChanneling, false, 'Channel ended');
+    assert.ok(fastboy.speedOfSoundTimer > 0, 'Active SOS started');
+    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_SOS_COOLDOWN_SEC) < 1e-9, `Clamped from ~3.5s down to exactly 1.0s (got ${fastboy.wCooldown})`);
+    assert.equal(sim.getState().fightersHud[0].wMaxCooldown, QUICK_STEP_SOS_COOLDOWN_SEC, 'HUD wMaxCooldown reflects 1.0s during Active SOS');
+    assert.equal(channelVolt.damage, VOLT_BALL_DAMAGE, 'In-flight channel Volt Ball keeps 5 dmg');
+    report.push('channel persistence + 3.5s->1.0s clamp + in-flight 5-dmg kept');
+  }
+
+  // 7b. Entering Active SOS with <= 1.0s left (0.4s and 0.0s) leaves remaining CD untouched
+  {
+    for (const startCd of [0.4, 0]) {
+      const { sim, fastboy } = qsRig('witch', 'classic', 0);
+      fastboy.ultCooldown = 0;
+      for (let i = 0; i < Math.ceil((SOS_MIN_CHANNEL_SEC + 0.1) / QS_STEP); i++) {
+        sim.stepWithInputs([CAST_E, IDLE], QS_STEP);
+      }
+      assert.equal(fastboy.sosChanneling, true);
+      fastboy.wCooldown = startCd;
+      sim.stepWithInputs([IDLE, IDLE], QS_STEP);
+      assert.ok(fastboy.speedOfSoundTimer > 0, 'Entered Active SOS');
+      const expected = Math.max(0, startCd - QS_STEP);
+      assert.ok(Math.abs(fastboy.wCooldown - expected) < 1e-6, `CD ${startCd}s left untouched (got ${fastboy.wCooldown}, expected ${expected})`);
+    }
+    report.push('<=1.0s CD untouched (0.4s, 0s)');
+  }
+
+  // 7c. Active SOS: 1.0s CD & 2-dmg Volt Ball (captured on spawn even if SOS ends in flight); post-cramp reverts to 4.0s & 5 dmg
+  {
+    const { sim, fastboy, enemy } = qsRig('witch', 'classic', 0);
+    fastboy.speedOfSoundTimer = 2.0;
+    fastboy.wCooldown = 0;
+    armQuickStep(sim, fastboy);
+    ballAt(sim, enemy, fastboy, 1.0);
+    const blink = stepToBlink(sim, fastboy, 60);
+    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_SOS_COOLDOWN_SEC) < 1e-9, 'Active-SOS blink applies 1.0s CD');
+    assert.equal(sim.getState().fightersHud[0].wMaxCooldown, QUICK_STEP_SOS_COOLDOWN_SEC, 'HUD shows 1.0s max CD');
+    const sosVolts = voltBalls(sim, 0).filter((p) => !blink.idsBefore.has(p.id));
+    assert.equal(sosVolts.length, 1, 'One Volt Ball spawned during Active SOS');
+    const sosVolt = sosVolts[0];
+    assert.equal(sosVolt.damage, VOLT_BALL_SOS_DAMAGE, 'Active-SOS Volt Ball spawns at 2 dmg');
+
+    fastboy.speedOfSoundTimer = QS_STEP * 0.5;
+    const enemyHpBefore = enemy.hp;
+    stepUntil(sim, 120, () => !sim.getState().projectiles.includes(sosVolt));
+    assert.equal(fastboy.speedOfSoundTimer, 0, 'SOS ended while Volt Ball flew');
+    assert.equal(enemyHpBefore - enemy.hp, VOLT_BALL_SOS_DAMAGE, 'In-flight Active-SOS Volt Ball still deals 2 dmg after SOS ends');
+
+    stepUntil(sim, Math.ceil((SOS_CRAMP_SEC + 0.5) / QS_STEP), () => fastboy.sosCrampTimer <= 0);
+    assert.equal(fastboy.sosCrampTimer, 0);
+    assert.equal(fastboy.wCooldown, 0, 'Underlying 1.0s CD already finished during the 2.0s cramp');
+    armQuickStep(sim, fastboy);
+    ballAt(sim, enemy, fastboy, 1.0);
+    const postBlink = stepToBlink(sim, fastboy, 60);
+    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_COOLDOWN_SEC) < 1e-9, 'Post-cramp blink reverts to base 4.0s CD');
+    assert.equal(sim.getState().fightersHud[0].wMaxCooldown, QUICK_STEP_COOLDOWN_SEC, 'HUD reverts to 4.0s max CD');
+    const postVolts = voltBalls(sim, 0).filter((p) => !postBlink.idsBefore.has(p.id));
+    assert.equal(postVolts.length, 1);
+    assert.equal(postVolts[0].damage, VOLT_BALL_DAMAGE, 'Post-cramp Volt Ball reverts to base 5 dmg');
+    report.push('Active SOS 1.0s CD & 2-dmg Volt Ball; post-cramp 4.0s & 5-dmg');
+  }
+
+  // 7d. Cramp lockout (Classic & Standard): blocks manual/auto arm & auto-dodge while underlying CD keeps ticking down
+  {
+    for (const mode of ['classic', 'standard'] as const) {
+      const { sim, fastboy, enemy } = qsRig('witch', mode, 0);
+      fastboy.speedOfSoundTimer = QS_STEP * 0.5;
+      fastboy.quickStepArmed = true;
+      sim.stepWithInputs([IDLE, IDLE], QS_STEP);
+      assert.equal(fastboy.speedOfSoundTimer, 0);
+      assert.ok(fastboy.sosCrampTimer > 0, `${mode}: entered cramp`);
+      assert.equal(fastboy.quickStepArmed, false, `${mode}: entering cramp disarms Quick Step`);
+      assert.ok(sim.getState().fightersHud[0].sosCrampLeft > 0, `${mode}: HUD exposes sosCrampLeft`);
+
+      fastboy.wCooldown = 0.6;
+      for (let i = 0; i < 30; i++) {
+        sim.stepWithInputs([mode === 'classic' ? PRESS_W : IDLE, IDLE], QS_STEP);
+        assert.equal(fastboy.quickStepArmed, false, `${mode}: cannot arm during cramp (tick ${i})`);
+      }
+      assert.ok(Math.abs(fastboy.wCooldown - 0.1) < 0.02, `${mode}: underlying CD ticked from 0.6s to ~0.1s during cramp (got ${fastboy.wCooldown})`);
+
+      for (let i = 0; i < 12; i++) {
+        sim.stepWithInputs([mode === 'classic' ? PRESS_W : IDLE, IDLE], QS_STEP);
+      }
+      assert.equal(fastboy.wCooldown, 0, `${mode}: underlying CD finished at 0 during cramp`);
+      assert.ok(fastboy.sosCrampTimer > 0.5, `${mode}: still cramped`);
+      assert.equal(fastboy.quickStepArmed, false, `${mode}: still blocked at 0 CD during cramp`);
+
+      fastboy.quickStepArmed = true;
+      const hpBefore = fastboy.hp;
+      const b = ballAt(sim, enemy, fastboy, 1.0);
+      const evs = stepUntil(sim, 30, () => !sim.getState().projectiles.includes(b));
+      assert.equal(quickSteps(evs, 0).length, 0, `${mode}: Quick Step cannot trigger during cramp`);
+      assert.ok(fastboy.hp < hpBefore, `${mode}: ball hits during cramp`);
+      fastboy.quickStepArmed = false;
+
+      stepUntil(sim, Math.ceil((SOS_CRAMP_SEC + 0.2) / QS_STEP), () => fastboy.sosCrampTimer <= 0);
+      assert.equal(fastboy.sosCrampTimer, 0);
+      assert.equal(fastboy.wCooldown, 0, `${mode}: CD ready immediately when cramp ends`);
+      if (mode === 'classic') {
+        sim.stepWithInputs([IDLE, IDLE], QS_STEP);
+        sim.stepWithInputs([PRESS_W, IDLE], QS_STEP);
+      } else {
+        sim.stepWithInputs([IDLE, IDLE], QS_STEP);
+      }
+      assert.equal(fastboy.quickStepArmed, true, `${mode}: Quick Step arms immediately once cramp ends`);
+    }
+
+    const { sim, fastboy } = qsRig('witch', 'classic', 0);
+    stepIdle(sim, 30);
+    fastboy.sosCrampTimer = 0.5;
+    fastboy.wCooldown = 0;
+    fastboy.quickStepArmed = false;
+    for (let i = 0; i < 40; i++) {
+      const st = sim.getState();
+      const world = captureWorld(st, 0, null);
+      const obs = buildObservation(st, 0, world);
+      for (let k = 0; k < obs.length; k++) assert.ok(Number.isFinite(obs[k]), `Finite obs[${k}] during/after cramp`);
+      const hIn = computeHeuristicAiInput(st, 0, QS_STEP, 'sweaty');
+      const pIn = computeAiInput(st, 0, QS_STEP, 'sweaty');
+      if (fastboy.sosCrampTimer > 0) {
+        assert.equal(hIn.w, false, 'Scripted AI does not hold W during cramp');
+        assert.equal(pIn.w, false, 'Policy AI does not hold W during cramp');
+      }
+      sim.stepWithInputs([hIn, IDLE], QS_STEP);
+    }
+    assert.equal(fastboy.sosCrampTimer, 0, 'Cramp ended');
+    assert.equal(fastboy.quickStepArmed, true, 'AI armed Quick Step cleanly after cramp without stalling');
+    report.push('cramp lockout (Classic/Auto/AI, CD ticks through)');
+  }
+
+  // 7e. Mirror stability (1v1, 1.0x & 0.8x Deathmatch): Active-SOS Fastboy mirror has no runaway same-tick chains
+  {
+    for (const deathmatch of [false, true] as const) {
+      const runMirror = (sim: Sim) => {
+        sim.reset(['fastboy', 'fastboy'], 'playing', 'standard');
+        if (deathmatch) {
+          (sim.getState() as { timeRemaining: number }).timeRemaining = QS_STEP;
+          stepIdle(sim, Math.ceil(2.0 / QS_STEP));
+        }
+        const f0 = sim.getFighterById(0);
+        const f1 = sim.getFighterById(1);
+        f0.speedOfSoundTimer = 3.0;
+        f1.speedOfSoundTimer = 3.0;
+        f0.wCooldown = 0;
+        f1.wCooldown = 0;
+        const bounds = getCourtBounds(sim.getState());
+        const lastBlinkTick = [-999, -999];
+        const minGapTicks = Math.floor(QUICK_STEP_SOS_COOLDOWN_SEC / QS_STEP) - 1;
+        const frames: string[] = [];
+        let totalBlinks = 0;
+        for (let t = 0; t < 300; t++) {
+          const st = sim.getState();
+          if (st.status !== 'playing') break;
+          const i0 = computeHeuristicAiInput(st, 0, QS_STEP, 'sweaty');
+          const i1 = computeHeuristicAiInput(st, 1, QS_STEP, 'sweaty');
+          sim.stepWithInputs([i0, i1], QS_STEP);
+          const evs = sim.drainEvents();
+          for (const team of [0, 1] as const) {
+            const steps = quickSteps(evs, team);
+            assert.ok(steps.length <= 1, `dm=${deathmatch} team ${team}: at most 1 blink per tick`);
+            if (steps.length === 1) {
+              assert.ok(t - lastBlinkTick[team] >= minGapTicks, `dm=${deathmatch} team ${team}: respected 1.0s CD (${t - lastBlinkTick[team]} ticks)`);
+              lastBlinkTick[team] = t;
+              totalBlinks += 1;
+            }
+            const f = sim.getFighterById(team);
+            assert.ok(f.x >= bounds.playerMinX - 1e-9 && f.x <= bounds.playerMaxX + 1e-9, `dm=${deathmatch} team ${team}: stayed inside bounds`);
+          }
+          frames.push(qsDigest(sim, evs));
+        }
+        return { frames, totalBlinks };
+      };
+      const a = runMirror(new GameSimulation(['fastboy', 'fastboy'], { deathmatch }));
+      const b = runMirror(new GameSimulation(['fastboy', 'fastboy'], { deathmatch }));
+      assert.deepEqual(a.frames, b.frames, `Mirror dm=${deathmatch}: deterministic replay`);
+      assert.ok(a.totalBlinks >= 2, `Mirror dm=${deathmatch}: both Fastboys blinked (${a.totalBlinks})`);
+    }
+    report.push('1v1 mirror stable & deterministic (1.0x & 0.8x DM)');
+  }
+
+  return report.join('; ');
+}
+
+/**
  * Quick Step 4: determinism and cleanup. AI matches with Quick Step replay bit-identically fresh vs
  * reset (both modes, mirror too) with blinks both ways; snapshots taken armed (a ball inbound) and
  * just after a blink (the dodged ball and the Volt Ball in flight) replay bit-identically on a guest,
@@ -10879,6 +11126,14 @@ export async function main(): Promise<number> {
       `Quick Step landing shockwave: 0 to ${QUICK_STEP_SHOCKWAVE_RADIUS} units over ${QUICK_STEP_SHOCKWAVE_DURATION_SEC}s from where he landed (never where he left), every time, by whoever holds it; enemy skeletons only (a teammate's latched one too), as it reaches them; no RNG, snapshots, cleanup, drawn at the sim's radius`,
       verifyQuickStepShockwave,
     );
+    runTest(
+      `Quick Step SOS matrix & cramp: channel persistence, 3.5s->${QUICK_STEP_SOS_COOLDOWN_SEC}s clamp (<=1s kept), Active-SOS ${QUICK_STEP_SOS_COOLDOWN_SEC}s CD & ${VOLT_BALL_SOS_DAMAGE}-dmg Volt Ball (captured on spawn), cramp lockout (CD ticks through, AI clean), mirror stability`,
+      verifyQuickStepSosTransitionsAndCramp,
+    );
+    runTest(
+      `2v2 Fastboy Active-SOS ally borrowed Quick Step: reactive-only ${QUICK_STEP_SOS_COOLDOWN_SEC}s CD (Classic W preserved), ${VOLT_BALL_SOS_DAMAGE}-dmg Volt Ball, interrupt guards, no shockwave/cramp, immediate cleanup on cramp/cancel/KO, 1.0x & 0.8x DM bounds, replays`,
+      verifyTeamFastboySosAllySynergy,
+    );
     runTest('Skill Bank: Homing Ball, Fartboy & Vibrate archived as pure data, imported by nothing in src/', verifySkillBankArchive);
     runTest('2v2 court: 1.2x the 1v1 width (walls and lane), two evenly spaced spawns a side, 1v1 court untouched', verifyTeamCourt);
     runTest('2v2 teammates: no collision (stack and walk through each other), zero friendly fire (ball, Winion, Ink, Hellfire, Sunray)', verifyTeamPassThroughNoFriendlyFire);
@@ -11067,8 +11322,11 @@ export async function main(): Promise<number> {
     runTest('Deathmatch 0.8x x 0.8x court bounds scaling (1v1 & 2v2) and 1.0x standard preservation', verifyDeathmatchBoundsScaling);
     runTest('Deathmatch spawns, sideline/baseline clamping, Boar standZOf & Quick Step wall flips (incl. Draft)', verifyDeathmatchSpawnsAndClamping);
     runTest("Deathmatch edge & skill boundary mechanics (God's Hand punch/slam, Sacred Sword, Skelly, Winions, Ritual, Yarn, Slap, Hellfire, Mud Puddle)", verifyDeathmatchEdgeAndSkillMechanics);
+    runTest('Sunray length follows the court (1v1 / 2v2, standard / Deathmatch): hit & miss at its reach, drawn = hitbox, locked per cast', verifySunrayCourtScaling);
     const dmAi = await verifyDeathmatchAiAndDeterminism();
     runTest('Deathmatch AI vs AI (1v1 & 2v2, all difficulties, Auto & Classic), deterministic replays, snapshot sync & session toggle', () => dmAi);
+    runTest('AI standoffs, the rules: initiative, ways out, reloading, penned in, balls beside a Cat, ready ultimates, Sunray vs Soul Siphon', verifyStandoffRules);
+    runTest('AI standoffs, the trained networks: Cat vs Cat, Sun vs Sun, Sun vs Demzo, Sun vs God\'s Knight', verifyNoAiStandoffs);
 
     console.log(`\n  ALL ${results.length}/${results.length} VERIFICATION SUITES PASSED.\n`);
     return 0;

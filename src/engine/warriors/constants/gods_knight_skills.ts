@@ -63,7 +63,7 @@ export const GK_PARRY_SWING_SEC = 0.32;
 export const GODS_HAND_COOLDOWN_SEC = 5.5;
 export const GODS_HAND_DAMAGE = 10;
 /** On hit: true stun locking both movement and abilities for this long (also interrupts channels) */
-export const GODS_HAND_STUN_SEC = 2.0;
+export const GODS_HAND_STUN_SEC = 1.5;
 export const GODS_HAND_STUN_ENABLED = true;
 /**
  * Timeline: on the cast the hand locks onto the closest living enemy's position and never follows him

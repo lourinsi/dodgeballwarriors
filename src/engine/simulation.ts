@@ -157,9 +157,11 @@ import {
   SOS_CRAMP_SEC,
   QUICK_STEP_AUTO_TRIGGER_LEAD_SEC,
   QUICK_STEP_COOLDOWN_SEC,
+  QUICK_STEP_SOS_COOLDOWN_SEC,
   QUICK_STEP_DODGE_DIST,
   QUICK_STEP_SHOCKWAVE_DURATION_SEC,
   QUICK_STEP_SHOCKWAVE_RADIUS,
+  VOLT_BALL_SOS_DAMAGE,
 } from './warriors/constants/fastboy_skills';
 import {
   CAT_LEAP_DODGE_HEAL,
@@ -318,7 +320,7 @@ import {
   getWarriorDefinition,
   isWarriorId,
 } from './warriors/registry';
-import { fighterSunrayBeam, sunrayBeam, sunrayHitsBody, sunrayTickDamage } from './warriors/sunray';
+import { fighterSunrayBeam, sunrayHitsBody, sunrayLaneBeam, sunrayTickDamage, type SunrayBeam } from './warriors/sunray';
 import {
   computeDemzoMouth,
   DEMZO_MOUTH_LOCAL_Y,
@@ -339,7 +341,7 @@ import {
   standZOf,
 } from './warriors/boar';
 import { isCatLeaping } from './warriors/cat';
-import { fireVoltBall, quickStepDodgesShot, quickStepThreats } from './warriors/fastboy';
+import { fireVoltBall, hasQuickSteppedShot, quickStepDodgesShot, quickStepThreats } from './warriors/fastboy';
 import {
   boneWallFullHp,
   boneWallLineZ,
@@ -353,6 +355,7 @@ import {
   DEATHMATCH_OVERTIME_DURATION_SEC,
   DEATHMATCH_SHRINK_DURATION_SEC,
   courtForMatch,
+  getCourtBounds,
   gkSwordStickZ,
   godsHandThrowX,
   interpolateCourtBounds,
@@ -475,6 +478,7 @@ function createInitialFighter(
     sunrayTimer: 0,
     sunrayX: 0,
     sunrayTickTimer: 0,
+    sunrayLength: 0,
     sunrayWallId: 0,
     sunrayWallDistance: 0,
     sunrayWinionId: 0,
@@ -791,6 +795,21 @@ function buildFighterHud(
   }
   const requiemBuffed = alive && requiemAnyEffect;
   const requiemLingering = requiemBuffed && !requiemAnyOn;
+  let sosAllyQuickStepActive = false;
+  if (alive && roster.length > 2 && fighter.warriorId !== 'fastboy') {
+    for (const ally of roster) {
+      if (
+        ally.id !== fighter.id &&
+        ally.team === fighter.team &&
+        ally.warriorId === 'fastboy' &&
+        ally.hp > 0 &&
+        ally.speedOfSoundTimer > 0
+      ) {
+        sosAllyQuickStepActive = true;
+        break;
+      }
+    }
+  }
   const hellfireBurning = alive && fighter.hellfireBurnTimer > 0;
   const yarnTangled = alive && fighter.yarnTangled;
   const burning = hellfireBurning || (alive && fighter.inHellfire) || (yarnTangled && CAT_YARN_PATCH_DPS > 0);
@@ -836,6 +855,9 @@ function buildFighterHud(
     inkStacks: fighter.inkStacks,
     inkSlowHeld: isCatLeaping(fighter) ? fighter.inkStacks : fighter.inkSlowHeld,
     speedOfSoundActive: fighter.speedOfSoundTimer > 0,
+    sosCrampLeft: alive && fighter.warriorId === 'fastboy' ? Math.max(0, fighter.sosCrampTimer) : 0,
+    sosAllyQuickStepActive,
+    sosAllyQuickStepCooldown: sosAllyQuickStepActive ? Math.max(0, fighter.sosAllyQuickStepCooldown ?? 0) : 0,
     sosChanneling: fighter.sosChanneling,
     sosCharge: clamp(fighter.sosCharge / SOS_CHANNEL_MAX_SEC, 0, 1),
     ultChannel: warrior.ultimate.kind === 'channel',
@@ -892,8 +914,11 @@ function buildFighterHud(
     wGateReason: warrior.secondary?.castGate ? warrior.secondary.castGate(fighter, projectiles, opponent, skeletons) : null,
     wName: warrior.secondary?.name ?? warrior.classicSecondary?.name ?? 'Quick',
     wShortLabel: warrior.secondary?.shortLabel ?? warrior.classicSecondary?.shortLabel ?? 'QUICK',
-    // Max = the cooldown the last cast actually got
-    wMaxCooldown: (warrior.secondary?.maxCooldown ?? warrior.classicWCooldown ?? CLASSIC_ATTACK_COOLDOWN) * fighter.wCdMult,
+    // Max = the cooldown the last cast actually got (1.0s for Fastboy while Active SOS is running)
+    wMaxCooldown:
+      fighter.warriorId === 'fastboy' && fighter.speedOfSoundTimer > 0
+        ? QUICK_STEP_SOS_COOLDOWN_SEC
+        : (warrior.secondary?.maxCooldown ?? warrior.classicWCooldown ?? CLASSIC_ATTACK_COOLDOWN) * fighter.wCdMult,
     qMaxCooldown: (warrior.secondary ? fighter.attackInterval : warrior.classicQCooldown ?? CLASSIC_ATTACK_COOLDOWN) * fighter.qCdMult,
     isAirborne: fighter.jumpTimer > 0 || fighter.y > 0.05,
     attackProgress:
@@ -1512,14 +1537,99 @@ export class GameSimulation {
   }
 
   /**
-   * Fastboy's armed Quick Step meets a dodgeable attack reaching `target` this instant: he blinks out
-   * of its way (triggerQuickStep) and it misses. An `unblockable` attack (God's Hand, a shot with
-   * `unblockableByShield`) never sets it off. `shots` are the balls it dodges (they fly on past him).
+   * 2v2: the living teammate Fastboy currently in Active Speed of Sound (not channelling, not cramped),
+   * or null. Borrowed Quick Step carries no ally cost (no cramp), so like Skelly Belly's Requiem it is
+   * not a SHARED_TEAM_BUFFS entry.
+   */
+  private activeSosFastboyFor(fighter: Readonly<FighterState>): FighterState | null {
+    if (this.state.fighters.length <= 2 || fighter.hp <= 0 || fighter.warriorId === 'fastboy') return null;
+    for (const f of this.state.fighters) {
+      if (
+        f.id !== fighter.id &&
+        f.team === fighter.team &&
+        f.warriorId === 'fastboy' &&
+        f.hp > 0 &&
+        f.speedOfSoundTimer > 0
+      ) {
+        return f;
+      }
+    }
+    return null;
+  }
+
+  /** 2v2: immediately clears any teammate borrowed Quick Step tracker on `team` */
+  private clearSosAllyQuickStepForTeam(team: Team): void {
+    for (const f of this.state.fighters) {
+      if (f.team === team && f.sosAllyQuickStepCooldown !== undefined) {
+        delete f.sosAllyQuickStepCooldown;
+      }
+    }
+  }
+
+  /**
+   * Safe interrupt guard for an ally's borrowed Quick Step: returns true while `fighter` is locked in
+   * an active cast, leap, channel, or windup that must not be disrupted by a reactive blink.
+   */
+  private hasCommittedSkillState(fighter: Readonly<FighterState>): boolean {
+    if (
+      fighter.jumpTimer > 0 ||
+      fighter.y > 0.05 ||
+      fighter.boarDashingMid ||
+      fighter.boarDashingHome ||
+      fighter.boarBrawlTimer > 0 ||
+      fighter.sunrayTimer > 0 ||
+      fighter.demzoHellfireCastTimer > 0 ||
+      fighter.demzoGulpingSunray ||
+      fighter.demzoDigestTimer > 0 ||
+      fighter.sosChanneling
+    ) {
+      return true;
+    }
+    if (this.skillEntities.hasCastLock(fighter.id) || this.skillEntities.hasMoveLock(fighter.id)) {
+      return true;
+    }
+    for (const e of this.skillEntities.getEntities()) {
+      if (e.ownerId !== fighter.id) continue;
+      if (e.state === 'startup' || e.state === 'extending' || e.state === 'sweeping') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** True when `fighter` can trigger Fastboy's Active-SOS borrowed reactive Quick Step right now */
+  private canUseBorrowedQuickStep(fighter: Readonly<FighterState>): boolean {
+    if (
+      fighter.hp <= 0 ||
+      this.isOut(fighter) ||
+      this.isBlinking(fighter) ||
+      fighter.statuses.stunned > 0 ||
+      fighter.statuses.invulnerable > 0 ||
+      fighter.knockbackTimer > 0
+    ) {
+      return false;
+    }
+    if (this.activeSosFastboyFor(fighter) === null) return false;
+    if ((fighter.sosAllyQuickStepCooldown ?? 0) > 1e-6) return false;
+    return !this.hasCommittedSkillState(fighter);
+  }
+
+  /**
+   * Fastboy's armed Quick Step (or his 2v2 ally's borrowed Active-SOS Quick Step) meets a dodgeable
+   * attack reaching `target` this instant: they blink out of its way (triggerQuickStep) and it misses.
+   * An `unblockable` attack (God's Hand, a shot with `unblockableByShield`) never sets it off.
    */
   private quickStepsAway(target: FighterState, unblockable = false, shots: readonly Projectile[] = []): boolean {
-    if (unblockable || !target.quickStepArmed || target.hp <= 0) return false;
-    this.triggerQuickStep(target, shots);
-    return true;
+    if (unblockable || target.hp <= 0 || this.isBlinking(target)) return false;
+    if (target.quickStepArmed && target.sosCrampTimer <= 0) {
+      this.triggerQuickStep(target, shots, false);
+      return true;
+    }
+    if (this.canUseBorrowedQuickStep(target)) {
+      this.triggerQuickStep(target, shots, true);
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -1532,35 +1642,49 @@ export class GameSimulation {
   }
 
   /**
-   * Quick Step goes off: a coin flip on the sim's RNG picks left or right, and he blinks
-   * QUICK_STEP_DODGE_DIST that way (the other way if that would leave the court, clamped inside). The
-   * attack misses him (`shots` are marked to fly past, but a Hellfire column only misses him during the
-   * blink: still in it, or back in it, he burns), nothing touches him this tick (isBlinking), it counts as the W cast with its cooldown from
-   * now, every enemy skeleton on him is taken to heaven (quickStepClearsSkeletons), and he lands firing
-   * a free Volt Ball angled at the enemy (fireVoltBall), a lightning shockwave rolling out from where he
-   * landed (updateQuickStepWaves). None from where he left.
+   * Quick Step goes off: a coin flip on the sim's RNG picks left or right, and `fighter` blinks
+   * QUICK_STEP_DODGE_DIST that way (the other way if that would leave the active court bounds,
+   * clamped inside). For Fastboy (`borrowed = false`), every enemy skeleton on him is taken to heaven,
+   * W starts its cooldown (1.0s during Active SOS, 4.0s otherwise), a 2.0-radius landing shockwave
+   * rolls out, and he fires a free Volt Ball (2 dmg during Active SOS, 5 dmg otherwise). For his 2v2
+   * ally (`borrowed = true`), it runs on its own 1.0s cooldown and fires a 2-dmg Volt Ball, with no
+   * shockwave, no skeleton wipe, and no W-slot mutation.
    */
-  private triggerQuickStep(fighter: FighterState, shots: readonly Projectile[]): void {
+  private triggerQuickStep(fighter: FighterState, shots: readonly Projectile[], borrowed = false): void {
     const fromX = fighter.x;
-    this.quickStepClearsSkeletons(fighter);
+    if (!borrowed) this.quickStepClearsSkeletons(fighter);
     let dir = this.nextRandom() < 0.5 ? -1 : 1;
     const landX = fromX + dir * QUICK_STEP_DODGE_DIST;
-    const { playerMinX, playerMaxX } = this.court;
+    const { playerMinX, playerMaxX } = getCourtBounds(this.state);
     if (landX < playerMinX - 1e-9 || landX > playerMaxX + 1e-9) dir = -dir;
     fighter.x = clamp(fromX + dir * QUICK_STEP_DODGE_DIST, playerMinX, playerMaxX);
-    fighter.quickStepArmed = false;
     this.blinkedAtTick[fighter.id] = this.state.tick;
     for (const shot of shots) {
       shot.dodgedBy = true;
       if (shot.burnShared) continue;
       shot.quickStepped = true;
-      if (this.state.fighters.length > 2) shot.quickSteppedBy = fighter.id;
+      if (this.state.fighters.length > 2) {
+        if (shot.quickSteppedBy === undefined || shot.quickSteppedBy === fighter.id) {
+          shot.quickSteppedBy = fighter.id;
+        } else {
+          shot.quickSteppedBy2 = fighter.id;
+        }
+      }
     }
     fighter.dodgesCount += 1;
-    fighter.wCdMult = 1;
-    fighter.wCooldown = QUICK_STEP_COOLDOWN_SEC;
-    this.noteSkillCast(fighter, 'w');
     const { team, warriorId, z } = fighter;
+    if (borrowed) {
+      fighter.sosAllyQuickStepCooldown = QUICK_STEP_SOS_COOLDOWN_SEC;
+      this.emit({ type: 'dodge', team, warriorId, x: fromX, z, by: 'quick_step' });
+      this.emit({ type: 'quick_step', team, fromX, toX: fighter.x, z });
+      fireVoltBall(fighter, this, VOLT_BALL_SOS_DAMAGE);
+      return;
+    }
+    fighter.quickStepArmed = false;
+    const cooldown = fighter.speedOfSoundTimer > 0 ? QUICK_STEP_SOS_COOLDOWN_SEC : QUICK_STEP_COOLDOWN_SEC;
+    fighter.wCdMult = cooldown / QUICK_STEP_COOLDOWN_SEC;
+    fighter.wCooldown = cooldown;
+    this.noteSkillCast(fighter, 'w');
     this.emit({ type: 'dodge', team, warriorId, x: fromX, z, by: 'quick_step' });
     this.emit({ type: 'quick_step', team, fromX, toX: fighter.x, z });
     this.state.quickStepWaves.push({ ownerTeam: team, x: fighter.x, z, landTick: this.state.tick, age: 0, radius: 0 });
@@ -1619,13 +1743,17 @@ export class GameSimulation {
    * it never waits on his inputs (moving, throwing, charging Speed of Sound).
    */
   private updateQuickStep(fighter: FighterState): void {
-    if (!fighter.quickStepArmed || fighter.hp <= 0) return;
+    if (fighter.hp <= 0 || this.isBlinking(fighter)) return;
+    const ownArmed = fighter.quickStepArmed && fighter.sosCrampTimer <= 0;
+    const borrowed = !ownArmed && this.canUseBorrowedQuickStep(fighter);
+    if (!ownArmed && !borrowed) return;
     const threats = quickStepThreats(fighter, this.reactiveThreatsFor(fighter), QUICK_STEP_AUTO_TRIGGER_LEAD_SEC);
-    if (threats.length > 0) this.triggerQuickStep(fighter, threats);
+    if (threats.length > 0) this.triggerQuickStep(fighter, threats, borrowed);
   }
 
   /** Armed Quick Step's look-ahead: a dodgeable enemy ball reaches his body within the trigger lead */
   public quickStepThreatImminent(fighter: Readonly<FighterState>): boolean {
+    if (fighter.sosCrampTimer > 0) return false;
     return quickStepThreats(fighter, this.reactiveThreatsFor(fighter), QUICK_STEP_AUTO_TRIGGER_LEAD_SEC).length > 0;
   }
 
@@ -2112,6 +2240,8 @@ export class GameSimulation {
       f.loadout = createFighterLoadout(f.warriorId, this.gameplayMode);
       // Snapshots from before Sunray's per-target ramp carry no stacks: none are on
       f.sunrayStacks = f.sunrayStacks ?? 0;
+      // ...and from before a cast locked its length in, none: the beam reads the court's
+      f.sunrayLength = f.sunrayLength ?? 0;
       // ...and from before Boar's Mud Puddles, nobody stands in one
       f.inMudPuddle = f.inMudPuddle ?? false;
       // ...and from before Hellfire's linger burn, nobody is in the fire
@@ -2695,6 +2825,15 @@ export class GameSimulation {
         if (this.state.status !== 'playing') break;
       }
     }
+    // Quick Step look-ahead runs after legacy timers (including Speed of Sound expiry -> cramp) so
+    // Fastboy and his 2v2 teammate evaluate Active SOS symmetrically regardless of slot order
+    if (this.state.status === 'playing') {
+      for (const fighter of fighters) {
+        if (this.isOut(fighter)) continue;
+        this.updateQuickStep(fighter);
+        if (this.state.status !== 'playing') break;
+      }
+    }
     if (this.state.status === 'playing') this.updateBoarBrawl(dt);
     this.updateWinions(dt);
     this.updateBoneWalls(dt);
@@ -2873,13 +3012,16 @@ export class GameSimulation {
         fighter.sosChanneling ||
         (warrior.canPrimary !== undefined && !warrior.canPrimary(fighter, this));
       // A W that can be cast while channeling (arming Quick Step) stays open through his own Speed of Sound
-      // charge, which carries on untouched; every other W is locked then
+      // charge, which carries on untouched; every other W is locked then. Fastboy's post-SOS cramp locks
+      // Quick Step while its underlying cooldown keeps ticking down underneath
+      const crampLocked = fighter.warriorId === 'fastboy' && fighter.sosCrampTimer > 0;
       const wBlocked =
         castLocked ||
         brawling ||
         gulping ||
         stunned ||
         handsBusy ||
+        crampLocked ||
         (fighter.sosChanneling && warrior.secondary?.castWhileChanneling !== true);
       if (this.gameplayMode === 'classic') {
         if (handsBusy) {
@@ -2980,7 +3122,8 @@ export class GameSimulation {
       fighter.demzoGulpingSunray ||
       fighter.skellyRequiem ||
       fighter.skellyHandsLockTimer > 0 ||
-      fighter.sosChanneling;
+      fighter.sosChanneling ||
+      (fighter.warriorId === 'fastboy' && fighter.sosCrampTimer > 0);
     this.endArmToggleTick(fighter, triggerBlocked);
     fighter.wWasDown = input.w;
     fighter.qWasDown = input.q;
@@ -2996,7 +3139,10 @@ export class GameSimulation {
     // The round is over: nothing stays armed (a KO'd owner's especially), no Sunray ramp is left on
     // anything, no Skeleton Ball still bouncing back lands into a Skeleton, and no shockwave stays frozen
     // half rolled out
-    for (const fighter of this.state.fighters) this.disarmArmedSkills(fighter, 'owner_death');
+    for (const fighter of this.state.fighters) {
+      this.disarmArmedSkills(fighter, 'owner_death');
+      if (fighter.sosAllyQuickStepCooldown !== undefined) delete fighter.sosAllyQuickStepCooldown;
+    }
     for (const fighter of this.state.fighters) this.clearSunrayStacks(fighter);
     for (const fighter of this.state.fighters) this.clearHellfireBurn(fighter);
     this.state.skellyBounces.length = 0;
@@ -3125,6 +3271,13 @@ export class GameSimulation {
           fighter.wCdMult = 1;
           fighter.wCooldown = SIPHON_COOLDOWN_SEC;
         }
+      }
+    }
+    if (fighter.sosAllyQuickStepCooldown !== undefined) {
+      if (this.activeSosFastboyFor(fighter) !== null) {
+        fighter.sosAllyQuickStepCooldown = Math.max(0, fighter.sosAllyQuickStepCooldown - dt);
+      } else {
+        delete fighter.sosAllyQuickStepCooldown;
       }
     }
     fighter.demzoGrabTimer = Math.max(0, fighter.demzoGrabTimer - dt);
@@ -3553,8 +3706,6 @@ export class GameSimulation {
       if (fighter.sunWindTimer <= 1e-6) this.endSolarWind(fighter);
     }
 
-    if (fighter.quickStepArmed) this.updateQuickStep(fighter);
-
     if (fighter.warriorId === 'skelly_belly') this.updateSkellyRequiem(fighter, dt);
 
     if (fighter.speedOfSoundTimer > 0) {
@@ -3567,6 +3718,9 @@ export class GameSimulation {
         fighter.qCooldown = 0;
         fighter.sosCrampTimer = SOS_CRAMP_SEC;
         fighter.sosCrampCount += 1;
+        // Cramp locks Quick Step immediately without pausing or resetting its underlying cooldown
+        if (fighter.quickStepArmed) this.disarmArmedSkills(fighter, 'interrupted');
+        if (this.state.fighters.length > 2) this.clearSosAllyQuickStepForTeam(fighter.team);
         this.emit({
           type: 'sos_cramp',
           team: fighter.team,
@@ -3651,6 +3805,7 @@ export class GameSimulation {
     this.pendingSunrayTicks[fighter.id] = 0;
     fighter.sunrayTimer = 0;
     fighter.sunrayTickTimer = 0;
+    fighter.sunrayLength = 0;
     this.clearSunrayStacks(fighter);
     fighter.sunrayWallId = 0;
     fighter.sunrayWallDistance = 0;
@@ -3736,7 +3891,7 @@ export class GameSimulation {
         const zone = this.virtualFlickBoundingCircle(fighter);
         if (
           sunrayHitsBody(
-            sunrayBeam(foe.x, foe.z, foe.facingZ, foe.sunrayX, null, this.court.halfWidth, this.court),
+            sunrayLaneBeam(foe, foe.sunrayX, this.court),
             zone.x,
             zone.z,
             zone.radius,
@@ -4232,7 +4387,7 @@ export class GameSimulation {
   }
 
   /** Returns the first beam contact distance with the segmented Bone Wall, or null if missed. */
-  private sunrayBoneWallDistance(beam: ReturnType<typeof sunrayBeam>, wall: BoneWall): number | null {
+  private sunrayBoneWallDistance(beam: SunrayBeam, wall: BoneWall): number | null {
     const owner = this.state.fighters[ownerSlotOf(wall)];
     const xs = [-1.0, -0.5, 0, 0.5, 1.0];
     let firstContact = Infinity;
@@ -4276,7 +4431,7 @@ export class GameSimulation {
     let guardWinion: Winion | null = null;
     let guardWall: BoneWall | null = null;
     let guardDist = Infinity;
-    const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, null, this.court.halfWidth, this.court);
+    const beam = sunrayLaneBeam(sun, sun.sunrayX, this.court);
     const distanceAlongBeam = (x: number, z: number): number =>
       (x - beam.startX) * beam.dirX + (z - beam.startZ) * beam.dirZ;
     {
@@ -4338,7 +4493,7 @@ export class GameSimulation {
         : { x: enemy.x, z: enemy.z, radius: enemy.radius };
       if (
         !sunrayHitsBody(
-          sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, null, this.court.halfWidth, this.court),
+          sunrayLaneBeam(sun, sun.sunrayX, this.court),
           defZone.x,
           defZone.z,
           defZone.radius,
@@ -4374,7 +4529,7 @@ export class GameSimulation {
     sun.sunrayWinionId = 0;
     sun.sunrayWinionDistance = 0;
     const clearsAt = (laneX: number): boolean =>
-      !sunrayHitsBody(sunrayBeam(sun.x, sun.z, sun.facingZ, laneX, null, this.court.halfWidth, this.court), bx, bz, radius, SUNRAY_BLOCK_CLEARANCE);
+      !sunrayHitsBody(sunrayLaneBeam(sun, laneX, this.court), bx, bz, radius, SUNRAY_BLOCK_CLEARANCE);
     const offset = sun.sunrayX - bx;
     const lean = Math.abs(offset) > 0.05 ? Math.sign(offset) : bx >= 0 ? -1 : 1;
     let target: number | null = null;
@@ -5062,6 +5217,7 @@ export class GameSimulation {
       if (target.demzoGulpingSunray) this.endSunrayGulp(target, false);
       if (attacker.demzoGulpingSunray && target.sunrayTimer > 0) {
         target.sunrayTimer = 0;
+        target.sunrayLength = 0;
         this.endSunrayGulp(attacker, false);
       }
       this.state.status = 'ko';
@@ -5094,7 +5250,17 @@ export class GameSimulation {
     if (target.sunrayTimer > 0 || this.pendingSunrayTicks[target.id] > 0) this.endSunray(target, false);
     this.clearSunrayStacks(target);
     this.clearHellfireBurn(target);
-    if (target.sosChanneling) this.endSosChannel(target);
+    if (target.sosChanneling) {
+      target.sosChanneling = false;
+      target.sosCharge = 0;
+    }
+    if (target.speedOfSoundTimer > 0) {
+      target.speedOfSoundTimer = 0;
+      if (this.state.fighters.length > 2) this.clearSosAllyQuickStepForTeam(target.team);
+    }
+    if (target.sosAllyQuickStepCooldown !== undefined) {
+      delete target.sosAllyQuickStepCooldown;
+    }
     if (target.witchRitualActive) {
       target.witchRitualActive = false;
       target.witchRitualTime = 0;
@@ -5491,6 +5657,31 @@ export class GameSimulation {
       return;
     }
     fighter.speedOfSoundTimer = Math.min(held, SOS_CHANNEL_MAX_SEC);
+    // Entering Active SOS clamps any remaining Quick Step cooldown down to 1.0s (<= 1.0s stays untouched)
+    if (fighter.warriorId === 'fastboy') {
+      if (fighter.wCooldown > QUICK_STEP_SOS_COOLDOWN_SEC) {
+        fighter.wCooldown = QUICK_STEP_SOS_COOLDOWN_SEC;
+      }
+      if (fighter.wCooldown > 0) {
+        fighter.wCdMult = QUICK_STEP_SOS_COOLDOWN_SEC / QUICK_STEP_COOLDOWN_SEC;
+      }
+    }
+    // 2v2: living teammate starts Active SOS with their borrowed reactive Quick Step ready
+    if (this.state.fighters.length > 2) {
+      for (const other of this.state.fighters) {
+        if (other.id !== fighter.id && other.team === fighter.team && other.hp > 0 && other.warriorId !== 'fastboy') {
+          other.sosAllyQuickStepCooldown = 0;
+          this.emit({
+            type: 'sos_ally_quick_step',
+            team: other.team,
+            slot: other.id,
+            warriorId: other.warriorId,
+            x: other.x,
+            z: other.z,
+          });
+        }
+      }
+    }
     // Cooldown starts when the supersonic run ends (a charge that fizzles or is interrupted costs none)
     fighter.attackInterval = SOS_Q_INTERVAL_SEC;
     fighter.attackTimer = 0;
@@ -6258,19 +6449,31 @@ export class GameSimulation {
     // at their own world transform and hitbox (allowing configurable offsetDistance & activeZoneRadius).
     // A ball an armed Quick Step dodged flies on past him; once it is clear of him (behind him, or a
     // planted hazard he has left) it is a live ball again
-    // (2v2: only the Fastboy who stepped away from it is clear of it)
-    const steppedAway = proj.quickStepped === true && (proj.quickSteppedBy ?? target.id) === target.id;
+    // (2v2: only the fighter(s) who stepped away from it are clear of it)
+    const steppedAway = hasQuickSteppedShot(proj, target.id);
     if (steppedAway && !overlapsWarrior) {
       const moving = Math.abs(proj.vz) > 1e-6;
       if (!moving || (proj.z - target.z) * Math.sign(proj.vz) > hitRadius) {
-        proj.quickStepped = false;
-        delete proj.quickSteppedBy;
+        if (proj.quickSteppedBy === target.id) {
+          if (proj.quickSteppedBy2 !== undefined) {
+            proj.quickSteppedBy = proj.quickSteppedBy2;
+            delete proj.quickSteppedBy2;
+          } else {
+            proj.quickStepped = false;
+            delete proj.quickSteppedBy;
+          }
+        } else if (proj.quickSteppedBy2 === target.id) {
+          delete proj.quickSteppedBy2;
+        } else {
+          proj.quickStepped = false;
+          delete proj.quickSteppedBy;
+        }
       }
     }
-    // Quick Step: an armed one is set off by this very ball touching him (never by an unblockable one)
+    // Quick Step: an armed one (or 2v2 ally borrowed one) is set off by this very ball touching them (never unblockables)
     const targetInvuln =
       this.isInvulnerable(target) ||
-      (proj.quickStepped === true && (proj.quickSteppedBy ?? target.id) === target.id) ||
+      hasQuickSteppedShot(proj, target.id) ||
       (overlapsWarrior && this.quickStepsAway(target, !quickStepDodgesShot(proj), [proj]));
     const blockerEntity = !proj.isStuckSword
       ? this.skillEntities.findActiveByOwnerAndTag(target.id, 'blocker')
