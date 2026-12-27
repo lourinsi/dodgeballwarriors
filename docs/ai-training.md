@@ -110,6 +110,13 @@ Chill is sloppy on purpose: it can misread where you stand by more than a body w
 
 Its own fighter (HP, cooldowns, position) is always seen live, the way a player knows what they are doing.
 
+**Fastboy's Speed of Sound is timed at Sweaty and Perfect (1v1).** The networks copy the hold loosely (they let go about halfway, whatever is coming), so there his E follows the scripted plan in `src/engine/ai.ts` (`timesSpeedOfSound`) while the network plays everything else: hold the charge to the cap, let go early just before a hit lands or as an enemy Sunray fires (he outruns the beam and the rooted caster eats the Dash Balls), and against a Sunray only start charging when the next one is close. Sweaty sees the beam 0.15 s late. Chill, Normal and 2v2 use the network's own press.
+
+**Two old flaws in the teacher every warrior shares are fixed** (`src/engine/ai/tactics.ts`, used by the teacher and the network's inputs alike):
+
+- **No more jitter inside a Sunray.** The step out of a beam (`hazardStepSide`) was decided afresh every tick, so it flipped each time the tracking beam slid past the fighter's center or his x crossed the "too near the wall, cross the beam instead" line: about 19 turns a second in the beam. A fighter already on his way now keeps going until the wall ahead is near, and a run across the beam carries on until it is past it (about 2 turns a second, mostly at the walls; a slow fighter such as a Boar in Iron Hide still turns back when the faster beam overtakes him).
+- **No more standing still with a skeleton on him while a ball lands beside him.** The ball dodge held still once clear of the ball, whatever was hacking at him. Now it runs from a latched Q / W skeleton (`skeletonEscapeX`) by a way the ball is not coming down, out past the ball's lane when that lane covers the escape spot, and only stays when both ways cross a ball. Standing still with one latched and a ball on its way fell from 70% to 8% of that time. A Requiem hunter is still not run from, by design: it chases again and latches straight back.
+
 Two rules keep this model from favoring some kits over others:
 
 - **Every difficulty moves at full speed.** The old scripted AI moved slower on Chill. That is not a human limit (a casual player holds the key down as far as anyone), and it skewed Chill: God's Knight won 16% there, and 49% without it.

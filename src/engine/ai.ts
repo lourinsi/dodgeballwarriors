@@ -21,7 +21,7 @@ import {
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_WHIP_APEX_SEC,
 } from './warriors/constants/hentopius_skills';
-import { SOS_MIN_CHANNEL_SEC } from './warriors/constants/fastboy_skills';
+import { SOS_CHANNEL_MAX_SEC, SOS_MIN_CHANNEL_SEC } from './warriors/constants/fastboy_skills';
 import {
   DEMZO_DIGEST_SEC,
   HELLFIRE_END_HALF_WIDTH,
@@ -172,6 +172,18 @@ function boarRageTimes(boar: Readonly<FighterState>): { untilHolding: number; un
   return { untilHolding, untilHome };
 }
 
+/**
+ * Speed of Sound, timed (AiTuning.timesSpeedOfSound). A run costs a whole cooldown however short it is, so the
+ * charge is held to the cap, and let go early only for a hit he would take: this long before a ball lands...
+ */
+const SOS_HIT_RELEASE_SEC = 0.2;
+/**
+ * ...or as an enemy Sunray fires: supersonic, he outruns the beam, and its caster stands rooted in front of his
+ * Dash Balls. So against one the charge only starts this long before the next Sunray is ready: it counts by the
+ * time the beam comes, and the run is not already spent (or its cramp still on him) when it does
+ */
+const SOS_SUNRAY_LEAD_SEC = 1.8;
+
 interface IncomingThreat {
   proj: Projectile;
   timeToArrival: number;
@@ -210,7 +222,7 @@ interface AiTuning {
   misjudge: number;
   /** Human error: chance (per ~0.5s) to waste a skill into a bad moment, e.g. a Sunray into a raging Boar */
   badTiming: number;
-  /** God's Hand: chance to read the telegraph at all, and how late (s) a read reaction starts */
+  /** God's Hand: chance to read the telegraph at all, and how late (s) a read reaction starts (to a Sunray too: SOS_SUNRAY_LEAD_SEC) */
   handRead: number;
   handReactSec: number;
   /**
@@ -221,6 +233,11 @@ interface AiTuning {
   burnFear: number;
   /** Chance (per ~0.5s) to keep running from a Speed of Sound barrage instead of stopping to dodge */
   barrageRun: number;
+  /**
+   * Speed of Sound is held to the cap and let go just before a hit or as an enemy Sunray fires (see
+   * SOS_HIT_RELEASE_SEC); weaker players let go after a random while and shy away from a Sunray instead
+   */
+  timesSpeedOfSound: boolean;
   /** Skelly Belly: skulls his Requiem waits for (the army it raises at once; Normal calls it a little sooner) */
   requiemArmy: number;
   /** Enemy stealth eyeballs: followed while hidden, overwhelmed by a swarm, surprised when one pops back */
@@ -248,6 +265,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     handReactSec: 0.5,
     burnFear: 2,
     barrageRun: 0.1,
+    timesSpeedOfSound: false,
     // The full army, as Sweaty waits for (the plan is the same: farm, then call it behind a fresh wall)
     requiemArmy: REQUIEM_ARMY_SKULLS,
     stealth: STEALTH_SENSE.chill,
@@ -272,6 +290,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     handReactSec: 0.38,
     burnFear: 1.5,
     barrageRun: 0.35,
+    timesSpeedOfSound: false,
     requiemArmy: 6,
     stealth: STEALTH_SENSE.normal,
   },
@@ -295,6 +314,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     handReactSec: 0.15,
     burnFear: 1,
     barrageRun: 0.7,
+    timesSpeedOfSound: true,
     requiemArmy: REQUIEM_ARMY_SKULLS,
     stealth: STEALTH_SENSE.sweaty,
   },
@@ -323,6 +343,7 @@ const TEACHER_TUNING: Readonly<AiTuning> = {
   handReactSec: 0,
   burnFear: 1,
   barrageRun: 1,
+  timesSpeedOfSound: true,
   // Every hidden eyeball followed exactly, however many fly at once
   stealth: STEALTH_SENSE.perfect,
 };
@@ -430,9 +451,25 @@ function computeAiInputRaw(
   const taunt =
     ai.tauntCooldown <= 0 && ai.tauntTimer <= 0 && (justLandedHit || stylishMidAirDodge) ? TAUNT_CYCLE : null;
   const policyInput = computePolicyPlayerInput(state, aiTeam, difficulty, taunt);
-  const input = policyInput ?? computeHeuristicAiInput(state, aiTeam, dt, difficulty);
+  let input = policyInput ?? computeHeuristicAiInput(state, aiTeam, dt, difficulty);
+  if (policyInput !== null && timesOwnSpeedOfSound(state, aiTeam, difficulty)) {
+    input = { ...policyInput, ult: computeHeuristicAiInput(state, aiTeam, dt, difficulty).ult };
+  }
   if (abilityLockTime(ai) > 0) return { ...input, moveX: 0, ult: false, q: false, w: false };
   return input;
+}
+
+/**
+ * Fastboy's E in a 1v1 at Sweaty and Perfect is played on the scripted plan (AiTuning.timesSpeedOfSound), the
+ * network plays the rest: when to let go hangs on the moment a beam or a ball lands, which the networks copy
+ * loosely (they let go halfway, whatever was coming). Chill, Normal and every 2v2: the network's own press.
+ */
+function timesOwnSpeedOfSound(state: Readonly<GameState>, team: Team, difficulty: AiDifficulty): boolean {
+  return (
+    DIFFICULTY_TUNING[difficulty].timesSpeedOfSound &&
+    loadoutOf(state.fighters[team]).E === 'speed_of_sound' &&
+    aiCourtOf(state).format !== '2v2'
+  );
 }
 
 /**
@@ -1160,9 +1197,9 @@ function scriptedAiInputRaw(
   // } else if (homingRunDir !== null) { (Homing Ball retired (archived in skillBank.ts))
   //   moveX = homingRunDir;
   } else if (swordHazardX !== null && !primaryThreat) {
-    moveX = hazardStepSide(ai.x, swordHazardX, laneMin, laneMax);
+    moveX = hazardStepSide(ai.x, swordHazardX, laneMin, laneMax, ai.vx, currentMoveSpeed(ai));
   } else if (inBeam && !primaryThreat && myBlocker === null && !demzoCanGulpRay) {
-    moveX = hazardStepSide(ai.x, opponent.sunrayX, laneMin, laneMax);
+    moveX = hazardStepSide(ai.x, opponent.sunrayX, laneMin, laneMax, ai.vx, currentMoveSpeed(ai));
   } else if (
     primaryThreat &&
     aegisHoldsFor(primaryThreat.timeToArrival) &&
@@ -1282,13 +1319,15 @@ function scriptedAiInputRaw(
     // if that spot can't be made in time, settle for a plain dodge (the Siphon eats it then)
     const wide = siphonBerth > 0 ? blockedLanes(threats, ai.radius, tune.dodgeMargin, horizon, siphonBerth) : null;
     const wideSpot = wide !== null && isIn(wide, ai.x) ? pickSpot(wide, siphonBerth) : null;
+    /** A skeleton latched on us, with the ball landing beside us: run from it, by a way the ball is not coming down */
+    const skeletonRunX = skeletonEscape !== null && laneReads.some((r) => r.latched) ? skeletonEscape : null;
     if (wide !== null && !isIn(wide, ai.x)) {
-      moveX = 0;
+      moveX = skeletonRunX !== null && !isIn(wide, skeletonRunX) ? Math.max(-1, Math.min(1, (skeletonRunX - ai.x) * 4)) : 0;
     } else if (wideSpot !== null && wideSpot.inTime) {
       moveX = Math.max(-1, Math.min(1, (wideSpot.x - ai.x) * 4));
     } else if (!isIn(blocked, ai.x) && lateralGap >= ai.radius + proj.radius + (proj.halfWidth ?? 0)) {
-      // Already clear of it: hold (never drift on toward the wall)
-      moveX = 0;
+      // Already clear of it: hold (never drift on toward the wall), unless a skeleton is hacking at us
+      moveX = skeletonRunX !== null ? Math.max(-1, Math.min(1, (skeletonRunX - ai.x) * 4)) : 0;
     } else {
       const spot = pickSpot(blocked);
       dodgeFails = spot === null || !spot.inTime;
@@ -1664,19 +1703,23 @@ function scriptedAiInputRaw(
         const lowHp = ai.hp <= lowCap;
         // Trouble worth cutting a >= 1.0s charge short for (launches supersonic immediately, breaking
         // skeleton latches and outrunning beams/slaps/fists)
+        const timed = tune.timesSpeedOfSound;
+        // An enemy Sunray is on (human error: seen a beat late)
+        const beamOn =
+          opponent.sunrayTimer > 0 && SUNRAY_DURATION_SEC - opponent.sunrayTimer >= tune.handReactSec;
         const hurts =
-          inBeam ||
-          (opponent.sunrayTimer > 0 && !ai.quickStepArmed) ||
+          (timed ? beamOn : inBeam || (opponent.sunrayTimer > 0 && !ai.quickStepArmed)) ||
           slapIncoming ||
           handEscapeX !== null ||
           skelLatchOrClose ||
           (hitSoon && primaryThreat !== null && !ai.quickStepArmed && ai.hp - primaryThreat.proj.damage <= lowCap);
         if (ai.sosChanneling) {
-          // Each charge picks its own length (weaker AIs settle for shorter runs on average)
+          // Timed: to the cap. Else each charge picks its own length (weaker AIs settle for shorter runs on average)
           const chargeStart = state.tick - Math.round(ai.sosCharge * 60);
           const roll = tickNoise(chargeStart, 113);
           let holdFor = 1.1 + roll * (0.9 + tune.leapAccuracy * 1.0);
-          if (lowHp) holdFor = SOS_MIN_CHANNEL_SEC + 0.05 + roll * 0.3;
+          if (timed) holdFor = SOS_CHANNEL_MAX_SEC;
+          else if (lowHp) holdFor = SOS_MIN_CHANNEL_SEC + 0.05 + roll * 0.3;
           // In trouble: go the moment the charge counts (human error: weaker AIs notice late)
           const noticed = tickNoise(state.tick >> 3, 117) < 0.35 + tune.leapAccuracy * 0.65;
           if (hurts && noticed && ai.sosCharge >= SOS_MIN_CHANNEL_SEC) holdFor = 0;
@@ -1697,7 +1740,16 @@ function scriptedAiInputRaw(
           // A ball he can't crawl out of but can run out of: let go just in time (a charge that
           // counts goes supersonic, a short one fizzles at no cost) and run
           const runFor = dropCrawl && noticed;
-          useUlt = !bail && !runFor && ai.sosCharge < holdFor;
+          // Timed: a ball about to hit him that Quick Step will not take: gone just before it lands
+          const goesNow =
+            timed &&
+            !ai.quickStepArmed &&
+            ai.sosCharge >= SOS_MIN_CHANNEL_SEC &&
+            primaryThreat !== null &&
+            primaryThreat.timeToArrival < SOS_HIT_RELEASE_SEC &&
+            Math.abs(primaryThreat.arrivalX - ai.x) <
+              ai.radius + (primaryThreat.proj.halfWidth ?? primaryThreat.proj.radius) + 0.2;
+          useUlt = !bail && !runFor && !goesNow && ai.sosCharge < holdFor;
         } else {
           // Crawling while charging: only start when nothing is about to hit or latch onto him,
           // and not right before an enemy Sunray comes off cooldown
@@ -1705,9 +1757,11 @@ function scriptedAiInputRaw(
             !ai.quickStepArmed && skeletonReads.some((skel) => skel.latched || skel.tta < 1.3);
           const calm =
             (primaryThreat === null || primaryThreat.timeToArrival > 1.1) && !danger && !skelApproaching && !crawlTrap;
+          // (timed: the other way around, right before it, to be let go as it fires)
           const sunrayRisk =
-            opponent.warriorId === 'sun' &&
-            (opponent.sunrayTimer > 0 || (opponent.ultCooldown <= 1.3 && dxToOpponent < 3.2));
+            foeLoadout.E === 'sunray' &&
+            (opponent.sunrayTimer > 0 ||
+              (timed ? opponent.ultCooldown > SOS_SUNRAY_LEAD_SEC : opponent.ultCooldown <= 1.3 && dxToOpponent < 3.2));
           const careless = tickNoise(state.tick >> 5, 119) < tune.badTiming;
           // A raging Boar too late in his Rage to break: save the run for when he is home
           const rageWasted = enemyRaging && !meltsRage;

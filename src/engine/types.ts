@@ -982,7 +982,7 @@ export interface SkullMarker {
   launchZ: number;
 }
 
-/** Skelly Belly's W Bone Wall: BONE_WALL_MAX_HP HP barrier lasting up to maxDuration, then spawns BONE_WALL_SPAWN_SKELETONS Skeleton(s) */
+/** Skelly Belly's W Bone Wall: a maxHp HP barrier (boneWallFullHp) lasting up to maxDuration, then spawns BONE_WALL_SPAWN_SKELETONS Skeleton(s) */
 export interface BoneWall {
   id: number;
   active: boolean;

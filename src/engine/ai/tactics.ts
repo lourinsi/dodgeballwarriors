@@ -503,6 +503,11 @@ function secondsInLane(fromX: number, x: number, speed: number, lane: Readonly<T
   const tOut = s1 >= dist ? Infinity : TURN_SEC + s1 / speed;
   return Math.max(0, Math.min(to, tOut) - Math.max(from, tIn));
 }
+/** Whether the way from `fromX` to `x` (at `speed`, then standing there) is inside a hard lane while it is live */
+export function wayCrossesLanes(fromX: number, x: number, speed: number, lanes: readonly TimedLane[]): boolean {
+  return lanes.some((lane) => !lane.soft && secondsInLane(fromX, x, speed, lane) > 1e-6);
+}
+
 /**
  * Scoring an unsafe spot (every way costs a hit): per HP it costs, and per unit of running /
  * of room after (both count far less than with safe spots: which hit to take is what matters,
@@ -952,14 +957,32 @@ export function handDodgeX(
 
 /** With less room than this to the wall on the near side, a step out of a hazard goes across it instead */
 const HAZARD_STEP_ROOM = 0.9;
+/** Already running (faster than this share of our speed) out of a hazard: keep that way... */
+const HAZARD_COMMIT_SPEED = 0.3;
+/** ...until the wall ahead is this near */
+const HAZARD_TURN_ROOM = 0.45;
+/** A run across the hazard (the wall behind was too near) carries on until that wall is this much further than HAZARD_STEP_ROOM */
+const HAZARD_CROSS_BAND = 1.6;
 
 /**
  * Which way to step out of a hazard centered on `hazardX` (a sword planted on our line, an enemy
- * Sunray's lane): away from it, or across it when the wall on that side is too near.
+ * Sunray's lane): away from it, or across it when the wall on that side is too near. Already on our
+ * way (`vx`, out of the `speed` we can do), we keep going until the wall ahead is near: deciding
+ * afresh every tick flipped the run each time a tracking beam slid past our center, or our x crossed
+ * the HAZARD_STEP_ROOM line, which shook the fighter left and right inside a Sunray.
  */
-export function hazardStepSide(meX: number, hazardX: number, lo: number, hi: number): -1 | 1 {
-  if (meX >= hazardX) return hi - meX < HAZARD_STEP_ROOM ? -1 : 1;
-  return meX - lo < HAZARD_STEP_ROOM ? 1 : -1;
+export function hazardStepSide(meX: number, hazardX: number, lo: number, hi: number, vx = 0, speed = 0): -1 | 1 {
+  const room = (dir: number) => (dir > 0 ? hi - meX : meX - lo);
+  const away: -1 | 1 = meX >= hazardX ? 1 : -1;
+  const going = speed > 0 && Math.abs(vx) > speed * HAZARD_COMMIT_SPEED ? (Math.sign(vx) as -1 | 1) : 0;
+  if (
+    going !== 0 &&
+    room(going) >= HAZARD_TURN_ROOM &&
+    (going === away || room(away) < HAZARD_STEP_ROOM + HAZARD_CROSS_BAND)
+  ) {
+    return going;
+  }
+  return room(away) < HAZARD_STEP_ROOM ? (-away as -1 | 1) : away;
 }
 
 /**
@@ -1745,8 +1768,9 @@ export function hunterAtUs(reads: readonly SkeletonRead[]): boolean {
 }
 
 /**
- * Getting clear of enemy skeletons when no ball needs dodging: run from one latched on us (it
- * lets go once we are far enough and marches on, its lane then kept clear like any other), or step
+ * Getting clear of enemy skeletons: run from one latched on us (it lets go once we are far enough
+ * and marches on, its lane then kept clear like any other; never by a way a ball in `ballLanes` is
+ * coming down, so the teacher also runs while a ball lands beside us), or step
  * out of the lane of one about to latch, to the best spot that also keeps out of the balls' lanes (`ballLanes`).
  * Hunters are left out: they follow us anywhere. Returns the x to go to, or null (no skeleton needs it).
  */
@@ -1767,7 +1791,21 @@ export function skeletonEscapeX(
     const going = Math.abs(vx) > speed * 0.3 ? Math.sign(vx) : 0;
     let dir = going !== 0 && room(going) > latched.escapeHalf * 0.6 ? going : away;
     if (room(dir) < latched.escapeHalf * 0.6) dir = -dir;
-    return Math.max(lo, Math.min(hi, fromX + dir * (latched.escapeHalf + 0.3)));
+    const runTo = (d: number) => Math.max(lo, Math.min(hi, fromX + d * (latched.escapeHalf + 0.3)));
+    // Never run into a ball on the way: out past it when its lane covers where we would stop, else the
+    // other side when that is clear, else stay (a swing costs less than a ball)
+    const clearRun = (d: number): number | null => {
+      const stops = [runTo(d)];
+      for (const lane of ballLanes) {
+        const edge = d > 0 ? lane.b + 0.02 : lane.a - 0.02;
+        if ((edge - stops[0]) * d > 0 && edge >= lo && edge <= hi) stops.push(edge);
+      }
+      stops.sort((p, q) => Math.abs(p - fromX) - Math.abs(q - fromX));
+      return stops.find((x) => !wayCrossesLanes(fromX, x, speed, ballLanes)) ?? null;
+    };
+    const run = clearRun(dir);
+    if (run !== null) return run;
+    return room(-dir) >= latched.escapeHalf * 0.6 ? clearRun(-dir) : null;
   }
   const near = reads.filter((r) => !r.hunter && r.tta < SKELETON_REACT_SEC && Math.abs(r.arrivalX - fromX) < r.half + 0.15);
   if (near.length === 0) return null;

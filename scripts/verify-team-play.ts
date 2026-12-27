@@ -163,6 +163,8 @@ import {
 import {
   BONE_WALL_HALF_DEPTH,
   BONE_WALL_HALF_WIDTH,
+  BONE_WALL_HP_BONUS,
+  BONE_WALL_MAX_HP,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_QW_UNLOCK_SEC,
   REQUIEM_REVIVE_INTERVAL_SEC,
@@ -8728,6 +8730,68 @@ export function verifyBoarArmorBonus(): string {
   assert.ok(boar.secondary!.description.includes(`${IRON_HIDE_ARMOR + BOAR_IRON_HIDE_ARMOR_BONUS} in 2v2)`), 'His kit says it');
   assert.ok(boar.ultimate.description.includes(`${BOAR_RAGE_SHIELD + BOAR_RAGE_ARMOR_BONUS} in 2v2)`), 'for Rage too');
   return `Iron Hide / Rage: ${report.join(', ')}; soaked to the last point, raised again full, replays`;
+}
+
+/**
+ * 35. A Bone Wall rises with its base HP in any 1v1, Auto or Classic, and base + bonus in any 2v2 (both modes, both
+ * teams): the wall itself, its HUD, and what it really soaks, to the last point.
+ */
+export function verifyBoneWallHpBonus(): string {
+  const report: string[] = [];
+  for (const format of ['1v1', '2v2'] as const) {
+    for (const mode of ['standard', 'classic'] as const) {
+      const label = `${format} ${mode === 'classic' ? 'Classic' : 'Auto'}`;
+      const full = BONE_WALL_MAX_HP + (format === '2v2' ? BONE_WALL_HP_BONUS : 0);
+      const lineup = format === '2v2' ? (['skelly_belly', 'cat', 'hentopius', 'skelly_belly'] as const) : (['skelly_belly', 'cat'] as const);
+      for (const slot of format === '2v2' ? [0, 3] : [0]) {
+        // One reused simulation, left in the other format first: the HP goes by the match being played
+        const sim = new GameSimulation(['cat', 'cat']);
+        if (format === '1v1') sim.reset(['skelly_belly', 'cat', 'hentopius', 'boar'] as unknown as Lineup, 'playing', mode);
+        sim.reset(lineup as unknown as Lineup, 'playing', mode);
+        sim.drainEvents();
+        const skelly = sim.getFighterById(slot);
+        const foe = sim.getFighterById(slot === 0 ? 1 : 0);
+        const quiet = () => {
+          for (let s = 0; s < lineup.length; s++) {
+            const o = sim.getFighterById(s);
+            o.throwLockout = o.qCooldown = o.wCooldown = o.ultCooldown = 99;
+          }
+        };
+        const raise = () => {
+          assert.ok(sim.summonBoneWall(skelly), `${label}: raised`);
+          const up = sim.getState().boneWalls.find((w) => w.active && ownerSlotOf(w) === slot)!;
+          up.maxDuration = 999;
+          return up;
+        };
+        /** One ball of `damage` into the wall */
+        const hit = (wall: { x: number; z: number }, damage: number) => {
+          clearHitstop(sim);
+          quiet();
+          const ball = ballAt(sim, foe, wall.x, skelly, 0);
+          ball.z = wall.z - Math.sign(ball.vz) * 1.5;
+          ball.damage = damage;
+          stepUntil(sim, 120, () => !alive(sim, ball));
+          assert.ok(!alive(sim, ball), `${label}: the wall stopped the ball`);
+        };
+        quiet();
+        const wall = raise();
+        assert.deepEqual([wall.hp, wall.maxHp], [full, full], `${label}: a fresh wall`);
+        liveTick(sim);
+        const hud = sim.getState().fightersHud[slot];
+        assert.deepEqual([hud.boneWallHp, hud.boneWallMaxHp], [full, full], `${label}: its HUD`);
+        hit(wall, full - 1);
+        assert.deepEqual([wall.active, wall.hp, wall.maxHp], [true, 1, full], `${label}: 1 HP left`);
+        hit(wall, 1);
+        assert.equal(wall.active, false, `${label}: broken on its last point`);
+        assert.equal(skelly.hp, skelly.maxHp, `${label}: nothing got through`);
+        assert.equal(raise().hp, full, `${label}: the next one is full too`);
+      }
+      report.push(`${label} ${full}`);
+    }
+  }
+  const text = `${BONE_WALL_MAX_HP} HP (${BONE_WALL_MAX_HP + BONE_WALL_HP_BONUS} in 2v2)`;
+  assert.ok(getWarriorDefinition('skelly_belly').secondary!.description.includes(text), 'His kit says it');
+  return `${report.join(', ')} HP; soaked to the last point`;
 }
 
 /**

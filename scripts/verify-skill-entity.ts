@@ -109,6 +109,8 @@ import {
   QUICK_STEP_SHOCKWAVE_DURATION_SEC,
   QUICK_STEP_SHOCKWAVE_RADIUS,
   QUICK_STEP_SHOT_NAME,
+  SOS_CHANNEL_MAX_SEC,
+  SOS_MIN_CHANNEL_SEC,
   VOLT_BALL_DAMAGE,
   VOLT_BALL_SPEED,
 } from '../src/engine/warriors/constants/fastboy_skills';
@@ -183,6 +185,7 @@ import {
   verifyBoarRageParry,
   verifyBoarRageSlows,
   verifyBoarArmorBonus,
+  verifyBoneWallHpBonus,
   verifyCatLeapSlows,
   verifyIronHideBodyblock,
   verifyIronHideStep,
@@ -8773,6 +8776,49 @@ function assertBlink(sim: Sim, fastboy: Fighter, blink: Blink, fromX: number): Q
 }
 
 /**
+ * The AI's timed Speed of Sound (Sweaty and Perfect): the charge is held to the cap, let go as an enemy Sunray
+ * fires, and against one only starts when the next Sunray is close. The networks play it on the same plan there;
+ * Chill and Normal keep their own press.
+ */
+function verifyTimedSpeedOfSound(): string {
+  const levels = ['sweaty', 'perfect'] as const;
+  for (const mode of ['standard', 'classic'] as const) {
+    const { sim, fastboy, enemy: sun } = qsRig('sun', mode);
+    stepIdle(sim, 60);
+    sim.getState().projectiles.length = 0;
+    fastboy.x = -3;
+    sun.x = 3;
+    fastboy.quickStepArmed = true;
+    const presses = (setUp: () => void, expected: boolean, what: string) => {
+      setUp();
+      for (const level of levels) {
+        const scripted = computeHeuristicAiInput(sim.getState(), 0, QS_STEP, level).ult;
+        assert.equal(scripted, expected, `${mode} ${level}: ${what}`);
+        assert.equal(computeAiInput(sim.getState(), 0, QS_STEP, level).ult, expected, `${mode} ${level}, network: ${what}`);
+      }
+    };
+    const charging = (sec: number) => {
+      fastboy.ultCooldown = 0;
+      fastboy.sosChanneling = true;
+      fastboy.sosCharge = sec;
+      fastboy.ultWasDown = true;
+    };
+    const late = SOS_CHANNEL_MAX_SEC - 0.05;
+    presses(() => { charging(late); sun.sunrayTimer = 0; sun.ultCooldown = 0.5; }, true, 'held to the cap with nothing coming');
+    presses(() => { charging(SOS_MIN_CHANNEL_SEC); sun.sunrayTimer = SUNRAY_DURATION_SEC / 2; sun.sunrayX = 3; }, false, 'let go once a Sunray is on');
+    const idle = () => {
+      fastboy.sosChanneling = false;
+      fastboy.sosCharge = 0;
+      fastboy.ultWasDown = false;
+      sun.sunrayTimer = 0;
+    };
+    presses(() => { idle(); sun.ultCooldown = 5; }, false, 'no charge with the next Sunray far off');
+    presses(() => { idle(); sun.ultCooldown = 0.5; }, true, 'charges right before the next Sunray');
+  }
+  return 'held to the cap, let go as a Sunray fires, charged right before the next one; scripted = network at Sweaty & Perfect';
+}
+
+/**
  * Quick Step 1: its own numbers, and the arm. Every Quick Step / Volt Ball number is a literal in
  * fastboy_skills.ts (nothing borrowed, Vibrate's only in the Skill Bank); W arms it with no cooldown
  * spent and no lockout of any kind: he strafes, throws Dash Balls and charges / releases Speed of
@@ -10808,6 +10854,7 @@ export async function main(): Promise<number> {
     runTest('Flick rework: armed trigger, 0.25s window, back-to-sender returns, no wall bounce, no re-reflection', verifyFlickRework);
     runTest('Armed W: Solar Wind waits for its trigger (the model Flick follows)', verifyArmedSolarWind);
     runTest('Arm toggle: 0.2s per-slot toggle cooldown, instant firing, armed Soul Siphon, clean resets', verifyArmToggle);
+    runTest('AI: timed Speed of Sound at Sweaty & Perfect (Auto & Classic)', verifyTimedSpeedOfSound);
     runTest(
       'Quick Step: own literals; W arms it with no cooldown and no move / Q / E lockout (Speed of Sound charge untouched), waits armed, unarm toggle, Standard auto-arm',
       verifyQuickStepArm,
@@ -10889,6 +10936,10 @@ export async function main(): Promise<number> {
     runTest(
       "Boar's armor bonus: base Iron Hide & Rage in any 1v1 (Auto & Classic), base + bonus in any 2v2 (starting, re-raised, every Rage), HUD, replays",
       verifyBoarArmorBonus,
+    );
+    runTest(
+      'Bone Wall HP bonus: base HP in any 1v1 (Auto & Classic), base + bonus in any 2v2 (both teams), HUD, soaked to the last point',
+      verifyBoneWallHpBonus,
     );
     runTest(
       "Boar's Iron Hide step: one step forward while it is on, back when it is gone, no creep, a walk (no jump), center line, Rage line lock, slows & roots, replays",

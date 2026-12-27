@@ -791,12 +791,14 @@ function hazardEscapeDir(state: Readonly<GameState>, team: Team, world: Float32A
   const { playerMinX: lo, playerMaxX: hi } = aiCourtOf(state);
   const swordX = world[W_ESWORDX];
   if (swordX !== NONE_X && Math.abs(swordX - me.x) < GK_SWORD_RADIUS + me.radius + 0.35) {
-    return hazardStepSide(me.x, swordX, lo, hi);
+    return hazardStepSide(me.x, swordX, lo, hi, me.vx, currentMoveSpeed(me));
   }
   const blocker = findActiveBlockerEntity(state, team);
   const gulpsRay =
     me.warriorId === 'demzo' && me.wCooldown <= 0 && me.demzoDigestTimer <= 0;
-  if (world[W_EINRAY] > 0 && blocker === null && !gulpsRay) return hazardStepSide(me.x, world[W_ERAYX], lo, hi);
+  if (world[W_EINRAY] > 0 && blocker === null && !gulpsRay) {
+    return hazardStepSide(me.x, world[W_ERAYX], lo, hi, me.vx, currentMoveSpeed(me));
+  }
   if (
     world[W_ESLAP] <= 0 ||
     world[W_ESLAPSOAK] > 0 ||

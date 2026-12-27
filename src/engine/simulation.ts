@@ -346,6 +346,7 @@ import {
 import { isCatLeaping } from './warriors/cat';
 import { fireVoltBall, quickStepDodgesShot, quickStepThreats } from './warriors/fastboy';
 import {
+  boneWallFullHp,
   boneWallLineZ,
   requiemInEffect,
   requiemPopSpot,
@@ -6598,7 +6599,7 @@ export class GameSimulation {
   }
 
   /**
-   * Skelly Belly W: raises a BONE_WALL_MAX_HP HP Bone Wall lasting up to BONE_WALL_DURATION_SEC,
+   * Skelly Belly W: raises a Bone Wall with this match's full HP (boneWallFullHp) lasting up to BONE_WALL_DURATION_SEC,
    * spawning BONE_WALL_SPAWN_SKELETONS Skeleton(s) when destroyed or expired (single trigger). It
    * always rises on one line, BONE_WALL_ALLY_BOAR_OFFSET in front of where a raging Boar of his own
    * team would hold (boneWallLineZ: on his side of the center line, Boar ally or not), in his lane.
@@ -6625,8 +6626,8 @@ export class GameSimulation {
     wall.z = z;
     wall.halfWidth = BONE_WALL_HALF_WIDTH;
     wall.halfDepth = BONE_WALL_HALF_DEPTH;
-    wall.hp = BONE_WALL_MAX_HP;
-    wall.maxHp = BONE_WALL_MAX_HP;
+    wall.maxHp = boneWallFullHp(this.court.format);
+    wall.hp = wall.maxHp;
     wall.wallBroken = false;
     wall.age = 0;
     wall.maxDuration = BONE_WALL_DURATION_SEC;

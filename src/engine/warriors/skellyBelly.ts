@@ -9,6 +9,7 @@ import {
   BONE_WALL_ALLY_BOAR_OFFSET,
   BONE_WALL_COOLDOWN_SEC,
   BONE_WALL_DURATION_SEC,
+  BONE_WALL_HP_BONUS,
   BONE_WALL_MAX_HP,
   BONE_WALL_SPAWN_SKELETONS,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
@@ -39,7 +40,7 @@ import {
   SKULL_WARNING_SEC,
 } from './constants/skelly_belly_skills';
 import type { GameSimulation } from '../simulation';
-import type { FighterState, SkellyRequiemState, Team, WarriorDefinition } from '../types';
+import type { FighterState, MatchFormat, SkellyRequiemState, Team, WarriorDefinition } from '../types';
 
 /**
  * Q: Skeleton Ball - a straight throw that ends in 1 Skeleton: knocked back
@@ -51,8 +52,8 @@ function castSkeletonBall(fighter: FighterState, sim: GameSimulation): void {
 }
 
 /**
- * W: Bone Wall - rises on one fixed line (boneWallLineZ) in his lane, guards with BONE_WALL_MAX_HP HP for
- * up to BONE_WALL_DURATION_SEC, then spawns its Skeleton(s)
+ * W: Bone Wall - rises on one fixed line (boneWallLineZ) in his lane, guards with its full HP
+ * (boneWallFullHp) for up to BONE_WALL_DURATION_SEC, then spawns its Skeleton(s)
  */
 function summonBoneWall(fighter: FighterState, sim: GameSimulation): boolean {
   return sim.summonBoneWall(fighter);
@@ -87,6 +88,11 @@ export function boneWallLineZ(team: Team, offset = BONE_WALL_ALLY_BOAR_OFFSET): 
   const allyBoarHoldZ = ownSide * BOAR_RAGE_HOLD_Z;
   const teamForward = -ownSide;
   return Math.min(P1_BASELINE_Z, Math.max(P2_BASELINE_Z, allyBoarHoldZ + teamForward * offset));
+}
+
+/** A fresh Bone Wall's HP in this match: BONE_WALL_HP_BONUS more in any 2v2, Auto or Classic; never in a 1v1 */
+export function boneWallFullHp(format: MatchFormat): number {
+  return BONE_WALL_MAX_HP + (format === '2v2' ? BONE_WALL_HP_BONUS : 0);
 }
 
 /** E: Requiem - toggle the aura-farming pose on / off (Q / W stay locked REQUIEM_QW_UNLOCK_SEC after it ends) */
@@ -215,7 +221,8 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
  *  W Bone Wall (BONE_WALL_COOLDOWN_SEC):
  *    Juts a row of thick bones on one fixed line, BONE_WALL_ALLY_BOAR_OFFSET in front of where a raging
  *    Boar of his own team would hold (on his side of the center line, Boar ally or not; boneWallLineZ),
- *    in his lane: BONE_WALL_MAX_HP HP that guards for up to BONE_WALL_DURATION_SEC (absorbing
+ *    in his lane: BONE_WALL_MAX_HP HP (BONE_WALL_HP_BONUS more in a 2v2) that guards for up to
+ *    BONE_WALL_DURATION_SEC (absorbing
  *    or breaking under shots by their damage; Hellfire, Sacred Sword and Sunray deal theirs over
  *    time), then crumbles and spawns BONE_WALL_SPAWN_SKELETONS Skeleton(s) (no Skull Marker when they
  *    end: they ascend). Ink splashed on it amplifies
@@ -278,7 +285,7 @@ export const SKELLY_BELLY_WARRIOR: WarriorDefinition = {
     extraTags: ['summon'],
     shortLabel: 'WALL',
     icon: '🦴',
-    description: `Raises a ${BONE_WALL_MAX_HP} HP row of femur bones for up to ${n(BONE_WALL_DURATION_SEC)}s, always on the same line, ${n(BONE_WALL_ALLY_BOAR_OFFSET)} in front of where a raging Boar of your team would hold (${n(Math.abs(boneWallLineZ(0)))} units short of the center, on your side), in your lane. Standard projectiles with damage < wall HP are absorbed; damage > wall HP breaks it and continues unreduced; exact depletion breaks it and consumes non-DPS shots. Ink splashed on it adds +1 dmg per stack to every hit it takes. Hellfire ticks and shrinks against it (flaming out after 3 ticks) and leaves it burning once the column has passed (${n(HELLFIRE_LINGER_TICK_DAMAGE)} dmg every ${n(HELLFIRE_WALL_TICK_SEC)}s for ${n(HELLFIRE_WALL_BURN_SEC)}s), Sacred Sword sticks for DPS if impact < wall HP (pausing its duration until detached), and Sunray applies DPS until broken. Enemy skeletons can't walk through it: they latch on and hack at it for ${n(SKELETON_DAMAGE)} dmg a swing. On break or expiration it releases ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a Skeleton' : `${BONE_WALL_SPAWN_SKELETONS} Skeletons`}; while Requiem plays it also pops one every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s. A Bone Wall's skeletons leave no Skull Marker: however they end, they go to heaven. ${n(BONE_WALL_COOLDOWN_SEC)}s cooldown.`,
+    description: `Raises a row of femur bones with ${BONE_WALL_MAX_HP} HP (${BONE_WALL_MAX_HP + BONE_WALL_HP_BONUS} in 2v2) for up to ${n(BONE_WALL_DURATION_SEC)}s, always on the same line, ${n(BONE_WALL_ALLY_BOAR_OFFSET)} in front of where a raging Boar of your team would hold (${n(Math.abs(boneWallLineZ(0)))} units short of the center, on your side), in your lane. Standard projectiles with damage < wall HP are absorbed; damage > wall HP breaks it and continues unreduced; exact depletion breaks it and consumes non-DPS shots. Ink splashed on it adds +1 dmg per stack to every hit it takes. Hellfire ticks and shrinks against it (flaming out after 3 ticks) and leaves it burning once the column has passed (${n(HELLFIRE_LINGER_TICK_DAMAGE)} dmg every ${n(HELLFIRE_WALL_TICK_SEC)}s for ${n(HELLFIRE_WALL_BURN_SEC)}s), Sacred Sword sticks for DPS if impact < wall HP (pausing its duration until detached), and Sunray applies DPS until broken. Enemy skeletons can't walk through it: they latch on and hack at it for ${n(SKELETON_DAMAGE)} dmg a swing. On break or expiration it releases ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a Skeleton' : `${BONE_WALL_SPAWN_SKELETONS} Skeletons`}; while Requiem plays it also pops one every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s. A Bone Wall's skeletons leave no Skull Marker: however they end, they go to heaven. ${n(BONE_WALL_COOLDOWN_SEC)}s cooldown.`,
     maxCooldown: BONE_WALL_COOLDOWN_SEC,
     onUse: summonBoneWall,
   },

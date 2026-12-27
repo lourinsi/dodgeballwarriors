@@ -19,7 +19,7 @@ export const CAT_LEAP_COOLDOWN_SEC = 3.0;
 export const CAT_LEAP_DURATION_SEC = 1.0;
 export const CAT_LEAP_PEAK_HEIGHT = 3.5;
 /** HP restored for each unique enemy attack dodged during Cat Leap */
-export const CAT_LEAP_DODGE_HEAL = 1;
+export const CAT_LEAP_DODGE_HEAL = 2;
 
 /**
  * E Tangled Yarn Patch: at the top of the leap she lobs a yarnball (over everything on the court)

@@ -14,7 +14,7 @@ export const INK_SLOW_PER_STACK = 0.18;
 export const INK_MAX_SLOW = 0.5;
 
 /** Q Ink: a burst of INK_BURST_COUNT globs every INK_SPIT_COOLDOWN_SEC */
-export const INK_SPIT_COOLDOWN_SEC = 3.0;
+export const INK_SPIT_COOLDOWN_SEC = 2.5;
 export const INK_BURST_COUNT = 3 ;
 export const INK_BURST_DELAY_SEC = 0.35;
 /** Each glob deals this + 1 per Ink stack the target already has, then adds a stack (5 -> 15) */
@@ -34,7 +34,7 @@ export const INK_GLOB_RADIUS = 0.45;
  * reflectable enemy attack that enters the C in that window is flicked back (each one once). The
  * cooldown starts when the C is cast.
  */
-export const TENTACLE_DEFLECT_COOLDOWN_SEC = 5.0;
+export const TENTACLE_DEFLECT_COOLDOWN_SEC = 4.5;
 /** A flicked projectile flies this much faster... */
 export const TENTACLE_DEFLECT_SPEED_MULT = 1.25;
 /** ...and this much larger than it came in */

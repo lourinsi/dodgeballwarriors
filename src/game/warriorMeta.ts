@@ -4,6 +4,7 @@ import { CAT_LEAP_DODGE_HEAL } from '../engine/warriors/constants/cat_skills';
 import { GK_PARRY_MAX_HITS, GODS_HAND_STUN_SEC } from '../engine/warriors/constants/gods_knight_skills';
 import { FLICK_SIZE_MULT, INK_BURST_COUNT, INK_SLOW_PER_STACK } from '../engine/warriors/constants/hentopius_skills';
 import {
+  BONE_WALL_HP_BONUS,
   BONE_WALL_MAX_HP,
   BONE_WALL_SPAWN_SKELETONS,
   REQUIEM_SKELETON_SPEED_MULT,
@@ -179,7 +180,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     secondaryRole: ROLE_DEFENDER,
     blurbs: {
       q: `Rolls a bone ball down his lane. A tiny swordsman hops out, swings ${SKELETON_MAX_HITS}x at your ankles, then crumbles.`,
-      w: `A ${BONE_WALL_MAX_HP} HP fence of femurs. When it breaks or expires, ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a skeleton pops out' : `${BONE_WALL_SPAWN_SKELETONS} skeletons pop out`}.`,
+      w: `A fence of femurs with ${BONE_WALL_MAX_HP} HP (${BONE_WALL_MAX_HP + BONE_WALL_HP_BONUS} in 2v2). When it breaks or expires, ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a skeleton pops out' : `${BONE_WALL_SPAWN_SKELETONS} skeletons pop out`}.`,
       e: `Aura farming at ${Math.round(REQUIEM_SPEED_MULT * 100)}% speed. Skulls rise and allied skeletons & shots move ${REQUIEM_SKELETON_SPEED_MULT}x as fast. Hands busy: no Q or W.`,
     },
   },
