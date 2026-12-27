@@ -115,6 +115,18 @@ async function runConstantOverrides() {
   return failed === 0 ? 0 : 1;
 }
 
+/** The arenas (scripts/verify-maps.ts), in a bundle of their own: they bring three.js in. Returns 0 if every suite passed */
+async function runMapSuites() {
+  const dir = resolve(cacheDir, `maps-${process.pid}`);
+  try {
+    await ssrBuild('scripts/verify-maps.ts', dir);
+    const { main } = await import(pathToFileURL(resolve(dir, 'verify-maps.js')).href);
+    return main();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 try {
   await ssrBuild('scripts/verify-skill-entity.ts', outDir);
   const { main } = await import(pathToFileURL(resolve(outDir, 'verify-skill-entity.js')).href);
@@ -124,3 +136,4 @@ try {
 }
 // (these run even when a suite above failed, so these constants are checked either way)
 if ((await runConstantOverrides()) !== 0) process.exitCode = 1;
+if ((await runMapSuites()) !== 0) process.exitCode = 1;

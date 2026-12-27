@@ -4,6 +4,7 @@
  */
 
 import type { CourtGeometry } from './court';
+import type { ConcreteMapId, MapId } from './maps';
 import type { GameSimulation } from './simulation';
 import type {
   FighterHookSummary,
@@ -1447,6 +1448,9 @@ export interface GameStateSnapshot {
    * same seed and inputs replay bit-identically
    */
   rngState: number;
+  /** The arena picked for the match, and the one it is played in (maps.ts resolveMapId): looks only, no physics */
+  selectedMapId: MapId;
+  activeMapId: ConcreteMapId;
   /** Remaining impact-freeze time; simulation movement pauses while > 0 */
   hitstopTimer: number;
   /** Every fighter by slot (FighterId): 2 in a 1v1, 4 in a 2v2 (see isTeamMatch) */
@@ -1537,6 +1541,9 @@ export interface NetMatchSnapshot {
   nextSkillEntityId?: number;
   /** The host's seeded RNG state (GameStateSnapshot.rngState) */
   rngState?: number;
+  /** The host's arena (GameStateSnapshot.selectedMapId / activeMapId) */
+  selectedMapId?: MapId;
+  activeMapId?: ConcreteMapId;
   /** Both fighters with every warrior-specific field, statuses and match stats (online play is 1v1) */
   fighters: FighterState[];
   /** Active SkillEntity snapshots & sourceEntityId-scoped hooks */
