@@ -161,10 +161,13 @@ const RAGE_MELT_MARGIN_SEC = 0.5;
 const SUN_RAGE_BEAM_MARGIN_SEC = 0.8;
 
 /** Seconds until a raging Boar is hittable again: the rest of his dash in, or Rage + dash home */
-function boarRageTimes(boar: Readonly<FighterState>): { untilHolding: number; untilHome: number } {
+function boarRageTimes(
+  boar: Readonly<FighterState>,
+  p1BaselineZ?: number,
+): { untilHolding: number; untilHome: number } {
   const side = boar.team === 0 ? 1 : -1;
   const holdZ = side * BOAR_RAGE_HOLD_Z;
-  const homeZ = standZOf(boar);
+  const homeZ = standZOf(boar, p1BaselineZ);
   const untilHolding = boar.boarDashingMid ? Math.abs(boar.z - holdZ) / BOAR_RAGE_DASH_SPEED : 0;
   const untilHome = boar.boarDashingHome
     ? Math.abs(boar.z - homeZ) / BOAR_RAGE_DASH_SPEED
@@ -507,8 +510,9 @@ function keepPreToggleW(state: Readonly<GameState>, team: Team, input: PlayerInp
   if (state.gameplayMode === 'classic' && loadoutOf(ai).W === 'soul_siphon') {
     const opponent = state.fighters[team === 0 ? 1 : 0];
     const yarnCat = opponent.warriorId === 'cat' ? opponent : undefined;
+    const court = aiCourtOf(state);
     const inReach =
-      findSunrayGulpTarget(ai, opponent, SIPHON_CLASSIC_RAY_ARM_RANGE, aiCourtOf(state).halfWidth) !== null ||
+      findSunrayGulpTarget(ai, opponent, SIPHON_CLASSIC_RAY_ARM_RANGE, court.halfWidth, court) !== null ||
       findSiphonMeal(ai, state.projectiles, state.skeletons, SIPHON_CLASSIC_ARM_RANGE, yarnCat) !== null;
     if (!inReach) return { ...input, w: false };
   }
@@ -595,14 +599,14 @@ function scriptedAiInputRaw(
       // that it would not outlast either, to catch him swollen at home with no shield.
       // (An Aegis or Flick deflects it; Bone Walls and Winions absorb ticks without deflecting.)
       const reachable = sunrayHitsBody(
-        sunrayBeam(ai.x, ai.z, ai.facingZ, Math.max(laneMin, Math.min(laneMax, opponent.x)), null, wallHalf),
+        sunrayBeam(ai.x, ai.z, ai.facingZ, Math.max(laneMin, Math.min(laneMax, opponent.x)), null, wallHalf, court),
         opponent.x,
         opponent.z,
         opponent.radius,
       );
       let shielded = false;
       if (opponent.warriorId === 'boar' && state.fightersHud[opponentTeam].boarRaging) {
-        const { untilHolding, untilHome } = boarRageTimes(opponent);
+        const { untilHolding, untilHome } = boarRageTimes(opponent, court.p1BaselineZ);
         const meltIn = untilHolding + opponent.boarRageShield / RAGE_MELT_DPS.sun;
         const breaksIt =
           !opponent.boarDashingHome && meltIn <= Math.min(opponent.boarRageTimer, ai.sunrayTimer) - 0.05;
@@ -611,7 +615,7 @@ function scriptedAiInputRaw(
       }
       // A ball about to hit him while the beam is missing anyway (or he is low / lethal), or an
       // unblockable God's Hand coming down on his rooted spot: drop it and dodge
-      const onTarget = sunrayHitsBody(fighterSunrayBeam(ai, opponent, wallHalf), opponent.x, opponent.z, opponent.radius);
+      const onTarget = sunrayHitsBody(fighterSunrayBeam(ai, opponent, wallHalf, court), opponent.x, opponent.z, opponent.radius);
       let lethalIncoming = false;
       const ballIncoming = state.projectiles.some((p) => {
         if (p.ownerTeam === aiTeam || p.isStuckSword || p.vz === 0 || !inView(p)) return false;
@@ -658,7 +662,7 @@ function scriptedAiInputRaw(
   // of running, as long as there is time left to break it (late in the Rage the shield drops by
   // itself anyway: back off and punish him once he is home, swollen with no shield). Human
   // error: weaker AIs misjudge the time left, and still panic and back off now and then.
-  const rageTimes = enemyRaging ? boarRageTimes(opponent) : { untilHolding: 0, untilHome: 0 };
+  const rageTimes = enemyRaging ? boarRageTimes(opponent, court.p1BaselineZ) : { untilHolding: 0, untilHome: 0 };
   const rageLeft =
     opponent.boarDashingHome ? 0 : opponent.boarRageTimer + (tickNoise(state.tick >> 6, 163) - 0.5) * 3 * tune.misjudge;
   /** Is there still time to melt the rest of the shield at this rate? */
@@ -1093,7 +1097,7 @@ function scriptedAiInputRaw(
   const inBeam =
     opponent.sunrayTimer > 0 &&
     sunrayHitsBody(
-      fighterSunrayBeam(opponent, ai, wallHalf),
+      fighterSunrayBeam(opponent, ai, wallHalf, court),
       ai.x,
       ai.z,
       ai.radius,
@@ -1103,7 +1107,7 @@ function scriptedAiInputRaw(
   const demzoCanGulpRay = siphonReady && opponent.sunrayTimer > 0;
   const rayInReach =
     demzoCanGulpRay &&
-    findSunrayGulpTarget(ai, opponent, siphonRangeFor(state.gameplayMode === 'classic'), wallHalf) !== null;
+    findSunrayGulpTarget(ai, opponent, siphonRangeFor(state.gameplayMode === 'classic'), wallHalf, court) !== null;
   /** The dodge below can't get clear of the ball about to hit in time (Demzo: eat it instead) */
   let dodgeFails = false;
   /**
@@ -1915,7 +1919,7 @@ function scriptedAiInputRaw(
     // Sunray or incoming meal so it triggers on contact without keeping Siphon armed on an empty court
     const rayAge = SUNRAY_DURATION_SEC - opponent.sunrayTimer;
     const grabRay =
-      findSunrayGulpTarget(ai, opponent, SIPHON_CLASSIC_RAY_ARM_RANGE, wallHalf) !== null &&
+      findSunrayGulpTarget(ai, opponent, SIPHON_CLASSIC_RAY_ARM_RANGE, wallHalf, court) !== null &&
       rayAge >= tune.noticeDelay * 1.5;
     let eatBall = false;
     const yarnCat = opponent.warriorId === 'cat' ? opponent : undefined;

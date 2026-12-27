@@ -10,7 +10,6 @@ import {
   type MeshBasicMaterial,
   type Sprite,
 } from 'three';
-import { P1_BASELINE_Z, P2_BASELINE_Z } from '../engine/constants';
 import { SUNRAY_DURATION_SEC, SUNRAY_END_ANIM_SEC, SUNRAY_MUZZLE_OFFSET } from '../engine/warriors/constants/sun_skills';
 import { siphonScale } from '../engine/warriors/demzo';
 import { fighterSunrayBeam, sunrayHitsBody } from '../engine/warriors/sunray';
@@ -414,7 +413,8 @@ export function SunrayLayer({
     const t = clock.elapsedTime;
     const calm = gameSettings.getSnapshot().lessAnimation;
 
-    const courtHalfWidth = simulation.getCourt().halfWidth;
+    const court = simulation.getCourt();
+    const courtHalfWidth = court.halfWidth;
     for (const slot of owners) {
       const b = beams.current[slot];
       const sun = state.fighters[slot];
@@ -443,7 +443,7 @@ export function SunrayLayer({
           sun.z + sun.facingZ * (SUNRAY_MUZZLE_OFFSET + (SUN_MOUTH_Z_OFFSET - SUNRAY_MUZZLE_OFFSET) * easePull);
 
         if (!snap.hasLast) {
-          const fallback = fighterSunrayBeam(sun, undefined, courtHalfWidth);
+          const fallback = fighterSunrayBeam(sun, undefined, courtHalfWidth, court);
           snap.hasLast = true;
           snap.endWorldX = fallback.startX + fallback.dirX * fallback.length;
           snap.endWorldY = BEAM_Y;
@@ -528,8 +528,8 @@ export function SunrayLayer({
       const pulse = calm ? 1 : 1 + Math.sin(t * 38) * 0.14 + Math.sin(t * 17) * 0.06;
 
       // Exactly the beam the engine hit-tests (truncated at Demzo's mouth while gulped)
-      const beam = fighterSunrayBeam(sun, foe, courtHalfWidth);
-      const targetZ = sun.team === 0 ? P2_BASELINE_Z : P1_BASELINE_Z;
+      const beam = fighterSunrayBeam(sun, foe, courtHalfWidth, court);
+      const targetZ = sun.team === 0 ? court.p2BaselineZ : court.p1BaselineZ;
 
       b.root.position.set(beam.startX, BEAM_Y, beam.startZ);
 

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { PerspectiveCamera } from '@react-three/drei';
 import { Vector3, type PerspectiveCamera as PerspectiveCameraImpl } from 'three';
+import { DEATHMATCH_CAMERA_ZOOM } from '../engine/deathmatch';
 import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
@@ -156,7 +157,10 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
     } else {
       const koBlendTarget = !lessAnim && phase === 'ended' ? 1 : 0;
       koZoomBlendRef.current += (koBlendTarget - koZoomBlendRef.current) * Math.min(1, delta * 3.5);
-      const zoom = (1 - koZoomBlendRef.current * 0.085) * (session.simulation.isTeamMatch() ? TEAM_TABLE_PULLBACK : 1);
+      const zoom =
+        (1 - koZoomBlendRef.current * 0.085) *
+        (session.simulation.isTeamMatch() ? TEAM_TABLE_PULLBACK : 1) *
+        (session.simulation.isDeathmatch() ? DEATHMATCH_CAMERA_ZOOM : 1);
       targetPos.set(0, TABLE_HEIGHT * zoom, TABLE_DISTANCE * zoom);
       // Shift look target toward the local side so the court sits higher on screen,
       // clearing the bottom HUD and skill buttons on mobile portrait viewports.

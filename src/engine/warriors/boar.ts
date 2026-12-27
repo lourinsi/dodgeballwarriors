@@ -1,4 +1,4 @@
-import { FIGHTER_MOVE_SPEED, P1_BASELINE_Z, P2_BASELINE_Z, STANDARD_ATTACK_DAMAGE } from '../constants';
+import { FIGHTER_MOVE_SPEED, P1_BASELINE_Z, STANDARD_ATTACK_DAMAGE } from '../constants';
 import {
   BOAR_BRAWL_DAMAGE,
   BOAR_IRON_HIDE_ARMOR_BONUS,
@@ -49,8 +49,8 @@ export function rageArmorOf(fighter: Readonly<FighterState>): number {
  * BOAR_IRON_HIDE_STEP_FORWARD ahead of it, his body never past the center line. A raging Boar has his own line
  * (GameSimulation.updateBoarRage), which no Iron Hide moves him off.
  */
-export function standZOf(fighter: Readonly<FighterState>): number {
-  const baseline = fighter.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z;
+export function standZOf(fighter: Readonly<FighterState>, p1BaselineZ: number = P1_BASELINE_Z): number {
+  const baseline = fighter.team === 0 ? p1BaselineZ : -Math.abs(p1BaselineZ);
   if (fighter.warriorId !== 'boar' || fighter.hideState !== 'up') return baseline;
   const depth = Math.abs(baseline);
   return Math.sign(baseline) * Math.min(depth, Math.max(fighter.radius, depth - BOAR_IRON_HIDE_STEP_FORWARD));

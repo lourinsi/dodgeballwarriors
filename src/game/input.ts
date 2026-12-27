@@ -43,6 +43,8 @@ export interface InputConfigSnapshot {
   readonly ultPressedByTeam: readonly [boolean, boolean];
   /** 1v1 or 2v2 (offline only: online play is always a 1v1) */
   readonly matchFormat: MatchFormat;
+  /** Deathmatch mode: 20% shorter & narrower playable court (0.8x x 0.8x) */
+  readonly deathmatch: boolean;
   /**
    * 2v2: who drives each fighter slot, in slot order [A0, B0, A1, B1] (Team A = slots 0 and 2,
    * Team B = slots 1 and 3). The AI may drive any number of slots; P1 and P2 one each at most.
@@ -115,6 +117,7 @@ const PREVENT_DEFAULT_CODES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Ar
 
 const GAMEPLAY_MODE_KEY = 'dodgeball-warriors:gameplay-mode:v1';
 const MATCH_FORMAT_KEY = 'dodgeball-warriors:match-format:v1';
+const DEATHMATCH_KEY = 'dodgeball-warriors:deathmatch:v1';
 const SLOT_CONTROLLERS_KEY = 'dodgeball-warriors:slot-controllers:v1';
 
 function loadGameplayMode(): GameplayMode {
@@ -126,6 +129,14 @@ function loadMatchFormat(): MatchFormat {
     return window.localStorage.getItem(MATCH_FORMAT_KEY) === '2v2' ? '2v2' : '1v1';
   } catch {
     return '1v1';
+  }
+}
+
+function loadDeathmatch(): boolean {
+  try {
+    return window.localStorage.getItem(DEATHMATCH_KEY) === '1';
+  } catch {
+    return false;
   }
 }
 
@@ -217,6 +228,7 @@ export class GameInputController {
 
   constructor(initialLocalTeam: Team = 0) {
     const matchFormat = loadMatchFormat();
+    const deathmatch = loadDeathmatch();
     const slotControllers = loadSlotControllers();
     this.localTeam1v1 = initialLocalTeam;
     this.config = {
@@ -228,6 +240,7 @@ export class GameInputController {
       ultPressed: false,
       ultPressedByTeam: [false, false],
       matchFormat,
+      deathmatch,
       slotControllers,
       ultPressedByPlayer: [false, false],
       duelControllers: defaultDuelControllers('solo', initialLocalTeam),
@@ -358,6 +371,19 @@ export class GameInputController {
     }
     this.config = { ...this.config, matchFormat: format, localTeam };
     this.emitChange();
+  };
+
+  /** Deathmatch (0.8x x 0.8x court) on or off. `persist = false` for temporary online room resets. */
+  public setDeathmatch = (deathmatch: boolean, persist: boolean = true): void => {
+    if (persist) saveSetting(DEATHMATCH_KEY, deathmatch ? '1' : '0');
+    if (this.config.deathmatch === deathmatch) return;
+    this.clearTransientInputs();
+    this.config = { ...this.config, deathmatch };
+    this.emitChange();
+  };
+
+  public toggleDeathmatch = (): void => {
+    this.setDeathmatch(!this.config.deathmatch);
   };
 
   /**

@@ -1476,6 +1476,10 @@ export interface GameStateSnapshot {
   mudPuddles: MudPuddle[];
   /** Quick Step's landing shockwaves still rolling out, oldest first (one is removed the tick after it reaches full size) */
   quickStepWaves: QuickStepWave[];
+  /** True when Deathmatch (0.8x x 0.8x arena) is active for this match */
+  isDeathmatch?: boolean;
+  /** Active playable court bounds (1.0x standard or 0.8x Deathmatch; wider in 2v2) */
+  courtBounds?: CourtGeometry;
   /**
    * Set only on a 2v2 AI view (ai/teamView.ts): its match's court. A view holds two fighters, so
    * without it the AI would read the 1v1 court (aiCourtOf). A simulation's own state never sets it
@@ -1552,6 +1556,8 @@ export interface NetMatchSnapshot {
   skellyBounces?: SkeletonBallBounce[];
   mudPuddles?: MudPuddle[];
   quickStepWaves?: QuickStepWave[];
+  /** Present and true when the snapshot's match is running on the 0.8x Deathmatch court */
+  deathmatch?: boolean;
   impacts: ImpactEffectState[];
   /** The inputs each fighter last stepped with (taunts stripped): lets a guest extrapolate */
   lastInputs: PlayerInput[];

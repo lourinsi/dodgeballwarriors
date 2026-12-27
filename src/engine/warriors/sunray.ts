@@ -1,4 +1,5 @@
 import { ARENA_HALF_LENGTH, ARENA_HALF_WIDTH, P1_BASELINE_Z } from '../constants';
+import type { CourtGeometry } from '../court';
 import {
   SUNRAY_HALF_WIDTH,
   SUNRAY_LENGTH,
@@ -45,8 +46,9 @@ export function sunrayBeam(
   facingZ: number,
   sunrayX: number,
   mouthAnchor?: { readonly x: number; readonly z: number } | null,
-  /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2) */
+  /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2; 0.8x in Deathmatch) */
   courtHalfWidth: number = ARENA_HALF_WIDTH,
+  court?: Pick<CourtGeometry, 'halfWidth' | 'halfLength' | 'p1BaselineZ' | 'lengthScale'>,
 ): SunrayBeam {
   const startX = sunX;
   const startZ = sunZ + facingZ * SUNRAY_MUZZLE_OFFSET;
@@ -66,12 +68,14 @@ export function sunrayBeam(
       truncated: true,
     };
   }
-  const targetZ = facingZ * Math.abs(P1_BASELINE_Z);
-  const farZ = facingZ * ARENA_HALF_LENGTH;
+  const halfW = court ? court.halfWidth : courtHalfWidth;
+  const targetZ = facingZ * Math.abs(court ? court.p1BaselineZ : P1_BASELINE_Z);
+  const farZ = facingZ * (court ? court.halfLength : ARENA_HALF_LENGTH);
+  const maxBeamLen = court && court.lengthScale !== 1 ? SUNRAY_LENGTH * court.lengthScale : SUNRAY_LENGTH;
   const reach = Math.abs(farZ - startZ) / Math.max(0.5, Math.abs(targetZ - startZ));
   const endX = Math.max(
-    -courtHalfWidth + 0.1,
-    Math.min(courtHalfWidth - 0.1, startX + (sunrayX - startX) * reach),
+    -halfW + 0.1,
+    Math.min(halfW - 0.1, startX + (sunrayX - startX) * reach),
   );
   const dx = endX - startX;
   const dz = farZ - startZ;
@@ -81,7 +85,7 @@ export function sunrayBeam(
     startZ,
     dirX: dx / full,
     dirZ: dz / full,
-    length: Math.min(full, SUNRAY_LENGTH - SUNRAY_MUZZLE_OFFSET),
+    length: Math.min(full, maxBeamLen - SUNRAY_MUZZLE_OFFSET),
   };
 }
 
@@ -90,13 +94,14 @@ export function fighterSunrayBeam(
   sun: Readonly<FighterState>,
   opponent?: Readonly<FighterState>,
   courtHalfWidth: number = ARENA_HALF_WIDTH,
+  court?: Pick<CourtGeometry, 'halfWidth' | 'halfLength' | 'p1BaselineZ' | 'lengthScale'>,
 ): SunrayBeam {
   // Only the Demzo gulping this beam anchors it (1v1: the enemy gulping at all)
   const anchor =
     opponent && opponent.demzoGulpingSunray && (opponent.demzoGulpSunSlot ?? sun.id) === sun.id
       ? { x: opponent.demzoMouthX, z: opponent.demzoMouthZ }
       : null;
-  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, anchor, courtHalfWidth);
+  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, anchor, courtHalfWidth, court);
   if (!anchor && (sun.sunrayWallId !== 0 || sun.sunrayWinionId !== 0)) {
     const stopDistance = sun.sunrayWinionId !== 0 ? sun.sunrayWinionDistance : sun.sunrayWallDistance;
     beam.length = Math.min(beam.length, stopDistance);

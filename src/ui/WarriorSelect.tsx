@@ -93,29 +93,51 @@ function ModeBadge({ online }: { online: boolean }) {
   );
 }
 
-/** Offline: a 1v1 duel or a 2v2 team battle */
+/** Offline: a 1v1 duel or a 2v2 team battle, alongside the Deathmatch (0.8x court) toggle */
 function FormatToggle({ session, format }: { session: GameSession; format: MatchFormat }) {
+  const { deathmatch } = useSyncExternalStore(session.input.subscribe, session.input.getConfig);
   return (
-    <div role="radiogroup" aria-label="Match format" className="flex shrink-0 gap-0.5 rounded-full border border-white/20 bg-slate-950/85 p-0.5 shadow-md">
-      {MATCH_FORMATS.map((f) => (
-        <button
-          key={f.id}
-          type="button"
-          role="radio"
-          aria-checked={format === f.id}
-          tabIndex={-1}
-          onClick={blurOnClick(() => {
-            if (format === f.id) return;
-            soundManager.playUiClick();
-            session.setMatchFormat(f.id);
-          })}
-          className={`rounded-full px-2 py-0.5 text-[9.5px] font-black uppercase tracking-wider transition active:scale-95 ${
-            format === f.id ? 'bg-sky-400 text-slate-950 shadow' : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          {f.label}
-        </button>
-      ))}
+    <div className="flex shrink-0 items-center gap-1">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={deathmatch}
+        aria-label="Deathmatch mode"
+        title="Deathmatch: 20% shorter & narrower arena (0.8x)"
+        tabIndex={-1}
+        onClick={blurOnClick(() => session.setDeathmatch(!deathmatch))}
+        className={`flex shrink-0 items-center gap-0.5 rounded-full border px-2 py-0.5 text-[9.5px] font-black uppercase tracking-wider shadow-md transition active:scale-95 ${
+          deathmatch
+            ? 'border-rose-300/80 bg-gradient-to-b from-rose-500 to-red-700 text-white shadow-[0_0_10px_rgba(244,63,94,0.45)]'
+            : 'border-white/20 bg-slate-950/85 text-slate-300 hover:text-white'
+        }`}
+      >
+        <span aria-hidden="true" className="text-[10px] leading-none">
+          💀
+        </span>
+        <span className="@max-[439px]:hidden">Deathmatch</span>
+        <span className="@min-[440px]:hidden">DM</span>
+      </button>
+      <div role="radiogroup" aria-label="Match format" className="flex shrink-0 gap-0.5 rounded-full border border-white/20 bg-slate-950/85 p-0.5 shadow-md">
+        {MATCH_FORMATS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            role="radio"
+            aria-checked={format === f.id}
+            tabIndex={-1}
+            onClick={blurOnClick(() => {
+              if (format === f.id) return;
+              session.setMatchFormat(f.id);
+            })}
+            className={`rounded-full px-2 py-0.5 text-[9.5px] font-black uppercase tracking-wider transition active:scale-95 ${
+              format === f.id ? 'bg-sky-400 text-slate-950 shadow' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

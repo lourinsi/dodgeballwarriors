@@ -179,7 +179,7 @@ export function MudPuddleLayer({ simulation }: { simulation: GameSimulation }) {
       slot.root.visible = puddle !== undefined;
       if (!puddle) continue;
       const breakAge = ages.get(puddle.id) ?? MUD_BREAK_SEC;
-      const burstZ = mudBurstZ(puddle.z);
+      const burstZ = mudBurstZ(puddle.z, simulation.getCourt().p1BaselineZ);
       const { opacity, height, spread } = mudPuddleFrame(puddle.timer, lessAnim, breakAge);
       slot.root.position.set(puddle.x, FLOOR_Y + i * FLOOR_STEP_Y, puddle.z);
       if (slot.mud) {

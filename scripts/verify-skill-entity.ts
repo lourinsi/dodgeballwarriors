@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import {
+  verifyDeathmatchAiAndDeterminism,
+  verifyDeathmatchBoundsScaling,
+  verifyDeathmatchEdgeAndSkillMechanics,
+  verifyDeathmatchSpawnsAndClamping,
+} from './deathmatch.test';
+import {
   verifyGameModeSettingPersistenceAndSync,
   verifySkellyEndOfGameMassCleanup,
   verifyTipsLevelFiltering,
@@ -11007,6 +11013,11 @@ export async function main(): Promise<number> {
     runTest('Every click in the warrior pick says that warrior\'s intro', () => pickIntros);
     const tipsSound = await verifyTipsLevelNeverChangesSound();
     runTest('Tips Level never changes what is heard', () => tipsSound);
+    runTest('Deathmatch 0.8x x 0.8x court bounds scaling (1v1 & 2v2) and 1.0x standard preservation', verifyDeathmatchBoundsScaling);
+    runTest('Deathmatch spawns, sideline/baseline clamping, Boar standZOf & Quick Step wall flips (incl. Draft)', verifyDeathmatchSpawnsAndClamping);
+    runTest("Deathmatch edge & skill boundary mechanics (God's Hand punch/slam, Sacred Sword, Skelly, Winions, Ritual, Yarn, Slap, Hellfire, Mud Puddle)", verifyDeathmatchEdgeAndSkillMechanics);
+    const dmAi = await verifyDeathmatchAiAndDeterminism();
+    runTest('Deathmatch AI vs AI (1v1 & 2v2, all difficulties, Auto & Classic), deterministic replays, snapshot sync & session toggle', () => dmAi);
 
     console.log(`\n  ALL ${results.length}/${results.length} VERIFICATION SUITES PASSED.\n`);
     return 0;
