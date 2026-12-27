@@ -18,7 +18,6 @@ import { COURT_1V1, spawnXForSlot, type CourtGeometry } from '../engine/court';
 import { TEAM_SLOTS } from '../engine/teams';
 
 const NUM_TURF_BANDS = 8;
-const BAND_DEPTH = ARENA_LENGTH / NUM_TURF_BANDS;
 const NUM_TURF_COLS = 5;
 
 interface SpawnPedestalProps {
@@ -303,14 +302,20 @@ function ExteriorShrub({ x, z, scale = 1 }: { x: number; z: number; scale?: numb
 export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
   const courtWidth = court.width;
   const halfWidth = court.halfWidth;
+  const courtLength = court.length ?? ARENA_LENGTH;
+  const halfLength = court.halfLength ?? ARENA_HALF_LENGTH;
   const laneMinX = court.playerMinX;
   const laneMaxX = court.playerMaxX;
+  const p1BaselineZ = court.p1BaselineZ ?? P1_BASELINE_Z;
+  const p2BaselineZ = court.p2BaselineZ ?? P2_BASELINE_Z;
+  const centerLineZ = court.centerLineZ ?? CENTER_LINE_Z;
   const tileWidth = courtWidth / NUM_TURF_COLS;
+  const bandDepth = courtLength / NUM_TURF_BANDS;
   /** Scenery outside the walls moves out with a wider court */
-  const sceneryX = courtWidth / ARENA_WIDTH;
+  const sceneryX = Math.max(1, courtWidth / ARENA_WIDTH);
   const baselineSpan = laneMaxX - laneMinX;
   const sideWallX = halfWidth + 0.44;
-  const endWallZ = ARENA_HALF_LENGTH + 0.42;
+  const endWallZ = halfLength + 0.42;
   /** Spawn ring x positions per team: the center line in a 1v1, two evenly spaced rings in a 2v2 */
   const spawnXs = (team: 0 | 1): number[] =>
     court.format === '1v1' ? [0] : TEAM_SLOTS[team].map((slot) => spawnXForSlot(slot, court));
@@ -338,7 +343,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
       </RoundedBox>
 
       <RoundedBox
-        args={[courtWidth + 3.4, 0.24, ARENA_LENGTH + 3.4]}
+        args={[courtWidth + 3.4, 0.24, courtLength + 3.4]}
         radius={0.08}
         smoothness={3}
         position={[0, -0.24, 0]}
@@ -349,7 +354,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
       </RoundedBox>
 
       <RoundedBox
-        args={[courtWidth + 2.1, 0.2, ARENA_LENGTH + 2.1]}
+        args={[courtWidth + 2.1, 0.2, courtLength + 2.1]}
         radius={0.07}
         smoothness={3}
         position={[0, -0.13, 0]}
@@ -369,7 +374,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
       {/* 2. PLAYABLE COURT FLOOR */}
       <group name="playable-floor">
         {Array.from({ length: NUM_TURF_BANDS }).map((_, rowIdx) => {
-          const zCenter = -ARENA_HALF_LENGTH + (rowIdx + 0.5) * BAND_DEPTH;
+          const zCenter = -halfLength + (rowIdx + 0.5) * bandDepth;
           const isEvenBand = rowIdx % 2 === 0;
 
           return Array.from({ length: NUM_TURF_COLS }).map((__, colIdx) => {
@@ -391,7 +396,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
                 rotation={[-Math.PI / 2, 0, 0]}
                 receiveShadow
               >
-                <planeGeometry args={[tileWidth, BAND_DEPTH]} />
+                <planeGeometry args={[tileWidth, bandDepth]} />
                 <meshStandardMaterial color={tileColor} roughness={0.84} />
               </mesh>
             );
@@ -400,14 +405,14 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
 
         {/* Red Team (-Z) End-Zone & Baseline */}
         <mesh
-          position={[0, 0.005, (-ARENA_HALF_LENGTH + P2_BASELINE_Z) / 2]}
+          position={[0, 0.005, (-halfLength + p2BaselineZ) / 2]}
           rotation={[-Math.PI / 2, 0, 0]}
           receiveShadow
         >
           <planeGeometry
             args={[
               courtWidth - 0.24,
-              Math.abs(-ARENA_HALF_LENGTH - P2_BASELINE_Z) - 0.16,
+              Math.abs(-halfLength - p2BaselineZ) - 0.16,
             ]}
           />
           <meshStandardMaterial
@@ -417,7 +422,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
             roughness={0.8}
           />
         </mesh>
-        <mesh position={[0, 0.011, P2_BASELINE_Z]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh position={[0, 0.011, p2BaselineZ]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[baselineSpan, 0.08]} />
           <meshStandardMaterial
             color={TEAM_COLORS.red.light}
@@ -429,7 +434,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
         {([laneMinX, laneMaxX] as const).map((bx) => (
           <mesh
             key={`p2-bound-${bx}`}
-            position={[bx, 0.012, P2_BASELINE_Z]}
+            position={[bx, 0.012, p2BaselineZ]}
             rotation={[-Math.PI / 2, 0, 0]}
           >
             <planeGeometry args={[0.09, 0.34]} />
@@ -439,14 +444,14 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
 
         {/* Blue Team (+Z) End-Zone & Baseline */}
         <mesh
-          position={[0, 0.005, (ARENA_HALF_LENGTH + P1_BASELINE_Z) / 2]}
+          position={[0, 0.005, (halfLength + p1BaselineZ) / 2]}
           rotation={[-Math.PI / 2, 0, 0]}
           receiveShadow
         >
           <planeGeometry
             args={[
               courtWidth - 0.24,
-              Math.abs(ARENA_HALF_LENGTH - P1_BASELINE_Z) - 0.16,
+              Math.abs(halfLength - p1BaselineZ) - 0.16,
             ]}
           />
           <meshStandardMaterial
@@ -456,7 +461,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
             roughness={0.8}
           />
         </mesh>
-        <mesh position={[0, 0.011, P1_BASELINE_Z]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh position={[0, 0.011, p1BaselineZ]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[baselineSpan, 0.08]} />
           <meshStandardMaterial
             color={TEAM_COLORS.blue.light}
@@ -468,7 +473,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
         {([laneMinX, laneMaxX] as const).map((bx) => (
           <mesh
             key={`p1-bound-${bx}`}
-            position={[bx, 0.012, P1_BASELINE_Z]}
+            position={[bx, 0.012, p1BaselineZ]}
             rotation={[-Math.PI / 2, 0, 0]}
           >
             <planeGeometry args={[0.09, 0.34]} />
@@ -478,14 +483,14 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
 
         {/* Perimeter Foul Lines */}
         <mesh
-          position={[0, 0.012, -ARENA_HALF_LENGTH + 0.07]}
+          position={[0, 0.012, -halfLength + 0.07]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
           <planeGeometry args={[courtWidth - 0.06, 0.1]} />
           <meshStandardMaterial color="#f1f5f9" roughness={0.5} />
         </mesh>
         <mesh
-          position={[0, 0.012, ARENA_HALF_LENGTH - 0.07]}
+          position={[0, 0.012, halfLength - 0.07]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
           <planeGeometry args={[courtWidth - 0.06, 0.1]} />
@@ -495,27 +500,27 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
           position={[-halfWidth + 0.07, 0.012, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
-          <planeGeometry args={[0.1, ARENA_LENGTH - 0.06]} />
+          <planeGeometry args={[0.1, courtLength - 0.06]} />
           <meshStandardMaterial color="#f1f5f9" roughness={0.5} />
         </mesh>
         <mesh
           position={[halfWidth - 0.07, 0.012, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
-          <planeGeometry args={[0.1, ARENA_LENGTH - 0.06]} />
+          <planeGeometry args={[0.1, courtLength - 0.06]} />
           <meshStandardMaterial color="#f1f5f9" roughness={0.5} />
         </mesh>
 
         {/* Center Line & Dodgeball Circle */}
         <mesh
-          position={[0, 0.013, CENTER_LINE_Z]}
+          position={[0, 0.013, centerLineZ]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
           <planeGeometry args={[courtWidth - 0.16, 0.15]} />
           <meshStandardMaterial color="#ffffff" roughness={0.45} />
         </mesh>
         <mesh
-          position={[0, 0.015, CENTER_LINE_Z]}
+          position={[0, 0.015, centerLineZ]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
           <ringGeometry
@@ -524,7 +529,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
           <meshStandardMaterial color="#ffffff" roughness={0.45} />
         </mesh>
         <mesh
-          position={[0, 0.014, CENTER_LINE_Z]}
+          position={[0, 0.014, centerLineZ]}
           rotation={[-Math.PI / 2, 0, 0]}
           receiveShadow
         >
@@ -532,7 +537,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
           <meshStandardMaterial color="#3c6e38" roughness={0.8} />
         </mesh>
         <mesh
-          position={[0, 0.016, CENTER_LINE_Z]}
+          position={[0, 0.016, centerLineZ]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
           <ringGeometry args={[0.56, 0.66, 40]} />
@@ -546,20 +551,20 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
           <group key={`side-wall-${wx}`}>
             {/* Red Half Side Wall (z < 0) */}
             <RoundedBox
-              args={[0.76, 0.66, ARENA_HALF_LENGTH - 0.8]}
+              args={[0.76, 0.66, halfLength - 0.8]}
               radius={0.08}
               smoothness={3}
-              position={[wx, 0.33, -ARENA_HALF_LENGTH / 2 - 0.1]}
+              position={[wx, 0.33, -halfLength / 2 - 0.1]}
               castShadow
               receiveShadow
             >
               <meshStandardMaterial color="#8d96ad" roughness={0.7} />
             </RoundedBox>
             <RoundedBox
-              args={[0.84, 0.15, ARENA_HALF_LENGTH - 0.76]}
+              args={[0.84, 0.15, halfLength - 0.76]}
               radius={0.05}
               smoothness={3}
-              position={[wx, 0.68, -ARENA_HALF_LENGTH / 2 - 0.1]}
+              position={[wx, 0.68, -halfLength / 2 - 0.1]}
               castShadow
               receiveShadow
             >
@@ -569,10 +574,10 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
               position={[
                 wx > 0 ? wx - 0.39 : wx + 0.39,
                 0.44,
-                -ARENA_HALF_LENGTH / 2 - 0.1,
+                -halfLength / 2 - 0.1,
               ]}
             >
-              <boxGeometry args={[0.04, 0.14, ARENA_HALF_LENGTH - 1.1]} />
+              <boxGeometry args={[0.04, 0.14, halfLength - 1.1]} />
               <meshStandardMaterial
                 color={TEAM_COLORS.red.primary}
                 roughness={0.45}
@@ -581,20 +586,20 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
 
             {/* Blue Half Side Wall (z > 0) */}
             <RoundedBox
-              args={[0.76, 0.66, ARENA_HALF_LENGTH - 0.8]}
+              args={[0.76, 0.66, halfLength - 0.8]}
               radius={0.08}
               smoothness={3}
-              position={[wx, 0.33, ARENA_HALF_LENGTH / 2 + 0.1]}
+              position={[wx, 0.33, halfLength / 2 + 0.1]}
               castShadow
               receiveShadow
             >
               <meshStandardMaterial color="#8d96ad" roughness={0.7} />
             </RoundedBox>
             <RoundedBox
-              args={[0.84, 0.15, ARENA_HALF_LENGTH - 0.76]}
+              args={[0.84, 0.15, halfLength - 0.76]}
               radius={0.05}
               smoothness={3}
-              position={[wx, 0.68, ARENA_HALF_LENGTH / 2 + 0.1]}
+              position={[wx, 0.68, halfLength / 2 + 0.1]}
               castShadow
               receiveShadow
             >
@@ -604,10 +609,10 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
               position={[
                 wx > 0 ? wx - 0.39 : wx + 0.39,
                 0.44,
-                ARENA_HALF_LENGTH / 2 + 0.1,
+                halfLength / 2 + 0.1,
               ]}
             >
-              <boxGeometry args={[0.04, 0.14, ARENA_HALF_LENGTH - 1.1]} />
+              <boxGeometry args={[0.04, 0.14, halfLength - 1.1]} />
               <meshStandardMaterial
                 color={TEAM_COLORS.blue.primary}
                 roughness={0.45}
@@ -619,7 +624,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
               args={[0.98, 0.94, 0.94]}
               radius={0.08}
               smoothness={3}
-              position={[wx, 0.47, CENTER_LINE_Z]}
+              position={[wx, 0.47, centerLineZ]}
               castShadow
               receiveShadow
             >
@@ -629,7 +634,7 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
               args={[0.72, 0.14, 0.72]}
               radius={0.04}
               smoothness={2}
-              position={[wx, 0.98, CENTER_LINE_Z]}
+              position={[wx, 0.98, centerLineZ]}
               castShadow
             >
               <meshStandardMaterial
@@ -654,10 +659,10 @@ export function Court({ court = COURT_1V1 }: { court?: CourtGeometry }) {
 
       {/* 4. BASELINE SPAWN RINGS (one per warrior: two a side in a 2v2) */}
       {spawnXs(0).map((x) => (
-        <SpawnPedestal key={`blue-spawn-${x}`} team="blue" x={x} z={P1_BASELINE_Z} />
+        <SpawnPedestal key={`blue-spawn-${x}`} team="blue" x={x} z={p1BaselineZ} />
       ))}
       {spawnXs(1).map((x) => (
-        <SpawnPedestal key={`red-spawn-${x}`} team="red" x={x} z={P2_BASELINE_Z} />
+        <SpawnPedestal key={`red-spawn-${x}`} team="red" x={x} z={p2BaselineZ} />
       ))}
     </group>
   );

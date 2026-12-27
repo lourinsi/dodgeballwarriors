@@ -40,6 +40,7 @@ import {
 } from './constants/demzo_skills';
 import { CAT_YARN_PATCH_LOB_DURATION_SEC } from './constants/cat_skills';
 import { SKULL_BURN_SEC } from './constants/skelly_belly_skills';
+import type { CourtGeometry } from '../court';
 import type { GameSimulation } from '../simulation';
 import type { ArmedSkillHooks, FighterState, Projectile, Skeleton, WarriorDefinition } from '../types';
 import { resolveClosestEnemy } from '../combatHooks';
@@ -141,9 +142,10 @@ export function findSunrayGulpTarget(
   range = SIPHON_RANGE,
   /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2) */
   courtHalfWidth: number = ARENA_HALF_WIDTH,
+  court?: Pick<CourtGeometry, 'halfWidth' | 'halfLength' | 'p1BaselineZ' | 'lengthScale'>,
 ): { grabX: number; grabZ: number } | null {
   if (opponent.sunrayTimer <= 0 || opponent.hp <= 0) return null;
-  const full = fighterSunrayBeam(opponent, fighter, courtHalfWidth);
+  const full = fighterSunrayBeam(opponent, fighter, courtHalfWidth, court);
   const beam = beamOnOwnHalf(full, fighter.team);
   if (!beam) return null;
   const closest = closestPointOnSunray(beam, fighter.x, fighter.z);
@@ -305,9 +307,10 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
   // A Sunray in reach is always worth grabbing (any HP: it stops the beam and feeds souls). In a 2v2,
   // any enemy Sun's beam in reach (the first in slot order)
   const opponent = sim.getOpponent(fighter);
-  const courtHalfWidth = sim.getCourt().halfWidth;
+  const court = sim.getCourt();
+  const courtHalfWidth = court.halfWidth;
   for (const sun of sim.isTeamMatch() ? sim.enemiesOf(fighter.team) : [opponent]) {
-    const sunrayTarget = findSunrayGulpTarget(fighter, sun, range, courtHalfWidth);
+    const sunrayTarget = findSunrayGulpTarget(fighter, sun, range, courtHalfWidth, court);
     if (!sunrayTarget) continue;
     fighter.demzoSiphonArmed = false;
     sim.startSunrayGulp(fighter, sun, sunrayTarget.grabX, sunrayTarget.grabZ);
@@ -386,10 +389,8 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
   // The fan is centered on Demzo but kept far enough in that it still fits on court
   // once fully spread
   const playerMaxX = sim.getCourt().playerMaxX;
-  const centerX = Math.max(
-    -(playerMaxX - HELLFIRE_END_SPACING),
-    Math.min(playerMaxX - HELLFIRE_END_SPACING, fighter.x),
-  );
+  const spreadMargin = Math.max(0, playerMaxX - HELLFIRE_END_SPACING);
+  const centerX = Math.max(-spreadMargin, Math.min(spreadMargin, fighter.x));
   for (const lane of [0, -1, 1]) {
     const column = sim.spawnProjectile(fighter, {
       offsetX: centerX + lane * HELLFIRE_START_SPACING - fighter.x,

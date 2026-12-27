@@ -1,5 +1,4 @@
 import {
-  ARENA_HALF_LENGTH,
   POOP_MAX_SLOW,
   SKILL_DENIED_HINT_SEC,
   ARM_TOGGLE_COOLDOWN_SEC,
@@ -18,8 +17,6 @@ import {
   HITSTOP_KO_SEC,
   IMPACT_EFFECT_DURATION_SEC,
   MATCH_DURATION_SEC,
-  P1_BASELINE_Z,
-  P2_BASELINE_Z,
   PLAYER_MAX_X,
   PLAYER_MIN_X,
   PROJECTILE_SPAWN_Y,
@@ -202,14 +199,12 @@ import {
   GK_PARRY_MAX_HITS,
   GK_SWORD_GROUND_SEC,
   GK_SWORD_SPEED,
-  GK_SWORD_STICK_Z,
   GK_SWORD_TICK_DAMAGE,
   GK_SWORD_TICK_SEC,
   GODS_HAND_DAMAGE,
   GODS_HAND_STUN_SEC,
   GODS_HAND_STUN_ENABLED,
   GODS_HAND_THROW_SEC,
-  GODS_HAND_THROW_X,
   GODS_HAND_WALL_DAMAGE,
 } from './warriors/constants/gods_knight_skills';
 import {
@@ -249,7 +244,6 @@ import {
   SKELETON_FRONT_DEPTH,
   SKELETON_FRONT_X_SPREAD,
   SKELETON_QUEUE_DEPTH,
-  SKELETON_ASCEND_Z,
   SKELETON_DAMAGE,
   SKELETON_ENGAGE_RANGE,
   SKELETON_FIRST_SWING_SEC,
@@ -354,7 +348,13 @@ import {
   skellyRequiemStateOf,
   skullBounceLandingX,
 } from './warriors/skellyBelly';
-import { COURT_1V1, courtForFighterCount, courtLandmarkX, spawnXForSlot, type CourtGeometry } from './court';
+import { COURT_1V1, spawnXForSlot, type CourtGeometry } from './court';
+import {
+  courtForMatch,
+  gkSwordStickZ,
+  godsHandThrowX,
+  skeletonAscendZ,
+} from './deathmatch';
 import {
   gulpsSunrayOf,
   nearestLivingEnemy,
@@ -421,7 +421,7 @@ function createInitialFighter(
     loadout: createFighterLoadout(warrior.id, mode),
     x: spawnXForSlot(slot, court),
     y: 0,
-    z: isTeam0 ? P1_BASELINE_Z : P2_BASELINE_Z,
+    z: isTeam0 ? court.p1BaselineZ : court.p2BaselineZ,
     vx: 0,
     facingZ: isTeam0 ? -1 : 1,
     hp: warrior.maxHp,
@@ -507,7 +507,7 @@ function createInitialFighter(
     demzoGulpTime: 0,
     demzoMouthX: 0,
     demzoMouthY: DEMZO_MOUTH_LOCAL_Y,
-    demzoMouthZ: (isTeam0 ? P1_BASELINE_Z : P2_BASELINE_Z) + (isTeam0 ? -1 : 1) * DEMZO_MOUTH_LOCAL_Z,
+    demzoMouthZ: (isTeam0 ? court.p1BaselineZ : court.p2BaselineZ) + (isTeam0 ? -1 : 1) * DEMZO_MOUTH_LOCAL_Z,
     demzoHellfireCastTimer: 0,
     hellfireTickTimer: 0,
     inHellfire: false,
@@ -964,6 +964,8 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
     skellyBounces: source.skellyBounces.map((b) => ({ ...b })),
     mudPuddles: source.mudPuddles.map((m) => ({ ...m })),
     quickStepWaves: source.quickStepWaves.map((w) => ({ ...w })),
+    isDeathmatch: source.isDeathmatch ?? false,
+    courtBounds: source.courtBounds ?? courtForMatch(fighters.length, source.isDeathmatch ?? false),
   };
 }
 
@@ -1030,6 +1032,8 @@ export interface GameSimulationOptions {
   mapSeed?: number;
   /** Seed of the match RNG (default DEFAULT_RNG_SEED): the same seed and inputs play the same match */
   seed?: number;
+  /** Play on the 20%-shorter 0.8x x 0.8x Deathmatch court */
+  deathmatch?: boolean;
 }
 
 /**
@@ -1102,7 +1106,8 @@ export class GameSimulation {
   /** Warriors by fighter slot (2 for a 1v1, 4 for a 2v2) */
   private warriorIds: string[];
   private gameplayMode: GameplayMode = 'standard';
-  /** The court this match plays on (COURT_1V1, or the wider COURT_2V2 for four fighters) */
+  private deathmatch = false;
+  /** The court this match plays on (COURT_1V1, COURT_2V2, or their 0.8x Deathmatch variants) */
   private court: CourtGeometry = COURT_1V1;
   private state: GameStateSnapshot;
   private events: SimEvent[] = [];
@@ -1141,6 +1146,7 @@ export class GameSimulation {
     options: GameSimulationOptions = {},
   ) {
     registerPass1Skills(this.skillEntities);
+    this.deathmatch = options.deathmatch === true;
     this.warriorIds = normalizeWarriorIds(warriorIds);
     this.sizePerFighterState();
     this.rngSeed = rngStateFromSeed(options.seed ?? DEFAULT_RNG_SEED);
@@ -1151,7 +1157,7 @@ export class GameSimulation {
   /** Sizes the per-fighter bookkeeping (and the court) for the current roster: 2 slots or 4 */
   private sizePerFighterState(): void {
     const count = this.warriorIds.length;
-    this.court = courtForFighterCount(count);
+    this.court = courtForMatch(count, this.deathmatch);
     if (this.lastInputs.length === count) return;
     this.gulpEndedAtTick = Array.from({ length: count }, () => -1);
     this.blinkedAtTick = Array.from({ length: count }, () => -1);
@@ -1161,9 +1167,14 @@ export class GameSimulation {
     this.lastInputs = Array.from({ length: count }, () => createEmptyPlayerInput());
   }
 
-  /** The court of the current match (1v1, or the 20% wider 2v2 court) */
+  /** The court of the current match (1v1, or the 20% wider 2v2 court; 0.8x in Deathmatch) */
   public getCourt(): CourtGeometry {
     return this.court;
+  }
+
+  /** True while Deathmatch (0.8x x 0.8x court) is active */
+  public isDeathmatch(): boolean {
+    return this.deathmatch;
   }
 
   /** True while this match is a 2v2 (four fighters) */
@@ -1230,6 +1241,8 @@ export class GameSimulation {
       skellyBounces: [],
       mudPuddles: [],
       quickStepWaves: [],
+      isDeathmatch: this.deathmatch,
+      courtBounds: this.court,
     };
   }
 
@@ -1259,7 +1272,12 @@ export class GameSimulation {
     warriorIds?: MatchWarriorIds,
     phase: MatchPhase = 'countdown',
     mode?: GameplayMode,
+    deathmatch?: boolean,
   ): void {
+    if (deathmatch !== undefined && deathmatch !== this.deathmatch) {
+      this.deathmatch = deathmatch;
+      this.court = courtForMatch(this.warriorIds.length, this.deathmatch);
+    }
     if (warriorIds) {
       this.warriorIds = normalizeWarriorIds(warriorIds);
       this.sizePerFighterState();
@@ -1695,7 +1713,7 @@ export class GameSimulation {
    */
   public skillTargetZ(target: FighterState): number {
     if (target.boarRageTimer > 0 && !target.boarDashingMid && !target.boarDashingHome) return boarRageHoldZ(target.team);
-    return standZOf(target);
+    return standZOf(target, this.court.p1BaselineZ);
   }
 
   /** Boar E Rage: charge to the midline with a damage shield (cooldown starts once Rage ends) */
@@ -1891,7 +1909,7 @@ export class GameSimulation {
       return;
     }
     if (fighter.boarDashingHome) {
-      const home = standZOf(fighter);
+      const home = standZOf(fighter, this.court.p1BaselineZ);
       fighter.z = approach(fighter.z, home, step);
       if (fighter.z === home) {
         fighter.boarDashingHome = false;
@@ -2021,6 +2039,7 @@ export class GameSimulation {
       skellyBounces: s.skellyBounces.map((b) => ({ ...b })),
       mudPuddles: s.mudPuddles.map((m) => ({ ...m })),
       quickStepWaves: s.quickStepWaves.map((w) => ({ ...w })),
+      ...(this.deathmatch ? { deathmatch: true } : {}),
       impacts: s.impacts.map((imp) => ({ ...imp })),
       lastInputs: this.lastInputs.map((input) => ({ ...input, taunt: null })),
     };
@@ -2053,6 +2072,7 @@ export class GameSimulation {
       ),
     );
     const fighterCount = fighters.length;
+    this.deathmatch = snapshot.deathmatch === true;
     this.warriorIds = fighters.map((f) => f.warriorId);
     this.sizePerFighterState();
     // (a tick replayed from here blinks afresh)
@@ -2175,6 +2195,8 @@ export class GameSimulation {
       skellyBounces: (snapshot.skellyBounces ?? []).map((b) => ({ ...b })),
       mudPuddles: (snapshot.mudPuddles ?? []).map((m) => ({ ...m })),
       quickStepWaves: (snapshot.quickStepWaves ?? []).map((w) => ({ ...w })),
+      isDeathmatch: this.deathmatch,
+      courtBounds: this.court,
     };
 
     if (!prediction || !predicted || !wasPlaying || snapshot.phase !== 'playing') return 0;
@@ -2245,7 +2267,7 @@ export class GameSimulation {
     demzo.demzoMouthZ = mouth.z;
     const startX = sun.x;
     const startZ = sun.z + sun.facingZ * SUNRAY_MUZZLE_OFFSET;
-    const targetZ = sun.facingZ * Math.abs(P1_BASELINE_Z);
+    const targetZ = sun.facingZ * Math.abs(this.court.p1BaselineZ);
     const dz = mouth.z - startZ;
     const aimX =
       Math.abs(dz) > 1e-6
@@ -2594,7 +2616,7 @@ export class GameSimulation {
       } else if (fighter.warriorId === 'boar' && !rooted) {
         // Iron Hide's step: forward as it goes on, back to his baseline once it is gone, as fast as his legs carry him
         const pace = currentMoveSpeed(fighter, hooks) / getWarriorDefinition(fighter.warriorId).baseMoveSpeed;
-        fighter.z = approach(fighter.z, standZOf(fighter), BOAR_IRON_HIDE_STEP_SPEED * Math.min(1, pace) * dt);
+        fighter.z = approach(fighter.z, standZOf(fighter, this.court.p1BaselineZ), BOAR_IRON_HIDE_STEP_SPEED * Math.min(1, pace) * dt);
       }
       if (fighter.warriorId === 'boar') {
         fighter.radius = FIGHTER_RADIUS * boarSizeMult(fighter);
@@ -3344,7 +3366,7 @@ export class GameSimulation {
       id: this.state.nextEntityId++,
       ownerTeam: proj.ownerTeam,
       x: clamp(x, -maxX, maxX),
-      z: clamp(z, P2_BASELINE_Z, P1_BASELINE_Z),
+      z: clamp(z, this.court.p2BaselineZ, this.court.p1BaselineZ),
       timer: BOAR_MUD_PUDDLE_DURATION_SEC,
     };
     if (this.state.fighters.length > 2) puddle.ownerSlot = ownerSlotOf(proj);
@@ -3601,7 +3623,7 @@ export class GameSimulation {
         const zone = this.virtualFlickBoundingCircle(fighter);
         if (
           sunrayHitsBody(
-            sunrayBeam(foe.x, foe.z, foe.facingZ, foe.sunrayX, null, this.court.halfWidth),
+            sunrayBeam(foe.x, foe.z, foe.facingZ, foe.sunrayX, null, this.court.halfWidth, this.court),
             zone.x,
             zone.z,
             zone.radius,
@@ -4057,7 +4079,7 @@ export class GameSimulation {
    */
   public startHellfireSpread(proj: Projectile, lane: number, centerX: number): void {
     const dir = proj.vz < 0 ? -1 : 1;
-    const farBaseline = dir < 0 ? P2_BASELINE_Z : P1_BASELINE_Z;
+    const farBaseline = dir < 0 ? this.court.p2BaselineZ : this.court.p1BaselineZ;
     proj.spreadLane = lane;
     proj.spreadCenterX = centerX;
     proj.spreadFromZ = proj.z;
@@ -4141,7 +4163,7 @@ export class GameSimulation {
     let guardWinion: Winion | null = null;
     let guardWall: BoneWall | null = null;
     let guardDist = Infinity;
-    const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, null, this.court.halfWidth);
+    const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, null, this.court.halfWidth, this.court);
     const distanceAlongBeam = (x: number, z: number): number =>
       (x - beam.startX) * beam.dirX + (z - beam.startZ) * beam.dirZ;
     {
@@ -4203,7 +4225,7 @@ export class GameSimulation {
         : { x: enemy.x, z: enemy.z, radius: enemy.radius };
       if (
         !sunrayHitsBody(
-          sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, null, this.court.halfWidth),
+          sunrayBeam(sun.x, sun.z, sun.facingZ, sun.sunrayX, null, this.court.halfWidth, this.court),
           defZone.x,
           defZone.z,
           defZone.radius,
@@ -4239,7 +4261,7 @@ export class GameSimulation {
     sun.sunrayWinionId = 0;
     sun.sunrayWinionDistance = 0;
     const clearsAt = (laneX: number): boolean =>
-      !sunrayHitsBody(sunrayBeam(sun.x, sun.z, sun.facingZ, laneX, null, this.court.halfWidth), bx, bz, radius, SUNRAY_BLOCK_CLEARANCE);
+      !sunrayHitsBody(sunrayBeam(sun.x, sun.z, sun.facingZ, laneX, null, this.court.halfWidth, this.court), bx, bz, radius, SUNRAY_BLOCK_CLEARANCE);
     const offset = sun.sunrayX - bx;
     const lean = Math.abs(offset) > 0.05 ? Math.sign(offset) : bx >= 0 ? -1 : 1;
     let target: number | null = null;
@@ -4563,7 +4585,7 @@ export class GameSimulation {
   /** One Sunray tick on one enemy fighter the beam may cover */
   private sunrayTickFighter(sun: FighterState, target: FighterState): void {
     // The hitbox is the drawn beam itself (angled capsule, tip included)
-    const beam = fighterSunrayBeam(sun, target, this.court.halfWidth);
+    const beam = fighterSunrayBeam(sun, target, this.court.halfWidth, this.court);
     if (!sunrayHitsBody(beam, target.x, target.z, target.radius)) return;
     // An active `blocker` (Divine Aegis) or `reflector` (Flick) SkillEntity blocks Sunray damage
     if (
@@ -4705,7 +4727,7 @@ export class GameSimulation {
     }
     this.interruptChannelsAndStartupEntities(hitTarget, leapInterrupted);
     if (edge !== 0) {
-      const throwX = courtLandmarkX(GODS_HAND_THROW_X, this.court);
+      const throwX = godsHandThrowX(this.court);
       const targetX = edge < 0 ? throwX : -throwX;
       hitTarget.knockbackFromX = hitTarget.x;
       hitTarget.knockbackTargetX = targetX;
@@ -5782,7 +5804,7 @@ export class GameSimulation {
             continue;
           }
           // Back wall (the far one, or its thrower's own once sent back): shatters, no Skeleton
-          if (Math.abs(proj.z) >= ARENA_HALF_LENGTH - proj.radius && Math.sign(proj.z) === Math.sign(proj.vz)) {
+          if (Math.abs(proj.z) >= this.court.halfLength - proj.radius && Math.sign(proj.z) === Math.sign(proj.vz)) {
             this.shatterSkeletonBall(proj, 'back');
             continue;
           }
@@ -5801,14 +5823,15 @@ export class GameSimulation {
         proj.y += (PROJECTILE_SPAWN_Y - proj.y) * Math.min(1, dt * 7);
 
         // Sacred Sword plants itself just past the far baseline if a plant & duration remain
+        const swordStickZ = gkSwordStickZ(this.court);
         if (
           proj.isSword &&
           (proj.remainingPlants ?? 1) > 0 &&
           (proj.groundTimer ?? GK_SWORD_GROUND_SEC) > 1e-6 &&
-          Math.abs(proj.z) >= GK_SWORD_STICK_Z &&
+          Math.abs(proj.z) >= swordStickZ &&
           Math.sign(proj.z) === Math.sign(proj.vz)
         ) {
-          proj.z = Math.sign(proj.z) * GK_SWORD_STICK_Z;
+          proj.z = Math.sign(proj.z) * swordStickZ;
           proj.vx = 0;
           proj.vz = 0;
           proj.isStuckSword = true;
@@ -5823,10 +5846,10 @@ export class GameSimulation {
         }
       }
 
-      if (Math.abs(proj.z) > ARENA_HALF_LENGTH + 0.85 || Math.abs(proj.x) > this.court.halfWidth + 1.2) {
+      if (Math.abs(proj.z) > this.court.halfLength + 0.85 || Math.abs(proj.x) > this.court.halfWidth + 1.2) {
         // Out through a back wall (or clipping a side one): a Requiem-boosted shot of Skelly Belly's side
         // leaves a Skull Marker there (endRequiemShot)
-        const offBackWall = Math.abs(proj.z) > ARENA_HALF_LENGTH + 0.85;
+        const offBackWall = Math.abs(proj.z) > this.court.halfLength + 0.85;
         this.endRequiemShot(proj, offBackWall ? 'back_wall' : 'side_wall', proj.x, proj.z);
         if (offBackWall && proj.leavesMud) this.spawnMudPuddle(proj, proj.x, proj.z);
         continue;
@@ -6432,7 +6455,7 @@ export class GameSimulation {
     requiem: boolean,
   ): void {
     if (this.state.status !== 'playing') return;
-    const fromZ = clamp(z, P2_BASELINE_Z, P1_BASELINE_Z);
+    const fromZ = clamp(z, this.court.p2BaselineZ, this.court.p1BaselineZ);
     // PROJECTILE CLASHING DISABLED (see SKELLY_BALL_CLASH_BOUNCE_MIN): no clash's forward pop
     // const clash = cause === 'clash';
     // const distance = clash
@@ -6443,7 +6466,7 @@ export class GameSimulation {
     const distance = this.skellyBounceDistance(SKELLY_NON_BACKWALL_BOUNCE_MIN, SKELLY_NON_BACKWALL_BOUNCE_MAX);
     // Every stop rebounds against its travel
     const way = -travel;
-    const landZ = clamp(fromZ + way * distance, P2_BASELINE_Z, P1_BASELINE_Z);
+    const landZ = clamp(fromZ + way * distance, this.court.p2BaselineZ, this.court.p1BaselineZ);
     const airSec = Math.abs(landZ - fromZ) / SKELLY_BALL_SPEED;
     const bounce: SkeletonBallBounce = {
       ballId,
@@ -6512,7 +6535,7 @@ export class GameSimulation {
   ): Skeleton {
     const team = teamOfSlot(owner);
     const sx = clamp(x, -this.court.halfWidth + SKELETON_RADIUS, this.court.halfWidth - SKELETON_RADIUS);
-    const sz = clamp(z, P2_BASELINE_Z, P1_BASELINE_Z);
+    const sz = clamp(z, this.court.p2BaselineZ, this.court.p1BaselineZ);
     this.emit(
       requiem
         ? { type: 'skelly_ball_land', team, x: sx, z: sz, cause, requiem: true }
@@ -6561,7 +6584,7 @@ export class GameSimulation {
       owner,
       x,
       z,
-      wallSide * ARENA_HALF_LENGTH,
+      wallSide * this.court.halfLength,
       -wallSide,
       SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN,
       SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX,
@@ -6612,7 +6635,7 @@ export class GameSimulation {
   ): SkullMarker | null {
     const depth = this.skellyBounceDistance(minDepth, maxDepth);
     const dx = this.skullBounceLateral();
-    const landZ = clamp(depthFromZ + homeward * depth, P2_BASELINE_Z, P1_BASELINE_Z);
+    const landZ = clamp(depthFromZ + homeward * depth, this.court.p2BaselineZ, this.court.p1BaselineZ);
     const skull = this.spawnSkullMarker(owner, skullBounceLandingX(fromX, dx, this.court.halfWidth), landZ, dirX, dirZ);
     if (skull) this.launchSkull(skull, fromX, fromZ);
     return skull;
@@ -6650,7 +6673,7 @@ export class GameSimulation {
     // One fixed depth line, wherever he stands: just in front of his own side's Boar hold line,
     // toward the enemy (mirrored per team), in his lane
     const x = clamp(fighter.x, this.court.playerMinX, this.court.playerMaxX);
-    const z = boneWallLineZ(fighter.team);
+    const z = boneWallLineZ(fighter.team, undefined, this.court.p1BaselineZ);
     wall.id = this.state.nextEntityId++;
     wall.active = true;
     wall.ownerTeam = fighter.team;
@@ -6837,7 +6860,7 @@ export class GameSimulation {
     const team = teamOfSlot(owner);
     const base = owner * SKULL_MAX_PER_TEAM;
     const sx = clamp(x, -this.court.halfWidth + 0.35, this.court.halfWidth - 0.35);
-    const sz = clamp(z, -ARENA_HALF_LENGTH + 0.4, ARENA_HALF_LENGTH - 0.4);
+    const sz = clamp(z, -this.court.halfLength + 0.4, this.court.halfLength - 0.4);
     let slot: SkullMarker | null = null;
     for (let k = 0; k < SKULL_MAX_PER_TEAM; k++) {
       const sk = this.state.skulls[base + k];
@@ -6848,7 +6871,7 @@ export class GameSimulation {
     }
     if (!slot) {
       // Depth into his own half: bigger = nearer his baseline
-      const homeSign = Math.sign(team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z);
+      const homeSign = Math.sign(team === 0 ? this.court.p1BaselineZ : this.court.p2BaselineZ);
       let deepest: SkullMarker | null = null;
       let deepestDepth = sz * homeSign;
       for (let k = 0; k < SKULL_MAX_PER_TEAM; k++) {
@@ -7024,7 +7047,7 @@ export class GameSimulation {
     skel.sourceSlot = sourceSlot;
     skel.sourceProjId = sourceProjId;
     skel.x = clamp(x, -this.court.halfWidth + SKELETON_RADIUS, this.court.halfWidth - SKELETON_RADIUS);
-    skel.z = clamp(z, -ARENA_HALF_LENGTH + 0.35, ARENA_HALF_LENGTH - 0.35);
+    skel.z = clamp(z, -this.court.halfLength + 0.35, this.court.halfLength - 0.35);
     skel.dirX = Math.sin(angle);
     skel.dirZ = forward * Math.cos(angle);
     skel.hp = SKELETON_HP;
@@ -7124,7 +7147,7 @@ export class GameSimulation {
   /** Sunray burns through enemy skeletons in 1 hit without deflecting or stopping the beam */
   private killSkeletonsInSunray(sun: FighterState, foe: FighterState): void {
     if (gulpsSunrayOf(foe, sun)) return;
-    const beam = fighterSunrayBeam(sun, foe, this.court.halfWidth);
+    const beam = fighterSunrayBeam(sun, foe, this.court.halfWidth, this.court);
     for (const skel of this.state.skeletons) {
       if (!skel.active || skel.ownerTeam !== foe.team) continue;
       if (sunrayHitsBody(beam, skel.x, skel.z, skel.radius)) {
@@ -7474,7 +7497,7 @@ export class GameSimulation {
     if (dist > 0.035) {
       const move = Math.min(speed * dt, dist);
       skel.x = clamp(skel.x + (dx / dist) * move, -this.court.halfWidth + skel.radius, this.court.halfWidth - skel.radius);
-      skel.z = clamp(skel.z + (dz / dist) * move, -ARENA_HALF_LENGTH + 0.35, ARENA_HALF_LENGTH - 0.35);
+      skel.z = clamp(skel.z + (dz / dist) * move, -this.court.halfLength + 0.35, this.court.halfLength - 0.35);
     }
     // Facing it: a Mr. Eyeball's center, a wall's bones straight ahead
     const fx = isBoneWallGuard(guard) ? 0 : guard.x - skel.x;
@@ -7540,7 +7563,7 @@ export class GameSimulation {
     const nz = dz / dist;
     skel.x = clamp(skel.x + nx * move, -this.court.halfWidth + skel.radius, this.court.halfWidth - skel.radius);
     if (anyWay) {
-      skel.z = clamp(skel.z + nz * move, -ARENA_HALF_LENGTH + 0.35, ARENA_HALF_LENGTH - 0.35);
+      skel.z = clamp(skel.z + nz * move, -this.court.halfLength + 0.35, this.court.halfLength - 0.35);
       skel.dirX = nx;
       skel.dirZ = nz;
       return;
@@ -7721,7 +7744,7 @@ export class GameSimulation {
           if (dist > 0.05) {
             const move = Math.min(speed * dt, dist);
             skel.x = clamp(skel.x + (dx / dist) * move, -this.court.halfWidth + skel.radius, this.court.halfWidth - skel.radius);
-            skel.z = clamp(skel.z + (dz / dist) * move, -ARENA_HALF_LENGTH + 0.35, ARENA_HALF_LENGTH - 0.35);
+            skel.z = clamp(skel.z + (dz / dist) * move, -this.court.halfLength + 0.35, this.court.halfLength - 0.35);
             skel.dirX = dx / dist;
             skel.dirZ = dz / dist;
           }
@@ -7769,7 +7792,7 @@ export class GameSimulation {
             if (dist > 0.035) {
               const move = Math.min(speed * dt, dist);
               skel.x = clamp(skel.x + (dx / dist) * move, -this.court.halfWidth + skel.radius, this.court.halfWidth - skel.radius);
-              skel.z = clamp(skel.z + (dz / dist) * move, -ARENA_HALF_LENGTH + 0.35, ARENA_HALF_LENGTH - 0.35);
+              skel.z = clamp(skel.z + (dz / dist) * move, -this.court.halfLength + 0.35, this.court.halfLength - 0.35);
               skel.dirX = dx / dist;
               skel.dirZ = dz / dist;
             }
@@ -7833,7 +7856,7 @@ export class GameSimulation {
 
       // Past the opponent's baseline without latching (a released one included) -> taken to Heaven
       // (no skull marker); a hunter never walks off
-      if (!hunter && skel.z * forward >= SKELETON_ASCEND_Z) {
+      if (!hunter && skel.z * forward >= skeletonAscendZ(this.court)) {
         this.ascendSkeleton(skel);
       }
     }
@@ -7976,7 +7999,7 @@ export class GameSimulation {
     if (cause === 'back_wall' || cause === 'side_wall') {
       // Where it went through the wall (it is dropped a little way past it)
       const wx = clamp(x, -this.court.halfWidth, this.court.halfWidth);
-      const wz = clamp(z, -ARENA_HALF_LENGTH, ARENA_HALF_LENGTH);
+      const wz = clamp(z, -this.court.halfLength, this.court.halfLength);
       this.emit({ type: 'requiem_shot_end', team: skelly.team, x: wx, z: wz, outcome: 'skull' });
       this.dropWallSkull(skelly.id, wx, wz, proj.vz, proj.ownerTeam, cause === 'back_wall' ? 'back' : 'side');
       return;
@@ -8078,6 +8101,7 @@ export class GameSimulation {
       skelly.skellyRequiemPopSide,
       skelly.facingZ,
       this.court.halfWidth,
+      this.court.p1BaselineZ,
     );
     skelly.skellyRequiemPopSide = skelly.skellyRequiemPopSide === -1 ? 1 : -1;
     // (on its second life, and a Bone Wall's: heaven, never a skull)
@@ -8116,7 +8140,7 @@ export class GameSimulation {
     const pick = this.requiemPick;
     pick.kind = null;
     pick.depth = Infinity;
-    pick.enemyBaselineZ = skelly.facingZ < 0 ? P2_BASELINE_Z : P1_BASELINE_Z;
+    pick.enemyBaselineZ = skelly.facingZ < 0 ? this.court.p2BaselineZ : this.court.p1BaselineZ;
     for (const wall of this.state.boneWalls) {
       if (wall.active && !wall.wallBroken && wall.ownerTeam === team) {
         this.considerRequiemSpawner('bone_wall', wall.id, wall.x, wall.z, wall.halfWidth);
@@ -8135,7 +8159,7 @@ export class GameSimulation {
     }
     for (const sun of fighters) {
       if (sun.team !== team || sun.sunrayTimer <= 0 || sun.hp <= 0 || this.isOut(sun)) continue;
-      const beam = fighterSunrayBeam(sun, this.sunrayGulpedBy(sun) ?? undefined, this.court.halfWidth);
+      const beam = fighterSunrayBeam(sun, this.sunrayGulpedBy(sun) ?? undefined, this.court.halfWidth, this.court);
       this.considerRequiemSpawner(
         'sunray',
         sun.id,
@@ -8166,7 +8190,7 @@ export class GameSimulation {
   private considerRequiemSpawner(kind: RequiemSpawnerKind, id: number, x: number, z: number, halfWidth: number): void {
     const pick = this.requiemPick;
     const spotX = clamp(x, -this.court.halfWidth, this.court.halfWidth);
-    const spotZ = clamp(z, P2_BASELINE_Z, P1_BASELINE_Z);
+    const spotZ = clamp(z, this.court.p2BaselineZ, this.court.p1BaselineZ);
     const depth = Math.abs(pick.enemyBaselineZ - spotZ);
     if (depth > pick.depth || (depth === pick.depth && (pick.kind !== kind || id >= pick.id))) return;
     pick.kind = kind;

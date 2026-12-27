@@ -105,7 +105,8 @@ export function threatOnSelf(state: Readonly<GameState>, self: Readonly<FighterS
   const fighters = state.fighters;
   if (enemy.sunrayTimer > 0) {
     const gulper = fighters.find((f) => f.team !== enemy.team && f.demzoGulpingSunray && f.demzoGulpSunSlot === enemy.id);
-    const beam = fighterSunrayBeam(enemy, gulper, aiCourtOf(state).halfWidth);
+    const court = aiCourtOf(state);
+    const beam = fighterSunrayBeam(enemy, gulper, court.halfWidth, court);
     if (sunrayHitsBody(beam, self.x, self.z, self.radius, 0.6)) return 3;
   }
   const aimedAtUs = opponentOf(fighters, enemy) === self;

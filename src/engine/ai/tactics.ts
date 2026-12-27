@@ -1586,7 +1586,8 @@ export function sunrayBlockerWillExpireBeforeBreak(
 ): boolean {
   const sun = state.fighters[team];
   const enemyTeam: Team = team === 0 ? 1 : 0;
-  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, targetX, null, aiCourtOf(state).halfWidth);
+  const court = aiCourtOf(state);
+  const beam = sunrayBeam(sun.x, sun.z, sun.facingZ, targetX, null, court.halfWidth, court);
   let blockers = 0;
   for (const winion of state.winions) {
     if (!winion.active || winion.ownerTeam !== enemyTeam || !sunrayHitsBody(beam, winion.x, winion.z, winion.radius)) {

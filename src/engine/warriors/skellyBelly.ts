@@ -1,4 +1,4 @@
-import { ARENA_HALF_WIDTH, P1_BASELINE_Z, P2_BASELINE_Z } from '../constants';
+import { ARENA_HALF_WIDTH, P1_BASELINE_Z } from '../constants';
 import { BOAR_RAGE_HOLD_Z } from './constants/boar_skills';
 import {
   HELLFIRE_LINGER_TICK_DAMAGE,
@@ -83,11 +83,16 @@ export function skullBounceLandingX(
  * the center line on the team's own side (team 0 owns +z, its forward is -z): team 0's wall rises at
  * +1, team 1's at -1. The same on every cast, with a Boar ally or without, kept between the baselines.
  */
-export function boneWallLineZ(team: Team, offset = BONE_WALL_ALLY_BOAR_OFFSET): number {
+export function boneWallLineZ(
+  team: Team,
+  offset = BONE_WALL_ALLY_BOAR_OFFSET,
+  p1BaselineZ: number = P1_BASELINE_Z,
+): number {
   const ownSide = team === 0 ? 1 : -1;
   const allyBoarHoldZ = ownSide * BOAR_RAGE_HOLD_Z;
   const teamForward = -ownSide;
-  return Math.min(P1_BASELINE_Z, Math.max(P2_BASELINE_Z, allyBoarHoldZ + teamForward * offset));
+  const limit = Math.abs(p1BaselineZ);
+  return Math.min(limit, Math.max(-limit, allyBoarHoldZ + teamForward * offset));
 }
 
 /** A fresh Bone Wall's HP in this match: BONE_WALL_HP_BONUS more in any 2v2, Auto or Classic; never in a 1v1 */
@@ -128,12 +133,14 @@ export function requiemPopSpot(
   facingZ: number,
   /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2) */
   courtHalfWidth: number = ARENA_HALF_WIDTH,
+  p1BaselineZ: number = P1_BASELINE_Z,
 ): { x: number; z: number } {
   const limitX = courtHalfWidth - SKELETON_RADIUS;
+  const limitZ = Math.abs(p1BaselineZ);
   const popX = x - side * facingZ * (halfWidth + SKELETON_RADIUS);
   return {
     x: Math.min(limitX, Math.max(-limitX, popX)),
-    z: Math.min(P1_BASELINE_Z, Math.max(P2_BASELINE_Z, z)),
+    z: Math.min(limitZ, Math.max(-limitZ, z)),
   };
 }
 

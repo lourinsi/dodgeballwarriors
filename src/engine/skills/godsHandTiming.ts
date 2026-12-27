@@ -12,13 +12,12 @@
  * unhurried one `elapsed + lead` old (its progress age), and it still lingers GODS_HAND_LINGER_SEC once it has
  * landed. A hand nothing hurried never carries either field.
  */
-import { courtLandmarkX, type CourtGeometry } from '../court';
+import type { CourtGeometry } from '../court';
+import { godsHandEdgeX, godsHandPunchX } from '../deathmatch';
 import type { SkillEntityData } from '../skillEntity';
 import {
-  GODS_HAND_EDGE_X,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_LINGER_SEC,
-  GODS_HAND_PUNCH_X,
   GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
 } from '../warriors/constants/gods_knight_skills';
@@ -26,12 +25,12 @@ import {
 /**
  * Where a hand locked onto an enemy standing at `targetX` strikes, for good: right on him (`edge` 0, the slam),
  * or, if he stands in the edge zone, the punch at his edge (-1 / 1). Both the zone and the punch spot sit by the
- * side walls, so a 2v2's wider court stretches them.
+ * side walls, scaling with the active court (2v2 wider court and 0.8x Deathmatch court alike).
  */
 export function godsHandStrike(targetX: number, court: CourtGeometry): { x: number; edge: -1 | 0 | 1 } {
-  if (Math.abs(targetX) < courtLandmarkX(GODS_HAND_EDGE_X, court)) return { x: targetX, edge: 0 };
+  if (Math.abs(targetX) < godsHandEdgeX(court)) return { x: targetX, edge: 0 };
   const edge = targetX < 0 ? -1 : 1;
-  return { x: edge * courtLandmarkX(GODS_HAND_PUNCH_X, court), edge };
+  return { x: edge * godsHandPunchX(court), edge };
 }
 
 /** Seconds its fall has gained on its unhurried pace (0: never hurried; below 0 had a pace under 1 held it back) */

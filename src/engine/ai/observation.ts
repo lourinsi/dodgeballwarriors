@@ -344,7 +344,8 @@ export function captureWorld(
   const enemyTeam: Team = team === 0 ? 1 : 0;
   const enemy = state.fighters[enemyTeam];
   const enemyHud = state.fightersHud[enemyTeam];
-  const wallHalf = aiCourtOf(state).halfWidth;
+  const court = aiCourtOf(state);
+  const wallHalf = court.halfWidth;
   const classic = state.gameplayMode === 'classic';
   const aimError = perception?.aimError ?? 0;
 
@@ -366,7 +367,7 @@ export function captureWorld(
   out[W_ERAGESH] = enemy.boarRageShield;
   out[W_ERAY] = enemy.sunrayTimer;
   out[W_ERAYX] = enemy.sunrayTimer > 0 ? enemy.sunrayX + aimError : NONE_X;
-  const ray = enemy.sunrayTimer > 0 ? fighterSunrayBeam(enemy, me, wallHalf) : null;
+  const ray = enemy.sunrayTimer > 0 ? fighterSunrayBeam(enemy, me, wallHalf, court) : null;
   out[W_ERAYCLR] = ray ? closestPointOnSunray(ray, me.x, me.z).distance - me.radius : 9;
   out[W_EINRAY] = flag(ray !== null && sunrayHitsBody(ray, me.x, me.z, me.radius, DODGE_MARGIN * 0.6));
   out[W_ERAYPUSH] = enemy.sunrayPushTimer;
@@ -484,7 +485,7 @@ export function captureWorld(
     const meal = findSiphonMeal(me, state.projectiles, state.skeletons, mealRange, yarnCat);
     siphonTarget = meal ? meal.proj : null;
     out[W_SIPHONX] = meal ? meal.x : NONE_X;
-    out[W_GULPRAY] = flag(findSunrayGulpTarget(me, enemy, rayRange, wallHalf) !== null);
+    out[W_GULPRAY] = flag(findSunrayGulpTarget(me, enemy, rayRange, wallHalf, court) !== null);
     out[W_SIPHON_NONBALL] = flag(meal !== null && (meal.skel !== null || meal.yarnCat !== null));
   } else {
     out[W_SIPHONX] = NONE_X;

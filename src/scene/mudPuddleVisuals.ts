@@ -185,8 +185,8 @@ function noise(id: number, n: number): number {
 }
 
 /** Where the boulder broke, from the puddle's center: off a back wall, back toward that wall */
-export function mudBurstZ(puddleZ: number): number {
-  return Math.abs(puddleZ) >= P1_BASELINE_Z - 1e-6 ? Math.sign(puddleZ) * BOAR_MUD_PUDDLE_RADIUS * 0.45 : 0;
+export function mudBurstZ(puddleZ: number, p1BaselineZ: number = P1_BASELINE_Z): number {
+  return Math.abs(puddleZ) >= Math.abs(p1BaselineZ) - 1e-6 ? Math.sign(puddleZ) * BOAR_MUD_PUDDLE_RADIUS * 0.45 : 0;
 }
 
 /** Launch of a flung bit: never back through the wall it broke on */

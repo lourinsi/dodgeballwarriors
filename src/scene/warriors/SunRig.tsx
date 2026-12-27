@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { AdditiveBlending, type Group, type MeshBasicMaterial } from 'three';
-import { P1_BASELINE_Z, P2_BASELINE_Z, getTeamPalette } from '../../engine/constants';
+import { getTeamPalette } from '../../engine/constants';
+import { getActiveCourtBounds } from '../../engine/deathmatch';
 import { SOLAR_WIND_RADIUS, SUNRAY_END_ANIM_SEC } from '../../engine/warriors/constants/sun_skills';
 import { ProjectileCore } from '../projectileVisuals';
 import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
@@ -64,7 +65,8 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
     if (aimRef.current) {
       let yaw = 0;
       if (channeling) {
-        const targetZ = f.team === 0 ? P2_BASELINE_Z : P1_BASELINE_Z;
+        const bounds = getActiveCourtBounds(ctx.state);
+        const targetZ = f.team === 0 ? bounds.p2BaselineZ : bounds.p1BaselineZ;
         const dx = (f.sunrayX - f.x) * (f.team === 0 ? -1 : 1);
         yaw = Math.atan2(dx, Math.abs(targetZ - f.z));
       }

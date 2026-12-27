@@ -33,6 +33,8 @@ const SETTINGS_ROWS: readonly {
 const HAPTICS_SUPPORTED =
   typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
 
+const noopSettingsSubscribe = (): (() => void) => () => {};
+
 function SettingsPopover({
   settings,
   session,
@@ -47,6 +49,10 @@ function SettingsPopover({
   const activeMatchMode = session ? session.simulation.getState().gameplayMode : settings.gameplayMode;
   const isOnline = session ? session.isOnline() : false;
   const modePendingNextMatch = inLiveMatch && !isOnline && settings.gameplayMode !== activeMatchMode;
+  const deathmatch = useSyncExternalStore(
+    session ? session.input.subscribe : noopSettingsSubscribe,
+    () => (session ? session.input.getConfig().deathmatch : false),
+  );
 
   const currentTipsOption =
     TIPS_LEVEL_OPTIONS.find((opt) => opt.level === settings.tipsLevel) ?? TIPS_LEVEL_OPTIONS[1];
@@ -178,6 +184,52 @@ function SettingsPopover({
           </p>
         )}
       </div>
+
+      {/* Arena Size / Deathmatch selector (offline) */}
+      {session && !isOnline && (
+        <div className="mt-2 border-t border-white/10 px-1.5 pt-2">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-300/85">
+              💀 Arena Mode
+            </span>
+            <span className="text-[9px] font-bold text-slate-400">
+              {deathmatch ? '0.8x Tight Court' : '1.0x Full Court'}
+            </span>
+          </div>
+          <div role="radiogroup" aria-label="Arena Mode" className="grid grid-cols-2 gap-1">
+            <button
+              type="button"
+              role="radio"
+              tabIndex={-1}
+              disabled={inLiveMatch}
+              aria-checked={!deathmatch}
+              onClick={blurOnClick(() => session.setDeathmatch(false))}
+              className={`rounded-lg border px-2 py-1.5 text-[11px] font-black transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 ${
+                !deathmatch
+                  ? 'border-sky-300/70 bg-sky-500/30 text-sky-100 shadow-[0_0_10px_rgba(56,189,248,0.3)]'
+                  : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              Standard
+            </button>
+            <button
+              type="button"
+              role="radio"
+              tabIndex={-1}
+              disabled={inLiveMatch}
+              aria-checked={deathmatch}
+              onClick={blurOnClick(() => session.setDeathmatch(true))}
+              className={`rounded-lg border px-2 py-1.5 text-[11px] font-black transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 ${
+                deathmatch
+                  ? 'border-rose-300/70 bg-rose-500/35 text-rose-100 shadow-[0_0_10px_rgba(244,63,94,0.35)]'
+                  : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              Deathmatch
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Tips Level selector (Level 1 / 2 / 3) */}
       <div className="mt-2 border-t border-white/10 px-1.5 pt-2">

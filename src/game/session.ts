@@ -1,4 +1,5 @@
 import { MAX_FRAME_DELTA_SEC, SIMULATION_STEP_SEC } from '../engine/constants';
+import type { CourtGeometry } from '../engine/court';
 import { GameSimulation, resolveOpponentChoice, type MatchWarriorIds } from '../engine/simulation';
 import {
   lineupToSlots,
@@ -80,6 +81,7 @@ interface OfflineState {
   playerRandom: boolean;
   /** Online play is always a 1v1: an offline 2v2 setup comes back afterwards */
   matchFormat: MatchFormat;
+  deathmatch: boolean;
 }
 
 export type SimEventListener = (events: readonly SimEvent[]) => void;
@@ -274,8 +276,9 @@ export class GameSession {
     this.playerRandom = loadPlayerRandom();
     this.input = new GameInputController(0);
     this.matchRoster = this.currentFormatRoster();
-    this.simulation = new GameSimulation(toMatchWarriorIds(this.matchRoster));
-    this.simulation.reset(undefined, 'menu', this.input.getConfig().gameplayMode);
+    const initConfig = this.input.getConfig();
+    this.simulation = new GameSimulation(toMatchWarriorIds(this.matchRoster), { deathmatch: initConfig.deathmatch });
+    this.simulation.reset(undefined, 'menu', initConfig.gameplayMode, initConfig.deathmatch);
     this.hudSnapshot = this.simulation.getSnapshot();
     this.mapSelection.applyTo(this.simulation);
 
@@ -341,6 +344,11 @@ export class GameSession {
     return this.matchRoster;
   };
 
+  /** Active court geometry of the simulation (notifies roster listeners on format / Deathmatch changes) */
+  public getMatchCourt = (): CourtGeometry => {
+    return this.simulation.getCourt();
+  };
+
   /** 2v2 lineup, two warriors a side (notifies roster listeners) */
   public getLineup = (): TeamLineup => {
     return this.lineup;
@@ -361,6 +369,21 @@ export class GameSession {
     const phase = this.flow.phase;
     this.restart(phase === 'menu' || phase === 'lobby' || phase === 'select' ? phase : 'countdown', false);
     this.notifyRoster();
+  };
+
+  /**
+   * Standard (1.0x) or Deathmatch (0.8x x 0.8x) court (offline). Rebuilds active court bounds cleanly.
+   */
+  public setDeathmatch = (deathmatch: boolean): void => {
+    if (this.isOnline() || this.input.getConfig().deathmatch === deathmatch) return;
+    this.input.setDeathmatch(deathmatch);
+    const phase = this.flow.phase;
+    this.restart(phase === 'menu' || phase === 'lobby' || phase === 'select' ? phase : 'countdown', false);
+    this.notifyRoster();
+  };
+
+  public toggleDeathmatch = (): void => {
+    this.setDeathmatch(!this.input.getConfig().deathmatch);
   };
 
   /**
@@ -588,8 +611,9 @@ export class GameSession {
   public enterOnline = (localTeam: Team): void => {
     const config = this.input.getConfig();
     if (!this.offlineState) {
-      // Online play is a 1v1: an offline 2v2 setup waits aside (its 1v1 side comes back first)
+      // Online play is a standard 1v1: an offline 2v2 / Deathmatch setup waits aside
       this.input.setMatchFormat('1v1', false);
+      this.input.setDeathmatch(false, false);
       this.offlineState = {
         roster: this.roster,
         matchMode: config.matchMode,
@@ -597,6 +621,7 @@ export class GameSession {
         gameplayMode: config.gameplayMode,
         playerRandom: this.playerRandom,
         matchFormat: config.matchFormat,
+        deathmatch: config.deathmatch,
       };
     }
     const myPick = this.offlineState.roster[this.offlineState.localTeam];
@@ -604,8 +629,8 @@ export class GameSession {
     this.input.setLocalTeam(localTeam);
     this.playerRandom = false;
     this.roster = localTeam === 0 ? [myPick, DEFAULT_WARRIOR_ID] : [DEFAULT_WARRIOR_ID, myPick];
-    // A 2v2 backdrop (lobby after an offline 2v2) becomes a 1v1 match for the room
-    if (this.simulation.getState().fighters.length !== 2) this.restart(this.flow.phase);
+    // A 2v2 or Deathmatch backdrop becomes a standard 1v1 match for the room
+    if (this.simulation.getState().fighters.length !== 2 || this.simulation.isDeathmatch()) this.restart(this.flow.phase);
     this.notifyRoster();
   };
 
@@ -620,6 +645,7 @@ export class GameSession {
     this.input.setLocalTeam(saved.localTeam);
     this.input.setGameplayMode(saved.gameplayMode, false);
     this.input.setMatchFormat(saved.matchFormat, false);
+    this.input.setDeathmatch(saved.deathmatch, false);
     this.playerRandom = saved.playerRandom;
     this.roster = saved.roster;
     this.notifyRoster();
@@ -772,10 +798,12 @@ export class GameSession {
     const ids = this.currentFormatRoster();
     const rosterChanged = !sameIds(ids, this.matchRoster);
     if (rosterChanged) this.matchRoster = ids;
+    const inputCfg = this.input.getConfig();
     this.simulation.reset(
       toMatchWarriorIds(ids),
       phase,
-      this.input.getConfig().gameplayMode,
+      inputCfg.gameplayMode,
+      inputCfg.deathmatch,
     );
     this.accumulatorSec = 0;
     this.hudEmitAccumulatorSec = 0;
