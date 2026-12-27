@@ -17,6 +17,7 @@ import { ATTACK_TYPE_META, getWarriorMeta, isWarriorUnlocked, speedIcon } from '
 import type { OnlineSession, OnlineView } from '../net/onlineSession';
 import { dragTurntable, hoverTurntable, resetTurntableMarks, turntable } from '../scene/turntable';
 import { blurOnClick } from './controls';
+import { MapSelector } from './MapSelector';
 import { PingBadge } from './onlineWidgets';
 
 const DIFFICULTIES: readonly { id: AiDifficulty; label: string; icon: string }[] = [
@@ -1069,6 +1070,8 @@ function DuelWarriorSelect({ session, online }: { session: GameSession; online?:
         )}
       </div>
 
+      <MapSelector session={session} hostPicks={isOnline && onlineView.role === 'guest'} />
+
       {/* ---------------- Skills Panels: Blue left, Red right ---------------- */}
       <div className="pointer-events-auto mt-1 grid grid-cols-2 gap-1.5">
         {TEAMS.map((team) => (
@@ -1314,6 +1317,8 @@ function TeamWarriorSelect({ session }: { session: GameSession }) {
         ))}
         <VsBolt />
       </div>
+
+      <MapSelector session={session} />
 
       {/* ---------------- Skills Panels: the team being picked for ---------------- */}
       <div className="pointer-events-auto mt-1 grid grid-cols-2 gap-1.5">

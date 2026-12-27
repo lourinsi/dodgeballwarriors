@@ -27,7 +27,9 @@ import {
   PLAYABLE_WARRIOR_IDS,
   isWarriorId,
 } from '../engine/warriors/registry';
+import type { MapId } from '../engine/maps';
 import { GameInputController, type MatchMode } from './input';
+import { MapSelection } from './mapSelection';
 import { gameSettings } from './settings';
 
 /** Online guest: share of the real (non-latency) position divergence corrected per snapshot */
@@ -234,6 +236,8 @@ export function isMatchPhase(phase: MatchPhase): boolean {
 export class GameSession {
   public readonly simulation: GameSimulation;
   public readonly input: GameInputController;
+  /** The arena picked in the match setup (Map Selector) */
+  public readonly mapSelection = new MapSelection();
 
   private accumulatorSec = 0;
   private hudEmitAccumulatorSec = 0;
@@ -273,6 +277,7 @@ export class GameSession {
     this.simulation = new GameSimulation(toMatchWarriorIds(this.matchRoster));
     this.simulation.reset(undefined, 'menu', this.input.getConfig().gameplayMode);
     this.hudSnapshot = this.simulation.getSnapshot();
+    this.mapSelection.applyTo(this.simulation);
 
     // Keep GameInputController synced when gameplayMode is changed via Settings.
     // While a match is live (countdown/playing), defer applying to input/sim until the next match/restart.
@@ -655,6 +660,13 @@ export class GameSession {
     return !this.isOnline() && (this.playerRandom || (this.isVsAi() && this.opponentChoice === 'random'));
   };
 
+  /** Picks the arena (or Random), shown behind the menus at once. A live match keeps its own, a guest the host's */
+  public setSelectedMap = (mapId: MapId): void => {
+    if (this.netLink?.role === 'guest' || !this.mapSelection.select(mapId) || isMatchPhase(this.flow.phase)) return;
+    this.mapSelection.applyTo(this.simulation);
+    this.publishHudSnapshot();
+  };
+
   /** Fresh match with the current roster, starting at the 3-2-1 countdown */
   public startMatch = (): void => {
     this.restart('countdown', true);
@@ -736,6 +748,18 @@ export class GameSession {
     this.notifyRoster();
   }
 
+  /** The arena of the next reset: a new match rolls Random again, a live one starting over keeps its arena */
+  private prepareMap(phase: MatchPhase, rerollRandom: boolean): void {
+    if (this.netLink?.role === 'guest') {
+      // The host's arena comes with its first snapshot: keep the one on screen until then
+      this.simulation.setMap(this.simulation.getState().activeMapId);
+      return;
+    }
+    const live = this.flow.phase === 'countdown' || this.flow.phase === 'playing';
+    if (phase === 'countdown' && (rerollRandom || !live)) this.mapSelection.roll();
+    this.mapSelection.applyTo(this.simulation);
+  }
+
   private restart(phase: MatchPhase, rerollRandom: boolean = false): void {
     if (!this.isOnline()) {
       const desiredMode = gameSettings.getSnapshot().gameplayMode;
@@ -744,6 +768,7 @@ export class GameSession {
       }
     }
     if (phase === 'countdown' && rerollRandom) this.resolveRandomPicks();
+    this.prepareMap(phase, rerollRandom);
     const ids = this.currentFormatRoster();
     const rosterChanged = !sameIds(ids, this.matchRoster);
     if (rosterChanged) this.matchRoster = ids;

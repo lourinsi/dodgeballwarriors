@@ -331,6 +331,7 @@ import {
   DEMZO_MOUTH_LOCAL_Z,
   siphonScale,
 } from './warriors/demzo';
+import { DEFAULT_MAP_ID, isConcreteMapId, normalizeMapId, resolveMapId, type MapId } from './maps';
 import { isUltActive, isUltReady } from './ultReady';
 import { currentMoveSpeed, ignoresSlows, isSlowed } from './movement';
 import {
@@ -933,6 +934,8 @@ function cloneSnapshot(source: GameStateSnapshot): GameStateSnapshot {
     nextEntityId: source.nextEntityId,
     nextSkillEntityId: source.nextSkillEntityId,
     rngState: source.rngState,
+    selectedMapId: source.selectedMapId,
+    activeMapId: source.activeMapId,
     hitstopTimer: source.hitstopTimer,
     fighters,
     fighterHooks,
@@ -1022,6 +1025,9 @@ function inkAmplified(target: FighterState, damage: number): number {
 
 /** Options for a new GameSimulation */
 export interface GameSimulationOptions {
+  /** The arena (default Random), and a number mixed into a Random roll (default 0): see setMap */
+  selectedMapId?: MapId;
+  mapSeed?: number;
   /** Seed of the match RNG (default DEFAULT_RNG_SEED): the same seed and inputs play the same match */
   seed?: number;
 }
@@ -1127,6 +1133,8 @@ export class GameSimulation {
 
   /** Every match (each reset) starts its RNG from this seed: the same seed, the same match */
   private readonly rngSeed: number;
+  private selectedMapId: MapId = DEFAULT_MAP_ID;
+  private mapSeed = 0;
 
   constructor(
     warriorIds: MatchWarriorIds = [DEFAULT_WARRIOR_ID, DEFAULT_WARRIOR_ID],
@@ -1137,6 +1145,7 @@ export class GameSimulation {
     this.sizePerFighterState();
     this.rngSeed = rngStateFromSeed(options.seed ?? DEFAULT_RNG_SEED);
     this.state = this.createInitialState();
+    this.setMap(options.selectedMapId, options.mapSeed);
   }
 
   /** Sizes the per-fighter bookkeeping (and the court) for the current roster: 2 slots or 4 */
@@ -1204,6 +1213,7 @@ export class GameSimulation {
       nextEntityId: 1,
       nextSkillEntityId: this.skillEntities.getNextEntityId(),
       rngState: this.rngSeed,
+      ...this.mapFields(),
       hitstopTimer: 0,
       fighters,
       fighterHooks,
@@ -1221,6 +1231,24 @@ export class GameSimulation {
       mudPuddles: [],
       quickStepWaves: [],
     };
+  }
+
+  /** The arena pick, and the arena it resolves to from the match's starting RNG state (maps.ts resolveMapId) */
+  private mapFields(): Pick<GameStateSnapshot, 'selectedMapId' | 'activeMapId'> {
+    return {
+      selectedMapId: this.selectedMapId,
+      activeMapId: resolveMapId(this.selectedMapId, this.rngSeed, this.mapSeed),
+    };
+  }
+
+  /**
+   * Picks the arena, from now on and for every match after it. Looks only: the fight, its RNG and its
+   * hitboxes never read it, so it can change at any time without changing a match.
+   */
+  public setMap(selectedMapId: MapId = DEFAULT_MAP_ID, mapSeed: number = 0): void {
+    this.selectedMapId = normalizeMapId(selectedMapId);
+    this.mapSeed = mapSeed;
+    Object.assign(this.state, this.mapFields());
   }
 
   /**
@@ -1980,6 +2008,8 @@ export class GameSimulation {
       nextEntityId: s.nextEntityId,
       nextSkillEntityId: this.skillEntities.getNextEntityId(),
       rngState: s.rngState,
+      selectedMapId: s.selectedMapId,
+      activeMapId: s.activeMapId,
       fighters: s.fighters.map((f) => cloneFighter(f)),
       skillEntities,
       skillHooks,
@@ -2115,6 +2145,8 @@ export class GameSimulation {
       nextEntityId: snapshot.nextEntityId,
       nextSkillEntityId: this.skillEntities.getNextEntityId(),
       rngState: snapshot.rngState ?? this.state.rngState,
+      selectedMapId: normalizeMapId(snapshot.selectedMapId ?? this.state.selectedMapId),
+      activeMapId: isConcreteMapId(snapshot.activeMapId) ? snapshot.activeMapId : this.state.activeMapId,
       hitstopTimer: snapshot.hitstopTimer,
       fighters,
       fighterHooks,

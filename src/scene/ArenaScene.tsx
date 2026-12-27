@@ -12,7 +12,8 @@ import {
 } from './BattleEntities';
 import { CameraRig } from './CameraRig';
 import { cameraView, turnAboutCourt } from './cameraView';
-import { Court } from './Court';
+import { ActiveMapProvider, MapArena as Court } from './maps/MapArena';
+import { useActiveMap } from './maps/useActiveMap';
 import { SelectStage } from './SelectStage';
 import { VfxLayer } from './VfxLayer';
 
@@ -20,7 +21,9 @@ import { VfxLayer } from './VfxLayer';
 const KEY_LIGHT: readonly [number, number, number] = [13, 24, 11];
 const RIM_LIGHT: readonly [number, number, number] = [-12, 11, -14];
 
+/** The arena's own light (maps.ts), set up the same way in every one of them */
 function ArenaLighting() {
+  const { ambient, key, rim } = useActiveMap().theme.lighting;
   const keyRef = useRef<DirectionalLight>(null);
   const rimRef = useRef<DirectionalLight>(null);
 
@@ -37,13 +40,13 @@ function ArenaLighting() {
 
   return (
     <>
-      <hemisphereLight args={['#fff6e5', '#3b4d7a', 0.95]} />
+      <hemisphereLight color={ambient.sky} groundColor={ambient.ground} intensity={ambient.intensity} />
 
       <directionalLight
         ref={keyRef}
         position={[...KEY_LIGHT]}
-        color="#fff2d6"
-        intensity={2.15}
+        color={key.color}
+        intensity={key.intensity}
         castShadow
         shadow-mapSize={[1024, 1024]}
         shadow-camera-left={-10.5}
@@ -59,8 +62,8 @@ function ArenaLighting() {
       <directionalLight
         ref={rimRef}
         position={[...RIM_LIGHT]}
-        color="#8bb8ff"
-        intensity={0.55}
+        color={rim.color}
+        intensity={rim.intensity}
       />
     </>
   );
@@ -104,13 +107,12 @@ export const ArenaScene = memo(function ArenaScene({
       gl={CANVAS_GL}
       className="block h-full w-full"
     >
-      <color attach="background" args={['#1d4338']} />
-      <fog attach="fog" args={['#1d4338', 34, 76]} />
-
       <SimulationTicker session={session} />
       <CameraRig session={session} localTeam={localTeam} />
-      <ArenaLighting />
-      <MatchCourt session={session} />
+      <ActiveMapProvider session={session}>
+        <ArenaLighting />
+        <MatchCourt session={session} />
+      </ActiveMapProvider>
       <BattleEntities
         session={session}
         onProjectTaunt={onProjectTaunt}
