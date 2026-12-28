@@ -69,7 +69,7 @@ export const SKELETON_ASCEND_Z = 6.75;
  * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along the court against its travel.
  */
 export const SKELLY_BALL_COOLDOWN_SEC = 1.0;
-export const SKELLY_BALL_SPEED = 7.5;
+export const SKELLY_BALL_SPEED = 10;
 /** The standard ball's size (STANDARD_ATTACK_RADIUS), hitbox and drawn ball alike */
 export const SKELLY_BALL_RADIUS = STANDARD_ATTACK_RADIUS;
 export const SKELLY_BALL_DAMAGE = 15;
@@ -140,7 +140,7 @@ export const SKELETON_SWING_SEC = 1.0;
  * its second, or a Bone Wall's skeleton, it is taken to heaven
  */
 export const SKELETON_MAX_HITS = 2;
-export const SKELETON_FIRST_SWING_SEC = 0.2;
+export const SKELETON_FIRST_SWING_SEC = 0.5;
 export const SKELETON_SWING_ANIM_SEC = 0.32;
 export const SKELETON_SPEED = 3.5;
 export const SKELETON_RADIUS = 0.36;
@@ -156,8 +156,8 @@ export const SKELETON_QUEUE_DEPTH = 0.48;
  * ahead (never homing sharply and never turning backward), locking straight ahead once within LOCK_AHEAD_Z
  * of the enemy line so the opponent can cleanly sidestep it.
  */
-export const SKELETON_MAX_CHARGE_DEG = 24;
-export const SKELETON_TURN_RAD_PER_SEC = 0.22;
+export const SKELETON_MAX_CHARGE_DEG = 30;
+export const SKELETON_TURN_RAD_PER_SEC = 0.28;
 export const SKELETON_LOCK_AHEAD_Z = 2.0;
 /** Extra reach beyond (skel.radius + target.radius) at which a charging skeleton latches into melee */
 export const SKELETON_ENGAGE_RANGE = 0.18;
@@ -169,23 +169,25 @@ export const SKELETON_ENGAGE_RANGE = 0.18;
 export const SKELETON_LATCH_BREAK_DIST = 2.15;
 
 /**
- * W Bone Wall: a BONE_WALL_MAX_HP HP barrier (BONE_WALL_HP_BONUS more in a 2v2) lasting up to
- * BONE_WALL_DURATION_SEC; spawns
- * BONE_WALL_SPAWN_SKELETONS Skeleton(s) on break or expiration. Ink splashed on it amplifies every hit
- * like on a fighter (+1 dmg per stack), and a Hellfire column leaves it burning once it has passed.
- * Enemy skeletons can't walk through it: they latch onto it and hack at it (SKELETON_DAMAGE a swing).
+ * W Bone Wall: a hit-based barrier (BONE_WALL_MAX_HITS = 1, no HP bar) lasting up to BONE_WALL_DURATION_SEC.
+ * Every hit or tick removes 1 hit regardless of damage or Ink: any non-exempt projectile breaks/chips the
+ * wall by 1 hit and is completely absorbed; Hellfire ticks (1 hit/tick) and shrinks against it, Sacred
+ * Sword deals 1 hit (sticking if hits remain, cutting through on the breaking hit), Sunray deals 1 hit/tick,
+ * Tentacle Slap deals 1 hit and halts at its face, and enemy skeletons deal 1 hit/swing. Spawns
+ * BONE_WALL_SPAWN_SKELETONS Skeleton(s) on break or expiration. The old multi-HP Bone Wall is archived
+ * in src/engine/skillBank.ts (OLD_BONE_WALL).
  */
-export const BONE_WALL_COOLDOWN_SEC = 7.0;
-export const BONE_WALL_MAX_HP = 15;
-/** Extra Bone Wall HP in a 2v2 (Auto or Classic); none in a 1v1 */
-export const BONE_WALL_HP_BONUS = 3;
+export const BONE_WALL_COOLDOWN_SEC = 5.0;
+export const BONE_WALL_MAX_HITS = 1;
+/** Extra Bone Wall hits in a 2v2 (Auto or Classic); none in a 1v1 */
+export const BONE_WALL_HITS_BONUS = 0;
 /**
  * Skeletons a breaking or expiring Bone Wall spawns: W-credited and marching forward like a Q one (its
  * HP and SKELETON_MAX_HITS, counted toward the cap, latching the enemy fighter first), but it never
  * leaves a Skull Marker: killed, crumbled, touched by a Divine Aegis or past the far baseline, it is
  * taken to heaven (Skeleton.noSkull)
  */
-export const BONE_WALL_SPAWN_SKELETONS = 1;
+export const BONE_WALL_SPAWN_SKELETONS = 2;
 export const BONE_WALL_DURATION_SEC = 3.0;
 /**
  * It always rises on one fixed line across the court, wherever he stands: this far in front of where a
@@ -240,9 +242,9 @@ export const BONE_WALL_SURVIVING_HIT_DEFLECT_DEG = 35;
  */
 export const REQUIEM_COOLDOWN_SEC = 1.0;
 export const REQUIEM_REVIVE_INTERVAL_SEC = 0.5;
-export const REQUIEM_SKELETON_SPEED_MULT = 1.25;
+export const REQUIEM_SKELETON_SPEED_MULT = 1.5;
 export const REQUIEM_QW_UNLOCK_SEC = 0.5;
-export const REQUIEM_SPEED_MULT = 0.5;
+export const REQUIEM_SPEED_MULT = 1.0;
 /**
  * ...and his side's one Requiem spawner pops 1 Skeleton every this long while Requiem is in effect
  * (the Universal 1-Spawner Rule): just outside its left edge first (his left), then its right, strictly

@@ -7,6 +7,7 @@ import {
   verifySunrayCourtScaling,
 } from './deathmatch.test';
 import { verifyNoAiStandoffs, verifyStandoffRules } from './ai-standoffs.test';
+import { verifySunCounterOrbs } from './sun-counter-orbs.test';
 import { verifyInputAndFlow, verifyNetProtocol, verifyOnlineMatches } from './online.test';
 import { verifyAiRegressions, verifySimRegressions } from './regressions.test';
 import {
@@ -66,7 +67,6 @@ import {
   SIMULATION_STEP_SEC,
 } from '../src/engine/constants';
 import {
-  HELLFIRE_LINGER_TICK_DAMAGE,
   HELLFIRE_TICK_DAMAGE,
   HELLFIRE_WALL_BURN_SEC,
   HELLFIRE_WALL_TICK_SEC,
@@ -75,13 +75,11 @@ import {
   SIPHON_RANGE,
 } from '../src/engine/warriors/constants/demzo_skills';
 import {
-  inkedWallHit,
   requiemWorthKeeping,
   requiemWorthStarting,
   sunrayBlockerWillExpireBeforeBreak,
 } from '../src/engine/ai/tactics';
 import { BOAR_RAGE_HOLD_Z } from '../src/engine/warriors/constants/boar_skills';
-import { INK_BASE_DAMAGE } from '../src/engine/warriors/constants/hentopius_skills';
 import { currentMoveSpeed } from '../src/engine/movement';
 import { GameSimulation } from '../src/engine/simulation';
 import {
@@ -128,11 +126,11 @@ import {
   VOLT_BALL_SPEED,
 } from '../src/engine/warriors/constants/fastboy_skills';
 import { getCourtBounds } from '../src/engine/deathmatch';
-import { FARTBOY, HOMING_BALL, SKILL_BANK, VIBRATE } from '../src/engine/skillBank';
+import { FARTBOY, HOMING_BALL, OLD_BONE_WALL, SKILL_BANK, VIBRATE } from '../src/engine/skillBank';
 import { PLAYABLE_WARRIOR_IDS, getWarriorDefinition } from '../src/engine/warriors/registry';
 import {
   BONE_WALL_ALLY_BOAR_OFFSET,
-  BONE_WALL_MAX_HP,
+  BONE_WALL_MAX_HITS,
   BONE_WALL_SPAWN_SKELETONS,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_QW_UNLOCK_SEC,
@@ -177,6 +175,7 @@ import {
   SUNRAY_DURATION_SEC,
   SUNRAY_TICK_DAMAGE,
   SUNRAY_TICK_DAMAGE_INCREMENT,
+  SUNRAY_TICK_RAMP_STEP,
   SUNRAY_TICK_SEC,
 } from '../src/engine/warriors/constants/sun_skills';
 import { WINION_LIFESPAN_SEC } from '../src/engine/warriors/constants/witch_skills';
@@ -657,7 +656,7 @@ function verifyPass1LifecyclesAndEdgeCases(): string {
       ],
       SIMULATION_STEP_SEC,
     );
-    assert.ok(sim.getState().boneWalls.some((bw) => bw.active && bw.hp === BONE_WALL_MAX_HP));
+    assert.ok(sim.getState().boneWalls.some((bw) => bw.active && bw.hitsLeft === BONE_WALL_MAX_HITS));
 
     sim.stepWithInputs(
       [
@@ -679,7 +678,7 @@ function verifyPass1LifecyclesAndEdgeCases(): string {
     }
     assert.equal(slap.data.halted, true, 'Bone Wall must halt the Tentacle Slap');
     assert.equal(slap.cancelled, false, 'A Bone Wall block is a halt (sweep), not a cancel');
-    assert.equal(wall.hp, BONE_WALL_MAX_HP - TENTACLE_SLAP_DAMAGE, 'The wall still takes the thrust damage');
+    assert.equal(wall.hitsLeft, Math.max(0, BONE_WALL_MAX_HITS - 1), 'The wall takes 1 hit from the thrust');
     assertKnockedBack(slap, sweep.endZ, 'Bone Wall');
     assert.equal(sawRetracting, true, 'Halted slap sweeps, then retracts');
     assert.equal(skelly.hp, skelly.maxHp, 'Neither the blocked thrust nor the knocked-back sweep reaches Skelly');
@@ -3072,7 +3071,7 @@ function verifySkeletonBallVisualSeparation(): string {
 interface SkellyRound3Privates {
   spawnSkullMarker(team: 0 | 1, x: number, z: number, dirX?: number, dirZ?: number): SkullMarker | null;
   reviveClosestSkull(fighter: Fighter): boolean;
-  damageBoneWall(wall: BoneWall, damage: number, hitstop?: boolean): number;
+  hitBoneWall(wall: BoneWall, hits?: number, hitstop?: boolean): number;
 }
 const r3 = (sim: Sim): SkellyRound3Privates => sim as unknown as SkellyRound3Privates;
 
@@ -3413,45 +3412,74 @@ function verifyBoneWallLineInkBurn(): string {
     return { ...rig, wall };
   };
 
-  // 15b. Ink: each glob deals INK_BASE_DAMAGE + stacks, then adds a stack; every damaging hit is amplified
+  // 15a2. 1-hit Bone Wall: any non-exempt projectile (even high-damage 18-dmg Rage Mud)
+  //       removes 1 hit, breaks the wall and is completely absorbed; nothing reaches Skelly behind it.
+  {
+    const { sim, skelly, enemy, wall } = wallRig('cat');
+    skelly.x = 0;
+    enemy.x = 0;
+    assert.equal(wall.hitsLeft, BONE_WALL_MAX_HITS);
+    assert.equal(wall.maxHits, BONE_WALL_MAX_HITS);
+    const heavy = sim.spawnStandardAttack(enemy);
+    heavy.vx = 0;
+    heavy.damage = 18;
+    const events = stepIdle(sim, 240, () => !wall.active && !sim.getState().projectiles.includes(heavy));
+    assert.equal(wall.active, false, '1-hit wall breaks on contact');
+    assert.equal(wall.hitsLeft, 0, 'Hits depleted');
+    assert.equal(sim.getState().projectiles.includes(heavy), false, 'High-damage shot is completely absorbed (no pierce)');
+    assert.equal(skelly.hp, skelly.maxHp, 'Skelly behind the 1-hit wall takes 0 damage');
+    assert.equal(eventsOfType(events, 'bone_wall_break').length, 1, 'Normal wall break emitted');
+    assert.equal(
+      liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w').length,
+      BONE_WALL_SPAWN_SKELETONS,
+      'Its Skeleton(s) spawn on break',
+    );
+    report.push('1-hit full absorb (no overkill pierce)');
+  }
+
+  // 15b. Multi-hit test handle: every projectile (Ink glob or plain ball, any damage) removes exactly
+  //      1 hit regardless of damage or Ink stacks; surviving wall still tracks cosmetic Ink and clears on break
   {
     const { sim, enemy: hen, wall } = wallRig('hentopius');
+    const testWallHits = 4;
+    wall.hitsLeft = testWallHits;
+    wall.maxHits = testWallHits;
     hen.x = 0;
-    const hpSeen: number[] = [];
+    const hitsSeen: number[] = [];
     for (let g = 0; g < 2; g++) {
-      const before = wall.hp;
+      const before = wall.hitsLeft;
       const stacks = wall.inkStacks;
       const glob = sim.spawnInkGlob(hen);
       const events = stepIdle(sim, 240, () => !sim.getState().projectiles.includes(glob));
       const hit = eventsOfType(events, 'bone_wall_hit');
       assert.equal(hit.length, 1, 'One glob hit');
-      assert.equal(before - wall.hp, INK_BASE_DAMAGE + stacks, `Glob ${g + 1}: ${INK_BASE_DAMAGE} + ${stacks} stacks`);
-      assert.equal(hit[0].damage, INK_BASE_DAMAGE + stacks, 'The hit event carries the amplified damage');
-      assert.equal(wall.inkStacks, stacks + 1, 'The glob splashes one more stack on');
-      hpSeen.push(wall.hp);
+      assert.equal(before - wall.hitsLeft, 1, `Glob ${g + 1}: removes 1 hit regardless of damage/Ink`);
+      assert.equal(hit[0].hitsLeft, wall.hitsLeft, 'The hit event reports hitsLeft');
+      assert.equal(wall.inkStacks, stacks + 1, 'The glob splashes one more visual Ink stack on');
+      hitsSeen.push(wall.hitsLeft);
     }
-    report.push(`ink globs -> hp ${hpSeen.join('/')} (stacks ${wall.inkStacks})`);
+    report.push(`ink globs -> hits ${hitsSeen.join('/')} (stacks ${wall.inkStacks})`);
   }
   {
     const { sim, enemy, wall } = wallRig('cat');
+    wall.hitsLeft = 2;
+    wall.maxHits = 2;
     enemy.x = 0;
     wall.inkStacks = 3;
     const shot = sim.spawnStandardAttack(enemy);
     shot.vx = 0;
     shot.homingPhase = undefined;
-    shot.damage = 5;
+    shot.damage = 18;
     stepIdle(sim, 240, () => !sim.getState().projectiles.includes(shot));
-    assert.equal(wall.hp, BONE_WALL_MAX_HP - 8, 'A 5 dmg ball on 3 stacks: 8 off the wall');
+    assert.equal(wall.hitsLeft, 1, 'Even an 18-dmg shot with 3 Ink removes only 1 hit');
     assert.equal(wall.inkStacks, 3, 'A plain ball adds no Ink');
-    // Lethal with the stacks (8 > 7 left; a test handle brings the wall down to 7 whatever
-    // BONE_WALL_MAX_HP is): the normal break, its Skeleton(s), the Ink gone with it
-    wall.hp = 7;
+    // Final hit breaks it: normal break, its Skeleton(s), Ink cleared with it
     const lethal = sim.spawnStandardAttack(enemy);
     lethal.vx = 0;
     lethal.homingPhase = undefined;
-    lethal.damage = 5;
+    lethal.damage = 1;
     const events = stepIdle(sim, 240, () => !wall.active);
-    assert.equal(wall.active, false, 'Broken by the amplified hit');
+    assert.equal(wall.active, false, 'Broken on its last hit');
     const brk = eventsOfType(events, 'bone_wall_break');
     assert.equal(brk.length, 1);
     assert.equal(brk[0].expired, false, 'A normal break');
@@ -3462,26 +3490,23 @@ function verifyBoneWallLineInkBurn(): string {
     );
     assert.equal(wall.inkStacks, 0, 'Ink cleared with it');
   }
-  report.push('ink amp on any hit, lethal -> normal break, cleared');
+  report.push('1 hit per strike regardless of dmg/Ink, lethal -> normal break, cleared');
 
-  // 15c. Hellfire: a column passing through ticks it (as before), ignites it, and only once past does
-  //      it burn: HELLFIRE_LINGER_TICK_DAMAGE every HELLFIRE_WALL_TICK_SEC for HELLFIRE_WALL_BURN_SEC
-  /** Wall hits that are not the column's own (Ink-amplified) pass ticks */
-  const burnTicks = (events: readonly SimEvent[], passDamage = HELLFIRE_TICK_DAMAGE) =>
-    eventsOfType(events, 'bone_wall_hit').filter((e) => e.damage !== passDamage);
+  // 15c. Hellfire: a column passing through ticks it (1 hit per tick), ignites it, and only once past does
+  //      it burn: 1 hit every HELLFIRE_WALL_TICK_SEC for HELLFIRE_WALL_BURN_SEC
   const passThrough = (sim: Sim, wall: BoneWall) => {
     const fire = hellfireColumn(sim, wall.x, wall.z - 2, 8);
-    const passDamage = HELLFIRE_TICK_DAMAGE + wall.inkStacks;
     let contactEnd = -1;
     const events: SimEvent[] = [];
     let contactTicks = 0;
     for (let i = 0; i < 180 && contactEnd < 0; i++) {
+      const burnTimerBefore = wall.hellfireBurnTimer;
       sim.stepWithInputs([IDLE, IDLE], dt);
       const ev = sim.drainEvents();
       events.push(...ev);
       if (wall.hellfireIgnited) {
         contactTicks++;
-        assert.equal(burnTicks(ev, passDamage).length, 0, 'No burn damage while the column is in contact');
+        assert.equal(wall.hellfireBurnTimer, burnTimerBefore, 'No linger burn tick while the column is in contact');
       } else if (contactTicks > 0) {
         contactEnd = sim.getState().tick;
       }
@@ -3492,15 +3517,17 @@ function verifyBoneWallLineInkBurn(): string {
   };
   {
     const { sim, wall } = wallRig('cat');
+    wall.hitsLeft = 10;
+    wall.maxHits = 10;
     const { fire, events, contactEnd } = passThrough(sim, wall);
-    const passTicks = eventsOfType(events, 'bone_wall_hit').filter((e) => e.damage === HELLFIRE_TICK_DAMAGE).length;
+    const passTicks = eventsOfType(events, 'bone_wall_hit').length;
     assert.ok(passTicks >= 1, 'The pass dealt its own Hellfire tick(s)');
     assert.ok(sim.getState().projectiles.includes(fire) && fire.z > wall.z, 'Normal pass-through: the column flies on');
     assert.equal(wall.hellfireBurnTimer, HELLFIRE_WALL_BURN_SEC, 'Burning from the moment it is past');
-    const hpAfterPass = wall.hp;
+    const hitsAfterPass = wall.hitsLeft;
     const burnAt: number[] = [];
     stepIdle(sim, Math.round(HELLFIRE_WALL_BURN_SEC / dt) + 30, (ev) => {
-      for (let k = 0; k < burnTicks(ev).length; k++) burnAt.push(sim.getState().tick);
+      for (let k = 0; k < eventsOfType(ev, 'bone_wall_hit').length; k++) burnAt.push(sim.getState().tick);
     });
     assert.equal(burnAt.length, Math.round(HELLFIRE_WALL_BURN_SEC / HELLFIRE_WALL_TICK_SEC), 'One burn tick a second for 3s');
     assert.ok(
@@ -3510,37 +3537,36 @@ function verifyBoneWallLineInkBurn(): string {
     for (let i = 1; i < burnAt.length; i++) {
       assert.ok(Math.abs(burnAt[i] - burnAt[i - 1] - HELLFIRE_WALL_TICK_SEC / dt) <= 1, 'Ticks a second apart');
     }
-    assert.equal(hpAfterPass - wall.hp, burnAt.length * HELLFIRE_LINGER_TICK_DAMAGE, 'Each burn tick deals Hellfire\'s burn damage');
+    assert.equal(hitsAfterPass - wall.hitsLeft, burnAt.length, 'Each burn tick removes 1 hit');
     assert.equal(wall.hellfireBurnTimer, 0, 'Burned out');
-    report.push(`hellfire: ${passTicks} pass tick(s), then ${burnAt.length}x${HELLFIRE_LINGER_TICK_DAMAGE} burn from +${burnAt[0] - contactEnd}t`);
+    report.push(`hellfire: ${passTicks} pass tick(s), then ${burnAt.length}x1 burn from +${burnAt[0] - contactEnd}t`);
   }
   {
-    // Refreshed by another pass (never stacked), and Ink amplifies the burn too
+    // Refreshed by another pass (never stacked)
     const { sim, wall } = wallRig('cat');
+    wall.hitsLeft = 12;
+    wall.maxHits = 12;
     passThrough(sim, wall);
     stepIdle(sim, Math.round(1.5 / dt));
     assert.ok(wall.hellfireBurnTimer > 1 && wall.hellfireBurnTimer < 2, 'Half burned');
-    wall.hp = BONE_WALL_MAX_HP;
+    wall.hitsLeft = 12;
     passThrough(sim, wall);
     assert.equal(wall.hellfireBurnTimer, HELLFIRE_WALL_BURN_SEC, 'Refreshed to a full burn, not stacked');
-    wall.inkStacks = 2;
     const wantTicks = Math.round(HELLFIRE_WALL_BURN_SEC / HELLFIRE_WALL_TICK_SEC);
-    const inkedTick = HELLFIRE_LINGER_TICK_DAMAGE + wall.inkStacks;
-    // A test handle: HP to outlast the whole amplified burn, whatever BONE_WALL_MAX_HP is
-    wall.hp = wantTicks * inkedTick + 1;
-    const hp = wall.hp;
+    wall.hitsLeft = wantTicks + 1;
+    const hitsBefore = wall.hitsLeft;
     const events = stepIdle(sim, Math.round(HELLFIRE_WALL_BURN_SEC / dt) + 30);
-    const ticks = burnTicks(events);
+    const ticks = eventsOfType(events, 'bone_wall_hit');
     assert.equal(ticks.length, wantTicks, 'A full burn after the refresh, one tick a second');
-    assert.ok(ticks.every((e) => e.damage === inkedTick), 'Ink amplifies each burn tick');
-    assert.equal(hp - wall.hp, wantTicks * inkedTick);
+    assert.equal(hitsBefore - wall.hitsLeft, wantTicks, 'Each burn tick removes 1 hit');
   }
   {
     // Lethal burn: the normal break (its Skeleton), every status cleared
     const { sim, wall } = wallRig('cat');
-    wall.hp = HELLFIRE_TICK_DAMAGE + HELLFIRE_LINGER_TICK_DAMAGE;
+    wall.hitsLeft = 2;
+    wall.maxHits = 2;
     passThrough(sim, wall);
-    assert.equal(wall.active, true, 'Survives the pass');
+    assert.equal(wall.active, true, 'Survives the pass with 1 hit left');
     const events = stepIdle(sim, Math.round(HELLFIRE_WALL_BURN_SEC / dt) + 30, () => !wall.active);
     assert.equal(wall.active, false, 'The burn breaks it');
     const brk = eventsOfType(events, 'bone_wall_break');
@@ -3557,6 +3583,8 @@ function verifyBoneWallLineInkBurn(): string {
   {
     // Expiry and the round reset clear it all too
     const { sim, wall } = wallRig('cat');
+    wall.hitsLeft = 10;
+    wall.maxHits = 10;
     wall.inkStacks = 4;
     passThrough(sim, wall);
     wall.maxDuration = wall.age + dt;
@@ -3569,7 +3597,7 @@ function verifyBoneWallLineInkBurn(): string {
       sim.getState().boneWalls.every((w) => !w.active && w.inkStacks === 0 && w.hellfireBurnTimer === 0 && !w.hellfireIgnited),
     );
   }
-  report.push('burn refresh (no stack), ink-amped, lethal break, cleared on expiry/reset');
+  report.push('burn refresh (no stack), lethal break, cleared on expiry/reset');
   return report.join('; ');
 }
 
@@ -3762,7 +3790,7 @@ function verifyRequiemBoneWallPops(): string {
     sim.toggleSkellyRequiem(skelly);
     recordPops(sim, 0, 20);
     const held = skelly.skellyRequiemPopTimer;
-    r3(sim).damageBoneWall(wall, 999);
+    r3(sim).hitBoneWall(wall, 999);
     assert.equal(wall.active, false, 'Broken mid-beat');
     stepIdle(sim, 60, () => sim.getState().hitstopTimer <= 0);
     stepIdle(sim, 1);
@@ -4016,8 +4044,8 @@ function verifyRequiemAiPayoff(): string {
     z: boneWallLineZ(0),
     halfWidth: 1.25,
     halfDepth: 0.34,
-    hp: BONE_WALL_MAX_HP,
-    maxHp: BONE_WALL_MAX_HP,
+    hitsLeft: BONE_WALL_MAX_HITS,
+    maxHits: BONE_WALL_MAX_HITS,
     wallBroken: false,
     age: 0,
     maxDuration: 3,
@@ -4043,7 +4071,7 @@ function verifyRequiemAiPayoff(): string {
   assert.equal(requiemWorthStarting(0, false, 100, wall(), 8, Infinity, 0, 0), true, 'A fresh wall pays');
   assert.equal(requiemWorthStarting(0, false, 100, wall(), 8, Infinity, 2, 0), false, 'Not out of its lane');
   assert.equal(requiemWorthStarting(0, false, 100, wall({ age: 2.5 }), 8, Infinity, 0, 0), false, 'Not with one pop left');
-  assert.equal(requiemWorthStarting(0, false, 100, wall({ hp: 0 }), 8, Infinity, 0, 0), false, 'Not a broken wall');
+  assert.equal(requiemWorthStarting(0, false, 100, wall({ hitsLeft: 0 }), 8, Infinity, 0, 0), false, 'Not a broken wall');
   // The army behind no wall still waits (as before)
   assert.equal(requiemWorthStarting(8, false, 100, null, 8, Infinity, 0, 8), false, 'Army, no wall, no hurry: wait');
   // Kept on while it pays (a skull to raise, his wall standing), off once neither is: it takes no skeleton
@@ -4114,9 +4142,12 @@ function verifySkeletonBoneWallLatch(): string {
   const report: string[] = [];
   const centerSlotZ = (wall: BoneWall) => wall.z + wall.halfDepth + 0.22 + SKELETON_FRONT_DEPTH - FIGHTER_RADIUS;
 
-  // 20a. Survives the bones, latches on (center slot, first-swing windup), hacks at it on the cadence
+  // 20a. Survives the bones, latches on (center slot, first-swing windup), hacks at it on the cadence (1 hit/swing)
   for (const slot of ['q', 'w'] as const) {
     const { sim, wall } = mirrorWallRig();
+    const testWallHits = 5;
+    wall.hitsLeft = testWallHits;
+    wall.maxHits = testWallHits;
     const skel = privates(sim).spawnSkeleton(0, 0, wall.z + 2.2, slot, false, 0);
     const approach = stepIdle(sim, 120, () => skel.latched);
     assert.equal(skel.active, true, `${slot}: survives reaching the bones`);
@@ -4125,25 +4156,25 @@ function verifySkeletonBoneWallLatch(): string {
     assert.equal(skel.latchTargetId, wall.id, `${slot}: on the Bone Wall`);
     assert.equal(skel.frontSlot, 'center');
     assert.equal(skel.swingTimer, SKELETON_FIRST_SWING_SEC, `${slot}: first-swing windup`);
-    assert.equal(wall.hp, BONE_WALL_MAX_HP, `${slot}: touching it costs the wall nothing`);
+    assert.equal(wall.hitsLeft, testWallHits, `${slot}: touching it costs the wall nothing`);
     assert.equal(eventsOfType(approach, 'bone_wall_hit').length, 0);
     const swings: number[] = [];
-    const hpAt: number[] = [];
+    const hitsAt: number[] = [];
     let inFront = true;
     stepIdle(sim, 240, () => {
       if (skel.active && skel.z <= wall.z + wall.halfDepth) inFront = false;
       if (skel.hitCount > swings.length) {
         swings.push(sim.getState().tick);
-        hpAt.push(wall.hp);
+        hitsAt.push(wall.hitsLeft);
       }
       return !skel.active;
     });
     assert.equal(inFront, true, `${slot}: held its slot in front of the bones`);
     assert.equal(swings.length, SKELETON_MAX_HITS, `${slot}: ${SKELETON_MAX_HITS} swings`);
     assert.deepEqual(
-      hpAt,
-      Array.from({ length: SKELETON_MAX_HITS }, (_, k) => BONE_WALL_MAX_HP - (k + 1) * SKELETON_DAMAGE),
-      `${slot}: ${SKELETON_DAMAGE} off the wall a swing`,
+      hitsAt,
+      Array.from({ length: SKELETON_MAX_HITS }, (_, k) => testWallHits - (k + 1)),
+      `${slot}: 1 hit off the wall per swing`,
     );
     assert.ok(Math.abs(swings[1] - swings[0] - SKELETON_SWING_SEC / SIMULATION_STEP_SEC) <= 1, `${slot}: a swing every ${SKELETON_SWING_SEC}s`);
     assert.equal(wall.active, true, `${slot}: the wall outlasts it`);
@@ -4160,23 +4191,26 @@ function verifySkeletonBoneWallLatch(): string {
     assert.equal(skel.dirX, 0);
     assert.equal(skel.dirZ, -1, 'Facing the bones');
   }
-  report.push(`q/w survive, latch (center, ${SKELETON_FIRST_SWING_SEC}s windup), ${SKELETON_MAX_HITS}x${SKELETON_DAMAGE} @${SKELETON_SWING_SEC}s`);
+  report.push(`q/w survive, latch (center, ${SKELETON_FIRST_SWING_SEC}s windup), ${SKELETON_MAX_HITS}x1 hit @${SKELETON_SWING_SEC}s`);
 
-  // 20b. Ink on the wall amplifies its swing like any hit
+  // 20b. Even with Ink stacks on a multi-hit wall, each swing still removes exactly 1 hit
   {
     const { sim, wall } = mirrorWallRig();
+    const testWallHits = 5;
+    wall.hitsLeft = testWallHits;
+    wall.maxHits = testWallHits;
     wall.inkStacks = 2;
     const skel = privates(sim).spawnSkeleton(0, 0, wall.z + 2.2, 'q', false, 0);
     const events = stepIdle(sim, 120, () => skel.hitCount >= 1);
-    assert.equal(wall.hp, BONE_WALL_MAX_HP - (SKELETON_DAMAGE + 2), 'Ink: +1 per stack');
-    assert.equal(eventsOfType(events, 'bone_wall_hit')[0]?.damage, SKELETON_DAMAGE + 2);
+    assert.equal(wall.hitsLeft, testWallHits - 1, 'Hit-based wall: 1 hit per swing regardless of Ink');
+    assert.equal(eventsOfType(events, 'bone_wall_hit')[0]?.hitsLeft, testWallHits - 1);
   }
 
   // 20c. A lethal swing: the normal break (its Skeleton(s), statuses cleared); it lets go, hit kept,
   //      marches on, latches on the warrior and crumbles there on its last hit
   {
     const { sim, foe, wall } = mirrorWallRig();
-    wall.hp = SKELETON_DAMAGE;
+    wall.hitsLeft = 1;
     wall.inkStacks = 3;
     const skel = privates(sim).spawnSkeleton(0, 0, wall.z + 2.2, 'q', false, 0);
     const events = stepIdle(sim, 120, () => !wall.active);
@@ -4213,6 +4247,8 @@ function verifySkeletonBoneWallLatch(): string {
   // 20d. Expired under it: lets go, hit kept, marches on
   {
     const { sim, wall } = mirrorWallRig();
+    wall.hitsLeft = 5;
+    wall.maxHits = 5;
     const skel = privates(sim).spawnSkeleton(0, 0, wall.z + 2.2, 'w', false, 0);
     stepIdle(sim, 120, () => skel.hitCount >= 1);
     waitOutHitstop(sim);
@@ -4236,7 +4272,7 @@ function verifySkeletonBoneWallLatch(): string {
     const skel = privates(sim).spawnSkeleton(0, 0, wall.z + 2.2, 'e', true, 0);
     stepIdle(sim, 120, () => skel.latched);
     assert.equal(skel.latchTargetId, wall.id, 'The hunter latches on the wall in its way');
-    r3(sim).damageBoneWall(wall, 999);
+    r3(sim).hitBoneWall(wall, 999);
     assert.equal(wall.active, false);
     waitOutHitstop(sim);
     foe.x = -PLAYER_MAX_X;
@@ -4264,8 +4300,8 @@ function verifySkeletonBoneWallLatch(): string {
   // 20f. Three front slots on the wall; a fourth never walks through the bones, waits, takes a freed slot
   {
     const { sim, wall } = mirrorWallRig();
-    wall.hp = 999;
-    wall.maxHp = 999;
+    wall.hitsLeft = 999;
+    wall.maxHits = 999;
     const squad = [-0.4, -0.15, 0.15, 0.4].map((x, k) => privates(sim).spawnSkeleton(0, x, wall.z + 2.2 + k * 0.02, 'q', false, 0));
     stepIdle(sim, 120, () => squad.filter((s) => s.latched).length === 3);
     const latched = squad.filter((s) => s.latched);
@@ -4326,8 +4362,8 @@ function verifySkeletonTargetPriority(): string {
     const wall = teamWall(rig.sim, 1);
     assert.ok(wall);
     wall.maxDuration = 99;
-    wall.hp = 999;
-    wall.maxHp = 999;
+    wall.hitsLeft = 999;
+    wall.maxHits = 999;
     rig.sim.getState().projectiles.length = 0;
     rig.sim.drainEvents();
     return { ...rig, witch, eye, wall };
@@ -4387,7 +4423,7 @@ function verifySkeletonTargetPriority(): string {
     const skel = privates(sim).spawnSkeleton(0, 0, 0.6, 'q', false, 0);
     stepIdle(sim, 120, () => skel.latched);
     assert.equal(skel.latchTargetId, wall.id, 'On the wall');
-    r3(sim).damageBoneWall(wall, 9999);
+    r3(sim).hitBoneWall(wall, 9999);
     assert.equal(wall.active, false);
     waitOutHitstop(sim);
     stepIdle(sim, 1);
@@ -4439,7 +4475,7 @@ function verifySkeletonTargetPriority(): string {
     const second = sim.getState().boneWalls.find((w) => w.active && w.ownerTeam === 1 && w !== first);
     assert.ok(second);
     // Free the first one's pool slot and raise another there: it holds the lower slot, but the newer id
-    r3(sim).damageBoneWall(first, 9999);
+    r3(sim).hitBoneWall(first, 9999);
     waitOutHitstop(sim);
     assert.equal(sim.summonBoneWall(foe), true);
     const third = sim.getState().boneWalls.find((w) => w.active && w.ownerTeam === 1 && w !== second);
@@ -4448,8 +4484,8 @@ function verifySkeletonTargetPriority(): string {
     assert.ok(pool.indexOf(third) < pool.indexOf(second) && third.id > second.id, 'Lower pool slot, newer id');
     for (const w of [second, third]) {
       w.maxDuration = 99;
-      w.hp = 999;
-      w.maxHp = 999;
+      w.hitsLeft = 999;
+      w.maxHits = 999;
     }
     second.x = 1.4;
     third.x = -1.4;
@@ -4472,8 +4508,8 @@ function verifySkeletonTargetPriority(): string {
     assert.ok(b);
     for (const w of [a, b]) {
       w.maxDuration = 99;
-      w.hp = 999;
-      w.maxHp = 999;
+      w.hitsLeft = 999;
+      w.maxHits = 999;
     }
     a.x = -1.4;
     b.x = 1.4;
@@ -4614,6 +4650,8 @@ function verifyFirstLifeCrumbleSkull(): string {
   // 22c. On an enemy Bone Wall
   {
     const { sim, wall } = mirrorWallRig();
+    wall.hitsLeft = 99;
+    wall.maxHits = 99;
     const skel = privates(sim).spawnSkeleton(0, 0, wall.z + 2.2, 'q', false, 0);
     stepIdle(sim, 120, () => skel.latched);
     assert.equal(skel.latchTargetId, wall.id);
@@ -4665,6 +4703,8 @@ function verifyFirstLifeCrumbleSkull(): string {
     }
     {
       const { sim, skelly, wall } = mirrorWallRig();
+      wall.hitsLeft = 99;
+      wall.maxHits = 99;
       const skel = raise(sim, skelly, how, 0, wall.z + 2.2);
       stepIdle(sim, 120, () => skel.latched);
       assert.equal(skel.latchTargetId, wall.id);
@@ -5161,23 +5201,23 @@ function verifySkeletonBallKnockBack(): string {
     return { ball, events, b: bounceOfBall(sim, ball, label) };
   };
 
-  // 25a. An enemy Bone Wall: its Ink-amplified hit at once (SKELLY_BALL_DAMAGE + 2 on 2 stacks),
+  // 25a. An enemy Bone Wall: takes 1 hit at once (regardless of damage or Ink),
   //      then knocked back off the face of the bones, landing into his Skeleton; the wall takes nothing more
   {
     const { sim, skelly, wall } = mirrorWallRig();
-    wall.maxHp = wall.hp = Math.max(wall.hp, SKELLY_BALL_DAMAGE + 10);
+    wall.maxHits = wall.hitsLeft = 3;
     wall.inkStacks = 2;
-    const hp = wall.hp;
+    const hitsBefore = wall.hitsLeft;
     const { b } = throwUntilStopped(sim, skelly, 'bone wall');
-    assert.equal(hp - wall.hp, SKELLY_BALL_DAMAGE + 2, 'The wall takes its Ink-amplified hit at once');
+    assert.equal(hitsBefore - wall.hitsLeft, 1, 'The wall takes 1 hit at once');
     assert.equal(wall.active, true, 'Still standing');
     assertKnockBack(b, -1, 'bone_wall', 'bone wall');
     assert.ok(Math.abs(b.fromZ - (wall.z + wall.halfDepth + SKELETON_RADIUS)) < 1e-9, 'Off the face of the bones');
-    const hit = wall.hp;
+    const hitsAfter = wall.hitsLeft;
     const { skel } = flyKnockBack(sim, b, 'bone wall');
-    assert.equal(wall.hp, hit, 'Nothing more off the wall in the air or landing');
+    assert.equal(wall.hitsLeft, hitsAfter, 'Nothing more off the wall in the air or landing');
     assertInsideCourt(skel.x, skel.z, 'bone wall');
-    report.push(`bone wall: ${hp - hit} at once (Ink 2), back ${(b.z - b.fromZ).toFixed(2)}`);
+    report.push(`bone wall: 1 hit at once, back ${(b.z - b.fromZ).toFixed(2)}`);
   }
 
   // 25b. A Mr. Eyeball eats it (spent on it, as on any basic ball): knocked back off the front of where it
@@ -5315,7 +5355,7 @@ function verifySkeletonBallKnockBack(): string {
       const { sim, skelly, foe, wall } = mirrorWallRig(-3);
       const { b } = throwUntilStopped(sim, skelly, `${disturb ? 'disturbed' : 'alone'}`);
       const start = sim.getState().tick;
-      const wallHp = wall.hp;
+      const wallHits = wall.hitsLeft;
       const foeHp = foe.hp;
       let shot: Proj | null = null;
       if (disturb) {
@@ -5328,7 +5368,7 @@ function verifySkeletonBallKnockBack(): string {
         shot.homingPhase = undefined;
       }
       const { landed, flown, events } = flyKnockBack(sim, b, disturb ? 'disturbed' : 'alone');
-      assert.equal(wall.hp, wallHp, 'Its arc passes over the wall: no damage');
+      assert.equal(wall.hitsLeft, wallHits, 'Its arc passes over the wall: no hit');
       assert.equal(foe.hp, foeHp, 'Nothing more to the one it hit');
       assert.equal(eventsOfType(events, 'bone_wall_hit').length, 0, 'No wall hit');
       if (shot) assert.ok(shot.vz === -SKELLY_BALL_SPEED && shot.vx === 0, 'The shot flew through it untouched');
@@ -5824,7 +5864,7 @@ function verifyBoneWallSkeletonsHeaven(): string {
     const wall = teamWall(sim, 0);
     assert.ok(wall);
     sim.drainEvents();
-    if (how === 'break') r3(sim).damageBoneWall(wall, 999, false);
+    if (how === 'break') r3(sim).hitBoneWall(wall, 999, false);
     else wall.maxDuration = wall.age + dt / 2;
     const events = stepIdle(sim, 1);
     const brk = eventsOfType(events, 'bone_wall_break');
@@ -5926,10 +5966,12 @@ function verifyBoneWallSkeletonsHeaven(): string {
   }
   {
     const { sim, skelly, wall } = mirrorWallRig();
+    wall.hitsLeft = 99;
+    wall.maxHits = 99;
     assert.equal(sim.summonBoneWall(skelly), true);
     const own = teamWall(sim, 0);
     assert.ok(own);
-    r3(sim).damageBoneWall(own, 999, false);
+    r3(sim).hitBoneWall(own, 999, false);
     const spawned = liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w');
     const [skel] = spawned;
     for (const extra of spawned.slice(1)) extra.active = false;
@@ -8086,8 +8128,8 @@ function verifySunrayPerTargetRamp(): string {
   const TICKS = Math.round(SUNRAY_DURATION_SEC / SUNRAY_TICK_SEC);
   /** A target's stacks read fresh (never narrowed by an earlier assert) */
   const stacksOf = (target: { readonly sunrayStacks: number }): number => target.sunrayStacks;
-  const ramp = (n: number, from = 0) => Array.from({ length: n }, (_, k) => SUNRAY_TICK_DAMAGE + (from + k) * SUNRAY_TICK_DAMAGE_INCREMENT);
-  assert.deepEqual([0, 1, 2, 5].map(sunrayTickDamage), [0, 1, 2, 5].map((k) => SUNRAY_TICK_DAMAGE + k * SUNRAY_TICK_DAMAGE_INCREMENT), 'One shared ramp');
+  const ramp = (n: number, from = 0) => Array.from({ length: n }, (_, k) => SUNRAY_TICK_DAMAGE + Math.floor((from + k) / SUNRAY_TICK_RAMP_STEP) * SUNRAY_TICK_DAMAGE_INCREMENT);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(sunrayTickDamage), [3, 3, 4, 4, 5, 5], 'One shared softened ramp');
   /** Sun (team 0, on his baseline at x = sunX) vs `foe` (team 1, x = foeX), seeded, Classic (nothing thrown); the foe made tough */
   const sunRig = (foe: string, sunX = 0, foeX = 0, seed = 7) => {
     const sim = new GameSimulation(['sun', foe], { seed });
@@ -8128,7 +8170,7 @@ function verifySunrayPerTargetRamp(): string {
   /** Steps until Sun's next Sunray tick has resolved (its tick timer wraps, or the cast ends on it) */
   const nextTick = (sim: Sim, sun: Fighter, walls: readonly BoneWall[] = [], winions: readonly Winion[] = []): TickLog => {
     const events: SimEvent[] = [];
-    const wallHp = walls.map((w) => w.hp);
+    const wallHits = walls.map((w) => w.hitsLeft);
     const eyeHp = winions.map((w) => w.hp);
     for (let i = 0; i < 120; i++) {
       assert.ok(sun.sunrayTimer > 0, 'Sunray still on');
@@ -8140,7 +8182,7 @@ function verifySunrayPerTargetRamp(): string {
         const foe = events.reduce((sum, e) => (e.type === 'hit' && e.attacker === sun.team && e.damageType === 'lingering' ? sum + e.damage : sum), 0);
         return {
           foe,
-          walls: walls.map((w, k) => wallHp[k] - w.hp),
+          walls: walls.map((w, k) => wallHits[k] - w.hitsLeft),
           winions: winions.map((w, k) => eyeHp[k] - w.hp),
           ended,
           events,
@@ -8170,13 +8212,15 @@ function verifySunrayPerTargetRamp(): string {
     sim.getState().projectiles.length = 0;
     return eye;
   };
-  /** A Bone Wall of his in `lane`, standing for the whole test */
+  /** A Bone Wall of his in `lane`, made sturdy (test handle) so multi-tick interactions show */
   const wallIn = (sim: Sim, skelly: Fighter, lane: number): BoneWall => {
     const x = skelly.x;
     skelly.x = lane;
     assert.equal(sim.summonBoneWall(skelly), true);
     skelly.x = x;
     const wall = sim.getState().boneWalls.filter((w) => w.active && w.ownerTeam === 1).reduce((newest, w) => (w.id > newest.id ? w : newest));
+    wall.hitsLeft = Math.max(4, wall.hitsLeft);
+    wall.maxHits = Math.max(4, wall.maxHits);
     wall.maxDuration = 99;
     assert.equal(wall.sunrayStacks, 0, 'A fresh wall: no ramp');
     sim.drainEvents();
@@ -8214,7 +8258,7 @@ function verifySunrayPerTargetRamp(): string {
       assert.equal(enemy.sunrayStacks, dealt.length, 'One stack a tick on her');
     }
     assert.deepEqual(dealt, ramp(TICKS), `${TICKS} ticks: ${ramp(TICKS).join(',')}`);
-    assert.equal(Math.max(...dealt), SUNRAY_TICK_DAMAGE + (TICKS - 1) * SUNRAY_TICK_DAMAGE_INCREMENT, 'Capped by the cast itself');
+    assert.equal(Math.max(...dealt), sunrayTickDamage(TICKS - 1), 'Capped by the cast itself');
     assert.equal(enemy.sunrayStacks, 0, 'Cleared with the cast');
     report.push(`same warrior: ${dealt.join(',')}`);
   }
@@ -8265,38 +8309,38 @@ function verifySunrayPerTargetRamp(): string {
   {
     const { sim, sun, enemy: skelly } = sunRig('skelly_belly');
     const wall = wallIn(sim, skelly, 0);
-    wall.inkStacks = 2;
+    wall.hitsLeft = 3;
+    wall.maxHits = 3;
     fire(sim, sun);
     const onWall: number[] = [];
     for (let k = 0; k < TICKS && wall.active; k++) {
-      const hp = wall.hp;
       const t = nextTick(sim, sun, [wall]);
-      const expected = SUNRAY_TICK_DAMAGE + k * SUNRAY_TICK_DAMAGE_INCREMENT + 2;
-      if (wall.active) assert.equal(t.walls[0], expected, `Wall tick ${k + 1}: its own ramp + its 2 Ink`);
-      else assert.ok(hp <= expected, `Wall tick ${k + 1}: the break`);
+      assert.equal(t.walls[0], 1, `Wall tick ${k + 1}: 1 hit per tick`);
       assert.equal(t.foe, 0, 'Nothing reaches him behind it');
-      onWall.push(wall.active ? t.walls[0] : hp);
+      onWall.push(t.walls[0]);
     }
+    assert.equal(onWall.length, 3, '3-hit wall took 3 ticks');
     assert.equal(wall.active, false, 'Broken (the normal break)');
-    assert.equal(wall.sunrayStacks, 0, 'Its ramp cleared with its break');
+    assert.equal(wall.sunrayStacks, 0, 'Its stacks cleared with its break');
     assert.equal(skelly.sunrayStacks, 0, 'None on him');
     assert.equal(nextTick(sim, sun).foe, SUNRAY_TICK_DAMAGE, 'His first: base');
-    report.push(`inked wall ${onWall.join(',')} (break) -> him ${SUNRAY_TICK_DAMAGE}`);
+    report.push(`wall ${onWall.length} hits (break) -> him ${SUNRAY_TICK_DAMAGE}`);
   }
 
-  // 29e. Warrior first, then his Bone Wall raised in front: the wall starts at base, his ramp holds
+  // 29e. Warrior first, then his Bone Wall raised in front: wall takes 1 hit/tick, his ramp holds
   {
     const { sim, sun, enemy: skelly } = sunRig('skelly_belly');
     fire(sim, sun);
     assert.deepEqual([0, 1, 2].map(() => nextTick(sim, sun).foe), ramp(3), 'His first three');
     const wall = wallIn(sim, skelly, 0);
     const onWall = [0, 1].map(() => nextTick(sim, sun, [wall]).walls[0]);
-    assert.deepEqual(onWall, ramp(2), "The wall's own ramp, from base (never his +3)");
+    assert.deepEqual(onWall, [1, 1], 'The wall takes 1 hit per tick');
+    assert.equal(wall.sunrayStacks, 2, 'Two beam ticks on the wall');
     assert.equal(skelly.sunrayStacks, 3, 'His holds');
     report.push(`him ${ramp(3).join(',')} -> wall ${onWall.join(',')}`);
   }
 
-  // 29f. Two Bone Walls, two Mr. Eyeballs: each ramps on its own, picking up where it left off
+  // 29f. Two Bone Walls, two Mr. Eyeballs: each tracks ticks on its own, picking up where it left off
   {
     const { sim, sun, enemy: skelly } = sunRig('skelly_belly', 0, PLAYER_MAX_X);
     const [laneA, laneB] = [-2.5, 2.0];
@@ -8312,9 +8356,9 @@ function verifySunrayPerTargetRamp(): string {
       assert.equal(t.walls[lane === laneA ? 1 : 0], 0, `${label}: only the wall in the beam`);
       return t.walls[lane === laneA ? 0 : 1];
     };
-    assert.deepEqual([tick(laneA, 'A'), tick(laneA, 'A')], ramp(2), 'Wall A: base, +1');
-    assert.deepEqual([tick(laneB, 'B'), tick(laneB, 'B'), tick(laneB, 'B')], ramp(3), 'Wall B: its own, from base');
-    assert.equal(tick(laneA, 'A'), ramp(1, 2)[0], 'Wall A again: on from its own two');
+    assert.deepEqual([tick(laneA, 'A'), tick(laneA, 'A')], [1, 1], 'Wall A: 2 hits');
+    assert.deepEqual([tick(laneB, 'B'), tick(laneB, 'B'), tick(laneB, 'B')], [1, 1, 1], 'Wall B: 3 hits');
+    assert.equal(tick(laneA, 'A'), 1, 'Wall A again: 1 more hit');
     assert.ok(a.sunrayStacks === 3 && b.sunrayStacks === 3, 'Three each');
     assert.equal(skelly.sunrayStacks, 0, 'None on him');
     report.push(`2 walls: ${seq.join(' ')}`);
@@ -8407,9 +8451,9 @@ function verifySunrayPerTargetRamp(): string {
     aim(sun, 0);
     nextTick(sim, sun);
     assert.equal(witch.sunrayStacks, 1);
-    witch.hp = SUNRAY_TICK_DAMAGE + SUNRAY_TICK_DAMAGE_INCREMENT;
+    witch.hp = sunrayTickDamage(1);
     const t = nextTick(sim, sun);
-    assert.ok(t.events.some((e) => e.type === 'ko'), 'Her +1 tick KOs her');
+    assert.ok(t.events.some((e) => e.type === 'ko'), 'Her 2nd tick KOs her');
     assert.ok(stacksOf(witch) === 0 && stacksOf(eye) === 0, "KO: every ramp cleared (hers and the Mr. Eyeball's)");
   }
   {
@@ -8510,22 +8554,20 @@ function verifySunrayPerTargetRamp(): string {
     report.push(`${frames} AI frames bit-identical fresh/reset (ramps up to ${onFoe} on a warrior, ${onGuard} on a guard)`);
   }
 
-  // 29k. The AI's estimate of a wall breaking under the beam counts from the wall's own stacks
+  // 29k. The AI's estimate of a wall breaking under the beam counts by hitsLeft (1 tick per hit)
   {
     const { sim, enemy: skelly } = sunRig('skelly_belly');
     const wall = wallIn(sim, skelly, 0);
+    wall.hitsLeft = 4;
+    wall.maxHits = 4;
     wall.maxDuration = wall.age + 0.9;
     const state = sim.getState();
-    const fresh = ramp(TICKS);
-    let hp = wall.hp;
-    let freshTicks = 0;
-    while (hp > 0) hp -= inkedWallHit(wall, fresh[freshTicks++]);
-    assert.ok(freshTicks * SUNRAY_TICK_SEC >= 0.9, `A fresh wall takes ${freshTicks} ticks from base`);
-    assert.equal(sunrayBlockerWillExpireBeforeBreak(state, 0, 0), true, 'Fresh: it expires before the beam (counted from base) breaks it');
-    wall.sunrayStacks = 3;
-    assert.equal(sunrayBlockerWillExpireBeforeBreak(state, 0, 0), false, 'Already ramped on it: the beam breaks it first');
+    assert.ok(wall.hitsLeft * SUNRAY_TICK_SEC >= 0.9, `A ${wall.hitsLeft}-hit wall takes ${wall.hitsLeft} ticks`);
+    assert.equal(sunrayBlockerWillExpireBeforeBreak(state, 0, 0), true, '4 hits left: it expires before the beam breaks it');
+    wall.hitsLeft = 1;
+    assert.equal(sunrayBlockerWillExpireBeforeBreak(state, 0, 0), false, '1 hit left: the beam breaks it first');
   }
-  report.push('AI wall estimate from its own stacks');
+  report.push('AI wall estimate by hitsLeft');
   return report.join('; ');
 }
 
@@ -9605,7 +9647,7 @@ function verifyQuickStepShockwave(): string {
       [enemy.x, enemy.z] = [toX, z - 1.4];
       // (it walks down the middle, clear of the enemy's balls)
       const ally = privates(sim).spawnSkeleton(0, toX, z + 0.1, 'q', false, 0);
-      const before = { hp: enemy.hp, wall: wall.hp, damage: [ball.damage, skeletonBall.damage] };
+      const before = { hp: enemy.hp, wall: wall.hitsLeft, damage: [ball.damage, skeletonBall.damage] };
       let digests: string[] = [];
       const digest = () => {
         const { quickStepWaves: _waves, ...rest } = sim.exportSnapshot();
@@ -10154,11 +10196,10 @@ function verifySkillBankArchive(): string {
   assert.deepEqual(importers, [], 'Nothing in src/ imports the Skill Bank');
   const bankSrc = readFileSync(resolve(srcRoot, 'engine/skillBank.ts'), 'utf8');
   assert.doesNotMatch(bankSrc, /^\s*import\s/m, 'The Skill Bank imports nothing: pure data');
-  assert.deepEqual(SKILL_BANK, [HOMING_BALL, FARTBOY, VIBRATE]);
+  assert.deepEqual(SKILL_BANK, [HOMING_BALL, FARTBOY, VIBRATE, OLD_BONE_WALL]);
   assert.equal(new Set(SKILL_BANK.map((s) => s.skillId)).size, SKILL_BANK.length, 'Unique ids');
-  const live = getWarriorDefinition('fastboy').secondary?.name;
   for (const skill of SKILL_BANK) {
-    assert.equal(skill.warriorId, 'fastboy');
+    const live = getWarriorDefinition(skill.warriorId).secondary?.name;
     assert.equal(skill.slot, 'W');
     assert.notEqual(skill.name, live, `${skill.name} is retired, not live`);
     assert.ok(Object.keys(skill.constants).length > 0, `${skill.name} keeps its numbers`);
@@ -10167,6 +10208,11 @@ function verifySkillBankArchive(): string {
     }
     assert.ok(skill.description && skill.blurb && skill.mechanics.length > 0 && skill.restore.length > 0, `${skill.name} keeps its text and restore notes`);
   }
+  assert.equal(OLD_BONE_WALL.name, 'Old Bone Wall');
+  assert.equal(OLD_BONE_WALL.warriorId, 'skelly_belly');
+  assert.equal(OLD_BONE_WALL.constants.BONE_WALL_MAX_HP, 15, 'Old Bone Wall keeps its last-shipped HP');
+  assert.equal(OLD_BONE_WALL.constants.BONE_WALL_COOLDOWN_SEC, 7.0, 'Old Bone Wall keeps its last-shipped cooldown');
+  assert.equal(OLD_BONE_WALL.constants.BONE_WALL_HP_BONUS, 3, 'Old Bone Wall keeps its 2v2 HP bonus');
   for (const name of ['FARTBOY_COOLDOWN_SEC', 'FARTBOY_START_HALF_WIDTH', 'FARTBOY_END_HALF_WIDTH', 'FARTBOY_ENEMY_SLOW_MULT', 'FARTBOY_DOT_DPS']) {
     assert.equal(typeof FARTBOY.constants[name], 'number', `Fartboy keeps ${name}`);
   }
@@ -11141,7 +11187,7 @@ export async function main(): Promise<number> {
       `2v2 Fastboy Active-SOS ally borrowed Quick Step: reactive-only ${QUICK_STEP_SOS_COOLDOWN_SEC}s CD (Classic W preserved), ${VOLT_BALL_SOS_DAMAGE}-dmg Volt Ball, interrupt guards, no shockwave/cramp, immediate cleanup on cramp/cancel/KO, 1.0x & 0.8x DM bounds, replays`,
       verifyTeamFastboySosAllySynergy,
     );
-    runTest('Skill Bank: Homing Ball, Fartboy & Vibrate archived as pure data, imported by nothing in src/', verifySkillBankArchive);
+    runTest('Skill Bank: Homing Ball, Fartboy, Vibrate & Old Bone Wall archived as pure data, imported by nothing in src/', verifySkillBankArchive);
     runTest('2v2 court: 1.2x the 1v1 width (walls and lane), two evenly spaced spawns a side, 1v1 court untouched', verifyTeamCourt);
     runTest('2v2 teammates: no collision (stack and walk through each other), zero friendly fire (ball, Winion, Ink, Hellfire, Sunray)', verifyTeamPassThroughNoFriendlyFire);
     runTest('2v2 shared hitboxes: one Ink glob / Hellfire column / Sunray beam over both enemies hits each of them independently', verifyTeamSharedHitboxes);
@@ -11306,6 +11352,10 @@ export async function main(): Promise<number> {
     runTest(
       'Sunray per-target ramp: empty court never ramps, base on each target\'s first tick then +1 a tick on it, warrior / Mr. Eyeball / Bone Wall isolated both ways, 2 walls / 2 eyes apart, Ink, cleared on end / cancel / interrupt / death / break / expiry / KO / reset, snapshots (protocol 8), replays',
       verifySunrayPerTargetRamp,
+    );
+    runTest(
+      'Sun orbiting counter-orbs: Auto & Classic Sunray charging (cap 4, CD preserved), non-blocking orbit, Solar Wind priority / direct damage triggers, 0.30s ICD, 0.15s peel-off -> 1.25x snap, 0.8x Deathmatch clamp, 2v2 fallback, cleanup & snapshots',
+      verifySunCounterOrbs,
     );
     runTest(
       `Bounce arcs: one proportional peak (~${BOUNCE_ARC_PEAK_PER_UNIT} x ground) for knock-backs and skulls, ${hop} hops under ${bounce} ricochets, clamped short hops`,

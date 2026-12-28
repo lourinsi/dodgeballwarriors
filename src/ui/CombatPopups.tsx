@@ -284,7 +284,7 @@ export const CombatPopups = memo(function CombatPopups({
                 break;
               }
               case 'bone_wall_hit': {
-                queuePopup(`🦴 -${Math.round(event.damage)}`, 'bone', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`, calm);
+                queuePopup('🦴 BLOCK!', 'bone', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`, calm);
                 break;
               }
               case 'bone_wall_break': {

@@ -26,7 +26,6 @@ import {
 import { CAT_YARN_PATCH_HALF_WIDTH } from '../src/engine/warriors/constants/cat_skills';
 import { GK_SWORD_HIT_DAMAGE, GK_SWORD_TICK_DAMAGE } from '../src/engine/warriors/constants/gods_knight_skills';
 import {
-  INK_BASE_DAMAGE,
   TENTACLE_SWEEP_HALF_WIDTH,
   TENTACLE_SWEEP_SEC,
   TENTACLE_WHIP_APEX_SEC,
@@ -178,12 +177,12 @@ export const SIM_REGRESSIONS: readonly Check[] = [
       assert.equal(sim.summonBoneWall(skelly), true);
       const wall = state.boneWalls.find((w) => w.active)!;
       const skel = privates(sim).spawnSkeleton(skelly.id, 2, 2, 'q', false, 0);
-      const hp = [wall.hp, skel.hp];
+      const hp = [wall.hitsLeft, skel.hp];
       for (let k = 0; k < 90 && state.projectiles.includes(col); k++) {
         Object.assign(skel, { x: 2, z: 2, latched: false });
         step(sim);
       }
-      assert.deepEqual([wall.hp, skel.hp, skel.active], [...hp, true], 'Bone Wall and Skeleton untouched');
+      assert.deepEqual([wall.hitsLeft, skel.hp, skel.active], [...hp, true], 'Bone Wall and Skeleton untouched');
     },
   ],
   [
@@ -348,12 +347,15 @@ export const AI_REGRESSIONS: readonly Check[] = [
       const { sim, state, f } = rig(['skelly_belly', 'hentopius']);
       assert.equal(sim.summonBoneWall(f[0]), true);
       const wall = state.boneWalls.find((w) => w.active)!;
-      const glob = sim.spawnInkGlob(f[1]);
-      Object.assign(glob, { x: wall.x, z: wall.z - 1, vx: 0, vz: 8 });
-      wall.hp = INK_BASE_DAMAGE;
-      assert.equal(boneWallGuarded(state, 0, [glob]).size, 1, 'It just stops one glob');
-      wall.hp = INK_BASE_DAMAGE - 1;
-      assert.equal(boneWallGuarded(state, 0, [glob]).size, 0, 'One HP less: the glob goes through');
+      const glob1 = sim.spawnInkGlob(f[1]);
+      const glob2 = sim.spawnInkGlob(f[1]);
+      Object.assign(glob1, { x: wall.x, z: wall.z - 1, vx: 0, vz: 8 });
+      Object.assign(glob2, { x: wall.x, z: wall.z - 2, vx: 0, vz: 8 });
+      // 1-hit Bone Wall absorbs the first glob regardless of damage (> 1 HP); the second passes through
+      assert.equal(boneWallGuarded(state, 0, [glob1]).size, 1, '1-hit wall absorbs the first glob even when damage > hp');
+      const guardedBoth = boneWallGuarded(state, 0, [glob1, glob2]);
+      assert.equal(guardedBoth.has(glob1), true, 'First glob is absorbed');
+      assert.equal(guardedBoth.has(glob2), false, 'Second glob passes through after the wall breaks');
     },
   ],
   [

@@ -235,5 +235,61 @@ export const VIBRATE: BankedSkill = {
   ],
 };
 
+/**
+ * Skelly Belly W, first version: Old Bone Wall (multi-HP pool with floating HP bar, overkill
+ * pierce-through when damage > remaining HP, Ink amplification, Hellfire linger burn, and 2v2 HP bonus).
+ * Replaced by the 1-hit Bone Wall (1 hit = 1 full absorb, no HP bar) on 2026-12-28.
+ */
+export const OLD_BONE_WALL: BankedSkill = {
+  skillId: 'old_bone_wall',
+  warriorId: 'skelly_belly',
+  slot: 'W',
+  name: 'Old Bone Wall',
+  shortLabel: 'WALL',
+  icon: '🦴',
+  retired: 'Replaced by hit-based Bone Wall (BONE_WALL_MAX_HITS = 1, 1 full absorb per hit, no HP bar) on 2026-12-28',
+  definition: {
+    attackType: 'defense',
+    extraTags: ['summon'],
+  },
+  constants: {
+    BONE_WALL_COOLDOWN_SEC: 7.0,
+    BONE_WALL_MAX_HP: 15,
+    /** Extra Bone Wall HP in a 2v2 (Auto or Classic); none in a 1v1 */
+    BONE_WALL_HP_BONUS: 3,
+    BONE_WALL_SPAWN_SKELETONS: 1,
+    BONE_WALL_DURATION_SEC: 3.0,
+    BONE_WALL_ALLY_BOAR_OFFSET: 1.0,
+    BONE_WALL_HALF_WIDTH: 1.25,
+    BONE_WALL_HALF_DEPTH: 0.34,
+    BONE_WALL_SURVIVING_HIT_DEFLECT_DISTANCE: 0.5,
+    BONE_WALL_SURVIVING_HIT_DEFLECT_DEG: 35,
+    BONE_WALL_MAX_PER_TEAM: 4,
+  },
+  tuningHistory: [
+    '6.0s cooldown, 18 HP (+2 in 2v2), 2 skeletons spawned on break/expiry (commit 8369dd8).',
+    '7.0s cooldown, 15 HP (+3 in 2v2), 1 skeleton spawned on break/expiry (commit 07dec9b, last shipped values above).',
+  ],
+  description:
+    'Raises a row of femur bones with 15 HP (18 in 2v2) for up to 3s, always on the same line, 1 in front of where a raging Boar of your team would hold (1 units short of the center, on your side), in your lane. Standard projectiles with damage < wall HP are absorbed; damage > wall HP breaks it and continues unreduced; exact depletion breaks it and consumes non-DPS shots. Ink splashed on it adds +1 dmg per stack to every hit it takes. Hellfire ticks and shrinks against it (flaming out after 3 ticks) and leaves it burning once the column has passed (2 dmg every 1s for 3s), Sacred Sword sticks for DPS if impact < wall HP (pausing its duration until detached), and Sunray applies DPS until broken. Enemy skeletons can\'t walk through it: they latch on and hack at it for 5 dmg a swing. On break or expiration it releases a Skeleton; while Requiem plays it also pops one every 1s. A Bone Wall\'s skeletons leave no Skull Marker: however they end, they go to heaven. 7s cooldown.',
+  blurb: 'A fence of femurs with 15 HP (18 in 2v2). When it breaks or expires, a skeleton pops out.',
+  innate:
+    'Raises a multi-HP Bone Wall on the Boar hold line that soaks up to 15 HP (18 in 2v2), tracks Ink stacks and Hellfire linger burn, displays a floating billboarded HP bar, and spawns skeletons on break or expiry.',
+  mechanics: [
+    'HP pool: boneWallFullHp returned BONE_WALL_MAX_HP (15) in 1v1 and BONE_WALL_MAX_HP + BONE_WALL_HP_BONUS (18) in 2v2.',
+    'Non-exempt projectiles: damage < wall.hp absorbed and subtracted HP; damage === wall.hp broke the wall and consumed the shot; damage > wall.hp (e.g. 18-dmg raging Boar mud boulder in 1v1) broke the wall and continued unreduced (proj.boneWallPassedId = blockingWall.id).',
+    'Ink stacks splashed onto a surviving wall amplified every subsequent hit on it (+1 per stack).',
+    'Hellfire columns ticked and shrank against it (3 ticks to flame out) and ignited a lingering burn once past (HELLFIRE_LINGER_TICK_DAMAGE every HELLFIRE_WALL_TICK_SEC for HELLFIRE_WALL_BURN_SEC).',
+    'Sacred Sword stuck to the wall for DPS when impact damage < wall.hp (pausing its groundTimer until detached); Tentacle Slap stunned Hentopius when wallHpBefore > TENTACLE_SLAP_DAMAGE.',
+    'Sunray applied ramped ticks (3, 3, 4, 4...) against wall.hp until broken; enemy skeletons latched on and hacked for SKELETON_DAMAGE per swing.',
+    'Render: SkellyLayer.tsx drew a world-space billboarded HP bar above the wall (WALL_HP_BAR_WIDTH = 0.9, WALL_HP_BAR_HEIGHT = 0.055, segment ticks every 5 HP, white hit-flash, burn glow) and GameHud.tsx showed `🦴 WALL hp/maxHp` and `WALL hp`.',
+  ],
+  restore: [
+    'Restore BONE_WALL_COOLDOWN_SEC (7.0), BONE_WALL_MAX_HP (15), BONE_WALL_HP_BONUS (3), and BONE_WALL_SPAWN_SKELETONS (1) in src/engine/warriors/constants/skelly_belly_skills.ts (replacing BONE_WALL_MAX_HITS / BONE_WALL_HITS_BONUS).',
+    'Restore hp/maxHp on BoneWall and boneWallHp/boneWallMaxHp on FighterHud (src/engine/types.ts), damageBoneWall + boneWallHitDamage + the `if (dealt <= wallHpBefore)` overkill pierce-through check in GameSimulation (src/engine/simulation.ts), and inkedWallHit + HP-based boneWallGuarded in src/engine/ai/tactics.ts.',
+    'Restore the world-space billboarded HP bar in src/scene/SkellyLayer.tsx (commit 07dec9b) and the `hp/maxHp` HUD badge in src/ui/GameHud.tsx.',
+  ],
+};
+
 /** Every retired skill, oldest first */
-export const SKILL_BANK: readonly BankedSkill[] = [HOMING_BALL, FARTBOY, VIBRATE];
+export const SKILL_BANK: readonly BankedSkill[] = [HOMING_BALL, FARTBOY, VIBRATE, OLD_BONE_WALL];

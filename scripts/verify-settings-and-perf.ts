@@ -72,7 +72,7 @@ export function verifyTipsLevelFiltering(): string {
   const hpChanges: SimEvent[] = [
     damageHit,
     wallSlam,
-    { type: 'bone_wall_hit', team: 1, x: 0, z: -4, hpLeft: 5, damage: 5 },
+    { type: 'bone_wall_hit', team: 1, x: 0, z: -4, hitsLeft: 1 },
     { type: 'hp_cost', team: 0, x: 0, z: 5, amount: 2, label: 'RITUAL' },
     { type: 'soul_eat', team: 0, x: 0, z: 5, grabX: 0, grabZ: 3, hpGained: 5, stacks: 1, grew: true },
     { type: 'sunray_gulp_tick', team: 0, x: 0, z: 5, hpGained: 2, stacks: 2, grew: true },
@@ -262,7 +262,7 @@ export function verifySkellyEndOfGameMassCleanup(): string {
     wall.active = true;
     wall.ownerTeam = 0;
     wall.ownerSlot = 0;
-    wall.hp = wall.maxHp;
+    wall.hitsLeft = wall.maxHits;
     wall.x = 0;
     wall.z = 1;
     wall.age = 0.5;

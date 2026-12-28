@@ -144,6 +144,9 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   if (fighter.sunWindArmed) items.push(fighter.sunWindLeft > 0
     ? <Badge key="wind" className="bg-amber-200/95 text-amber-950 ring-1 ring-amber-50/80" title="Solar Wind: incoming attacks are slowed, curved toward the sidelines, and shrunk">🌬️ {fighter.sunWindLeft.toFixed(1)}s</Badge>
     : <Badge key="wind" className="bg-amber-200/70 text-amber-950">🌬️ WIND</Badge>);
+  if (fighter.sunOrbCount > 0) items.push(fighter.sunOrbsArmed
+    ? <Badge key="sun-orbs" className="bg-yellow-300/95 text-amber-950 ring-1 ring-amber-50/90" title="Armed counter-orbs: launch at 1.25x speed when Solar Wind intercepts an attack or Sun takes enemy damage">☀️×{fighter.sunOrbCount}</Badge>
+    : <Badge key="sun-orbs" className="bg-amber-300/80 text-amber-950" title="Charging orbiting counter-orbs during Sunray">☀️×{fighter.sunOrbCount}</Badge>);
   if (fighter.quickStepArmed) items.push(<Badge key="step" className="bg-yellow-300/90 text-yellow-950 ring-1 ring-sky-200/80" title={`Quick Step armed: the instant a dodgeable attack reaches him he blinks ${QUICK_STEP_DODGE_DIST} units left or right out of its way (no damage, knockback, slow or stun), sends every Skeleton on him to heaven, zaps every enemy Skeleton within ${QUICK_STEP_SHOCKWAVE_RADIUS} units of where he lands with a lightning shockwave and fires a free ${QUICK_STEP_SHOT_NAME} (${VOLT_BALL_DAMAGE} dmg; ${VOLT_BALL_SOS_DAMAGE} dmg during Speed of Sound). Unblockable attacks (God's Hand) still hit. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink (${QUICK_STEP_SOS_COOLDOWN_SEC}s during Speed of Sound)`}>🌩️ ARMED</Badge>);
   if (fighter.sosAllyQuickStepActive) {
     items.push(
@@ -186,7 +189,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
       </Badge>,
     );
   }
-  if (fighter.boneWallActive) items.push(<Badge key="bonewall" className="bg-stone-500/90 text-stone-50 ring-1 ring-stone-200/60" title={`Bone Wall: ${fighter.boneWallMaxHp} HP barrier; spawns ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a Skeleton' : `${BONE_WALL_SPAWN_SKELETONS} Skeletons`} on break or expiry`}>🦴 WALL {Math.ceil(fighter.boneWallHp)}/{fighter.boneWallMaxHp}</Badge>);
+  if (fighter.boneWallActive) items.push(<Badge key="bonewall" className="bg-stone-500/90 text-stone-50 ring-1 ring-stone-200/60" title={`Bone Wall: ${fighter.boneWallMaxHits}-hit barrier; absorbs any hit and spawns ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a Skeleton' : `${BONE_WALL_SPAWN_SKELETONS} Skeletons`} on break or expiry`}>🦴 WALL{fighter.boneWallMaxHits > 1 ? ` ×${fighter.boneWallHits}` : ''}</Badge>);
   if (fighter.skeletonCount > 0) items.push(<Badge key="skeletons" className="bg-stone-700/90 text-stone-50 ring-1 ring-cyan-300/50" title={`Mini skeletons on court: latch on and swing ${SKELETON_MAX_HITS}x (${SKELETON_DAMAGE} dmg each), then crumble (a Skeleton Ball's, killed or crumbled on its first life, pops a Skull Marker ${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX} back toward you, up to ${SKULL_BOUNCE_LATERAL_SPREAD} to either side; a raised one or a Bone Wall's ascends to heaven). Skeleton Ball bounces: ${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX} back off a hit, its skull ${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN}-${SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX} in off a back wall`}>☠️ x{fighter.skeletonCount}</Badge>);
   if (fighter.skullCount > 0) items.push(<Badge key="skulls" className="bg-slate-800/90 text-cyan-100 ring-1 ring-cyan-300/60" title={`Skull markers (max ${SKULL_MAX_PER_TEAM}): ${SKULL_TRANSITION_SEC}s bury transition, then eligible for Requiem revive or Hellfire burn (${SKULL_BURN_SEC}s -> Cremated)`}>💀 {fighter.skullCount}/{SKULL_MAX_PER_TEAM}</Badge>);
   if (fighter.sosChanneling) items.push(<Badge key="sosc" className="bg-cyan-600/90 text-cyan-50">⚡ {Math.round(fighter.sosCharge * 100)}%</Badge>);
@@ -643,7 +646,7 @@ function buildSkills(f: FighterHud, classic: boolean, mobile: boolean): { q: Ski
         : f.warriorId === 'boar' && f.hideState === 'up'
         ? 'ARMORED'
         : f.boneWallActive
-        ? `WALL ${Math.ceil(f.boneWallHp)}`
+        ? 'WALL UP'
         : !classic && f.winionActive
           ? 'ON GUARD'
           : undefined,

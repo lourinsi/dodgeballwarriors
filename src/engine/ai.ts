@@ -12,7 +12,6 @@ import {
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_TICK_SEC,
   SUNRAY_TICK_DAMAGE,
-  SUNRAY_TICK_DAMAGE_INCREMENT,
   SUNRAY_DURATION_SEC,
 } from './warriors/constants/sun_skills';
 import {
@@ -58,15 +57,20 @@ import { FLICK_ARMED_SKILL_ID, sweepReachesBehindDefense } from './skills/pass1S
 import {
   CRAWL_DROP_SLACK_SEC,
   OPENING_SEC,
+  SUNRAY_RAGE_MELT_DPS,
   easeStick,
+  enemyArmedCounterOrbs,
   enemyMudPuddle,
+  enemyPeelingCounterOrbs,
   godsHandPlan,
   hasInitiative,
   hasOwnFlick,
   leapClearsUltOf,
   mudPuddleExitX,
   mudPuddleLane,
+  peelingOrbStrafeDir,
   pennedIn,
+  sunShouldHoldForOrb,
   witchRitualRestX,
   witchShouldHoldCircle,
   abilityLockTime,
@@ -165,7 +169,7 @@ import {
  * there is still time to break it; the rest keep out of his lane (God's Knight parries).
  */
 const RAGE_MELT_DPS: Readonly<Record<string, number>> = {
-  sun: (SUNRAY_TICK_DAMAGE + 1.5 * SUNRAY_TICK_DAMAGE_INCREMENT) / SUNRAY_TICK_SEC,
+  sun: SUNRAY_RAGE_MELT_DPS,
   cat: 12,
   demzo: 13,
   fastboy: 12,
@@ -698,11 +702,13 @@ function scriptedAiInputRaw(
         // A deep Hellfire column burns from its front edge until its back edge has passed
         const depthSec = p.halfWidth !== undefined ? p.radius / Math.abs(p.vz) : 0;
         const tta = ballArrivalSec(p, ai.z) - depthSec;
+        const arriveX = ballXAfter(p, Math.max(0, tta), tune.angleRead, wallHalf);
         const hits =
           tta > -2 * depthSec &&
           tta < 0.45 &&
-          Math.abs(ballXAfter(p, Math.max(0, tta), tune.angleRead, wallHalf) - ai.x) <
-            ai.radius + (p.halfWidth ?? p.radius) + 0.1;
+          Math.abs(arriveX - ai.x) < ai.radius + (p.halfWidth ?? p.radius) + 0.1;
+        // Solar Wind bends any off-center ball outward past Sun: only dead-on or lethal shots threaten a wind-shielded Sunray
+        if (hits && ai.sunWindArmed && p.halfWidth === undefined && Math.abs(arriveX - ai.x) > 0.45) return false;
         if (hits && p.damage + ai.inkStacks >= ai.hp) lethalIncoming = true;
         return hits;
       });
@@ -718,13 +724,15 @@ function scriptedAiInputRaw(
         opponent.sunrayTimer > 0 &&
         sunrayHitsBody(fighterSunrayBeam(opponent, beamGulper(state, opponent), wallHalf, court), ai.x, ai.z, ai.radius) &&
         !winsSunrayRace(ai, opponent, opponent.sunrayTimer);
-      cancelRay =
-        !reachable ||
-        shielded ||
+      const hardCancel =
         siphonBack ||
         losingRace ||
         handOnRootedSun ||
-        (ballIncoming && (!onTarget || ai.hp < ai.maxHp * 0.3 || lethalIncoming));
+        (ballIncoming && (ai.hp < ai.maxHp * 0.3 || lethalIncoming));
+      const softCancel = !reachable || shielded || (ballIncoming && !onTarget);
+      // Hold a soft cancel for a tiny beat when the next orbiting counter-orb is about to finish charging
+      const holdForOrb = sunShouldHoldForOrb(ai, state.gameplayMode === 'classic');
+      cancelRay = hardCancel || (softCancel && !holdForOrb);
     }
     if (trace) trace.want = steer;
     return { moveX: steer * (0.55 + tune.trackSkill * 0.45), ult: cancelRay, taunt: null, q: false, w: armWind };
@@ -1601,6 +1609,13 @@ function scriptedAiInputRaw(
       moveX = Math.max(-1, Math.min(1, deltaX * 1.75));
     }
   }
+  // Enemy Sun's counter-orbs currently peeling off his ring (~0.15s telegraph before snapping a 1.25x straight shot
+  // at our current position). Noticed after a brief reaction beat on higher difficulties: keep lateral momentum so
+  // the snapped shot locks behind us, and avoid rooting ourselves into the snap.
+  const peelingOrb = enemyPeelingCounterOrbs(state, aiTeam, tune.noticeDelay * 0.5, ai.id);
+  const peelingOrbReact =
+    peelingOrb.count > 0 && tickNoise(peelingOrb.soonestId, 263) < tune.barrageRun;
+
   // Enemy Speed of Sound: a barrage of fast balls, each aimed at where we stand as it is
   // thrown. Stopping in a "safe" spot is what gets hit (the next ball is aimed right at it):
   // keep running, turning before the walls, so ball after ball lands behind. (A raised Aegis /
@@ -1616,8 +1631,30 @@ function scriptedAiInputRaw(
     slapEscapeX === null &&
     ai.demzoGulpingSunray === false &&
     tickNoise(state.tick >> 5, 201) < tune.barrageRun;
+  // Counter-orb peel-off strafe: keep moving sideways when no higher-priority escape or parry/flick is active
+  const strafesPeelingOrb =
+    peelingOrbReact &&
+    !runsBarrage &&
+    primaryThreat === null &&
+    myBlocker === null &&
+    !deflecting &&
+    !inBeam &&
+    handEscapeX === null &&
+    swordHazardX === null &&
+    slapEscapeX === null &&
+    ai.demzoGulpingSunray === false;
   if (runsBarrage) {
     moveX = barrageRunDir(ai.x, ai.vx, Math.max(0.5, currentMoveSpeed(ai, aiHooks)), laneMin + 0.25, laneMax - 0.25);
+  } else if (strafesPeelingOrb) {
+    const orbBlockLanes = blockedLanes(threats, tune.dodgeMargin, 0.8, siphonBerth);
+    moveX = peelingOrbStrafeDir(
+      ai.x,
+      ai.vx,
+      Math.max(0.5, currentMoveSpeed(ai, aiHooks)),
+      laneMin + 0.25,
+      laneMax - 0.25,
+      orbBlockLanes,
+    );
   }
   // Leap warriors: the big hits a step can't be trusted to clear are what the leap was saved
   // for. Go up as the Tentacle Slap or Sunray lands; God's Hand is avoided only by leaving its
@@ -1710,6 +1747,7 @@ function scriptedAiInputRaw(
     const urgent =
       (primaryThreat !== null && primaryThreat.timeToArrival < 0.45) ||
       runsBarrage ||
+      strafesPeelingOrb ||
       brakeForLane ||
       inBeam ||
       slapIncoming ||
@@ -1729,11 +1767,14 @@ function scriptedAiInputRaw(
     const ready = ai.ultCooldown <= 0 && state.tick > 40;
     /** The first moments of the match: ultimates that need no aim go out at once */
     const opening = MATCH_DURATION_SEC - state.timeRemaining < OPENING_SEC;
-    const imminentHit = primaryThreat !== null && primaryThreat.timeToArrival < 0.32;
+    const imminentHit = (primaryThreat !== null && primaryThreat.timeToArrival < 0.32) || peelingOrbReact;
     switch (aiLoadout.E) {
       case 'sunray': {
         // Rooted beam: avoid casting into an incoming ball; aligned, or healthy enough to trade
         const healthy = ai.hp / ai.maxHp >= 0.45;
+        // With Solar Wind ready/armed and few counter-orbs stored, Sun can cast slightly wider to
+        // cycle counter-orb charges alongside beam pressure.
+        const healthyRange = ai.sunWindArmed && ai.sunOrbCount < 2 ? 3.0 : 2.6;
         // Sunray burns through guards unless every blocker on its lane will expire before it
         // can be broken. Only Sweaty and Perfect reliably notice and wait out that short window.
         const blockerExpiring =
@@ -1768,7 +1809,7 @@ function scriptedAiInputRaw(
           !opponentAirborne &&
           !blockerExpiring &&
           (dxToOpponent < tune.aimTolerance + targetHalf ||
-            (healthy && dxToOpponent < 2.6 + targetHalf) ||
+            (healthy && dxToOpponent < healthyRange + targetHalf) ||
             (crawling && dxToOpponent < 3.2)) &&
           skillRoll(11);
         break;
@@ -2022,7 +2063,12 @@ function scriptedAiInputRaw(
   const pinnedShot = opponentPinned && dxToOpponent < tune.aimTolerance * 0.5 + opponent.radius + targetHalf;
   const aligned = dxToOpponent < tune.aimTolerance + targetHalf || (huntWitch && winionInLane) || pinnedShot;
   const pressureTick = state.tick % tune.pressureEvery === 0;
-  const pressureShot = pressureTick && dxToOpponent < tune.aimTolerance + targetHalf + 0.65;
+  // Don't feed off-line speculative pressure shots into Sun's armed Solar Wind + armed counter-orbs
+  const respectSunCounter =
+    opponent.sunWindArmed &&
+    enemyArmedCounterOrbs(opponent) &&
+    tickNoise(state.tick >> 5, 265) >= tune.badTiming;
+  const pressureShot = !respectSunCounter && pressureTick && dxToOpponent < tune.aimTolerance + targetHalf + 0.65;
   const canThrow = !opponentAirborne && ai.throwLockout <= 0 && state.tick > 24;
   // Kept from lining up for longer than a throw takes to come back (`backIn`): let it go rather than sit on it
   const throwAnyway = (backIn: number) =>
@@ -2034,9 +2080,12 @@ function scriptedAiInputRaw(
   // Skelly Belly's Requiem keeps his hands busy (and REQUIEM_QW_UNLOCK_SEC after): pressing Q / W
   // then only gets his "can't" line
   const handsBusy = skellyHandsBusy(ai);
+  // Sun entering Sunray: skip manual Q on the exact cast tick so Q stays ready to immediately charge Orb #1
+  const sunSavingQForRay = aiLoadout.E === 'sunray' && useUlt;
   const useQ =
     !abilityLocked &&
     !handsBusy &&
+    !sunSavingQForRay &&
     canThrow &&
     ai.qCooldown <= 0 &&
     // (Skeleton Ball is a plain straight throw: aimed like any ball, since a miss lets out no Skeleton;

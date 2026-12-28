@@ -181,6 +181,7 @@ export function duelView(
     skillEntities.push(viewEntity(e, self.id, team));
   }
   const projectiles = state.projectiles.filter((p) => ownerSlotOf(p) !== allyId);
+  const sunOrbLaunches = (state.sunOrbLaunches ?? []).filter((l) => ownerSlotOf(l) !== allyId);
   winions.length = 0;
   for (const w of state.winions) winions.push(w);
 
@@ -192,6 +193,7 @@ export function duelView(
     fighterHooks,
     skillEntities,
     projectiles,
+    sunOrbLaunches,
     winions,
     // Two fighters in the view, but the match's own (wider) court
     court: aiCourtOf(state),

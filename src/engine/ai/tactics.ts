@@ -77,9 +77,7 @@ import {
   GODS_HAND_TELEGRAPH_SEC,
 } from '../warriors/constants/gods_knight_skills';
 import {
-  INK_BASE_DAMAGE,
   TENTACLE_BLOCKED_STUN_ENABLED,
-  TENTACLE_SLAP_DAMAGE,
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_SWEEP_HALF_WIDTH,
   TENTACLE_SWEEP_LENGTH,
@@ -94,7 +92,10 @@ import {
   witchRitualContains,
   witchRitualRadius,
 } from '../warriors/constants/witch_skills';
-import { SUNRAY_TICK_SEC } from '../warriors/constants/sun_skills';
+import {
+  SUN_COUNTER_ORB_MAX,
+  SUNRAY_TICK_SEC,
+} from '../warriors/constants/sun_skills';
 import { getAbilityId } from '../combatHooks';
 import {
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
@@ -1900,21 +1901,20 @@ export function nextSpitIn(w: Readonly<Winion>, owner: Readonly<FighterState>): 
 
 /**
  * Which of `balls` (sorted by arrival) our own Bone Walls stop before they reach us.
- * Models the BONE_WALL_MAX_HP wall pool: standard shots with damage <= remainingHp are stopped/consumed;
- * shots with damage > remainingHp break through unreduced; GK Sword sticks when damage < remainingHp;
- * Hellfire ticks and only flames out on its 3rd guard tick. Ink on a wall amplifies every hit on it
- * (+1 per stack), as on a fighter.
+ * Models the hit-based Bone Wall (BONE_WALL_MAX_HITS): every non-exempt projectile takes 1 hit and is
+ * completely absorbed regardless of damage; GK Sword takes 1 hit and sticks only if hits remain;
+ * Hellfire takes 1 hit per tick and flames out on its 3rd guard tick.
  */
 export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): Set<Projectile> {
   const guarded = new Set<Projectile>();
-  const usedHp = new Map<number, number>();
+  const usedHits = new Map<number, number>();
   const wallHalf = aiCourtOf(state).halfWidth;
   for (const p of balls) {
     if (p.vz === 0 || p.isStuckSword || p.stuckWallId !== undefined) continue;
     const walls: Array<{ wall: BoneWall; along: number }> = [];
     for (const bw of state.boneWalls) {
       if (!bw.active || bw.ownerTeam !== team || p.boneWallPassedId === bw.id) continue;
-      if (bw.hp - (usedHp.get(bw.id) ?? 0) <= 0) continue;
+      if (bw.hitsLeft - (usedHits.get(bw.id) ?? 0) <= 0) continue;
       const along = (bw.z - p.z) * Math.sign(p.vz);
       if (along < -(bw.halfDepth + p.radius)) continue;
       const tIn = Math.max(0, (bw.z - p.z) / p.vz);
@@ -1927,49 +1927,38 @@ export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: r
     const abilityId = getAbilityId(p);
     let guardsPassed = p.winionsDestroyed ?? 0;
     for (const { wall } of walls) {
-      const remainingHp = wall.hp - (usedHp.get(wall.id) ?? 0);
-      if (remainingHp <= 0) continue;
+      const used = usedHits.get(wall.id) ?? 0;
+      const remainingHits = wall.hitsLeft - used;
+      if (remainingHits <= 0) continue;
       if (abilityId === 'hellfire') {
-        const tickDamage = inkedWallHit(wall, p.damage);
         const ticksLeft = Math.max(1, HELLFIRE_GUARD_ABSORB - guardsPassed);
-        const ticksNeededToBreak = Math.ceil(remainingHp / Math.max(1, tickDamage));
-        const ticksApplied = Math.min(ticksLeft, ticksNeededToBreak);
-        usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + ticksApplied * tickDamage);
+        const ticksApplied = Math.min(ticksLeft, remainingHits);
+        usedHits.set(wall.id, used + ticksApplied);
         guardsPassed += ticksApplied;
         if (guardsPassed >= HELLFIRE_GUARD_ABSORB) {
           guarded.add(p);
           break;
         }
       } else if (abilityId === 'gk_sword') {
-        const impact = inkedWallHit(wall, p.damage);
-        usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + Math.min(remainingHp, impact));
-        if (impact < remainingHp) {
+        usedHits.set(wall.id, used + 1);
+        if (remainingHits > 1) {
           guarded.add(p);
           break;
         }
       } else {
-        const hitDamage = inkedWallHit(wall, p.isInk ? INK_BASE_DAMAGE : p.damage);
-        usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + Math.min(remainingHp, hitDamage));
-        if (hitDamage <= remainingHp) {
-          guarded.add(p);
-          break;
-        }
+        // Hit-based Bone Wall: every non-exempt projectile spends 1 hit and is completely absorbed
+        usedHits.set(wall.id, used + 1);
+        guarded.add(p);
+        break;
       }
     }
   }
   return guarded;
 }
 
-/** A hit's damage on a Bone Wall, its Ink stacks included (+1 each on any damaging hit) */
-export function inkedWallHit(wall: Readonly<BoneWall>, damage: number): number {
-  return damage > 0 ? damage + wall.inkStacks : damage;
-}
-
 /**
  * Whether every Winion/Bone Wall on a Sunray lane will expire naturally before the beam can
- * burn through it. Skilled Sun AIs can wait for those blockers rather than spend a ray. Sunray
- * ramps per target, so a wall's ticks count up from its own stacks (none before the beam reaches
- * it: base damage first), never from how long the beam has been on.
+ * burn through it. Skilled Sun AIs can wait for those blockers rather than spend a ray.
  */
 export function sunrayBlockerWillExpireBeforeBreak(
   state: Readonly<GameState>,
@@ -1993,18 +1982,13 @@ export function sunrayBlockerWillExpireBeforeBreak(
       continue;
     }
     blockers += 1;
-    let remaining = wall.hp;
-    let ticks = 0;
-    while (remaining > 0 && ticks < 20) {
-      remaining -= inkedWallHit(wall, sunrayTickDamage(wall.sunrayStacks + ticks));
-      ticks += 1;
-    }
-    if (wall.maxDuration - wall.age > Math.max(1, ticks) * SUNRAY_TICK_SEC) return false;
+    const ticks = Math.max(1, wall.hitsLeft);
+    if (wall.maxDuration - wall.age > ticks * SUNRAY_TICK_SEC) return false;
   }
   return blockers > 0;
 }
 
-/** A planned Tentacle Slap will hit a sturdy Bone Wall and stun its Hentopius. */
+/** A planned Tentacle Slap will hit a multi-hit Bone Wall that survives the thrust and stun its Hentopius. */
 export function tentacleWouldBeStunnedByWall(
   state: Readonly<GameState>,
   hen: Readonly<FighterState>,
@@ -2024,7 +2008,7 @@ export function tentacleWouldBeStunnedByWall(
     if (Math.abs(wall.x - laneX) > TENTACLE_SLAP_HALF_WIDTH * sizeMult + wall.halfWidth) continue;
     const nearWall = ((wall.z - dir * wall.halfDepth) - startZ) * dir;
     if (nearWall < 0 || nearWall > span) continue;
-    if (wall.hp > inkedWallHit(wall, TENTACLE_SLAP_DAMAGE)) return true;
+    if (wall.hitsLeft > 1) return true;
   }
   return false;
 }
@@ -2293,9 +2277,9 @@ export function ownBoneWall(state: Readonly<GameState>, team: Team, x: number): 
   return best;
 }
 
-/** A Bone Wall that will still guard a Requiem started now (HP left, and most of its time left standing) */
+/** A Bone Wall that will still guard a Requiem started now (hits left, and most of its time left standing) */
 export function wallCoversRequiem(wall: Readonly<BoneWall> | null): boolean {
-  return wall !== null && wall.hp > 0 && wall.maxDuration - wall.age >= REQUIEM_COVER_SEC;
+  return wall !== null && wall.hitsLeft > 0 && wall.maxDuration - wall.age >= REQUIEM_COVER_SEC;
 }
 
 /**
@@ -2320,7 +2304,7 @@ export function wallPaysRequiem(wall: Readonly<BoneWall> | null, x: number): boo
   return (
     wall !== null &&
     wall.active &&
-    wall.hp > 0 &&
+    wall.hitsLeft > 0 &&
     wall.maxDuration - wall.age >= REQUIEM_WALL_PAYOFF_POPS * REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC &&
     Math.abs(x - wall.x) <= wall.halfWidth
   );
@@ -2544,6 +2528,93 @@ function sunrayBurn(hp: number, stacks: number, nextTick: number, left: number):
     if (damage >= hp) return { koIn: t, damage };
   }
   return { koIn: Infinity, damage };
+}
+
+/**
+ * Sunray's average DPS over its first four landed ticks on one target (used for raging Boar shield
+ * melt estimates in both ai.ts and observation.ts, staying in sync with sunrayTickDamage).
+ */
+export const SUNRAY_RAGE_MELT_DPS =
+  (sunrayTickDamage(0) + sunrayTickDamage(1) + sunrayTickDamage(2) + sunrayTickDamage(3)) / (4 * SUNRAY_TICK_SEC);
+
+/** Hold a soft Sunray cancel up to this long (s) when the next orbiting counter-orb is about to finish charging */
+export const SUN_ORB_HOLD_WINDOW_SEC = 0.2;
+
+/**
+ * True when Sun is channeling Sunray with room for another orbiting counter-orb (< cap) and Q's
+ * cooldown is about to finish within SUN_ORB_HOLD_WINDOW_SEC, so holding a soft cancel banks 1 more orb.
+ */
+export function sunShouldHoldForOrb(sun: Readonly<FighterState>, classic: boolean): boolean {
+  if (sun.sunrayTimer <= 0 || sun.sunOrbCount >= SUN_COUNTER_ORB_MAX) return false;
+  const qLeft = classic ? sun.qCooldown : sun.attackTimer;
+  return qLeft > 1e-6 && qLeft <= SUN_ORB_HOLD_WINDOW_SEC && sun.sunrayTimer >= qLeft + 0.02;
+}
+
+/** True when `foe` currently has armed counter-orbs orbiting (not paused mid-Sunray) */
+export function enemyArmedCounterOrbs(foe: Readonly<FighterState>): boolean {
+  return foe.sunOrbCount > 0 && foe.sunrayTimer <= 0;
+}
+
+export interface PeelingCounterOrbRead {
+  /** Number of enemy counter-orbs currently in their ~0.15s peel-off targeting our side */
+  readonly count: number;
+  /** Seconds until the soonest peeling orb snaps toward its target (Infinity if none) */
+  readonly minSnapIn: number;
+  /** Entity id of the soonest peeling orb (0 if none) */
+  readonly soonestId: number;
+}
+
+/**
+ * Enemy Sun counter-orbs currently peeling off his orbit ring toward `team` (or `selfSlot` in 2v2).
+ * During the ~0.15s peel-off there is no hitbox yet; keeping lateral momentum prevents the snapped
+ * straight 1.25x shot from locking dead-center onto a stationary body.
+ */
+export function enemyPeelingCounterOrbs(
+  state: Readonly<GameState>,
+  team: Team,
+  minElapsed = 0,
+  selfSlot?: number,
+): PeelingCounterOrbRead {
+  const launches = state.sunOrbLaunches;
+  if (!launches || launches.length === 0) return { count: 0, minSnapIn: Infinity, soonestId: 0 };
+  let count = 0;
+  let minSnapIn = Infinity;
+  let soonestId = 0;
+  for (const launch of launches) {
+    if (launch.ownerTeam === team) continue;
+    if (selfSlot !== undefined && launch.targetSlot !== undefined && launch.targetSlot !== selfSlot) continue;
+    if (launch.elapsed < minElapsed) continue;
+    count += 1;
+    const snapIn = Math.max(0, launch.duration - launch.elapsed);
+    if (snapIn < minSnapIn) {
+      minSnapIn = snapIn;
+      soonestId = launch.id;
+    }
+  }
+  return { count, minSnapIn, soonestId };
+}
+
+/**
+ * Lateral strafe direction while an enemy Sun counter-orb is peeling off (~0.15s before snapping
+ * straight at our current position): keeps moving laterally like `barrageRunDir`, flipping or
+ * holding if stepping that way would cross an incoming ball's lane.
+ */
+export function peelingOrbStrafeDir(
+  x: number,
+  vx: number,
+  speed: number,
+  lo: number,
+  hi: number,
+  lanes: BallLanes = [],
+): number {
+  const dir = barrageRunDir(x, vx, speed, lo, hi);
+  const step = Math.min(1.2, speed * 0.18);
+  const probe = Math.max(lo, Math.min(hi, x + dir * step));
+  if (!laneInTheWay(lanes, x, probe)) return dir;
+  const alt = -dir;
+  const altProbe = Math.max(lo, Math.min(hi, x + alt * step));
+  if (Math.abs(altProbe - x) > 0.2 && !laneInTheWay(lanes, x, altProbe)) return alt;
+  return 0;
 }
 
 /**

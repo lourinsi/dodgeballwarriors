@@ -51,9 +51,6 @@ import {
   SOLAR_WIND_DURATION_SEC,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_DURATION_SEC,
-  SUNRAY_TICK_DAMAGE,
-  SUNRAY_TICK_DAMAGE_INCREMENT,
-  SUNRAY_TICK_SEC,
 } from '../warriors/constants/sun_skills';
 import {
   WINION_EYEBALL_COOLDOWN_SEC,
@@ -65,7 +62,7 @@ import {
 import {
   BONE_WALL_DURATION_SEC,
   BONE_WALL_HALF_WIDTH,
-  BONE_WALL_MAX_HP,
+  BONE_WALL_MAX_HITS,
   REQUIEM_QW_UNLOCK_SEC,
   SKULL_MAX_PER_TEAM,
 } from '../warriors/constants/skelly_belly_skills';
@@ -83,6 +80,7 @@ import {
   CRAWL_DROP_SLACK_SEC,
   OPENING_SEC,
   RAGE_WINDOW_SEC,
+  SUNRAY_RAGE_MELT_DPS,
   ballArrivalSec,
   ballStopperDownFor,
   barrageRunDir,
@@ -95,7 +93,9 @@ import {
   clockRead,
   coveringBoneWall,
   crawlSpeedMultOf,
+  enemyArmedCounterOrbs,
   enemyMudPuddle,
+  enemyPeelingCounterOrbs,
   enemySkeletons,
   enemiesInMatch,
   enemyYarnPatch,
@@ -140,6 +140,7 @@ import {
   playTimeLeft,
   predictedParries,
   ownBoneWall,
+  peelingOrbStrafeDir,
   pennedIn,
   projectileHitCost,
   REQUIEM_ARMY_SKULLS,
@@ -165,6 +166,7 @@ import {
   slapSoakedBy,
   stealthInView,
   sunrayBlockerWillExpireBeforeBreak,
+  sunShouldHoldForOrb,
   sweptLane,
   sunrayDuelWait,
   tentacleWouldBeStunnedByWall,
@@ -597,16 +599,16 @@ export function captureWorld(
   // Skelly Belly: their Requiem, the Bone Wall in front of them, and the skeletons coming at us
   out[W_EREQ] = flag(enemy.skellyRequiem);
   let wallX = NONE_X;
-  let wallHp = 0;
+  let wallHits = 0;
   for (const bw of state.boneWalls) {
     if (!bw.active || bw.ownerTeam !== enemyTeam) continue;
     if (wallX === NONE_X || Math.abs(bw.x - enemy.x) < Math.abs(wallX - aimError - enemy.x)) {
       wallX = bw.x + aimError;
-      wallHp = bw.hp;
+      wallHits = bw.hitsLeft;
     }
   }
   out[W_EWALLX] = wallX;
-  out[W_EWALLHITS] = wallHp;
+  out[W_EWALLHITS] = wallHits;
   const skels = enemySkeletons(state, me);
   for (let k = 0; k < SKEL_SLOTS; k++) {
     const base = W_SKELS + k * SKEL_FIELDS;
@@ -1453,7 +1455,7 @@ export function buildObservation(
   const skulls = myHud.skullCount;
   const myWall = skelly ? ownBoneWall(state, team, me.x) : null;
   const myWallX = myWall ? myWall.x : NONE_X;
-  const myWallHp = myWall ? myWall.hp : 0;
+  const myWallHits = myWall ? myWall.hitsLeft : 0;
   const myWallLife = myWall ? myWall.maxDuration - myWall.age : 0;
   let latchedOn = false;
   if (skelly) {
@@ -1505,9 +1507,9 @@ export function buildObservation(
   put(Math.min(2, myHud.skeletonCount / 4));
   put(flag(latchedOn));
   put(flag(hunters));
-  put(flag(cover !== null && cover.hp > 0 && cover.maxDuration - cover.age > 1));
+  put(flag(cover !== null && cover.hitsLeft > 0 && cover.maxDuration - cover.age > 1));
   put(rel(myWallX, me.x));
-  put(myWallHp / BONE_WALL_MAX_HP);
+  put(myWallHits / BONE_WALL_MAX_HITS);
   put(myWallLife / BONE_WALL_DURATION_SEC);
   put(Math.min(1, onTheirWay / 4));
   put(
@@ -1530,7 +1532,7 @@ export function buildObservation(
   put(rel(eWallX, me.x));
   put(rel(eWallX, ex));
   put(flag(eWallX !== NONE_X && Math.abs(eWallX - ex) < BONE_WALL_HALF_WIDTH + 0.3));
-  put(world[W_EWALLHITS] / BONE_WALL_MAX_HP);
+  put(world[W_EWALLHITS] / BONE_WALL_MAX_HITS);
   // Enemy skeletons coming at us (soonest first): where they cross our line, when, latched, in our
   // lane, and hunters (raised by Requiem: they come wherever we go)
   for (let k = 0; k < SKEL_SLOTS; k++) {
@@ -1709,9 +1711,10 @@ export function buildObservation(
   // Additional teacher kit-decision reads seen through `world`: Sunray cancel/cast, Hellfire cast,
   // Witch Ritual cast, reactive leap, and Classic Q trigger.
   const enemy = state.fighters[team === 0 ? 1 : 0];
-  const imminentHit = primary >= 0 && primaryTta < 0.32;
+  const peelingOrb = enemyPeelingCounterOrbs(state, team, 0, me.id);
+  const imminentHit = (primary >= 0 && primaryTta < 0.32) || peelingOrb.count > 0;
   const dxEx = Math.abs(ex - me.x);
-  const sunRageDps = (SUNRAY_TICK_DAMAGE + 1.5 * SUNRAY_TICK_DAMAGE_INCREMENT) / SUNRAY_TICK_SEC;
+  const sunRageDps = SUNRAY_RAGE_MELT_DPS;
   const enemySide = enemy.team === 0 ? 1 : -1;
   const boarHoldZ = enemySide * BOAR_RAGE_HOLD_Z;
   const boarUntilHolding = world[W_EDASHMID] > 0 ? Math.abs(enemy.z - boarHoldZ) / BOAR_RAGE_DASH_SPEED : 0;
@@ -1756,7 +1759,9 @@ export function buildObservation(
       const tta = world[b + 1];
       // (a wide Hellfire column burns on until its back edge has passed)
       const gone = world[b + 3] > 0 ? -world[b + 11] : 0;
-      if (tta > gone && tta < 0.45 && Math.abs(world[b] - me.x) < me.radius + world[b + 2] + 0.1) {
+      const off = Math.abs(world[b] - me.x);
+      if (tta > gone && tta < 0.45 && off < me.radius + world[b + 2] + 0.1) {
+        if (me.sunWindArmed && world[b + 3] === 0 && off > 0.45) continue;
         ballIncoming = true;
         if (world[b + 4] + me.inkStacks >= me.hp) lethalIncoming = true;
       }
@@ -1767,19 +1772,21 @@ export function buildObservation(
     // A Soul Siphon about to be back would grab the beam for good; and burning in theirs too, ours must finish first
     const siphonBack = world[W_ESIPHON] < SIPHON_BEAM_DROP_SEC;
     const losingRace = world[W_ERAY] > 0 && world[W_ERAYCLR] <= 0 && !winsSunrayRace(me, enemy, world[W_ERAY]);
-    sunrayCancelRead =
-      !reachable ||
-      shielded ||
+    const hardCancel =
       siphonBack ||
       losingRace ||
       handOnRootedSun ||
-      (ballIncoming && (!onTarget || me.hp < me.maxHp * 0.3 || lethalIncoming));
+      (ballIncoming && (me.hp < me.maxHp * 0.3 || lethalIncoming));
+    const softCancel = !reachable || shielded || (ballIncoming && !onTarget);
+    const holdForOrb = sunShouldHoldForOrb(me, classic);
+    sunrayCancelRead = hardCancel || (softCancel && !holdForOrb);
   }
   put(flag(sunrayCancelRead));
 
   let sunrayCastRead = false;
   if (myLoadout.E === 'sunray' && me.sunrayTimer <= 0 && me.ultCooldown <= 0 && state.tick > 40) {
     const healthy = me.hp / me.maxHp >= 0.45;
+    const healthyRange = me.sunWindArmed && me.sunOrbCount < 2 ? 3.0 : 2.6;
     const crawling = world[W_ESLOW] > 0;
     const boarHolding = world[W_ERAGE] > 0 && world[W_EDASHMID] === 0 && world[W_EDASHHOME] === 0;
     const sunWindCovers =
@@ -1804,7 +1811,7 @@ export function buildObservation(
       !imminentHit &&
       world[W_EJUMP] <= 0.2 &&
       !sunrayBlockerExpiring &&
-      (dxEx < 1.6 + targetHalf || (healthy && dxEx < 2.6 + targetHalf) || (crawling && dxEx < 3.2));
+      (dxEx < 1.6 + targetHalf || (healthy && dxEx < healthyRange + targetHalf) || (crawling && dxEx < 3.2));
   }
   put(flag(sunrayCastRead));
 
@@ -1893,6 +1900,7 @@ export function buildObservation(
   if (
     classic &&
     !skellyHandsBusy(me) &&
+    !(myLoadout.E === 'sunray' && sunrayCastRead) &&
     me.qCooldown <= 0 &&
     me.throwLockout <= 0 &&
     state.tick > 24 &&
@@ -1907,7 +1915,8 @@ export function buildObservation(
     const pinnedShot = world[W_EPINNED] > 0 && dxEx < 1.6 * 0.5 + world[W_ERAD] + targetHalf;
     const aligned = dxEx < 1.6 + targetHalf || (huntWitch && winionInLane) || pinnedShot;
     const pressureTick = state.tick % 40 === 0;
-    const pressureShot = pressureTick && dxEx < 1.6 + targetHalf + 0.65;
+    const respectSunCounter = world[W_EWIND] > 0 && enemyArmedCounterOrbs(enemy);
+    const pressureShot = !respectSunCounter && pressureTick && dxEx < 1.6 + targetHalf + 0.65;
     if (myLoadout.Q === 'sacred_sword') {
       classicQRead =
         Math.abs(ex + evx * 0.35 - me.x) < 1.6 * 0.75 ||
@@ -1934,15 +1943,29 @@ export function buildObservation(
   }
   put(flag(classicQRead));
 
+  const deflecting = myReflector !== null || hasOwnFlick(state, team);
+  const batsBack = myBlocker !== null || deflecting;
+
   // Full-range [-1, 1] dodge stick (spotRel is court-scaled by XS=4.6, squeezing +-0.25u into +-0.054)
   const needsDodgeSpot =
     primary >= 0 && (lane !== null || Math.abs(world[primary] - me.x) < me.radius + world[primary + 2]);
-  const dodgeWant = needsDodgeSpot && spot !== null ? clamp((spot.x - me.x) * 4, -1, 1) : 0;
+  const peelStrafe =
+    peelingOrb.count > 0 &&
+    primary < 0 &&
+    !batsBack &&
+    !barrage &&
+    !(world[W_ERAY] > 0 && world[W_ERAYCLR] <= DODGE_MARGIN * 0.6) &&
+    !underHand &&
+    !me.demzoGulpingSunray;
+  const dodgeWant =
+    needsDodgeSpot && spot !== null
+      ? clamp((spot.x - me.x) * 4, -1, 1)
+      : peelStrafe
+        ? peelingOrbStrafeDir(me.x, me.vx, speed, lo, hi)
+        : 0;
   put(dodgeWant);
 
   if (reads) {
-    const deflecting = myReflector !== null || hasOwnFlick(state, team);
-    const batsBack = myBlocker !== null || deflecting;
     // Running toward the lane of a ball on its way: brake now
     let brake = false;
     for (let s = 0; s < THREAT_SLOTS; s++) {
@@ -1967,7 +1990,7 @@ export function buildObservation(
     reads.urgent =
       (primary >= 0 && primaryTta < 0.45) ||
       brake ||
-      (barrage && !batsBack) ||
+      ((barrage || peelingOrb.count > 0) && !batsBack) ||
       (world[W_ERAY] > 0 && world[W_ERAYCLR] <= DODGE_MARGIN * 0.6) ||
       slapNear ||
       underHand ||

@@ -324,11 +324,33 @@ interface SkillTally {
   blocks: number;
   /** HP kept: soak + healing - HP paid */
   hp: number;
+  /** Sun diagnostic: launched 1.25x counter-orbs (subset of Q shots) */
+  counterOrbsFired: number;
+  /** Sun diagnostic: launched counter-orbs that hit the opponent (subset of Q shotsHit) */
+  counterOrbHits: number;
+  /** Sun diagnostic: HP damage dealt by launched counter-orbs (subset of Q damage) */
+  counterOrbDamage: number;
+  /** Sun diagnostic: landed Sunray damage ticks on enemy fighters */
+  sunrayHits: number;
 }
 
 type TeamTallies = Record<Slot, SkillTally>;
 
-const emptyTally = (): SkillTally => ({ casts: 0, castsHit: 0, arms: 0, shots: 0, shotsHit: 0, damage: 0, cc: 0, blocks: 0, hp: 0 });
+const emptyTally = (): SkillTally => ({
+  casts: 0,
+  castsHit: 0,
+  arms: 0,
+  shots: 0,
+  shotsHit: 0,
+  damage: 0,
+  cc: 0,
+  blocks: 0,
+  hp: 0,
+  counterOrbsFired: 0,
+  counterOrbHits: 0,
+  counterOrbDamage: 0,
+  sunrayHits: 0,
+});
 const emptyTeam = (): TeamTallies => ({ q: emptyTally(), w: emptyTally(), e: emptyTally() });
 
 /** Which fighter's which skill */
@@ -361,6 +383,10 @@ let source: Credit | null = null;
 let unclaimed = 0;
 /** Classic: the slot of the throw being made (a warrior without a W skill throws plainly from W) */
 let throwSlot: 'q' | 'w' | null = null;
+/** Team whose Sun Q is switched off during POINTS ablation (suppresses counter-orb charging) */
+let sunQOffTeam: Team | null = null;
+/** True while inside GameSimulation.sunrayTickFighter so dealDamage can count landed Sunray hits */
+let inSunrayFighterTick = false;
 /** Skeleton Balls (Skelly Belly Q) whose skeleton has struck the opponent: a hit for that shot */
 const skeletonBallHits = new Set<number>();
 
@@ -436,6 +462,12 @@ function installHooks(): void {
     }
   };
 
+  hook('chargeSunOrb', (original) =>
+    function (this: GameSimulation, fighter: FighterState, ...rest: unknown[]) {
+      if (sunQOffTeam === fighter.team) return;
+      return original.call(this, fighter, ...rest);
+    },
+  );
   hook('spawnProjectile', (original) =>
     function (this: GameSimulation, fighter: FighterState, ...rest: unknown[]) {
       const proj = original.call(this, fighter, ...rest) as Projectile;
@@ -443,6 +475,7 @@ function installHooks(): void {
         const credit: Credit = { team: fighter.team, slot: slotOfShot(fighter, proj) };
         shotOf.set(proj, credit);
         rec.tallies[credit.team][credit.slot].shots += 1;
+        if (proj.isCounterOrb) rec.tallies[credit.team][credit.slot].counterOrbsFired += 1;
       }
       return proj;
     },
@@ -492,7 +525,12 @@ function installHooks(): void {
     function (this: GameSimulation, attacker: FighterState, ...rest: unknown[]) {
       const dealt = original.call(this, attacker, ...rest) as number;
       if (rec) {
-        if (source && source.team === attacker.team) creditDamage(source, dealt);
+        if (source && source.team === attacker.team) {
+          creditDamage(source, dealt);
+          if (inSunrayFighterTick && source.slot === 'e') {
+            rec.tallies[source.team].e.sunrayHits += 1;
+          }
+        }
         // A projectile hit: applyProjectileEffects names the ball right after
         else if (source === null) unclaimed += dealt;
         else rec.unattributed += dealt;
@@ -506,8 +544,12 @@ function installHooks(): void {
       if (rec) {
         if (credit) {
           creditDamage(credit, unclaimed);
+          if (proj.isCounterOrb && !returned.has(proj)) {
+            rec.tallies[credit.team][credit.slot].counterOrbDamage += unclaimed;
+          }
           if (!touched.has(proj) && !returned.has(proj)) {
             rec.tallies[credit.team][credit.slot].shotsHit += 1;
+            if (proj.isCounterOrb) rec.tallies[credit.team][credit.slot].counterOrbHits += 1;
             // A Skeleton Ball that hit already counts: the Skeleton it bursts into striking later is the same shot
             if (proj.isSkeletonBall) skeletonBallHits.add(proj.id);
           }
@@ -548,6 +590,17 @@ function installHooks(): void {
   hook('sunrayTick', (original) =>
     function (this: GameSimulation, sun: FighterState, ...rest: unknown[]) {
       return within(original, this, [sun, ...rest], { team: sun.team, slot: 'e' });
+    },
+  );
+  hook('sunrayTickFighter', (original) =>
+    function (this: GameSimulation, sun: FighterState, ...rest: unknown[]) {
+      const prev = inSunrayFighterTick;
+      inSunrayFighterTick = true;
+      try {
+        return original.call(this, sun, ...rest);
+      } finally {
+        inSunrayFighterTick = prev;
+      }
     },
   );
   hook('resolveGodsHand', (original) =>
@@ -740,8 +793,10 @@ function playMatch(job: MatchJob): MatchResult {
   const aiInput = job.ai === 'scripted' ? computeHeuristicAiInput : computeAiInput;
   const undo = switchOff(job);
   rec = off === null ? newRecorder() : null;
+  sunQOffTeam = off?.slot === 'q' && warriors[off.team] === 'sun' ? off.team : null;
   unclaimed = 0;
   source = null;
+  inSunrayFighterTick = false;
   skeletonBallHits.clear();
   try {
     const sim = new GameSimulation(warriors);
@@ -801,6 +856,8 @@ function playMatch(job: MatchJob): MatchResult {
   } finally {
     undo();
     rec = null;
+    sunQOffTeam = null;
+    inSunrayFighterTick = false;
     source = null;
     unclaimed = 0;
   }
@@ -1129,6 +1186,39 @@ function printReport(summaries: SkillSummary[], options: SkillOptions): void {
           ...difficulties.map((d) => perGame(s.byDifficulty[d]?.total.blocks ?? 0, s.byDifficulty[d]?.games ?? 0)),
           perGame(s.all.total.blocks, s.all.games),
         ]),
+      );
+    }
+    const sunQ = inMode.find((s) => s.warriorId === 'sun' && s.slot === 'q');
+    const sunE = inMode.find((s) => s.warriorId === 'sun' && s.slot === 'e');
+    if (sunQ && sunE) {
+      const diagRow = (label: string, qn: SkillNumbers | undefined, en: SkillNumbers | undefined): string[] => {
+        if (!qn || !en || qn.games === 0) return [label, dim('·'), dim('·'), dim('·'), dim('·'), dim('·'), dim('·'), dim('·')];
+        const cf = qn.total.counterOrbsFired;
+        const ch = qn.total.counterOrbHits;
+        const cd = qn.total.counterOrbDamage;
+        const nf = Math.max(0, qn.total.shots - cf);
+        const nh = Math.max(0, qn.total.shotsHit - ch);
+        const cHitPct = cf > 0 ? `${Math.round((ch / cf) * 100)}%` : dim('·');
+        const nHitPct = nf > 0 ? `${Math.round((nh / nf) * 100)}%` : dim('·');
+        const avgRayHits = en.total.casts > 0 ? (en.total.sunrayHits / en.total.casts).toFixed(2) : dim('·');
+        return [
+          label,
+          perGame(cf, qn.games),
+          cHitPct,
+          perGame(cd, qn.games),
+          perGame(nf, qn.games),
+          nHitPct,
+          avgRayHits,
+          perGame(en.total.damage, en.games),
+        ];
+      };
+      console.log();
+      console.log(bold('  SUN DIAGNOSTICS') + dim('  (counter-orbs vs neutral Solar Orb & Sunray hits/cast)'));
+      const diagRows = difficulties.map((d) => diagRow(d.toUpperCase(), sunQ.byDifficulty[d], sunE.byDifficulty[d]));
+      if (difficulties.length > 1) diagRows.push(diagRow('ALL', sunQ.all, sunE.all));
+      printTable(
+        ['DIFF', 'C-ORB/G', 'C-HIT%', 'C-DMG/G', 'NEUT Q/G', 'N-HIT%', 'RAY HITS/CAST', 'RAY DMG/G'],
+        diagRows,
       );
     }
   }

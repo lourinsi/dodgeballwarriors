@@ -1,6 +1,6 @@
 import { aiCourtOf } from '../court';
 import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
-import { opponentOf, teammateOf } from '../teams';
+import { opponentOf, ownerSlotOf, teammateOf } from '../teams';
 import type { AiDifficulty, FighterState, GameState, PlayerInput, Team } from '../types';
 import { CAT_YARN_PATCH_DEPTH, CAT_YARN_PATCH_HALF_WIDTH } from '../warriors/constants/cat_skills';
 import { HELLFIRE_END_HALF_WIDTH, HELLFIRE_END_SPACING } from '../warriors/constants/demzo_skills';
@@ -121,6 +121,13 @@ export function threatOnSelf(state: Readonly<GameState>, self: Readonly<FighterS
   if (aimedAtUs && (enemy.boarRageTimer > 0 || enemy.boarDashingMid) && !enemy.boarDashingHome) return 2;
   if (aimedAtUs && enemy.speedOfSoundTimer > 0) return 2;
   if (
+    state.sunOrbLaunches?.some(
+      (l) => ownerSlotOf(l) === enemy.id && (l.targetSlot === undefined || l.targetSlot === self.id),
+    )
+  ) {
+    return 2;
+  }
+  if (
     (enemy.yarnLobTimer > 0 || enemy.yarnPatchTimer > 0) &&
     Math.abs(self.z - enemy.yarnPatchZ) <= CAT_YARN_PATCH_DEPTH / 2 &&
     Math.abs(self.x - enemy.yarnPatchX) < CAT_YARN_PATCH_HALF_WIDTH + self.radius + 0.5
@@ -211,6 +218,9 @@ export function calmFor(
     if (Math.abs(ballXAfter(p, tta, 1, wallHalf) - self.x) < self.radius + (p.halfWidth ?? p.radius) + CALM_PAD) return false;
   }
   const foeTeam: Team = self.team === 0 ? 1 : 0;
+  if (state.sunOrbLaunches?.some((l) => l.ownerTeam !== self.team && (l.targetSlot === undefined || l.targetSlot === self.id))) {
+    return false;
+  }
   if (findActiveCancelerThreat(view, foeTeam) || findActiveExtendingSweepEntity(view, foeTeam)) return false;
   for (const enemy of livingEnemies(state, self.team)) {
     if (enemy.sunrayTimer > 0 || threatOnSelf(state, self, enemy) > 0) return false;

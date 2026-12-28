@@ -107,24 +107,6 @@ const BONE_LIGHT = '#faf4e6';
 const BONE_SHADE = '#dfd1b5';
 const SOCKET = '#141822';
 const BURY_PUFF_COUNT = 5;
-/** Bone Wall bar: smaller/thinner than fighter bars so it reads as a structure (render-only) */
-const WALL_HP_BAR_WIDTH = 0.9;
-const WALL_HP_BAR_HEIGHT = 0.055;
-/** Border thickness (world units, ~1-2px at default camera) */
-const WALL_HP_BAR_BORDER = 0.016;
-/** Divider tick every this many HP (segments derived from the wall's maxHp) */
-const WALL_HP_TICK_EVERY = 5;
-const WALL_HP_TICK_POOL = 16;
-/** Opacity at full HP (set WALL_HP_FULL_VISIBLE=false to hide full-HP bars) and once damaged */
-const WALL_HP_FULL_VISIBLE = true;
-const WALL_HP_FULL_OPACITY = 0.75;
-const WALL_HP_DAMAGED_OPACITY = 1.0;
-/** Fill is the team color darkened toward this share of black, so fighters keep priority */
-const WALL_HP_FILL_DARKEN = 0.8;
-const WALL_HP_FLASH_SEC = 0.1;
-const WALL_HP_BURN_GLOW = new Color('#fb923c');
-const WALL_HP_FLASH_COLOR = new Color('#ffffff');
-const WALL_HP_WORK = new Color();
 
 const SKULL_IVORY = new Color('#f8eed6');
 const SKULL_JAW_IVORY = new Color('#f3e5c8');
@@ -233,13 +215,6 @@ interface BoneWallRefs {
   fireGroup: Group | null;
   /** Ink globs stuck on the bones, one more showing as its Ink stacks grow */
   inkBlobs: (Mesh | null)[];
-  hpBarGroup: Group | null;
-  hpFillMesh: Mesh | null;
-  hpFillMat: MeshBasicMaterial | null;
-  hpFrameMat: MeshBasicMaterial | null;
-  hpTrackMat: MeshBasicMaterial | null;
-  hpGlowMat: MeshBasicMaterial | null;
-  hpTicks: (Mesh | null)[];
   bones: (Group | null)[];
   topCaps: (Group | null)[];
   cracks: (Group | null)[];
@@ -317,13 +292,6 @@ function emptyWallRefs(): BoneWallRefs {
     liveGroup: null,
     fireGroup: null,
     inkBlobs: Array.from({ length: WALL_INK_BLOBS.length }, () => null),
-    hpBarGroup: null,
-    hpFillMesh: null,
-    hpFillMat: null,
-    hpFrameMat: null,
-    hpTrackMat: null,
-    hpGlowMat: null,
-    hpTicks: [],
     bones: [],
     topCaps: [],
     cracks: [],
@@ -408,9 +376,6 @@ export function SkellyLayer({
 
   const wallWasActive = useRef<boolean[]>(new Array<boolean>(WALL_SLOT_COUNT).fill(false));
   const wallCrumbleAge = useRef<number[]>(new Array<number>(WALL_SLOT_COUNT).fill(-1));
-  /** Render-only HP-bar state: last seen HP (hit detection) and remaining white-flash time */
-  const wallBarPrevHp = useRef<number[]>(new Array<number>(WALL_SLOT_COUNT).fill(-1));
-  const wallBarFlash = useRef<number[]>(new Array<number>(WALL_SLOT_COUNT).fill(0));
   const wallLastPos = useRef<[number, number][]>(
     Array.from({ length: WALL_SLOT_COUNT }, (): [number, number] => [0, 0]),
   );
@@ -482,7 +447,7 @@ export function SkellyLayer({
     });
   }, [session]);
 
-  useFrame(({ camera }, rawDelta) => {
+  useFrame((_state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     clockRef.current += dt;
     const t = clockRef.current;
@@ -495,8 +460,6 @@ export function SkellyLayer({
       skullReviveAge.current.fill(-1);
       wallWasActive.current.fill(false);
       wallCrumbleAge.current.fill(-1);
-      wallBarPrevHp.current.fill(-1);
-      wallBarFlash.current.fill(0);
       deathSlotsRef.current.forEach((burst) => (burst.active = false));
       ascendSlotsRef.current.forEach((soul) => (soul.active = false));
     }
@@ -1065,9 +1028,9 @@ export function SkellyLayer({
 
       const pop = popScale(Math.min(1, wall.age / 0.22));
       const shudder = wall.hitFlashTimer > 0 ? Math.sin(wall.hitFlashTimer * 85) * 0.06 : 0;
-      const hpRatio = Math.max(0, Math.min(1, wall.hp / Math.max(1, wall.maxHp)));
-      const damaged = hpRatio < 0.75;
-      const heavilyDamaged = hpRatio <= 0.5;
+      const hitsRatio = Math.max(0, Math.min(1, wall.hitsLeft / Math.max(1, wall.maxHits)));
+      const damaged = hitsRatio < 0.75;
+      const heavilyDamaged = hitsRatio <= 0.5;
       // Burning: a Hellfire column in contact (ignited) or the lingering burn once it has passed
       const wallBurning = wall.hellfireBurnTimer > 0 || wall.hellfireIgnited;
       if (r.fireGroup) {
@@ -1083,54 +1046,10 @@ export function SkellyLayer({
         r.liveGroup.position.x = shudder;
         r.liveGroup.scale.set(1, Math.max(0.05, pop), 1);
       }
-      // World-space billboarded HP bar floating above the Bone Wall
-      if (r.hpBarGroup) {
-        r.hpBarGroup.quaternion.copy(camera.quaternion);
-        const full = wall.hp >= wall.maxHp;
-        r.hpBarGroup.visible = !(full && !WALL_HP_FULL_VISIBLE);
-      }
-      // Hit flash: render-side detection of an HP drop (HP is read-only here)
-      const prevHp = wallBarPrevHp.current[slot];
-      if (prevHp >= 0 && wall.hp < prevHp) wallBarFlash.current[slot] = WALL_HP_FLASH_SEC;
-      wallBarPrevHp.current[slot] = wall.hp;
-      wallBarFlash.current[slot] = Math.max(0, wallBarFlash.current[slot] - dt);
-      const flashing = wallBarFlash.current[slot] > 0;
-      const barOpacity = wall.hp >= wall.maxHp ? WALL_HP_FULL_OPACITY : WALL_HP_DAMAGED_OPACITY;
-      if (r.hpFillMesh && r.hpFillMat) {
-        const fillScale = Math.max(0.001, hpRatio);
-        r.hpFillMesh.scale.set(fillScale, 1, 1);
-        r.hpFillMesh.position.x = -WALL_HP_BAR_WIDTH * 0.5 + (WALL_HP_BAR_WIDTH * fillScale) * 0.5;
-        // Team color (muted) always; DOTs never recolor the fill
-        const wallTeam = WALL_SLOTS.find((s) => s.slot === slot)?.team ?? 0;
-        if (flashing) {
-          r.hpFillMat.color.copy(WALL_HP_FLASH_COLOR);
-        } else {
-          WALL_HP_WORK.set(getTeamPalette(wallTeam).primary).multiplyScalar(WALL_HP_FILL_DARKEN);
-          r.hpFillMat.color.copy(WALL_HP_WORK);
-        }
-        r.hpFillMat.opacity = barOpacity;
-      }
-      if (r.hpTrackMat) r.hpTrackMat.opacity = 0.95 * barOpacity;
-      if (r.hpFrameMat) r.hpFrameMat.opacity = 0.95 * barOpacity;
       // Ink splashed on it: one more glob of ink on the bones as the stacks grow
       for (let bi = 0; bi < r.inkBlobs.length; bi++) {
         const blob = r.inkBlobs[bi];
         if (blob) blob.visible = wall.inkStacks > bi * WALL_INK_STACKS_PER_BLOB;
-      }
-      if (r.hpGlowMat) {
-        const burning = wallBurning;
-        r.hpGlowMat.visible = burning;
-        if (burning) r.hpGlowMat.opacity = 0.55 + (lessAnim ? 0 : Math.sin(t * 11 + slot) * 0.2);
-      }
-      // Segment ticks every WALL_HP_TICK_EVERY HP, derived from maxHp
-      const tickCount = Math.min(WALL_HP_TICK_POOL, Math.max(0, Math.ceil(wall.maxHp / WALL_HP_TICK_EVERY) - 1));
-      for (let ti = 0; ti < WALL_HP_TICK_POOL; ti++) {
-        const tk = r.hpTicks[ti];
-        if (!tk) continue;
-        tk.visible = ti < tickCount;
-        if (ti < tickCount) {
-          tk.position.x = -WALL_HP_BAR_WIDTH * 0.5 + ((ti + 1) * WALL_HP_TICK_EVERY / wall.maxHp) * WALL_HP_BAR_WIDTH;
-        }
       }
       for (let b = 0; b < WALL_BONE_XS.length; b++) {
         const bone = r.bones[b];
@@ -1637,89 +1556,6 @@ export function SkellyLayer({
                   <meshPhysicalMaterial color="#2a0f3d" emissive="#3b0764" emissiveIntensity={0.3} roughness={0.12} clearcoat={1} />
                 </mesh>
               ))}
-
-              {/* World-space billboarded HP bar floating above the BONE_WALL_MAX_HP Bone Wall */}
-              <group
-                ref={(el) => {
-                  wallRefs.current[slot].hpBarGroup = el;
-                }}
-                position={[0, 1.5, 0]}
-              >
-                {/* Burn glow (amber) behind the frame; shown only while Hellfire burns the wall */}
-                <mesh position={[0, 0, -0.002]} renderOrder={9}>
-                  <planeGeometry args={[WALL_HP_BAR_WIDTH + WALL_HP_BAR_BORDER * 2 + 0.07, WALL_HP_BAR_HEIGHT + WALL_HP_BAR_BORDER * 2 + 0.07]} />
-                  <meshBasicMaterial
-                    ref={(el) => {
-                      wallRefs.current[slot].hpGlowMat = el;
-                    }}
-                    color={WALL_HP_BURN_GLOW}
-                    transparent
-                    opacity={0.6}
-                    depthWrite={false}
-                    visible={false}
-                  />
-                </mesh>
-                {/* Outer dark border frame */}
-                <mesh renderOrder={10}>
-                  <planeGeometry args={[WALL_HP_BAR_WIDTH + WALL_HP_BAR_BORDER * 2, WALL_HP_BAR_HEIGHT + WALL_HP_BAR_BORDER * 2]} />
-                  <meshBasicMaterial
-                    ref={(el) => {
-                      wallRefs.current[slot].hpFrameMat = el;
-                    }}
-                    color="#0b0e14"
-                    transparent
-                    opacity={0.95}
-                    depthWrite={false}
-                  />
-                </mesh>
-                {/* Charcoal backing behind the missing HP */}
-                <mesh position={[0, 0, 0.002]} renderOrder={11}>
-                  <planeGeometry args={[WALL_HP_BAR_WIDTH, WALL_HP_BAR_HEIGHT]} />
-                  <meshBasicMaterial
-                    ref={(el) => {
-                      wallRefs.current[slot].hpTrackMat = el;
-                    }}
-                    color="#2a2d33"
-                    transparent
-                    opacity={0.95}
-                    depthWrite={false}
-                  />
-                </mesh>
-                {/* Live HP fill */}
-                <mesh
-                  ref={(el) => {
-                    wallRefs.current[slot].hpFillMesh = el;
-                  }}
-                  position={[0, 0, 0.004]}
-                  renderOrder={12}
-                >
-                  <planeGeometry args={[WALL_HP_BAR_WIDTH, WALL_HP_BAR_HEIGHT]} />
-                  <meshBasicMaterial
-                    ref={(el) => {
-                      wallRefs.current[slot].hpFillMat = el;
-                    }}
-                    color={palette.primary}
-                    toneMapped={false}
-                    transparent
-                    depthWrite={false}
-                  />
-                </mesh>
-                {/* Faint divider ticks every WALL_HP_TICK_EVERY HP (positioned/shown per frame from maxHp) */}
-                {Array.from({ length: WALL_HP_TICK_POOL }, (_, ni) => (
-                  <mesh
-                    key={`wall-tick-${ni}`}
-                    ref={(el) => {
-                      wallRefs.current[slot].hpTicks[ni] = el;
-                    }}
-                    position={[0, 0, 0.006]}
-                    renderOrder={13}
-                    visible={false}
-                  >
-                    <planeGeometry args={[0.012, WALL_HP_BAR_HEIGHT]} />
-                    <meshBasicMaterial color="#0b0e14" transparent opacity={0.5} depthWrite={false} />
-                  </mesh>
-                ))}
-              </group>
 
               {/* Row of 5 thick vertical cartoon femur/rib bones */}
               {WALL_BONE_XS.map((bx, bi) => {

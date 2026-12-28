@@ -80,6 +80,11 @@ const SMOKE_DARK = new Color('#3f3a36');
 /** Fastboy's Volt Ball trails gold and white-hot instead of his team colors */
 const VOLT_TRAIL_GOLD = new Color('#facc15');
 const VOLT_TRAIL_HOT = new Color('#fef9c3');
+/** Sun's 1.25x counter-orb: bright solar white-gold rim & spark trail to distinguish from 1.0x Solar Orbs */
+const FLARE_COUNTER_ORB = new Color('#fff7b8');
+const COUNTER_ORB_TRAIL_GOLD = new Color('#ffd447');
+const COUNTER_ORB_TRAIL_HOT = new Color('#fffbe6');
+const MAX_SUN_ORB_LAUNCHES = 8;
 /** Stealth eyeball: shimmer length when it vanishes, flash length when it pops back */
 const VANISH_SHIMMER_SEC = 0.2;
 const REVEAL_FLASH_SEC = 0.26;
@@ -510,6 +515,8 @@ export function ProjectilesLayer({
   const flareMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   const impactMeshRefs = useRef<(Mesh | null)[]>([]);
   const impactMatRefs = useRef<(MeshStandardMaterial | null)[]>([]);
+  const sunLaunchGroupRefs = useRef<(Group | null)[]>([]);
+  const sunLaunchHaloMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   /** Skelly Belly's Requiem speed glow per pool slot (a boosted shot of his side) */
   const requiemFxRefs = useRef(Array.from({ length: MAX_RENDERED_PROJECTILES }, emptyRequiemBoostFxRefs));
   const requiemGlow = useRef(createRequiemGlow());
@@ -691,8 +698,9 @@ export function ProjectilesLayer({
       if (flare && flareMat) {
         const flickGlow = flickAge >= 0 && flickAge < 0.55;
         const shimmer = vanishAge >= 0 && vanishAge < VANISH_SHIMMER_SEC;
+        const counterOrb = proj.isCounterOrb === true;
         // (Homing Ball, now retired, flared too: `homing || flickGlow || ...`)
-        flare.visible = !catToy && (flickGlow || shimmer || revealPop > 0 || burning);
+        flare.visible = !catToy && (flickGlow || shimmer || revealPop > 0 || burning || counterOrb);
         if (burning) {
           const flicker = lessAnim ? 0 : Math.sin(proj.age * 37 + i) * 0.5 + Math.sin(proj.age * 61) * 0.5;
           flare.scale.setScalar(1.25 + heat * 0.45 + flicker * 0.08);
@@ -719,6 +727,13 @@ export function ProjectilesLayer({
           flare.scale.setScalar(1.5 + flickPop * 1.2);
           flareMat.color.copy(FLARE_FLICK);
           flareMat.opacity = 0.55 * (1 - flickAge / 0.55);
+        } else if (counterOrb) {
+          // Bright solar rim flash right after snap & fire, settling into a crisp bright corona
+          const snapBurst = proj.age < 0.28 ? 1 - proj.age / 0.28 : 0;
+          const shimmerWave = lessAnim ? 0 : Math.sin(proj.age * 34 + i) * 0.08;
+          flare.scale.setScalar(1.38 + snapBurst * 0.65 + shimmerWave);
+          flareMat.color.copy(FLARE_COUNTER_ORB);
+          flareMat.opacity = 0.34 + snapBurst * 0.42;
         }
       }
 
@@ -858,6 +873,7 @@ export function ProjectilesLayer({
       // Shrinking, fading team-colored ghost trail spheres
       const tc = teamColors[proj.ownerTeam];
       const volt = proj.visualType === 'fastboy_volt';
+      const counterOrb = proj.isCounterOrb === true;
       for (let g = 0; g < TRAIL_GHOST_COUNT; g++) {
         const gMesh = trailMeshRefs.current[i][g];
         const gMat = trailMatRefs.current[i][g];
@@ -897,11 +913,15 @@ export function ProjectilesLayer({
               ? g % 2 === 0
                 ? VOLT_TRAIL_GOLD
                 : VOLT_TRAIL_HOT
-              : g % 2 === 0
-                ? tc.glow
-                : tc.light,
+              : counterOrb
+                ? g % 2 === 0
+                  ? COUNTER_ORB_TRAIL_HOT
+                  : COUNTER_ORB_TRAIL_GOLD
+                : g % 2 === 0
+                  ? tc.glow
+                  : tc.light,
         );
-        gMesh.scale.setScalar(sizeRatio);
+        gMesh.scale.setScalar(counterOrb ? sizeRatio * 1.15 : sizeRatio);
       }
     }
     // Shots gone since last frame take their fade and spectral skeletons with them
@@ -1037,6 +1057,30 @@ export function ProjectilesLayer({
           const s = YARN_RIM_BALLS[r].scale * fade;
           ball.scale.set(s, s * 0.76, s);
         }
+      }
+    }
+
+    // Sun's triggered counter-orbs curving tangentially off his orbit ring during their ~0.15s peel-off
+    const launches = state.sunOrbLaunches;
+    for (let i = 0; i < MAX_SUN_ORB_LAUNCHES; i++) {
+      const grp = sunLaunchGroupRefs.current[i];
+      if (!grp) continue;
+      const launch = launches[i];
+      if (!launch) {
+        grp.visible = false;
+        continue;
+      }
+      const u = Math.min(1, Math.max(0, launch.elapsed / Math.max(1e-6, launch.duration)));
+      grp.visible = true;
+      grp.position.set(launch.x, launch.y + Math.sin(u * Math.PI) * 0.14, launch.z);
+      grp.scale.setScalar(0.48 + u * 0.52);
+      if (!lessAnim) {
+        grp.rotation.y += frameDt * 12;
+        grp.rotation.x += frameDt * 6;
+      }
+      const haloMat = sunLaunchHaloMatRefs.current[i];
+      if (haloMat) {
+        haloMat.opacity = 0.45 + u * 0.45;
       }
     }
 
@@ -1370,6 +1414,30 @@ export function ProjectilesLayer({
             storeSpectralPart(requiemPusherRefs.current[k], part, el);
           }}
         />
+      ))}
+
+      {Array.from({ length: MAX_SUN_ORB_LAUNCHES }).map((_, idx) => (
+        <group
+          key={`sun-orb-launch-${idx}`}
+          ref={(el) => {
+            sunLaunchGroupRefs.current[idx] = el;
+          }}
+          visible={false}
+        >
+          <ProjectileCore visualType="sun_orb" team={0} />
+          <mesh scale={1.45}>
+            <sphereGeometry args={[STANDARD_ATTACK_RADIUS, 14, 12]} />
+            <meshBasicMaterial
+              ref={(el) => {
+                sunLaunchHaloMatRefs.current[idx] = el;
+              }}
+              color="#fff7b8"
+              transparent
+              opacity={0.65}
+              depthWrite={false}
+            />
+          </mesh>
+        </group>
       ))}
 
       {Array.from({ length: MAX_RENDERED_IMPACTS }).map((_, idx) => (

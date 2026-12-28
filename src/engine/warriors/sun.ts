@@ -1,5 +1,8 @@
 import {
   SUN_ORB_COOLDOWN_SEC,
+  SUN_COUNTER_ORB_ICD_SEC,
+  SUN_COUNTER_ORB_MAX,
+  SUN_COUNTER_ORB_SPEED_MULT,
   SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_DURATION_SEC,
   SOLAR_WIND_RADIUS,
@@ -10,6 +13,7 @@ import {
   SUNRAY_DURATION_SEC,
   SUNRAY_TICK_DAMAGE,
   SUNRAY_TICK_DAMAGE_INCREMENT,
+  SUNRAY_TICK_RAMP_STEP,
   SUNRAY_TICK_SEC,
 } from './constants/sun_skills';
 import { FIGHTER_MOVE_SPEED, STANDARD_ATTACK_DAMAGE } from '../constants';
@@ -62,6 +66,7 @@ function castSunray(fighter: FighterState, sim: GameSimulation): boolean {
   fighter.sunrayEndTimer = 0;
   fighter.sunrayEndCaptionTimer = 0;
   fighter.vx = 0;
+  sim.onSunrayStart(fighter);
   sim.emitEvent({ type: 'sunray_start', team: fighter.team, x: fighter.x, z: fighter.z });
   return true;
 }
@@ -82,7 +87,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     name: 'Solar Orb',
     attackType: 'projectile',
     shortLabel: 'Orb',
-    description: `Throws a blazing orb (${STANDARD_ATTACK_DAMAGE} dmg). ${SUN_ORB_COOLDOWN_SEC}s cooldown.`,
+    description: `Throws a blazing orb (${STANDARD_ATTACK_DAMAGE} dmg). ${SUN_ORB_COOLDOWN_SEC}s cooldown. While channeling Sunray, Solar Orb's cooldown instead charges up to ${SUN_COUNTER_ORB_MAX} orbiting counter-orbs around Sun; once Sunray ends, they arm and launch one at a time (${SUN_COUNTER_ORB_ICD_SEC}s ICD) at ${SUN_COUNTER_ORB_SPEED_MULT}x speed toward attackers when Solar Wind intercepts an attack or Sun takes direct enemy damage.`,
   },
   onPrimary: fireSolarOrb,
   secondary: {
@@ -102,7 +107,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     extraTags: ['dps'],
     shortLabel: 'RAY',
     icon: '☀️',
-    description: `Root yourself and fire a beam for ${SUNRAY_DURATION_SEC}s that ticks every ${SUNRAY_TICK_SEC}s: ${SUNRAY_TICK_DAMAGE} dmg on the first tick it lands on a target, +${SUNRAY_TICK_DAMAGE_INCREMENT} for each tick that same target has already taken this cast (the enemy, each Mr. Eyeball and each Bone Wall ramp on their own; sweeping empty court never ramps it, and every ramp resets when the beam ends). Move to steer it. Bone Walls stop the beam and take its ramping DPS until broken. Press again after ${SUNRAY_CANCEL_DELAY_SEC}s to cancel early (disabled once tethered by Demzo's Soul Siphon). The beam is a little shorter than the court diagonal, so from mid-court it cannot reach the far left or right edge: hide there. ${SUNRAY_COOLDOWN_SEC}s cooldown once the beam ends.`,
+    description: `Root yourself and fire a beam for ${SUNRAY_DURATION_SEC}s that ticks every ${SUNRAY_TICK_SEC}s: ${SUNRAY_TICK_DAMAGE} dmg on the first ${SUNRAY_TICK_RAMP_STEP} ticks on a target, then +${SUNRAY_TICK_DAMAGE_INCREMENT} every ${SUNRAY_TICK_RAMP_STEP} landed ticks on that same target (3, 3, 4, 4, 5, 5...; each enemy fighter, Mr. Eyeball and Bone Wall ramps on its own; misses pause progression, and every ramp resets when the beam ends). While channeling, Solar Orb's cooldown charges up to ${SUN_COUNTER_ORB_MAX} orbiting counter-orbs that arm when Sunray ends. Move to steer it. Bone Walls stop the beam and take its ramping DPS until broken. Press again after ${SUNRAY_CANCEL_DELAY_SEC}s to cancel early (disabled once tethered by Demzo's Soul Siphon). The beam is a little shorter than the court diagonal, so from mid-court it cannot reach the far left or right edge: hide there. ${SUNRAY_COOLDOWN_SEC}s cooldown once the beam ends.`,
     maxCooldown: SUNRAY_COOLDOWN_SEC,
     toggle: true,
     cooldownOnEnd: true,

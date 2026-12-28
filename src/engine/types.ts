@@ -229,6 +229,16 @@ export interface FighterCoreState {
   sunWindArmed: boolean;
   sunWindTimer: number;
   /**
+   * Sun: orbiting counter-orbs charged during Sunray (0..SUN_COUNTER_ORB_MAX). While Sunray
+   * channels they are charging (triggers paused); once Sunray ends they are armed and retaliate on
+   * Solar Wind intercepts or direct enemy HP damage.
+   */
+  sunOrbCount: number;
+  /** Sun: internal fire cooldown (s) between counter-orb launches */
+  sunOrbIcdTimer: number;
+  /** Sun: deterministic orbit phase angle (rad) shared between simulation and 3D visuals */
+  sunOrbAngle: number;
+  /**
    * Fastboy: Quick Step armed (waiting for an enemy attack to reach him; it then blinks him sideways
    * and fires a Volt Ball, and the cooldown starts)
    */
@@ -278,7 +288,7 @@ export interface FighterCoreState {
   inkSlowHeld: number;
   /**
    * Sunray's per-target ramp on this fighter: the enemy Sun's ticks that have landed on it in the
-   * current cast. Its next tick there deals SUNRAY_TICK_DAMAGE + this x SUNRAY_TICK_DAMAGE_INCREMENT,
+   * current cast. Its next tick there deals sunrayTickDamage(sunrayStacks) (3, 3, 4, 4, 5, 5...),
    * then adds one. 0 until that beam ticks on it (sweeping anything else, or empty court, never
    * ramps it); cleared when that cast ends, cancelled or cut, and on a KO
    */
@@ -489,6 +499,9 @@ export interface FighterHud {
   /** Sun: Solar Wind armed, and seconds left on the active field (0 = waiting for a ball) */
   sunWindArmed: boolean;
   sunWindLeft: number;
+  /** Sun: orbiting counter-orbs stored around Sun (0..SUN_COUNTER_ORB_MAX), and whether they are armed */
+  sunOrbCount: number;
+  sunOrbsArmed: boolean;
   /** Fastboy: Quick Step armed (waiting for an attack) */
   quickStepArmed: boolean;
   sunrayActive: boolean;
@@ -554,8 +567,8 @@ export interface FighterHud {
   skeletonCount: number;
   skullCount: number;
   boneWallActive: boolean;
-  boneWallHp: number;
-  boneWallMaxHp: number;
+  boneWallHits: number;
+  boneWallMaxHits: number;
   /** Hentopius: the Tentacle Slap (E) is out */
   tentacleOut: boolean;
   /** God's Knight: seconds left on the Divine Aegis active parry (0 = shield waiting for its first hit) */
@@ -671,6 +684,10 @@ export interface Projectile {
   windSide?: -1 | 1;
   /** Solar Wind: time spent in the blowing field toward the next shrink step */
   windShrinkTimer?: number;
+  /** Sun fighter slot whose Solar Wind already intercepted this projectile (prevents double counter-orb triggers) */
+  windInterceptedBy?: FighterId;
+  /** Sun: launched from an armed orbiting counter-orb (1.25x Solar Orb speed, distinct visual rim/trail) */
+  isCounterOrb?: boolean;
   /** God's Knight's Divine Aegis cannot deflect it */
   unblockableByShield?: boolean;
   /**
@@ -786,6 +803,31 @@ export interface MudPuddle {
   z: number;
   /** Seconds left before it dries up */
   timer: number;
+}
+
+/**
+ * Sun's triggered counter-orb during its brief tangential peel-off curve (`~0.15s`) before it snaps
+ * toward the triggering attacker with an active hitbox at `1.25x` Solar Orb speed. Non-blocking and
+ * hitbox-free while peeling off; cleared immediately if Sun dies or the round ends.
+ */
+export interface SunCounterOrbLaunch {
+  id: number;
+  ownerTeam: Team;
+  /** 2v2 only: Sun's fighter slot (unset in 1v1, where it equals ownerTeam); read via ownerSlotOf */
+  ownerSlot?: FighterId;
+  /** 2v2 only: triggering attacker's fighter slot (unset in 1v1, where it is the opposite team) */
+  targetSlot?: FighterId;
+  x: number;
+  y: number;
+  z: number;
+  startX: number;
+  startZ: number;
+  ctrlX: number;
+  ctrlZ: number;
+  endX: number;
+  endZ: number;
+  elapsed: number;
+  duration: number;
 }
 
 /**
@@ -949,6 +991,8 @@ export interface Skeleton {
   /** Solar Wind visual/collision shrink, independent for every live skeleton */
   sizeMult: number;
   windShrinkTimer: number;
+  /** Sun fighter slot whose Solar Wind already intercepted this skeleton (prevents double counter-orb triggers) */
+  windInterceptedBy?: FighterId;
   /**
    * The enemy projectile that burst its Skeleton Ball open in a clash (0 = none): that one shot
    * flies through it without killing it, every other attack still does. Always 0 while projectile
@@ -998,7 +1042,7 @@ export interface SkullMarker {
   launchZ: number;
 }
 
-/** Skelly Belly's W Bone Wall: a maxHp HP barrier (boneWallFullHp) lasting up to maxDuration, then spawns BONE_WALL_SPAWN_SKELETONS Skeleton(s) */
+/** Skelly Belly's W Bone Wall: a hit-based barrier (boneWallFullHits) lasting up to maxDuration, then spawns BONE_WALL_SPAWN_SKELETONS Skeleton(s) */
 export interface BoneWall {
   id: number;
   active: boolean;
@@ -1009,8 +1053,10 @@ export interface BoneWall {
   z: number;
   halfWidth: number;
   halfDepth: number;
-  hp: number;
-  maxHp: number;
+  /** Hits remaining before the wall breaks (every strike/tick removes 1 hit regardless of damage) */
+  hitsLeft: number;
+  /** Starting hit count for this wall (boneWallFullHits) */
+  maxHits: number;
   /** Single-trigger guard so break and expiration never double-spawn */
   wallBroken: boolean;
   age: number;
@@ -1414,7 +1460,7 @@ export type SimEvent =
   /** Skelly Belly W: Bone Wall burst up from the turf */
   | { type: 'bone_wall_up'; team: Team; x: number; z: number }
   /** Skelly Belly W: Bone Wall took damage without breaking */
-  | { type: 'bone_wall_hit'; team: Team; x: number; z: number; hpLeft: number; damage: number }
+  | { type: 'bone_wall_hit'; team: Team; x: number; z: number; hitsLeft: number }
   /** Skelly Belly W: Bone Wall broke or expired and released its Skeleton(s) */
   | { type: 'bone_wall_break'; team: Team; x: number; z: number; expired: boolean }
   /**
@@ -1499,6 +1545,8 @@ export interface GameStateSnapshot {
   mudPuddles: MudPuddle[];
   /** Quick Step's landing shockwaves still rolling out, oldest first (one is removed the tick after it reaches full size) */
   quickStepWaves: QuickStepWave[];
+  /** Sun's triggered counter-orbs currently in their ~0.15s tangential peel-off curve (no hitbox yet) */
+  sunOrbLaunches: SunCounterOrbLaunch[];
   /** True when Deathmatch mode is enabled for this match (triggers 30s shrinking overtime after 1 min) */
   isDeathmatch?: boolean;
   /** True once the 1-minute regulation timer has expired and True Deathmatch (30s) has begun */
@@ -1591,6 +1639,7 @@ export interface NetMatchSnapshot {
   skellyBounces?: SkeletonBallBounce[];
   mudPuddles?: MudPuddle[];
   quickStepWaves?: QuickStepWave[];
+  sunOrbLaunches?: SunCounterOrbLaunch[];
   /** Present and true when Deathmatch mode is enabled for this match */
   deathmatch?: boolean;
   /** Present and true once True Deathmatch overtime (30s) is active */

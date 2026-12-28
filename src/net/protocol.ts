@@ -14,7 +14,10 @@ import { isWarriorId } from '../engine/warriors/registry';
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (26: snapshots gained `catLeapDodged` and delta frames `cleared`; `input`, `select_update`, the post-match
+ * (27: Sunray ramp softened to 3, 3, 4, 4, 5, 5... and Sun gained orbiting counter-orbs charged during
+ * Sunray: fighters gained `sunOrbCount` / `sunOrbIcdTimer` / `sunOrbAngle`, snapshots gained
+ * `sunOrbLaunches`, projectiles gained `isCounterOrb` / `windInterceptedBy`, skeletons `windInterceptedBy`;
+ * 26: snapshots gained `catLeapDodged` and delta frames `cleared`; `input`, `select_update`, the post-match
  * votes and `return_select` carry their `matchNo`, and 'ack' / 'keyframe_request' make up for lost messages;
  * 25: Sunray's length follows the court (getSunrayLength; 12.0 in a 1v1, it was 12.2) and fighters gained
  * `sunrayLength`, the one a cast locked in;
@@ -48,7 +51,7 @@ import { isWarriorId } from '../engine/warriors/registry';
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 26;
+export const NET_PROTOCOL_VERSION = 27;
 
 // ------------------------------------------------------------------ timing
 
@@ -333,6 +336,7 @@ const OPTIONAL_LIST_FIELDS = [
   'skellyBounces',
   'mudPuddles',
   'quickStepWaves',
+  'sunOrbLaunches',
   'catLeapDodged',
 ] as const;
 const PHASES: readonly unknown[] = ['menu', 'lobby', 'select', 'countdown', 'playing', 'ended'];

@@ -21,7 +21,7 @@ import {
 import {
   BONE_WALL_HALF_DEPTH,
   BONE_WALL_HALF_WIDTH,
-  BONE_WALL_MAX_HP,
+  BONE_WALL_MAX_HITS,
   BONE_WALL_MAX_PER_TEAM,
   SKELETON_MAX_PER_TEAM,
   SKULL_MAX_PER_TEAM,
@@ -235,10 +235,10 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
             boneWall.z = f.z + boneWallLineZ(team) - (team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z);
             boneWall.halfWidth = BONE_WALL_HALF_WIDTH;
             boneWall.halfDepth = BONE_WALL_HALF_DEPTH;
-            boneWall.maxHp = BONE_WALL_MAX_HP;
-            boneWall.hp = since > 0.65 ? 10 : BONE_WALL_MAX_HP;
+            boneWall.maxHits = BONE_WALL_MAX_HITS;
+            boneWall.hitsLeft = BONE_WALL_MAX_HITS;
             boneWall.wallBroken = false;
-            boneWall.hitFlashTimer = since > 0.65 && since < 0.85 ? 0.85 - since : 0;
+            boneWall.hitFlashTimer = 0;
             boneWall.age = since;
           }
           // Demzo: grab (0.25s) toward a ball out front, then digest

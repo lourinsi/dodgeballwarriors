@@ -164,8 +164,8 @@ import {
 import {
   BONE_WALL_HALF_DEPTH,
   BONE_WALL_HALF_WIDTH,
-  BONE_WALL_HP_BONUS,
-  BONE_WALL_MAX_HP,
+  BONE_WALL_HITS_BONUS,
+  BONE_WALL_MAX_HITS,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_QW_UNLOCK_SEC,
   REQUIEM_REVIVE_INTERVAL_SEC,
@@ -3887,6 +3887,11 @@ function verifyRequiemHellfireEnds(): string {
     assert.equal(walls.length, 2);
     walls[0].x = -2.5;
     walls[1].x = 0;
+    // Test handle: give each wall enough hits to outlast all HELLFIRE_GUARD_ABSORB ticks so the columns flame out on them
+    for (const w of walls) {
+      w.hitsLeft = 99;
+      w.maxHits = 99;
+    }
     right.spreadDriftVx = 1;
     const poolSize = sim.getState().skeletons.length;
     const skelIds = new Set(skeletonsOf(sim, 0).map((s) => s.id));
@@ -6731,8 +6736,8 @@ export function verifyRequiemUniversalSpawner(): string {
     wall2.z = P2_BASELINE_Z;
     wall2.halfWidth = BONE_WALL_HALF_WIDTH;
     wall2.halfDepth = BONE_WALL_HALF_DEPTH;
-    wall2.hp = 15;
-    wall2.maxHp = 15;
+    wall2.hitsLeft = BONE_WALL_MAX_HITS;
+    wall2.maxHits = BONE_WALL_MAX_HITS;
     wall2.maxDuration = 999;
     wall.z = P2_BASELINE_Z;
     stepTicks(sim, 1);
@@ -7842,7 +7847,8 @@ export function verifyBoarMudPuddle(): string {
     close(puddlesOf(sim)[0].z, -3, 'Where the second stopped it');
   }
   for (const share of [0.5, 1]) {
-    // A fresh Bone Wall, against a whole boulder and one a Mr. Eyeball halved: it stops what it has the HP for
+    // A 1-hit Bone Wall absorbs any non-exempt boulder regardless of damage (even whole 18-dmg Rage Mud):
+    // it breaks on contact and stops the boulder at its face, leaving the Mud Puddle there.
     const { sim, f } = duelRig(['boar', 'skelly_belly']);
     assert.ok(sim.summonBoneWall(f[1]), 'His Bone Wall');
     const wall = sim.getState().boneWalls.find((w) => w.active)!;
@@ -7850,14 +7856,12 @@ export function verifyBoarMudPuddle(): string {
     const boulder = throwRageMud(sim, f[0]);
     f[1].x = wall.x > 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
     boulder.damage *= share;
-    const holds = boulder.damage < wall.hp;
-    // (one with exactly the wall's HP left breaks it and is spent doing so)
-    const stops = boulder.damage <= wall.hp;
+    const holds = wall.hitsLeft > 1;
     const face = wall.z + wall.halfDepth;
     stepUntil(sim, 240, () => !alive(sim, boulder));
     assert.equal(wall.active, holds, holds ? 'The bones held' : 'Smashed');
     assert.equal(puddlesOf(sim).length, 1, 'One puddle either way');
-    close(puddlesOf(sim)[0].z, stops ? face : P2_BASELINE_Z, stops ? 'On the face that stopped it' : 'On past it, at the back wall');
+    close(puddlesOf(sim)[0].z, face, 'On the face that stopped it');
   }
 
   // Never from a boulder thrown calm, on an enemy or the back wall, nor from any other warrior's ball
@@ -8743,18 +8747,18 @@ export function verifyBoarArmorBonus(): string {
 }
 
 /**
- * 35. A Bone Wall rises with its base HP in any 1v1, Auto or Classic, and base + bonus in any 2v2 (both modes, both
- * teams): the wall itself, its HUD, and what it really soaks, to the last point.
+ * 35. A Bone Wall rises with its base hit count in any 1v1, Auto or Classic, and base + bonus in any 2v2 (both modes,
+ * both teams): the wall itself, its HUD, and what it really absorbs, hit by hit regardless of damage.
  */
 export function verifyBoneWallHpBonus(): string {
   const report: string[] = [];
   for (const format of ['1v1', '2v2'] as const) {
     for (const mode of ['standard', 'classic'] as const) {
       const label = `${format} ${mode === 'classic' ? 'Classic' : 'Auto'}`;
-      const full = BONE_WALL_MAX_HP + (format === '2v2' ? BONE_WALL_HP_BONUS : 0);
+      const full = BONE_WALL_MAX_HITS + (format === '2v2' ? BONE_WALL_HITS_BONUS : 0);
       const lineup = format === '2v2' ? (['skelly_belly', 'cat', 'hentopius', 'skelly_belly'] as const) : (['skelly_belly', 'cat'] as const);
       for (const slot of format === '2v2' ? [0, 3] : [0]) {
-        // One reused simulation, left in the other format first: the HP goes by the match being played
+        // One reused simulation, left in the other format first: the hit count goes by the match being played
         const sim = new GameSimulation(['cat', 'cat']);
         if (format === '1v1') sim.reset(['skelly_belly', 'cat', 'hentopius', 'boar'] as unknown as Lineup, 'playing', mode);
         sim.reset(lineup as unknown as Lineup, 'playing', mode);
@@ -8785,23 +8789,31 @@ export function verifyBoneWallHpBonus(): string {
         };
         quiet();
         const wall = raise();
-        assert.deepEqual([wall.hp, wall.maxHp], [full, full], `${label}: a fresh wall`);
+        assert.deepEqual([wall.hitsLeft, wall.maxHits], [full, full], `${label}: a fresh wall`);
         liveTick(sim);
         const hud = sim.getState().fightersHud[slot];
-        assert.deepEqual([hud.boneWallHp, hud.boneWallMaxHp], [full, full], `${label}: its HUD`);
-        hit(wall, full - 1);
-        assert.deepEqual([wall.active, wall.hp, wall.maxHp], [true, 1, full], `${label}: 1 HP left`);
-        hit(wall, 1);
-        assert.equal(wall.active, false, `${label}: broken on its last point`);
+        assert.deepEqual([hud.boneWallHits, hud.boneWallMaxHits], [full, full], `${label}: its HUD`);
+        for (let k = full; k > 1; k--) {
+          hit(wall, 18);
+          assert.deepEqual([wall.active, wall.hitsLeft, wall.maxHits], [true, k - 1, full], `${label}: ${k - 1} hit(s) left`);
+        }
+        // Final hit (even a high-damage 18-dmg shot) breaks the wall and is completely absorbed
+        hit(wall, 18);
+        assert.equal(wall.active, false, `${label}: broken on its last hit`);
         assert.equal(skelly.hp, skelly.maxHp, `${label}: nothing got through`);
-        assert.equal(raise().hp, full, `${label}: the next one is full too`);
+        assert.equal(raise().hitsLeft, full, `${label}: the next one is full too`);
       }
       report.push(`${label} ${full}`);
     }
   }
-  const text = `${BONE_WALL_MAX_HP} HP (${BONE_WALL_MAX_HP + BONE_WALL_HP_BONUS} in 2v2)`;
-  assert.ok(getWarriorDefinition('skelly_belly').secondary!.description.includes(text), 'His kit says it');
-  return `${report.join(', ')} HP; soaked to the last point`;
+  const desc = getWarriorDefinition('skelly_belly').secondary!.description;
+  assert.ok(
+    BONE_WALL_HITS_BONUS > 0
+      ? desc.includes(`${BONE_WALL_MAX_HITS}-hit (${BONE_WALL_MAX_HITS + BONE_WALL_HITS_BONUS} in 2v2)`)
+      : desc.includes(`${BONE_WALL_MAX_HITS}-hit`),
+    'His kit says it',
+  );
+  return `${report.join(', ')} hit(s); absorbed to the last hit`;
 }
 
 /**

@@ -2,7 +2,12 @@ import { useCallback, useRef } from 'react';
 import { AdditiveBlending, type Group, type MeshBasicMaterial } from 'three';
 import { getTeamPalette } from '../../engine/constants';
 import { getActiveCourtBounds } from '../../engine/deathmatch';
-import { SOLAR_WIND_RADIUS, SUNRAY_END_ANIM_SEC } from '../../engine/warriors/constants/sun_skills';
+import {
+  SOLAR_WIND_RADIUS,
+  SUN_COUNTER_ORB_MAX,
+  SUN_COUNTER_ORB_RING_RADIUS,
+  SUNRAY_END_ANIM_SEC,
+} from '../../engine/warriors/constants/sun_skills';
 import { ProjectileCore } from '../projectileVisuals';
 import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Cloth, Cone, Cylinder, KoEye, SquintEye, Torus, Wrap } from './rigParts';
@@ -44,6 +49,10 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
   const windEdgeMatRef = useRef<MeshBasicMaterial>(null);
   const windScaleRef = useRef(0);
   const miniOrbRef = useRef<Group>(null);
+  const counterOrbsRef = useRef<(Group | null)[]>([]);
+  const counterOrbHaloRefs = useRef<(MeshBasicMaterial | null)[]>([]);
+  const counterOrbRingMatRef = useRef<MeshBasicMaterial>(null);
+  const counterOrbRingRef = useRef<Group>(null);
   const handGlowRef = useRef<Group>(null);
   const mouthGlowRef = useRef<Group>(null);
 
@@ -113,9 +122,9 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
     if (windEdgeRef.current) windEdgeRef.current.visible = blowing || ws > WIND_ARMED_SCALE + 0.05;
     if (windEdgeMatRef.current) windEdgeMatRef.current.opacity = 0.35 + Math.sin(ctx.t * 10) * 0.12;
 
-    // ---- Floating mini sun orb bobbing over the shoulder ----
+    // ---- Floating mini sun orb bobbing over the shoulder (hidden while counter-orbs orbit) ----
     if (miniOrbRef.current) {
-      miniOrbRef.current.visible = !channeling && !ctx.isKo;
+      miniOrbRef.current.visible = !channeling && !ctx.isKo && f.sunOrbCount <= 0;
       miniOrbRef.current.position.set(
         Math.cos(ctx.t * 1.4) * 0.5,
         1.25 + Math.sin(ctx.t * 2.2) * 0.07,
@@ -123,7 +132,41 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
       );
       miniOrbRef.current.rotation.y += ctx.dt * 2;
     }
-  }, [refs]);
+
+    // ---- Orbiting counter-orbs: steady golden orbit while charging during Sunray, brighter pulse when armed ----
+    const orbCount = ctx.isKo ? 0 : Math.min(SUN_COUNTER_ORB_MAX, Math.max(0, f.sunOrbCount));
+    const armed = orbCount > 0 && !channeling;
+    const localSign = team === 0 ? -1 : 1;
+    if (counterOrbRingRef.current) {
+      counterOrbRingRef.current.visible = orbCount > 0;
+      if (orbCount > 0 && counterOrbRingMatRef.current) {
+        const ringPulse = armed ? 0.34 + Math.sin(ctx.t * 7.5) * 0.14 : 0.2;
+        counterOrbRingMatRef.current.color.set(armed ? '#fff4b8' : '#ffd447');
+        counterOrbRingMatRef.current.opacity = ringPulse;
+      }
+    }
+    for (let k = 0; k < SUN_COUNTER_ORB_MAX; k++) {
+      const orbGroup = counterOrbsRef.current[k];
+      if (!orbGroup) continue;
+      const show = k < orbCount;
+      orbGroup.visible = show;
+      if (!show) continue;
+      const a = f.sunOrbAngle + (k / orbCount) * Math.PI * 2;
+      const wx = Math.cos(a) * SUN_COUNTER_ORB_RING_RADIUS;
+      const wz = Math.sin(a) * SUN_COUNTER_ORB_RING_RADIUS;
+      const bob = Math.sin(ctx.t * (armed ? 5.2 : 3.2) + k * 1.6) * (armed ? 0.065 : 0.045);
+      orbGroup.position.set(localSign * wx, 0.74 + bob, localSign * wz);
+      const pulseWave = 0.5 + 0.5 * Math.sin(ctx.t * 9.5 + k * 1.4);
+      const s = armed ? 0.45 + pulseWave * 0.065 : 0.4;
+      orbGroup.scale.setScalar(s);
+      orbGroup.rotation.y += ctx.dt * (armed ? 4.2 : 2.2);
+      const haloMat = counterOrbHaloRefs.current[k];
+      if (haloMat) {
+        haloMat.color.set(armed ? '#fff9d6' : '#ffd447');
+        haloMat.opacity = armed ? 0.38 + pulseWave * 0.3 : 0.24;
+      }
+    }
+  }, [refs, team]);
 
   return (
     <WarriorShell simulation={simulation} team={team} slot={slot} refs={refs} animate={animate} ultSignal={SUN_ULT} ultParts={ultParts}>
@@ -152,6 +195,47 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
       <group ref={miniOrbRef} position={[0.5, 1.25, -0.1]} scale={0.26}>
         <ProjectileCore visualType="sun_orb" team={team} />
       </group>
+
+      {/* Orbiting counter-orbs ring + 4 pooled orb slots */}
+      <group ref={counterOrbRingRef} visible={false} position={[0, 0.74, 0]}>
+        <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[SUN_COUNTER_ORB_RING_RADIUS, 0.022, 6, 48]} />
+          <meshBasicMaterial
+            ref={counterOrbRingMatRef}
+            color="#ffd447"
+            transparent
+            opacity={0.22}
+            blending={AdditiveBlending}
+            depthWrite={false}
+          />
+        </mesh>
+      </group>
+      {Array.from({ length: SUN_COUNTER_ORB_MAX }).map((_, k) => (
+        <group
+          key={`counter-orb-${k}`}
+          ref={(el) => {
+            counterOrbsRef.current[k] = el;
+          }}
+          visible={false}
+          scale={0.42}
+        >
+          <ProjectileCore visualType="sun_orb" team={team} />
+          <mesh scale={1.45}>
+            <sphereGeometry args={[0.42, 14, 12]} />
+            <meshBasicMaterial
+              ref={(el) => {
+                counterOrbHaloRefs.current[k] = el;
+              }}
+              color="#ffd447"
+              transparent
+              opacity={0.28}
+              blending={AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+        </group>
+      ))}
 
       <group ref={aimRef}>
       <group ref={handGlowRef} position={[0, 0.72, 0.42]} visible={false}>

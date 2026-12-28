@@ -6,6 +6,18 @@
 
 /** Q Solar Orb */
 export const SUN_ORB_COOLDOWN_SEC = 1.0;
+/** Orbiting counter-orbs charged during Sunray: max stored around Sun */
+export const SUN_COUNTER_ORB_MAX = 4;
+/** Internal cooldown (s) between counter-orb launches so multi-tick hits cannot dump all orbs at once */
+export const SUN_COUNTER_ORB_ICD_SEC = 0.3;
+/** Peel-off curve duration (s) before a triggered counter-orb snaps toward the attacker with an active hitbox */
+export const SUN_COUNTER_ORB_PEEL_SEC = 0.15;
+/** Straight-flight speed multiplier of a launched counter-orb over base Solar Orb speed */
+export const SUN_COUNTER_ORB_SPEED_MULT = 1.25;
+/** World-space orbit ring radius around Sun for stored counter-orbs (tight enough for 0.8x Deathmatch) */
+export const SUN_COUNTER_ORB_RING_RADIUS = 1.05;
+/** Angular orbit speed (rad/s) for orbiting counter-orbs */
+export const SUN_COUNTER_ORB_ORBIT_SPEED = 2.6;
 
 /**
  * W Solar Wind: armed like the Divine Aegis. The first enemy ball to enter the field sets it
@@ -46,7 +58,7 @@ export const SOLAR_WIND_BURN_SIZE = 0.25;
 
 /** E Sunray: a steerable beam; cooldown starts when Sunray ends (2.5s channel + 5.0s CD = 7.5s cycle) */
 export const SUNRAY_COOLDOWN_SEC = 5.0;
-export const SUNRAY_DURATION_SEC = 2.5;
+export const SUNRAY_DURATION_SEC = 3.0;
 /** Earliest time (s) after casting Sunray that pressing E again can cancel it */
 export const SUNRAY_CANCEL_DELAY_SEC = 1.0;
 /** Cosmetic: how long the beam takes to shrink back into Sun's mouth when Sunray ends */
@@ -55,15 +67,17 @@ export const SUNRAY_END_ANIM_SEC = 0.28;
 export const SUNRAY_END_CAPTION_SEC = 1.5;
 export const SUNRAY_TICK_SEC = 0.25;
 /**
- * Per-target ramp (sunrayTickDamage): base damage on the first tick that lands on a target, then
- * +SUNRAY_TICK_DAMAGE_INCREMENT for every tick that same target (the enemy fighter, each Mr. Eyeball,
- * each Bone Wall: a stack of its own) has already taken this cast. Ticks into empty court ramp
- * nothing; every stack clears when the cast ends (or is cancelled or cut), when its target dies,
- * breaks or expires, and on a KO.
+ * Per-target ramp (sunrayTickDamage): base damage on the first SUNRAY_TICK_RAMP_STEP ticks that
+ * land on a target, then +SUNRAY_TICK_DAMAGE_INCREMENT every SUNRAY_TICK_RAMP_STEP landed ticks
+ * on that same target (3, 3, 4, 4, 5, 5... with base 3, increment 1, step 2; each enemy fighter,
+ * each Mr. Eyeball, each Bone Wall tracks its own stack). Ticks into empty court pause progression;
+ * every stack clears when the cast ends (or is cancelled or cut), when its target dies, breaks or
+ * expires, and on a KO.
  */
 export const SUNRAY_TICK_DAMAGE = 3;
 export const SUNRAY_TICK_DAMAGE_INCREMENT = 1;
-export const SUNRAY_STEER_SPEED = 6.5;
+export const SUNRAY_TICK_RAMP_STEP = 2;
+export const SUNRAY_STEER_SPEED = 5.0;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */
 export const SUNRAY_HALF_WIDTH = 0.75;
 /** How far in front of Sun's center the beam starts (his hands) */
