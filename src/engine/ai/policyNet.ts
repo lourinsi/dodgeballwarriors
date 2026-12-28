@@ -40,6 +40,7 @@ import {
   findActiveCancelerThreat,
   huntersOut,
   ownBoneWall,
+  playTimeLeft,
   requiemArmyAt,
   requiemWorthKeeping,
   requiemWorthStarting,
@@ -374,6 +375,8 @@ export interface HumanModel {
    * fixed beat, doubled while Witch is inside her circle). Unread, an eyeball is a surprise each time
    */
   beatRead: number;
+  /** Chance (per ~4s) to play the clock: ahead, sit on a ready God's Hand that keeps a Sun out of his Sunray */
+  clockSense: number;
   /**
    * Chance an enemy God's Hand tell (arms up, then the fist, GODS_HAND_TELEGRAPH_SEC before it
    * lands) is noticed at all (once per cast). Unnoticed, the fist is a surprise
@@ -417,6 +420,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     stealth: STEALTH_SENSE.sweaty,
     barrageRead: 0.7,
     beatRead: 0.7,
+    clockSense: 0.3,
     handRead: 0.95,
     handLateSec: 0.05,
     boltLateSec: 0.2,
@@ -432,6 +436,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     stealth: STEALTH_SENSE.normal,
     barrageRead: 0.35,
     beatRead: 0.35,
+    clockSense: 0,
     handRead: 0.45,
     handLateSec: 0.15,
     boltLateSec: 0.25,
@@ -449,6 +454,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     stealth: STEALTH_SENSE.chill,
     barrageRead: 0.1,
     beatRead: 0.1,
+    clockSense: 0,
     handRead: 0.2,
     handLateSec: 0.2,
     boltLateSec: 0.3,
@@ -479,11 +485,11 @@ function skellyPlannedPress(state: Readonly<GameState>, team: Team, slot: 'w' | 
   const hud = state.fightersHud[team];
   const skulls = hud.skullCount;
   const wall = ownBoneWall(state, team, me.x);
-  if (me.skellyRequiem) return !requiemWorthKeeping(skulls, wall !== null);
+  if (me.skellyRequiem) return !requiemWorthKeeping(skulls, wall !== null || me.skellyRequiemSpawner !== null);
   return requiemWorthStarting(
     skulls,
     huntersOut(state, team),
-    state.timeRemaining,
+    playTimeLeft(state),
     wall,
     requiemArmyAt(me.hp),
     soonestSkullExpiry(state, team),
@@ -507,7 +513,7 @@ function skellyRequiemUlt(state: Readonly<GameState>, team: Team, ult: boolean, 
   const me = state.fighters[team];
   if (me.warriorId !== 'skelly_belly' || !me.skellyRequiem) return ult;
   const hud = state.fightersHud[team];
-  if (!requiemWorthKeeping(hud.skullCount, ownBoneWall(state, team, me.x) !== null)) {
+  if (!requiemWorthKeeping(hud.skullCount, ownBoneWall(state, team, me.x) !== null || me.skellyRequiemSpawner !== null)) {
     return !me.ultWasDown;
   }
   return ult && drop;
@@ -589,6 +595,7 @@ function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel
       eyeballFollowed(state, team, proj, model.stealth, hash01(proj.id, spawnKey(proj.id), 233 + salt)),
     barrageRead: hash01(state.tick >> 5, salt, 201) < model.barrageRead,
     beatRead: hash01(state.tick >> 5, salt, 211) < model.beatRead,
+    playsClock: hash01(state.tick >> 8, salt, 259) < model.clockSense,
     // Once per cast (keyed to the tick it started): noticed or not, and from how far into the tell
     handSeen:
       foeHandAge >= model.handLateSec &&
@@ -610,7 +617,7 @@ export function runPolicy(
   taunt: number | null = null,
 ): PlayerInput {
   const me = state.fighters[team];
-  if (state.phase !== 'playing' || state.status !== 'playing' || me.demzoGulpingSunray) return createEmptyPlayerInput();
+  if (state.phase !== 'playing' || state.status !== 'playing') return createEmptyPlayerInput();
   const mem = memoryFor(state, team);
   if (mem.hiddenOut.length !== net.hidden) mem.hiddenOut = new Float32Array(net.hidden);
 
@@ -628,6 +635,12 @@ export function runPolicy(
     world = mem.frames[(mem.head - 1 - delay + mem.frames.length * 2) % mem.frames.length];
   }
   mem.lastTime = state.timeRemaining;
+
+  // Gulping a Sunray: locked in place until it ends (he kept watching: the frames above stay fresh for after it)
+  if (me.demzoGulpingSunray) {
+    mem.qHeld = false;
+    return createEmptyPlayerInput();
+  }
 
   // True stun: mask all movement and Q/W/E actions (perception frames above stay fresh for wake-up)
   if (abilityLockTime(me) > 0) {

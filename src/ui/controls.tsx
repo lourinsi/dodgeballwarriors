@@ -8,6 +8,7 @@ import {
   type GameSettings,
 } from '../game/settings';
 import { TIPS_LEVEL_OPTIONS, type TipsLevel } from '../game/tipsLevel';
+import { useBackHandler } from './useBackHandler';
 
 /** Drops focus (so Space/QWER keep driving the game) and plays the UI click */
 export function blurOnClick(handler: () => void) {
@@ -35,16 +36,21 @@ const HAPTICS_SUPPORTED =
 
 const noopSettingsSubscribe = (): (() => void) => () => {};
 
+/** Where the settings open: under their button, or beside it, centred on it (a button half way down the screen) */
+type SettingsPlacement = 'below' | 'beside';
+
 function SettingsPopover({
   settings,
   session,
+  placement,
   onClose,
 }: {
   settings: GameSettings;
   session?: GameSession;
+  placement: SettingsPlacement;
   onClose: () => void;
 }) {
-  const flow = session ? session.getFlow() : null;
+  const flow = useSyncExternalStore(session ? session.subscribeFlow : noopSettingsSubscribe, () => (session ? session.getFlow() : null));
   const inLiveMatch = flow !== null && (flow.phase === 'countdown' || flow.phase === 'playing');
   const activeMatchMode = session ? session.simulation.getState().gameplayMode : settings.gameplayMode;
   const isOnline = session ? session.isOnline() : false;
@@ -69,7 +75,9 @@ function SettingsPopover({
     <div
       role="dialog"
       aria-label="Settings"
-      className="settings-pop-in pointer-events-auto absolute right-0 top-full z-30 mt-1.5 w-64 rounded-2xl border border-white/15 bg-slate-950/88 p-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-xl"
+      className={`settings-pop-in pointer-events-auto absolute z-30 max-h-[88dvh] w-64 overflow-y-auto rounded-2xl border border-white/15 bg-slate-950/88 p-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-xl ${
+        placement === 'beside' ? 'right-full top-1/2 mr-1.5 -translate-y-1/2' : 'right-0 top-full mt-1.5'
+      }`}
     >
       <div className="mb-1 flex items-center justify-between px-1.5 pt-0.5">
         <span className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-300/80">
@@ -180,7 +188,7 @@ function SettingsPopover({
         )}
         {isOnline && (
           <p className="mt-1 text-[9px] font-semibold leading-snug text-slate-400">
-            Saved for offline; online room mode is set by host.
+            Saved for offline. The host sets the room&apos;s mode in Warrior Select.
           </p>
         )}
       </div>
@@ -276,9 +284,11 @@ function SettingsPopover({
 export function SettingsButton({
   size = 'sm',
   session,
+  placement = 'below',
 }: {
   size?: 'sm' | 'md';
   session?: GameSession;
+  placement?: SettingsPlacement;
 }) {
   const settings = useSyncExternalStore(gameSettings.subscribe, gameSettings.getSnapshot);
   const [open, setOpen] = useState(false);
@@ -291,20 +301,10 @@ export function SettingsButton({
       if (anchor && event.target instanceof Node && anchor.contains(event.target)) return;
       setOpen(false);
     };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopImmediatePropagation();
-        setOpen(false);
-      }
-    };
     window.addEventListener('pointerdown', closeOnOutsidePointer);
-    // Capture phase so Escape closes settings before it toggles pause
-    window.addEventListener('keydown', closeOnEscape, true);
-    return () => {
-      window.removeEventListener('pointerdown', closeOnOutsidePointer);
-      window.removeEventListener('keydown', closeOnEscape, true);
-    };
+    return () => window.removeEventListener('pointerdown', closeOnOutsidePointer);
   }, [open]);
+  useBackHandler(open, () => setOpen(false));
 
   const dim = size === 'md' ? 'h-10 w-10 text-lg' : 'h-9 w-9 text-base';
   return (
@@ -330,7 +330,7 @@ export function SettingsButton({
           ⚙️
         </span>
       </button>
-      {open && <SettingsPopover settings={settings} session={session} onClose={() => setOpen(false)} />}
+      {open && <SettingsPopover settings={settings} session={session} placement={placement} onClose={() => setOpen(false)} />}
     </div>
   );
 }

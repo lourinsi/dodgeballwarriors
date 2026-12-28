@@ -1811,7 +1811,8 @@ export class SkillEntityManager {
         tags: [...s.tags],
         state: s.state,
         elapsed: s.elapsed,
-        duration: s.duration,
+        // An open-ended skill's Infinity crosses the wire as null: JSON has no word for it
+        duration: Number.isFinite(s.duration) ? s.duration : Infinity,
         cancelled: s.cancelled,
         links: { ...s.links },
         hp: s.hp,

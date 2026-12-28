@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { BufferGeometry, InstancedMesh, Material, Mesh, Texture, type InstancedBufferGeometry } from 'three';
+import { BufferGeometry, Group, InstancedMesh, Material, Mesh, Texture, type InstancedBufferGeometry } from 'three';
 import { computeHeuristicAiInput } from '../src/engine/ai';
 import {
   ARENA_HALF_LENGTH,
@@ -809,11 +809,20 @@ function verifyArenasShareShaders(): string {
   for (const id of CONCRETE_MAP_IDS) {
     const view = new ArenaView(buildArena(id, resolveCourtBounds()));
     const own = new Map<string, string>();
-    for (const mesh of view.group.children) {
-      assert.ok(mesh instanceof Mesh);
+    // (the sky on its own, the rest under the root a Deathmatch shrinks)
+    const meshes: Mesh[] = [];
+    view.group.traverse((part) => {
+      if (part instanceof Mesh) meshes.push(part);
+      else assert.ok(part instanceof Group, `${id}: ${part.name} is a mesh or a group of them`);
+    });
+    assert.ok(meshes.length > 1, `${id}: has its parts`);
+    for (const mesh of meshes) {
       own.set(shaderOf(mesh), mesh.name);
       const geometry = mesh.geometry as BufferGeometry & Partial<InstancedBufferGeometry>;
-      assert.equal(mesh.visible, geometry.getAttribute('position').count > 0 && geometry.instanceCount !== 0, `${id}: ${mesh.name} is drawn only if there is any`);
+      const any = geometry.getAttribute('position').count > 0 && geometry.instanceCount !== 0;
+      // (the rim is there from the start and lights up with a Deathmatch's overtime)
+      const drawn = mesh.name === 'deathmatch-rim' ? false : any;
+      assert.equal(mesh.visible, drawn, `${id}: ${mesh.name} is drawn only if there is any`);
     }
     shaders.set(id, own);
     view.dispose();

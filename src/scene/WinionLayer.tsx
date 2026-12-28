@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { Group, Mesh, MeshBasicMaterial } from 'three';
 import { getTeamPalette } from '../engine/constants';
+import { matchRestarted } from './matchRestart';
 import { WINION_MAX_PER_TEAM } from '../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../engine/simulation';
 import { teamOfSlot } from '../engine/teams';
@@ -89,6 +90,7 @@ export function WinionLayer({
   const deathAge = useRef<number[]>(new Array<number>(SLOT_COUNT).fill(-1));
   const lastPos = useRef<[number, number][]>(Array.from({ length: SLOT_COUNT }, (): [number, number] => [0, 0]));
   const clock = useRef(0);
+  const lastTick = useRef(0);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -96,6 +98,12 @@ export function WinionLayer({
     const t = clock.current;
     const state = simulation.getState();
     const lessAnim = gameSettings.getSnapshot().lessAnimation;
+    // A rematch clears the court: last match's Winions did not just die
+    if (matchRestarted(lastTick.current, state.tick)) {
+      wasActive.current.fill(false);
+      deathAge.current.fill(-1);
+    }
+    lastTick.current = state.tick;
 
     for (let slot = 0; slot < SLOT_COUNT; slot++) {
       const r = slotsRef.current[slot];

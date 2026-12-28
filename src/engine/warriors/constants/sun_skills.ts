@@ -44,7 +44,7 @@ export const SOLAR_WIND_SHRINK_MULT = 0.85;
  */
 export const SOLAR_WIND_BURN_SIZE = 0.25;
 
-/** E Sunray: a steerable beam; cooldown starts when Sunray ends (3.0s channel + 5.0s CD = 8.0s cycle) */
+/** E Sunray: a steerable beam; cooldown starts when Sunray ends (2.5s channel + 5.0s CD = 7.5s cycle) */
 export const SUNRAY_COOLDOWN_SEC = 5.0;
 export const SUNRAY_DURATION_SEC = 2.5;
 /** Earliest time (s) after casting Sunray that pressing E again can cancel it */

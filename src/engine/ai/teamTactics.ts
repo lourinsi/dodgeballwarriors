@@ -1,6 +1,5 @@
-import { PLAYER_MAX_X, PLAYER_MIN_X } from '../constants';
 import { aiCourtOf } from '../court';
-import { currentMoveSpeed } from '../movement';
+import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
 import { opponentOf, teammateOf } from '../teams';
 import type { AiDifficulty, FighterState, GameState, PlayerInput, Team } from '../types';
 import { CAT_YARN_PATCH_DEPTH, CAT_YARN_PATCH_HALF_WIDTH } from '../warriors/constants/cat_skills';
@@ -8,13 +7,22 @@ import { HELLFIRE_END_HALF_WIDTH, HELLFIRE_END_SPACING } from '../warriors/const
 import { INK_GLOB_HALF_WIDTH } from '../warriors/constants/hentopius_skills';
 import { SUNRAY_HALF_WIDTH } from '../warriors/constants/sun_skills';
 import {
-  WITCH_RITUAL_CIRCLE_WIDTH_FRAC,
   WITCH_RITUAL_DRAIN_HP,
   witchRitualContains,
+  witchRitualRadius,
 } from '../warriors/constants/witch_skills';
 import { getWarriorDefinition } from '../warriors/registry';
 import { fighterSunrayBeam, sunrayHitsBody } from '../warriors/sunray';
-import { ballXAfter, findActiveCancelerThreat, findActiveExtendingSweepEntity, loadoutOf } from './tactics';
+import {
+  ballXAfter,
+  enemyMudPuddle,
+  enemyYarnPatch,
+  eyeballKnown,
+  findActiveCancelerThreat,
+  findActiveExtendingSweepEntity,
+  loadoutOf,
+  STEALTH_SENSE,
+} from './tactics';
 
 /**
  * 2v2 team play on top of each slot's 1v1 AI (ai/teamView.ts): who to play, and where to stand when
@@ -87,11 +95,8 @@ const CALM_HORIZON_SEC = 0.9;
 const CALM_PAD = 1.0;
 
 /** The Ritual Circle's radius: a skill size, the same on the wider 2v2 court */
-const RITUAL_RADIUS = ((PLAYER_MAX_X - PLAYER_MIN_X) * WITCH_RITUAL_CIRCLE_WIDTH_FRAC) / 2;
+const RITUAL_RADIUS = witchRitualRadius();
 
-function hitsBothHalf(halfWidth: number, self: Readonly<FighterState>): number {
-  return halfWidth + self.radius;
-}
 
 function livingEnemies(state: Readonly<GameState>, team: Team): FighterState[] {
   return state.fighters.filter((f) => f.team !== team && f.hp > 0);
@@ -177,21 +182,30 @@ export function mostUrgentThreat(state: Readonly<GameState>, self: Readonly<Figh
  * enemy beam is up, no God's Hand or Tentacle Slap is coming, no skeleton is on or near us, no Yarn
  * Patch is under us, and we are free to walk. Only then does team positioning move us (the 1v1
  * AI's dodging always comes first). `view` is our 1v1 view (its enemy skills read as the foe team's).
+ * Nor while our own skill has us crawling: a walk would take most of it. A hidden eyeball only counts when we
+ * kept track of it (`difficulty`), and a Hellfire flicked back at us is harmless.
  */
-export function calmFor(state: Readonly<GameState>, view: Readonly<GameState>, self: Readonly<FighterState>): boolean {
+export function calmFor(
+  state: Readonly<GameState>,
+  view: Readonly<GameState>,
+  self: Readonly<FighterState>,
+  difficulty: AiDifficulty = 'normal',
+): boolean {
   if (
     self.statuses.stunned > 0 ||
     self.knockbackTimer > 0 ||
     self.boarBrawlTimer > 0 ||
     self.demzoGulpingSunray ||
     self.jumpTimer > 0 ||
-    self.inMudPuddle
+    self.inMudPuddle ||
+    selfCastSpeedMult(self) < 1
   ) {
     return false;
   }
   const wallHalf = aiCourtOf(state).halfWidth;
   for (const p of state.projectiles) {
-    if (p.ownerTeam === self.team || p.vz === 0 || p.isStuckSword) continue;
+    if (p.ownerTeam === self.team || p.vz === 0 || p.isStuckSword || p.flickedHellfire) continue;
+    if (p.isInvisible === true && !eyeballKnown(view, self.team, p, STEALTH_SENSE[difficulty])) continue;
     const tta = (self.z - p.z) / p.vz;
     if (tta <= -0.05 || tta > CALM_HORIZON_SEC) continue;
     if (Math.abs(ballXAfter(p, tta, 1, wallHalf) - self.x) < self.radius + (p.halfWidth ?? p.radius) + CALM_PAD) return false;
@@ -232,7 +246,7 @@ export function ritualSpotX(state: Readonly<GameState>, self: Readonly<FighterSt
   const running = runningCooldownSec(state, self);
   const canPay = self.hp >= self.maxHp * RITUAL_MIN_HP_FRAC && self.hp > WITCH_RITUAL_DRAIN_HP * 4;
   if (inside && (self.hp < self.maxHp * RITUAL_LEAVE_HP_FRAC || running < RITUAL_MIN_COOLDOWN_SEC / 3)) {
-    return witch.witchRitualX + side * (half + 0.35);
+    return onCourt(state, witch.witchRitualX + side * (half + 0.35), witch.witchRitualX - side * (half + 0.35));
   }
   if (running >= RITUAL_MIN_COOLDOWN_SEC && canPay) {
     return inside ? self.x : witch.witchRitualX + side * Math.max(0, half - 0.35);
@@ -240,9 +254,19 @@ export function ritualSpotX(state: Readonly<GameState>, self: Readonly<FighterSt
   return null;
 }
 
-/** Can one box `half` wide (each side) cover both bodies at x = a and x = b, with a 0.2 margin? */
-function oneBoxCovers(a: number, b: number, half: number): boolean {
-  return Math.abs(a - b) <= 2 * half - 0.4;
+/** `x`, or `other` when `x` is off the lane we can walk */
+function onCourt(state: Readonly<GameState>, x: number, other: number): number {
+  const { playerMinX, playerMaxX } = aiCourtOf(state);
+  return x < playerMinX || x > playerMaxX ? other : x;
+}
+
+/** Where a shot `halfWidth` wide (each side) catches both bodies best, each by 0.2 at least; null: they are too far apart */
+function coversBothAt(a: Readonly<FighterState>, b: Readonly<FighterState>, halfWidth: number): number | null {
+  const reachA = halfWidth + a.radius - 0.2;
+  const reachB = halfWidth + b.radius - 0.2;
+  const from = Math.max(a.x - reachA, b.x - reachB);
+  const to = Math.min(a.x + reachA, b.x + reachB);
+  return from <= to ? (from + to) / 2 : null;
 }
 
 /**
@@ -257,7 +281,8 @@ export function clusterSpotX(state: Readonly<GameState>, self: Readonly<FighterS
   const loadout = loadoutOf(self);
   const classic = state.gameplayMode === 'classic';
   if (loadout.Q === 'ink' && (classic ? self.qCooldown < 0.35 : self.attackTimer < 0.45)) {
-    if (oneBoxCovers(a.x, b.x, hitsBothHalf(INK_GLOB_HALF_WIDTH, a))) return (a.x + b.x) / 2 + ((a.vx + b.vx) / 2) * 0.16;
+    const at = coversBothAt(a, b, INK_GLOB_HALF_WIDTH);
+    if (at !== null) return at + ((a.vx + b.vx) / 2) * 0.16;
   }
   if (loadout.E === 'hellfire_firestorm' && self.ultCooldown <= 0.5 && self.demzoHellfireCastTimer <= 0) {
     // Lined up the way his cast rule wants it, on whichever of the two he plays, and still so STEER_REST off the
@@ -288,9 +313,7 @@ export function sunraySteerX(state: Readonly<GameState>, self: Readonly<FighterS
   const enemies = livingEnemies(state, self.team);
   if (enemies.length < 2) return null;
   if (enemies.some((e) => e.demzoGulpingSunray && e.demzoGulpSunSlot === self.id)) return null;
-  const [a, b] = enemies;
-  if (!oneBoxCovers(a.x, b.x, hitsBothHalf(SUNRAY_HALF_WIDTH, a))) return null;
-  return (a.x + b.x) / 2;
+  return coversBothAt(enemies[0], enemies[1], SUNRAY_HALF_WIDTH);
 }
 
 /**
@@ -332,7 +355,7 @@ export function teamSpotX(
   const other = livingEnemies(state, self.team).find((e) => e !== foe);
   if (other && Math.abs(self.x - other.x) < SECOND_LANE_CLEAR) {
     const side = foe.x === other.x ? (self.x >= other.x ? 1 : -1) : Math.sign(foe.x - other.x);
-    return { x: other.x + side * SECOND_LANE_CLEAR, hold: false };
+    return { x: onCourt(state, other.x + side * SECOND_LANE_CLEAR, other.x - side * SECOND_LANE_CLEAR), hold: false };
   }
   return null;
 }
@@ -362,9 +385,13 @@ export function teamTacticsInput(
     const steer = sunraySteerX(state, self);
     if (steer !== null) return { ...input, moveX: Math.max(-1, Math.min(1, (steer - self.sunrayX) * 2.4)) };
   }
-  if (self.sunrayTimer > 0 || !tune.positioning || !calmFor(state, view, self)) return input;
+  if (self.sunrayTimer > 0 || !tune.positioning || !calmFor(state, view, self, difficulty)) return input;
   const spot = teamSpotX(state, self, foe, input.moveX, difficulty);
   if (spot === null) return input;
+  // Never through an enemy Mud Puddle or Yarn Patch to get there
+  const onTheWay = (p: { a: number; b: number } | null) =>
+    p !== null && Math.max(self.x, spot.x) > p.a && Math.min(self.x, spot.x) < p.b;
+  if (!spot.hold && (onTheWay(enemyMudPuddle(view, self.team)) || onTheWay(enemyYarnPatch(view, self.team)))) return input;
   const moveX = spot.hold ? 0 : steerTo(self.x, spot.x);
   return moveX === input.moveX ? input : { ...input, moveX };
 }

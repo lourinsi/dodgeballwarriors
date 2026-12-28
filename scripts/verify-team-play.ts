@@ -766,7 +766,11 @@ export function verifyTeamWitchRitual(): string {
   close(ritualAllyCostShare(1), 0, 'No speed-up, no cost');
   const allyPeriod = WITCH_RITUAL_DRAIN_SEC / share;
   const periodTicks = Math.ceil((allyPeriod - 1e-6) / DT);
-  assert.ok(WITCH_RITUAL_DURATION_SEC > (150 + 2) * DT, 'The circle outlasts the timeline below');
+  const drainTicks = Math.ceil((WITCH_RITUAL_DRAIN_SEC - 1e-6) / DT);
+  assert.ok(
+    WITCH_RITUAL_DURATION_SEC > (Math.max(periodTicks, drainTicks) + 10 + 30 + periodTicks + 5) * DT,
+    'The circle outlasts the timeline below',
+  );
 
   const { sim, f } = teamRig(['witch', 'cat', 'gods_knight', 'boar']);
   const [witch, cat, ally, boar] = f;
@@ -790,7 +794,9 @@ export function verifyTeamWitchRitual(): string {
   ally.wCooldown = start;
   cat.wCooldown = start;
   const hp = { witch: witch.hp, ally: ally.hp, cat: cat.hp, boar: boar.hp };
-  const ticks = 89;
+  // Long enough for a drain each, and a little of his next one
+  const ticks = Math.ceil(Math.max(allyPeriod, WITCH_RITUAL_DRAIN_SEC) / DT) + 10;
+  assert.ok((ticks * DT) / WITCH_RITUAL_COOLDOWN_MULT < start, 'No cooldown runs out meanwhile');
   const events = stepTicks(sim, ticks);
   const buffed = start - (ticks * DT) / WITCH_RITUAL_COOLDOWN_MULT;
   const normal = start - ticks * DT;

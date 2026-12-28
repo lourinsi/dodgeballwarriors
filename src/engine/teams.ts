@@ -1,4 +1,6 @@
-import type { FighterId, FighterState, MatchFormat, PlayerInput, SlotController, Team } from './types';
+import type { FighterId, FighterState, MatchFormat, PlayerInput, Skeleton, SlotController, Team } from './types';
+import { SKELETON_ENGAGE_RANGE } from './warriors/constants/skelly_belly_skills';
+import { SOLAR_WIND_RADIUS } from './warriors/constants/sun_skills';
 
 /**
  * Team play helpers: fighter slots, lineups, controller routing and enemy picks.
@@ -68,6 +70,23 @@ export function validateTeamLineup(ids: readonly string[]): string[] {
     if (ids[first] === ids[second]) problems.push(`Team ${TEAM_NAMES[team]} has ${ids[first]} twice (a team's two warriors must differ)`);
   });
   return problems;
+}
+
+/**
+ * The fighter slot of `team`'s lead local player, whose card, skill buttons and touch controls a 2v2 shows:
+ * P1's, or P2's once P1 is down while P2 beside them fights on (and where P1 is not on the team). Null when
+ * no local player is.
+ */
+export function leadSlotOf(
+  controllers: readonly SlotController[],
+  team: Team,
+  isDown: (slot: FighterId) => boolean,
+): FighterId | null {
+  const slotOf = (player: SlotController): FighterId | null => TEAM_SLOTS[team].find((slot) => controllers[slot] === player) ?? null;
+  const p1 = slotOf('p1');
+  const p2 = slotOf('p2');
+  if (p1 === null || p2 === null) return p1 ?? p2;
+  return isDown(p1) && !isDown(p2) ? p2 : p1;
 }
 
 /** True when both teams of a 2v2 (slot order) field the same two warriors, in any order: {A, B} vs {A, B} */
@@ -287,6 +306,29 @@ export function shotStrictlyAtTeammate(
   const ally = teammateOf(fighters, caster);
   if (!ally || ally.hp <= 0) return false;
   return shotReachesBody(shot, ally) && !shotReachesBody(shot, caster);
+}
+
+/**
+ * The armed Sun whose Solar Wind acts on an enemy skeleton: its `target`, once it is in his field. 2v2: or
+ * the target's teammate, whose field it is in while the way it walks reaches him too. One strictly after
+ * the teammate neither sets his wind off nor is caught by it, as with shots (shotStrictlyAtTeammate).
+ */
+export function skeletonWindSun(
+  skel: Readonly<Skeleton>,
+  target: Readonly<FighterState>,
+  fighters: readonly FighterState[],
+): FighterState | null {
+  const inField = (sun: Readonly<FighterState>) => {
+    const dx = skel.x - sun.x;
+    const dz = skel.z - sun.z;
+    return sun.sunWindArmed && sun.hp > 0 && dx * dx + dz * dz <= SOLAR_WIND_RADIUS * SOLAR_WIND_RADIUS;
+  };
+  if (inField(target)) return target as FighterState;
+  if (fighters.length <= 2 || skel.latched) return null;
+  const ally = teammateOf(fighters, target);
+  if (!ally || !inField(ally)) return null;
+  const walk = { x: skel.x, z: skel.z, vx: skel.dirX, vz: skel.dirZ, radius: skel.radius + SKELETON_ENGAGE_RANGE };
+  return shotReachesBody(walk, ally) ? ally : null;
 }
 
 /** `demzo` is gulping `sun`'s beam (1v1: any gulp, the only Sun he can face is the one enemy) */

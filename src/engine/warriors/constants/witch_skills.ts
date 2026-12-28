@@ -49,8 +49,13 @@ export const WITCH_RITUAL_CD_SPEED_MULT = 1 / WITCH_RITUAL_COOLDOWN_MULT;
 export const WITCH_RITUAL_DRAIN_SEC = 1.5;
 export const WITCH_RITUAL_DRAIN_HP = 2;
 
+/** The Cursed Ritual Circle's radius: a share of the standard 1v1 lane, the same size on every court (2v2, Deathmatch) */
+export function witchRitualRadius(): number {
+  return ((PLAYER_MAX_X - PLAYER_MIN_X) * WITCH_RITUAL_CIRCLE_WIDTH_FRAC) / 2;
+}
+
 /** Whether a ground position lies inside Witch's active Cursed Ritual Circle. */
 export function witchRitualContains(x: number, z: number, centerX: number, centerZ: number): boolean {
-  const radius = ((PLAYER_MAX_X - PLAYER_MIN_X) * WITCH_RITUAL_CIRCLE_WIDTH_FRAC) / 2;
+  const radius = witchRitualRadius();
   return Math.hypot(x - centerX, z - centerZ) <= radius + 1e-6;
 }

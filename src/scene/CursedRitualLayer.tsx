@@ -1,13 +1,12 @@
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { DoubleSide, type Group, type Mesh, type MeshBasicMaterial, type PointLight } from 'three';
-import { PLAYER_MAX_X, PLAYER_MIN_X } from '../engine/constants';
-import { WITCH_RITUAL_CIRCLE_WIDTH_FRAC, witchRitualContains } from '../engine/warriors/constants/witch_skills';
+import { witchRitualContains, witchRitualRadius } from '../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../engine/simulation';
 import { teammateOf } from '../engine/teams';
 import type { FighterId, FighterState } from '../engine/types';
 
-const RADIUS = ((PLAYER_MAX_X - PLAYER_MIN_X) * WITCH_RITUAL_CIRCLE_WIDTH_FRAC) / 2;
+const RADIUS = witchRitualRadius();
 const FLOOR_ROTATION: [number, number, number] = [-Math.PI / 2, 0, 0];
 const RITUAL_PINK = '#f472d0';
 const RITUAL_RED = '#ff304f';

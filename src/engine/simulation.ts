@@ -17,8 +17,6 @@ import {
   HITSTOP_KO_SEC,
   IMPACT_EFFECT_DURATION_SEC,
   MATCH_DURATION_SEC,
-  PLAYER_MAX_X,
-  PLAYER_MIN_X,
   PROJECTILE_SPAWN_Y,
   SIMULATION_STEP_SEC,
   STANDARD_ATTACK_DAMAGE,
@@ -201,6 +199,7 @@ import {
   GK_PARRY_MAX_HITS,
   GK_SWORD_GROUND_SEC,
   GK_SWORD_SPEED,
+  GK_SWORD_HIT_DAMAGE,
   GK_SWORD_TICK_DAMAGE,
   GK_SWORD_TICK_SEC,
   GODS_HAND_DAMAGE,
@@ -224,12 +223,12 @@ import {
   WINION_RADIUS,
   WINION_SURVIVING_HIT_DEFLECT_DEG,
   WINION_SURVIVING_HIT_DEFLECT_DISTANCE,
-  WITCH_RITUAL_CIRCLE_WIDTH_FRAC,
   WITCH_RITUAL_COOLDOWN_MULT,
   WITCH_RITUAL_DURATION_SEC,
   WITCH_RITUAL_DRAIN_SEC,
   WITCH_RITUAL_DRAIN_HP,
   witchRitualContains,
+  witchRitualRadius,
 } from './warriors/constants/witch_skills';
 import {
   BONE_WALL_DURATION_SEC,
@@ -357,6 +356,7 @@ import {
   courtForMatch,
   getCourtBounds,
   gkSwordStickZ,
+  godsHandPunchX,
   godsHandThrowX,
   interpolateCourtBounds,
   skeletonAscendZ,
@@ -367,6 +367,7 @@ import {
   opponentOf,
   ownerSlotOf,
   shotStrictlyAtTeammate,
+  skeletonWindSun,
   teamAlive,
   teamOfSlot,
   teammateOf,
@@ -914,7 +915,7 @@ function buildFighterHud(
     wGateReason: warrior.secondary?.castGate ? warrior.secondary.castGate(fighter, projectiles, opponent, skeletons) : null,
     wName: warrior.secondary?.name ?? warrior.classicSecondary?.name ?? 'Quick',
     wShortLabel: warrior.secondary?.shortLabel ?? warrior.classicSecondary?.shortLabel ?? 'QUICK',
-    // Max = the cooldown the last cast actually got (1.0s for Fastboy while Active SOS is running)
+    // Max = the cooldown the last cast actually got (QUICK_STEP_SOS_COOLDOWN_SEC for Fastboy while Active SOS is running)
     wMaxCooldown:
       fighter.warriorId === 'fastboy' && fighter.speedOfSoundTimer > 0
         ? QUICK_STEP_SOS_COOLDOWN_SEC
@@ -1645,14 +1646,16 @@ export class GameSimulation {
    * Quick Step goes off: a coin flip on the sim's RNG picks left or right, and `fighter` blinks
    * QUICK_STEP_DODGE_DIST that way (the other way if that would leave the active court bounds,
    * clamped inside). For Fastboy (`borrowed = false`), every enemy skeleton on him is taken to heaven,
-   * W starts its cooldown (1.0s during Active SOS, 4.0s otherwise), a 2.0-radius landing shockwave
+   * W starts its cooldown (QUICK_STEP_SOS_COOLDOWN_SEC during Active SOS, QUICK_STEP_COOLDOWN_SEC otherwise), a 2.0-radius landing shockwave
    * rolls out, and he fires a free Volt Ball (2 dmg during Active SOS, 5 dmg otherwise). For his 2v2
-   * ally (`borrowed = true`), it runs on its own 1.0s cooldown and fires a 2-dmg Volt Ball, with no
-   * shockwave, no skeleton wipe, and no W-slot mutation.
+   * ally (`borrowed = true`), it runs on its own QUICK_STEP_SOS_COOLDOWN_SEC cooldown and fires a 2-dmg Volt Ball, with no
+   * shockwave, no skeleton wipe (the ones on them only lose their grip: quickStepSlipsSkeletons), and no
+   * W-slot mutation.
    */
   private triggerQuickStep(fighter: FighterState, shots: readonly Projectile[], borrowed = false): void {
     const fromX = fighter.x;
-    if (!borrowed) this.quickStepClearsSkeletons(fighter);
+    if (borrowed) this.quickStepSlipsSkeletons(fighter);
+    else this.quickStepClearsSkeletons(fighter);
     let dir = this.nextRandom() < 0.5 ? -1 : 1;
     const landX = fromX + dir * QUICK_STEP_DODGE_DIST;
     const { playerMinX, playerMaxX } = getCourtBounds(this.state);
@@ -1716,6 +1719,21 @@ export class GameSimulation {
         this.emit({ type: 'quick_step_zap', team: wave.ownerTeam, x: skel.x, z: skel.z, fromX: wave.x, fromZ: wave.z });
         this.ascendSkeleton(skel);
       }
+    }
+  }
+
+  /**
+   * A borrowed Quick Step (2v2) slips the grip of every enemy skeleton latched onto `fighter` or queued for
+   * one of their slots, as a Cat Leap does: none dies, each lets go and marches on (or chases again), free
+   * to latch on once more. Without it a blink of QUICK_STEP_DODGE_DIST, shorter than
+   * SKELETON_LATCH_BREAK_DIST, would land them still held. No RNG draw.
+   */
+  private quickStepSlipsSkeletons(fighter: FighterState): void {
+    for (const skel of this.state.skeletons) {
+      if (!skel.active || skel.ownerTeam === fighter.team || !this.skeletonTargets(skel, fighter)) continue;
+      if (!(skel.latched ? skel.latchTargetId === 0 : skel.frontSlot === 'queue')) continue;
+      const owner = this.state.fighters[ownerSlotOf(skel)];
+      this.releaseSkeletonLatch(skel, owner.facingZ, skel.revived || requiemInEffect(owner));
     }
   }
 
@@ -2194,8 +2212,11 @@ export class GameSimulation {
       mudPuddles: s.mudPuddles.map((m) => ({ ...m })),
       quickStepWaves: s.quickStepWaves.map((w) => ({ ...w })),
       ...(this.deathmatch ? { deathmatch: true } : {}),
-      ...(this.deathmatchActive ? { deathmatchActive: true } : {}),
-      ...(this.deathmatchShrinkProgress > 0 ? { deathmatchShrinkProgress: this.deathmatchShrinkProgress } : {}),
+      // (with its progress from the first tick on, 0 included: a court that has yet to shrink is not a shrunk one)
+      ...(this.deathmatchActive ? { deathmatchActive: true, deathmatchShrinkProgress: this.deathmatchShrinkProgress } : {}),
+      ...(this.catLeapDodgedAttacks.some((dodged) => dodged.size > 0)
+        ? { catLeapDodged: this.catLeapDodgedAttacks.map((dodged) => [...dodged]) }
+        : {}),
       impacts: s.impacts.map((imp) => ({ ...imp })),
       lastInputs: this.lastInputs.map((input) => ({ ...input, taunt: null })),
     };
@@ -2230,11 +2251,21 @@ export class GameSimulation {
     const fighterCount = fighters.length;
     this.deathmatch = snapshot.deathmatch === true;
     this.deathmatchActive = snapshot.deathmatchActive === true;
-    this.deathmatchShrinkProgress = snapshot.deathmatchShrinkProgress ?? (this.deathmatchActive ? 1 : 0);
+    this.deathmatchShrinkProgress = snapshot.deathmatchShrinkProgress ?? 0;
     this.warriorIds = fighters.map((f) => f.warriorId);
     this.sizePerFighterState();
-    // (a tick replayed from here blinks afresh)
+    // What only lives within a tick starts clean (a tick replayed from here blinks, gulps and ticks afresh)...
     this.blinkedAtTick.fill(-1);
+    this.gulpEndedAtTick.fill(-1);
+    this.pendingSunrayTicks.fill(0);
+    this.pendingKnockouts = [];
+    // ...and what lasts a Cat Leap follows the leap: past its top its Yarn is thrown (updateJumpArc), and
+    // each attack it already dodged has paid its heal
+    for (let slot = 0; slot < fighterCount; slot++) {
+      const { jumpTimer, jumpDuration } = fighters[slot];
+      this.catLeapApexThrown[slot] = jumpTimer > 0 && jumpDuration > 0 && 1 - jumpTimer / jumpDuration >= 0.5;
+      this.catLeapDodgedAttacks[slot] = new Set(snapshot.catLeapDodged?.[slot]);
+    }
     this.gameplayMode = snapshot.combatMode;
     for (const f of fighters) {
       f.loadout = createFighterLoadout(f.warriorId, this.gameplayMode);
@@ -2654,7 +2685,7 @@ export class GameSimulation {
     this.emit({ type: 'stun', team: target.team, x, z, duration: durationSec, stunned: true });
   }
 
-  /** Hentopius Ink glob (a wide U-shaped splash): on hit deals 1 + the target's Ink stacks, then adds a stack */
+  /** Hentopius Ink glob (a wide U-shaped splash): on hit deals INK_BASE_DAMAGE + the target's Ink stacks, then adds a stack */
   public spawnInkGlob(fighter: FighterState): Projectile {
     return this.spawnProjectile(fighter, {
       damage: INK_BASE_DAMAGE,
@@ -2928,9 +2959,22 @@ export class GameSimulation {
     this.state.courtBounds = this.court;
 
     const { halfWidth, halfLength, playerMinX, playerMaxX, p1BaselineZ, p2BaselineZ } = this.court;
+    const patchMaxX = Math.max(0, halfWidth - CAT_YARN_PATCH_HALF_WIDTH);
+    const ritualRadius = witchRitualRadius();
 
     for (const fighter of this.state.fighters) {
       fighter.x = clamp(fighter.x, playerMinX, playerMaxX);
+      // The spots their skills hold on the floor come in with it, each kept inside as it was placed
+      if (fighter.yarnLobTimer > 0 || fighter.yarnPatchTimer > 0) {
+        fighter.yarnPatchX = clamp(fighter.yarnPatchX, -patchMaxX, patchMaxX);
+        fighter.yarnPatchZ = clamp(fighter.yarnPatchZ, p2BaselineZ, p1BaselineZ);
+        fighter.yarnLobFromX = clamp(fighter.yarnLobFromX, playerMinX, playerMaxX);
+        fighter.yarnLobFromZ = clamp(fighter.yarnLobFromZ, p2BaselineZ, p1BaselineZ);
+      }
+      if (fighter.witchRitualActive) {
+        fighter.witchRitualX = clamp(fighter.witchRitualX, playerMinX + ritualRadius, playerMaxX - ritualRadius);
+        fighter.witchRitualZ = clamp(fighter.witchRitualZ, p2BaselineZ, p1BaselineZ);
+      }
       if (fighter.sunrayTimer > 0) {
         fighter.sunrayX = clamp(fighter.sunrayX, playerMinX, playerMaxX);
       }
@@ -2953,8 +2997,17 @@ export class GameSimulation {
 
     for (const wall of this.state.boneWalls) {
       if (!wall.active) continue;
+      const fromX = wall.x;
+      const fromZ = wall.z;
       wall.x = clamp(wall.x, playerMinX, playerMaxX);
       wall.z = boneWallLineZ(wall.ownerTeam, undefined, p1BaselineZ);
+      if (wall.x === fromX && wall.z === fromZ) continue;
+      // A Sacred Sword stuck in its bones moves with them
+      for (const proj of this.state.projectiles) {
+        if (proj.stuckWallId !== wall.id) continue;
+        proj.x += wall.x - fromX;
+        proj.z += wall.z - fromZ;
+      }
     }
 
     for (const skel of this.state.skeletons) {
@@ -2972,6 +3025,28 @@ export class GameSimulation {
     for (const puddle of this.state.mudPuddles) {
       puddle.x = clamp(puddle.x, -halfWidth, halfWidth);
       puddle.z = clamp(puddle.z, p2BaselineZ, p1BaselineZ);
+    }
+
+    // A Skeleton still hopping lands inside too, wherever its arc started
+    const hopMaxX = halfWidth - SKELETON_RADIUS;
+    for (const bounce of this.state.skellyBounces) {
+      bounce.x = clamp(bounce.x, -hopMaxX, hopMaxX);
+      bounce.z = clamp(bounce.z, p2BaselineZ, p1BaselineZ);
+      bounce.fromX = clamp(bounce.fromX, -halfWidth, halfWidth);
+      bounce.fromZ = clamp(bounce.fromZ, p2BaselineZ, p1BaselineZ);
+    }
+
+    for (const wave of this.state.quickStepWaves) {
+      wave.x = clamp(wave.x, playerMinX, playerMaxX);
+      wave.z = clamp(wave.z, p2BaselineZ, p1BaselineZ);
+    }
+
+    // A God's Hand still falling: its locked spot is on this court, a punch still at its edge
+    for (const entity of this.skillEntities.getEntities()) {
+      if (entity.skillId !== 'gods_hand' || entity.state !== 'startup') continue;
+      const edge = Number(entity.data.edge ?? 0);
+      entity.position.x = edge === 0 ? clamp(entity.position.x, playerMinX, playerMaxX) : edge * godsHandPunchX(this.court);
+      entity.position.z = clamp(entity.position.z, p2BaselineZ, p1BaselineZ);
     }
 
     for (const proj of this.state.projectiles) {
@@ -3889,9 +3964,11 @@ export class GameSimulation {
     for (const foe of this.enemiesOf(fighter.team)) {
       if (foe.sunrayTimer > 0 && foe.hp > 0) {
         const zone = this.virtualFlickBoundingCircle(fighter);
+        // (the beam as it is, cut short by a Winion, a Bone Wall or a Demzo gulping it: one that stops
+        // before him is nothing to flick)
         if (
           sunrayHitsBody(
-            sunrayLaneBeam(foe, foe.sunrayX, this.court),
+            fighterSunrayBeam(foe, this.sunrayGulpedBy(foe) ?? undefined, this.court.halfWidth, this.court),
             zone.x,
             zone.z,
             zone.radius,
@@ -4211,7 +4288,9 @@ export class GameSimulation {
       proj.tickTimer = 0;
     }
     if (proj.isSword) {
+      // A fresh throw, back the other way: its plant and its full first hit are ahead of it again
       proj.remainingPlants = 1;
+      proj.damage = GK_SWORD_HIT_DAMAGE;
       proj.stuckWallId = undefined;
       proj.boneWallPassedId = undefined;
     }
@@ -4333,7 +4412,9 @@ export class GameSimulation {
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
     if (proj.wallTickTimer !== undefined) proj.wallTickTimer = 0;
     if (proj.isSword) {
+      // (a fresh throw, back the other way, as in flickProjectile)
       proj.remainingPlants = 1;
+      proj.damage = GK_SWORD_HIT_DAMAGE;
       proj.stuckWallId = undefined;
     }
     // Parried for a side whose Requiem is in effect (2v2: an enemy shot Skelly Belly's teammate parries):
@@ -4708,11 +4789,12 @@ export class GameSimulation {
    * updateHellfireSpread), so it still widens to its full shape if it gets through;
    * planted swords are not flying and stay put. Everything inside also shrinks, and burns up
    * past the burn threshold: returns true then (the caller drops it; a Skeleton Ball's Skeleton
-   * pops out there, and a Requiem-boosted shot's Skeleton too).
+   * pops out there, and a Requiem-boosted shot's Skeleton too). A Flicked Hellfire column is
+   * harmless, so it neither sets the wind off nor is caught by it.
    */
   private applySolarWind(proj: Projectile, dt: number): boolean {
     const sun = this.state.fighters.length > 2 ? this.solarWindSunFor(proj) : this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
-    if (!sun || !sun.sunWindArmed || sun.hp <= 0 || proj.isStuckSword) {
+    if (!sun || !sun.sunWindArmed || sun.hp <= 0 || proj.isStuckSword || proj.flickedHellfire) {
       this.releaseFromWind(proj);
       return false;
     }
@@ -4990,6 +5072,8 @@ export class GameSimulation {
     if (this.state.status !== 'playing') return;
     // Landed on an enemy under a Skelly Belly teammate's Requiem: 1 Skeleton for him (once a cast)
     this.payGodsHandRequiem(gk, entity, true, impactX, entity.position.z);
+    // 2v2: the slam itself knocked them out. No stun, and no throw left waiting on a fallen fighter
+    if (hitTarget.hp <= 0) return;
     if (GODS_HAND_STUN_ENABLED) {
       this.stun(hitTarget, GODS_HAND_STUN_SEC, hitTarget.x, hitTarget.z);
     }
@@ -5657,7 +5741,7 @@ export class GameSimulation {
       return;
     }
     fighter.speedOfSoundTimer = Math.min(held, SOS_CHANNEL_MAX_SEC);
-    // Entering Active SOS clamps any remaining Quick Step cooldown down to 1.0s (<= 1.0s stays untouched)
+    // Entering Active SOS clamps any remaining Quick Step cooldown down to QUICK_STEP_SOS_COOLDOWN_SEC (a shorter one stays untouched)
     if (fighter.warriorId === 'fastboy') {
       if (fighter.wCooldown > QUICK_STEP_SOS_COOLDOWN_SEC) {
         fighter.wCooldown = QUICK_STEP_SOS_COOLDOWN_SEC;
@@ -5933,8 +6017,8 @@ export class GameSimulation {
   /** Witch E: place a persistent Cursed Ritual Circle; the caller starts its cooldown on cast. */
   public castWitchRitual(witch: FighterState): boolean {
     if (witch.ultCooldown > 0 || witch.jumpTimer > 0 || witch.hp <= 0) return false;
-    // The circle is a skill size: the same on the wider 2v2 court (its fraction is of the 1v1 lane)
-    const radius = ((PLAYER_MAX_X - PLAYER_MIN_X) * WITCH_RITUAL_CIRCLE_WIDTH_FRAC) / 2;
+    // The circle is a skill size: the same on every court (its fraction is of the 1v1 lane)
+    const radius = witchRitualRadius();
     witch.witchRitualActive = true;
     witch.witchRitualX = clamp(witch.x, this.court.playerMinX + radius, this.court.playerMaxX - radius);
     witch.witchRitualZ = witch.z;
@@ -6119,6 +6203,8 @@ export class GameSimulation {
           if (Math.abs(proj.x) > limit && Math.sign(proj.x) === Math.sign(proj.vx)) {
             proj.x = Math.sign(proj.x) * limit;
             proj.vx = -proj.vx;
+            // In a Solar Wind: it bends the ball on its way off the wall, never back into it
+            if (proj.windSide !== undefined) proj.windSide = proj.windSide === 1 ? -1 : 1;
             proj.flickBounces -= 1;
             this.emit({ type: 'wall_bounce', team: proj.ownerTeam, x: proj.x, z: proj.z });
           }
@@ -6168,6 +6254,9 @@ export class GameSimulation {
       const abilityId = getAbilityId(proj);
       const isHellfire = abilityId === 'hellfire';
       const isSword = abilityId === 'gk_sword';
+      // A Flicked Hellfire column burned its flicker and is spent: it flies back through Bone Walls,
+      // Skeletons and Winions without touching any of them, as it does over Skull Markers
+      const harmless = proj.flickedHellfire === true;
 
       if (proj.isStealthEyeball) this.updateEyeballStealth(proj, target, dt);
 
@@ -6175,7 +6264,7 @@ export class GameSimulation {
       // Ink on the wall amplifies each hit, +1 per stack, before it is weighed against its HP)
       let blockingWall: BoneWall | null = null;
       let wallStopsProjectile = false;
-      if (!proj.isStuckSword && proj.stuckWallId === undefined) {
+      if (!harmless && !proj.isStuckSword && proj.stuckWallId === undefined) {
         for (const bw of this.state.boneWalls) {
           if (!bw.active || bw.ownerTeam !== targetTeam || proj.boneWallPassedId === bw.id) continue;
           const projHalfW = proj.halfWidth ?? proj.radius;
@@ -6199,7 +6288,7 @@ export class GameSimulation {
       // GK Sword passing through alive skeletons sends them straight to heaven.
       const travelDirZ = Math.sign(proj.vz);
       for (const skel of this.state.skeletons) {
-        if (!skel.active || skel.ownerTeam !== targetTeam) continue;
+        if (harmless || !skel.active || skel.ownerTeam !== targetTeam) continue;
         if (blockingWall && wallStopsProjectile && travelDirZ !== 0 && (skel.z - blockingWall.z) * travelDirZ > 0.05) {
           continue;
         }
@@ -6328,7 +6417,7 @@ export class GameSimulation {
       // touch; mitigation hooks enforce centralized damage/size reduction immunities.
       let absorbed = false;
       for (const guard of this.state.winions) {
-        if (!guard.active || guard.ownerTeam !== targetTeam) continue;
+        if (harmless || !guard.active || guard.ownerTeam !== targetTeam) continue;
         if (!this.projectileTouches(proj, guard.x, guard.z, guard.radius)) continue;
         if (!this.hitGuard.tryAcquire(this.state.tick, proj.id, guard.id, 'winion_hit')) continue;
         this.killWinion(guard);
@@ -7591,16 +7680,15 @@ export class GameSimulation {
 
   /**
    * An enemy Solar Wind crawls a skeleton inside its field to SOLAR_WIND_SPEED_MULT of its speed
-   * (no damage). Armed, it is set off by a skeleton walking in, as by a ball. Returns the multiplier.
+   * (no damage). Armed, it is set off by a skeleton walking in, as by a ball (2v2: one after his teammate
+   * whose way reaches him too: skeletonWindSun). Returns the multiplier.
    */
   private skeletonWindMult(skel: Skeleton, target: FighterState, dt: number): number {
-    if (!target.sunWindArmed || target.hp <= 0) return 1;
-    const dx = skel.x - target.x;
-    const dz = skel.z - target.z;
-    if (dx * dx + dz * dz > SOLAR_WIND_RADIUS * SOLAR_WIND_RADIUS) return 1;
-    if (target.sunWindTimer <= 0) {
-      target.sunWindTimer = SOLAR_WIND_DURATION_SEC;
-      this.emit({ type: 'solar_wind', team: target.team, x: target.x, z: target.z });
+    const sun = skeletonWindSun(skel, target, this.state.fighters);
+    if (!sun) return 1;
+    if (sun.sunWindTimer <= 0) {
+      sun.sunWindTimer = SOLAR_WIND_DURATION_SEC;
+      this.emit({ type: 'solar_wind', team: sun.team, x: sun.x, z: sun.z });
     }
     skel.windShrinkTimer += dt;
     while (skel.windShrinkTimer >= SOLAR_WIND_SHRINK_SEC - 1e-6) {

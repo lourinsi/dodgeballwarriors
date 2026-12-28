@@ -68,7 +68,8 @@ export interface MatchNetLink {
   canPredict(): boolean;
   /** Guest: own predicted x from about one round trip ago (NaN if unknown) */
   pastPredictedX(): number;
-  recordPredictedX(x: number): void;
+  /** Guest: own predicted x after a tick that ended `agoSec` ago (a frame may step several) */
+  recordPredictedX(x: number, agoSec: number): void;
   shiftPredictedX(dx: number): void;
 }
 
@@ -629,8 +630,8 @@ export class GameSession {
     this.input.setLocalTeam(localTeam);
     this.playerRandom = false;
     this.roster = localTeam === 0 ? [myPick, DEFAULT_WARRIOR_ID] : [DEFAULT_WARRIOR_ID, myPick];
-    // A 2v2 or Deathmatch backdrop becomes a standard 1v1 match for the room
-    if (this.simulation.getState().fighters.length !== 2 || this.simulation.isDeathmatch()) this.restart(this.flow.phase);
+    // The backdrop becomes the room's standard 1v1: no 2v2, no Deathmatch, no offline opponent left on stage
+    this.restart(this.flow.phase);
     this.notifyRoster();
   };
 
@@ -718,7 +719,11 @@ export class GameSession {
     const canPause = this.flow.phase === 'countdown' || this.flow.phase === 'playing';
     const next = paused && canPause;
     if (next === this.flow.paused) return;
-    if (!this.netLink) this.accumulatorSec = 0;
+    if (!this.netLink) {
+      this.accumulatorSec = 0;
+      // A key tapped behind the pause menu is not a move
+      this.input.dropLatches();
+    }
     this.setFlow({ ...this.flow, paused: next });
   };
 
@@ -809,6 +814,7 @@ export class GameSession {
     this.hudEmitAccumulatorSec = 0;
     this.guestAuthPhase = null;
     this.guestExtrapolatedSec = 0;
+    this.input.dropLatches();
     this.publishHudSnapshot();
     if (rosterChanged) this.notifyRoster();
     this.setFlow({ phase, paused: false });
@@ -852,8 +858,10 @@ export class GameSession {
     let stepped = false;
     while (this.accumulatorSec >= SIMULATION_STEP_SEC) {
       const liveBefore = this.simulation.getState();
-      // Only consume latched player inputs when combat is live (not frozen in hitstop)
+      // Only consume latched player inputs when combat is live: a tap in hitstop waits for its end, one
+      // before the fight (menus, countdown) or after it counts for nothing
       if (liveBefore.hitstopTimer > 0 || liveBefore.phase !== 'playing') {
+        if (liveBefore.phase !== 'playing') this.input.dropLatches();
         this.simulation.stepWithInputs(idleInputs(liveBefore.fighters.length), SIMULATION_STEP_SEC);
       } else {
         const inputs = this.input.sampleInputs(liveBefore);
@@ -953,30 +961,27 @@ export class GameSession {
       if (live.phase === 'playing' && live.hitstopTimer <= 0) {
         const local = this.input.sampleInputs(live)[localTeam];
         net.sendLocalInput(local);
-        const acked = this.simulation.getLastInputs();
         const me = live.fighters[localTeam];
+        const predictedLocal = this.extrapolatedInput(localTeam);
         // A channeling Sun steers her beam with moveX: leave that to the host
-        const predictedLocal: PlayerInput = {
-          ...acked[localTeam],
-          taunt: null,
-          moveX: me.sunrayTimer > 0 ? acked[localTeam].moveX : local.moveX,
-        };
-        const predictedRemote: PlayerInput = { ...acked[remoteTeam], taunt: null };
+        if (me.sunrayTimer <= 0) predictedLocal.moveX = local.moveX;
+        const predictedRemote = this.extrapolatedInput(remoteTeam);
         this.simulation.stepWithInputs(
           localTeam === 0 ? [predictedLocal, predictedRemote] : [predictedRemote, predictedLocal],
           SIMULATION_STEP_SEC,
         );
       } else {
+        if (live.phase !== 'playing') this.input.dropLatches();
         this.simulation.stepWithInputs(
           [createEmptyPlayerInput(), createEmptyPlayerInput()],
           SIMULATION_STEP_SEC,
         );
       }
+      this.accumulatorSec -= SIMULATION_STEP_SEC;
       if (matchLive) {
-        net.recordPredictedX(this.simulation.getState().fighters[localTeam].x);
+        net.recordPredictedX(this.simulation.getState().fighters[localTeam].x, this.accumulatorSec);
         this.guestExtrapolatedSec += SIMULATION_STEP_SEC;
       }
-      this.accumulatorSec -= SIMULATION_STEP_SEC;
       stepped = true;
     }
 
@@ -1003,6 +1008,16 @@ export class GameSession {
       this.hudEmitAccumulatorSec = 0;
       this.publishHudSnapshot();
     }
+  }
+
+  /**
+   * Online guest: what `team` most likely does until the next snapshot. Its movement goes on; a Q / W / E press
+   * was the host's to answer already, so only a held Speed of Sound charge keeps its key down.
+   */
+  private extrapolatedInput(team: Team): PlayerInput {
+    const acked = this.simulation.getLastInputs()[team];
+    const channeling = this.simulation.getState().fighters[team].sosChanneling;
+    return { ...createEmptyPlayerInput(), moveX: acked.moveX, ult: acked.ult && channeling };
   }
 
   private emitSimEvents(events: readonly SimEvent[]): void {

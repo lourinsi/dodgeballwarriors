@@ -186,6 +186,7 @@ export function duelView(
 
   return {
     ...state,
+    match: fighters,
     fighters: viewFighters,
     fightersHud,
     fighterHooks,

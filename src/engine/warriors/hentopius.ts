@@ -80,12 +80,12 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
 
 /**
  * Hentopius - the smug ink-stacking octopus. (Numbers come from hentopius_skills.ts.)
- *  Q Ink (3.0s): 3-splash burst (each 1.7 wide); each deals 5 + the target's Ink stacks, then adds one
+ *  Q Ink: 3-splash burst (each 1.7 wide); each deals 5 + the target's Ink stacks, then adds one
  *    (permanent, max 10: up to 15 dmg a glob). Ink amplifies every enemy hit on the inked
  *    fighter by +1 per stack (in a 2v2 his teammate's too; himself included if he gets inked),
- *    and slows them 15% per stack (max 50%), for good.
- *  W Flick (5.0s from cast): a 0.25s C-curve sweep that flicks back everything entering it.
- *  E Tentacle Slap (4.0s after): thrust down his lane, which follows him until it lands (15 dmg),
+ *    and slows them 18% per stack (max 50%), for good.
+ *  W Flick (4.5s from cast): a 0.25s C-curve sweep that flicks back everything entering it.
+ *  E Tentacle Slap (cooldown after it): thrust down his lane, which follows him until it lands (12 dmg),
  *    then a fixed-length sweep toward where the enemy is when it lands (5 dmg).
  */
 export const HENTOPIUS_WARRIOR: WarriorDefinition = {

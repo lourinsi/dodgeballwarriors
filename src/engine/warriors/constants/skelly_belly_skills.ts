@@ -69,7 +69,7 @@ export const SKELETON_ASCEND_Z = 6.75;
  * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along the court against its travel.
  */
 export const SKELLY_BALL_COOLDOWN_SEC = 1.0;
-export const SKELLY_BALL_SPEED = 7.0;
+export const SKELLY_BALL_SPEED = 7.5;
 /** The standard ball's size (STANDARD_ATTACK_RADIUS), hitbox and drawn ball alike */
 export const SKELLY_BALL_RADIUS = STANDARD_ATTACK_RADIUS;
 export const SKELLY_BALL_DAMAGE = 15;
@@ -175,17 +175,17 @@ export const SKELETON_LATCH_BREAK_DIST = 2.15;
  * like on a fighter (+1 dmg per stack), and a Hellfire column leaves it burning once it has passed.
  * Enemy skeletons can't walk through it: they latch onto it and hack at it (SKELETON_DAMAGE a swing).
  */
-export const BONE_WALL_COOLDOWN_SEC = 6.0;
-export const BONE_WALL_MAX_HP = 18;
+export const BONE_WALL_COOLDOWN_SEC = 7.0;
+export const BONE_WALL_MAX_HP = 15;
 /** Extra Bone Wall HP in a 2v2 (Auto or Classic); none in a 1v1 */
-export const BONE_WALL_HP_BONUS = 2;
+export const BONE_WALL_HP_BONUS = 3;
 /**
  * Skeletons a breaking or expiring Bone Wall spawns: W-credited and marching forward like a Q one (its
  * HP and SKELETON_MAX_HITS, counted toward the cap, latching the enemy fighter first), but it never
  * leaves a Skull Marker: killed, crumbled, touched by a Divine Aegis or past the far baseline, it is
  * taken to heaven (Skeleton.noSkull)
  */
-export const BONE_WALL_SPAWN_SKELETONS = 2;
+export const BONE_WALL_SPAWN_SKELETONS = 1;
 export const BONE_WALL_DURATION_SEC = 3.0;
 /**
  * It always rises on one fixed line across the court, wherever he stands: this far in front of where a
@@ -240,8 +240,8 @@ export const BONE_WALL_SURVIVING_HIT_DEFLECT_DEG = 35;
  */
 export const REQUIEM_COOLDOWN_SEC = 1.0;
 export const REQUIEM_REVIVE_INTERVAL_SEC = 0.5;
-export const REQUIEM_SKELETON_SPEED_MULT = 1.5;
-export const REQUIEM_QW_UNLOCK_SEC = 1.0;
+export const REQUIEM_SKELETON_SPEED_MULT = 1.25;
+export const REQUIEM_QW_UNLOCK_SEC = 0.5;
 export const REQUIEM_SPEED_MULT = 0.5;
 /**
  * ...and his side's one Requiem spawner pops 1 Skeleton every this long while Requiem is in effect

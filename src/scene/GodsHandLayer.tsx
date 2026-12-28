@@ -104,15 +104,16 @@ function GauntletFist() {
  */
 /**
  * The enemy a God's Hand works on: the only one in a 1v1; in a 2v2 the enemy of its caster nearest
- * the hand (the one it is punching or throwing)
+ * the hand (the one it is punching or throwing), a downed one only when nobody is left standing
  */
 function handTarget(fighters: readonly FighterState[], ownerId: number, x: number, z: number): FighterState {
   const ownerTeam = teamOfSlot(ownerId);
   if (fighters.length <= 2) return fighters[ownerTeam === 0 ? 1 : 0];
   let best = fighters[ownerTeam === 0 ? 1 : 0];
   let bestD2 = Infinity;
+  const standing = fighters.some((f) => f.team !== ownerTeam && f.hp > 0);
   for (const f of fighters) {
-    if (f.team === ownerTeam) continue;
+    if (f.team === ownerTeam || (standing && f.hp <= 0)) continue;
     const d2 = (f.x - x) * (f.x - x) + (f.z - z) * (f.z - z);
     if (d2 < bestD2) {
       bestD2 = d2;

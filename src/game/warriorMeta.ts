@@ -2,7 +2,7 @@ import type { AttackType } from '../engine/types';
 import { BOAR_MUD_PUDDLE_SLOW_MULT, BOAR_RAGE_SIZE_MULT, IRON_HIDE_UP_MOVE_MULT } from '../engine/warriors/constants/boar_skills';
 import { CAT_LEAP_DODGE_HEAL } from '../engine/warriors/constants/cat_skills';
 import { GK_PARRY_MAX_HITS, GODS_HAND_STUN_SEC } from '../engine/warriors/constants/gods_knight_skills';
-import { FLICK_SIZE_MULT, INK_BURST_COUNT, INK_SLOW_PER_STACK } from '../engine/warriors/constants/hentopius_skills';
+import { FLICK_SIZE_MULT, INK_BURST_COUNT, INK_MAX_SLOW, INK_MAX_STACKS, INK_SLOW_PER_STACK } from '../engine/warriors/constants/hentopius_skills';
 import {
   BONE_WALL_HP_BONUS,
   BONE_WALL_MAX_HP,
@@ -98,7 +98,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     speedLabel: 'Medium',
     role: ROLE_CONTROL,
     blurbs: {
-      q: `${INK_BURST_COUNT} big U-shaped ink splashes. Every stain: +1 dmg to every hit, and ${Math.round(INK_SLOW_PER_STACK * 100)}% slower legs.`,
+      q: `${INK_BURST_COUNT} big U-shaped ink splashes. Every stain (max ${INK_MAX_STACKS}): +1 dmg to every hit, and ${Math.round(INK_SLOW_PER_STACK * 100)}% slower legs (max ${Math.round(INK_MAX_SLOW * 100)}%).`,
       w: (FLICK_SIZE_MULT as number) > 1 ? 'Flicks the next hit back bigger & faster.' : 'Flicks the next hit right back faster.',
       e: 'Giant tentacle slaps down the lane, then sweeps sideways.',
     },

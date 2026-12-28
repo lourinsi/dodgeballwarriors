@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore, type CSSProperties } from 'react';
 import { MATCH_DURATION_SEC, getTeamPalette } from '../engine/constants';
+import { DEATHMATCH_OVERTIME_DURATION_SEC } from '../engine/deathmatch';
 import { TEAM_SLOTS } from '../engine/teams';
 import type { FighterState, GameStateSnapshot, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
@@ -11,6 +12,12 @@ import { blurOnClick } from './controls';
 function formatDuration(totalSec: number): string {
   const clamped = Math.max(0, Math.round(totalSec));
   return `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, '0')}`;
+}
+
+/** How long the fight went on: a Deathmatch's overtime runs its own clock after the full regulation */
+function matchElapsedSec(snapshot: GameStateSnapshot): number {
+  const clock = snapshot.deathmatchActive ? MATCH_DURATION_SEC + DEATHMATCH_OVERTIME_DURATION_SEC : MATCH_DURATION_SEC;
+  return clock - snapshot.timeRemaining;
 }
 
 const CONFETTI_COLORS = ['#facc15', '#38bdf8', '#f43f5e', '#a78bfa', '#34d399', '#fb923c'];
@@ -288,7 +295,7 @@ function TeamMatchEndScreen({
       {!lessAnimation && !defeat && <Confetti />}
       <div className="end-screen-in flex h-full flex-col items-center justify-center gap-2 px-4">
         <span className="end-chip">
-          ⏱ {snapshot.status === 'ko' ? 'Knockout' : 'Time up'} · 2v2 · {formatDuration(MATCH_DURATION_SEC - snapshot.timeRemaining)}
+          ⏱ {snapshot.status === 'ko' ? 'Knockout' : 'Time up'} · 2v2 · {formatDuration(matchElapsedSec(snapshot))}
         </span>
 
         <div className="end-ribbon relative w-full max-w-[340px]" style={{ ['--ribbon' as string]: ribbonColor, ['--ribbon-dark' as string]: ribbonDark }}>
@@ -420,7 +427,7 @@ export function MatchEndScreen({
       <div className="end-screen-in flex h-full flex-col items-center justify-center gap-2 px-4">
         {/* Result chip */}
         <span className="end-chip">
-          ⏱ {snapshot.status === 'ko' ? 'Knockout' : 'Time up'} · {formatDuration(MATCH_DURATION_SEC - snapshot.timeRemaining)}
+          ⏱ {snapshot.status === 'ko' ? 'Knockout' : 'Time up'} · {formatDuration(matchElapsedSec(snapshot))}
         </span>
 
         {/* Ribbon banner */}

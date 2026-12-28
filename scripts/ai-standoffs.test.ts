@@ -2,31 +2,47 @@ import assert from 'node:assert/strict';
 import { computeAiInput, computeTeacherAiInput } from '../src/engine/ai';
 import { getTrainedNet } from '../src/engine/ai/policyNet';
 import {
+  ballArrivalSec,
   besidePatchX,
   classicReloadX,
+  clockRead,
+  godsHandPlan,
   hasInitiative,
   laneInTheWay,
   mudPuddleExitX,
   OPENING_SEC,
   pennedIn,
+  plantedSwordReach,
   siphonReadyIn,
+  sweptLane,
+  swordHerdX,
   yarnPatchExitX,
   type BallLanes,
 } from '../src/engine/ai/tactics';
 import { TEAM_SPREAD, teamTacticsInput } from '../src/engine/ai/teamTactics';
 import { computeSlotAiInput, teamAiView } from '../src/engine/ai/teamView';
 import { FIGHTER_RADIUS, MATCH_DURATION_SEC, PLAYER_MAX_X, PLAYER_MIN_X, SIMULATION_STEP_SEC } from '../src/engine/constants';
+import { gkSwordStickZ } from '../src/engine/deathmatch';
 import { GameSimulation } from '../src/engine/simulation';
 import {
   createEmptyPlayerInput,
   type AiDifficulty,
   type FighterState,
   type GameplayMode,
+  type GameState,
   type PlayerInput,
+  type Projectile,
   type Team,
 } from '../src/engine/types';
 import { CAT_YARN_PATCH_DURATION_SEC, CAT_YARN_PATCH_HALF_WIDTH } from '../src/engine/warriors/constants/cat_skills';
-import { DEMZO_DIGEST_SEC, SIPHON_COOLDOWN_SEC } from '../src/engine/warriors/constants/demzo_skills';
+import { DEMZO_DIGEST_SEC, HELLFIRE_END_HALF_WIDTH, HELLFIRE_END_SPACING, SIPHON_COOLDOWN_SEC } from '../src/engine/warriors/constants/demzo_skills';
+import {
+  GK_SWORD_GROUND_SEC,
+  GK_SWORD_RADIUS,
+  GK_SWORD_TICK_DAMAGE,
+  GODS_HAND_RADIUS,
+  GODS_HAND_TELEGRAPH_SEC,
+} from '../src/engine/warriors/constants/gods_knight_skills';
 import { SUNRAY_DURATION_SEC } from '../src/engine/warriors/constants/sun_skills';
 import { PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
 
@@ -202,22 +218,311 @@ function verifyBallsBesideACat(): void {
   }
 }
 
-/** Two ready ultimates that wait for each other: Sun against God's Knight, and Sun against Sun, take turns */
-function verifyReadyUltimatesTakeTurns(): void {
-  for (const foeId of ['gods_knight', 'sun']) {
-    const { sim, blue, red } = faceOff('sun', foeId, 'classic');
-    const cast = [0, 0];
-    for (let k = 0; k < ticksOf(12); k++) {
-      disarm(blue);
-      disarm(red);
-      blue.ultCooldown = red.ultCooldown = 0;
-      const wants = [teacher(sim, 0).ult, teacher(sim, 1).ult];
-      assert.ok(!(wants[0] && wants[1]), `Sun vs ${foeId}: never both at once (tick ${k})`);
-      if (wants[0]) cast[0] += 1;
-      if (wants[1]) cast[1] += 1;
+/** Two Suns, each with his Sunray ready, take turns: neither waits for ever, and they never root in each other's beam */
+function verifySunsTakeTurns(): void {
+  const { sim, blue, red } = faceOff('sun', 'sun', 'classic');
+  const cast = [0, 0];
+  for (let k = 0; k < ticksOf(12); k++) {
+    disarm(blue);
+    disarm(red);
+    blue.ultCooldown = red.ultCooldown = 0;
+    const wants = [teacher(sim, 0).ult, teacher(sim, 1).ult];
+    assert.ok(!(wants[0] && wants[1]), `Sun vs Sun: never both at once (tick ${k})`);
+    if (wants[0]) cast[0] += 1;
+    if (wants[1]) cast[1] += 1;
+    sim.stepWithInputs([IDLE, IDLE], DT);
+  }
+  assert.ok(cast[0] > 0 && cast[1] > 0, `Sun vs Sun: each of them moves first in his turn (${cast.join(' / ')} ticks)`);
+}
+
+/** The clock: HP decides when it runs out, so whoever is not ahead makes a last push, and the further behind, the sooner */
+function verifyClock(): void {
+  const { sim, blue, red } = faceOff('sun', 'gods_knight', 'classic');
+  const state = sim.getState() as GameState;
+  /** Seconds left as blue's last push starts, `behind` HP behind (0: never) */
+  const startsAt = (behind: number): number => {
+    blue.hp = blue.maxHp - Math.max(0, behind);
+    red.hp = red.maxHp + Math.min(0, behind);
+    assert.equal(clockRead(state, 1).lead, behind, 'Their lead is what we are behind');
+    assert.equal(clockRead(state, 0).lead + behind, 0, '...and ours the opposite');
+    for (let left = MATCH_DURATION_SEC; left > 0; left -= 0.5) {
+      state.timeRemaining = left;
+      if (clockRead(state, 0).lastPush) return left;
+    }
+    return 0;
+  };
+  assert.equal(startsAt(-3), 0, 'Ahead: time is on our side, right to the end');
+  const level = startsAt(0);
+  assert.ok(level >= 5 && level <= 20, `Level: a last push, not a whole match of it (the last ${level} s)`);
+  assert.ok(level < startsAt(5) && startsAt(5) < startsAt(25) && startsAt(25) < MATCH_DURATION_SEC, 'The further behind, the sooner it starts');
+
+  const ids: [string, string, string, string] = ['cat', 'boar', 'witch', 'sun'];
+  const teams = new GameSimulation(ids);
+  teams.reset(ids, 'playing', 'classic');
+  for (const f of [0, 1, 2, 3].map((slot) => teams.getFighterById(slot))) f.hp = f.team === 0 ? 40 : 55;
+  for (const slot of [0, 1, 2, 3]) {
+    const { team } = teams.getFighterById(slot);
+    assert.equal(clockRead(teamAiView(teams.getState(), slot, 'normal'), team).lead, team === 0 ? -30 : 30, '2v2: the HP of both teammates count');
+  }
+
+  const deathmatch = new GameSimulation(['sun', 'gods_knight'], { deathmatch: true });
+  deathmatch.reset(['sun', 'gods_knight'], 'playing', 'classic', true);
+  const overtime = deathmatch.getState() as GameState;
+  overtime.timeRemaining = 3;
+  assert.equal(clockRead(overtime, 0).lastPush, false, 'A Deathmatch goes on when its first clock runs out: no last push yet');
+  overtime.deathmatchActive = true;
+  assert.equal(clockRead(overtime, 0).lastPush, true, '...but in its overtime');
+}
+
+/**
+ * Sun's Sunray against a ready God's Hand: rooted in his beam he takes the fist for certain, so God's Knight, whom his cast
+ * doesn't root, is the one who opens. Ahead he needn't: he sits on it, time runs for him, and Sun saves his beam for the
+ * last moment, when no fist can land before the time is up
+ */
+function verifySunAgainstGodsHand(): void {
+  const { sim, blue: sun, red: gk } = faceOff('sun', 'gods_knight', 'classic');
+  const state = sim.getState() as GameState;
+  /** `sec` s with only their ultimates ready (God's Knight `lead` HP ahead, `left` s to go): the ticks each wants his, and the longest God's Knight went without */
+  const watch = (sec: number, lead: number, left: number, fistIn = 0): { sun: number; gk: number; longest: number } => {
+    const wants = { sun: 0, gk: 0, longest: 0 };
+    let without = 0;
+    for (let k = 0; k < ticksOf(sec); k++) {
+      disarm(sun);
+      disarm(gk);
+      sun.ultCooldown = 0;
+      gk.ultCooldown = fistIn;
+      sun.hp = sun.maxHp - Math.max(0, lead);
+      gk.hp = gk.maxHp + Math.min(0, lead);
+      state.timeRemaining = left;
+      if (teacher(sim, 0).ult) wants.sun += 1;
+      const opens = teacher(sim, 1).ult;
+      if (opens) wants.gk += 1;
+      without = opens ? 0 : without + DT;
+      wants.longest = Math.max(wants.longest, without);
       sim.stepWithInputs([IDLE, IDLE], DT);
     }
-    assert.ok(cast[0] > 0 && cast[1] > 0, `Sun vs ${foeId}: each of them moves first in his turn (${cast.join(' / ')} ticks)`);
+    return wants;
+  };
+  for (const [lead, how] of [
+    [0, 'level'],
+    [-20, 'behind'],
+  ] as const) {
+    const w = watch(12, lead, 40);
+    assert.equal(w.sun, 0, `God's Knight ${how}: Sun never beams into a ready fist`);
+    assert.ok(w.longest <= 4, `God's Knight, ${how}, opens (${w.longest.toFixed(1)} s without)`);
+  }
+  for (const left of [40, GODS_HAND_TELEGRAPH_SEC + 0.5]) {
+    const w = watch(12, 5, left);
+    assert.equal(w.gk, 0, `Ahead, God's Knight sits on it (${left.toFixed(1)} s left)`);
+    assert.equal(w.sun, 0, `...and Sun keeps out of his beam (${left.toFixed(1)} s left)`);
+  }
+  assert.ok(watch(0.2, 5, GODS_HAND_TELEGRAPH_SEC - 0.05).sun > 0, 'Too late for a fist to land: he beams');
+  assert.ok(watch(0.5, 5, 40, gk.ultMaxCooldown).sun > 0, 'And right away once the fist is spent');
+}
+
+/** A Sacred Sword of `gk`'s planted at `x`, just behind `foe`'s line */
+function plantSword(sim: GameSimulation, gk: FighterState, foe: FighterState, x: number): Projectile {
+  const sword = sim.spawnProjectile(gk, { visualType: 'gk_sword', radius: GK_SWORD_RADIUS, damage: GK_SWORD_TICK_DAMAGE, pierce: true, isSword: true });
+  const z = Math.sign(foe.z) * gkSwordStickZ(sim.getCourt());
+  Object.assign(sword, { x, z, vx: 0, vz: 0, isStuckSword: true, remainingPlants: 0, groundTimer: GK_SWORD_GROUND_SEC });
+  return sword;
+}
+
+/** How near a planted Sacred Sword touches them, against the match itself (a Boar on his Iron Hide stands a step ahead of it) */
+function verifyPlantedSwordReach(): void {
+  for (const foeId of ['demzo', 'boar']) {
+    for (let off = 0; off <= 1.5; off += 0.1) {
+      const { sim, blue: gk, red: foe } = faceOff('gods_knight', foeId, 'classic');
+      const room = off - plantedSwordReach(plantSword(sim, gk, foe, foe.x + off), foe);
+      if (Math.abs(room) < 0.03) continue;
+      const before = foe.hp + foe.hideArmor;
+      for (let k = 0; k < ticksOf(0.3); k++) sim.stepWithInputs([IDLE, IDLE], DT);
+      assert.equal(foe.hp + foe.hideArmor < before, room < 0, `A planted sword ${off.toFixed(1)} beside ${foeId}: ${room.toFixed(2)} out of its reach`);
+    }
+  }
+}
+
+/**
+ * Sacred Sword, then God's Hand: the sword goes where they will step out from under the fist, on the side with the room, and
+ * then the fist comes. And they, driven out by it, don't step onto a planted one if there is another way
+ */
+function verifySwordThenFist(): void {
+  for (const side of [-1, 1] as const) {
+    const { sim, blue: gk, red: foe } = faceOff('gods_knight', 'demzo', 'classic');
+    const state = sim.getState() as GameState;
+    foe.x = side * 1.5;
+    gk.ultCooldown = 0;
+    const alone = godsHandPlan(state, 0);
+    assert.equal(alone.herded, false, 'No sword yet');
+    const from = swordHerdX(gk, alone, 0);
+    assert.ok(from !== null && (foe.x - from) * side > GODS_HAND_RADIUS + foe.radius, 'It goes to the inner side of them, clear of the fist');
+    assert.equal(swordHerdX(gk, alone, 5), null, '...if it can leave soon');
+    gk.ultCooldown = 5;
+    assert.equal(swordHerdX(gk, alone, 0), null, '...and the fist is about ready');
+    gk.ultCooldown = 0;
+
+    // Thrown from there: by the time it lands, and while it stands, they step out onto it
+    gk.x = from;
+    gk.qCooldown = gk.throwLockout = 0;
+    sim.stepWithInputs([{ ...IDLE, q: true }, IDLE], DT);
+    const sword = state.projectiles.find((p) => p.isSword);
+    assert.ok(sword, 'Thrown');
+    let ready = 0;
+    let planted = 0;
+    for (let k = 0; k < ticksOf(3) && state.projectiles.includes(sword); k++) {
+      disarm(gk);
+      disarm(foe);
+      const { herded, worthCasting } = godsHandPlan(state, 0);
+      if (herded) {
+        assert.ok(worthCasting, 'With the sword there, the fist comes');
+        if (sword.isStuckSword) planted += 1;
+        else ready += 1;
+      }
+      sim.stepWithInputs([IDLE, IDLE], DT);
+    }
+    assert.ok(ready > 0 && planted > 0, `On its way and planted, it is the sword to drive them onto (${ready} / ${planted} ticks)`);
+    assert.equal(swordHerdX(gk, { ...alone, herded: true }, 0), null, 'One in place: any throw will do');
+  }
+
+  // Left alone he plays it like that
+  for (const mode of ['standard', 'classic'] as const) {
+    const { sim, blue: gk, red: foe } = faceOff('gods_knight', 'demzo', mode);
+    gk.attackTimer = gk.throwLockout = gk.qCooldown = gk.wCooldown = gk.ultCooldown = 0;
+    let fists = 0;
+    let herded = 0;
+    for (let k = 0; k < ticksOf(40); k++) {
+      disarm(foe);
+      foe.hp = foe.maxHp;
+      foe.x = 1.5;
+      foe.statuses.stunned = 0;
+      const plan = godsHandPlan(sim.getState(), 0);
+      sim.stepWithInputs([teacher(sim, 0), IDLE], DT);
+      for (const e of sim.drainEvents()) {
+        if (e.type !== 'gods_hand_start') continue;
+        fists += 1;
+        if (plan.herded) herded += 1;
+      }
+    }
+    assert.ok(fists >= 4 && herded >= fists / 2, `${mode}: ${herded} of ${fists} fists came with a sword where they step out`);
+  }
+
+  // Driven out from under it: not toward the middle, where there is more room, with a sword planted there
+  for (const side of [-1, 1] as const) {
+    const { sim, blue: gk, red: foe } = faceOff('gods_knight', 'demzo', 'standard');
+    foe.x = side * 0.3;
+    plantSword(sim, gk, foe, foe.x - side * (foe.radius + GK_SWORD_RADIUS + 0.1));
+    sim.startGodsHand(gk);
+    for (let k = 0; k < ticksOf(GODS_HAND_TELEGRAPH_SEC + 0.3); k++) {
+      disarm(gk);
+      disarm(foe);
+      sim.stepWithInputs([IDLE, teacher(sim, 1)], DT);
+    }
+    assert.equal(foe.hp, foe.maxHp, `Out from under the fist without touching the sword (at x ${foe.x.toFixed(2)})`);
+  }
+}
+
+/** What is saved for later, and that in the last push nothing is: Cat's leap for a big hit to come, Demzo's Soul Siphon for the next Sunray */
+function verifyLastPushSavesNothing(): void {
+  /**
+   * Does red use `skill` in a while, with Sun's Sunray about to come back and balls of his coming down `off` beside them
+   * (first seen `inSec` before they land)? `lead`: HP ahead of him, `left`: seconds to go
+   */
+  const uses = (redId: string, mode: GameplayMode, skill: 'ult' | 'w', hp: number, off: number, inSec: number) =>
+    (lead: number, left: number): boolean => {
+      const { sim, blue: sun, red } = faceOff('sun', redId, mode);
+      const state = sim.getState() as GameState;
+      for (let k = 0; k < ticksOf(8); k++) {
+        disarm(sun);
+        disarm(red);
+        sun.ultCooldown = 1;
+        if (skill === 'ult') red.ultCooldown = 0;
+        else red.wCooldown = 0;
+        red.hp = red.maxHp * hp;
+        sun.hp = red.hp - lead;
+        state.timeRemaining = left;
+        if (state.projectiles.length === 0) {
+          const ball = sim.spawnStandardAttack(sun);
+          Object.assign(ball, { x: red.x + off, vx: 0, z: red.z + Math.abs(ball.vz) * inSec });
+        }
+        const input = teacher(sim, 1);
+        if (input[skill]) return true;
+        sim.stepWithInputs([IDLE, { ...IDLE, moveX: input.moveX }], DT);
+      }
+      return false;
+    };
+  const leaps = uses('cat', 'standard', 'ult', 0.8, 1.5, 0.6);
+  assert.equal(leaps(-10, 40), false, "Cat's leap is saved while the Sunray is about to come back");
+  assert.equal(leaps(-10, 5), true, '...but not in the last push');
+  assert.equal(leaps(10, 5), false, 'Ahead, she makes none');
+  // (Classic; in Auto it goes off by itself)
+  const eats = uses('demzo', 'classic', 'w', 0.3, 0.9, 0.22);
+  assert.equal(eats(10, 40), false, 'Ahead, Demzo keeps his Soul Siphon for the Sunray');
+  assert.equal(eats(-10, 40), true, '...else he has a ball when it is his turn');
+  assert.equal(eats(10, 5), false, 'Ahead to the end');
+}
+
+/**
+ * A Hellfire passing: from the middle of the gap between two columns, or right beside one, nobody walks across it on the way
+ * to somewhere (their enemy is behind it, and a throw is ready), and nobody leaves before its back edge has passed
+ */
+function verifyNeverAcrossAColumn(): void {
+  for (const id of PLAYABLE_WARRIOR_IDS) {
+    for (const side of [-1, 1] as const) {
+      for (const beside of [false, true]) {
+        const { sim, blue: demzo, red } = faceOff('demzo', id, 'classic');
+        const state = sim.getState();
+        demzo.ultCooldown = 0;
+        sim.stepWithInputs([{ ...IDLE, ult: true }, IDLE], DT);
+        const gap = (side * HELLFIRE_END_SPACING) / 2;
+        const next = (sec: number, plays: boolean): number => {
+          let burned = 0;
+          for (let k = 0; k < ticksOf(sec); k++) {
+            disarm(demzo);
+            red.attackTimer = red.wCooldown = red.ultCooldown = 99;
+            red.qCooldown = red.throwLockout = 0;
+            demzo.x = -gap;
+            const hp = red.hp;
+            const input = plays ? teacher(sim, 1) : IDLE;
+            sim.stepWithInputs([IDLE, { ...input, w: false, ult: false }], DT);
+            burned += Math.max(0, hp - red.hp);
+          }
+          return burned;
+        };
+        red.x = gap;
+        next(5, false);
+        const column = state.projectiles.find((p) => p.burnShared && p.spreadLane === 0);
+        assert.ok(column, 'The middle column is on its way');
+        if (beside) red.x = side * (HELLFIRE_END_HALF_WIDTH + red.radius + 0.1);
+        const burned = next(4, true);
+        assert.ok(!state.projectiles.includes(column), 'It has passed');
+        assert.equal(burned, 0, `${id}, ${beside ? 'right beside it' : 'in the gap'} (${side < 0 ? 'left' : 'right'}), burned for ${burned} HP`);
+      }
+    }
+  }
+}
+
+/**
+ * The lane a shot sweeps along our line, against the match itself: whoever stands inside it is hit, whoever stands outside
+ * isn't, also for one sent back at an angle (read as a straight one, it hit those who had stopped just beside it)
+ */
+function verifySweptLanes(): void {
+  for (const deg of [0, 20, 40, 60]) {
+    for (let off = -2.4; off <= 2.4; off += 0.2) {
+      const { sim, blue, red } = faceOff('sun', 'demzo', 'classic');
+      const ball = sim.spawnStandardAttack(blue);
+      const speed = Math.hypot(ball.vx, ball.vz);
+      const angle = (deg * Math.PI) / 180;
+      Object.assign(ball, { vx: speed * Math.sin(angle), vz: Math.sign(ball.vz) * speed * Math.cos(angle), noWallBounce: true, flickedAt: ball.age });
+      // (from near enough to start inside the court)
+      const flight = 0.2;
+      Object.assign(ball, { x: red.x + off - ball.vx * flight, z: red.z - ball.vz * flight });
+      const lane = sweptLane(ball, ballArrivalSec(ball, red.z), red.radius);
+      const room = Math.abs(red.x - lane.x) - lane.half;
+      if (Math.abs(room) < 0.05) continue;
+      const hp = red.hp;
+      for (let k = 0; k < ticksOf(1); k++) sim.stepWithInputs([IDLE, IDLE], DT);
+      assert.equal(red.hp < hp, room < 0, `${deg} degrees, ${off.toFixed(1)} beside them: ${room.toFixed(2)} off its lane`);
+    }
   }
 }
 
@@ -315,11 +620,18 @@ export function verifyStandoffRules(): string {
   verifyReloadKeepsMoving();
   verifyPennedIn();
   verifyBallsBesideACat();
-  verifyReadyUltimatesTakeTurns();
+  verifySunsTakeTurns();
+  verifyClock();
+  verifySunAgainstGodsHand();
+  verifyLastPushSavesNothing();
+  verifyPlantedSwordReach();
+  verifySwordThenFist();
+  verifySweptLanes();
+  verifyNeverAcrossAColumn();
   verifySunraySiphonWait();
   verifyTeammatesWalkOn();
   verifyDoubleHellfire();
-  return `initiative one side at a time; out of a patch or puddle away from the balls; ${PLAYABLE_WARRIOR_IDS.length} mirrors keep moving while they reload; penned in beside a patch they stroll and throw; balls beside a Cat hold nothing back; ready ultimates take turns; no Sunray into a ready Soul Siphon; 2v2 teammates make room and walk on, and a Hellfire lined up on two is cast`;
+  return `initiative one side at a time; out of a patch or puddle away from the balls; ${PLAYABLE_WARRIOR_IDS.length} mirrors keep moving while they reload; penned in beside a patch they stroll and throw; balls beside a Cat hold nothing back; two Suns take turns; no Sunray into a ready Soul Siphon; whoever is not ahead makes a last push and saves nothing; God's Knight opens unless he is ahead, with a sword where they step out; lanes, planted swords and fire columns read as the match plays them; 2v2 teammates make room and walk on, and a Hellfire lined up on two is cast`;
 }
 
 /** Long enough to see a standoff, short enough for a test */
@@ -330,7 +642,7 @@ interface Fight {
   length: number;
   /** The longest both stood still at once */
   still: number;
-  /** The longest both had their ultimate ready and neither used it */
+  /** The longest both had their ultimate ready and neither used it (a God's Knight who is ahead may: verifySunAgainstGodsHand) */
   bothReady: number;
   /** Both rooted in their own Sunray at once, and a Soul Siphon drinking one: all in all */
   bothBeaming: number;
@@ -357,7 +669,8 @@ function playFight(pair: [string, string], mode: GameplayMode, difficulty: AiDif
     const { fighters } = sim.getState();
     fight.length += DT;
     still = fighters.every((f) => Math.abs(f.vx) < STILL_SPEED) ? still + DT : 0;
-    ready = fighters.every((f) => f.ultCooldown <= 0 && f.sunrayTimer <= 0 && f.statuses.stunned <= 0) ? ready + DT : 0;
+    const sitsOnIt = fighters.some((f) => f.warriorId === 'gods_knight' && f.hp > fighters[f.team === 0 ? 1 : 0].hp);
+    ready = !sitsOnIt && fighters.every((f) => f.ultCooldown <= 0 && f.sunrayTimer <= 0 && f.statuses.stunned <= 0) ? ready + DT : 0;
     fight.still = Math.max(fight.still, still);
     fight.bothReady = Math.max(fight.bothReady, ready);
     if (fighters.every((f) => f.sunrayTimer > 0)) fight.bothBeaming += DT;
@@ -400,9 +713,9 @@ export function verifyNoAiStandoffs(): string {
   watch(['sun', 'demzo'], [['standard', 'normal'], ['standard', 'perfect']], (f, label) => {
     assert.ok(f.drinking <= f.length * 0.2, `${label}: Soul Siphon on the beam for ${f.drinking.toFixed(1)} of ${f.length.toFixed(1)} s`);
   });
-  // Each sat on a ready ultimate, waiting for the other to go first (for up to 49 s)
+  // Each sat on a ready ultimate, waiting for the other to go first (for up to 49 s). God's Knight opens now, unless he is ahead
   watch(['sun', 'gods_knight'], [['standard', 'sweaty'], ['classic', 'perfect']], (f, label) => {
-    assert.ok(f.bothReady <= 2, `${label}: both ultimates ready and unused for ${f.bothReady.toFixed(1)} s`);
+    assert.ok(f.bothReady <= 5, `${label}: God's Knight not ahead, both ultimates ready and unused for ${f.bothReady.toFixed(1)} s`);
   });
   return `at worst: ${report.join('; ')}`;
 }

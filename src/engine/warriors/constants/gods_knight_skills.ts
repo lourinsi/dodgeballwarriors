@@ -23,7 +23,7 @@ export const GK_SWORD_STICK_Z = 6.5;
 export const GK_SWORD_GROUND_SEC = 2.0;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
-export const GK_AEGIS_COOLDOWN_SEC = 4.5;
+export const GK_AEGIS_COOLDOWN_SEC = 4.0;
 /**
  * The Aegis is a spatial shield held in front of God's Knight: its block zone is a box centered
  * GK_AEGIS_OFFSET_DISTANCE ahead of him (along his facing), GK_AEGIS_ZONE_HALF_WIDTH to each side
@@ -60,8 +60,8 @@ export const GK_PARRY_OFFSET_DEG = 8;
 export const GK_PARRY_SWING_SEC = 0.32;
 
 /** E God's Hand: the cooldown starts on the cast, so this is also the whole cycle from one cast to the next */
-export const GODS_HAND_COOLDOWN_SEC = 5.5;
-export const GODS_HAND_DAMAGE = 10;
+export const GODS_HAND_COOLDOWN_SEC = 5.0;
+export const GODS_HAND_DAMAGE = 12;
 /** On hit: true stun locking both movement and abilities for this long (also interrupts channels) */
 export const GODS_HAND_STUN_SEC = 1.5;
 export const GODS_HAND_STUN_ENABLED = true;

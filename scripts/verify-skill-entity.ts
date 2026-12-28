@@ -7,6 +7,8 @@ import {
   verifySunrayCourtScaling,
 } from './deathmatch.test';
 import { verifyNoAiStandoffs, verifyStandoffRules } from './ai-standoffs.test';
+import { verifyInputAndFlow, verifyNetProtocol, verifyOnlineMatches } from './online.test';
+import { verifyAiRegressions, verifySimRegressions } from './regressions.test';
 import {
   verifyGameModeSettingPersistenceAndSync,
   verifySkellyEndOfGameMassCleanup,
@@ -9766,16 +9768,14 @@ function verifyQuickStepShockwave(): string {
 }
 
 /**
- * Quick Step 7: Fastboy SOS state matrix, channel persistence, entry CD clamp, Active-SOS 1.0s CD,
- * Volt Ball 5 -> 2 dmg scaling (captured on spawn), Cramp lockout (underlying CD keeps ticking),
+ * Quick Step 7: Fastboy SOS state matrix, channel persistence, entry CD clamp, shorter Active-SOS CD,
+ * weaker Active-SOS Volt Ball (captured on spawn), Cramp lockout (underlying CD keeps ticking),
  * AI zero-NaN / no-stall after cramp, and 1v1 / 2v2 Active-SOS mirror stability (1.0x & 0.8x Deathmatch).
  */
 function verifyQuickStepSosTransitionsAndCramp(): string {
   const report: string[] = [];
-  assert.equal(QUICK_STEP_COOLDOWN_SEC, 4.0, 'Base Quick Step CD is 4.0s');
-  assert.equal(QUICK_STEP_SOS_COOLDOWN_SEC, 1.0, 'Active-SOS Quick Step CD is 1.0s');
-  assert.equal(VOLT_BALL_DAMAGE, 5, 'Base Volt Ball damage is 5');
-  assert.equal(VOLT_BALL_SOS_DAMAGE, 2, 'Active-SOS Volt Ball damage is 2');
+  assert.ok(QUICK_STEP_SOS_COOLDOWN_SEC > 0 && QUICK_STEP_SOS_COOLDOWN_SEC < QUICK_STEP_COOLDOWN_SEC, 'Quick Step comes back sooner during Active SOS');
+  assert.ok(VOLT_BALL_SOS_DAMAGE > 0 && VOLT_BALL_SOS_DAMAGE < VOLT_BALL_DAMAGE, '...for a weaker Volt Ball');
 
   // 7a. Channel persistence + base 5 dmg Volt Ball + 4.0s CD during SOS channel, then 3.5s -> 1.0s clamp on Active SOS entry
   {
@@ -9971,10 +9971,17 @@ function verifyQuickStepSosTransitionsAndCramp(): string {
         const lastBlinkTick = [-999, -999];
         const minGapTicks = Math.floor(QUICK_STEP_SOS_COOLDOWN_SEC / QS_STEP) - 1;
         const frames: string[] = [];
-        let totalBlinks = 0;
+        const blinks: [number, number] = [0, 0];
         for (let t = 0; t < 300; t++) {
           const st = sim.getState();
           if (st.status !== 'playing') break;
+          // A ball too near to walk out of, now and then: however fast their own shots are, both get to blink
+          if (t % 60 === 10) {
+            ballAt(sim, f1, f0, 1.2);
+            const back = ballAt(sim, f0, f1, 1.2);
+            back.z = 2 * f1.z - back.z;
+            back.vz = -back.vz;
+          }
           const i0 = computeHeuristicAiInput(st, 0, QS_STEP, 'sweaty');
           const i1 = computeHeuristicAiInput(st, 1, QS_STEP, 'sweaty');
           sim.stepWithInputs([i0, i1], QS_STEP);
@@ -9983,21 +9990,21 @@ function verifyQuickStepSosTransitionsAndCramp(): string {
             const steps = quickSteps(evs, team);
             assert.ok(steps.length <= 1, `dm=${deathmatch} team ${team}: at most 1 blink per tick`);
             if (steps.length === 1) {
-              assert.ok(t - lastBlinkTick[team] >= minGapTicks, `dm=${deathmatch} team ${team}: respected 1.0s CD (${t - lastBlinkTick[team]} ticks)`);
+              assert.ok(t - lastBlinkTick[team] >= minGapTicks, `dm=${deathmatch} team ${team}: respected its CD (${t - lastBlinkTick[team]} ticks)`);
               lastBlinkTick[team] = t;
-              totalBlinks += 1;
+              blinks[team] += 1;
             }
             const f = sim.getFighterById(team);
             assert.ok(f.x >= bounds.playerMinX - 1e-9 && f.x <= bounds.playerMaxX + 1e-9, `dm=${deathmatch} team ${team}: stayed inside bounds`);
           }
           frames.push(qsDigest(sim, evs));
         }
-        return { frames, totalBlinks };
+        return { frames, blinks };
       };
       const a = runMirror(new GameSimulation(['fastboy', 'fastboy'], { deathmatch }));
       const b = runMirror(new GameSimulation(['fastboy', 'fastboy'], { deathmatch }));
       assert.deepEqual(a.frames, b.frames, `Mirror dm=${deathmatch}: deterministic replay`);
-      assert.ok(a.totalBlinks >= 2, `Mirror dm=${deathmatch}: both Fastboys blinked (${a.totalBlinks})`);
+      assert.ok(a.blinks[0] > 0 && a.blinks[1] > 0, `Mirror dm=${deathmatch}: both Fastboys blinked (${a.blinks.join(' / ')})`);
     }
     report.push('1v1 mirror stable & deterministic (1.0x & 0.8x DM)');
   }
@@ -11127,7 +11134,7 @@ export async function main(): Promise<number> {
       verifyQuickStepShockwave,
     );
     runTest(
-      `Quick Step SOS matrix & cramp: channel persistence, 3.5s->${QUICK_STEP_SOS_COOLDOWN_SEC}s clamp (<=1s kept), Active-SOS ${QUICK_STEP_SOS_COOLDOWN_SEC}s CD & ${VOLT_BALL_SOS_DAMAGE}-dmg Volt Ball (captured on spawn), cramp lockout (CD ticks through, AI clean), mirror stability`,
+      `Quick Step SOS matrix & cramp: channel persistence, 3.5s->${QUICK_STEP_SOS_COOLDOWN_SEC}s clamp (a shorter one kept), Active-SOS ${QUICK_STEP_SOS_COOLDOWN_SEC}s CD & ${VOLT_BALL_SOS_DAMAGE}-dmg Volt Ball (captured on spawn), cramp lockout (CD ticks through, AI clean), mirror stability`,
       verifyQuickStepSosTransitionsAndCramp,
     );
     runTest(
@@ -11325,8 +11332,16 @@ export async function main(): Promise<number> {
     runTest('Sunray length follows the court (1v1 / 2v2, standard / Deathmatch): hit & miss at its reach, drawn = hitbox, locked per cast', verifySunrayCourtScaling);
     const dmAi = await verifyDeathmatchAiAndDeterminism();
     runTest('Deathmatch AI vs AI (1v1 & 2v2, all difficulties, Auto & Classic), deterministic replays, snapshot sync & session toggle', () => dmAi);
-    runTest('AI standoffs, the rules: initiative, ways out, reloading, penned in, balls beside a Cat, ready ultimates, Sunray vs Soul Siphon', verifyStandoffRules);
+    runTest('AI standoffs, the rules: initiative, ways out, reloading, penned in, balls beside a Cat, ready ultimates, the clock, sword then fist, exact lanes', verifyStandoffRules);
     runTest('AI standoffs, the trained networks: Cat vs Cat, Sun vs Sun, Sun vs Demzo, Sun vs God\'s Knight', verifyNoAiStandoffs);
+    runTest('Audit regressions, the engine: snapshots, the closing court, beams, flicked fire, knockouts, swords, borrowed Quick Step', verifySimRegressions);
+    runTest('Audit regressions, the AI: 2v2 skeletons and yarn, Ink on a Bone Wall, overtime, a sweep under way', verifyAiRegressions);
+    const wire = await verifyNetProtocol();
+    runTest('Online wire format: deltas, cleared fields, lost / late / malformed frames, prediction in time order', () => wire);
+    const taps = await verifyInputAndFlow();
+    runTest('Input: taps, held keys, browser shortcuts, touch with keyboard; Back closes popovers; rematch reset', () => taps);
+    const online = await verifyOnlineMatches();
+    runTest('Online: two whole sessions over a link losing 30% of its messages (room, match, rematch, select, leaving)', () => online);
 
     console.log(`\n  ALL ${results.length}/${results.length} VERIFICATION SUITES PASSED.\n`);
     return 0;

@@ -222,6 +222,7 @@ export class SoundManager {
         this.handleVisibilityChange,
       );
       unsubscribeSettings();
+      this.stopLongOneShots();
       this.stopBgm();
     };
   }
@@ -239,6 +240,8 @@ export class SoundManager {
     this.stopIntro();
     const ctx = this.ctx;
     if (!ctx || !this.unlocked || document.hidden || !this.isBusEnabled('voice')) return;
+    // iOS suspends the context on its own (a call, the lock screen): the tap that picked them wakes it
+    if (ctx.state === 'suspended') void ctx.resume();
     const clip = WARRIOR_INTRO[warriorId];
     if (!clip) {
       const voice = WARRIOR_VOICE[warriorId];
@@ -267,7 +270,8 @@ export class SoundManager {
     perspectiveTeam: Team | null = null,
   ): void {
     let poopCried = false;
-    let burnTicked = false;
+    /** Who a burn tick has already hurt in this batch: one crackle for all, one voice each */
+    const burned = new Set<string>();
     let cuesInBatch = 0;
     // 2v2: the last warrior of a team going down also ends the match; its 'ko' carries the sound
     const matchEnds = events.some((e) => e.type === 'ko');
@@ -544,11 +548,12 @@ export class SoundManager {
             this.vibrate(8);
             break;
           }
-          // Hellfire burn ticks: one crackle per step + the hurt voice
+          // Hellfire burn ticks: one crackle per step + each burning warrior's hurt voice
           if (ev.damageType === 'burn') {
-            if (!burnTicked) {
-              burnTicked = true;
-              this.playCue('burn_tick', undefined, ev.target);
+            if (burned.size === 0) this.playCue('burn_tick', undefined, ev.target);
+            const who = `${ev.target}|${ev.targetWarriorId}`;
+            if (!burned.has(who)) {
+              burned.add(who);
               const burnVoice = WARRIOR_VOICE[ev.targetWarriorId];
               if (burnVoice) this.playCue(burnVoice.hurt, undefined, ev.target);
             }
@@ -819,7 +824,9 @@ export class SoundManager {
         !buffer ||
         !this.settingsStore.getSnapshot().bgmEnabled ||
         this.bgmSource ||
-        !this.busGains
+        !this.busGains ||
+        // Hidden while it loaded: coming back starts it (handleVisibilityChange)
+        document.hidden
       ) {
         return;
       }
@@ -1019,10 +1026,6 @@ export class SoundManager {
       return true;
     }
 
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
     let startFreq = 320;
     let endFreq = 160;
     let duration = 0.09;
@@ -1102,6 +1105,9 @@ export class SoundManager {
         return false;
     }
 
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
     osc.type = wave;
     osc.frequency.setValueAtTime(startFreq, now);
     osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);

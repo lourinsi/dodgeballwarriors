@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import { MAP_LIST, getMapOption, type MapId, type MapOption } from '../engine/maps';
 import type { GameSession } from '../game/session';
 import { blurOnClick } from './controls';
+import { useBackHandler } from './useBackHandler';
 
 /** What an online guest sees: only the host's pick counts, and it shows once the match starts */
 const HOST_PICK: MapOption = {
@@ -90,13 +91,7 @@ function MapCard({ option, selected, onPick }: { option: MapOption; selected: bo
 
 /** Every arena side by side, over the whole menu: pick one, or tap beside it to leave things as they are */
 function MapGallery({ selected, onPick, onClose }: { selected: MapId; onPick: (id: MapId) => void; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useBackHandler(true, onClose);
 
   return (
     <div className="pointer-events-auto absolute inset-0 z-50 flex items-center justify-center p-2">

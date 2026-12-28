@@ -1513,6 +1513,11 @@ export interface GameStateSnapshot {
    */
   court?: CourtGeometry;
   /**
+   * Set only on a 2v2 AI view (ai/teamView.ts): its match's four fighters, by slot, for reads about an
+   * owner or an enemy the view leaves out. A simulation's own state never sets it
+   */
+  match?: readonly FighterState[];
+  /**
    * Set only on a 2v2 AI view of a God's Knight (ai/teamView.ts): the enemy a God's Hand cast now would lock
    * onto, the closest one, who may not be the one that AI is on. A simulation's own state never sets it
    */
@@ -1590,8 +1595,10 @@ export interface NetMatchSnapshot {
   deathmatch?: boolean;
   /** Present and true once True Deathmatch overtime (30s) is active */
   deathmatchActive?: boolean;
-  /** Present when shrinking/shrunk: court shrink progress in [0, 1] */
+  /** Present with deathmatchActive: court shrink progress in [0, 1], 0 as the overtime starts */
   deathmatchShrinkProgress?: number;
+  /** Per fighter slot, the attacks a Cat Leap has already been healed for dodging; absent when none has */
+  catLeapDodged?: string[][];
   impacts: ImpactEffectState[];
   /** The inputs each fighter last stepped with (taunts stripped): lets a guest extrapolate */
   lastInputs: PlayerInput[];

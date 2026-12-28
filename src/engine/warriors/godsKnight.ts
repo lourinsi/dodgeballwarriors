@@ -96,16 +96,16 @@ function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
 }
 
 /**
- * God's Knight - the holy paladin.
- *  Q Sacred Sword (1.8s): piercing sword (10 dmg first hit, then 3 dps) that plants at the far baseline (1.8s hazard, 3 dps).
+ * God's Knight - the holy paladin. (Cooldowns and damage: gods_knight_skills.ts.)
+ *  Q Sacred Sword (2.0s): piercing sword (10 dmg first hit, then 3 dps) that plants at the far baseline (2.0s hazard, 3 dps).
  *                          Several swords can be out at once (no waiting for the last one).
- *  W Divine Aegis (4.5s): shield up until the first hit, then a 2s / 3-hit active parry: every projectile
+ *  W Divine Aegis: shield up until the first hit, then a 2s / 3-hit active parry: every projectile
  *                          (including Hellfire columns) is launched diagonally (away from his side) and bounces off the walls.
  *                          Independent of Q (he keeps throwing behind it); the cooldown
  *                          starts when it drops.
- *  E God's Hand   (5.0s from the cast): locks onto the closest enemy's spot as it is cast and strikes it 0.7s
+ *  E God's Hand   (cooldown from the cast): locks onto the closest enemy's spot as it is cast and strikes it 0.6s
  *                          later, never following him, while you stay free to move and cast Q / W. Center = slam
- *                          (12 dmg + 2s true stun); an enemy near an edge = a 2-unit punch at that edge that hurls
+ *                          (damage + 1.5s true stun); an enemy near an edge = a 2-unit punch at that edge that hurls
  *                          him into the far wall (+5 + stun), or whiffs.
  */
 export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {

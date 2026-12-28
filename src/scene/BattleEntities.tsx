@@ -13,7 +13,7 @@ import {
   skellyRequiemBark,
   sunrayEndCaption,
 } from '../ui/crampLines';
-import { teamOfSlot } from '../engine/teams';
+import { teamOfSlot, teammateSlotOf } from '../engine/teams';
 import type { FighterId, SimEvent, Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
@@ -27,6 +27,7 @@ import { CursedRitualLayer } from './CursedRitualLayer';
 import { SkellyLayer } from './SkellyLayer';
 import { RequiemSpawnerLayer } from './RequiemSpawnerLayer';
 import { SkeletonBallLayer } from './SkeletonBallLayer';
+import { AllyStepAuraContext } from './warriors/allyStepAura';
 import { WarriorRig } from './warriors/WarriorRig';
 
 /** Fighter slots playing `warriorId` (in slot order) */
@@ -204,6 +205,8 @@ function SceneOverlayProjector({
                 ? 1.15
                 : 1.45;
         vec.set(ev.x, worldY, ev.z).project(cam);
+        // Behind the camera it would land mirrored on screen (the K.O. slam is centred whatever its spot)
+        if (vec.z >= 1 && ev.type !== 'ko') continue;
         const px = (vec.x * 0.5 + 0.5) * sz.width;
         const py = (-vec.y * 0.5 + 0.5) * sz.height;
         out.push({ event: ev, px, py });
@@ -254,9 +257,9 @@ function SceneOverlayProjector({
         let caption: string | null = null;
         let captionTone: OverheadCaptionTone | null = null;
 
-        if (allowFunny && fighter.sosCrampTimer > 0) {
+        if (allowFunny && fighter.sosCrampTimer > 0 && fighter.hp > 0) {
           caption = crampCaption(fighter.sosCrampCount, SOS_CRAMP_SEC - fighter.sosCrampTimer);
-        } else if (allowSkillDenied && fighter.skillDeniedTimer > 0) {
+        } else if (allowSkillDenied && fighter.skillDeniedTimer > 0 && fighter.hp > 0) {
           caption = skillDeniedCaption(fighter.warriorId, fighter.skillDeniedReason);
         } else if (allowFunny && fighter.sunrayEndCaptionTimer > 0 && fighter.hp > 0) {
           caption = sunrayEndCaption(fighter.sunrayEndCount);
@@ -355,13 +358,13 @@ export function BattleEntities({
   return (
     <group name="battle-entities">
       {roster.map((warriorId, slot) => (
-        <WarriorRig
+        // Only a Fastboy's 2v2 teammate can be lent his Quick Step (he wears an aura of his own)
+        <AllyStepAuraContext
           key={`${slot}-${warriorId}`}
-          simulation={session.simulation}
-          team={teamOfSlot(slot)}
-          slot={slot}
-          warriorId={warriorId}
-        />
+          value={roster.length > 2 && warriorId !== 'fastboy' && roster[teammateSlotOf(slot)] === 'fastboy'}
+        >
+          <WarriorRig simulation={session.simulation} team={teamOfSlot(slot)} slot={slot} warriorId={warriorId} />
+        </AllyStepAuraContext>
       ))}
       <ProjectilesLayer simulation={session.simulation} roster={roster} />
       {roster.includes('boar') && <MudPuddleLayer simulation={session.simulation} />}

@@ -32,7 +32,7 @@ import { GK_SWORD_GROUND_SEC } from '../engine/warriors/constants/gods_knight_sk
 import { WINION_EYEBALL_STEALTH_SEC } from '../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../engine/simulation';
 import { ownerSlotOf, teamOfSlot } from '../engine/teams';
-import type { FighterId, Team } from '../engine/types';
+import type { FighterId, Projectile, Team } from '../engine/types';
 import { getWarriorDefinition } from '../engine/warriors/registry';
 import { gameSettings } from '../game/settings';
 import {
@@ -137,7 +137,12 @@ function paintSwordFade(group: Group, fadeFrac: number): void {
 // /** Homing Ball "!" warning: height above the ball's ground point, and how fast it pops in */
 // const ALERT_Y = 1.55;
 // const ALERT_POP_DIST = 0.45;
-const MAX_RENDERED_PROJECTILES = 16;
+/**
+ * Shots drawn at once, Skeleton Balls aside: AI matches peak at 16 in a 1v1 (Witch vs God's Knight) and 29
+ * in a 2v2 (two Witches' eyeballs over planted swords)
+ */
+const DUEL_PROJECTILES = 20;
+const MAX_RENDERED_PROJECTILES = 32;
 const MAX_RENDERED_IMPACTS = 12;
 /** Requiem's spectral skeletons, shared by every boosted shot (a Hellfire firestorm's three columns take nine) */
 const REQUIEM_PUSHER_POOL = 16;
@@ -477,6 +482,9 @@ export function ProjectilesLayer({
     [roster],
   );
   const fighterSlots = useMemo(() => roster.map((_, slot) => slot), [roster]);
+  const poolSize = roster.length > 2 ? MAX_RENDERED_PROJECTILES : DUEL_PROJECTILES;
+  /** This frame's shots, one per pool slot: a Skeleton Ball rolls on the turf with its rider (SkeletonBallLayer) */
+  const shotsRef = useRef<Projectile[]>([]);
 
   const yarnPatchTexture = useMemo(() => createStickyYarnPatchTexture(), []);
   useEffect(() => () => {
@@ -547,14 +555,16 @@ export function ProjectilesLayer({
     renderClock.current += frameDt;
     requiemFades.begin();
     let pusherCursor = 0;
+    const shots = shotsRef.current;
+    shots.length = 0;
+    for (const proj of state.projectiles) if (!proj.isSkeletonBall) shots.push(proj);
 
-    for (let i = 0; i < MAX_RENDERED_PROJECTILES; i++) {
+    for (let i = 0; i < poolSize; i++) {
       const root = rootRefs.current[i];
       if (!root) continue;
 
-      const proj = state.projectiles[i];
-      // A Skeleton Ball rolls along the turf with its tiny rider: SkeletonBallLayer draws it
-      if (!proj || proj.isSkeletonBall) {
+      const proj = shots[i];
+      if (!proj) {
         root.visible = false;
         continue;
       }
@@ -1203,7 +1213,7 @@ export function ProjectilesLayer({
           </group>
         </group>
       ))}
-      {Array.from({ length: MAX_RENDERED_PROJECTILES }).map((_, idx) => (
+      {Array.from({ length: poolSize }).map((_, idx) => (
         <group
           key={`proj-pool-${idx}`}
           ref={(el) => {

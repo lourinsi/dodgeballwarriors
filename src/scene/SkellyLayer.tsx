@@ -35,6 +35,7 @@ import {
   type MiniSkeletonJoints,
 } from './miniSkeletonJoints';
 import { MiniSkeletonModel } from './miniSkeletonModel';
+import { matchRestarted } from './matchRestart';
 import {
   drawRequiemBoostFx,
   emptyRequiemBoostFxRefs,
@@ -433,6 +434,7 @@ export function SkellyLayer({
   const ascendRefs = useRef<AscendRefs[]>(Array.from({ length: ASCEND_POOL_SIZE }, emptyAscendRefs));
 
   const clockRef = useRef(0);
+  const lastTickRef = useRef(0);
 
   useEffect(() => {
     if (!session) return;
@@ -462,7 +464,8 @@ export function SkellyLayer({
           s.z = ev.z;
           s.age = 0;
         } else if (ev.type === 'requiem_revive') {
-          recentRevivesRef.current.push({ x: ev.x, z: ev.z, team: ev.team });
+          // One popped off a planted sword, a beam's tip... rose from no skull
+          if (!ev.spawner) recentRevivesRef.current.push({ x: ev.x, z: ev.z, team: ev.team });
         } else if (ev.type === 'heaven_ascension') {
           if (ascendBurstCount >= maxAscendBatch) continue;
           const idx = ascendCursorRef.current % ASCEND_POOL_SIZE;
@@ -485,6 +488,19 @@ export function SkellyLayer({
     const t = clockRef.current;
     const state = simulation.getState();
     const lessAnim = gameSettings.getSnapshot().lessAnimation;
+    // A rematch clears the court: last match's skulls and walls did not just crumble
+    if (matchRestarted(lastTickRef.current, state.tick)) {
+      slotSkelId.current.fill(0);
+      skullWasActive.current.fill(false);
+      skullReviveAge.current.fill(-1);
+      wallWasActive.current.fill(false);
+      wallCrumbleAge.current.fill(-1);
+      wallBarPrevHp.current.fill(-1);
+      wallBarFlash.current.fill(0);
+      deathSlotsRef.current.forEach((burst) => (burst.active = false));
+      ascendSlotsRef.current.forEach((soul) => (soul.active = false));
+    }
+    lastTickRef.current = state.tick;
 
     // ---- 1. Active Mini Skeletons ----
     for (let slot = 0; slot < SKEL_SLOT_COUNT; slot++) {

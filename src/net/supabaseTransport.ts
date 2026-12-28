@@ -22,9 +22,29 @@ export function createSupabaseTransport(url: string, anonKey: string): NetTransp
     realtime: { params: { eventsPerSecond: 100 } },
   });
 
+  /**
+   * Per topic, settles once its last channel is gone. realtime-js hands out the old channel for a topic
+   * until its leave went through, and that one never subscribes again: a rejoin (cancel a search, start
+   * another) waits for it.
+   */
+  const gone = new Map<string, Promise<void>>();
+
   return {
     kind: 'supabase',
-    join(topic: string, peerId: string, handlers: NetChannelHandlers): Promise<NetChannel> {
+    async join(topic: string, peerId: string, handlers: NetChannelHandlers): Promise<NetChannel> {
+      const before = gone.get(topic);
+      let markGone = () => {};
+      const mine = new Promise<void>((done) => {
+        markGone = done;
+      });
+      gone.set(topic, mine);
+      await before;
+      const remove = (channel: RealtimeChannel) => {
+        void client.removeChannel(channel).finally(() => {
+          markGone();
+          if (gone.get(topic) === mine) gone.delete(topic);
+        });
+      };
       return new Promise((resolve, reject) => {
         const channel: RealtimeChannel = client.channel(topic, {
           config: {
@@ -65,7 +85,7 @@ export function createSupabaseTransport(url: string, anonKey: string): NetTransp
           close() {
             if (closed) return;
             closed = true;
-            void client.removeChannel(channel);
+            remove(channel);
           },
         };
 
@@ -75,12 +95,12 @@ export function createSupabaseTransport(url: string, anonKey: string): NetTransp
               settled = true;
               resolve(api);
             }
-          } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && !settled) {
-            // Later errors are transient: realtime-js rejoins on its own, and the
+          } else if (!settled) {
+            // CHANNEL_ERROR, TIMED_OUT or CLOSED before the join went through. Later errors are transient: realtime-js rejoins on its own, and the
             // session's heartbeat decides whether the rival is really gone
             settled = true;
             closed = true;
-            void client.removeChannel(channel);
+            remove(channel);
             reject(err ?? new Error(`Realtime channel ${status.toLowerCase()}`));
           }
         }, SUBSCRIBE_TIMEOUT_MS);

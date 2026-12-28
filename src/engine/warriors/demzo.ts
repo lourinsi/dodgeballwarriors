@@ -204,7 +204,7 @@ function yarnLobPosition(cat: Readonly<FighterState>): { x: number; z: number } 
 }
 
 /** 2v2: the enemy Cat whose Yarnball in flight is nearest to Demzo (none in flight: undefined) */
-function siphonYarnCat(fighter: Readonly<FighterState>, enemies: readonly FighterState[]): FighterState | undefined {
+export function siphonYarnCat(fighter: Readonly<FighterState>, enemies: readonly FighterState[]): FighterState | undefined {
   let best: FighterState | undefined;
   let bestDist = Infinity;
   for (const cat of enemies) {

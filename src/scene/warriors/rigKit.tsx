@@ -1,4 +1,4 @@
-import { createRef, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createRef, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
   AdditiveBlending,
@@ -28,6 +28,7 @@ import { siphonScale } from '../../engine/warriors/demzo';
 import { STANDARD_TAUNT_DURATION_SEC } from '../../engine/warriors/standardKit';
 import { gameSettings } from '../../game/settings';
 import { STAGE_TOP_Y, stagePose, turntable } from '../turntable';
+import { AllyStepAuraContext } from './allyStepAura';
 import { QuickStepAuraFx, type QuickStepAuraHandle } from './QuickStepAuraFx';
 
 /**
@@ -266,6 +267,7 @@ export function WarriorShell({
   const slowRef = useRef<Group>(null);
   const burnRef = useRef<Group>(null);
   const sosAllyStepAuraRef = useRef<QuickStepAuraHandle | null>(null);
+  const allyStepAura = useContext(AllyStepAuraContext);
   const ultFloorRef = useRef<Group>(null);
   const ultPulseMatRef = useRef<MeshBasicMaterial>(null);
   const ultRuneRef = useRef<Mesh>(null);
@@ -979,7 +981,7 @@ export function WarriorShell({
             <meshBasicMaterial color="#e879f9" transparent opacity={0.85} depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
           </mesh>
         </group>
-        <QuickStepAuraFx handleRef={sosAllyStepAuraRef} />
+        {allyStepAura && <QuickStepAuraFx handleRef={sosAllyStepAuraRef} />}
         <group ref={slowRef} position={[0, 1.56, 0]} visible={false}>
           <mesh rotation={[Math.PI / 2, 0, 0]}>
             <torusGeometry args={[0.32, 0.014, 6, 32]} />

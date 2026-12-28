@@ -154,6 +154,8 @@ export function paintOverheadPlate(el: HTMLDivElement, frame: OverheadPlateFrame
         hold.classList.remove('is-new');
         void hold.offsetWidth;
         hold.classList.add('is-new');
+      } else if (!frame.holdKind) {
+        delete hold.dataset.kind;
       }
     }
     cache.hold = frame.hold;

@@ -5,6 +5,7 @@ import {
   TEAM_CONTROLLER_PRESETS,
   assignSlotController,
   controllersToSlots,
+  leadSlotOf,
   normalizeSlotControllers,
   routeSlotInputs,
   teamOfSlot,
@@ -115,7 +116,6 @@ const ULT_CODES = ['KeyE', 'Space'] as const;
 
 const PREVENT_DEFAULT_CODES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space']);
 
-const GAMEPLAY_MODE_KEY = 'dodgeball-warriors:gameplay-mode:v1';
 const MATCH_FORMAT_KEY = 'dodgeball-warriors:match-format:v1';
 const DEATHMATCH_KEY = 'dodgeball-warriors:deathmatch:v1';
 const SLOT_CONTROLLERS_KEY = 'dodgeball-warriors:slot-controllers:v1';
@@ -187,7 +187,9 @@ interface TouchState {
   ultHeld: boolean;
   ultLatched: boolean;
   q: boolean;
+  qLatched: boolean;
   w: boolean;
+  wLatched: boolean;
   pendingTaunt: number | null;
 }
 
@@ -197,9 +199,17 @@ function createEmptyTouchState(): TouchState {
     ultHeld: false,
     ultLatched: false,
     q: false,
+    qLatched: false,
     w: false,
+    wLatched: false,
     pendingTaunt: null,
   };
+}
+
+/** A touch attack button held down, or tapped since the last tick */
+function touchActive(touch: TouchState | null, slot: 'q' | 'w'): boolean {
+  if (touch === null) return false;
+  return slot === 'q' ? touch.q || touch.qLatched : touch.w || touch.wLatched;
 }
 
 /**
@@ -217,6 +227,9 @@ export class GameInputController {
     createEmptyTouchState(),
     createEmptyTouchState(),
   ];
+
+  /** 2v2: whose fighter the touch controls drove on the last tick (sampleTeamInputs) */
+  private touchPlayer: LocalPlayer = 'p1';
 
   private attached = false;
 
@@ -441,14 +454,7 @@ export class GameInputController {
     }
     this.clearTransientInputs();
     this.config = { ...this.config, gameplayMode };
-    if (persist) {
-      gameSettings.setGameplayMode(gameplayMode);
-      try {
-        window.localStorage.setItem(GAMEPLAY_MODE_KEY, gameplayMode);
-      } catch {
-        // Ignore storage errors
-      }
-    }
+    if (persist) gameSettings.setGameplayMode(gameplayMode);
     this.emitChange();
   };
 
@@ -457,10 +463,16 @@ export class GameInputController {
     this.touch[team].pendingTaunt = index;
   };
 
-  /** Classic mode touch buttons */
+  /** Classic mode touch buttons: a tap shorter than a tick still counts */
   public setTouchAttack = (slot: 'q' | 'w', pressed: boolean, team: Team = this.config.localTeam): void => {
-    if (slot === 'q') this.touch[team].q = pressed;
-    else this.touch[team].w = pressed;
+    const touch = this.touch[team];
+    if (slot === 'q') {
+      touch.q = pressed;
+      if (pressed) touch.qLatched = true;
+    } else {
+      touch.w = pressed;
+      if (pressed) touch.wLatched = true;
+    }
   };
 
   public toggleLocalTeam = (): void => {
@@ -509,21 +521,23 @@ export class GameInputController {
    */
   public sampleInputs(state: Readonly<GameStateSnapshot>): PlayerInput[] {
     const result = state.fighters.length > 2 ? this.sampleTeamInputs(state) : this.sampleDuelInputs(state);
-    this.consumeLatches();
+    this.dropLatches();
     return result;
   }
 
   /**
    * 2v2: P1, P2 and the AI each drive the slots the controller grid gives them (routeSlotInputs).
    * P1 alone plays the solo keys (A/D or ←/→, Space/E ultimate, R taunt); sharing the keyboard
-   * with P2 it is A/D + Q W E (R taunt) and P2 ←/→ + I O P (U taunt). Touch drives the player the
-   * camera follows (P1, else P2). Every AI slot plays its own 1v1 view (computeSlotAiInput).
+   * with P2 it is A/D + Q W E (R taunt) and P2 ←/→ + I O P (U taunt). Touch drives the team's lead
+   * player (leadSlotOf: P1, or P2 once P1 is down). Every AI slot plays its own 1v1 view (computeSlotAiInput).
    */
   private sampleTeamInputs(state: Readonly<GameStateSnapshot>): PlayerInput[] {
     const { slotControllers, aiDifficulty, localTeam } = this.config;
     const controllers = slotControllers.slice(0, state.fighters.length);
     const shared = controllers.includes('p1') && controllers.includes('p2');
-    const touchPlayer: LocalPlayer = controllers.includes('p1') ? 'p1' : 'p2';
+    const lead = leadSlotOf(controllers, localTeam, (slot) => state.fighters[slot].hp <= 0);
+    this.touchPlayer = lead !== null && controllers[lead] === 'p2' ? 'p2' : 'p1';
+    const { touchPlayer } = this;
     const mirrorFactor = localTeam === 1 ? -1 : 1;
     const classic = this.config.gameplayMode === 'classic';
     const humans = {
@@ -558,8 +572,8 @@ export class GameInputController {
       moveX: clampUnit((keyMove !== 0 ? keyMove : (touch?.moveX ?? 0)) * mirrorFactor),
       ult: active(...ultKeys) || touchUlt,
       taunt: (active(...tauntKeys) ? TAUNT_CYCLE : null) ?? touch?.pendingTaunt ?? null,
-      q: classic && (this.isCodeActive(qKey) || (touch?.q ?? false)),
-      w: classic && (this.isCodeActive(wKey) || (touch?.w ?? false)),
+      q: classic && (this.isCodeActive(qKey) || touchActive(touch, 'q')),
+      w: classic && (this.isCodeActive(wKey) || touchActive(touch, 'w')),
     };
   }
 
@@ -567,31 +581,17 @@ export class GameInputController {
   private sampleDuelInputs(
     state: Readonly<GameStateSnapshot>,
   ): [PlayerInput, PlayerInput] {
-    const { controlMode, matchMode, localTeam } = this.config;
+    const { matchMode, localTeam } = this.config;
     const mirrorFactor = localTeam === 1 ? -1 : 1;
 
     let result: [PlayerInput, PlayerInput];
 
     const classic = this.config.gameplayMode === 'classic';
     const localTouch = this.touch[localTeam];
-    const keyTaunt = (...codes: string[]): number | null =>
-      codes.some((c) => this.isCodeActive(c)) ? TAUNT_CYCLE : null;
 
     if (matchMode === 'online') {
-      // Online: keyboard and touch both drive the local fighter; the rival's slot
-      // stays idle here (the session fills it with the remote player's input)
-      const keyMoveX =
-        (this.pressedCodes.has('KeyD') || this.pressedCodes.has('ArrowRight') ? 1 : 0) -
-        (this.pressedCodes.has('KeyA') || this.pressedCodes.has('ArrowLeft') ? 1 : 0);
-      const localInput: PlayerInput = {
-        moveX: clampUnit((keyMoveX !== 0 ? keyMoveX : localTouch.moveX) * mirrorFactor),
-        ult: classic
-          ? ULT_CODES.some((c) => this.isCodeActive(c)) || this.isTouchUltActive(localTeam)
-          : SOLO_ULT_CODES.some((c) => this.isCodeActive(c)) || this.isTouchUltActive(localTeam),
-        taunt: keyTaunt('KeyR', 'KeyT') ?? localTouch.pendingTaunt,
-        q: classic && (this.isCodeActive('KeyQ') || localTouch.q),
-        w: classic && (this.isCodeActive('KeyW') || localTouch.w),
-      };
+      // The rival's slot stays idle here (the session fills it with the remote player's input)
+      const localInput = this.teamPlayerInput('p1', false, mirrorFactor, localTouch, classic);
       const idle = createEmptyPlayerInput();
       result = localTeam === 0 ? [localInput, idle] : [idle, localInput];
     } else if (matchMode === 'aivai') {
@@ -610,40 +610,11 @@ export class GameInputController {
         this.teamPlayerInput(duel[0] === 'p2' ? 'p2' : 'p1', true, mirrorFactor, this.touch[0], classic),
         this.teamPlayerInput(duel[1] === 'p1' ? 'p1' : 'p2', true, mirrorFactor, { ...topTouch, moveX: -topTouch.moveX }, classic),
       ];
-    } else if (controlMode === 'mobile') {
-      const localInput: PlayerInput = {
-        moveX: clampUnit(localTouch.moveX * mirrorFactor),
-        ult: this.isTouchUltActive(localTeam),
-        taunt: localTouch.pendingTaunt,
-        q: classic && localTouch.q,
-        w: classic && localTouch.w,
-      };
-      const botTeam: Team = localTeam === 0 ? 1 : 0;
-      const botInput = computeAiInput(state, botTeam, SIMULATION_STEP_SEC, this.config.aiDifficulty);
-      result = localTeam === 0 ? [localInput, botInput] : [botInput, localInput];
-    } else if (matchMode === 'solo' && this.config.duelControllers[localTeam] === 'p2') {
-      // P2 alone against the AI plays P2's own keys (←/→ + I O P, U taunt), as in a 2v2
-      const localInput = this.teamPlayerInput('p2', false, mirrorFactor, localTouch, classic);
-      const botTeam: Team = localTeam === 0 ? 1 : 0;
-      const botInput = computeAiInput(state, botTeam, SIMULATION_STEP_SEC, this.config.aiDifficulty);
-      result = localTeam === 0 ? [localInput, botInput] : [botInput, localInput];
     } else {
-      const moveLeft =
-        this.pressedCodes.has('KeyA') || this.pressedCodes.has('ArrowLeft');
-      const moveRight =
-        this.pressedCodes.has('KeyD') || this.pressedCodes.has('ArrowRight');
-      const screenMoveX = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
-
-      const localInput: PlayerInput = {
-        moveX: screenMoveX * mirrorFactor,
-        ult: classic
-          ? ULT_CODES.some((c) => this.isCodeActive(c)) || this.isTouchUltActive(localTeam)
-          : SOLO_ULT_CODES.some((c) => this.isCodeActive(c)) || this.isTouchUltActive(localTeam),
-        taunt: keyTaunt('KeyR', 'KeyT') ?? localTouch.pendingTaunt,
-        q: classic && (this.isCodeActive('KeyQ') || localTouch.q),
-        w: classic && (this.isCodeActive('KeyW') || localTouch.w),
-      };
-
+      // You vs the AI: keyboard and touch both drive the local fighter, whatever the screen size. P2 alone
+      // plays P2's own keys (←/→ + I O P, U taunt), as in a 2v2
+      const player: LocalPlayer = this.config.duelControllers[localTeam] === 'p2' ? 'p2' : 'p1';
+      const localInput = this.teamPlayerInput(player, false, mirrorFactor, localTouch, classic);
       const botTeam: Team = localTeam === 0 ? 1 : 0;
       const botInput = computeAiInput(state, botTeam, SIMULATION_STEP_SEC, this.config.aiDifficulty);
       result = localTeam === 0 ? [localInput, botInput] : [botInput, localInput];
@@ -656,14 +627,16 @@ export class GameInputController {
     return this.pressedCodes.has(code) || this.latchedCodes.has(code);
   }
 
-  private isTouchUltActive(team: Team = this.config.localTeam): boolean {
-    return this.touch[team].ultHeld || this.touch[team].ultLatched;
-  }
-
-  private consumeLatches(): void {
+  /**
+   * Forgets the taps waiting for the next tick: each tick consumes them, and the session drops the ones made
+   * while nobody fights (menus, countdown, pause, post-match). Keys and buttons still held stay held.
+   */
+  public dropLatches(): void {
     this.latchedCodes.clear();
     for (const t of this.touch) {
       t.ultLatched = false;
+      t.qLatched = false;
+      t.wLatched = false;
       t.pendingTaunt = null;
     }
   }
@@ -671,14 +644,7 @@ export class GameInputController {
   private clearTransientInputs = (): void => {
     this.pressedCodes.clear();
     this.latchedCodes.clear();
-    for (const t of this.touch) {
-      t.moveX = 0;
-      t.ultHeld = false;
-      t.ultLatched = false;
-      t.q = false;
-      t.w = false;
-      t.pendingTaunt = null;
-    }
+    for (const t of this.touch) Object.assign(t, createEmptyTouchState());
     this.syncUltPressed();
   };
 
@@ -694,10 +660,13 @@ export class GameInputController {
       target &&
       (target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
         target.isContentEditable)
     ) {
       return;
     }
+    // Ctrl+W, Cmd+R, Alt+Left...: the browser's shortcuts, not skills
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
 
     if (PREVENT_DEFAULT_CODES.has(event.code)) {
       event.preventDefault();
@@ -711,7 +680,9 @@ export class GameInputController {
   };
 
   private handleKeyUp = (event: KeyboardEvent): void => {
-    this.pressedCodes.delete(event.code);
+    // macOS sends no keyup for a key let go while Cmd is down
+    if (event.key === 'Meta') this.pressedCodes.clear();
+    else this.pressedCodes.delete(event.code);
     this.syncUltPressed();
   };
 
@@ -736,7 +707,7 @@ export class GameInputController {
     const controllers = this.config.slotControllers;
     const shared = controllers.includes('p1') && controllers.includes('p2');
     const touchHeld = this.touch[localTeam].ultHeld;
-    const touchPlayer: LocalPlayer = controllers.includes('p1') ? 'p1' : 'p2';
+    const touchPlayer: LocalPlayer = !controllers.includes('p1') || (this.touchPlayer === 'p2' && controllers.includes('p2')) ? 'p2' : 'p1';
     const teamP1Keys: readonly string[] = shared ? ['KeyE'] : classic ? ULT_CODES : SOLO_ULT_CODES;
     const pp1 = teamP1Keys.some((c) => this.pressedCodes.has(c)) || (touchPlayer === 'p1' && touchHeld);
     const pp2 = p2Keys.some((c) => this.pressedCodes.has(c)) || (touchPlayer === 'p2' && touchHeld);

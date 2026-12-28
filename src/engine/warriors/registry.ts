@@ -113,7 +113,7 @@ export const WARRIOR_REGISTRY: Readonly<Record<string, WarriorDefinition>> =
   Object.fromEntries(WARRIOR_ROSTER.map((w) => [w.id, w]));
 
 export function isWarriorId(warriorId: string): boolean {
-  return warriorId in WARRIOR_REGISTRY;
+  return Object.hasOwn(WARRIOR_REGISTRY, warriorId);
 }
 
 export function getWarriorDefinition(warriorId: string): WarriorDefinition {

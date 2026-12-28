@@ -13,6 +13,7 @@ import {
   ULT_WINION_ABSORB,
 } from '../constants';
 import { COURT_1V1, aiCourtOf, type CourtGeometry } from '../court';
+import { DEATHMATCH_OVERTIME_DURATION_SEC } from '../deathmatch';
 import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
 import { godsHandImpactAge, godsHandImpactIn, godsHandStrike } from '../skills/godsHandTiming';
 import { FLICK_ARMED_SKILL_ID } from '../skills/pass1Skills';
@@ -35,7 +36,6 @@ import {
   BOAR_RAGE_SIZE_MULT,
 } from '../warriors/constants/boar_skills';
 import {
-  SOLAR_WIND_RADIUS,
   SOLAR_WIND_SPEED_MULT,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_DURATION_SEC,
@@ -56,12 +56,19 @@ import {
   SOS_CHANNEL_SPEED_MULT,
   SOS_Q_SPEED,
 } from '../warriors/constants/fastboy_skills';
-import { HELLFIRE_GUARD_ABSORB, SIPHON_COOLDOWN_SEC } from '../warriors/constants/demzo_skills';
+import {
+  HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_GUARD_ABSORB,
+  SIPHON_COOLDOWN_SEC,
+} from '../warriors/constants/demzo_skills';
+import { findSunrayGulpTarget } from '../warriors/demzo';
 import {
   GK_DEFLECT_SPEED_MULT,
   GK_PARRY_BASE_DEG,
   GK_PARRY_EDGE_DEG,
   GK_PARRY_OFFSET_DEG,
+  GK_SWORD_TICK_DAMAGE,
+  GK_SWORD_TICK_SEC,
   GODS_HAND_DAMAGE,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_PUNCH_HALF_WIDTH,
@@ -70,6 +77,7 @@ import {
   GODS_HAND_TELEGRAPH_SEC,
 } from '../warriors/constants/gods_knight_skills';
 import {
+  INK_BASE_DAMAGE,
   TENTACLE_BLOCKED_STUN_ENABLED,
   TENTACLE_SLAP_DAMAGE,
   TENTACLE_SLAP_HALF_WIDTH,
@@ -83,10 +91,9 @@ import {
   WINION_EYEBALL_COOLDOWN_SEC,
   WINION_LIFESPAN_SEC,
   WITCH_RITUAL_CD_SPEED_MULT,
-  WITCH_RITUAL_CIRCLE_WIDTH_FRAC,
   witchRitualContains,
+  witchRitualRadius,
 } from '../warriors/constants/witch_skills';
-import { PLAYER_MAX_X, PLAYER_MIN_X } from '../constants';
 import { SUNRAY_TICK_SEC } from '../warriors/constants/sun_skills';
 import { getAbilityId } from '../combatHooks';
 import {
@@ -104,15 +111,84 @@ import { rageArmorOf } from '../warriors/boar';
 import { getWarriorDefinition, getWarriorLoadout } from '../warriors/registry';
 import { requiemInEffect } from '../warriors/skellyBelly';
 import { STANDARD_LEAP_DURATION_SEC } from '../warriors/standardKit';
-import { tentacleWhipEndZ, tentacleWhipStartZ } from '../warriors/tentacle';
+import {
+  tentacleSweepProgress,
+  tentacleSweepTipX,
+  tentacleWhipEndZ,
+  tentacleWhipStartZ,
+} from '../warriors/tentacle';
 import { sunrayHitsBody, sunrayLaneBeam, sunrayTickDamage } from '../warriors/sunray';
-import { ownerSlotOf } from '../teams';
+import { gulpsSunrayOf, ownerSlotOf, skeletonWindSun } from '../teams';
 
 // =====================================================================================
 // Loadout & SkillEntity Sensing Helpers (Tag + Position Driven)
 // =====================================================================================
 
 /** Canonical `{ Q, W, E }` skillId loadout for a fighter (reads `fighter.loadout` or registry definition). */
+/** The match's fighters by slot: both of a 1v1, all four of a 2v2 (whose AI view shows only two of them) */
+export function matchFighters(state: Readonly<GameState>): readonly FighterState[] {
+  return state.match ?? state.fighters;
+}
+
+/** `team`'s enemies: the one it faces in a 1v1, both in a 2v2 (whoever this AI is on) */
+export function enemiesInMatch(state: Readonly<GameState>, team: Team): readonly FighterState[] {
+  return state.match ? state.match.filter((f) => f.team !== team) : [state.fighters[team === 0 ? 1 : 0]];
+}
+
+/**
+ * Whoever may be holding the end of `sun`'s beam (fighterSunrayBeam's anchor): the other fighter of a 1v1;
+ * in a 2v2 the Demzo gulping that very beam, be it our teammate or the enemy we are not on
+ */
+export function beamGulper(state: Readonly<GameState>, sun: Readonly<FighterState>): FighterState | undefined {
+  if (!state.match) return state.fighters[sun.team === 0 ? 1 : 0];
+  return state.match.find((f) => f.team !== sun.team && gulpsSunrayOf(f, sun));
+}
+
+/** The enemy Sun whose beam `me`'s Soul Siphon would grab within `range` (2v2: either one's, the first in slot order, as in the sim) */
+export function gulpableSun(state: Readonly<GameState>, me: Readonly<FighterState>, range: number): FighterState | null {
+  const court = aiCourtOf(state);
+  for (const sun of enemiesInMatch(state, me.team)) {
+    if (findSunrayGulpTarget(me, sun, range, court.halfWidth, court) !== null) return sun;
+  }
+  return null;
+}
+
+/** Seconds of play left: a Deathmatch goes on into its overtime when the clock runs out */
+export function playTimeLeft(state: Readonly<GameState>): number {
+  const overtimeToCome = state.isDeathmatch === true && state.deathmatchActive !== true;
+  return state.timeRemaining + (overtimeToCome ? DEATHMATCH_OVERTIME_DURATION_SEC : 0);
+}
+
+/** How the match stands on the clock: when the time runs out, HP decides it (clockRead) */
+export interface ClockRead {
+  /** Seconds of play left (playTimeLeft) */
+  readonly left: number;
+  /** HP our side is ahead by (below 0: behind); a 2v2 adds up each team, as the referee does */
+  readonly lead: number;
+  /**
+   * Time is running out on a match we are not winning: the last push. Nothing is saved for later any more, and a
+   * risk beats waiting. The further behind, the sooner it starts
+   */
+  readonly lastPush: boolean;
+}
+
+/**
+ * Whoever is ahead can afford to wait: if nothing more happens, they win. Whoever isn't has to make it happen, at
+ * the latest with this long to go...
+ */
+const LAST_PUSH_SEC = 12;
+/** ...and this much sooner for every HP they are behind (two of them catch up twice as fast) */
+const LAST_PUSH_SEC_PER_HP = 0.4;
+
+export function clockRead(state: Readonly<GameState>, team: Team): ClockRead {
+  const fighters = matchFighters(state);
+  let lead = 0;
+  for (const f of fighters) lead += (f.team === team ? 1 : -1) * Math.max(0, f.hp);
+  const left = playTimeLeft(state);
+  const sooner = (-lead * LAST_PUSH_SEC_PER_HP) / (fighters.length / 2);
+  return { left, lead, lastPush: lead <= 0 && left < LAST_PUSH_SEC + sooner };
+}
+
 export function loadoutOf(fighter: Readonly<FighterState>): FighterLoadout {
   if (fighter.loadout) return fighter.loadout;
   const w = getWarriorLoadout(fighter.warriorId);
@@ -283,6 +359,12 @@ export function findActiveCancelerThreat(
   return null;
 }
 
+/** A Tentacle Slap's sweep under way: which way its tip slides, and when it began (on the slap's own clock) */
+export interface SlapSweepRead {
+  readonly dir: number;
+  readonly startAt: number;
+}
+
 export interface ExtendingSweepThreatRead {
   readonly entity: SkillEntitySnapshot;
   readonly laneX: number;
@@ -297,6 +379,10 @@ export interface ExtendingSweepThreatRead {
   readonly winionsKilled: number;
   readonly wallPassedId: number;
   readonly activeThreat: boolean;
+  /** Still winding out down its lane: the sweep is yet to come */
+  readonly thrusting: boolean;
+  /** Its sweep, while it is under way and reaches the line the other side stands on (one knocked back by a guard falls short) */
+  readonly sweep: SlapSweepRead | null;
 }
 
 /**
@@ -330,8 +416,21 @@ export function findActiveExtendingSweepEntity(
         : e.hitbox.kind === 'arc'
           ? e.hitbox.halfThickness
           : TENTACLE_SLAP_HALF_WIDTH * sizeMult;
+    // (one sweep, one hit in a 1v1; in a 2v2 it lashes each enemy it crosses, so it goes on after the first)
     const activeThreat =
-      (e.tags.includes('extending') || e.tags.includes('sweep')) && blockedAt < 0 && !sweepHit;
+      (e.tags.includes('extending') || e.tags.includes('sweep')) && blockedAt < 0 && (!sweepHit || state.match !== undefined);
+    let sweep: SlapSweepRead | null = null;
+    if (activeThreat && e.state === 'sweeping') {
+      const target = state.fighters[ownerTeam === 0 ? 1 : 0];
+      const dirZ = e.facing.z >= 0 ? 1 : -1;
+      const startZ = e.position.z;
+      const endZ =
+        startZ + (tentacleWhipEndZ(Number(e.data.targetZ ?? 0), dirZ) - startZ) * Number(e.data.maxReach ?? 1);
+      const dir = Number(e.data.sweepDir ?? 0);
+      if (dir !== 0 && (target.z - endZ) * dirZ <= target.radius + TENTACLE_SWEEP_HALF_WIDTH) {
+        sweep = { dir, startAt: Number(e.data.sweepStartAt ?? TENTACLE_WHIP_APEX_SEC) };
+      }
+    }
     return {
       entity: e,
       laneX,
@@ -346,6 +445,8 @@ export function findActiveExtendingSweepEntity(
       winionsKilled: Number(e.data.winionsKilled ?? 0),
       wallPassedId: Number(e.data.wallPassedId ?? 0),
       activeThreat,
+      thrusting: activeThreat && e.state !== 'sweeping' && e.elapsed < TENTACLE_WHIP_APEX_SEC,
+      sweep,
     };
   }
   return null;
@@ -454,6 +555,15 @@ export function laneStaySec(p: Readonly<Projectile>): number {
   return p.halfWidth !== undefined ? (2 * p.radius) / Math.max(0.1, Math.abs(p.vz)) : 0.1;
 }
 
+/**
+ * The `tta` at which a shot is past a body of `bodyRadius` and no threat any more. A deep column (its `tta` is its front
+ * edge reaching our middle) burns until its back edge has left our whole body: whoever left the gap beside one a
+ * moment sooner, with only their middle clear of it, still caught its end
+ */
+export function passedAt(p: Readonly<Projectile>, bodyRadius: number): number {
+  return p.halfWidth !== undefined ? -(2 * p.radius + bodyRadius) / Math.abs(p.vz) : -0.05;
+}
+
 /** A ball's timed lane, from its lane interval, its arrival time and what a touch costs */
 export function timedLane(
   a: number,
@@ -464,6 +574,36 @@ export function timedLane(
   tick = 0,
 ): TimedLane {
   return { a, b, from: Math.max(0, timeToArrival - 0.06), to: timeToArrival + staySec, cost, tick };
+}
+
+/** How far ahead the lane of a shot still on its way past us is kept clear of (sweptLane) */
+const LANE_LEAD_SEC = 0.35;
+
+/**
+ * The lane a shot sweeps along our line as it passes a body of `bodyRadius`, `tta` seconds from now: its middle, and
+ * half its width with ours. A thrown one comes nearly straight down the court: just its own width. One sent back at an
+ * angle (a Divine Aegis, a Rage dash, a Flick: up to about 60 degrees) sweeps more, and read as a straight one it hit
+ * whoever had stopped just beside it. A Hellfire column takes a second or two to pass and drifts all the while: its lane
+ * moves with it, so only the next LANE_LEAD_SEC of it count. `drift`: how much of the angle is read (human error).
+ */
+export function sweptLane(
+  p: Readonly<Projectile>,
+  tta: number,
+  bodyRadius: number,
+  drift = 1,
+  wallHalf = ARENA_HALF_WIDTH,
+): { x: number; half: number } {
+  const vx = p.vx * drift;
+  const vz = Math.max(0.1, Math.abs(p.vz));
+  if (p.halfWidth === undefined) {
+    const slant = p.flickedAt === undefined ? 0 : vx / vz;
+    return { x: ballXAfter(p, tta, drift, wallHalf), half: (p.radius + bodyRadius) * Math.hypot(1, slant) };
+  }
+  const width = p.burnShared ? Math.max(p.halfWidth, HELLFIRE_END_HALF_WIDTH * (p.sizeMult ?? 1)) : p.halfWidth;
+  // (a wide shot's `tta` is its front edge reaching our middle)
+  const from = Math.max(0, tta - bodyRadius / vz);
+  const to = Math.max(from, Math.min(from + LANE_LEAD_SEC, tta + (2 * p.radius + bodyRadius) / vz));
+  return { x: ballXAfter(p, (from + to) / 2, drift, wallHalf), half: width + bodyRadius + (Math.abs(vx) * (to - from)) / 2 };
 }
 
 /** On top of its damage, what a hit that stuns (stunOnHit) or inks (a permanent stack) is worth avoiding */
@@ -592,16 +732,24 @@ export interface YarnPatchRead {
 
 export function enemyYarnPatch(state: Readonly<GameState>, team: Team): YarnPatchRead | null {
   const me = state.fighters[team];
-  const cat = state.fighters[team === 0 ? 1 : 0];
-  const flying = cat.yarnLobTimer > 0;
-  if (!flying && cat.yarnPatchTimer <= 0) return null;
-  if (Math.abs(me.z - cat.yarnPatchZ) > CAT_YARN_PATCH_DEPTH / 2) return null;
-  return {
-    a: cat.yarnPatchX - CAT_YARN_PATCH_HALF_WIDTH,
-    b: cat.yarnPatchX + CAT_YARN_PATCH_HALF_WIDTH,
-    from: flying ? cat.yarnLobTimer : 0,
-    to: flying ? cat.yarnLobTimer + CAT_YARN_PATCH_DURATION_SEC : cat.yarnPatchTimer,
-  };
+  let best: YarnPatchRead | null = null;
+  let bestGap = Infinity;
+  // 2v2: the one nearest us, whichever enemy threw it
+  for (const cat of enemiesInMatch(state, team)) {
+    const flying = cat.yarnLobTimer > 0;
+    if (!flying && cat.yarnPatchTimer <= 0) continue;
+    if (Math.abs(me.z - cat.yarnPatchZ) > CAT_YARN_PATCH_DEPTH / 2) continue;
+    const gap = Math.abs(me.x - cat.yarnPatchX);
+    if (gap >= bestGap) continue;
+    bestGap = gap;
+    best = {
+      a: cat.yarnPatchX - CAT_YARN_PATCH_HALF_WIDTH,
+      b: cat.yarnPatchX + CAT_YARN_PATCH_HALF_WIDTH,
+      from: flying ? cat.yarnLobTimer : 0,
+      to: flying ? cat.yarnLobTimer + CAT_YARN_PATCH_DURATION_SEC : cat.yarnPatchTimer,
+    };
+  }
+  return best;
 }
 
 /** What each burn tick in a Yarn Patch is worth avoiding: its 1 HP, plus crawling at half speed meanwhile */
@@ -734,7 +882,7 @@ export function witchRitualRestX(
 ): number {
   if (!me.witchRitualActive) return me.x;
   if (holdCircle) return Math.max(lo, Math.min(hi, me.witchRitualX));
-  const ritualRadius = ((PLAYER_MAX_X - PLAYER_MIN_X) * WITCH_RITUAL_CIRCLE_WIDTH_FRAC) / 2;
+  const ritualRadius = witchRitualRadius();
   const dz = me.z - me.witchRitualZ;
   const half = Math.sqrt(Math.max(0, ritualRadius * ritualRadius - dz * dz));
   if (half <= 0.05) return me.x;
@@ -751,9 +899,9 @@ export function witchRitualRestX(
 const INITIATIVE_SEC = 3.0;
 
 /**
- * Two fighters who each hold a skill back because of the other's (a Sunray, and the God's Hand waiting for it)
- * would sit on both all match. So one of the two always has the initiative, and that one stops waiting. They take
- * turns by the match clock, so both sides agree on whose turn it is.
+ * Two fighters who each hold a skill back because of the other's (two Suns and their Sunrays, a Sunray and the Soul
+ * Siphon waiting for it) would sit on both all match. So one of the two always has the initiative, and that one stops
+ * waiting. They take turns by the match clock, so both sides agree on whose turn it is.
  */
 export function hasInitiative(tick: number, team: Team): boolean {
   return Math.floor((tick * SIMULATION_STEP_SEC) / INITIATIVE_SEC) % 2 === team;
@@ -766,6 +914,12 @@ export interface GodsHandPlan {
    * of our shots coming down their only way out
    */
   readonly windowOpen: boolean;
+  /** One of our shots (a Sacred Sword on its way, or planted) is where they would step out toward the middle */
+  readonly herded: boolean;
+  /** Where our next sword should go to be that shot (swordHerdX) */
+  readonly herdX: number;
+  /** Kept back on purpose: ahead on the clock, it is what keeps a Sun out of his Sunray */
+  readonly holds: boolean;
   /** Worth casting now, our own cooldown apart: what the teacher casts on */
   readonly worthCasting: boolean;
   /** Seconds to spare on their quickest way out, leaving the moment it is cast (below 0: too late) */
@@ -774,13 +928,14 @@ export interface GodsHandPlan {
 
 /** A sharp player needs about this long to read the tell and get moving: with less to spare, the hand catches them */
 const HAND_CATCH_SLACK_SEC = 0.2;
-/** A Sun whose Sunray is back within this long is about to root himself: no free throws, the hand waits for the beam */
+/** A shot of ours landing up to this long after the fist still meets them as they step out from under it */
+const HAND_HERD_SEC = 0.45;
+/** ...and this far beyond where they step out: they don't stop right there */
+const HAND_HERD_PAST = 0.4;
+/** With no sword there, any fist will do for one second out of this many: God's Knight opens, he never waits long */
+const HAND_OPENS_EVERY_SEC = 4;
+/** A Sun whose Sunray is back within this long is about to root himself: a ready hand is what keeps him from it */
 const HAND_WAITS_FOR_BEAM_SEC = 3;
-/**
- * ...unless we are this many HP behind him, or have the initiative (hasInitiative): he stays out of his beam
- * while it is ready, so we have to move first
- */
-const HAND_WAIT_MAX_HP_BEHIND = 15;
 
 /**
  * How long `foe` can't take a step from now on: stunned, rooted in a Sunray he can't cancel yet, gulping one, or
@@ -799,12 +954,13 @@ function heldFor(foe: Readonly<FighterState>, hooks: Readonly<FighterHookSummary
  * be gone when it lands. This walks him out both ways at his speed (a way ends at the wall; one of our swords
  * coming down it must be let past first) and keeps the best: `slack`.
  *
- * Worth casting: whenever that leaves too little to react in (`windowOpen`), and otherwise as a free throw (it
- * roots and locks nobody, and costs only its cooldown), unless he would walk out of it without even noticing, or
- * he is a Sun about to root himself in a Sunray: it is saved for that. Not into a raging Boar whose armor would
- * soak it.
+ * Worth casting: whenever that leaves too little to react in (`windowOpen`), and otherwise to herd him onto a sword:
+ * thrown first, then the fist, with the sword (on its way or planted) where he steps out toward the middle. That takes
+ * three times the HP of a fist out of nowhere, and the next sword is never more than a throw away. It roots and locks
+ * nobody, so God's Knight is the one who opens. Unless he is ahead on the clock (`playsClock`): the ready hand is what
+ * keeps a Sun out of his Sunray, and time is on our side. Not into a raging Boar whose armor would soak it.
  */
-export function godsHandPlan(state: Readonly<GameState>, team: Team): GodsHandPlan {
+export function godsHandPlan(state: Readonly<GameState>, team: Team, playsClock = true): GodsHandPlan {
   // 2v2: the closest enemy may not be the one this AI is on (teamView.ts)
   const lock = state.handLock;
   const foe = lock ? lock.foe : state.fighters[team === 0 ? 1 : 0];
@@ -838,6 +994,20 @@ export function godsHandPlan(state: Readonly<GameState>, team: Team): GodsHandPl
     slack = Math.max(slack, spare);
   }
 
+  // The way toward the middle, where he has room to go on: is one of our shots there as he steps out?
+  const inward = foe.x > 0 ? -1 : 1;
+  const stepOut = strike.x + inward * reach;
+  const herded = state.projectiles.some((p) => {
+    if (p.ownerTeam !== team) return false;
+    const half = (p.halfWidth ?? p.radius) + foe.radius;
+    if (p.isStuckSword) {
+      return Math.abs(p.z - foe.z) < half && (p.groundTimer ?? 0) > tell && Math.abs(p.x - stepOut) < half;
+    }
+    if (p.vz === 0) return false;
+    const tta = ballArrivalSec(p, foe.z);
+    return tta > 0 && tta <= tell + HAND_HERD_SEC && Math.abs(ballXAfter(p, tta, 1, court.halfWidth) - stepOut) < half;
+  });
+
   const soaked =
     raging &&
     (foe.boarDashingMid ||
@@ -847,13 +1017,38 @@ export function godsHandPlan(state: Readonly<GameState>, team: Team): GodsHandPl
   const windowOpen = slack < HAND_CATCH_SLACK_SEC;
   const drift = Math.max(court.playerMinX, Math.min(court.playerMaxX, foe.x + foe.vx * tell));
   const staysUnder = Math.abs(drift - strike.x) < reach;
-  const waitsForBeam =
+  const holds =
+    playsClock &&
     loadoutOf(foe).E === 'sunray' &&
     foe.sunrayTimer <= 0 &&
     foe.ultCooldown <= HAND_WAITS_FOR_BEAM_SEC &&
-    !hasInitiative(state.tick, team) &&
-    state.fighters[team].hp + HAND_WAIT_MAX_HP_BEHIND >= foe.hp;
-  return { windowOpen, worthCasting: !soaked && (windowOpen || (staysUnder && !waitsForBeam)), slack };
+    clockRead(state, team).lead > 0;
+  const opensAnyway = Math.floor(state.tick * SIMULATION_STEP_SEC) % HAND_OPENS_EVERY_SEC === 0;
+  return {
+    windowOpen,
+    herded,
+    herdX: stepOut + inward * HAND_HERD_PAST,
+    holds,
+    worthCasting: !soaked && (windowOpen || (staysUnder && (herded || opensAnyway) && !holds)),
+    slack,
+  };
+}
+
+/** With the fist back within this long, the sword thrown now is the one it will herd them onto (about its flight) */
+const HERD_FIST_SEC = 1.2;
+/** The sword leaves within this long: time to walk to where it should leave from */
+const HERD_THROW_SEC = 1.0;
+/** As near as this to the spot, a sword thrown now is where they step out */
+export const HERD_THROW_REACH = 0.6;
+
+/**
+ * Sacred Sword, then God's Hand: where God's Knight throws the sword from (`throwIn`: seconds until it can leave) when
+ * the fist comes next. Not at them, but where they will step out from under the fist toward the middle. Null: any
+ * throw will do (the fist is not back in time, is being kept, or a sword is in place already)
+ */
+export function swordHerdX(me: Readonly<FighterState>, plan: GodsHandPlan, throwIn: number): number | null {
+  if (me.ultCooldown > HERD_FIST_SEC || throwIn > HERD_THROW_SEC || plan.herded || plan.holds) return null;
+  return plan.herdX;
 }
 
 /** Turn this far before a wall when running from a barrage */
@@ -907,6 +1102,27 @@ export function slapLeapNow(fromLane: number, apexInSec: number, bodyRadius: num
   return fromLane < TENTACLE_SWEEP_LENGTH + TENTACLE_SWEEP_HALF_WIDTH + bodyRadius + 0.3 && apexInSec < 0.2;
 }
 
+/** A sweep already under way is leapt over once it is this near (s) */
+export const SWEEP_LEAP_SEC = 0.2;
+
+/** Seconds until a sweep under way reaches a body standing at `x` (Infinity: it slides the other way, has passed, or stops short) */
+export function sweepReachesIn(
+  x: number,
+  bodyRadius: number,
+  slap: Readonly<Pick<ExtendingSweepThreatRead, 'laneX' | 'elapsed'>>,
+  sweep: Readonly<SlapSweepRead>,
+  laneMax: number,
+): number {
+  const reach = TENTACLE_SWEEP_HALF_WIDTH + bodyRadius;
+  const ahead = (after: number) =>
+    (x - tentacleSweepTipX(slap.laneX, sweep.dir, tentacleSweepProgress(slap.elapsed + after, sweep.startAt), laneMax)) *
+    sweep.dir;
+  if (ahead(0) < -reach) return Infinity;
+  const left = sweep.startAt + TENTACLE_SWEEP_SEC - slap.elapsed;
+  for (let t = 0; t <= left + 1e-6; t += SIMULATION_STEP_SEC) if (ahead(t) <= reach) return t;
+  return Infinity;
+}
+
 /** How far past the God's Hand fist's reach the teacher steps out (where the court has room) */
 export const HAND_ESCAPE_PAD = 0.3;
 
@@ -934,6 +1150,33 @@ export function handEscapeSpots(
     if (Math.abs(spot - handX) >= reach + 0.05) spots.push(spot);
   }
   return spots.sort((a, b) => Math.abs(a - meX) - Math.abs(b - meX));
+}
+
+/**
+ * A planted Sacred Sword as one more lane when picking a way (pickDodgeSpot): touching it costs a hit, standing in it
+ * one more every GK_SWORD_TICK_SEC, for the `left` seconds it still stands
+ */
+export function plantedSwordLane(x: number, half: number, left: number): TimedLane {
+  return { a: x - half, b: x + half, from: 0, to: left, cost: GK_SWORD_TICK_DAMAGE, tick: GK_SWORD_TICK_SEC };
+}
+
+/** The enemy's planted Sacred Swords on our line as lanes (plantedSwordLane) */
+export function plantedSwordLanes(state: Readonly<GameState>, team: Team): TimedLane[] {
+  const me = state.fighters[team];
+  const lanes: TimedLane[] = [];
+  for (const p of state.projectiles) {
+    if (!p.isStuckSword || p.ownerTeam === team) continue;
+    const half = plantedSwordReach(p, me);
+    if (half > 0) lanes.push(plantedSwordLane(p.x, half, p.groundTimer ?? 0));
+  }
+  return lanes;
+}
+
+/** How near a planted sword's middle a body touches it (0: it is planted off that body's line) */
+export function plantedSwordReach(sword: Readonly<Projectile>, body: Readonly<FighterState>): number {
+  const reach = sword.radius + body.radius;
+  const dz = sword.z - body.z;
+  return Math.abs(dz) < reach ? Math.sqrt(reach * reach - dz * dz) : 0;
 }
 
 /** What a God's Hand on us costs, in HP as the balls' hits count: its damage, and its long true stun on top */
@@ -1026,13 +1269,14 @@ export function hazardStepSide(meX: number, hazardX: number, lo: number, hi: num
 }
 
 /**
- * Where to step to from an enemy Tentacle Slap still thrusting out: past the end of its sweep when the
+ * Where to step to from an enemy Tentacle Slap. Still thrusting out: past the end of its sweep when the
  * court and the time allow it (never across its lane: the thrust is coming down it), else just out of
- * the thrust's lane. Null: it can't reach us, or only its sweep can and no spot clears that in time.
+ * the thrust's lane (its other side when that one has no room left). Already sweeping: past its end, when
+ * we outrun it there. Null: it can't reach us, or no spot clears it in time.
  */
 export function slapEscapeSpot(
   me: Readonly<FighterState>,
-  slap: Readonly<Pick<ExtendingSweepThreatRead, 'laneX' | 'halfWidth' | 'elapsed'>>,
+  slap: Readonly<Pick<ExtendingSweepThreatRead, 'laneX' | 'halfWidth' | 'elapsed'> & { sweep?: SlapSweepRead | null }>,
   dodgeMargin: number,
   lo: number,
   hi: number,
@@ -1044,7 +1288,21 @@ export function slapEscapeSpot(
   // The sweep will come our way: it reaches TENTACLE_SWEEP_LENGTH either side of the lane
   const inSweep = Math.abs(me.x - lane) < TENTACLE_SWEEP_LENGTH + sweepReach;
   const inCourt = (x: number) => x >= lo + 0.2 && x <= hi - 0.2;
-  const speed = Math.max(0.5, me.moveSpeed);
+  const speed = Math.max(0.5, currentMoveSpeed(me));
+  const { sweep } = slap;
+  if (sweep) {
+    if (sweepReachesIn(me.x, me.radius, slap, sweep, hi) === Infinity) return null;
+    const past = tentacleSweepTipX(lane, sweep.dir, 1, hi) + sweep.dir * (sweepReach + 0.1);
+    if (!inCourt(past)) return null;
+    const run = Math.abs(past - me.x);
+    const left = sweep.startAt + TENTACLE_SWEEP_SEC - slap.elapsed;
+    for (let t = SIMULATION_STEP_SEC; t <= left + 1e-6; t += SIMULATION_STEP_SEC) {
+      const x = me.x + sweep.dir * Math.min(run, speed * t);
+      const tip = tentacleSweepTipX(lane, sweep.dir, tentacleSweepProgress(slap.elapsed + t, sweep.startAt), hi);
+      if ((x - tip) * sweep.dir <= TENTACLE_SWEEP_HALF_WIDTH + me.radius) return null;
+    }
+    return past;
+  }
   // Time until the sweep gets to us (it starts at the apex and slides at a steady pace)
   const timeLeft =
     TENTACLE_WHIP_APEX_SEC -
@@ -1061,7 +1319,13 @@ export function slapEscapeSpot(
     return options.reduce((best, x) => (Math.abs(x - me.x) < Math.abs(best - me.x) ? x : best));
   }
   if (!inLane) return null;
-  return me.x >= lane ? lane + laneHalf + 0.1 : lane - laneHalf - 0.1;
+  const side = me.x >= lane ? 1 : -1;
+  const near = lane + side * (laneHalf + 0.1);
+  if (inCourt(near)) return near;
+  // No room on our side of the lane (it runs along the wall): across it, as long as we are through before it lands
+  const across = lane - side * (laneHalf + 0.1);
+  if (inCourt(across) && TENTACLE_WHIP_APEX_SEC - slap.elapsed > Math.abs(across - me.x) / speed + 0.1) return across;
+  return Math.max(lo, Math.min(hi, near));
 }
 
 /** A fighter's idle side-to-side stroll (units, about -1.5..1.5): slow, uneven, and never in step with another's */
@@ -1384,7 +1648,7 @@ export function predictAegisParryX(
   targetZ: number,
   ballRadius: number,
   court: CourtGeometry = COURT_1V1,
-): { x: number; cos: number } {
+): { x: number; cos: number; dir: number } {
   const edgeness = Math.min(1, Math.abs(gkX) / court.playerMaxX);
   const offset = Math.max(-1, Math.min(1, hitX - gkX));
   const angle =
@@ -1394,8 +1658,9 @@ export function predictAegisParryX(
   const limit = court.halfWidth - ballRadius;
   const span = 4 * limit;
   let y = (((unfolded + limit) % span) + span) % span;
-  if (y > 2 * limit) y = span - y;
-  return { x: y - limit, cos: Math.cos(angle) };
+  const turned = y > 2 * limit;
+  if (turned) y = span - y;
+  return { x: y - limit, cos: Math.cos(angle), dir: turned ? -side : side };
 }
 
 /** A God's Knight steps into a ball to parry it: one passing this far beside his body still gets parried */
@@ -1428,13 +1693,15 @@ export function predictedParries(state: Readonly<GameState>, team: Team): Array<
     const back = predictAegisParryX(blocker.x, hitX, contactZ, me.z, p.radius, court);
     const vz = -Math.sign(p.vz) * Math.max(0.1, speed * back.cos);
     const tta = tIn + Math.abs(me.z - contactZ) / Math.abs(vz);
+    // (on the last leg of its way, off its last wall)
+    const vx = back.dir * Math.sqrt(Math.max(0, speed * speed - vz * vz));
     out.push({
       proj: {
         ...p,
         ownerTeam: enemyTeam,
-        x: back.x,
+        x: back.x - vx * tta,
         z: me.z - vz * tta,
-        vx: 0,
+        vx,
         vz,
         flickedAt: p.age,
         flickBounces: 0,
@@ -1539,7 +1806,7 @@ export function attacksAt(state: Readonly<GameState>, team: Team): number {
   const lineZ = state.fighters[team].z;
   let n = 0;
   for (const p of state.projectiles) {
-    if (p.ownerTeam === team || p.vz === 0 || p.isStuckSword) continue;
+    if (p.ownerTeam === team || p.vz === 0 || p.isStuckSword || p.flickedHellfire) continue;
     if ((lineZ - p.z) / p.vz > 0) n += 1;
   }
   return n;
@@ -1584,6 +1851,17 @@ export function eyeballFollowed(
   const followed = roll < eyeballFollowChance(sense, attacksAt(state, team));
   memo[team].set(p.id, followed);
   return followed;
+}
+
+/** `team` keeps track of enemy eyeball `p` through its hidden stretch, as settled when it vanished (eyeballFollowed) */
+export function eyeballKnown(
+  state: Readonly<GameState>,
+  team: Team,
+  p: Readonly<Projectile>,
+  sense: Readonly<StealthSense>,
+): boolean {
+  if (sense.track >= 1 && sense.trackLoad <= 0) return true;
+  return followMemo.get(state.winions)?.[team].get(p.id) ?? false;
 }
 
 /**
@@ -1670,7 +1948,7 @@ export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: r
           break;
         }
       } else {
-        const hitDamage = inkedWallHit(wall, p.isInk ? 1 : p.damage);
+        const hitDamage = inkedWallHit(wall, p.isInk ? INK_BASE_DAMAGE : p.damage);
         usedHp.set(wall.id, (usedHp.get(wall.id) ?? 0) + Math.min(remainingHp, hitDamage));
         if (hitDamage <= remainingHp) {
           guarded.add(p);
@@ -1792,14 +2070,14 @@ export function coveringBoneWall(state: Readonly<GameState>, me: Readonly<Fighte
  * armed Solar Wind it crawls (the wind goes off as it walks in)
  */
 export function skeletonSpeedOf(state: Readonly<GameState>, skel: Readonly<Skeleton>): number {
-  const foe = state.fighters[skel.ownerTeam === 0 ? 1 : 0];
-  const inWind =
-    foe.sunWindArmed && foe.hp > 0 && Math.hypot(skel.x - foe.x, skel.z - foe.z) <= SOLAR_WIND_RADIUS;
-  const owner = state.fighters[ownerSlotOf(skel)];
+  const fighters = matchFighters(state);
+  const foe =
+    skel.targetSlot === undefined ? state.fighters[skel.ownerTeam === 0 ? 1 : 0] : fighters[skel.targetSlot];
+  const owner = fighters[ownerSlotOf(skel)];
   return (
     SKELETON_SPEED *
     (owner && requiemInEffect(owner) ? REQUIEM_SKELETON_SPEED_MULT : 1) *
-    (inWind ? SOLAR_WIND_SPEED_MULT : 1)
+    (skeletonWindSun(skel, foe, fighters) !== null ? SOLAR_WIND_SPEED_MULT : 1)
   );
 }
 
@@ -1826,7 +2104,11 @@ export interface SkeletonRead {
   hunter: boolean;
 }
 
-/** Enemy skeletons coming at `me` (or latched on), soonest first */
+/**
+ * Enemy skeletons coming at `me` (or latched on), soonest first. In a 2v2 one that is after our teammate
+ * is only a lane to keep out of (it takes whoever steps into its reach): no hunter of ours, nor one
+ * hacking at us
+ */
 export function enemySkeletons(state: Readonly<GameState>, me: Readonly<FighterState>): SkeletonRead[] {
   const out: SkeletonRead[] = [];
   const laneMax = aiCourtOf(state).playerMaxX;
@@ -1836,7 +2118,9 @@ export function enemySkeletons(state: Readonly<GameState>, me: Readonly<FighterS
     const dz = Math.abs(me.z - s.z);
     const breakDist = SKELETON_LATCH_BREAK_DIST + Math.max(0, me.radius - FIGHTER_RADIUS);
     const escapeHalf = Math.sqrt(Math.max(0.01, breakDist * breakDist - dz * dz)) + 0.2;
-    const hunter = s.revived;
+    const afterAlly = s.targetSlot !== undefined && s.targetSlot !== me.id;
+    if (afterAlly && s.latched && s.latchTargetId === 0) continue;
+    const hunter = s.revived && !afterAlly;
     // Latched on us (one hacking at a Mr. Eyeball of ours is read as on its way: it comes on once that is gone)
     if (s.latched && s.latchTargetId === 0) {
       out.push({ id: s.id, x: s.x, arrivalX: s.x, tta: 0, half: reach, stay: Infinity, latched: true, escapeHalf, hunter });
@@ -2204,17 +2488,19 @@ export function rageWindowOpen(state: Readonly<GameState>, foe: Readonly<Fighter
 /**
  * Seconds until `foe` can punish someone rooted in a channel (a Sunray) with a hit that lands
  * on a body that can't step aside: a Rage (aimed boulders) or God's Hand (it also cuts the
- * channel short). 0 = right now (a Rage already running counts too); Infinity = no such punish.
+ * channel short). 0 = right now (a Rage already running counts too); Infinity = no such punish, or none
+ * that could still land before the time is up.
  */
 export function rootPunishIn(state: Readonly<GameState>, foe: Readonly<FighterState>): number {
   const eSkillId = loadoutOf(foe).E;
-  if (eSkillId === 'rage') {
-    return state.fightersHud[foe.team].boarRaging ? 0 : Math.max(foe.ultCooldown, abilityLockTime(foe));
-  }
+  const castIn = Math.max(foe.ultCooldown, abilityLockTime(foe));
+  /** One that takes `sec` to hurt, unless the time is up first */
+  const inTime = (sec: number) => (castIn + sec > playTimeLeft(state) ? Infinity : castIn);
+  if (eSkillId === 'rage') return state.fightersHud[foe.team].boarRaging ? 0 : inTime(RAGE_WINDOW_SEC);
   if (eSkillId === 'gods_hand') {
     return hasFighterCastLock(state, foe.team) || findActiveCancelerThreat(state, foe.team) !== null
       ? 0
-      : Math.max(foe.ultCooldown, abilityLockTime(foe));
+      : inTime(GODS_HAND_TELEGRAPH_SEC);
   }
   return Infinity;
 }
@@ -2222,20 +2508,12 @@ export function rootPunishIn(state: Readonly<GameState>, foe: Readonly<FighterSt
 /**
  * How far ahead `foe`'s root punish (rootPunishIn) keeps a Sun out of his Sunray. A Rage: the whole beam. God's
  * Hand: only until he could drop the beam (SUNRAY_CANCEL_DELAY_SEC): one cast on him later than that leaves him
- * its whole tell to cancel and walk out from under it.
+ * its whole tell to cancel and walk out from under it. He never beams into a ready one, not even to end a wait:
+ * rooted, he takes it for certain. God's Knight, whom his own cast doesn't root, moves first (godsHandPlan). When he
+ * won't, because he is ahead, a Sun saves his beam for the last moment: one no fist can answer in time (rootPunishIn).
  */
 export function rootPunishHorizon(foe: Readonly<FighterState>): number {
   return loadoutOf(foe).E === 'gods_hand' ? SUNRAY_CANCEL_DELAY_SEC : SUNRAY_DURATION_SEC;
-}
-
-/**
- * Does `foe`'s root punish, `punishIn` seconds away (rootPunishIn), keep a Sun out of his Sunray for now? Not a
- * God's Hand while we have the initiative: it is being saved for this very beam (godsHandPlan), and one of the two
- * has to move first.
- */
-export function rootPunishWait(foe: Readonly<FighterState>, punishIn: number, tick: number, team: Team): boolean {
-  if (punishIn >= rootPunishHorizon(foe)) return false;
-  return !(loadoutOf(foe).E === 'gods_hand' && hasInitiative(tick, team));
 }
 
 /**
@@ -2311,7 +2589,9 @@ export function sunrayDuelWait(
 export function fireOnRageLine(state: Readonly<GameState>, team: Team, bodyRadius: number): boolean {
   const side = team === 0 ? 1 : -1;
   const reach = BOAR_RAGE_HOLD_Z + bodyRadius * BOAR_RAGE_SIZE_MULT + 0.2;
-  return state.projectiles.some((p) => p.ownerTeam !== team && p.burnShared === true && p.z * side < reach + p.radius);
+  return state.projectiles.some(
+    (p) => p.ownerTeam !== team && p.burnShared === true && !p.flickedHellfire && p.z * side < reach + p.radius,
+  );
 }
 
 /**

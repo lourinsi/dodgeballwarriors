@@ -61,7 +61,7 @@ import {
   SKULL_TRANSITION_SEC,
 } from '../engine/warriors/constants/skelly_belly_skills';
 import { getWarriorDefinition } from '../engine/warriors/registry';
-import { TEAM_SLOTS, localPlayersTeamOf, teamOfSlot } from '../engine/teams';
+import { TEAM_SLOTS, leadSlotOf, localPlayersTeamOf, teamOfSlot } from '../engine/teams';
 import {
   type FighterHud,
   type FighterId,
@@ -76,6 +76,7 @@ import { shouldShowOverheadTip, type TipsLevel } from '../game/tipsLevel';
 import { getWarriorMeta } from '../game/warriorMeta';
 import type { OnlineSession } from '../net/onlineSession';
 import { SettingsButton, blurOnClick } from './controls';
+import { useBackHandler } from './useBackHandler';
 import { MatchEndScreen } from './MatchEndScreen';
 import { PingBadge } from './onlineWidgets';
 import { OverheadPlates, type OverheadPlateDomRefs } from './OverheadPlates';
@@ -363,6 +364,44 @@ interface SkillState {
   activeText?: string;
 }
 
+/**
+ * Hold-to-press handlers for a skill button. The press belongs to the finger that started it (another one
+ * landing on the button or leaving it changes nothing), and a button that goes away mid-hold lets go.
+ */
+function useHoldPress(interactive: boolean, onPress: ((pressed: boolean) => void) | undefined) {
+  const pointerRef = useRef<number | null>(null);
+  const onPressRef = useRef(onPress);
+  useEffect(() => {
+    onPressRef.current = onPress;
+  }, [onPress]);
+  useEffect(() => {
+    if (!interactive) return;
+    return () => {
+      if (pointerRef.current === null) return;
+      pointerRef.current = null;
+      onPressRef.current?.(false);
+    };
+  }, [interactive]);
+
+  const release = (e: PointerEvent<HTMLButtonElement>) => {
+    if (pointerRef.current !== e.pointerId) return;
+    pointerRef.current = null;
+    onPress?.(false);
+  };
+  return {
+    onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
+      if (!interactive || pointerRef.current !== null) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      pointerRef.current = e.pointerId;
+      onPress?.(true);
+    },
+    onPointerUp: release,
+    onPointerCancel: release,
+    onLostPointerCapture: release,
+  };
+}
+
 function SkillBadge({
   skill,
   auto,
@@ -376,6 +415,7 @@ function SkillBadge({
   interactive: boolean;
   onPress?: (pressed: boolean) => void;
 }) {
+  const holdPress = useHoldPress(interactive, onPress);
   const cooling = skill.remaining > 0.01 && !skill.lockedText;
   const ratio = cooling && skill.max > 0 ? Math.min(1, skill.remaining / skill.max) : 0;
   const busy = !skill.lockedText && skill.busyText !== undefined;
@@ -401,15 +441,7 @@ function SkillBadge({
         aria-label={`${skill.slot}: ${skill.label}${ready ? ' ready' : cooling ? ` ${formatCooldown(skill.remaining)}` : ''}${
           busy ? ` (${skill.busyText}${skill.busyLeft !== undefined ? ` ${formatCooldown(skill.busyLeft)}` : ''})` : ''
         }`}
-        onPointerDown={(e) => {
-          if (!interactive) return;
-          e.preventDefault();
-          e.currentTarget.setPointerCapture(e.pointerId);
-          onPress?.(true);
-        }}
-        onPointerUp={() => onPress?.(false)}
-        onPointerCancel={() => onPress?.(false)}
-        onLostPointerCapture={() => onPress?.(false)}
+        {...holdPress}
         className={`relative flex touch-none items-center justify-center overflow-hidden rounded-full bg-gradient-to-b from-slate-700/95 to-slate-950/95 transition-transform duration-75 select-none ${
           compact ? 'h-[42px] w-[42px] border-2' : 'h-[54px] w-[54px] border-[3px]'
         } ${ring} ${
@@ -507,6 +539,7 @@ function UltButton({
   lessAnimation: boolean;
   onPressChange: (pressed: boolean) => void;
 }) {
+  const holdPress = useHoldPress(interactive, onPressChange);
   const state = ultStateText(fighter);
   const active = fighter.ultActive;
   const cooling = !active && fighter.ultCooldown > 0.01;
@@ -522,15 +555,7 @@ function UltButton({
         tabIndex={-1}
         disabled={!interactive}
         aria-label={`Space/E: ${fighter.ultName}${ready ? ' ready' : cooling ? ` ${formatCooldown(fighter.ultCooldown)}` : ''}`}
-        onPointerDown={(e) => {
-          if (!interactive) return;
-          e.preventDefault();
-          e.currentTarget.setPointerCapture(e.pointerId);
-          onPressChange(true);
-        }}
-        onPointerUp={() => onPressChange(false)}
-        onPointerCancel={() => onPressChange(false)}
-        onLostPointerCapture={() => onPressChange(false)}
+        {...holdPress}
         className={`ult-e-frame relative flex h-[92px] w-[92px] touch-none items-center justify-center rounded-full p-[5px] transition-transform duration-75 select-none ${
           interactive ? 'pointer-events-auto' : 'pointer-events-none'
         } ${ready ? 'is-ready' : ''} ${active ? 'is-active' : ''} ${ready && !lessAnimation ? 'ult-e-ready-pulse' : ''} ${
@@ -726,6 +751,7 @@ function TauntMenu({
     window.addEventListener('pointerdown', onDown, true);
     return () => window.removeEventListener('pointerdown', onDown, true);
   }, [open]);
+  useBackHandler(open, () => setOpen(false));
 
   return (
     <div ref={rootRef} className="pointer-events-auto relative">
@@ -798,7 +824,19 @@ function MovementPad({ onMoveX, flipped = false }: { onMoveX: (screenMoveX: numb
   const knobRef = useRef<HTMLDivElement>(null);
   const leftZoneRef = useRef<HTMLSpanElement>(null);
   const rightZoneRef = useRef<HTMLSpanElement>(null);
+  /** The finger steering: the first one down, until it lifts */
   const activePointerRef = useRef<number | null>(null);
+  const onMoveXRef = useRef(onMoveX);
+  useEffect(() => {
+    onMoveXRef.current = onMoveX;
+  }, [onMoveX]);
+  // A pad that goes away mid-drag (knocked out, match over) stops steering
+  useEffect(
+    () => () => {
+      if (activePointerRef.current !== null) onMoveXRef.current(0);
+    },
+    [],
+  );
 
   const paint = (value: number, snapping: boolean) => {
     const el = trackRef.current;
@@ -846,6 +884,7 @@ function MovementPad({ onMoveX, flipped = false }: { onMoveX: (screenMoveX: numb
       aria-valuenow={0}
       onPointerDown={(e) => {
         e.preventDefault();
+        if (activePointerRef.current !== null) return;
         activePointerRef.current = e.pointerId;
         e.currentTarget.setPointerCapture(e.pointerId);
         updateFromClientX(e.clientX);
@@ -1034,15 +1073,14 @@ const CONTROLLER_TAGS: Record<SlotController, string> = { p1: 'P1', p2: 'P2', ai
 
 /**
  * Who the 2v2 HUD puts where. The bottom of the screen is the camera's team (the players' side):
- * the player the camera follows (P1, else P2) on the big card with the skill buttons and touch
- * controls, their teammate on a slim card above it. The two enemies sit at the top.
+ * its lead player (leadSlotOf: P1, or P2 once P1 is down beside them) on the big card with the skill
+ * buttons and touch controls, their teammate on a slim card above it. The two enemies sit at the top.
  */
-function teamHudLayout(controllers: readonly SlotController[], localTeam: Team) {
+function teamHudLayout(controllers: readonly SlotController[], localTeam: Team, isDown: (slot: FighterId) => boolean) {
   const [first, second] = TEAM_SLOTS[localTeam];
   const p1 = controllers.indexOf('p1');
   const p2 = controllers.indexOf('p2');
-  const lead: FighterId | null =
-    p1 >= 0 && teamOfSlot(p1) === localTeam ? p1 : p2 >= 0 && teamOfSlot(p2) === localTeam ? p2 : null;
+  const lead = leadSlotOf(controllers, localTeam, isDown);
   const primarySlot = lead ?? first;
   return {
     /** P1 / P2 for the player on the big card, null when four AIs play */
@@ -1100,7 +1138,7 @@ function TeamMatchHud({
   const mobile = controlMode !== 'pc';
   const fighterCount = snapshot.fightersHud.length;
   const controllers = slotControllers.slice(0, fighterCount);
-  const layout = teamHudLayout(controllers, localTeam);
+  const layout = teamHudLayout(controllers, localTeam, (slot) => snapshot.fightersHud[slot].hp <= 0);
   const { leadPlayer, primarySlot, mateSlot, enemySlots, shared, tags } = layout;
   const primary = snapshot.fightersHud[primarySlot];
   const mate = snapshot.fightersHud[mateSlot];
@@ -1119,10 +1157,11 @@ function TeamMatchHud({
         🍿 Spectating • 2v2 AI
       </p>
     );
-  } else if (primaryDown && mate.hp > 0) {
+  } else if ((primaryDown && mate.hp > 0) || (!primaryDown && mate.hp <= 0 && controllers[mateSlot] !== 'ai')) {
+    const [down, up] = primaryDown ? [primarySlot, mateSlot] : [mateSlot, primarySlot];
     footerLine = (
       <p className="mx-auto rounded-full border border-red-300/30 bg-slate-950/75 px-3 py-0.5 text-[10px] font-black uppercase tracking-[0.14em] text-red-100 backdrop-blur-sm">
-        💀 {tags[primarySlot]} is down • {tags[mateSlot]} fights on
+        💀 {tags[down]} is down • {tags[up]} fights on
       </p>
     );
   } else if (!mobile && leadPlayer !== null) {
@@ -1366,7 +1405,7 @@ export function GameHud({
               >
                 ⏸
               </button>
-              <SettingsButton session={session} />
+              <SettingsButton session={session} placement="beside" />
             </div>
           </div>
         </>

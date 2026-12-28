@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { soundManager } from './audio/soundManager';
 import type { FighterId } from './engine/types';
 import { localPlayersTeamOf } from './engine/teams';
+import { closeNewestPopover } from './game/backStack';
 import { attachNativeBackButton } from './game/nativeBackButton';
 import { GameSession, isMatchPhase } from './game/session';
 import { OnlineSession } from './net/onlineSession';
@@ -37,6 +38,7 @@ export function App() {
 
   useEffect(() => session.input.attach(), [session]);
   useEffect(() => attachNativeBackButton(session, online), [session, online]);
+  useEffect(() => online.attach(), [online]);
   useEffect(() => online.startGlobalPresence(), [online]);
 
   // Web Audio: unlock on first gesture, route SimEvents to SFX / voice / haptics
@@ -66,10 +68,12 @@ export function App() {
     }
   }, [flow.phase]);
 
-  // Escape toggles pause during the countdown or a live match
+  // Escape closes the newest open popover, else toggles pause during the countdown or a live match
+  // (never behind the dialog of a rival who left)
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.repeat) return;
+      if (event.key !== 'Escape' || event.repeat || closeNewestPopover()) return;
+      if (session.isOnline() && online.getView().opponentLeft !== null) return;
       const { phase } = session.getFlow();
       if (phase === 'countdown' || phase === 'playing') {
         session.togglePause();
@@ -78,7 +82,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [session]);
+  }, [session, online]);
 
   const handleProjectWorldPoint = useCallback((projected: readonly ProjectedCombatEvent[]) => {
     popupsRef.current?.spawn(projected);

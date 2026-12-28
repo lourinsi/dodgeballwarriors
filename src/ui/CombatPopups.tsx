@@ -15,6 +15,12 @@ const REQUIEM_SUNRAY_CALLOUT_TICKS = Math.ceil((SUNRAY_DURATION_SEC + 1) / SIMUL
 /** Self HP change popups (costs / regen / heals) sit this far below the head callouts */
 const SELF_HP_ROW_PX = 34;
 
+/** The callouts a crowded tick must not lose: a full batch drops its last ones, so these go first */
+function headlinesFirst(projected: readonly ProjectedCombatEvent[]): readonly ProjectedCombatEvent[] {
+  const headlines = projected.filter(({ event }) => event.type === 'ko' || event.type === 'fighter_down');
+  return headlines.length === 0 ? projected : [...headlines, ...projected.filter((p) => !headlines.includes(p))];
+}
+
 type PopupVariant =
   | 'damage'
   | 'hurt'
@@ -158,8 +164,7 @@ export const CombatPopups = memo(function CombatPopups({
 
           batch.length = 0;
 
-          for (let i = 0; i < projected.length; i++) {
-            const { event, px, py } = projected[i];
+          for (const { event, px, py } of headlinesFirst(projected)) {
             if (!shouldShowCombatEvent(event, tipsLevel)) continue;
             switch (event.type) {
               case 'hit': {

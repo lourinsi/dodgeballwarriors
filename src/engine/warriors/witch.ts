@@ -9,13 +9,13 @@ import {
   WITCH_HEX_DAMAGE,
   WITCH_HEX_RADIUS,
   WITCH_HEX_SPEED,
-  WITCH_RITUAL_CIRCLE_WIDTH_FRAC,
   WITCH_RITUAL_CD_SPEED_MULT,
   WITCH_RITUAL_COOLDOWN_SEC,
   WITCH_RITUAL_DRAIN_HP,
   WITCH_RITUAL_DRAIN_SEC,
   WITCH_RITUAL_DURATION_SEC,
   WITCH_WINION_COOLDOWN_SEC,
+  witchRitualRadius,
 } from './constants/witch_skills';
 import { FIGHTER_MOVE_SPEED } from '../constants';
 import type { GameSimulation } from '../simulation';
@@ -89,7 +89,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     attackType: 'buff',
     shortLabel: 'RITUAL',
     icon: '🕯️',
-    description: `Place a glowing Cursed Ritual Circle under you for ${n(WITCH_RITUAL_DURATION_SEC)}s (${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starts on cast). Its width is ${Math.round(WITCH_RITUAL_CIRCLE_WIDTH_FRAC * 100)}% of the playable lane. While active, all attacks (including Mr. Eyeball eyeballs) angle toward the closest enemy warrior, and standing inside grants 50% CDR (${n(WITCH_RITUAL_CD_SPEED_MULT)}x cooldown speed) while draining ${n(WITCH_RITUAL_DRAIN_HP)} HP every ${n(WITCH_RITUAL_DRAIN_SEC)}s (cannot drop below 1 HP). Leaving pauses the drain and CDR boost but keeps the circle active. In 2v2 her teammate standing inside gets the same CDR and pays the same drain (never below 1 HP). Full movement speed; castable at any HP.`,
+    description: `Place a glowing Cursed Ritual Circle under you for ${n(WITCH_RITUAL_DURATION_SEC)}s (${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starts on cast). It is ${n(2 * witchRitualRadius())} units wide on every court. While active, all attacks (including Mr. Eyeball eyeballs) angle toward the closest enemy warrior, and standing inside grants 50% CDR (${n(WITCH_RITUAL_CD_SPEED_MULT)}x cooldown speed) while draining ${n(WITCH_RITUAL_DRAIN_HP)} HP every ${n(WITCH_RITUAL_DRAIN_SEC)}s (cannot drop below 1 HP). Leaving pauses the drain and CDR boost but keeps the circle active. In 2v2 her teammate standing inside gets the same CDR and pays the same drain (never below 1 HP). Full movement speed; castable at any HP.`,
     maxCooldown: WITCH_RITUAL_COOLDOWN_SEC,
     kind: 'skill',
   },

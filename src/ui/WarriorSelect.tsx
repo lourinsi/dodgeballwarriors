@@ -19,6 +19,7 @@ import { dragTurntable, hoverTurntable, resetTurntableMarks, turntable } from '.
 import { blurOnClick } from './controls';
 import { MapSelector } from './MapSelector';
 import { PingBadge } from './onlineWidgets';
+import { useBackHandler } from './useBackHandler';
 
 const DIFFICULTIES: readonly { id: AiDifficulty; label: string; icon: string }[] = [
   { id: 'chill', label: 'Chill', icon: '😌' },
@@ -143,8 +144,46 @@ function FormatToggle({ session, format }: { session: GameSession; format: Match
   );
 }
 
-/** Top bar: back + LOCAL / ONLINE on the left, the title centred, the format toggle (or ping) on the right */
-function SelectHeader({ onBack, online, right }: { onBack: () => void; online: boolean; right: ReactNode }) {
+/**
+ * Online: the room's Auto / Classic. The host taps to switch it (which takes back both players' READY), the
+ * guest reads it.
+ */
+function RoomModePill({ online, view }: { online: OnlineSession; view: OnlineView }) {
+  const isAuto = view.combatMode === 'standard';
+  const host = view.role === 'host';
+  const label = isAuto ? 'Auto' : 'Classic';
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      disabled={!host}
+      title={host ? `${label} mode · tap for ${isAuto ? 'Classic' : 'Auto'}` : `${label} mode · the host picks`}
+      aria-label={`Room game mode: ${label}`}
+      onClick={blurOnClick(() => online.setCombatMode(isAuto ? 'classic' : 'standard'))}
+      className={`flex h-7 shrink-0 items-center rounded-full border px-2 text-[9.5px] font-black uppercase tracking-wider text-white shadow-md transition active:scale-95 disabled:active:scale-100 ${
+        isAuto ? 'border-sky-300/60 bg-blue-700/90' : 'border-orange-300/60 bg-red-600/90'
+      } ${host ? 'hover:brightness-110' : 'opacity-80'}`}
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * Top bar: back + LOCAL / ONLINE on the left, the title centred, the format toggle (or ping) on the right. An
+ * online room's mode sits beside the ping, or where a narrow phone has room: in place of ONLINE, which the ping says too
+ */
+function SelectHeader({
+  onBack,
+  online,
+  roomMode = null,
+  right,
+}: {
+  onBack: () => void;
+  online: boolean;
+  roomMode?: ReactNode;
+  right: ReactNode;
+}) {
   return (
     <header className="pointer-events-auto relative z-30 flex items-center gap-1.5">
       <div className="flex min-w-0 flex-1 basis-0 items-center gap-1">
@@ -157,12 +196,18 @@ function SelectHeader({ onBack, online, right }: { onBack: () => void; online: b
         >
           ←
         </button>
-        <ModeBadge online={online} />
+        {roomMode !== null && <div className="@min-[500px]:hidden">{roomMode}</div>}
+        <div className={roomMode !== null ? '@max-[500px]:hidden' : undefined}>
+          <ModeBadge online={online} />
+        </div>
       </div>
       <h1 className="select-title shrink-0 whitespace-nowrap text-[clamp(14px,4.2vw,22px)] font-black uppercase leading-none tracking-tight text-white">
         Warrior Select
       </h1>
-      <div className="flex min-w-0 flex-1 basis-0 justify-end">{right}</div>
+      <div className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-1">
+        {roomMode !== null && <div className="@max-[500px]:hidden">{roomMode}</div>}
+        {right}
+      </div>
     </header>
   );
 }
@@ -214,16 +259,10 @@ function ControllerDropdown({
     const onDown = (e: Event) => {
       if (rootRef.current && e.target instanceof Node && !rootRef.current.contains(e.target)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
     document.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true);
-      window.removeEventListener('keydown', onKey);
-    };
+    return () => document.removeEventListener('pointerdown', onDown, true);
   }, [open]);
+  useBackHandler(open, () => setOpen(false));
 
   const menuPosition = align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2';
 
@@ -785,16 +824,25 @@ function playLabel(controllers: readonly SlotController[]): string {
   return 'FIGHT!';
 }
 
-function PlayButton({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
+function PlayButton({
+  label,
+  lockedBy,
+  onClick,
+}: {
+  label: string;
+  /** Why the match can't start yet, shown on the locked button; null when it can */
+  lockedBy: string | null;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
       tabIndex={-1}
-      disabled={disabled}
+      disabled={lockedBy !== null}
       onClick={blurOnClick(onClick)}
-      className={`play-btn fight-btn min-w-0 flex-1 whitespace-nowrap !py-1.5 ${label.length > 7 ? '!text-[clamp(14px,4.4cqw,18px)]' : '!text-[21px]'}`}
+      className={`play-btn fight-btn min-w-0 flex-1 whitespace-nowrap !py-1.5 ${lockedBy !== null || label.length > 7 ? '!text-[clamp(14px,4.4cqw,18px)]' : '!text-[21px]'}`}
     >
-      {disabled ? '🔒' : label}
+      {lockedBy !== null ? `🔒 ${lockedBy}` : label}
     </button>
   );
 }
@@ -1049,6 +1097,7 @@ function DuelWarriorSelect({ session, online }: { session: GameSession; online?:
       <SelectHeader
         online={isOnline}
         onBack={isOnline ? online.leaveToLobby : session.goToMenu}
+        roomMode={isOnline ? <RoomModePill online={online} view={onlineView} /> : null}
         right={isOnline ? <PingBadge online={online} /> : <FormatToggle session={session} format="1v1" />}
       />
 
@@ -1159,7 +1208,7 @@ function DuelWarriorSelect({ session, online }: { session: GameSession; online?:
       ) : (
         <div className="pointer-events-auto mt-1.5 flex items-stretch gap-1.5">
           <DifficultyPicker session={session} value={aiDifficulty} hasAi={duelControllers.includes('ai')} />
-          <PlayButton label={playLabel(duelControllers)} disabled={!localUnlocked} onClick={startFight} />
+          <PlayButton label={playLabel(duelControllers)} lockedBy={localUnlocked ? null : 'Warrior locked'} onClick={startFight} />
         </div>
       )}
     </SelectShell>
@@ -1251,7 +1300,7 @@ function TeamWarriorSelect({ session }: { session: GameSession }) {
   const activePalette = getTeamPalette(activeTeam);
   // Every warrior unlocked, and a team's two warriors differ (the session keeps it so; the engine
   // refuses anything else)
-  const canFight = ids.every(isWarriorUnlocked) && validateTeamLineup(ids).length === 0;
+  const lockedBy = !ids.every(isWarriorUnlocked) ? 'Warrior locked' : validateTeamLineup(ids).length > 0 ? 'Same warrior twice' : null;
   const tagOf = (slot: FighterId) => CONTROLLER_META[controllers[slot] ?? 'ai'].tag;
 
   const selectSlot = (slot: FighterId) => {
@@ -1260,7 +1309,7 @@ function TeamWarriorSelect({ session }: { session: GameSession }) {
     setActiveSlot(slot);
   };
   const startFight = () => {
-    if (!canFight) return;
+    if (lockedBy !== null) return;
     soundManager.playUiClick();
     session.startMatch();
   };
@@ -1407,7 +1456,7 @@ function TeamWarriorSelect({ session }: { session: GameSession }) {
       {/* ---------------- Footer: AI difficulty + PLAY ---------------- */}
       <div className="pointer-events-auto mt-1.5 flex items-stretch gap-1.5">
         <DifficultyPicker session={session} value={aiDifficulty} hasAi={controllers.includes('ai')} />
-        <PlayButton label={playLabel(controllers)} disabled={!canFight} onClick={startFight} />
+        <PlayButton label={playLabel(controllers)} lockedBy={lockedBy} onClick={startFight} />
       </div>
     </SelectShell>
   );
