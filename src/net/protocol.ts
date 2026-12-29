@@ -14,7 +14,11 @@ import { isWarriorId } from '../engine/warriors/registry';
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (27: Sunray ramp softened to 3, 3, 4, 4, 5, 5... and Sun gained orbiting counter-orbs charged during
+ * (28: Sun Solar Wind projectile burns create `'solar_wind_w'` orbiting counter-orbs up to cap 8,
+ * true slingshot straight-ahead release from the spin-tangent shoulder (`sunOrbs` on fighters,
+ * ring-whip `SunCounterOrbLaunch` with `origin`/`startAngle`/`sweepAngle`/`spinDir`,
+ * `counterOrbOrigin` on projectiles), and live skeletons burnt by Solar Wind ascend to heaven;
+ * 27: Sunray ramp softened to 3, 3, 4, 4, 5, 5... and Sun gained orbiting counter-orbs charged during
  * Sunray: fighters gained `sunOrbCount` / `sunOrbIcdTimer` / `sunOrbAngle`, snapshots gained
  * `sunOrbLaunches`, projectiles gained `isCounterOrb` / `windInterceptedBy`, skeletons `windInterceptedBy`;
  * 26: snapshots gained `catLeapDodged` and delta frames `cleared`; `input`, `select_update`, the post-match
@@ -51,7 +55,7 @@ import { isWarriorId } from '../engine/warriors/registry';
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 27;
+export const NET_PROTOCOL_VERSION = 28;
 
 // ------------------------------------------------------------------ timing
 

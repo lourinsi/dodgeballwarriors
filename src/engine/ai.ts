@@ -58,10 +58,13 @@ import {
   CRAWL_DROP_SLACK_SEC,
   OPENING_SEC,
   SUNRAY_RAGE_MELT_DPS,
+  bestEnemyBoneWallToPop,
   easeStick,
   enemyArmedCounterOrbs,
   enemyMudPuddle,
   enemyPeelingCounterOrbs,
+  enemySlingshotOrbLane,
+  enemySunWindFeedsOrbs,
   godsHandPlan,
   hasInitiative,
   hasOwnFlick,
@@ -70,7 +73,11 @@ import {
   mudPuddleLane,
   peelingOrbStrafeDir,
   pennedIn,
+  sunrayWeaveTargetX,
   sunShouldHoldForOrb,
+  sunShouldWaitForSolarWind,
+  sunShoulderAlignX,
+  wallBlocksTentacleLane,
   witchRitualRestX,
   witchShouldHoldCircle,
   abilityLockTime,
@@ -1266,6 +1273,15 @@ function scriptedAiInputRaw(
     );
   }
 
+  // Enemy Sun's counter-orbs currently spinning up on his ring (<= 0.15s before firing straight ahead
+  // down his predictable release-shoulder lane at 1.25x speed).
+  const peelingOrb = enemyPeelingCounterOrbs(state, aiTeam, tune.noticeDelay * 0.5, ai.id);
+  const peelingOrbReact =
+    peelingOrb.count > 0 && tickNoise(peelingOrb.soonestId, 263) < tune.barrageRun;
+  const slingshotLane =
+    peelingOrbReact ? enemySlingshotOrbLane(ai, peelingOrb, tune.dodgeMargin * 0.25 + 0.12) : null;
+  const popWall = tune.trackSkill >= 0.75 ? bestEnemyBoneWallToPop(state, ai, opponent) : null;
+
   if (handEscapeX !== null) {
     const deltaX = handEscapeX - ai.x;
     moveX = Math.abs(deltaX) > 0.08 ? Math.sign(deltaX) : 0;
@@ -1274,7 +1290,13 @@ function scriptedAiInputRaw(
   } else if (swordHazardX !== null && !primaryThreat) {
     moveX = hazardStepSide(ai.x, swordHazardX, laneMin, laneMax, ai.vx, currentMoveSpeed(ai));
   } else if (inBeam && !primaryThreat && myBlocker === null && !demzoCanGulpRay) {
-    moveX = hazardStepSide(ai.x, opponent.sunrayX, laneMin, laneMax, ai.vx, currentMoveSpeed(ai));
+    if (opponent.warriorId === 'sun' && tune.trackSkill >= 0.85) {
+      const weaveX = sunrayWeaveTargetX(state, ai, opponent, court);
+      const dWeave = weaveX - ai.x;
+      moveX = Math.abs(dWeave) > 0.1 ? Math.sign(dWeave) : hazardStepSide(ai.x, opponent.sunrayX, laneMin, laneMax, ai.vx, currentMoveSpeed(ai));
+    } else {
+      moveX = hazardStepSide(ai.x, opponent.sunrayX, laneMin, laneMax, ai.vx, currentMoveSpeed(ai));
+    }
   } else if (
     primaryThreat &&
     aegisHoldsFor(primaryThreat.timeToArrival) &&
@@ -1351,6 +1373,11 @@ function scriptedAiInputRaw(
       if (fistLane !== null) {
         timed.push(fistLane);
         edges.push(fistLane.a - 0.02, fistLane.b + 0.02);
+      }
+      // An enemy Sun slingshot counter-orb spinning up to fire straight down its predictable shoulder lane
+      if (slingshotLane !== null) {
+        timed.push(slingshotLane);
+        edges.push(slingshotLane.a - 0.02, slingshotLane.b + 0.02);
       }
       // Nor through a sword planted beside us, where another way is open
       for (const lane of swordLanes) {
@@ -1450,8 +1477,8 @@ function scriptedAiInputRaw(
         (aiLoadout.E === 'rage' && ai.ultCooldown <= 0.25));
     if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun' && !punishesRootedSun) {
       // Demzo with Soul Siphon ready steps into reach of the Sunray and grabs it from there
-      // (no need to stand in it); otherwise hide at the wall on OUR side of the beam (never cross
-      // `opponent.sunrayX` to reach the opposite wall, which would walk straight back into the beam!)
+      // (no need to stand in it); Sweaty/Perfect weave laterally across SUNRAY_STEER_SPEED = 5.0
+      // instead of stalling against a reachable wall, while lower difficulties hide at the wall on our side.
       const safeWall =
         Math.abs(ai.x - opponent.sunrayX) < 0.15
           ? opponent.x >= 0
@@ -1460,7 +1487,13 @@ function scriptedAiInputRaw(
           : ai.x > opponent.sunrayX
             ? laneMax
             : laneMin;
-      desiredX = demzoCanGulpRay ? (rayInReach ? ai.x : opponent.sunrayX) : safeWall;
+      desiredX = demzoCanGulpRay
+        ? rayInReach
+          ? ai.x
+          : opponent.sunrayX
+        : tune.trackSkill >= 0.85
+          ? sunrayWeaveTargetX(state, ai, opponent, court)
+          : safeWall;
     } else if (warriorId === 'fastboy' && ai.speedOfSoundTimer > 0) {
       // Supersonic: sweep the whole baseline to flood every lane with Dash Balls (a raging
       // Boar: sweep across his huge body instead, to melt his shield)
@@ -1529,6 +1562,18 @@ function scriptedAiInputRaw(
       desiredX = lanes.reduce((best, x) => (Math.abs(x - ai.x) < Math.abs(best - ai.x) ? x : best), opponent.x);
     } else if (aiLoadout.E === 'sunray' && ai.ultCooldown <= 0 && !myCastLock) {
       desiredX = opponent.x;
+    } else if (
+      warriorId === 'sun' &&
+      ai.sunOrbCount > 0 &&
+      ai.sunrayTimer <= 0 &&
+      tune.trackSkill >= 0.75 &&
+      (state.gameplayMode !== 'classic' || ai.qCooldown > 0.12)
+    ) {
+      // Align Sun's predictable release shoulder with the opponent's lane while holding armed orbs
+      desiredX = sunShoulderAlignX(ai, opponent.x + opponent.vx * 0.15, court);
+    } else if (popWall !== null && (aiLoadout.E === 'tentacle_slap' || aiLoadout.E === 'sunray') && ai.ultCooldown <= 1.2) {
+      // Line up to pop an active enemy Bone Wall with cheap Q before unleashing a wall-blocked ultimate
+      desiredX = popWall.x;
     } else if (opponentPinned) {
       // They can't step aside: stand in their lane, so every straight shot goes at them
       desiredX = opponent.x + opponent.vx * 0.3;
@@ -1609,13 +1654,6 @@ function scriptedAiInputRaw(
       moveX = Math.max(-1, Math.min(1, deltaX * 1.75));
     }
   }
-  // Enemy Sun's counter-orbs currently peeling off his ring (~0.15s telegraph before snapping a 1.25x straight shot
-  // at our current position). Noticed after a brief reaction beat on higher difficulties: keep lateral momentum so
-  // the snapped shot locks behind us, and avoid rooting ourselves into the snap.
-  const peelingOrb = enemyPeelingCounterOrbs(state, aiTeam, tune.noticeDelay * 0.5, ai.id);
-  const peelingOrbReact =
-    peelingOrb.count > 0 && tickNoise(peelingOrb.soonestId, 263) < tune.barrageRun;
-
   // Enemy Speed of Sound: a barrage of fast balls, each aimed at where we stand as it is
   // thrown. Stopping in a "safe" spot is what gets hit (the next ball is aimed right at it):
   // keep running, turning before the walls, so ball after ball lands behind. (A raised Aegis /
@@ -1631,7 +1669,7 @@ function scriptedAiInputRaw(
     slapEscapeX === null &&
     ai.demzoGulpingSunray === false &&
     tickNoise(state.tick >> 5, 201) < tune.barrageRun;
-  // Counter-orb peel-off strafe: keep moving sideways when no higher-priority escape or parry/flick is active
+  // Counter-orb catch-up spin dodge: step cleanly out of Sun's predictable release-shoulder lane
   const strafesPeelingOrb =
     peelingOrbReact &&
     !runsBarrage &&
@@ -1654,6 +1692,7 @@ function scriptedAiInputRaw(
       laneMin + 0.25,
       laneMax - 0.25,
       orbBlockLanes,
+      peelingOrb.shoulderX,
     );
   }
   // Leap warriors: the big hits a step can't be trusted to clear are what the leap was saved
@@ -1800,11 +1839,17 @@ function scriptedAiInputRaw(
           (siphonReadyIn(opponent) < SIPHON_BEAM_WAIT_SEC ||
             (!desperate && sunrayDuelWait(ai, opponent, opponent.sunrayTimer, state.tick))) &&
           tickNoise(state.tick >> 6, 197) >= tune.badTiming;
+        // Prefer starting Sunray once Solar Wind is off cooldown & armed (safer channel + burn-orb synergy);
+        // skips cleanly when W is disabled or on fallback/urgent overrides so Sun never deadlocks.
+        const windWait =
+          sunShouldWaitForSolarWind(ai, aiHud, state.tick, desperate, opponentPinned, opponent.hp) &&
+          tickNoise(state.tick >> 6, 269) >= tune.badTiming;
         useUlt =
           ready &&
           !rageWait &&
           !punishWait &&
           !beamWait &&
+          !windWait &&
           !imminentHit &&
           !opponentAirborne &&
           !blockerExpiring &&
@@ -1816,15 +1861,21 @@ function scriptedAiInputRaw(
       }
       case 'tentacle_slap': {
         // Tentacle Slap: its extending whip follows Hentopius's x for 0.85s, so cast once near
-        // their predicted lane (wider on a pinned target) and steer onto them as it winds out
+        // their predicted lane (wider on a pinned target) and steer onto them as it winds out.
+        // Avoid wasting E into a 1-hit Bone Wall when cheap Q is ready/imminent to pop it first.
         if (!ready || mySlap !== null || opponentAirborne) break;
         const slapLeadX = opponent.x + opponent.vx * 0.22;
         const slapWindow = (opponentPinned ? 0.95 : 0.72) + targetHalf;
         const wallStuns = tentacleWouldBeStunnedByWall(state, ai, ai.x, opponent.z);
+        const wallBlocks =
+          tune.trackSkill >= 0.85 &&
+          wallBlocksTentacleLane(state, ai, ai.x, opponent.z) &&
+          (state.gameplayMode === 'classic' ? ai.qCooldown : ai.attackTimer) <= 0.6;
         useUlt =
           Math.abs(ai.x - slapLeadX) < slapWindow &&
           !imminentHit &&
           !wallStuns &&
+          !wallBlocks &&
           foeReflector === null &&
           foeBlocker === null &&
           skillRoll(53);
@@ -2059,16 +2110,32 @@ function scriptedAiInputRaw(
   // Classic mode: manual Q (+ W per warrior)
   // vs Witch: a Winion in our lane is worth a ball too (it breaks her guard)
   const winionInLane = enemyWinions.some((w) => Math.abs(w.x - ai.x) < w.radius + 0.35);
+  // vs Skelly Belly: pop an active-lane / ult-blocking / Requiem Bone Wall promptly with cheap Q,
+  // but avoid blindly popping a distant non-threatening wall only to eat 2 extra skeletons
+  const popWallInLane = popWall !== null && Math.abs(popWall.x - ai.x) < popWall.halfWidth + 0.25;
+  const distantWallInLane =
+    tune.trackSkill >= 0.75 &&
+    popWall === null &&
+    state.boneWalls.some(
+      (bw) =>
+        bw.active &&
+        bw.ownerTeam === opponentTeam &&
+        Math.abs(bw.x - ai.x) < bw.halfWidth + 0.25 &&
+        Math.abs(bw.x - opponent.x) > bw.halfWidth + opponent.radius + 0.45,
+    );
   // A pinned opponent (rooted, crawling) can't step out of a ball thrown roughly at them
   const pinnedShot = opponentPinned && dxToOpponent < tune.aimTolerance * 0.5 + opponent.radius + targetHalf;
-  const aligned = dxToOpponent < tune.aimTolerance + targetHalf || (huntWitch && winionInLane) || pinnedShot;
+  const aligned = dxToOpponent < tune.aimTolerance + targetHalf || (huntWitch && winionInLane) || popWallInLane || pinnedShot;
   const pressureTick = state.tick % tune.pressureEvery === 0;
-  // Don't feed off-line speculative pressure shots into Sun's armed Solar Wind + armed counter-orbs
+  // Don't feed off-line speculative pressure shots into Sun's Solar Wind while it holds or stacks orbs
   const respectSunCounter =
-    opponent.sunWindArmed &&
-    enemyArmedCounterOrbs(opponent) &&
+    (enemySunWindFeedsOrbs(opponent) || (opponent.sunWindArmed && enemyArmedCounterOrbs(opponent))) &&
     tickNoise(state.tick >> 5, 265) >= tune.badTiming;
-  const pressureShot = !respectSunCounter && pressureTick && dxToOpponent < tune.aimTolerance + targetHalf + 0.65;
+  const pressureShot =
+    !respectSunCounter &&
+    !distantWallInLane &&
+    pressureTick &&
+    dxToOpponent < tune.aimTolerance + targetHalf + 0.65;
   const canThrow = !opponentAirborne && ai.throwLockout <= 0 && state.tick > 24;
   // Kept from lining up for longer than a throw takes to come back (`backIn`): let it go rather than sit on it
   const throwAnyway = (backIn: number) =>

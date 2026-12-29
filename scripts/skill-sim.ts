@@ -324,11 +324,13 @@ interface SkillTally {
   blocks: number;
   /** HP kept: soak + healing - HP paid */
   hp: number;
-  /** Sun diagnostic: launched 1.25x counter-orbs (subset of Q shots) */
+  /** Sun diagnostic: counter-orbs created (on Q = Sunray cooldowns, on W = Solar Wind projectile burns) */
+  counterOrbsCreated: number;
+  /** Sun diagnostic: launched 1.25x counter-orbs (subset of Q or W shots by origin) */
   counterOrbsFired: number;
-  /** Sun diagnostic: launched counter-orbs that hit the opponent (subset of Q shotsHit) */
+  /** Sun diagnostic: launched counter-orbs that hit the opponent (subset of Q or W shotsHit) */
   counterOrbHits: number;
-  /** Sun diagnostic: HP damage dealt by launched counter-orbs (subset of Q damage) */
+  /** Sun diagnostic: HP damage dealt by launched counter-orbs (subset of Q or W damage) */
   counterOrbDamage: number;
   /** Sun diagnostic: landed Sunray damage ticks on enemy fighters */
   sunrayHits: number;
@@ -346,6 +348,7 @@ const emptyTally = (): SkillTally => ({
   cc: 0,
   blocks: 0,
   hp: 0,
+  counterOrbsCreated: 0,
   counterOrbsFired: 0,
   counterOrbHits: 0,
   counterOrbDamage: 0,
@@ -383,8 +386,6 @@ let source: Credit | null = null;
 let unclaimed = 0;
 /** Classic: the slot of the throw being made (a warrior without a W skill throws plainly from W) */
 let throwSlot: 'q' | 'w' | null = null;
-/** Team whose Sun Q is switched off during POINTS ablation (suppresses counter-orb charging) */
-let sunQOffTeam: Team | null = null;
 /** True while inside GameSimulation.sunrayTickFighter so dealDamage can count landed Sunray hits */
 let inSunrayFighterTick = false;
 /** Skeleton Balls (Skelly Belly Q) whose skeleton has struck the opponent: a hit for that shot */
@@ -464,8 +465,16 @@ function installHooks(): void {
 
   hook('chargeSunOrb', (original) =>
     function (this: GameSimulation, fighter: FighterState, ...rest: unknown[]) {
-      if (sunQOffTeam === fighter.team) return;
-      return original.call(this, fighter, ...rest);
+      const created = original.call(this, fighter, ...rest) as boolean;
+      if (rec && created) rec.tallies[fighter.team].q.counterOrbsCreated += 1;
+      return created;
+    },
+  );
+  hook('grantSolarWindBurnOrb', (original) =>
+    function (this: GameSimulation, fighter: FighterState, ...rest: unknown[]) {
+      const created = original.call(this, fighter, ...rest) as boolean;
+      if (rec && created) rec.tallies[fighter.team].w.counterOrbsCreated += 1;
+      return created;
     },
   );
   hook('spawnProjectile', (original) =>
@@ -793,7 +802,6 @@ function playMatch(job: MatchJob): MatchResult {
   const aiInput = job.ai === 'scripted' ? computeHeuristicAiInput : computeAiInput;
   const undo = switchOff(job);
   rec = off === null ? newRecorder() : null;
-  sunQOffTeam = off?.slot === 'q' && warriors[off.team] === 'sun' ? off.team : null;
   unclaimed = 0;
   source = null;
   inSunrayFighterTick = false;
@@ -801,6 +809,9 @@ function playMatch(job: MatchJob): MatchResult {
   try {
     const sim = new GameSimulation(warriors);
     sim.reset(warriors, 'countdown', mode);
+    if (off) {
+      sim.setSkillEnabled(off.team, off.slot, false);
+    }
     if (off?.slot === 'w') {
       // Iron Hide is on from the start: without W, Boar never has it
       const fighter = sim.getState().fighters[off.team];
@@ -856,7 +867,6 @@ function playMatch(job: MatchJob): MatchResult {
   } finally {
     undo();
     rec = null;
-    sunQOffTeam = null;
     inSunrayFighterTick = false;
     source = null;
     unclaimed = 0;
@@ -1153,59 +1163,79 @@ function printReport(summaries: SkillSummary[], options: SkillOptions): void {
       printSection(`${modeTitle(mode)} · ${difficulty.toUpperCase()} · SKILL REPORT`, `${num(gamesEach)} games per warrior`);
       printSlotTables(inMode, (s) => s.byDifficulty[difficulty], options.worth);
     }
-    if (difficulties.length <= 1) continue;
-    // ...then every difficulty together, and the overviews by difficulty
-    printSection(
-      `${modeTitle(mode)} · ALL DIFFICULTIES · SKILL REPORT`,
-      `${difficulties.join(', ')} · ${num(inMode[0]?.all.games ?? 0)} games per warrior`,
-    );
-    printSlotTables(inMode, (s) => s.all, options.worth);
-    if (options.worth) {
-      console.log();
-      console.log(bold('  POINTS BY DIFFICULTY') + dim('  (every skill, most valuable first)'));
-      const ranked = [...inMode].sort((a, b) => (b.all.worth?.points ?? 0) - (a.all.worth?.points ?? 0));
-      printTable(
-        ['SKILL', ...difficulties.map((d) => d.toUpperCase()), 'ALL'],
-        ranked.map((s) => [
-          `${warriorName(s.warriorId)} · ${s.skill} ${dim(`(${s.slot.toUpperCase()})`)}`,
-          ...difficulties.map((d) => points(s.byDifficulty[d]?.worth)),
-          points(s.all.worth),
-        ]),
+    if (difficulties.length > 1) {
+      // ...then every difficulty together, and the overviews by difficulty
+      printSection(
+        `${modeTitle(mode)} · ALL DIFFICULTIES · SKILL REPORT`,
+        `${difficulties.join(', ')} · ${num(inMode[0]?.all.games ?? 0)} games per warrior`,
       );
-    }
-    // Blocks by difficulty: every skill that stopped anything, most blocks first
-    const blocksPerGame = (n: SkillNumbers | undefined) => (n && n.games > 0 ? n.total.blocks / n.games : 0);
-    const blockers = inMode.filter((s) => s.all.total.blocks > 0).sort((a, b) => blocksPerGame(b.all) - blocksPerGame(a.all));
-    if (blockers.length > 0) {
-      console.log();
-      console.log(bold('  BLKS/G BY DIFFICULTY') + dim('  (enemy shots or beams stopped per game, most first)'));
-      printTable(
-        ['SKILL', ...difficulties.map((d) => d.toUpperCase()), 'ALL'],
-        blockers.map((s) => [
-          `${warriorName(s.warriorId)} · ${s.skill} ${dim(`(${s.slot.toUpperCase()})`)}`,
-          ...difficulties.map((d) => perGame(s.byDifficulty[d]?.total.blocks ?? 0, s.byDifficulty[d]?.games ?? 0)),
-          perGame(s.all.total.blocks, s.all.games),
-        ]),
-      );
+      printSlotTables(inMode, (s) => s.all, options.worth);
+      if (options.worth) {
+        console.log();
+        console.log(bold('  POINTS BY DIFFICULTY') + dim('  (every skill, most valuable first)'));
+        const ranked = [...inMode].sort((a, b) => (b.all.worth?.points ?? 0) - (a.all.worth?.points ?? 0));
+        printTable(
+          ['SKILL', ...difficulties.map((d) => d.toUpperCase()), 'ALL'],
+          ranked.map((s) => [
+            `${warriorName(s.warriorId)} · ${s.skill} ${dim(`(${s.slot.toUpperCase()})`)}`,
+            ...difficulties.map((d) => points(s.byDifficulty[d]?.worth)),
+            points(s.all.worth),
+          ]),
+        );
+      }
+      // Blocks by difficulty: every skill that stopped anything, most blocks first
+      const blocksPerGame = (n: SkillNumbers | undefined) => (n && n.games > 0 ? n.total.blocks / n.games : 0);
+      const blockers = inMode.filter((s) => s.all.total.blocks > 0).sort((a, b) => blocksPerGame(b.all) - blocksPerGame(a.all));
+      if (blockers.length > 0) {
+        console.log();
+        console.log(bold('  BLKS/G BY DIFFICULTY') + dim('  (enemy shots or beams stopped per game, most first)'));
+        printTable(
+          ['SKILL', ...difficulties.map((d) => d.toUpperCase()), 'ALL'],
+          blockers.map((s) => [
+            `${warriorName(s.warriorId)} · ${s.skill} ${dim(`(${s.slot.toUpperCase()})`)}`,
+            ...difficulties.map((d) => perGame(s.byDifficulty[d]?.total.blocks ?? 0, s.byDifficulty[d]?.games ?? 0)),
+            perGame(s.all.total.blocks, s.all.games),
+          ]),
+        );
+      }
     }
     const sunQ = inMode.find((s) => s.warriorId === 'sun' && s.slot === 'q');
+    const sunW = inMode.find((s) => s.warriorId === 'sun' && s.slot === 'w');
     const sunE = inMode.find((s) => s.warriorId === 'sun' && s.slot === 'e');
-    if (sunQ && sunE) {
-      const diagRow = (label: string, qn: SkillNumbers | undefined, en: SkillNumbers | undefined): string[] => {
-        if (!qn || !en || qn.games === 0) return [label, dim('·'), dim('·'), dim('·'), dim('·'), dim('·'), dim('·'), dim('·')];
-        const cf = qn.total.counterOrbsFired;
-        const ch = qn.total.counterOrbHits;
-        const cd = qn.total.counterOrbDamage;
-        const nf = Math.max(0, qn.total.shots - cf);
-        const nh = Math.max(0, qn.total.shotsHit - ch);
-        const cHitPct = cf > 0 ? `${Math.round((ch / cf) * 100)}%` : dim('·');
+    if (sunQ && sunW && sunE) {
+      const diagRow = (
+        label: string,
+        qn: SkillNumbers | undefined,
+        wn: SkillNumbers | undefined,
+        en: SkillNumbers | undefined,
+      ): string[] => {
+        if (!qn || !wn || !en || qn.games === 0) {
+          return [label, ...Array.from({ length: 12 }, () => dim('·'))];
+        }
+        const wc = wn.total.counterOrbsCreated;
+        const wf = wn.total.counterOrbsFired;
+        const wh = wn.total.counterOrbHits;
+        const wd = wn.total.counterOrbDamage;
+        const qc = qn.total.counterOrbsCreated;
+        const qf = qn.total.counterOrbsFired;
+        const qh = qn.total.counterOrbHits;
+        const qd = qn.total.counterOrbDamage;
+        const nf = Math.max(0, qn.total.shots - qf);
+        const nh = Math.max(0, qn.total.shotsHit - qh);
+        const wHitPct = wf > 0 ? `${Math.round((wh / wf) * 100)}%` : dim('·');
+        const qHitPct = qf > 0 ? `${Math.round((qh / qf) * 100)}%` : dim('·');
         const nHitPct = nf > 0 ? `${Math.round((nh / nf) * 100)}%` : dim('·');
         const avgRayHits = en.total.casts > 0 ? (en.total.sunrayHits / en.total.casts).toFixed(2) : dim('·');
         return [
           label,
-          perGame(cf, qn.games),
-          cHitPct,
-          perGame(cd, qn.games),
+          perGame(wc, wn.games),
+          perGame(wf, wn.games),
+          wHitPct,
+          perGame(wd, wn.games),
+          perGame(qc, qn.games),
+          perGame(qf, qn.games),
+          qHitPct,
+          perGame(qd, qn.games),
           perGame(nf, qn.games),
           nHitPct,
           avgRayHits,
@@ -1213,11 +1243,30 @@ function printReport(summaries: SkillSummary[], options: SkillOptions): void {
         ];
       };
       console.log();
-      console.log(bold('  SUN DIAGNOSTICS') + dim('  (counter-orbs vs neutral Solar Orb & Sunray hits/cast)'));
-      const diagRows = difficulties.map((d) => diagRow(d.toUpperCase(), sunQ.byDifficulty[d], sunE.byDifficulty[d]));
-      if (difficulties.length > 1) diagRows.push(diagRow('ALL', sunQ.all, sunE.all));
+      console.log(
+        bold('  SUN DIAGNOSTICS') +
+          dim('  (W-born Solar Wind burns vs Q-born Sunray cooldown orbs, neutral Q & Sunray hits/cast)'),
+      );
+      const diagRows = difficulties.map((d) =>
+        diagRow(d.toUpperCase(), sunQ.byDifficulty[d], sunW.byDifficulty[d], sunE.byDifficulty[d]),
+      );
+      if (difficulties.length > 1) diagRows.push(diagRow('ALL', sunQ.all, sunW.all, sunE.all));
       printTable(
-        ['DIFF', 'C-ORB/G', 'C-HIT%', 'C-DMG/G', 'NEUT Q/G', 'N-HIT%', 'RAY HITS/CAST', 'RAY DMG/G'],
+        [
+          'DIFF',
+          'W-CRT/G',
+          'W-FIR/G',
+          'W-HIT%',
+          'W-DMG/G',
+          'Q-CRT/G',
+          'Q-FIR/G',
+          'Q-HIT%',
+          'Q-DMG/G',
+          'NEUT Q/G',
+          'N-HIT%',
+          'RAY H/C',
+          'RAY DMG',
+        ],
         diagRows,
       );
     }

@@ -105,6 +105,9 @@ export type SkellyRequiemState = 'reviving' | 'commanding' | 'empty';
 /** Lifecycle state of a Skeleton's dropped Skull Marker */
 export type SkullState = 'transitioning' | 'skull' | 'burning' | 'cremated';
 
+/** Origin of a Sun orbiting counter-orb: Solar Wind projectile burn (`W`) vs. Sunray Q cooldown (`Q`) */
+export type SunOrbOrigin = 'solar_wind_w' | 'sunray_q';
+
 export type FighterStatuses = Record<FighterStatusType, number>;
 
 export interface FighterLoadout {
@@ -229,11 +232,14 @@ export interface FighterCoreState {
   sunWindArmed: boolean;
   sunWindTimer: number;
   /**
-   * Sun: orbiting counter-orbs charged during Sunray (0..SUN_COUNTER_ORB_MAX). While Sunray
-   * channels they are charging (triggers paused); once Sunray ends they are armed and retaliate on
-   * Solar Wind intercepts or direct enemy HP damage.
+   * Sun: orbiting counter-orbs (0..SUN_COUNTER_ORB_MAX) from Sunray Q cooldowns (`'sunray_q'`) or
+   * Solar Wind projectile burns (`'solar_wind_w'`). While Sunray channels triggers are paused; once
+   * Sunray ends they are armed and retaliate via true slingshot straight-ahead release on Solar Wind
+   * intercepts or direct enemy HP damage.
    */
   sunOrbCount: number;
+  /** Sun: ordered origins of the currently orbiting counter-orbs (oldest first; length === sunOrbCount) */
+  sunOrbs: SunOrbOrigin[];
   /** Sun: internal fire cooldown (s) between counter-orb launches */
   sunOrbIcdTimer: number;
   /** Sun: deterministic orbit phase angle (rad) shared between simulation and 3D visuals */
@@ -592,6 +598,8 @@ export interface FighterHud {
   /** Full Q skill name for the HUD skill badge ("Hex Bolt", "Sacred Sword"...) */
   qFullName: string;
   hasSecondary: boolean;
+  /** True when the W skill is explicitly disabled (e.g., W-off replay in skill-sim) */
+  wDisabled?: boolean;
   /** W's cast gate says no right now (reason key), or null; only enforced in Classic */
   wGateReason: string | null;
   wName: string;
@@ -688,6 +696,8 @@ export interface Projectile {
   windInterceptedBy?: FighterId;
   /** Sun: launched from an armed orbiting counter-orb (1.25x Solar Orb speed, distinct visual rim/trail) */
   isCounterOrb?: boolean;
+  /** Sun: origin of this launched counter-orb (`'solar_wind_w'` credited to W, `'sunray_q'` credited to Q) */
+  counterOrbOrigin?: SunOrbOrigin;
   /** God's Knight's Divine Aegis cannot deflect it */
   unblockableByShield?: boolean;
   /**
@@ -806,26 +816,27 @@ export interface MudPuddle {
 }
 
 /**
- * Sun's triggered counter-orb during its brief tangential peel-off curve (`~0.15s`) before it snaps
- * toward the triggering attacker with an active hitbox at `1.25x` Solar Orb speed. Non-blocking and
- * hitbox-free while peeling off; cleared immediately if Sun dies or the round ends.
+ * Sun's triggered counter-orb during its brief catch-up spin along the orbit ring (<= 0.15s) to
+ * reach the spin-tangent release shoulder before firing straight ahead along Sun's forward axis
+ * at 1.25x base Solar Orb speed. Non-blocking and hitbox-free while spinning up; cleared immediately
+ * if Sun dies or the round ends.
  */
 export interface SunCounterOrbLaunch {
   id: number;
   ownerTeam: Team;
   /** 2v2 only: Sun's fighter slot (unset in 1v1, where it equals ownerTeam); read via ownerSlotOf */
   ownerSlot?: FighterId;
-  /** 2v2 only: triggering attacker's fighter slot (unset in 1v1, where it is the opposite team) */
-  targetSlot?: FighterId;
+  /** Origin of this orb (`'solar_wind_w'` -> credited to W, `'sunray_q'` -> credited to Q) */
+  origin: SunOrbOrigin;
   x: number;
   y: number;
   z: number;
-  startX: number;
-  startZ: number;
-  ctrlX: number;
-  ctrlZ: number;
-  endX: number;
-  endZ: number;
+  /** World-space ring angle (rad) where this orb started its catch-up spin */
+  startAngle: number;
+  /** Forward angular distance (rad, >= 0) along `spinDir` from `startAngle` to the release shoulder */
+  sweepAngle: number;
+  /** Spin direction (+1 = CW top-down / 9 o'clock shoulder, -1 = CCW / 3 o'clock shoulder) */
+  spinDir: 1 | -1;
   elapsed: number;
   duration: number;
 }
@@ -1144,7 +1155,7 @@ export interface WarriorDefinition {
    * Optional named Q skill. Standard mode fires `onAutoAttackCycle` every
    * `attackInterval`; Classic mode calls `onPrimary` (default: a standard throw).
    */
-  primary?: { name: string; shortLabel: string; description: string; attackType?: AttackType; extraTags?: readonly AttackType[] };
+  primary?: { name: string; shortLabel: string; description: string; attackType?: AttackType; extraTags?: readonly AttackType[]; enabled?: boolean };
   onPrimary?: (fighter: FighterState, sim: GameSimulation) => void;
   /** Q is temporarily unavailable (e.g. God's Knight casting God's Hand); auto Q waits */
   canPrimary?: (fighter: FighterState, sim: GameSimulation) => boolean;
@@ -1163,6 +1174,8 @@ export interface WarriorDefinition {
     attackType: AttackType;
     extraTags?: readonly AttackType[];
     maxCooldown: number;
+    /** Explicitly disabled by skill ablations; undefined means enabled */
+    enabled?: boolean;
     /**
      * A toggle (Iron Hide): in Classic onUse runs once per fresh W press (no throw
      * lockout or queue), so one tap flips it; Standard mode calls it whenever W is ready

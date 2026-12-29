@@ -4002,7 +4002,7 @@ function verifySkeletonMrEyeballLatch(): string {
     eye.hp = 99;
     eye.x = -2;
     witch.x = 2;
-    const onEye = privates(sim).spawnSkeleton(0, eye.x, eye.z + 2, 'q', false, 0);
+    const onEye = privates(sim).spawnSkeleton(0, eye.x, eye.z + 1.2, 'q', false, 0);
     const onWitch = privates(sim).spawnSkeleton(0, witch.x, witch.z + 2, 'q', false, 0);
     stepIdle(sim, 120, () => onEye.latched && onWitch.latched);
     assert.equal(onEye.latchTargetId, eye.id);

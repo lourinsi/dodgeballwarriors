@@ -15,7 +15,13 @@
  * so every fighter sees the same court), and `buildObservation` turns them into offsets
  * from where the fighter stands *now*. Every value is scaled to roughly [-1, 1].
  */
-import { FIGHTER_MOVE_SPEED, FIGHTER_RADIUS, MATCH_DURATION_SEC, PLAYER_MAX_X } from '../constants';
+import {
+  FIGHTER_MOVE_SPEED,
+  FIGHTER_RADIUS,
+  MATCH_DURATION_SEC,
+  PLAYER_MAX_X,
+  STANDARD_ATTACK_SPEED,
+} from '../constants';
 import { aiCourtOf, courtLandmarkX } from '../court';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from '../movement';
 import { isBoarRageDashing, standZOf } from '../warriors/boar';
@@ -49,6 +55,8 @@ import { SOS_CHANNEL_MAX_SEC } from '../warriors/constants/fastboy_skills';
 import { TENTACLE_SWEEP_HALF_WIDTH, TENTACLE_SWEEP_LENGTH, TENTACLE_WHIP_APEX_SEC } from '../warriors/constants/hentopius_skills';
 import {
   SOLAR_WIND_DURATION_SEC,
+  SUN_COUNTER_ORB_MAX,
+  SUN_COUNTER_ORB_PEEL_SEC,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_DURATION_SEC,
 } from '../warriors/constants/sun_skills';
@@ -86,6 +94,7 @@ import {
   barrageRunDir,
   beamGulper,
   besidePatchX,
+  bestEnemyBoneWallToPop,
   bigHitIn,
   blockerHoldsFor,
   boneWallGuarded,
@@ -97,6 +106,9 @@ import {
   enemyMudPuddle,
   enemyPeelingCounterOrbs,
   enemySkeletons,
+  enemySlingshotOrbLane,
+  enemySunShoulderX,
+  enemySunWindFeedsOrbs,
   enemiesInMatch,
   enemyYarnPatch,
   eyeballBeatSec,
@@ -166,12 +178,17 @@ import {
   slapSoakedBy,
   stealthInView,
   sunrayBlockerWillExpireBeforeBreak,
+  sunrayEffectiveSteerSpeed,
+  sunrayWeaveTargetX,
   sunShouldHoldForOrb,
+  sunShouldWaitForSolarWind,
+  sunShoulderAlignX,
   sweptLane,
   sunrayDuelWait,
   tentacleWouldBeStunnedByWall,
   timedLane,
   uncrawledSpeed,
+  wallBlocksTentacleLane,
   wallCoversRequiem,
   winionGuarded,
   winsSunrayRace,
@@ -285,12 +302,16 @@ const W_THREATS = 54;
 /**
  * Per ball: arrival x, time to arrival, half width, wide, damage, homing, raging boulder,
  * unblockable, special, pierce, edible, seconds it stays in its lane, burns (Hellfire), what a
- * hit costs (tactics.projectileHitCost), big shot (tactics.isBigShot)
+ * hit costs (tactics.projectileHitCost), big shot (tactics.isBigShot), counter-orb origin
+ * (+1 solar_wind_w / -1 sunray_q / 0 normal), normalized speed, normalized lateral velocity
  */
-const THREAT_FIELDS = 15;
+const THREAT_FIELDS = 18;
 const T_BURNS = 12;
 const T_COST = 13;
 const T_BIG = 14;
+const T_ORB_ORIGIN = 15;
+const T_SPEED = 16;
+const T_VX = 17;
 /**
  * Per side's Winions: how many, then the nearest ones' x, then seconds until each spits its
  * next Mr. Eyeball (tactics.nextSpitIn), then that side's eyeball beat (tactics.eyeballBeatSec:
@@ -344,7 +365,17 @@ const W_ESWORDHALF = W_ESWEEPDIR + 1;
 const W_ESWORDLEFT = W_ESWORDHALF + 1;
 /** Where our next Sacred Sword should leave from for our fist to follow it (tactics.swordHerdX; NONE_X: anywhere) */
 const W_HERDX = W_ESWORDLEFT + 1;
-export const WORLD_SIZE = W_HERDX + 1;
+/** Enemy Sun counter-orb & slingshot state: orb count, release shoulder X, active launch count/rem/X/tta, Sunray angle & steer speed, Solar Wind blowing */
+const W_ESUN_ORBS = W_HERDX + 1;
+const W_ESUN_SHOULDER_X = W_ESUN_ORBS + 1;
+const W_ESUN_LAUNCH_COUNT = W_ESUN_SHOULDER_X + 1;
+const W_ESUN_LAUNCH_REM = W_ESUN_LAUNCH_COUNT + 1;
+const W_ESUN_LAUNCH_X = W_ESUN_LAUNCH_REM + 1;
+const W_ESUN_LAUNCH_TTA = W_ESUN_LAUNCH_X + 1;
+const W_ERAY_ANGLE = W_ESUN_LAUNCH_TTA + 1;
+const W_ERAY_STEER = W_ERAY_ANGLE + 1;
+const W_EWIND_BLOWING = W_ERAY_STEER + 1;
+export const WORLD_SIZE = W_EWIND_BLOWING + 1;
 /** Normalization denominator for cast-timer observation slots */
 const CAST_OBS_SCALE = 1.5;
 
@@ -435,6 +466,16 @@ export function captureWorld(
   out[W_EINRAY] = flag(ray !== null && sunrayHitsBody(ray, me.x, me.z, me.radius, DODGE_MARGIN * 0.6));
   out[W_ERAYPUSH] = enemy.sunrayPushTimer;
   out[W_EWIND] = flag(enemy.sunWindArmed);
+  out[W_EWIND_BLOWING] = flag(enemy.sunWindArmed && enemy.sunWindTimer > 0);
+  out[W_ESUN_ORBS] = enemy.sunOrbCount;
+  out[W_ESUN_SHOULDER_X] = enemy.warriorId === 'sun' ? enemySunShoulderX(state, enemy) + aimError : NONE_X;
+  const peelRead = enemyPeelingCounterOrbs(state, team, 0, me.id);
+  out[W_ESUN_LAUNCH_COUNT] = peelRead.count;
+  out[W_ESUN_LAUNCH_REM] = peelRead.count > 0 ? peelRead.minSnapIn : 0;
+  out[W_ESUN_LAUNCH_X] = peelRead.count > 0 ? peelRead.shoulderX + aimError : NONE_X;
+  out[W_ESUN_LAUNCH_TTA] = peelRead.count > 0 ? peelRead.arrivalIn : THREAT_HORIZON_SEC;
+  out[W_ERAY_ANGLE] = ray ? Math.atan2(ray.dirX, Math.max(0.05, Math.abs(ray.dirZ))) : 0;
+  out[W_ERAY_STEER] = enemy.sunrayTimer > 0 ? sunrayEffectiveSteerSpeed(state, enemy) : 0;
   const enemyBlocker = findActiveBlockerEntity(state, enemyTeam);
   const enemyReflector = findActiveReflectorEntity(state, enemyTeam);
   const enemyCancelerAny = findActiveCancelerThreat(state, enemyTeam, true);
@@ -589,6 +630,10 @@ export function captureWorld(
     out[base + T_BURNS] = flag(p.burnShared === true);
     out[base + T_COST] = projectileHitCost(p);
     out[base + T_BIG] = flag(isBigShot(p));
+    out[base + T_ORB_ORIGIN] =
+      p.counterOrbOrigin === 'solar_wind_w' ? 1 : p.counterOrbOrigin === 'sunray_q' ? -1 : 0;
+    out[base + T_SPEED] = Math.hypot(p.vx, p.vz) / STANDARD_ATTACK_SPEED;
+    out[base + T_VX] = p.vx / STANDARD_ATTACK_SPEED;
   }
 
   // Winions: ours (cover) and the opponent's (her guard), nearest to us first, with their
@@ -728,16 +773,16 @@ function fillWinions(
 // Observation (self now + a world frame)
 // =====================================================================================
 
-const SELF_SIZE = 65;
+const SELF_SIZE = 67;
 const CLOCK_SIZE = 7;
 const HEADER_SIZE = 1 + PLAYABLE_WARRIOR_IDS.length;
-const ENEMY_SIZE = 71;
+const ENEMY_SIZE = 80;
 /** Observation indices for self & opponent stun state and normalized remaining duration */
 export const OBS_SELF_STUNNED = HEADER_SIZE + 22;
 export const OBS_SELF_STUN_REM = HEADER_SIZE + 23;
 export const OBS_ENEMY_STUNNED = HEADER_SIZE + SELF_SIZE + CLOCK_SIZE + 13;
 export const OBS_ENEMY_STUN_REM = HEADER_SIZE + SELF_SIZE + CLOCK_SIZE + 14;
-const THREAT_OBS_FIELDS = 16;
+const THREAT_OBS_FIELDS = 19;
 const SIPHON_SIZE = 2;
 /**
  * Dodge reading, the same for every warrior. Its geometry is the scripted AI's (the teacher's)
@@ -757,8 +802,8 @@ const SKELLY_OBS_SIZE = 18 + 5 + SKEL_SLOTS * 6 + 4;
 const YARN_OBS_SIZE = 7;
 /** An enemy Boar's Mud Puddle on our line: there, its edges, standing in it, the way out */
 const MUD_OBS_SIZE = 5;
-/** Shared teacher tactical reads (Cat Leap, God's Hand, Hellfire, Tentacle Slap, Sunray, Witch Ritual, Soul Siphon, Classic Q/trade, dodge stick) */
-const TACTICS_OBS_SIZE = 16;
+/** Shared teacher tactical reads (Cat Leap, God's Hand, Hellfire, Tentacle Slap, Sunray, Witch Ritual, Soul Siphon, Classic Q/trade, dodge stick, Sunray weave, Bone Wall pop) */
+const TACTICS_OBS_SIZE = 19;
 /** Network input size */
 export const OBS_SIZE =
   HEADER_SIZE +
@@ -891,6 +936,11 @@ function hazardEscapeDir(state: Readonly<GameState>, team: Team, world: Float32A
   const gulpsRay =
     me.warriorId === 'demzo' && me.wCooldown <= 0 && me.demzoDigestTimer <= 0;
   if (world[W_EINRAY] > 0 && blocker === null && !gulpsRay) {
+    const enemy = state.fighters[team === 0 ? 1 : 0];
+    if (enemy.warriorId === 'sun' && enemy.sunrayTimer > 0) {
+      const weaveX = sunrayWeaveTargetX(state, me, enemy, aiCourtOf(state));
+      if (Math.abs(weaveX - me.x) > 0.1) return weaveX > me.x ? 1 : -1;
+    }
     return hazardStepSide(me.x, world[W_ERAYX], lo, hi, me.vx, currentMoveSpeed(me));
   }
   const sweep = worldSweep(world);
@@ -1050,6 +1100,13 @@ export function buildObservation(
   const witchRestX = witchRitualRestX(me, court.playerMinX + 0.45, court.playerMaxX - 0.45, witchHoldsCircle);
   put(flag(witchHoldsCircle));
   put(me.witchRitualActive ? rel(witchRestX, me.x) : 0);
+  // Sun: own orbiting counter-orbs & shoulder alignment offset toward opponent
+  put(me.sunOrbCount / SUN_COUNTER_ORB_MAX);
+  put(
+    me.warriorId === 'sun' && me.sunOrbCount > 0 && me.sunrayTimer <= 0
+      ? rel(sunShoulderAlignX(me, world[W_EX], court), me.x)
+      : 0,
+  );
 
   // Clock: the scripted teacher's strafing rhythm runs on these, so the network can follow it. Every
   // fighter has its own (ai.ts goes by its id: in 2v2 two teammates share a team, not a rhythm)
@@ -1147,6 +1204,16 @@ export function buildObservation(
   put(fine(ex + evx * 0.15 - me.x));
   put(fine(ex + evx * AIM_LEAD_SEC - me.x));
   put(me.sunrayTimer > 0 ? fine(me.sunrayX - (ex + evx * 0.15)) : 0);
+  // Enemy Sun counter-orbs, predictable release shoulder, active slingshot spin-up, Sunray angle & steer speed
+  put(world[W_ESUN_ORBS] / SUN_COUNTER_ORB_MAX);
+  put(flag(world[W_ESUN_ORBS] > 0 && world[W_ERAY] <= 0));
+  put(rel(world[W_ESUN_SHOULDER_X], me.x));
+  put(flag(world[W_ESUN_LAUNCH_COUNT] > 0));
+  put(Math.min(1, world[W_ESUN_LAUNCH_REM] / SUN_COUNTER_ORB_PEEL_SEC));
+  put(rel(world[W_ESUN_LAUNCH_X], me.x));
+  put(Math.min(1, world[W_ESUN_LAUNCH_TTA] / THREAT_HORIZON_SEC));
+  put(clamp(world[W_ERAY_ANGLE] / (Math.PI / 3), -1, 1));
+  put(world[W_ERAY_STEER] / FIGHTER_MOVE_SPEED);
 
   // Soul Siphon's view (Demzo): a ball it would eat, a Sunray it would gulp
   put(rel(world[W_SIPHONX], me.x));
@@ -1174,6 +1241,9 @@ export function buildObservation(
     put(world[base + T_BURNS]);
     put(Math.min(2, world[base + T_COST] / 30));
     put(world[base + T_BIG]);
+    put(world[base + T_ORB_ORIGIN]);
+    put(clamp(world[base + T_SPEED] / 2, 0, 1.5));
+    put(clamp(world[base + T_VX], -1.5, 1.5));
   }
 
   // Dodge reading (see DODGE_CORRIDOR), from the (possibly late, misread) world frame: the
@@ -1242,6 +1312,22 @@ export function buildObservation(
   for (const lane of swordLane) {
     scratchTimed.push(lane);
     scratchEdges.push(lane.a - 0.02, lane.b + 0.02);
+  }
+  // Enemy slingshot counter-orb spinning up to fire straight ahead down its predictable shoulder lane
+  if (world[W_ESUN_LAUNCH_COUNT] > 0 && world[W_ESUN_LAUNCH_X] !== NONE_X) {
+    const slingLane = enemySlingshotOrbLane(
+      me,
+      {
+        count: world[W_ESUN_LAUNCH_COUNT],
+        minSnapIn: world[W_ESUN_LAUNCH_REM],
+        soonestId: 0,
+        shoulderX: world[W_ESUN_LAUNCH_X],
+        arrivalIn: world[W_ESUN_LAUNCH_TTA],
+      },
+      LANE_PAD,
+    );
+    scratchTimed.push(slingLane);
+    scratchEdges.push(slingLane.a - 0.02, slingLane.b + 0.02);
   }
   // Skeleton reach (soft: it never makes a ball dodge unsafe): kept out of where we can, as the teacher does
   const skeletons = myHud.boarRaging ? [] : worldSkeletons(world);
@@ -1653,6 +1739,12 @@ export function buildObservation(
   put(flag(hellfireLaneOn));
 
   const targetHalf = Math.max(0, world[W_ERAD] - FIGHTER_RADIUS);
+  const foeFighter = state.fighters[team === 0 ? 1 : 0];
+  const popWall = bestEnemyBoneWallToPop(state, me, foeFighter);
+  const slapBlockedByWall =
+    myLoadout.E === 'tentacle_slap' &&
+    wallBlocksTentacleLane(state, me, me.x, foeFighter.z) &&
+    (classic ? me.qCooldown : me.attackTimer) <= 0.6;
   const slapInWindow =
     myLoadout.E === 'tentacle_slap' &&
     mySlap === null &&
@@ -1660,7 +1752,8 @@ export function buildObservation(
     world[W_EFLICK] === 0 &&
     world[W_ESHIELD] === 0 &&
     Math.abs(me.x - (ex + evx * 0.22)) < (world[W_EPINNED] > 0 ? 0.95 : 0.72) + targetHalf &&
-    !tentacleWouldBeStunnedByWall(state, me, me.x, state.fighters[team === 0 ? 1 : 0].z);
+    !tentacleWouldBeStunnedByWall(state, me, me.x, foeFighter.z) &&
+    !slapBlockedByWall;
   put(flag(slapInWindow));
 
   const sunrayBlockerExpiring =
@@ -1804,10 +1897,19 @@ export function buildObservation(
     const beamWait =
       world[W_ESIPHON] < SIPHON_BEAM_WAIT_SEC ||
       (!desperate && sunrayDuelWait(me, enemy, world[W_ERAY], state.tick));
+    const windWait = sunShouldWaitForSolarWind(
+      me,
+      myHud,
+      state.tick,
+      desperate,
+      world[W_EPINNED] > 0,
+      world[W_EHP],
+    );
     sunrayCastRead =
       !rageWait &&
       !punishWait &&
       !beamWait &&
+      !windWait &&
       !imminentHit &&
       world[W_EJUMP] <= 0.2 &&
       !sunrayBlockerExpiring &&
@@ -1912,11 +2014,19 @@ export function buildObservation(
       if (wx !== NONE_X && Math.abs(wx - me.x) < WINION_RADIUS + 0.35) winionInLane = true;
     }
     const huntWitch = enemyId === 'witch' && (world[W_ENWIN] > 0 || world[W_ERITUAL] > 0);
+    const popWallInLane = popWall !== null && Math.abs(popWall.x - me.x) < popWall.halfWidth + 0.25;
+    const distantWallInLane =
+      popWall === null &&
+      world[W_EWALLX] !== NONE_X &&
+      Math.abs(world[W_EWALLX] - me.x) < BONE_WALL_HALF_WIDTH + 0.25 &&
+      Math.abs(world[W_EWALLX] - ex) > BONE_WALL_HALF_WIDTH + world[W_ERAD] + 0.45;
     const pinnedShot = world[W_EPINNED] > 0 && dxEx < 1.6 * 0.5 + world[W_ERAD] + targetHalf;
-    const aligned = dxEx < 1.6 + targetHalf || (huntWitch && winionInLane) || pinnedShot;
+    const aligned = dxEx < 1.6 + targetHalf || (huntWitch && winionInLane) || popWallInLane || pinnedShot;
     const pressureTick = state.tick % 40 === 0;
-    const respectSunCounter = world[W_EWIND] > 0 && enemyArmedCounterOrbs(enemy);
-    const pressureShot = !respectSunCounter && pressureTick && dxEx < 1.6 + targetHalf + 0.65;
+    const respectSunCounter =
+      (world[W_EWIND] > 0 && (enemyArmedCounterOrbs(enemy) || world[W_EWIND_BLOWING] > 0)) ||
+      enemySunWindFeedsOrbs(enemy);
+    const pressureShot = !respectSunCounter && !distantWallInLane && pressureTick && dxEx < 1.6 + targetHalf + 0.65;
     if (myLoadout.Q === 'sacred_sword') {
       classicQRead =
         Math.abs(ex + evx * 0.35 - me.x) < 1.6 * 0.75 ||
@@ -1961,9 +2071,25 @@ export function buildObservation(
     needsDodgeSpot && spot !== null
       ? clamp((spot.x - me.x) * 4, -1, 1)
       : peelStrafe
-        ? peelingOrbStrafeDir(me.x, me.vx, speed, lo, hi)
+        ? peelingOrbStrafeDir(
+            me.x,
+            me.vx,
+            speed,
+            lo,
+            hi,
+            [],
+            world[W_ESUN_LAUNCH_X] !== NONE_X ? world[W_ESUN_LAUNCH_X] : peelingOrb.shoulderX,
+          )
         : 0;
   put(dodgeWant);
+  // Active enemy Sunray cross-weave direction (exploiting SUNRAY_STEER_SPEED = 5.0) + situational Bone Wall pop read
+  const rayWeaveDir =
+    world[W_ERAY] > 0 && enemy.warriorId === 'sun' && myBlocker === null && !me.demzoGulpingSunray
+      ? Math.sign(sunrayWeaveTargetX(state, me, enemy, court) - me.x)
+      : 0;
+  put(rayWeaveDir);
+  put(flag(popWall !== null));
+  put(popWall !== null ? rel(popWall.x, me.x) : 0);
 
   if (reads) {
     // Running toward the lane of a ball on its way: brake now

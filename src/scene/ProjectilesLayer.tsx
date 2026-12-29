@@ -1060,7 +1060,7 @@ export function ProjectilesLayer({
       }
     }
 
-    // Sun's triggered counter-orbs curving tangentially off his orbit ring during their ~0.15s peel-off
+    // Sun's triggered counter-orbs whipping rapidly along his orbit ring to the release shoulder (<= 0.15s)
     const launches = state.sunOrbLaunches;
     for (let i = 0; i < MAX_SUN_ORB_LAUNCHES; i++) {
       const grp = sunLaunchGroupRefs.current[i];
@@ -1072,15 +1072,15 @@ export function ProjectilesLayer({
       }
       const u = Math.min(1, Math.max(0, launch.elapsed / Math.max(1e-6, launch.duration)));
       grp.visible = true;
-      grp.position.set(launch.x, launch.y + Math.sin(u * Math.PI) * 0.14, launch.z);
-      grp.scale.setScalar(0.48 + u * 0.52);
+      grp.position.set(launch.x, launch.y, launch.z);
+      grp.scale.setScalar(0.46 + u * 0.54);
       if (!lessAnim) {
-        grp.rotation.y += frameDt * 12;
-        grp.rotation.x += frameDt * 6;
+        grp.rotation.y += frameDt * 16;
+        grp.rotation.x += frameDt * 8;
       }
       const haloMat = sunLaunchHaloMatRefs.current[i];
       if (haloMat) {
-        haloMat.opacity = 0.45 + u * 0.45;
+        haloMat.opacity = 0.5 + u * 0.45;
       }
     }
 

@@ -97,9 +97,9 @@ import {
   SUN_COUNTER_ORB_ICD_SEC,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_ORBIT_SPEED,
-  SUN_COUNTER_ORB_PEEL_SEC,
   SUN_COUNTER_ORB_RING_RADIUS,
   SUN_COUNTER_ORB_SPEED_MULT,
+  SUN_COUNTER_ORB_SPIN_DIR,
   SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_DURATION_SEC,
   SOLAR_WIND_MAX_TURN_DEG,
@@ -316,9 +316,15 @@ import {
   type SkullMarker,
   type SnapshotPrediction,
   type SunCounterOrbLaunch,
+  type SunOrbOrigin,
   type Team,
   type Winion,
 } from './types';
+import {
+  sunCounterOrbCatchupDuration,
+  sunNextCounterOrbIndex,
+  sunReleaseShoulderSpot,
+} from './warriors/sun';
 import {
   createFighterLoadout,
   DEFAULT_WARRIOR_ID,
@@ -476,6 +482,7 @@ function createInitialFighter(
     sunWindArmed: false,
     sunWindTimer: 0,
     sunOrbCount: 0,
+    sunOrbs: [],
     sunOrbIcdTimer: 0,
     sunOrbAngle: 0,
     quickStepArmed: false,
@@ -623,6 +630,7 @@ function cloneFighter(
     ...(fighter as FighterCoreState),
     id: fighter.id ?? fighter.team,
     loadout: fighter.loadout ? { ...fighter.loadout } : createFighterLoadout(fighter.warriorId, 'standard'),
+    sunOrbs: [...(fighter.sunOrbs ?? [])],
     statuses: { ...fighter.statuses },
   };
   return attachFighterSkillCompatGetters(copy as FighterState, getEntities, getHooks);
@@ -760,6 +768,7 @@ function buildFighterHud(
   hooks: Readonly<FighterHookSummary> = createEmptyFighterHookSummary(),
   allHooks?: readonly FighterHookSummary[],
   allFighters?: readonly FighterState[],
+  wDisabled = false,
 ): FighterHud {
   const warrior = getWarriorDefinition(fighter.warriorId);
   const blockerEntity = findSnapshotEntityByOwnerAndTag(skillEntities, fighter.id, 'blocker', false);
@@ -924,6 +933,7 @@ function buildFighterHud(
     qName: warrior.primary?.shortLabel ?? 'Toss',
     qFullName: warrior.primary?.name ?? 'Toss',
     hasSecondary: warrior.secondary !== undefined,
+    ...(wDisabled || warrior.secondary?.enabled === false ? { wDisabled: true } : {}),
     wGateReason: warrior.secondary?.castGate ? warrior.secondary.castGate(fighter, projectiles, opponent, skeletons) : null,
     wName: warrior.secondary?.name ?? warrior.classicSecondary?.name ?? 'Quick',
     wShortLabel: warrior.secondary?.shortLabel ?? warrior.classicSecondary?.shortLabel ?? 'QUICK',
@@ -1183,6 +1193,8 @@ export class GameSimulation {
     depth: number;
     enemyBaselineZ: number;
   } = { kind: null, id: 0, x: 0, z: 0, halfWidth: 0, depth: Infinity, enemyBaselineZ: 0 };
+  /** Per-fighter explicitly disabled skill slots (for skill ablations & tests, mirror-safe) */
+  private disabledSkills: Array<Set<'q' | 'w' | 'e'>> = [new Set(), new Set()];
   /** Inputs of the latest combat tick (no taunts): online snapshots carry them for extrapolation */
   private lastInputs: PlayerInput[] = [createEmptyPlayerInput(), createEmptyPlayerInput()];
 
@@ -1214,7 +1226,26 @@ export class GameSimulation {
     this.pendingSunrayTicks = Array.from({ length: count }, () => 0);
     this.catLeapDodgedAttacks = Array.from({ length: count }, () => new Set<string>());
     this.catLeapApexThrown = Array.from({ length: count }, () => false);
+    this.disabledSkills = Array.from({ length: count }, () => new Set<'q' | 'w' | 'e'>());
     this.lastInputs = Array.from({ length: count }, () => createEmptyPlayerInput());
+  }
+
+  /** Enables or disables a specific skill slot (`'q'`, `'w'`, `'e'`) for a single fighter slot. */
+  public setSkillEnabled(fighterId: FighterId, slot: 'q' | 'w' | 'e', enabled: boolean): void {
+    const set = this.disabledSkills[fighterId];
+    if (!set) return;
+    if (enabled) set.delete(slot);
+    else set.add(slot);
+    if (this.state) this.syncHudSummary();
+  }
+
+  /** True when `slot` is enabled on `fighter` (checks both per-fighter ablation flags and WarriorDefinition). */
+  public isSkillEnabled(fighter: Readonly<FighterState>, slot: 'q' | 'w' | 'e'): boolean {
+    if (this.disabledSkills[fighter.id]?.has(slot)) return false;
+    const def = getWarriorDefinition(fighter.warriorId);
+    if (slot === 'q') return def.primary?.enabled !== false;
+    if (slot === 'w') return def.secondary?.enabled !== false;
+    return def.ultimate.enabled !== false;
   }
 
   /** The court of the current match (1.0x regulation; shrinks to 0.8x in Deathmatch overtime) */
@@ -1290,7 +1321,7 @@ export class GameSimulation {
       fighterHooks,
       skillEntities: [],
       fightersHud: fighters.map((f, slot) =>
-        buildFighterHud(f, opponentOf(fighters, f), [], winions, skeletons, skulls, boneWalls, [], fighterHooks[slot], fighterHooks, fighters),
+        buildFighterHud(f, opponentOf(fighters, f), [], winions, skeletons, skulls, boneWalls, [], fighterHooks[slot], fighterHooks, fighters, !this.isSkillEnabled(f, 'w')),
       ),
       projectiles: [],
       impacts: [],
@@ -1352,6 +1383,7 @@ export class GameSimulation {
       this.gameplayMode = mode;
     }
     this.skillEntities.reset();
+    for (const set of this.disabledSkills) set.clear();
     this.state = this.createInitialState();
     this.events = [];
     this.hitGuard.reset();
@@ -2288,6 +2320,8 @@ export class GameSimulation {
       // ...and from before a cast locked its length in, none: the beam reads the court's
       f.sunrayLength = f.sunrayLength ?? 0;
       f.sunOrbCount = f.sunOrbCount ?? 0;
+      f.sunOrbs = Array.isArray(f.sunOrbs) ? [...f.sunOrbs] : [];
+      this.normalizeSunOrbs(f);
       f.sunOrbIcdTimer = f.sunOrbIcdTimer ?? 0;
       f.sunOrbAngle = f.sunOrbAngle ?? 0;
       // ...and from before Boar's Mud Puddles, nobody stands in one
@@ -2585,6 +2619,8 @@ export class GameSimulation {
       playThrowAnim?: boolean;
       /** Sun's 1.25x orbiting counter-orb projectile */
       isCounterOrb?: boolean;
+      /** Origin of a Sun counter-orb (`'solar_wind_w'` vs `'sunray_q'`) */
+      counterOrbOrigin?: SunOrbOrigin;
     },
   ): Projectile {
     const warrior = getWarriorDefinition(fighter.warriorId);
@@ -2664,6 +2700,9 @@ export class GameSimulation {
     }
     if (opts.isCounterOrb) {
       projectile.isCounterOrb = true;
+    }
+    if (opts.counterOrbOrigin) {
+      projectile.counterOrbOrigin = opts.counterOrbOrigin;
     }
     if (opts.visualType === 'demzo_hellfire') {
       projectile.wallTickTimer = 0;
@@ -3076,12 +3115,6 @@ export class GameSimulation {
     for (const launch of this.state.sunOrbLaunches) {
       launch.x = clamp(launch.x, -halfWidth + orbR, halfWidth - orbR);
       launch.z = clamp(launch.z, -halfLength + orbR, halfLength - orbR);
-      launch.startX = clamp(launch.startX, -halfWidth + orbR, halfWidth - orbR);
-      launch.startZ = clamp(launch.startZ, -halfLength + orbR, halfLength - orbR);
-      launch.ctrlX = clamp(launch.ctrlX, -halfWidth + orbR, halfWidth - orbR);
-      launch.ctrlZ = clamp(launch.ctrlZ, -halfLength + orbR, halfLength - orbR);
-      launch.endX = clamp(launch.endX, -halfWidth + orbR, halfWidth - orbR);
-      launch.endZ = clamp(launch.endZ, -halfLength + orbR, halfLength - orbR);
     }
 
     // A God's Hand still falling: its locked spot is on this court, a punch still at its edge
@@ -3121,10 +3154,13 @@ export class GameSimulation {
       const brawling = fighter.boarBrawlTimer > 0;
       const gulping = fighter.demzoGulpingSunray;
       const handsBusy = fighter.skellyRequiem || fighter.skellyHandsLockTimer > 0;
+      const qEnabled = this.isSkillEnabled(fighter, 'q');
+      const wEnabled = this.isSkillEnabled(fighter, 'w');
+      const ultimateEnabled = this.isSkillEnabled(fighter, 'e');
       const startingSunray =
         this.gameplayMode !== 'classic' &&
         fighter.warriorId === 'sun' &&
-        warrior.ultimate.enabled !== false &&
+        ultimateEnabled &&
         input.ult &&
         fighter.ultCooldown <= 0 &&
         fighter.jumpTimer <= 0 &&
@@ -3132,6 +3168,7 @@ export class GameSimulation {
         !gulping &&
         !stunned;
       const qBlocked =
+        !qEnabled ||
         castLocked ||
         brawling ||
         gulping ||
@@ -3145,6 +3182,7 @@ export class GameSimulation {
       // Quick Step while its underlying cooldown keeps ticking down underneath
       const crampLocked = fighter.warriorId === 'fastboy' && fighter.sosCrampTimer > 0;
       const wBlocked =
+        !wEnabled ||
         castLocked ||
         brawling ||
         gulping ||
@@ -3189,7 +3227,6 @@ export class GameSimulation {
       } else {
         this.tickAutoAttack(fighter, dt, qBlocked, wBlocked);
       }
-      const ultimateEnabled = warrior.ultimate.enabled !== false;
       const eToggled =
         this.gameplayMode === 'classic' &&
         ultimateEnabled &&
@@ -3227,13 +3264,16 @@ export class GameSimulation {
       ) {
         this.endSunray(fighter, true);
       }
+      const wEnabled = this.isSkillEnabled(fighter, 'w');
       const wToggled =
         this.gameplayMode === 'classic' &&
+        wEnabled &&
         !stunned &&
         warrior.secondary?.castWhileChanneling === true &&
         this.handleArmedPress(fighter, 'w', input.w, fighter.wWasDown);
       if (
         !wToggled &&
+        wEnabled &&
         fighter.sunrayTimer > 0 &&
         !stunned &&
         warrior.secondary?.castWhileChanneling &&
@@ -3395,7 +3435,9 @@ export class GameSimulation {
     }
     fighter.sunOrbIcdTimer = Math.max(0, fighter.sunOrbIcdTimer - dt);
     if (fighter.sunOrbCount > 0) {
-      fighter.sunOrbAngle = (fighter.sunOrbAngle + SUN_COUNTER_ORB_ORBIT_SPEED * dt) % (Math.PI * 2);
+      const twoPi = Math.PI * 2;
+      const nextAngle = (fighter.sunOrbAngle + SUN_COUNTER_ORB_SPIN_DIR * SUN_COUNTER_ORB_ORBIT_SPEED * dt) % twoPi;
+      fighter.sunOrbAngle = nextAngle < 0 ? nextAngle + twoPi : nextAngle;
     }
     // While gulping Sunray, Soul Siphon's cooldown and digest timer stay paused until the gulp ends
     if (!fighter.demzoGulpingSunray && this.gulpEndedAtTick[fighter.id] !== this.state.tick) {
@@ -3900,7 +3942,7 @@ export class GameSimulation {
         fighter.sunrayX = fighter.sunraySlideFromX + (fighter.sunraySlideToX - fighter.sunraySlideFromX) * ease;
       }
       const qReady = this.gameplayMode === 'classic' ? fighter.qCooldown <= 1e-6 : fighter.attackTimer <= 1e-6;
-      if (qReady && fighter.sunOrbCount < SUN_COUNTER_ORB_MAX) {
+      if (qReady && this.isSkillEnabled(fighter, 'q') && fighter.sunOrbCount < SUN_COUNTER_ORB_MAX) {
         this.chargeSunOrb(fighter);
       }
       fighter.sunrayTimer -= dt;
@@ -3972,30 +4014,63 @@ export class GameSimulation {
   }
 
   /**
-   * Called on entering Sunray: if Solar Orb (Q) is already ready and orbiting counter-orbs < cap,
-   * immediately spawn 1 orbiting orb and put Q on its normal cooldown (shared across Auto & Classic).
+   * Keeps `fighter.sunOrbs` and `fighter.sunOrbCount` in sync (even if a legacy snapshot or test
+   * mutated `sunOrbCount` directly).
+   */
+  private normalizeSunOrbs(fighter: FighterState): void {
+    if (!Array.isArray(fighter.sunOrbs)) fighter.sunOrbs = [];
+    const target = clamp(Math.floor(fighter.sunOrbCount), 0, SUN_COUNTER_ORB_MAX);
+    while (fighter.sunOrbs.length < target) fighter.sunOrbs.push('sunray_q');
+    if (fighter.sunOrbs.length > target) fighter.sunOrbs.length = target;
+    fighter.sunOrbCount = fighter.sunOrbs.length;
+  }
+
+  /**
+   * Called on entering Sunray: if Solar Orb (Q) is enabled, ready, and orbiting counter-orbs < cap,
+   * immediately spawn 1 `'sunray_q'` orbiting orb and put Q on its normal cooldown (shared across Auto & Classic).
    */
   public onSunrayStart(fighter: FighterState): void {
+    if (!this.isSkillEnabled(fighter, 'q')) return;
+    this.normalizeSunOrbs(fighter);
     const qReady = this.gameplayMode === 'classic' ? fighter.qCooldown <= 1e-6 : fighter.attackTimer <= 1e-6;
-    if (qReady && fighter.sunOrbCount < SUN_COUNTER_ORB_MAX) {
+    if (qReady && fighter.sunOrbs.length < SUN_COUNTER_ORB_MAX) {
       this.chargeSunOrb(fighter);
     }
   }
 
-  /** Spawns 1 orbiting counter-orb on Sun (up to SUN_COUNTER_ORB_MAX) and restarts Q's cooldown */
-  private chargeSunOrb(fighter: FighterState): void {
-    if (fighter.sunOrbCount >= SUN_COUNTER_ORB_MAX) return;
-    fighter.sunOrbCount += 1;
+  /** Spawns 1 `'sunray_q'` orbiting counter-orb on Sun (up to SUN_COUNTER_ORB_MAX) and restarts Q's cooldown */
+  private chargeSunOrb(fighter: FighterState): boolean {
+    if (!this.isSkillEnabled(fighter, 'q')) return false;
+    this.normalizeSunOrbs(fighter);
+    if (fighter.sunOrbs.length >= SUN_COUNTER_ORB_MAX) return false;
+    fighter.sunOrbs.push('sunray_q');
+    fighter.sunOrbCount = fighter.sunOrbs.length;
     fighter.qCdMult = 1;
     if (this.gameplayMode === 'classic') {
       fighter.qCooldown = fighter.attackInterval;
     } else {
       fighter.attackTimer = fighter.attackInterval;
     }
+    return true;
   }
 
-  /** Clears all orbiting, armed, and mid-peel-off counter-orbs belonging to `fighter` without firing */
+  /**
+   * Spawns 1 `'solar_wind_w'` orbiting counter-orb on Sun when active Solar Wind finishes burning
+   * away an enemy projectile (up to SUN_COUNTER_ORB_MAX). Gated by W enabled (fully Q-independent).
+   * Never immediately fires the orb it just created; stored visibly on the ring for the next intercept/hit.
+   */
+  private grantSolarWindBurnOrb(fighter: FighterState): boolean {
+    if (!this.isSkillEnabled(fighter, 'w')) return false;
+    this.normalizeSunOrbs(fighter);
+    if (fighter.sunOrbs.length >= SUN_COUNTER_ORB_MAX) return false;
+    fighter.sunOrbs.push('solar_wind_w');
+    fighter.sunOrbCount = fighter.sunOrbs.length;
+    return true;
+  }
+
+  /** Clears all orbiting, armed, and mid-catch-up-spin counter-orbs belonging to `fighter` without firing */
   private clearSunCounterOrbs(fighter: FighterState): void {
+    fighter.sunOrbs.length = 0;
     fighter.sunOrbCount = 0;
     fighter.sunOrbIcdTimer = 0;
     if (this.state.sunOrbLaunches.length > 0) {
@@ -4004,47 +4079,23 @@ export class GameSimulation {
   }
 
   /**
-   * Armed counter-orb trigger (paused while Sunray channels, gated by SUN_COUNTER_ORB_ICD_SEC):
-   * consumes 1 armed orb and begins its ~0.15s tangential peel-off curve toward `attacker`.
+   * Armed counter-orb trigger (paused while Sunray channels, gated by SUN_COUNTER_ORB_ICD_SEC, never
+   * gated by Q enabled): picks the armed orb next in line approaching Sun's spin-tangent release
+   * shoulder (ties broken by oldest created) and whips it rapidly along the orbit ring to the shoulder.
    */
-  private tryTriggerSunCounterOrb(sun: FighterState, attacker: FighterState | null): boolean {
+  private tryTriggerSunCounterOrb(sun: FighterState, _attacker: FighterState | null): boolean {
     if (this.state.status !== 'playing' || sun.hp <= 0 || this.isOut(sun)) return false;
     if (sun.sunrayTimer > 0) return false;
-    if (sun.sunOrbCount <= 0 || sun.sunOrbIcdTimer > 1e-6) return false;
+    if (sun.sunOrbIcdTimer > 1e-6) return false;
+    this.normalizeSunOrbs(sun);
+    if (sun.sunOrbs.length <= 0) return false;
 
-    let target: FighterState | null =
-      attacker && attacker.team !== sun.team && attacker.hp > 0 && !this.isOut(attacker)
-        ? attacker
-        : null;
-    if (!target) {
-      target = nearestLivingEnemy(this.state.fighters, sun.team, sun.x, sun.z);
-    }
-    if (!target) return false;
-
-    const count = sun.sunOrbCount;
-    const r = SUN_COUNTER_ORB_RING_RADIUS;
-    let bestAngle = sun.sunOrbAngle;
-    let bestDistSq = Infinity;
-    for (let k = 0; k < count; k++) {
-      const a = sun.sunOrbAngle + (k / count) * Math.PI * 2;
-      const ox = sun.x + Math.cos(a) * r;
-      const oz = sun.z + Math.sin(a) * r;
-      const dSq = (ox - target.x) * (ox - target.x) + (oz - target.z) * (oz - target.z);
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestAngle = a;
-      }
-    }
-
-    const rx = Math.cos(bestAngle);
-    const rz = Math.sin(bestAngle);
-    const tx = -Math.sin(bestAngle);
-    const tz = Math.cos(bestAngle);
-    const toX = target.x - sun.x;
-    const toZ = target.z - sun.z;
-    const toLen = Math.hypot(toX, toZ);
-    const fx = toLen > 1e-6 ? toX / toLen : 0;
-    const fz = toLen > 1e-6 ? toZ / toLen : sun.facingZ;
+    const spinDir = SUN_COUNTER_ORB_SPIN_DIR;
+    const pick = sunNextCounterOrbIndex(sun.sunOrbAngle, sun.sunOrbs.length, sun.facingZ, spinDir);
+    if (pick.index < 0) return false;
+    const [origin] = sun.sunOrbs.splice(pick.index, 1);
+    sun.sunOrbCount = sun.sunOrbs.length;
+    sun.sunOrbIcdTimer = SUN_COUNTER_ORB_ICD_SEC;
 
     const bounds = getCourtBounds(this.state);
     const projR = STANDARD_ATTACK_RADIUS;
@@ -4052,44 +4103,36 @@ export class GameSimulation {
     const maxX = bounds.maxX - projR;
     const minZ = bounds.minZ + projR;
     const maxZ = bounds.maxZ - projR;
+    const r = SUN_COUNTER_ORB_RING_RADIUS;
+    const startX = clamp(sun.x + Math.cos(pick.startAngle) * r, minX, maxX);
+    const startZ = clamp(sun.z + Math.sin(pick.startAngle) * r, minZ, maxZ);
+    const duration = sunCounterOrbCatchupDuration(pick.sweepAngle);
 
-    const startX = clamp(sun.x + rx * r, minX, maxX);
-    const startZ = clamp(sun.z + rz * r, minZ, maxZ);
-    const ctrlX = clamp(startX + tx * (0.55 * r) + rx * (0.25 * r), minX, maxX);
-    const ctrlZ = clamp(startZ + tz * (0.55 * r) + rz * (0.25 * r), minZ, maxZ);
-    const endX = clamp(sun.x + rx * (1.15 * r) + tx * (0.45 * r) + fx * 0.45, minX, maxX);
-    const endZ = clamp(sun.z + rz * (1.15 * r) + tz * (0.45 * r) + fz * 0.45, minZ, maxZ);
-
-    sun.sunOrbCount -= 1;
-    sun.sunOrbIcdTimer = SUN_COUNTER_ORB_ICD_SEC;
     const launch: SunCounterOrbLaunch = {
       id: this.state.nextEntityId++,
       ownerTeam: sun.team,
+      origin,
       x: startX,
       y: PROJECTILE_SPAWN_Y,
       z: startZ,
-      startX,
-      startZ,
-      ctrlX,
-      ctrlZ,
-      endX,
-      endZ,
+      startAngle: pick.startAngle,
+      sweepAngle: pick.sweepAngle,
+      spinDir,
       elapsed: 0,
-      duration: SUN_COUNTER_ORB_PEEL_SEC,
+      duration,
     };
     if (this.state.fighters.length > 2) {
       launch.ownerSlot = sun.id;
-      launch.targetSlot = target.id;
     }
     this.state.sunOrbLaunches.push(launch);
     return true;
   }
 
   /**
-   * Advances peeling-off counter-orbs along their tangential curve (no hitbox yet). Once the
-   * ~0.15s peel-off completes, clamps the spawn inside getCourtBounds(state) and snaps a straight,
-   * non-homing 1.25x Solar Orb toward the triggering attacker's current position (or nearest living
-   * enemy in 2v2 if defeated/invalid).
+   * Advances winding-up counter-orbs rapidly along Sun's live orbit ring (no hitbox yet) until they
+   * reach the spin-tangent release shoulder, then releases them strictly straight ahead down that
+   * single predictable shoulder lane at 1.25x base Solar Orb speed (zero lateral velocity, clamped
+   * inside getCourtBounds(state) minus projectile radius).
    */
   private updateSunOrbLaunches(dt: number): void {
     if (this.state.sunOrbLaunches.length === 0) return;
@@ -4104,48 +4147,37 @@ export class GameSimulation {
     const maxX = bounds.maxX - projR;
     const minZ = bounds.minZ + projR;
     const maxZ = bounds.maxZ - projR;
+    const r = SUN_COUNTER_ORB_RING_RADIUS;
 
     for (const launch of this.state.sunOrbLaunches) {
       const owner = this.state.fighters[ownerSlotOf(launch)];
       if (!owner || owner.hp <= 0 || this.isOut(owner)) continue;
       launch.elapsed += dt;
       if (launch.elapsed < launch.duration - 1e-6) {
-        const u = clamp(launch.elapsed / launch.duration, 0, 1);
-        const omt = 1 - u;
-        launch.x = omt * omt * launch.startX + 2 * omt * u * launch.ctrlX + u * u * launch.endX;
-        launch.z = omt * omt * launch.startZ + 2 * omt * u * launch.ctrlZ + u * u * launch.endZ;
+        const u = clamp(launch.elapsed / Math.max(1e-6, launch.duration), 0, 1);
+        const angle = launch.startAngle + launch.spinDir * launch.sweepAngle * u;
+        launch.x = clamp(owner.x + Math.cos(angle) * r, minX, maxX);
+        launch.z = clamp(owner.z + Math.sin(angle) * r, minZ, maxZ);
         nextLaunches.push(launch);
         continue;
       }
 
-      const spawnX = clamp(launch.endX, minX, maxX);
-      const spawnZ = clamp(launch.endZ, minZ, maxZ);
-      const targetSlot = launch.targetSlot ?? (owner.team === 0 ? 1 : 0);
-      let target: FighterState | null = this.state.fighters[targetSlot] ?? null;
-      if (!target || target.team === owner.team || target.hp <= 0 || this.isOut(target)) {
-        target = nearestLivingEnemy(this.state.fighters, owner.team, spawnX, spawnZ);
-      }
-      if (!target) continue;
-
-      const dx = target.x - spawnX;
-      const dz = target.z - spawnZ;
-      const dist = Math.hypot(dx, dz);
+      const shoulder = sunReleaseShoulderSpot(owner, bounds, launch.spinDir);
       const speed = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
-      const vx = dist > 1e-6 ? (dx / dist) * speed : 0;
-      const vz = dist > 1e-6 ? (dz / dist) * speed : owner.facingZ * speed;
       this.spawnProjectile(owner, {
         visualType: 'sun_orb',
-        skillSlot: 'q',
+        skillSlot: launch.origin === 'solar_wind_w' ? 'w' : 'q',
         damage: STANDARD_ATTACK_DAMAGE,
         radius: STANDARD_ATTACK_RADIUS,
         speed,
-        vx,
-        vz,
-        spawnX,
-        spawnZ,
+        vx: 0,
+        vz: owner.facingZ * speed,
+        spawnX: shoulder.x,
+        spawnZ: shoulder.z,
         swapHand: false,
         playThrowAnim: false,
         isCounterOrb: true,
+        counterOrbOrigin: launch.origin,
       });
     }
     this.state.sunOrbLaunches = nextLaunches;
@@ -5093,7 +5125,11 @@ export class GameSimulation {
     if (fanning) proj.spreadDriftVx = side * Math.sin(turned) * speed;
     else proj.vx = side * Math.sin(turned) * speed;
     proj.vz = dirZ * Math.cos(turned) * speed;
-    return this.shrinkProjectileInWind(proj, dt);
+    const burned = this.shrinkProjectileInWind(proj, dt);
+    if (burned) {
+      this.grantSolarWindBurnOrb(sun);
+    }
+    return burned;
   }
 
   /**
@@ -6416,8 +6452,18 @@ export class GameSimulation {
         // there as its Skeleton, full size: the shrink only ever took the ball. A Requiem-boosted shot
         // of Skelly Belly's side leaves its Skeleton there the same way (endRequiemShot)
         if (this.applySolarWind(proj, dt)) {
-          if (proj.isSkeletonBall) this.burstSkeletonBall(proj, proj.x, proj.z, 'solar_wind');
-          else this.endRequiemShot(proj, 'solar_wind', proj.x, proj.z);
+          if (proj.isSkeletonBall) {
+            const skel = this.burstSkeletonBall(proj, proj.x, proj.z, 'solar_wind');
+            // Prevent the Skeleton popped out by this burn from immediately self-triggering
+            // the 'solar_wind_w' orb that this very burn just created on the next tick
+            const sun =
+              proj.windInterceptedBy !== undefined
+                ? this.state.fighters[proj.windInterceptedBy]
+                : this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
+            if (sun && sun.sunWindArmed) skel.windInterceptedBy = sun.id;
+          } else {
+            this.endRequiemShot(proj, 'solar_wind', proj.x, proj.z);
+          }
           continue;
         }
         // Homing Ball, retired (its flight kept commented, not deleted, so it can be restored):
@@ -7954,7 +8000,8 @@ export class GameSimulation {
           size: skel.radius,
           kind: 'projectile',
         });
-        this.killSkeleton(skel);
+        // Burnt live skeletons go straight to heaven (no Skull Marker, 0 Solar Orbs granted)
+        this.ascendSkeleton(skel);
         break;
       }
     }
@@ -8932,6 +8979,7 @@ export class GameSimulation {
         fighterHooks[f.id],
         fighterHooks,
         fighters,
+        !this.isSkillEnabled(f, 'w'),
       ),
     );
   }

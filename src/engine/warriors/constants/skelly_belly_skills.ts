@@ -19,8 +19,10 @@ export const SKELLY_BASE_MOVE_SPEED = FIGHTER_MOVE_SPEED;
  * they end. A raised skeleton (revived from a skull, or
  * popped by a Bone Wall under Requiem) hunts: it walks straight at its target, never walks off, and lets
  * go only to chase again; when it dies or crumbles it is taken to heaven (no skull). Straight to heaven
- * with NO skull marker, whatever its life: a Q / W skeleton walking past SKELETON_ASCEND_Z unlatched, and
- * the Sacred Sword, a Flick or a Divine Aegis it touches. Losing a latched target (e.g. Cat Leap, escaping
+ * with NO skull marker, whatever its life: a Q / W skeleton walking past SKELETON_ASCEND_Z unlatched, any
+ * live skeleton burnt away by Sun's Solar Wind (shrunk below SKELETON_SOLAR_WIND_MIN_RADIUS; grants 0
+ * Solar Orbs to Sun), and the Sacred Sword, a Flick or a Divine Aegis it touches. Losing a latched target
+ * (e.g. Cat Leap, escaping
  * SKELETON_LATCH_BREAK_DIST, or the Mr. Eyeball or Bone Wall it hacked at going down) only makes it let go:
  * it marches on, latching on again whoever it reaches (the enemy fighter first), its sword hits kept.
  */
@@ -144,7 +146,11 @@ export const SKELETON_FIRST_SWING_SEC = 0.5;
 export const SKELETON_SWING_ANIM_SEC = 0.32;
 export const SKELETON_SPEED = 3.5;
 export const SKELETON_RADIUS = 0.36;
-/** Live skeletons caught by Sun's Solar Wind shrink over time and burn below this radius */
+/**
+ * Live skeletons caught by Sun's Solar Wind shrink over time and burn below this radius, going straight
+ * to heaven (Heaven Ascension, no Skull Marker even on a 1st-life Q skeleton) and granting 0 Solar Orbs
+ * to Sun.
+ */
 export const SKELETON_SOLAR_WIND_MIN_RADIUS = 0.22;
 /** Bowling-swarm / frontal pocket: at most 3 active skeletons may latch on one victim (a fighter, a Mr. Eyeball or a Bone Wall) */
 export const SKELETON_MAX_FRONT_SLOTS = 3;

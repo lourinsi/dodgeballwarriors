@@ -9,6 +9,8 @@ import {
   DOUBLE_SHOT_DELAY_SEC,
   FIGHTER_RADIUS,
   SIMULATION_STEP_SEC,
+  STANDARD_ATTACK_DAMAGE,
+  STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
   ULT_WINION_ABSORB,
 } from '../constants';
@@ -21,6 +23,7 @@ import type {
   AiDifficulty,
   BoneWall,
   FighterHookSummary,
+  FighterHud,
   FighterLoadout,
   FighterState,
   GameState,
@@ -36,10 +39,16 @@ import {
   BOAR_RAGE_SIZE_MULT,
 } from '../warriors/constants/boar_skills';
 import {
+  SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_SPEED_MULT,
+  SUN_COUNTER_ORB_MAX,
+  SUN_COUNTER_ORB_SPEED_MULT,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_DURATION_SEC,
+  SUNRAY_STEER_SPEED,
+  SUNRAY_TICK_SEC,
 } from '../warriors/constants/sun_skills';
+import { sunReleaseShoulderOffsetX, sunReleaseShoulderSpot } from '../warriors/sun';
 import {
   CAT_YARN_PATCH_DEPTH,
   CAT_YARN_PATCH_DURATION_SEC,
@@ -92,12 +101,9 @@ import {
   witchRitualContains,
   witchRitualRadius,
 } from '../warriors/constants/witch_skills';
-import {
-  SUN_COUNTER_ORB_MAX,
-  SUNRAY_TICK_SEC,
-} from '../warriors/constants/sun_skills';
 import { getAbilityId } from '../combatHooks';
 import {
+  BONE_WALL_SPAWN_SKELETONS,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_REVIVE_INTERVAL_SEC,
   REQUIEM_SKELETON_SPEED_MULT,
@@ -105,7 +111,10 @@ import {
   SKELETON_DAMAGE,
   SKELETON_ENGAGE_RANGE,
   SKELETON_LATCH_BREAK_DIST,
+  SKELETON_LOCK_AHEAD_Z,
+  SKELETON_MAX_CHARGE_DEG,
   SKELETON_SPEED,
+  SKELETON_TURN_RAD_PER_SEC,
   SKULL_MAX_PER_TEAM,
 } from '../warriors/constants/skelly_belly_skills';
 import { rageArmorOf } from '../warriors/boar';
@@ -1988,6 +1997,96 @@ export function sunrayBlockerWillExpireBeforeBreak(
   return blockers > 0;
 }
 
+/**
+ * Situational score for popping an enemy 1-hit Bone Wall with Q (> 0 = worth popping, <= 0 = leave
+ * alone). Rewards popping walls that guard the opponent's lane, run Requiem's 1/s spawner, or sit in
+ * front of an upcoming wall-blocked ultimate; penalizes blindly popping distant, non-threatening
+ * walls just to spawn extra `BONE_WALL_SPAWN_SKELETONS` pressure at an awkward time.
+ */
+export function enemyBoneWallPopScore(
+  state: Readonly<GameState>,
+  me: Readonly<FighterState>,
+  opponent: Readonly<FighterState>,
+  wall: Readonly<BoneWall>,
+): number {
+  if (!wall.active || wall.hitsLeft <= 0 || wall.ownerTeam === me.team) return -Infinity;
+  const remaining = Math.max(0, wall.maxDuration - wall.age);
+  const guardsEnemy = Math.abs(wall.x - opponent.x) <= wall.halfWidth + opponent.radius + 0.35;
+  const myUlt = loadoutOf(me).E;
+  const wallBlockedUlt =
+    myUlt === 'tentacle_slap' || myUlt === 'sunray' || myUlt === 'hellfire_firestorm' || myUlt === 'rage';
+  const blocksUlt =
+    wallBlockedUlt &&
+    me.ultCooldown <= 1.25 &&
+    (Math.abs(wall.x - opponent.x) <= wall.halfWidth + 0.85 || Math.abs(wall.x - me.x) <= wall.halfWidth + 0.45);
+  const requiemSpawner = opponent.skellyRequiem && remaining > 0.4;
+  const qCd = state.gameplayMode === 'classic' ? me.qCooldown : me.attackTimer;
+  const cheapQReady = qCd <= 0.05 && me.attackInterval <= 1.25;
+
+  let score = 0;
+  if (guardsEnemy) score += 3.0;
+  if (requiemSpawner) score += 3.5;
+  if (blocksUlt) score += 2.5;
+  if (cheapQReady && (guardsEnemy || blocksUlt || requiemSpawner)) score += 0.6;
+
+  // Distant, non-threatening wall: popping it just eats extra BONE_WALL_SPAWN_SKELETONS pressure
+  const distant = !guardsEnemy && !blocksUlt && !requiemSpawner && Math.abs(wall.x - opponent.x) > wall.halfWidth + opponent.radius + 0.5;
+  if (distant) score -= 3.5 + BONE_WALL_SPAWN_SKELETONS * 0.5;
+
+  // Already facing active enemy skeletons: avoid adding BONE_WALL_SPAWN_SKELETONS unless wall is critical
+  let activeEnemySkels = 0;
+  for (const s of state.skeletons) {
+    if (s.active && s.ownerTeam !== me.team) activeEnemySkels += 1;
+  }
+  if (activeEnemySkels >= 2 && !requiemSpawner && !blocksUlt) {
+    score -= 1.5 + BONE_WALL_SPAWN_SKELETONS * 0.4;
+  }
+  if (remaining <= 0.45 && !blocksUlt && !guardsEnemy) {
+    score -= 1.5;
+  }
+  return score;
+}
+
+/** Highest-scoring enemy Bone Wall worth popping with Q right now, or null if none should be popped. */
+export function bestEnemyBoneWallToPop(
+  state: Readonly<GameState>,
+  me: Readonly<FighterState>,
+  opponent: Readonly<FighterState>,
+): BoneWall | null {
+  let best: BoneWall | null = null;
+  let bestScore = 0;
+  for (const wall of state.boneWalls) {
+    if (!wall.active || wall.ownerTeam === me.team) continue;
+    const score = enemyBoneWallPopScore(state, me, opponent, wall);
+    if (score > bestScore) {
+      bestScore = score;
+      best = wall;
+    }
+  }
+  return best;
+}
+
+/** True when a standing enemy Bone Wall sits directly in `laneX` and would halt a Tentacle Slap thrust. */
+export function wallBlocksTentacleLane(
+  state: Readonly<GameState>,
+  hen: Readonly<FighterState>,
+  laneX: number,
+  targetZ: number,
+): boolean {
+  const dir = hen.facingZ;
+  const startZ = tentacleWhipStartZ(hen.z, dir);
+  const endZ = tentacleWhipEndZ(targetZ, dir);
+  const span = Math.abs(endZ - startZ);
+  if (span <= 1e-3) return false;
+  for (const wall of state.boneWalls) {
+    if (!wall.active || wall.ownerTeam === hen.team || wall.hitsLeft <= 0) continue;
+    if (Math.abs(wall.x - laneX) > TENTACLE_SLAP_HALF_WIDTH + wall.halfWidth) continue;
+    const nearWall = (wall.z - dir * wall.halfDepth - startZ) * dir;
+    if (nearWall >= 0 && nearWall <= span) return true;
+  }
+  return false;
+}
+
 /** A planned Tentacle Slap will hit a multi-hit Bone Wall that survives the thrust and stun its Hentopius. */
 export function tentacleWouldBeStunnedByWall(
   state: Readonly<GameState>,
@@ -2120,13 +2219,45 @@ export function enemySkeletons(state: Readonly<GameState>, me: Readonly<FighterS
     }
     const vz = s.dirZ * speed;
     if (Math.abs(vz) < 1e-6) continue;
-    const ahead = (me.z - s.z) * Math.sign(vz);
+    const forward = Math.sign(vz);
+    const ahead = (me.z - s.z) * forward;
     // Walked past our line: it never turns back
     if (ahead < -reach) continue;
-    const tta = Math.max(0, (ahead - reach) / Math.abs(vz));
-    if (tta > SKELETON_HORIZON_SEC) continue;
-    const arrivalX = Math.max(-laneMax, Math.min(laneMax, s.x + s.dirX * speed * tta));
-    out.push({ id: s.id, x: s.x, arrivalX, tta, half: reach, stay: (2 * reach) / Math.abs(vz), latched: false, escapeHalf, hunter: false });
+    // Dynamically integrate the skeleton's forward charge steering using SKELETON_MAX_CHARGE_DEG,
+    // SKELETON_TURN_RAD_PER_SEC, and SKELETON_LOCK_AHEAD_Z (matching GameSimulation.updateSkeletons).
+    const maxAngle = (SKELETON_MAX_CHARGE_DEG * Math.PI) / 180;
+    const wallHalf = aiCourtOf(state).halfWidth;
+    const maxX = wallHalf - s.radius;
+    let simX = s.x;
+    let simZ = s.z;
+    let dirX = s.dirX;
+    let dirZ = s.dirZ;
+    let tta = 0;
+    const stepDt = 0.1;
+    for (let iter = 0; iter < 30 && tta < SKELETON_HORIZON_SEC - 1e-6; iter++) {
+      const remZ = (me.z - simZ) * forward - reach;
+      if (remZ <= 1e-4) break;
+      const curVz = Math.max(0.1, dirZ * forward * speed);
+      const dtStep = Math.min(stepDt, remZ / curVz, SKELETON_HORIZON_SEC - tta);
+      if (dtStep <= 1e-6) break;
+      const aheadZ = (me.z - simZ) * forward;
+      if (aheadZ > SKELETON_LOCK_AHEAD_Z) {
+        const desiredAngle = Math.max(-maxAngle, Math.min(maxAngle, Math.atan2(me.x - simX, aheadZ)));
+        const currentAngle = Math.atan2(dirX, dirZ * forward);
+        const maxTurn = SKELETON_TURN_RAD_PER_SEC * dtStep;
+        const delta = Math.max(-maxTurn, Math.min(maxTurn, desiredAngle - currentAngle));
+        const nextAngle = Math.max(-maxAngle, Math.min(maxAngle, currentAngle + delta));
+        dirX = Math.sin(nextAngle);
+        dirZ = forward * Math.cos(nextAngle);
+      }
+      simX = Math.max(-maxX, Math.min(maxX, simX + dirX * speed * dtStep));
+      simZ += dirZ * speed * dtStep;
+      tta += dtStep;
+    }
+    if ((me.z - simZ) * forward - reach > 0.08 || tta > SKELETON_HORIZON_SEC) continue;
+    const arrivalX = Math.max(-laneMax, Math.min(laneMax, simX));
+    const endVz = Math.max(0.1, Math.abs(dirZ * speed));
+    out.push({ id: s.id, x: s.x, arrivalX, tta, half: reach, stay: (2 * reach) / endVz, latched: false, escapeHalf, hunter: false });
   }
   return out.sort((a, b) => a.tta - b.tta);
 }
@@ -2550,54 +2681,176 @@ export function sunShouldHoldForOrb(sun: Readonly<FighterState>, classic: boolea
   return qLeft > 1e-6 && qLeft <= SUN_ORB_HOLD_WINDOW_SEC && sun.sunrayTimer >= qLeft + 0.02;
 }
 
+/** Effective horizontal steering speed (u/s) of `sun`'s Sunray, reading SUNRAY_STEER_SPEED dynamically. */
+export function sunrayEffectiveSteerSpeed(state: Readonly<GameState>, sun: Readonly<FighterState>): number {
+  const fighters = matchFighters(state);
+  const requiemBoost = fighters.some(
+    (f) => f.team === sun.team && f.warriorId === 'skelly_belly' && requiemInEffect(f),
+  );
+  return SUNRAY_STEER_SPEED * (requiemBoost ? REQUIEM_SKELETON_SPEED_MULT : 1);
+}
+
+/**
+ * Lateral weave target X against an active enemy Sunray (abusing SUNRAY_STEER_SPEED = 5.0 vs
+ * fighter move speed 8.0): hides at an unreachable far corner if free, otherwise runs away from
+ * the beam and reverses sideways across it before stalling against a reachable sideline wall.
+ */
+export function sunrayWeaveTargetX(
+  state: Readonly<GameState>,
+  me: Readonly<FighterState>,
+  sun: Readonly<FighterState>,
+  court: CourtGeometry,
+): number {
+  const laneMin = court.playerMinX;
+  const laneMax = court.playerMaxX;
+  const leftSafe = !sunrayHitsBody(sunrayLaneBeam(sun, laneMin, court), laneMin, me.z, me.radius, 0.15);
+  const rightSafe = !sunrayHitsBody(sunrayLaneBeam(sun, laneMax, court), laneMax, me.z, me.radius, 0.15);
+  // If we are already on the side of an unreachable far corner, hide there for 0 damage
+  if (leftSafe && me.x <= sun.sunrayX - 0.15) return laneMin;
+  if (rightSafe && me.x >= sun.sunrayX + 0.15) return laneMax;
+
+  const mySpeed = currentMoveSpeed(me, state.fighterHooks?.[me.team]);
+  const steerSpeed = sunrayEffectiveSteerSpeed(state, sun);
+  const awayDir = Math.abs(me.x - sun.sunrayX) < 0.15 ? (me.x >= 0 ? -1 : 1) : me.x > sun.sunrayX ? 1 : -1;
+  const roomAway = awayDir > 0 ? laneMax - me.x : me.x - laneMin;
+  const roomCross = awayDir > 0 ? me.x - laneMin : laneMax - me.x;
+  const beamGap = Math.abs(me.x - sun.sunrayX);
+
+  // When we outrun Sunray's steer speed and running away would pin us against a reachable wall,
+  // reverse sharply across the beam into the wide open side instead of stalling on the wall.
+  const wallOnAwaySideSafe = awayDir > 0 ? rightSafe : leftSafe;
+  if (
+    !wallOnAwaySideSafe &&
+    mySpeed > steerSpeed + 0.5 &&
+    roomAway < 1.35 &&
+    roomCross > 2.2 &&
+    beamGap < 1.65
+  ) {
+    const crossDir = -awayDir;
+    return Math.max(laneMin + 0.35, Math.min(laneMax - 0.35, sun.sunrayX + crossDir * 3.0));
+  }
+  return awayDir > 0 ? laneMax : laneMin;
+}
+
+/**
+ * Sun AI prefers starting Sunray once Solar Wind is off cooldown & armed (safer channel + burn-orb
+ * synergy). Includes an explicit deadlock guard for W-off replays (`hud.wDisabled`) and a fallback
+ * override so Sun never permanently stops casting Sunray.
+ */
+export function sunShouldWaitForSolarWind(
+  sun: Readonly<FighterState>,
+  hud: Readonly<FighterHud>,
+  tick: number,
+  desperate: boolean,
+  opponentPinned: boolean,
+  foeHp: number,
+): boolean {
+  if (hud.wDisabled) return false;
+  if (sun.sunWindArmed) return false;
+  if (desperate || opponentPinned || foeHp <= 25 || sun.hp < sun.maxHp * 0.3) return false;
+  if (sun.wCooldown > SOLAR_WIND_COOLDOWN_SEC + 0.1) return false;
+  if (sun.wCooldown > 1e-6) return true;
+  // W is off cooldown and not yet armed: wait briefly for W to arm, with a periodic fallback guard
+  // so an externally suppressed W input can never deadlock Sunray.
+  return tick % 45 < 35;
+}
+
 /** True when `foe` currently has armed counter-orbs orbiting (not paused mid-Sunray) */
 export function enemyArmedCounterOrbs(foe: Readonly<FighterState>): boolean {
   return foe.sunOrbCount > 0 && foe.sunrayTimer <= 0;
 }
 
+/**
+ * True when an opponent should avoid feeding speculative/off-line Q spam into an enemy Sun's
+ * Solar Wind: either Sun has armed counter-orbs ready to fire on intercept, or Solar Wind is
+ * actively blowing and can burn extra projectiles into free `'solar_wind_w'` orbs.
+ */
+export function enemySunWindFeedsOrbs(foe: Readonly<FighterState>): boolean {
+  if (!foe.sunWindArmed) return false;
+  if (enemyArmedCounterOrbs(foe)) return true;
+  return foe.sunWindTimer > 0 && foe.sunOrbCount < SUN_COUNTER_ORB_MAX;
+}
+
+/** Exact clamped world X of `sun`'s straight-ahead release shoulder lane. */
+export function enemySunShoulderX(state: Readonly<GameState>, sun: Readonly<FighterState>): number {
+  return sunReleaseShoulderSpot(sun, aiCourtOf(state)).x;
+}
+
+/** Where `sun` should stand so his release-shoulder lane aligns with `targetX`. */
+export function sunShoulderAlignX(sun: Readonly<FighterState>, targetX: number, court: CourtGeometry): number {
+  const raw = targetX - sunReleaseShoulderOffsetX(sun.facingZ);
+  return Math.max(court.playerMinX + 0.35, Math.min(court.playerMaxX - 0.35, raw));
+}
+
 export interface PeelingCounterOrbRead {
-  /** Number of enemy counter-orbs currently in their ~0.15s peel-off targeting our side */
+  /** Number of enemy counter-orbs currently in their catch-up spin toward the release shoulder */
   readonly count: number;
-  /** Seconds until the soonest peeling orb snaps toward its target (Infinity if none) */
+  /** Seconds until the soonest spinning-up orb releases straight ahead (Infinity if none) */
   readonly minSnapIn: number;
-  /** Entity id of the soonest peeling orb (0 if none) */
+  /** Entity id of the soonest spinning-up orb (0 if none) */
   readonly soonestId: number;
+  /** Exact clamped release-shoulder world X lane where the soonest orb will fire straight ahead */
+  readonly shoulderX: number;
+  /** Total seconds until the soonest spinning-up orb reaches `team`'s baseline (Infinity if none) */
+  readonly arrivalIn: number;
 }
 
 /**
- * Enemy Sun counter-orbs currently peeling off his orbit ring toward `team` (or `selfSlot` in 2v2).
- * During the ~0.15s peel-off there is no hitbox yet; keeping lateral momentum prevents the snapped
- * straight 1.25x shot from locking dead-center onto a stationary body.
+ * Enemy Sun counter-orbs currently in their catch-up spin (<= 0.15s) before launching straight ahead
+ * down Sun's predictable release-shoulder lane at 1.25x base Solar Orb speed.
  */
 export function enemyPeelingCounterOrbs(
   state: Readonly<GameState>,
   team: Team,
   minElapsed = 0,
-  selfSlot?: number,
+  _selfSlot?: number,
 ): PeelingCounterOrbRead {
   const launches = state.sunOrbLaunches;
-  if (!launches || launches.length === 0) return { count: 0, minSnapIn: Infinity, soonestId: 0 };
+  if (!launches || launches.length === 0) {
+    return { count: 0, minSnapIn: Infinity, soonestId: 0, shoulderX: 0, arrivalIn: Infinity };
+  }
+  const court = aiCourtOf(state);
+  const fighters = matchFighters(state);
+  const me = state.fighters[team];
+  const speed = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
   let count = 0;
   let minSnapIn = Infinity;
   let soonestId = 0;
+  let shoulderX = 0;
+  let arrivalIn = Infinity;
   for (const launch of launches) {
     if (launch.ownerTeam === team) continue;
-    if (selfSlot !== undefined && launch.targetSlot !== undefined && launch.targetSlot !== selfSlot) continue;
     if (launch.elapsed < minElapsed) continue;
+    const sun = fighters[ownerSlotOf(launch)] ?? state.fighters[launch.ownerTeam];
+    if (!sun || sun.hp <= 0) continue;
     count += 1;
     const snapIn = Math.max(0, launch.duration - launch.elapsed);
+    const spot = sunReleaseShoulderSpot(sun, court, launch.spinDir);
+    const totalTta = snapIn + Math.abs(me.z - spot.z) / speed;
     if (snapIn < minSnapIn) {
       minSnapIn = snapIn;
       soonestId = launch.id;
+      shoulderX = spot.x;
+      arrivalIn = totalTta;
     }
   }
-  return { count, minSnapIn, soonestId };
+  return { count, minSnapIn, soonestId, shoulderX, arrivalIn };
+}
+
+/** Timed lane for an active enemy slingshot counter-orb spinning up to fire straight down `shoulderX`. */
+export function enemySlingshotOrbLane(
+  me: Readonly<FighterState>,
+  read: Readonly<PeelingCounterOrbRead>,
+  pad: number,
+): TimedLane {
+  const half = me.radius + STANDARD_ATTACK_RADIUS + pad;
+  return timedLane(read.shoulderX - half, read.shoulderX + half, read.arrivalIn, 0.1, STANDARD_ATTACK_DAMAGE + me.inkStacks);
 }
 
 /**
- * Lateral strafe direction while an enemy Sun counter-orb is peeling off (~0.15s before snapping
- * straight at our current position): keeps moving laterally like `barrageRunDir`, flipping or
- * holding if stepping that way would cross an incoming ball's lane.
+ * Lateral dodge/strafe direction while an enemy Sun counter-orb is spinning up on his ring to fire
+ * straight ahead down his predictable `shoulderX` lane: steps cleanly out of `shoulderX` (to the
+ * roomier ball-clear side) instead of walking into the shoulder lane.
  */
 export function peelingOrbStrafeDir(
   x: number,
@@ -2606,7 +2859,26 @@ export function peelingOrbStrafeDir(
   lo: number,
   hi: number,
   lanes: BallLanes = [],
+  shoulderX?: number,
 ): number {
+  if (shoulderX !== undefined) {
+    const gap = x - shoulderX;
+    const clearDist = FIGHTER_RADIUS + STANDARD_ATTACK_RADIUS + 0.35;
+    if (Math.abs(gap) < clearDist) {
+      const away = Math.abs(gap) > 0.08 ? Math.sign(gap) : x >= 0 ? -1 : 1;
+      const roomAway = away > 0 ? hi - x : x - lo;
+      const preferred = roomAway >= clearDist ? away : -away;
+      const step = Math.min(1.4, clearDist - Math.abs(gap) + 0.35);
+      const probe = Math.max(lo, Math.min(hi, x + preferred * step));
+      if (!laneInTheWay(lanes, x, probe)) return preferred;
+      const alt = -preferred;
+      const altProbe = Math.max(lo, Math.min(hi, x + alt * step));
+      if (Math.abs(altProbe - x) > 0.2 && !laneInTheWay(lanes, x, altProbe)) return alt;
+      return preferred;
+    }
+    // Already clear of the predictable shoulder lane: hold outside it instead of drifting back in
+    return 0;
+  }
   const dir = barrageRunDir(x, vx, speed, lo, hi);
   const step = Math.min(1.2, speed * 0.18);
   const probe = Math.max(lo, Math.min(hi, x + dir * step));

@@ -6,12 +6,21 @@
 
 /** Q Solar Orb */
 export const SUN_ORB_COOLDOWN_SEC = 1.0;
-/** Orbiting counter-orbs charged during Sunray: max stored around Sun */
-export const SUN_COUNTER_ORB_MAX = 4;
+/** Orbiting counter-orbs (from Sunray Q cooldowns or Solar Wind projectile burns): max stored around Sun */
+export const SUN_COUNTER_ORB_MAX = 8;
 /** Internal cooldown (s) between counter-orb launches so multi-tick hits cannot dump all orbs at once */
 export const SUN_COUNTER_ORB_ICD_SEC = 0.3;
-/** Peel-off curve duration (s) before a triggered counter-orb snaps toward the attacker with an active hitbox */
+/** Maximum catch-up spin duration (s) along the orbit ring to reach the release shoulder before tangent launch */
 export const SUN_COUNTER_ORB_PEEL_SEC = 0.15;
+/** Minimum catch-up spin duration (s) so even an orb already at the release shoulder flashes cleanly before firing */
+export const SUN_COUNTER_ORB_WHIP_MIN_SEC = 0.03;
+/** Catch-up whip angular speed (rad/s) along the orbit ring toward the release shoulder */
+export const SUN_COUNTER_ORB_WHIP_SPEED = 26.0;
+/**
+ * Orbit spin direction (top-down from +Y): +1 = clockwise (9 o'clock left shoulder relative to forwardDir),
+ * -1 = counter-clockwise (3 o'clock right shoulder relative to forwardDir).
+ */
+export const SUN_COUNTER_ORB_SPIN_DIR: 1 | -1 = 1;
 /** Straight-flight speed multiplier of a launched counter-orb over base Solar Orb speed */
 export const SUN_COUNTER_ORB_SPEED_MULT = 1.25;
 /** World-space orbit ring radius around Sun for stored counter-orbs (tight enough for 0.8x Deathmatch) */
@@ -77,7 +86,7 @@ export const SUNRAY_TICK_SEC = 0.25;
 export const SUNRAY_TICK_DAMAGE = 3;
 export const SUNRAY_TICK_DAMAGE_INCREMENT = 1;
 export const SUNRAY_TICK_RAMP_STEP = 2;
-export const SUNRAY_STEER_SPEED = 5.0;
+export const SUNRAY_STEER_SPEED = 5.5;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */
 export const SUNRAY_HALF_WIDTH = 0.75;
 /** How far in front of Sun's center the beam starts (his hands) */

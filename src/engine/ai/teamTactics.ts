@@ -1,4 +1,5 @@
 import { aiCourtOf } from '../court';
+import { STANDARD_ATTACK_RADIUS } from '../constants';
 import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
 import { opponentOf, ownerSlotOf, teammateOf } from '../teams';
 import type { AiDifficulty, FighterState, GameState, PlayerInput, Team } from '../types';
@@ -6,6 +7,7 @@ import { CAT_YARN_PATCH_DEPTH, CAT_YARN_PATCH_HALF_WIDTH } from '../warriors/con
 import { HELLFIRE_END_HALF_WIDTH, HELLFIRE_END_SPACING } from '../warriors/constants/demzo_skills';
 import { INK_GLOB_HALF_WIDTH } from '../warriors/constants/hentopius_skills';
 import { SUNRAY_HALF_WIDTH } from '../warriors/constants/sun_skills';
+import { sunReleaseShoulderSpot } from '../warriors/sun';
 import {
   WITCH_RITUAL_DRAIN_HP,
   witchRitualContains,
@@ -121,9 +123,11 @@ export function threatOnSelf(state: Readonly<GameState>, self: Readonly<FighterS
   if (aimedAtUs && (enemy.boarRageTimer > 0 || enemy.boarDashingMid) && !enemy.boarDashingHome) return 2;
   if (aimedAtUs && enemy.speedOfSoundTimer > 0) return 2;
   if (
-    state.sunOrbLaunches?.some(
-      (l) => ownerSlotOf(l) === enemy.id && (l.targetSlot === undefined || l.targetSlot === self.id),
-    )
+    state.sunOrbLaunches?.some((l) => {
+      if (ownerSlotOf(l) !== enemy.id) return false;
+      const shoulder = sunReleaseShoulderSpot(enemy, aiCourtOf(state), l.spinDir);
+      return Math.abs(shoulder.x - self.x) < self.radius + STANDARD_ATTACK_RADIUS + CALM_PAD;
+    })
   ) {
     return 2;
   }
@@ -218,7 +222,16 @@ export function calmFor(
     if (Math.abs(ballXAfter(p, tta, 1, wallHalf) - self.x) < self.radius + (p.halfWidth ?? p.radius) + CALM_PAD) return false;
   }
   const foeTeam: Team = self.team === 0 ? 1 : 0;
-  if (state.sunOrbLaunches?.some((l) => l.ownerTeam !== self.team && (l.targetSlot === undefined || l.targetSlot === self.id))) {
+  const court = aiCourtOf(state);
+  if (
+    state.sunOrbLaunches?.some((l) => {
+      if (l.ownerTeam === self.team) return false;
+      const sun = state.fighters[ownerSlotOf(l)];
+      if (!sun || sun.hp <= 0) return false;
+      const shoulder = sunReleaseShoulderSpot(sun, court, l.spinDir);
+      return Math.abs(shoulder.x - self.x) < self.radius + STANDARD_ATTACK_RADIUS + CALM_PAD;
+    })
+  ) {
     return false;
   }
   if (findActiveCancelerThreat(view, foeTeam) || findActiveExtendingSweepEntity(view, foeTeam)) return false;
