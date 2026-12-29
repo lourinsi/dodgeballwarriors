@@ -53,6 +53,8 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
   const windScaleRef = useRef(0);
   const miniOrbRef = useRef<Group>(null);
   const counterOrbsRef = useRef<(Group | null)[]>([]);
+  const counterOrbGoldRefs = useRef<(Group | null)[]>([]);
+  const counterOrbBurntRefs = useRef<(Group | null)[]>([]);
   const counterOrbHaloRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   const counterOrbRingMatRef = useRef<MeshBasicMaterial>(null);
   const counterOrbRingRef = useRef<Group>(null);
@@ -150,11 +152,19 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
     const nextOrbIdx = armed
       ? sunNextCounterOrbIndex(f.sunOrbAngle, orbCount, f.facingZ, SUN_COUNTER_ORB_SPIN_DIR).index
       : -1;
+    const nextIsBurnt = nextOrbIdx >= 0 && f.sunOrbs?.[nextOrbIdx] === 'solar_wind_w';
+    const activeLaunch = !ctx.isKo
+      ? ctx.state.sunOrbLaunches.find((l) => ownerSlotOf(l) === f.id)
+      : undefined;
+    const launchIsBurnt = activeLaunch?.origin === 'solar_wind_w';
+    const markBurnt = activeLaunch ? launchIsBurnt : nextIsBurnt;
     if (counterOrbRingRef.current) {
       counterOrbRingRef.current.visible = showRing;
       if (showRing && counterOrbRingMatRef.current) {
         const ringPulse = armed ? 0.32 + Math.sin(ctx.t * 7.5) * 0.12 : 0.18;
-        counterOrbRingMatRef.current.color.set(armed ? '#fff4b8' : '#ffd447');
+        counterOrbRingMatRef.current.color.set(
+          armed ? (markBurnt ? '#ff944d' : '#fff4b8') : '#ffd447',
+        );
         counterOrbRingMatRef.current.opacity = ringPulse;
       }
     }
@@ -170,24 +180,42 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
         const markScale = 0.92 + pulse * 0.12 + flare * 0.28;
         releaseMarkRef.current.scale.setScalar(markScale);
         if (releaseMarkRingMatRef.current) {
-          releaseMarkRingMatRef.current.color.set(hasActiveLaunch ? '#ffffff' : armed ? '#fff7c2' : '#ffd447');
+          releaseMarkRingMatRef.current.color.set(
+            hasActiveLaunch
+              ? launchIsBurnt
+                ? '#ff6a1a'
+                : '#ffffff'
+              : armed
+                ? nextIsBurnt
+                  ? '#ff7b29'
+                  : '#fff7c2'
+                : '#ffd447',
+          );
           releaseMarkRingMatRef.current.opacity = hasActiveLaunch
-            ? 0.78
+            ? 0.82
             : armed
-              ? 0.28 + pulse * 0.16
+              ? 0.32 + pulse * 0.18
               : 0.14;
         }
         if (releaseMarkArrowMatRef.current) {
-          releaseMarkArrowMatRef.current.color.set(hasActiveLaunch ? '#ffffff' : '#fff4b8');
+          releaseMarkArrowMatRef.current.color.set(
+            hasActiveLaunch
+              ? launchIsBurnt
+                ? '#ff4500'
+                : '#ffffff'
+              : markBurnt
+                ? '#ff6a1a'
+                : '#fff4b8',
+          );
           releaseMarkArrowMatRef.current.opacity = hasActiveLaunch
-            ? 0.85
+            ? 0.88
             : armed
-              ? 0.34 + pulse * 0.18
+              ? 0.38 + pulse * 0.18
               : 0.12;
         }
       }
     }
-    const baseOrbScale = orbCount > 5 ? 0.34 : orbCount > 4 ? 0.37 : 0.42;
+    const baseOrbScale = orbCount > 5 ? 0.32 : orbCount > 4 ? 0.35 : 0.39;
     for (let k = 0; k < SUN_COUNTER_ORB_MAX; k++) {
       const orbGroup = counterOrbsRef.current[k];
       if (!orbGroup) continue;
@@ -202,6 +230,10 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
       const pulseWave = 0.5 + 0.5 * Math.sin(ctx.t * 9.5 + k * 1.4);
       const isNext = k === nextOrbIdx;
       const isWindBorn = f.sunOrbs?.[k] === 'solar_wind_w';
+      const goldCore = counterOrbGoldRefs.current[k];
+      const burntCore = counterOrbBurntRefs.current[k];
+      if (goldCore) goldCore.visible = !isWindBorn;
+      if (burntCore) burntCore.visible = isWindBorn;
       const s = armed
         ? baseOrbScale + 0.03 + pulseWave * 0.045 + (isNext ? 0.06 : 0)
         : baseOrbScale - 0.02;
@@ -210,13 +242,23 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
       const haloMat = counterOrbHaloRefs.current[k];
       if (haloMat) {
         haloMat.color.set(
-          isNext ? '#ffffff' : armed ? (isWindBorn ? '#fffce8' : '#fff5b8') : '#ffd447',
+          isWindBorn
+            ? isNext
+              ? '#ff6a1a'
+              : '#dc2626'
+            : isNext
+              ? '#ffffff'
+              : armed
+                ? '#fff5b8'
+                : '#ffd447',
         );
         haloMat.opacity = isNext
-          ? 0.58 + pulseWave * 0.28
+          ? 0.62 + pulseWave * 0.28
           : armed
-            ? 0.34 + pulseWave * 0.26
-            : 0.22;
+            ? (isWindBorn ? 0.42 : 0.34) + pulseWave * 0.24
+            : isWindBorn
+              ? 0.32
+              : 0.22;
       }
     }
   }, [refs, team]);
@@ -299,7 +341,21 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
           visible={false}
           scale={0.42}
         >
-          <ProjectileCore visualType="sun_orb" team={team} />
+          <group
+            ref={(el) => {
+              counterOrbGoldRefs.current[k] = el;
+            }}
+          >
+            <ProjectileCore visualType="sun_orb" team={team} />
+          </group>
+          <group
+            ref={(el) => {
+              counterOrbBurntRefs.current[k] = el;
+            }}
+            visible={false}
+          >
+            <ProjectileCore visualType="sun_orb_burnt" team={team} />
+          </group>
           <mesh scale={1.45}>
             <sphereGeometry args={[0.42, 14, 12]} />
             <meshBasicMaterial

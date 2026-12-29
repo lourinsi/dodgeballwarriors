@@ -9,8 +9,6 @@ import {
   DOUBLE_SHOT_DELAY_SEC,
   FIGHTER_RADIUS,
   SIMULATION_STEP_SEC,
-  STANDARD_ATTACK_DAMAGE,
-  STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
   ULT_WINION_ABSORB,
 } from '../constants';
@@ -41,14 +39,24 @@ import {
 import {
   SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_SPEED_MULT,
+  SUN_COUNTER_ORB_CURVE_DURATION_SEC,
+  SUN_COUNTER_ORB_DAMAGE,
   SUN_COUNTER_ORB_MAX,
+  SUN_COUNTER_ORB_MAX_CURVE_RAD,
+  SUN_COUNTER_ORB_RADIUS,
   SUN_COUNTER_ORB_SPEED_MULT,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_DURATION_SEC,
   SUNRAY_STEER_SPEED,
   SUNRAY_TICK_SEC,
 } from '../warriors/constants/sun_skills';
-import { sunReleaseShoulderOffsetX, sunReleaseShoulderSpot } from '../warriors/sun';
+import {
+  computeSunCounterOrbCurve,
+  predictCurveballArrivalSec,
+  predictCurveballFlight,
+  sunReleaseShoulderOffsetX,
+  sunReleaseShoulderSpot,
+} from '../warriors/sun';
 import {
   CAT_YARN_PATCH_DEPTH,
   CAT_YARN_PATCH_DURATION_SEC,
@@ -103,7 +111,8 @@ import {
 } from '../warriors/constants/witch_skills';
 import { getAbilityId } from '../combatHooks';
 import {
-  BONE_WALL_SPAWN_SKELETONS,
+  BONE_WALL_BREAK_SPAWN_SKELETONS,
+  BONE_WALL_EXPIRE_SPAWN_SKELETONS,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_REVIVE_INTERVAL_SEC,
   REQUIEM_SKELETON_SPEED_MULT,
@@ -115,6 +124,8 @@ import {
   SKELETON_MAX_CHARGE_DEG,
   SKELETON_SPEED,
   SKELETON_TURN_RAD_PER_SEC,
+  SKELLY_NON_BACKWALL_BOUNCE_MAX,
+  SKELLY_NON_BACKWALL_BOUNCE_MIN,
   SKULL_MAX_PER_TEAM,
 } from '../warriors/constants/skelly_belly_skills';
 import { rageArmorOf } from '../warriors/boar';
@@ -606,10 +617,20 @@ export function sweptLane(
   const vx = p.vx * drift;
   const vz = Math.max(0.1, Math.abs(p.vz));
   if (p.halfWidth === undefined) {
-    const slant = p.flickedAt === undefined ? 0 : vx / vz;
+    let slant = 0;
+    if (p.flickedAt !== undefined) {
+      slant = vx / vz;
+    } else if (p.isCounterOrb && (p.curveRate ?? 0) !== 0) {
+      const theta0 = Math.atan2(p.vx, vz);
+      const rem = Math.max(0, p.curveRemaining ?? 0);
+      const thetaEnd = theta0 + (p.curveRate ?? 0) * Math.min(Math.max(0, tta), rem);
+      slant = Math.tan(thetaEnd) * drift;
+    }
     return { x: ballXAfter(p, tta, drift, wallHalf), half: (p.radius + bodyRadius) * Math.hypot(1, slant) };
   }
-  const width = p.burnShared ? Math.max(p.halfWidth, HELLFIRE_END_HALF_WIDTH * (p.sizeMult ?? 1)) : p.halfWidth;
+  const width = p.burnShared
+    ? Math.max(p.halfWidth, HELLFIRE_END_HALF_WIDTH * (p.attackScale ?? 1) * (p.sizeMult ?? 1))
+    : p.halfWidth;
   // (a wide shot's `tta` is its front edge reaching our middle)
   const from = Math.max(0, tta - bodyRadius / vz);
   const to = Math.max(from, Math.min(from + LANE_LEAD_SEC, tta + (2 * p.radius + bodyRadius) / vz));
@@ -620,6 +641,9 @@ export function sweptLane(
 const SLOW_HIT_COST = 15;
 const INK_HIT_COST = 6;
 
+/** Expected mid-point direct-hit bounce distance (u) of Skelly Belly's Q Skeleton Ball */
+export const SKELLY_DIRECT_BOUNCE_MID = 0.5 * (SKELLY_NON_BACKWALL_BOUNCE_MIN + SKELLY_NON_BACKWALL_BOUNCE_MAX);
+
 /**
  * What getting hit by a ball costs, for choosing which hit to take when not every one can be
  * dodged: its damage, plus a slow's or an Ink stack's lasting harm. A Hellfire column's is
@@ -629,9 +653,14 @@ export function ballHitCost(damage: number, slows: boolean, inks: boolean): numb
   return damage + (slows ? SLOW_HIT_COST : 0) + (inks ? INK_HIT_COST : 0);
 }
 
-/** ballHitCost of a live projectile */
+/** ballHitCost of a live projectile (including a direct-hit Skeleton Ball's close-range follow-up skeleton) */
 export function projectileHitCost(p: Readonly<Projectile>): number {
-  return ballHitCost(p.damage, (p.stunOnHit ?? 0) > 0, p.isInk === true);
+  const base = ballHitCost(p.damage, (p.stunOnHit ?? 0) > 0, p.isInk === true);
+  if (!p.isSkeletonBall) return base;
+  // A direct Skeleton Ball hit bounces SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX units back and spawns a
+  // SKELETON_SPEED charger right in front of us: weight follow-up pressure dynamically by speed / bounce.
+  const closePressure = Math.min(SKELETON_DAMAGE, SKELETON_DAMAGE * (SKELETON_SPEED / Math.max(1.5, SKELLY_DIRECT_BOUNCE_MID * 2)));
+  return base + closePressure;
 }
 
 /** A beat to turn before a dodge gets going */
@@ -1441,6 +1470,9 @@ export function ballArrivalSec(p: Readonly<Projectile>, lineZ: number): number {
   //   const toMidline = Math.max(0, -p.z * Math.sign(p.vz)) / Math.abs(p.vz);
   //   return toMidline + Math.abs(lineZ) / HOMING_SPEED;
   // }
+  if (p.curveRemaining !== undefined && p.curveRemaining > 1e-6 && p.curveRate) {
+    return predictCurveballArrivalSec(p.z, p.vx, p.vz, p.curveRate, p.curveRemaining, lineZ);
+  }
   return (lineZ - p.z) / p.vz;
 }
 
@@ -1640,7 +1672,11 @@ function foldOffWalls(x: number, limit: number, bounces: number): number {
  * (ARENA_HALF_WIDTH on the 1v1 court; aiCourtOf(state).halfWidth).
  */
 export function ballXAfter(p: Readonly<Projectile>, t: number, drift = 1, wallHalf = ARENA_HALF_WIDTH): number {
-  const x = p.x + p.vx * Math.max(0, t) * drift;
+  const dt = Math.max(0, t);
+  const x =
+    p.curveRemaining !== undefined && p.curveRemaining > 1e-6 && p.curveRate
+      ? predictCurveballFlight(p.x, p.z, p.vx, p.vz, p.curveRate, p.curveRemaining, dt, drift).x
+      : p.x + p.vx * dt * drift;
   if (!p.flickBounces) return x;
   return foldOffWalls(x, wallHalf - (p.halfWidth ?? p.radius), p.flickBounces);
 }
@@ -1998,10 +2034,11 @@ export function sunrayBlockerWillExpireBeforeBreak(
 }
 
 /**
- * Situational score for popping an enemy 1-hit Bone Wall with Q (> 0 = worth popping, <= 0 = leave
- * alone). Rewards popping walls that guard the opponent's lane, run Requiem's 1/s spawner, or sit in
- * front of an upcoming wall-blocked ultimate; penalizes blindly popping distant, non-threatening
- * walls just to spawn extra `BONE_WALL_SPAWN_SKELETONS` pressure at an awkward time.
+ * Situational score for popping an enemy 1-hit Bone Wall with cheap Q (> 0 = worth popping, <= 0 = leave
+ * alone). Breaking a Bone Wall early spawns BONE_WALL_BREAK_SPAWN_SKELETONS (1) vs
+ * BONE_WALL_EXPIRE_SPAWN_SKELETONS (2) on natural expiration — denying 1 skeleton — so this rewards
+ * popping enemy Bone Walls early with cheap Q when safe (without wasting ultimates on it), while
+ * avoiding futile pops too late for the ball to arrive or pops while overwhelmed by active skeletons.
  */
 export function enemyBoneWallPopScore(
   state: Readonly<GameState>,
@@ -2011,6 +2048,8 @@ export function enemyBoneWallPopScore(
 ): number {
   if (!wall.active || wall.hitsLeft <= 0 || wall.ownerTeam === me.team) return -Infinity;
   const remaining = Math.max(0, wall.maxDuration - wall.age);
+  const ballTravelSec = Math.abs(wall.z - me.z) / STANDARD_ATTACK_SPEED;
+  const deniedSkels = Math.max(0, BONE_WALL_EXPIRE_SPAWN_SKELETONS - BONE_WALL_BREAK_SPAWN_SKELETONS);
   const guardsEnemy = Math.abs(wall.x - opponent.x) <= wall.halfWidth + opponent.radius + 0.35;
   const myUlt = loadoutOf(me).E;
   const wallBlockedUlt =
@@ -2021,28 +2060,38 @@ export function enemyBoneWallPopScore(
     (Math.abs(wall.x - opponent.x) <= wall.halfWidth + 0.85 || Math.abs(wall.x - me.x) <= wall.halfWidth + 0.45);
   const requiemSpawner = opponent.skellyRequiem && remaining > 0.4;
   const qCd = state.gameplayMode === 'classic' ? me.qCooldown : me.attackTimer;
-  const cheapQReady = qCd <= 0.05 && me.attackInterval <= 1.25;
+  const cheapQReady = qCd <= 0.2 && me.attackInterval <= 1.25;
+
+  // Too close to natural expiration for a cheap Q to arrive before it expires anyway
+  if (remaining <= ballTravelSec + 0.05 && !blocksUlt) {
+    return -2.0;
+  }
 
   let score = 0;
   if (guardsEnemy) score += 3.0;
   if (requiemSpawner) score += 3.5;
   if (blocksUlt) score += 2.5;
-  if (cheapQReady && (guardsEnemy || blocksUlt || requiemSpawner)) score += 0.6;
+  if (deniedSkels > 0) {
+    // Breaking early denies `deniedSkels` skeleton(s): reward popping early with cheap Q
+    score += deniedSkels * (cheapQReady ? 2.6 : 1.8);
+    if (remaining >= 1.0) score += 0.5 * deniedSkels;
+  } else if (cheapQReady && (guardsEnemy || blocksUlt || requiemSpawner)) {
+    score += 0.6;
+  }
 
-  // Distant, non-threatening wall: popping it just eats extra BONE_WALL_SPAWN_SKELETONS pressure
+  // If breaking does NOT deny any skeletons, penalize popping distant non-threatening walls
   const distant = !guardsEnemy && !blocksUlt && !requiemSpawner && Math.abs(wall.x - opponent.x) > wall.halfWidth + opponent.radius + 0.5;
-  if (distant) score -= 3.5 + BONE_WALL_SPAWN_SKELETONS * 0.5;
+  if (deniedSkels <= 0 && distant) {
+    score -= 3.5 + BONE_WALL_BREAK_SPAWN_SKELETONS * 0.5;
+  }
 
-  // Already facing active enemy skeletons: avoid adding BONE_WALL_SPAWN_SKELETONS unless wall is critical
+  // Overwhelmed by active enemy skeletons: avoid spawning an immediate extra skeleton on a non-critical wall
   let activeEnemySkels = 0;
   for (const s of state.skeletons) {
     if (s.active && s.ownerTeam !== me.team) activeEnemySkels += 1;
   }
-  if (activeEnemySkels >= 2 && !requiemSpawner && !blocksUlt) {
-    score -= 1.5 + BONE_WALL_SPAWN_SKELETONS * 0.4;
-  }
-  if (remaining <= 0.45 && !blocksUlt && !guardsEnemy) {
-    score -= 1.5;
+  if (activeEnemySkels >= (deniedSkels > 0 ? 3 : 2) && !requiemSpawner && !blocksUlt) {
+    score -= 2.4 + BONE_WALL_BREAK_SPAWN_SKELETONS * 0.8;
   }
   return score;
 }
@@ -2785,19 +2834,27 @@ export function sunShoulderAlignX(sun: Readonly<FighterState>, targetX: number, 
 export interface PeelingCounterOrbRead {
   /** Number of enemy counter-orbs currently in their catch-up spin toward the release shoulder */
   readonly count: number;
-  /** Seconds until the soonest spinning-up orb releases straight ahead (Infinity if none) */
+  /** Seconds until the soonest spinning-up orb releases off the shoulder tangent (Infinity if none) */
   readonly minSnapIn: number;
   /** Entity id of the soonest spinning-up orb (0 if none) */
   readonly soonestId: number;
-  /** Exact clamped release-shoulder world X lane where the soonest orb will fire straight ahead */
+  /** Exact clamped release-shoulder world X where the soonest orb launches off the tangent */
   readonly shoulderX: number;
+  /** Predicted baseline arrival world X after applying the fixed curveball arc */
+  readonly predictedArrivalX: number;
+  /** Fixed curveball angular bend rate (rad/s) predicted at launch */
+  readonly curveRate: number;
+  /** Fixed curveball bend window (s) predicted at launch */
+  readonly curveDuration: number;
+  /** Variant of the soonest spinning-up orb (`'solar_wind_w'` Burnt Solar Orb vs `'sunray_q'` Golden) */
+  readonly origin: 'solar_wind_w' | 'sunray_q' | null;
   /** Total seconds until the soonest spinning-up orb reaches `team`'s baseline (Infinity if none) */
   readonly arrivalIn: number;
 }
 
 /**
- * Enemy Sun counter-orbs currently in their catch-up spin (<= 0.15s) before launching straight ahead
- * down Sun's predictable release-shoulder lane at 1.25x base Solar Orb speed.
+ * Enemy Sun counter-orbs currently in their catch-up spin (<= 0.15s) before launching off Sun's
+ * release shoulder onto a fixed curveball arc (0.8x radius, 10 dmg, 1.25x speed).
  */
 export function enemyPeelingCounterOrbs(
   state: Readonly<GameState>,
@@ -2807,7 +2864,17 @@ export function enemyPeelingCounterOrbs(
 ): PeelingCounterOrbRead {
   const launches = state.sunOrbLaunches;
   if (!launches || launches.length === 0) {
-    return { count: 0, minSnapIn: Infinity, soonestId: 0, shoulderX: 0, arrivalIn: Infinity };
+    return {
+      count: 0,
+      minSnapIn: Infinity,
+      soonestId: 0,
+      shoulderX: 0,
+      predictedArrivalX: 0,
+      curveRate: 0,
+      curveDuration: 0,
+      origin: null,
+      arrivalIn: Infinity,
+    };
   }
   const court = aiCourtOf(state);
   const fighters = matchFighters(state);
@@ -2817,6 +2884,10 @@ export function enemyPeelingCounterOrbs(
   let minSnapIn = Infinity;
   let soonestId = 0;
   let shoulderX = 0;
+  let predictedArrivalX = 0;
+  let curveRate = 0;
+  let curveDuration = 0;
+  let origin: 'solar_wind_w' | 'sunray_q' | null = null;
   let arrivalIn = Infinity;
   for (const launch of launches) {
     if (launch.ownerTeam === team) continue;
@@ -2825,32 +2896,44 @@ export function enemyPeelingCounterOrbs(
     if (!sun || sun.hp <= 0) continue;
     count += 1;
     const snapIn = Math.max(0, launch.duration - launch.elapsed);
-    const spot = sunReleaseShoulderSpot(sun, court, launch.spinDir);
-    const totalTta = snapIn + Math.abs(me.z - spot.z) / speed;
+    const spot = sunReleaseShoulderSpot(sun, court, launch.spinDir, SUN_COUNTER_ORB_RADIUS);
+    const preferred = launch.targetSlot !== undefined ? fighters[launch.targetSlot] : undefined;
+    const target =
+      preferred && preferred.team !== sun.team && preferred.hp > 0 ? preferred : me;
+    const curve = computeSunCounterOrbCurve(spot.x, spot.z, sun.facingZ, target.x, target.z, speed);
+    const vz0 = sun.facingZ * speed;
+    const flightTta = predictCurveballArrivalSec(spot.z, 0, vz0, curve.curveRate, curve.curveDuration, me.z);
+    const landing = predictCurveballFlight(spot.x, spot.z, 0, vz0, curve.curveRate, curve.curveDuration, flightTta, 1);
+    const totalTta = snapIn + flightTta;
     if (snapIn < minSnapIn) {
       minSnapIn = snapIn;
       soonestId = launch.id;
       shoulderX = spot.x;
+      predictedArrivalX = Math.max(court.minX + SUN_COUNTER_ORB_RADIUS, Math.min(court.maxX - SUN_COUNTER_ORB_RADIUS, landing.x));
+      curveRate = curve.curveRate;
+      curveDuration = curve.curveDuration;
+      origin = launch.origin;
       arrivalIn = totalTta;
     }
   }
-  return { count, minSnapIn, soonestId, shoulderX, arrivalIn };
+  return { count, minSnapIn, soonestId, shoulderX, predictedArrivalX, curveRate, curveDuration, origin, arrivalIn };
 }
 
-/** Timed lane for an active enemy slingshot counter-orb spinning up to fire straight down `shoulderX`. */
+/** Timed lane for an active enemy slingshot counter-orb spinning up onto its fixed curveball arc. */
 export function enemySlingshotOrbLane(
   me: Readonly<FighterState>,
   read: Readonly<PeelingCounterOrbRead>,
   pad: number,
 ): TimedLane {
-  const half = me.radius + STANDARD_ATTACK_RADIUS + pad;
-  return timedLane(read.shoulderX - half, read.shoulderX + half, read.arrivalIn, 0.1, STANDARD_ATTACK_DAMAGE + me.inkStacks);
+  const half = me.radius + SUN_COUNTER_ORB_RADIUS + pad;
+  const arrivalX = Number.isFinite(read.predictedArrivalX) ? read.predictedArrivalX : read.shoulderX;
+  return timedLane(arrivalX - half, arrivalX + half, read.arrivalIn, 0.1, SUN_COUNTER_ORB_DAMAGE + me.inkStacks);
 }
 
 /**
  * Lateral dodge/strafe direction while an enemy Sun counter-orb is spinning up on his ring to fire
- * straight ahead down his predictable `shoulderX` lane: steps cleanly out of `shoulderX` (to the
- * roomier ball-clear side) instead of walking into the shoulder lane.
+ * onto its fixed curveball arc: steps cleanly out of the predicted curved landing lane `targetX`
+ * (to the roomier ball-clear side) instead of walking into the curveball path.
  */
 export function peelingOrbStrafeDir(
   x: number,
@@ -2859,11 +2942,11 @@ export function peelingOrbStrafeDir(
   lo: number,
   hi: number,
   lanes: BallLanes = [],
-  shoulderX?: number,
+  predictedX?: number,
 ): number {
-  if (shoulderX !== undefined) {
-    const gap = x - shoulderX;
-    const clearDist = FIGHTER_RADIUS + STANDARD_ATTACK_RADIUS + 0.35;
+  if (predictedX !== undefined) {
+    const gap = x - predictedX;
+    const clearDist = FIGHTER_RADIUS + SUN_COUNTER_ORB_RADIUS + 0.38;
     if (Math.abs(gap) < clearDist) {
       const away = Math.abs(gap) > 0.08 ? Math.sign(gap) : x >= 0 ? -1 : 1;
       const roomAway = away > 0 ? hi - x : x - lo;
@@ -2876,7 +2959,7 @@ export function peelingOrbStrafeDir(
       if (Math.abs(altProbe - x) > 0.2 && !laneInTheWay(lanes, x, altProbe)) return alt;
       return preferred;
     }
-    // Already clear of the predictable shoulder lane: hold outside it instead of drifting back in
+    // Already clear of the predicted curveball landing lane: hold outside it instead of drifting back in
     return 0;
   }
   const dir = barrageRunDir(x, vx, speed, lo, hi);
@@ -2888,6 +2971,10 @@ export function peelingOrbStrafeDir(
   if (Math.abs(altProbe - x) > 0.2 && !laneInTheWay(lanes, x, altProbe)) return alt;
   return 0;
 }
+
+/** Normalization helper exported for AI observations */
+export const SUN_COUNTER_ORB_CURVE_RATE_MAX =
+  SUN_COUNTER_ORB_CURVE_DURATION_SEC > 0 ? SUN_COUNTER_ORB_MAX_CURVE_RAD / SUN_COUNTER_ORB_CURVE_DURATION_SEC : 1;
 
 /**
  * Sun against Sun, both rooted in each other's Sunray (ours running, or cast now; `foeLeft`: seconds theirs still

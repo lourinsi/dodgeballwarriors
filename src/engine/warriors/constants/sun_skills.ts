@@ -4,6 +4,8 @@
  * duration, speed, size...). Rules every warrior shares live in src/engine/constants.ts.
  */
 
+import { STANDARD_ATTACK_RADIUS } from '../../constants';
+
 /** Q Solar Orb */
 export const SUN_ORB_COOLDOWN_SEC = 1.0;
 /** Orbiting counter-orbs (from Sunray Q cooldowns or Solar Wind projectile burns): max stored around Sun */
@@ -21,8 +23,23 @@ export const SUN_COUNTER_ORB_WHIP_SPEED = 26.0;
  * -1 = counter-clockwise (3 o'clock right shoulder relative to forwardDir).
  */
 export const SUN_COUNTER_ORB_SPIN_DIR: 1 | -1 = 1;
-/** Straight-flight speed multiplier of a launched counter-orb over base Solar Orb speed */
+/** Unified size/radius multiplier for all counter-orbs ('sunray_q' and 'solar_wind_w') vs regular Solar Orb */
+export const SUN_COUNTER_ORB_SIZE_MULT = 0.8;
+/** Unified collision & visual radius for all counter-orbs (0.8x regular Solar Orb) */
+export const SUN_COUNTER_ORB_RADIUS = STANDARD_ATTACK_RADIUS * SUN_COUNTER_ORB_SIZE_MULT;
+/** Unified flat damage for all counter-orbs ('sunray_q' and 'solar_wind_w') */
+export const SUN_COUNTER_ORB_DAMAGE = 10;
+/** Flight speed multiplier of a launched counter-orb over base Solar Orb speed */
 export const SUN_COUNTER_ORB_SPEED_MULT = 1.25;
+/**
+ * Fixed curveball arc window (s): after launching straight off the shoulder tangent, velocity smoothly
+ * bends inward toward the enemy position captured at launch across the first ~0.35s (or first half of
+ * court travel), capped at +-SUN_COUNTER_ORB_MAX_CURVE_DEG, then locks straight for the closing stretch.
+ */
+export const SUN_COUNTER_ORB_CURVE_DURATION_SEC = 0.35;
+/** Maximum total lateral bend (degrees off straight ahead) of a launched counter-orb's fixed curveball arc */
+export const SUN_COUNTER_ORB_MAX_CURVE_DEG = 28;
+export const SUN_COUNTER_ORB_MAX_CURVE_RAD = (SUN_COUNTER_ORB_MAX_CURVE_DEG * Math.PI) / 180;
 /** World-space orbit ring radius around Sun for stored counter-orbs (tight enough for 0.8x Deathmatch) */
 export const SUN_COUNTER_ORB_RING_RADIUS = 1.05;
 /** Angular orbit speed (rad/s) for orbiting counter-orbs */

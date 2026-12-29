@@ -26,7 +26,7 @@ import {
 } from '../engine/warriors/constants/cat_skills';
 // Homing Ball retired (archived in skillBank.ts): its "!" warning and flare are kept commented below, not deleted
 // import { HOMING_ALERT_DIST } from '../engine/warriors/constants/fastboy_skills';
-import { HELLFIRE_HALF_DEPTH } from '../engine/warriors/constants/demzo_skills';
+import { SUN_COUNTER_ORB_SIZE_MULT } from '../engine/warriors/constants/sun_skills';
 import { INK_GLOB_RADIUS } from '../engine/warriors/constants/hentopius_skills';
 import { GK_SWORD_GROUND_SEC } from '../engine/warriors/constants/gods_knight_skills';
 import { WINION_EYEBALL_STEALTH_SEC } from '../engine/warriors/constants/witch_skills';
@@ -37,6 +37,7 @@ import { getWarriorDefinition } from '../engine/warriors/registry';
 import { gameSettings } from '../game/settings';
 import {
   EYEBALL_MODEL_RADIUS,
+  HELLFIRE_MODEL_HALF_DEPTH,
   HELLFIRE_MODEL_HALF_WIDTH,
   NON_SPINNING_VISUALS,
   ProjectileAura,
@@ -80,10 +81,14 @@ const SMOKE_DARK = new Color('#3f3a36');
 /** Fastboy's Volt Ball trails gold and white-hot instead of his team colors */
 const VOLT_TRAIL_GOLD = new Color('#facc15');
 const VOLT_TRAIL_HOT = new Color('#fef9c3');
-/** Sun's 1.25x counter-orb: bright solar white-gold rim & spark trail to distinguish from 1.0x Solar Orbs */
+/** Sun's 0.8x counter-orbs: bright solar white-gold for 'sunray_q', scorched amber-crimson for Burnt Solar Orbs ('solar_wind_w') */
 const FLARE_COUNTER_ORB = new Color('#fff7b8');
 const COUNTER_ORB_TRAIL_GOLD = new Color('#ffd447');
 const COUNTER_ORB_TRAIL_HOT = new Color('#fffbe6');
+const FLARE_BURNT_ORB = new Color('#ff5a14');
+const BURNT_ORB_TRAIL_EMBER = new Color('#ff6a1a');
+const BURNT_ORB_TRAIL_CRIMSON = new Color('#dc2626');
+const BURNT_ORB_TRAIL_ASH = new Color('#4a3832');
 const MAX_SUN_ORB_LAUNCHES = 8;
 /** Stealth eyeball: shimmer length when it vanishes, flash length when it pops back */
 const VANISH_SHIMMER_SEC = 0.2;
@@ -156,7 +161,7 @@ const TRAIL_GHOST_COUNT = 4;
 const TEAMS = [0, 1] as const;
 /** Fighter slots (2 in a 1v1, 4 in a 2v2): each one's Cat yarn lob gets its own meshes */
 const MAX_FIGHTERS = 4;
-const MAX_VARIANTS = 8;
+const MAX_VARIANTS = 12;
 
 const YARN_PATCH_MAX_OPACITY = 0.94;
 const YARN_TRAIL_DOT_COUNT = 3;
@@ -516,6 +521,8 @@ export function ProjectilesLayer({
   const impactMeshRefs = useRef<(Mesh | null)[]>([]);
   const impactMatRefs = useRef<(MeshStandardMaterial | null)[]>([]);
   const sunLaunchGroupRefs = useRef<(Group | null)[]>([]);
+  const sunLaunchGoldRefs = useRef<(Group | null)[]>([]);
+  const sunLaunchBurntRefs = useRef<(Group | null)[]>([]);
   const sunLaunchHaloMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   /** Skelly Belly's Requiem speed glow per pool slot (a boosted shot of his side) */
   const requiemFxRefs = useRef(Array.from({ length: MAX_RENDERED_PROJECTILES }, emptyRequiemBoostFxRefs));
@@ -649,22 +656,18 @@ export function ProjectilesLayer({
               : visualY;
       if (elevated) {
         elevated.position.y = elevatedY;
-        // The eyeball model is drawn at its hitbox size (WINION_EYEBALL_RADIUS); Boar's
-        // mud boulder grows with its hitbox (2x while he rages); Hellfire's depth / height
-        // follow its hitbox depth (its width is stretched below)
+        // Every radius-driven visual scales directly with its live hitbox radius so 0.8x Sun
+        // counter-orbs, Demzo's Soul Siphon scaled Ember Toss / Hellfire Firestorm, Boar's raging
+        // boulder, and Solar Wind shrinks all match their collision hitboxes 1-to-1.
         const coreScale = proj.isStealthEyeball
           ? proj.radius / EYEBALL_MODEL_RADIUS
-          : proj.visualType === 'boar_boulder'
-            ? sizeRatio
-            : proj.visualType === 'demzo_hellfire'
-              ? proj.radius / HELLFIRE_HALF_DEPTH
-              : // The Ink splash is drawn at its hitbox (it grows when flicked, shrinks in a Solar Wind)
-                proj.visualType === 'hentopius_ink'
-                ? proj.radius / INK_GLOB_RADIUS
-                : sword
+          : proj.visualType === 'demzo_hellfire'
+            ? proj.radius / HELLFIRE_MODEL_HALF_DEPTH
+            : proj.visualType === 'hentopius_ink'
+              ? proj.radius / INK_GLOB_RADIUS
+              : sword
                 ? (proj.radius / SWORD_MODEL_RADIUS) * (0.45 + 0.55 * swordFadeEased)
-                : // Shrunk by Solar Wind (the radius-driven models above shrink with their hitbox)
-                  (proj.sizeMult ?? 1);
+                : sizeRatio;
         elevated.scale.setScalar(
           coreScale *
           // (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) * (Homing Ball, retired, archived in skillBank.ts)
@@ -728,12 +731,13 @@ export function ProjectilesLayer({
           flareMat.color.copy(FLARE_FLICK);
           flareMat.opacity = 0.55 * (1 - flickAge / 0.55);
         } else if (counterOrb) {
-          // Bright solar rim flash right after snap & fire, settling into a crisp bright corona
+          // Bright solar rim flash for 'sunray_q' orbs; scorched amber-crimson ember rim for Burnt Solar Orbs ('solar_wind_w')
+          const isBurntOrb = proj.counterOrbOrigin === 'solar_wind_w' || proj.visualType === 'sun_orb_burnt';
           const snapBurst = proj.age < 0.28 ? 1 - proj.age / 0.28 : 0;
           const shimmerWave = lessAnim ? 0 : Math.sin(proj.age * 34 + i) * 0.08;
           flare.scale.setScalar(1.38 + snapBurst * 0.65 + shimmerWave);
-          flareMat.color.copy(FLARE_COUNTER_ORB);
-          flareMat.opacity = 0.34 + snapBurst * 0.42;
+          flareMat.color.copy(isBurntOrb ? FLARE_BURNT_ORB : FLARE_COUNTER_ORB);
+          flareMat.opacity = (isBurntOrb ? 0.4 : 0.34) + snapBurst * 0.42;
         }
       }
 
@@ -802,9 +806,9 @@ export function ProjectilesLayer({
           // Variants are authored for their own team's travel direction; flip deflected balls
           if (active) {
             const natural = variants[v].team === 0 ? -1 : 1;
-            // The Volt Ball flies angled at the enemy: its glow and speed lines turn along its flight
+            // The Volt Ball and Sun's curveball counter-orbs align their aura/trails along live velocity
             variant.rotation.y =
-              proj.visualType === 'fastboy_volt'
+              proj.visualType === 'fastboy_volt' || proj.isCounterOrb
                 ? Math.atan2(natural * proj.vx, natural * proj.vz)
                 : proj.vz !== 0 && dir !== natural
                   ? Math.PI
@@ -841,7 +845,7 @@ export function ProjectilesLayer({
           if (variant) {
             const flick = Math.sin(proj.age * 17 + i) * 0.1 + Math.sin(proj.age * 29 + i * 2) * 0.05;
             // The parent is already scaled by the depth ratio (coreScale): undo it on x
-            const depthScale = proj.radius / HELLFIRE_HALF_DEPTH;
+            const depthScale = proj.radius / HELLFIRE_MODEL_HALF_DEPTH;
             const wide = (proj.halfWidth ?? HELLFIRE_MODEL_HALF_WIDTH) / HELLFIRE_MODEL_HALF_WIDTH / depthScale;
             variant.scale.set(wide * (1 + flick * 0.3), 1 + flick, 1);
           }
@@ -874,6 +878,7 @@ export function ProjectilesLayer({
       const tc = teamColors[proj.ownerTeam];
       const volt = proj.visualType === 'fastboy_volt';
       const counterOrb = proj.isCounterOrb === true;
+      const burntOrb = counterOrb && (proj.counterOrbOrigin === 'solar_wind_w' || proj.visualType === 'sun_orb_burnt');
       for (let g = 0; g < TRAIL_GHOST_COUNT; g++) {
         const gMesh = trailMeshRefs.current[i][g];
         const gMat = trailMatRefs.current[i][g];
@@ -913,13 +918,19 @@ export function ProjectilesLayer({
               ? g % 2 === 0
                 ? VOLT_TRAIL_GOLD
                 : VOLT_TRAIL_HOT
-              : counterOrb
-                ? g % 2 === 0
-                  ? COUNTER_ORB_TRAIL_HOT
-                  : COUNTER_ORB_TRAIL_GOLD
-                : g % 2 === 0
-                  ? tc.glow
-                  : tc.light,
+              : burntOrb
+                ? g === 0
+                  ? BURNT_ORB_TRAIL_EMBER
+                  : g === 1
+                    ? BURNT_ORB_TRAIL_CRIMSON
+                    : BURNT_ORB_TRAIL_ASH
+                : counterOrb
+                  ? g % 2 === 0
+                    ? COUNTER_ORB_TRAIL_HOT
+                    : COUNTER_ORB_TRAIL_GOLD
+                  : g % 2 === 0
+                    ? tc.glow
+                    : tc.light,
         );
         gMesh.scale.setScalar(counterOrb ? sizeRatio * 1.15 : sizeRatio);
       }
@@ -1071,15 +1082,21 @@ export function ProjectilesLayer({
         continue;
       }
       const u = Math.min(1, Math.max(0, launch.elapsed / Math.max(1e-6, launch.duration)));
+      const isBurnt = launch.origin === 'solar_wind_w';
       grp.visible = true;
       grp.position.set(launch.x, launch.y, launch.z);
-      grp.scale.setScalar(0.46 + u * 0.54);
+      grp.scale.setScalar((0.46 + u * 0.54) * SUN_COUNTER_ORB_SIZE_MULT);
+      const goldMesh = sunLaunchGoldRefs.current[i];
+      const burntMesh = sunLaunchBurntRefs.current[i];
+      if (goldMesh) goldMesh.visible = !isBurnt;
+      if (burntMesh) burntMesh.visible = isBurnt;
       if (!lessAnim) {
         grp.rotation.y += frameDt * 16;
         grp.rotation.x += frameDt * 8;
       }
       const haloMat = sunLaunchHaloMatRefs.current[i];
       if (haloMat) {
+        haloMat.color.copy(isBurnt ? FLARE_BURNT_ORB : FLARE_COUNTER_ORB);
         haloMat.opacity = 0.5 + u * 0.45;
       }
     }
@@ -1424,7 +1441,21 @@ export function ProjectilesLayer({
           }}
           visible={false}
         >
-          <ProjectileCore visualType="sun_orb" team={0} />
+          <group
+            ref={(el) => {
+              sunLaunchGoldRefs.current[idx] = el;
+            }}
+          >
+            <ProjectileCore visualType="sun_orb" team={0} />
+          </group>
+          <group
+            ref={(el) => {
+              sunLaunchBurntRefs.current[idx] = el;
+            }}
+            visible={false}
+          >
+            <ProjectileCore visualType="sun_orb_burnt" team={0} />
+          </group>
           <mesh scale={1.45}>
             <sphereGeometry args={[STANDARD_ATTACK_RADIUS, 14, 12]} />
             <meshBasicMaterial

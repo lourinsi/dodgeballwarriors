@@ -15,8 +15,10 @@ export const SIPHON_BEAM_HEAL = 2;
 /** Standard mode: Soul Siphon only auto-casts when Demzo's HP is at or below this value */
 export const SIPHON_STANDARD_MAX_HP = 95;
 export const SIPHON_MAX_STACKS = 20;
-/** +10% size and hitbox per soul (20 souls = 3.0x) */
+/** +10% body size and hurtbox per soul (20 souls = 3.0x) */
 export const SIPHON_GROWTH_PER_STACK = 0.1;
+/** +3% size and hitbox on ALL Demzo attacks (Ember Toss Q & Hellfire Firestorm E) per soul stack (up to 1.60x at 20 souls) */
+export const SIPHON_ATTACK_SIZE_PER_STACK = 0.03;
 /**
  * Soul Siphon's reach: an enemy ball (or the edge of an active Sunray) within this distance
  * of Demzo, and only on his own half (never past the middle line).
@@ -67,17 +69,19 @@ export const HELLFIRE_SPEED = 2.0;
  * Requiem) it is fully spread sooner, slowed (a Solar Wind) later, always from the START shape to
  * the END one and never past it (its guards and a Solar Wind still shrink it on top).
  */
-export const HELLFIRE_HALF_DEPTH = 1.4;
+/** Base size/radius multiplier for Hellfire Firestorm (E) relative to its original 1.0x dimensions */
+export const HELLFIRE_BASE_SIZE_MULT = 0.9;
+export const HELLFIRE_HALF_DEPTH = 1.4 * HELLFIRE_BASE_SIZE_MULT;
 /**
  * Where the columns start: forward distance from Demzo to the columns' center at the cast.
  * 0 = the firestorm rises right at his base (it used to start ~2.06 ahead: body radius +
  * half-depth + a small gap). HELLFIRE_HALF_DEPTH puts the columns' back edge at his feet.
  */
 export const HELLFIRE_START_OFFSET = 0;
-export const HELLFIRE_START_HALF_WIDTH = 0.3;
-export const HELLFIRE_START_SPACING = 0.75;
-export const HELLFIRE_END_HALF_WIDTH = 0.7;
+export const HELLFIRE_START_HALF_WIDTH = 0.3 * HELLFIRE_BASE_SIZE_MULT;
+export const HELLFIRE_START_SPACING = 0.75 * HELLFIRE_BASE_SIZE_MULT;
+export const HELLFIRE_END_HALF_WIDTH = 0.7 * HELLFIRE_BASE_SIZE_MULT;
 export const HELLFIRE_END_GAP_FIGHTERS = 1.8;
-/** Lane spacing once fully spread: column width + a gap of HELLFIRE_END_GAP_FIGHTERS fighter widths (~3.34) */
+/** Lane spacing once fully spread: column width + a gap of HELLFIRE_END_GAP_FIGHTERS fighter widths */
 export const HELLFIRE_END_SPACING =
   2 * HELLFIRE_END_HALF_WIDTH + HELLFIRE_END_GAP_FIGHTERS * 2 * FIGHTER_RADIUS;

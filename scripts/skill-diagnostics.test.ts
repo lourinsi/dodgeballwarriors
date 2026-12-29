@@ -13,7 +13,9 @@ import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../src/engine/warriors/consta
 import { HELLFIRE_TICK_DAMAGE } from '../src/engine/warriors/constants/demzo_skills';
 import { GK_SWORD_HIT_DAMAGE, GK_SWORD_TICK_DAMAGE } from '../src/engine/warriors/constants/gods_knight_skills';
 import {
+  BONE_WALL_BREAK_SPAWN_SKELETONS,
   BONE_WALL_DURATION_SEC,
+  BONE_WALL_EXPIRE_SPAWN_SKELETONS,
   BONE_WALL_SPAWN_SKELETONS,
   SKELETON_DAMAGE,
   SKELETON_MAX_HITS,
@@ -181,7 +183,7 @@ function verifySkellyBelly(): string {
   const beforeWall = foe.hp;
   until('its Skeletons are gone', quiet);
   const wallDamage = beforeWall - foe.hp;
-  assert.equal(wallDamage, BONE_WALL_SPAWN_SKELETONS * skeletonDamage);
+  assert.equal(wallDamage, BONE_WALL_BREAK_SPAWN_SKELETONS * skeletonDamage);
 
   // E: both skulls are revived (no wall up: nothing else is raised); then one pop out of a standing wall
   const skulls = state.skulls.filter((s) => s.active && s.state === 'skull').length;
@@ -205,9 +207,10 @@ function verifySkellyBelly(): string {
   assert.deepEqual([diag.ballSkeletons, diag.ballSkeletonsHit, diag.ballSkeletonDamage], [1, 1, skeletonDamage], 'its Skeleton');
   assert.deepEqual([diag.onHitSkeletons, diag.backWallSkulls, diag.skulls], [1, 1, 2], 'on-hit vs back wall');
   assert.deepEqual([diag.wallsExpired, diag.wallsBroken], [1, 2]);
+  const expectedWallSkels = BONE_WALL_EXPIRE_SPAWN_SKELETONS + 2 * BONE_WALL_BREAK_SPAWN_SKELETONS;
   assert.deepEqual(
     [diag.wallSkeletons, diag.wallSkeletonsHit, diag.wallSkeletonDamage],
-    [3 * BONE_WALL_SPAWN_SKELETONS, BONE_WALL_SPAWN_SKELETONS, wallDamage],
+    [expectedWallSkels, BONE_WALL_BREAK_SPAWN_SKELETONS, wallDamage],
   );
   assert.deepEqual([diag.revivedSkeletons, diag.revivedSkeletonDamage], [2, revivedDamage]);
   assert.ok(diag.poppedSkeletons >= 1, 'a pop is no revive');
@@ -216,7 +219,7 @@ function verifySkellyBelly(): string {
   assert.equal(diag.revivedSkeletonDamage + diag.poppedSkeletonDamage, slots.e.damage, 'E adds up');
   assert.deepEqual(
     ['BALL-HIT%', 'QSK-HIT%', 'BW-BRK%', 'WSK-HIT%', 'SKULL/G'].map((name) => cell('skelly_belly', name, n)),
-    ['50%', '100%', '67%', '33%', '2.0'],
+    ['50%', '100%', '67%', '25%', '2.0'],
   );
   return `ball ${diag.ballDamage} + Skeleton ${diag.ballSkeletonDamage}, walls 2 broken / 1 expired, 2 skulls revived, ${diag.poppedSkeletons} popped`;
 }

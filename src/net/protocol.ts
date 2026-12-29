@@ -14,7 +14,11 @@ import { isWarriorId } from '../engine/warriors/registry';
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (28: Sun Solar Wind projectile burns create `'solar_wind_w'` orbiting counter-orbs up to cap 8,
+ * (29: 3-warrior balance pass — Skelly Belly steering 24deg/0.22, speed 4.0 / Requiem 1.25x, Bone Wall 1 vs 2
+ * break/expire spawns; Sun fixed curveball slingshot counter-orbs at 0.8x size / 10 dmg / 1.25x speed with
+ * Burnt Solar Orb visuals (`sun_orb_burnt`, `curveRate`/`curveRemaining`/`curveTargetX`, `targetSlot`);
+ * Demzo 0.90x Hellfire base + +3%/soul attack-size scaling (`attackScale`);
+ * 28: Sun Solar Wind projectile burns create `'solar_wind_w'` orbiting counter-orbs up to cap 8,
  * true slingshot straight-ahead release from the spin-tangent shoulder (`sunOrbs` on fighters,
  * ring-whip `SunCounterOrbLaunch` with `origin`/`startAngle`/`sweepAngle`/`spinDir`,
  * `counterOrbOrigin` on projectiles), and live skeletons burnt by Solar Wind ascend to heaven;
@@ -55,7 +59,7 @@ import { isWarriorId } from '../engine/warriors/registry';
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 28;
+export const NET_PROTOCOL_VERSION = 29;
 
 // ------------------------------------------------------------------ timing
 

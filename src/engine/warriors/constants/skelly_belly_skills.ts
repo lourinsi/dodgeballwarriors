@@ -144,7 +144,7 @@ export const SKELETON_SWING_SEC = 1.0;
 export const SKELETON_MAX_HITS = 2;
 export const SKELETON_FIRST_SWING_SEC = 0.5;
 export const SKELETON_SWING_ANIM_SEC = 0.32;
-export const SKELETON_SPEED = 3.5;
+export const SKELETON_SPEED = 4.0;
 export const SKELETON_RADIUS = 0.36;
 /**
  * Live skeletons caught by Sun's Solar Wind shrink over time and burn below this radius, going straight
@@ -162,8 +162,8 @@ export const SKELETON_QUEUE_DEPTH = 0.48;
  * ahead (never homing sharply and never turning backward), locking straight ahead once within LOCK_AHEAD_Z
  * of the enemy line so the opponent can cleanly sidestep it.
  */
-export const SKELETON_MAX_CHARGE_DEG = 30;
-export const SKELETON_TURN_RAD_PER_SEC = 0.28;
+export const SKELETON_MAX_CHARGE_DEG = 24;
+export const SKELETON_TURN_RAD_PER_SEC = 0.22;
 export const SKELETON_LOCK_AHEAD_Z = 2.0;
 /** Extra reach beyond (skel.radius + target.radius) at which a charging skeleton latches into melee */
 export const SKELETON_ENGAGE_RANGE = 0.18;
@@ -191,9 +191,13 @@ export const BONE_WALL_HITS_BONUS = 0;
  * Skeletons a breaking or expiring Bone Wall spawns: W-credited and marching forward like a Q one (its
  * HP and SKELETON_MAX_HITS, counted toward the cap, latching the enemy fighter first), but it never
  * leaves a Skull Marker: killed, crumbled, touched by a Divine Aegis or past the far baseline, it is
- * taken to heaven (Skeleton.noSkull)
+ * taken to heaven (Skeleton.noSkull).
+ * - Destroyed early by enemy damage before expiration: spawns BONE_WALL_BREAK_SPAWN_SKELETONS (1).
+ * - Completes full duration and expires naturally: spawns BONE_WALL_EXPIRE_SPAWN_SKELETONS (2).
  */
-export const BONE_WALL_SPAWN_SKELETONS = 2;
+export const BONE_WALL_BREAK_SPAWN_SKELETONS = 1;
+export const BONE_WALL_EXPIRE_SPAWN_SKELETONS = 2;
+export const BONE_WALL_SPAWN_SKELETONS = BONE_WALL_EXPIRE_SPAWN_SKELETONS;
 export const BONE_WALL_DURATION_SEC = 3.0;
 /**
  * It always rises on one fixed line across the court, wherever he stands: this far in front of where a
@@ -248,7 +252,7 @@ export const BONE_WALL_SURVIVING_HIT_DEFLECT_DEG = 35;
  */
 export const REQUIEM_COOLDOWN_SEC = 1.0;
 export const REQUIEM_REVIVE_INTERVAL_SEC = 0.5;
-export const REQUIEM_SKELETON_SPEED_MULT = 1.5;
+export const REQUIEM_SKELETON_SPEED_MULT = 1.25;
 export const REQUIEM_QW_UNLOCK_SEC = 0.5;
 export const REQUIEM_SPEED_MULT = 1.0;
 /**

@@ -2,6 +2,7 @@ import {
   CLASSIC_ATTACK_COOLDOWN,
   FIGHTER_RADIUS,
   MATCH_DURATION_SEC,
+  STANDARD_ATTACK_RADIUS,
 } from './constants';
 import {
   BOAR_RAGE_DASH_SPEED,
@@ -49,7 +50,14 @@ import {
   type Projectile,
   type Team,
 } from './types';
-import { findSiphonMeal, findSunrayGulpTarget, siphonRangeFor, siphonYarnCat } from './warriors/demzo';
+import {
+  demzoEmberRadius,
+  findSiphonMeal,
+  findSunrayGulpTarget,
+  siphonAttackSizeScale,
+  siphonRangeFor,
+  siphonYarnCat,
+} from './warriors/demzo';
 import { fighterSunrayBeam, sunrayHitsBody, sunrayLaneBeam } from './warriors/sunray';
 import { THREAT_HORIZON_SEC } from './ai/observation';
 import { computePolicyPlayerInput } from './ai/policyNet';
@@ -1571,8 +1579,12 @@ function scriptedAiInputRaw(
     ) {
       // Align Sun's predictable release shoulder with the opponent's lane while holding armed orbs
       desiredX = sunShoulderAlignX(ai, opponent.x + opponent.vx * 0.15, court);
-    } else if (popWall !== null && (aiLoadout.E === 'tentacle_slap' || aiLoadout.E === 'sunray') && ai.ultCooldown <= 1.2) {
-      // Line up to pop an active enemy Bone Wall with cheap Q before unleashing a wall-blocked ultimate
+    } else if (
+      popWall !== null &&
+      (((aiLoadout.E === 'tentacle_slap' || aiLoadout.E === 'sunray') && ai.ultCooldown <= 1.2) ||
+        (ai.attackInterval <= 1.25 && (state.gameplayMode === 'classic' ? ai.qCooldown : ai.attackTimer) <= 0.25))
+    ) {
+      // Line up to pop an active enemy Bone Wall early with cheap Q (denies 1 skeleton: 1 vs 2)
       desiredX = popWall.x;
     } else if (opponentPinned) {
       // They can't step aside: stand in their lane, so every straight shot goes at them
@@ -1692,7 +1704,7 @@ function scriptedAiInputRaw(
       laneMin + 0.25,
       laneMax - 0.25,
       orbBlockLanes,
-      peelingOrb.shoulderX,
+      peelingOrb.predictedArrivalX,
     );
   }
   // Leap warriors: the big hits a step can't be trusted to clear are what the leap was saved
@@ -1964,10 +1976,10 @@ function scriptedAiInputRaw(
       }
       case 'hellfire_firestorm': {
         // Hellfire: three slow walls - fire once a column is lined up on them (human error:
-        // weaker AIs fire it whenever, lined up or not). At the opening it goes out at once:
-        // it fans across the court anyway, and every second it waits is uptime lost.
+        // weaker AIs fire it whenever, lined up or not). Dynamically scales with Soul Siphon stacks.
+        const fireEndHalf = HELLFIRE_END_HALF_WIDTH * siphonAttackSizeScale(ai.siphonStacks);
         const laneOn = [0, -1, 1].some(
-          (k) => Math.abs(ai.x + k * HELLFIRE_END_SPACING - opponent.x) < HELLFIRE_END_HALF_WIDTH + opponent.radius * 0.5,
+          (k) => Math.abs(ai.x + k * HELLFIRE_END_SPACING - opponent.x) < fireEndHalf + opponent.radius * 0.5,
         );
         const sloppy = tickNoise(state.tick >> 5, 103) < tune.badTiming * 0.6;
         // A raging Boar: only while he holds the line with time left to break his shield;
@@ -2124,8 +2136,14 @@ function scriptedAiInputRaw(
         Math.abs(bw.x - opponent.x) > bw.halfWidth + opponent.radius + 0.45,
     );
   // A pinned opponent (rooted, crawling) can't step out of a ball thrown roughly at them
-  const pinnedShot = opponentPinned && dxToOpponent < tune.aimTolerance * 0.5 + opponent.radius + targetHalf;
-  const aligned = dxToOpponent < tune.aimTolerance + targetHalf || (huntWitch && winionInLane) || popWallInLane || pinnedShot;
+  const ownShotRadiusBonus =
+    warriorId === 'demzo' ? Math.max(0, demzoEmberRadius(ai.siphonStacks) - STANDARD_ATTACK_RADIUS) : 0;
+  const pinnedShot = opponentPinned && dxToOpponent < tune.aimTolerance * 0.5 + opponent.radius + targetHalf + ownShotRadiusBonus;
+  const aligned =
+    dxToOpponent < tune.aimTolerance + targetHalf + ownShotRadiusBonus ||
+    (huntWitch && winionInLane) ||
+    popWallInLane ||
+    pinnedShot;
   const pressureTick = state.tick % tune.pressureEvery === 0;
   // Don't feed off-line speculative pressure shots into Sun's Solar Wind while it holds or stacks orbs
   const respectSunCounter =

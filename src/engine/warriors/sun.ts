@@ -1,9 +1,14 @@
 import {
   SUN_ORB_COOLDOWN_SEC,
+  SUN_COUNTER_ORB_CURVE_DURATION_SEC,
+  SUN_COUNTER_ORB_DAMAGE,
   SUN_COUNTER_ORB_ICD_SEC,
   SUN_COUNTER_ORB_MAX,
+  SUN_COUNTER_ORB_MAX_CURVE_RAD,
   SUN_COUNTER_ORB_PEEL_SEC,
+  SUN_COUNTER_ORB_RADIUS,
   SUN_COUNTER_ORB_RING_RADIUS,
+  SUN_COUNTER_ORB_SIZE_MULT,
   SUN_COUNTER_ORB_SPEED_MULT,
   SUN_COUNTER_ORB_SPIN_DIR,
   SUN_COUNTER_ORB_WHIP_MIN_SEC,
@@ -21,7 +26,7 @@ import {
   SUNRAY_TICK_RAMP_STEP,
   SUNRAY_TICK_SEC,
 } from './constants/sun_skills';
-import { FIGHTER_MOVE_SPEED, STANDARD_ATTACK_DAMAGE, STANDARD_ATTACK_RADIUS } from '../constants';
+import { FIGHTER_MOVE_SPEED, STANDARD_ATTACK_DAMAGE, STANDARD_ATTACK_SPEED } from '../constants';
 import type { CourtGeometry } from '../court';
 import { getSunrayLength } from '../deathmatch';
 import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types';
@@ -56,23 +61,116 @@ export function sunReleaseShoulderOffsetX(
 }
 
 /**
- * Clamped world-space release shoulder coordinate inside `bounds` (minus `STANDARD_ATTACK_RADIUS`),
+ * Clamped world-space release shoulder coordinate inside `bounds` (minus `orbRadius`),
  * shared by simulation, AI threat/dodge prediction, and 3D release-shoulder indicator rendering.
  */
 export function sunReleaseShoulderSpot(
   sun: Readonly<Pick<FighterState, 'x' | 'z' | 'facingZ'>>,
   bounds: Readonly<Pick<CourtGeometry, 'minX' | 'maxX' | 'minZ' | 'maxZ'>>,
   spinDir: 1 | -1 = SUN_COUNTER_ORB_SPIN_DIR,
+  orbRadius: number = SUN_COUNTER_ORB_RADIUS,
 ): { x: number; z: number; angle: number } {
   const angle = sunReleaseShoulderAngle(sun.facingZ, spinDir);
   const rawX = sun.x + sunReleaseShoulderOffsetX(sun.facingZ, spinDir);
   const rawZ = sun.z;
-  const r = STANDARD_ATTACK_RADIUS;
   return {
-    x: Math.max(bounds.minX + r, Math.min(bounds.maxX - r, rawX)),
-    z: Math.max(bounds.minZ + r, Math.min(bounds.maxZ - r, rawZ)),
+    x: Math.max(bounds.minX + orbRadius, Math.min(bounds.maxX - orbRadius, rawX)),
+    z: Math.max(bounds.minZ + orbRadius, Math.min(bounds.maxZ - orbRadius, rawZ)),
     angle,
   };
+}
+
+/**
+ * Computes the fixed curveball arc parameters for a counter-orb launched off the release shoulder
+ * toward `(targetX, targetZ)` captured once at launch:
+ * - Launches strictly straight off the tangent (`vx = 0`, `vz = facingZ * speed`).
+ * - Smoothly bends at constant angular rate `curveRate` across `curveDuration` (first ~0.35s or
+ *   first half of court travel), capped at `+-SUN_COUNTER_ORB_MAX_CURVE_RAD`.
+ * - Locks straight for the closing stretch to the baseline (no late-flight homing).
+ */
+export function computeSunCounterOrbCurve(
+  spawnX: number,
+  spawnZ: number,
+  facingZ: -1 | 1,
+  targetX: number,
+  targetZ: number,
+  speed: number = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT,
+): { curveRate: number; curveDuration: number; totalAngle: number } {
+  const dz = Math.max(0.5, (targetZ - spawnZ) * facingZ);
+  const halfTravelSec = 0.5 * (dz / Math.max(1e-3, speed));
+  const curveDuration = Math.min(SUN_COUNTER_ORB_CURVE_DURATION_SEC, Math.max(0.12, halfTravelSec));
+  const effectiveDz = Math.max(0.5, dz - 0.5 * speed * curveDuration);
+  const rawAngle = Math.atan2(targetX - spawnX, effectiveDz);
+  const totalAngle = Math.max(-SUN_COUNTER_ORB_MAX_CURVE_RAD, Math.min(SUN_COUNTER_ORB_MAX_CURVE_RAD, rawAngle));
+  const curveRate = curveDuration > 1e-6 ? totalAngle / curveDuration : 0;
+  return { curveRate, curveDuration, totalAngle };
+}
+
+/**
+ * Exact closed-form position of a fixed-curveball projectile after `t` seconds of flight
+ * (bending at `curveRate` for `curveRemaining` seconds, then flying straight at its locked heading).
+ * Shared by AI trajectory / dodge predictions so Sweaty and Perfect read the true curveball arc.
+ */
+export function predictCurveballFlight(
+  x: number,
+  z: number,
+  vx: number,
+  vz: number,
+  curveRate: number,
+  curveRemaining: number,
+  t: number,
+  drift = 1,
+): { x: number; z: number } {
+  if (t <= 0) return { x, z };
+  const rem = Math.max(0, curveRemaining);
+  if (rem <= 1e-6 || Math.abs(curveRate) <= 1e-6) {
+    return { x: x + vx * t * drift, z: z + vz * t };
+  }
+  const speed = Math.hypot(vx, vz);
+  if (speed <= 1e-6) return { x, z };
+  const forward = vz >= 0 ? 1 : -1;
+  const theta0 = Math.atan2(vx, Math.abs(vz));
+  const tc = Math.min(t, rem);
+  const ts = Math.max(0, t - rem);
+  const thetaC = theta0 + curveRate * tc;
+  const dxCurve = (speed / curveRate) * (Math.cos(theta0) - Math.cos(thetaC));
+  const dzCurve = forward * (speed / curveRate) * (Math.sin(thetaC) - Math.sin(theta0));
+  const dxStraight = speed * Math.sin(thetaC) * ts;
+  const dzStraight = forward * speed * Math.cos(thetaC) * ts;
+  return {
+    x: x + (dxCurve + dxStraight) * drift,
+    z: z + dzCurve + dzStraight,
+  };
+}
+
+/**
+ * Exact closed-form time (s) until a fixed-curveball projectile reaches `lineZ`.
+ */
+export function predictCurveballArrivalSec(
+  z: number,
+  vx: number,
+  vz: number,
+  curveRate: number,
+  curveRemaining: number,
+  lineZ: number,
+): number {
+  if (Math.abs(vz) <= 1e-6) return Infinity;
+  const forward = vz > 0 ? 1 : -1;
+  const dzTarget = (lineZ - z) * forward;
+  if (dzTarget <= 0) return (lineZ - z) / vz;
+  const rem = Math.max(0, curveRemaining);
+  if (rem <= 1e-6 || Math.abs(curveRate) <= 1e-6) return (lineZ - z) / vz;
+  const speed = Math.hypot(vx, vz);
+  if (speed <= 1e-6) return Infinity;
+  const theta0 = Math.atan2(vx, Math.abs(vz));
+  const theta1 = theta0 + curveRate * rem;
+  const dzCurveFull = (speed / curveRate) * (Math.sin(theta1) - Math.sin(theta0));
+  if (dzTarget >= dzCurveFull) {
+    const cos1 = Math.max(0.1, Math.cos(theta1));
+    return rem + (dzTarget - dzCurveFull) / (speed * cos1);
+  }
+  const sinNext = Math.max(-0.9999, Math.min(0.9999, Math.sin(theta0) + (curveRate * dzTarget) / speed));
+  return Math.max(0, (Math.asin(sinNext) - theta0) / curveRate);
 }
 
 /**
@@ -170,6 +268,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
   baseMoveSpeed: FIGHTER_MOVE_SPEED,
   attackInterval: SUN_ORB_COOLDOWN_SEC,
   projectileVisual: 'sun_orb',
+  extraProjectileVisuals: ['sun_orb_burnt'],
   taunts: ['Shine on!', 'Feeling hot?', 'Rise and shine!', 'Bask in it!'],
   innate: {
     name: 'Solar Orb & Solar Wind',
@@ -179,7 +278,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     name: 'Solar Orb',
     attackType: 'projectile',
     shortLabel: 'Orb',
-    description: `Throws a blazing orb straight ahead (${STANDARD_ATTACK_DAMAGE} dmg). ${SUN_ORB_COOLDOWN_SEC}s cooldown. While channeling Sunray, Solar Orb's cooldown instead stores orbiting counter-orbs around Sun (up to ${SUN_COUNTER_ORB_MAX} total, shared with Solar Wind burns). Outside Sunray, armed orbs whip along the ring to Sun's release shoulder and fire straight ahead one at a time (${SUN_COUNTER_ORB_ICD_SEC}s ICD) at ${SUN_COUNTER_ORB_SPEED_MULT}x speed when Solar Wind intercepts an attack or Sun takes direct enemy damage.`,
+    description: `Throws a blazing orb straight ahead (${STANDARD_ATTACK_DAMAGE} dmg). ${SUN_ORB_COOLDOWN_SEC}s cooldown. While channeling Sunray, Solar Orb's cooldown instead stores orbiting counter-orbs around Sun (up to ${SUN_COUNTER_ORB_MAX} total, shared with Solar Wind's Burnt Solar Orbs). Outside Sunray, armed orbs whip along the ring to Sun's release shoulder and fire one at a time (${SUN_COUNTER_ORB_ICD_SEC}s ICD) as compact ${SUN_COUNTER_ORB_SIZE_MULT}x curveballs (${SUN_COUNTER_ORB_DAMAGE} dmg, ${SUN_COUNTER_ORB_SPEED_MULT}x speed) that bend toward the enemy's launch position before locking straight.`,
   },
   onPrimary: fireSolarOrb,
   secondary: {
@@ -187,7 +286,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'WIND',
     icon: '🌬️',
-    description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball, Hellfire column or Tentacle Slap inside it is slowed ${Math.round((1 - SOLAR_WIND_SPEED_MULT) * 100)}% and bent out toward the sidelines, and shrinks every ${SOLAR_WIND_SHRINK_SEC}s it stays in. Whenever Solar Wind finishes burning away an enemy projectile (including a Skeleton Ball, whose Skeleton still pops out full size), it stores +1 orbiting Solar Orb (up to ${SUN_COUNTER_ORB_MAX}) that fires straight ahead from Sun's release shoulder on the next intercept or direct hit. Live skeletons that walk in crawl ${Math.round((1 - SOLAR_WIND_SPEED_MULT) * 100)}% slower and burn straight to heaven (no Skull Marker, 0 orbs). Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
+    description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball, Hellfire column or Tentacle Slap inside it is slowed ${Math.round((1 - SOLAR_WIND_SPEED_MULT) * 100)}% and bent out toward the sidelines, and shrinks every ${SOLAR_WIND_SHRINK_SEC}s it stays in. Whenever Solar Wind finishes burning away an enemy projectile (including a Skeleton Ball, whose Skeleton still pops out full size), it stores +1 orbiting Burnt Solar Orb (up to ${SUN_COUNTER_ORB_MAX}, ${SUN_COUNTER_ORB_SIZE_MULT}x size, ${SUN_COUNTER_ORB_DAMAGE} dmg, ${SUN_COUNTER_ORB_SPEED_MULT}x speed) that whips off Sun's release shoulder on a fixed curveball arc on the next intercept or direct hit. Live skeletons that walk in crawl ${Math.round((1 - SOLAR_WIND_SPEED_MULT) * 100)}% slower and burn straight to heaven (no Skull Marker, 0 orbs). Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
     maxCooldown: SOLAR_WIND_COOLDOWN_SEC,
     castWhileChanneling: true,
     armed: SOLAR_WIND_ARMED,

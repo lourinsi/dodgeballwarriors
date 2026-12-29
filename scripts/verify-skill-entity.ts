@@ -130,8 +130,9 @@ import { FARTBOY, HOMING_BALL, OLD_BONE_WALL, SKILL_BANK, VIBRATE } from '../src
 import { PLAYABLE_WARRIOR_IDS, getWarriorDefinition } from '../src/engine/warriors/registry';
 import {
   BONE_WALL_ALLY_BOAR_OFFSET,
+  BONE_WALL_BREAK_SPAWN_SKELETONS,
+  BONE_WALL_EXPIRE_SPAWN_SKELETONS,
   BONE_WALL_MAX_HITS,
-  BONE_WALL_SPAWN_SKELETONS,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_QW_UNLOCK_SEC,
   REQUIEM_SKELETON_SPEED_MULT,
@@ -3431,8 +3432,8 @@ function verifyBoneWallLineInkBurn(): string {
     assert.equal(eventsOfType(events, 'bone_wall_break').length, 1, 'Normal wall break emitted');
     assert.equal(
       liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w').length,
-      BONE_WALL_SPAWN_SKELETONS,
-      'Its Skeleton(s) spawn on break',
+      BONE_WALL_BREAK_SPAWN_SKELETONS,
+      'Early break spawns 1 Skeleton',
     );
     report.push('1-hit full absorb (no overkill pierce)');
   }
@@ -3485,8 +3486,8 @@ function verifyBoneWallLineInkBurn(): string {
     assert.equal(brk[0].expired, false, 'A normal break');
     assert.equal(
       liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w').length,
-      BONE_WALL_SPAWN_SKELETONS,
-      'Its Skeleton(s) spawn',
+      BONE_WALL_BREAK_SPAWN_SKELETONS,
+      'Early break spawns 1 Skeleton',
     );
     assert.equal(wall.inkStacks, 0, 'Ink cleared with it');
   }
@@ -3574,8 +3575,8 @@ function verifyBoneWallLineInkBurn(): string {
     assert.equal(brk[0].expired, false);
     assert.equal(
       liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w').length,
-      BONE_WALL_SPAWN_SKELETONS,
-      'Its Skeleton(s) spawn',
+      BONE_WALL_BREAK_SPAWN_SKELETONS,
+      'Early lethal burn break spawns 1 Skeleton',
     );
     assert.equal(wall.hellfireBurnTimer, 0, 'Burn cleared');
     assert.equal(wall.hellfireIgnited, false, 'Ignition cleared');
@@ -4220,8 +4221,8 @@ function verifySkeletonBoneWallLatch(): string {
     assert.equal(brk[0].expired, false, 'A normal break');
     assert.equal(
       liveSkeletons(sim, 1).filter((s) => s.sourceSlot === 'w').length,
-      BONE_WALL_SPAWN_SKELETONS,
-      'Its Skeleton(s), for its owner',
+      BONE_WALL_BREAK_SPAWN_SKELETONS,
+      'Early break spawns 1 Skeleton for its owner',
     );
     assert.equal(wall.inkStacks, 0, 'Its statuses cleared');
     assert.equal(skel.hitCount, 1);
@@ -5871,7 +5872,8 @@ function verifyBoneWallSkeletonsHeaven(): string {
     assert.equal(brk.length, 1, `${how}: the wall comes down`);
     assert.equal(brk[0].expired, how === 'expire');
     const skels = liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w');
-    assert.equal(skels.length, BONE_WALL_SPAWN_SKELETONS, `${how}: its Skeleton(s)`);
+    const expectedCount = how === 'expire' ? BONE_WALL_EXPIRE_SPAWN_SKELETONS : BONE_WALL_BREAK_SPAWN_SKELETONS;
+    assert.equal(skels.length, expectedCount, `${how}: spawns ${expectedCount} Skeleton(s)`);
     for (const s of skels) {
       assert.equal(s.noSkull, true, `${how}: never a skull`);
       assert.equal(s.revived, false, `${how}: first life`);

@@ -94,9 +94,11 @@ import {
   BOAR_BRAWL_SEC,
 } from './warriors/constants/boar_skills';
 import {
+  SUN_COUNTER_ORB_DAMAGE,
   SUN_COUNTER_ORB_ICD_SEC,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_ORBIT_SPEED,
+  SUN_COUNTER_ORB_RADIUS,
   SUN_COUNTER_ORB_RING_RADIUS,
   SUN_COUNTER_ORB_SPEED_MULT,
   SUN_COUNTER_ORB_SPIN_DIR,
@@ -187,7 +189,6 @@ import {
   HELLFIRE_TICK_SEC,
   HELLFIRE_END_HALF_WIDTH,
   HELLFIRE_END_SPACING,
-  HELLFIRE_HALF_DEPTH,
   HELLFIRE_START_HALF_WIDTH,
   HELLFIRE_START_SPACING,
   HELLFIRE_WALL_BURN_SEC,
@@ -237,12 +238,13 @@ import {
   witchRitualRadius,
 } from './warriors/constants/witch_skills';
 import {
+  BONE_WALL_BREAK_SPAWN_SKELETONS,
   BONE_WALL_DURATION_SEC,
+  BONE_WALL_EXPIRE_SPAWN_SKELETONS,
   BONE_WALL_HALF_DEPTH,
   BONE_WALL_HALF_WIDTH,
   BONE_WALL_MAX_HITS,
   BONE_WALL_MAX_PER_TEAM,
-  BONE_WALL_SPAWN_SKELETONS,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_COOLDOWN_SEC,
   REQUIEM_QW_UNLOCK_SEC,
@@ -321,6 +323,7 @@ import {
   type Winion,
 } from './types';
 import {
+  computeSunCounterOrbCurve,
   sunCounterOrbCatchupDuration,
   sunNextCounterOrbIndex,
   sunReleaseShoulderSpot,
@@ -2617,10 +2620,18 @@ export class GameSimulation {
       spawnZ?: number;
       /** False to suppress the hand throw animation (used by autonomous counter-orbs) */
       playThrowAnim?: boolean;
-      /** Sun's 1.25x orbiting counter-orb projectile */
+      /** Sun's 0.8x / 10 dmg / 1.25x orbiting counter-orb projectile */
       isCounterOrb?: boolean;
       /** Origin of a Sun counter-orb (`'solar_wind_w'` vs `'sunray_q'`) */
       counterOrbOrigin?: SunOrbOrigin;
+      /** Sun counter-orb fixed curveball angular bend rate (rad/s) */
+      curveRate?: number;
+      /** Sun counter-orb fixed curveball remaining duration (s) */
+      curveRemaining?: number;
+      /** Sun counter-orb fixed curveball captured launch target X */
+      curveTargetX?: number;
+      /** Demzo Soul Siphon cast-time attack size multiplier (`1 + 0.03 * souls`) */
+      attackScale?: number;
     },
   ): Projectile {
     const warrior = getWarriorDefinition(fighter.warriorId);
@@ -2703,6 +2714,18 @@ export class GameSimulation {
     }
     if (opts.counterOrbOrigin) {
       projectile.counterOrbOrigin = opts.counterOrbOrigin;
+    }
+    if (opts.curveRate !== undefined) {
+      projectile.curveRate = opts.curveRate;
+    }
+    if (opts.curveRemaining !== undefined) {
+      projectile.curveRemaining = opts.curveRemaining;
+    }
+    if (opts.curveTargetX !== undefined) {
+      projectile.curveTargetX = opts.curveTargetX;
+    }
+    if (opts.attackScale !== undefined) {
+      projectile.attackScale = opts.attackScale;
     }
     if (opts.visualType === 'demzo_hellfire') {
       projectile.wallTickTimer = 0;
@@ -4083,7 +4106,7 @@ export class GameSimulation {
    * gated by Q enabled): picks the armed orb next in line approaching Sun's spin-tangent release
    * shoulder (ties broken by oldest created) and whips it rapidly along the orbit ring to the shoulder.
    */
-  private tryTriggerSunCounterOrb(sun: FighterState, _attacker: FighterState | null): boolean {
+  private tryTriggerSunCounterOrb(sun: FighterState, attacker: FighterState | null): boolean {
     if (this.state.status !== 'playing' || sun.hp <= 0 || this.isOut(sun)) return false;
     if (sun.sunrayTimer > 0) return false;
     if (sun.sunOrbIcdTimer > 1e-6) return false;
@@ -4098,7 +4121,7 @@ export class GameSimulation {
     sun.sunOrbIcdTimer = SUN_COUNTER_ORB_ICD_SEC;
 
     const bounds = getCourtBounds(this.state);
-    const projR = STANDARD_ATTACK_RADIUS;
+    const projR = SUN_COUNTER_ORB_RADIUS;
     const minX = bounds.minX + projR;
     const maxX = bounds.maxX - projR;
     const minZ = bounds.minZ + projR;
@@ -4123,6 +4146,9 @@ export class GameSimulation {
     };
     if (this.state.fighters.length > 2) {
       launch.ownerSlot = sun.id;
+      if (attacker && attacker.team !== sun.team && attacker.hp > 0 && !this.isOut(attacker)) {
+        launch.targetSlot = attacker.id;
+      }
     }
     this.state.sunOrbLaunches.push(launch);
     return true;
@@ -4130,9 +4156,9 @@ export class GameSimulation {
 
   /**
    * Advances winding-up counter-orbs rapidly along Sun's live orbit ring (no hitbox yet) until they
-   * reach the spin-tangent release shoulder, then releases them strictly straight ahead down that
-   * single predictable shoulder lane at 1.25x base Solar Orb speed (zero lateral velocity, clamped
-   * inside getCourtBounds(state) minus projectile radius).
+   * reach the spin-tangent release shoulder, then launches them straight off the tangent onto a fixed
+   * curveball arc toward the enemy position captured at launch (preferring the triggering attacker,
+   * otherwise nearest live enemy). All counter-orbs share 0.8x size, 10 dmg, and 1.25x speed.
    */
   private updateSunOrbLaunches(dt: number): void {
     if (this.state.sunOrbLaunches.length === 0) return;
@@ -4142,7 +4168,7 @@ export class GameSimulation {
     }
     const nextLaunches: SunCounterOrbLaunch[] = [];
     const bounds = getCourtBounds(this.state);
-    const projR = STANDARD_ATTACK_RADIUS;
+    const projR = SUN_COUNTER_ORB_RADIUS;
     const minX = bounds.minX + projR;
     const maxX = bounds.maxX - projR;
     const minZ = bounds.minZ + projR;
@@ -4162,13 +4188,28 @@ export class GameSimulation {
         continue;
       }
 
-      const shoulder = sunReleaseShoulderSpot(owner, bounds, launch.spinDir);
+      const shoulder = sunReleaseShoulderSpot(owner, bounds, launch.spinDir, projR);
       const speed = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
+      const preferred =
+        launch.targetSlot !== undefined ? this.state.fighters[launch.targetSlot] : undefined;
+      const target =
+        preferred && preferred.team !== owner.team && preferred.hp > 0 && !this.isOut(preferred)
+          ? preferred
+          : (nearestLivingEnemy(this.state.fighters, owner.team, shoulder.x, shoulder.z) ??
+            this.getOpponent(owner));
+      const curve = computeSunCounterOrbCurve(
+        shoulder.x,
+        shoulder.z,
+        owner.facingZ,
+        target.x,
+        target.z,
+        speed,
+      );
       this.spawnProjectile(owner, {
-        visualType: 'sun_orb',
+        visualType: launch.origin === 'solar_wind_w' ? 'sun_orb_burnt' : 'sun_orb',
         skillSlot: launch.origin === 'solar_wind_w' ? 'w' : 'q',
-        damage: STANDARD_ATTACK_DAMAGE,
-        radius: STANDARD_ATTACK_RADIUS,
+        damage: SUN_COUNTER_ORB_DAMAGE,
+        radius: projR,
         speed,
         vx: 0,
         vz: owner.facingZ * speed,
@@ -4178,6 +4219,9 @@ export class GameSimulation {
         playThrowAnim: false,
         isCounterOrb: true,
         counterOrbOrigin: launch.origin,
+        curveRate: curve.curveRate,
+        curveRemaining: curve.curveDuration,
+        curveTargetX: target.x,
       });
     }
     this.state.sunOrbLaunches = nextLaunches;
@@ -4555,6 +4599,9 @@ export class GameSimulation {
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
     proj.rageMud = undefined;
+    proj.curveRate = undefined;
+    proj.curveRemaining = undefined;
+    proj.curveTargetX = undefined;
     // Flicked: no ricochets, it travels cleanly along its new line
     proj.flickBounces = 0;
     proj.noWallBounce = true;
@@ -4684,6 +4731,9 @@ export class GameSimulation {
     proj.homingPhase = undefined;
     proj.homingTimer = undefined;
     proj.rageMud = undefined;
+    proj.curveRate = undefined;
+    proj.curveRemaining = undefined;
+    proj.curveTargetX = undefined;
     proj.boneWallPassedId = undefined;
     proj.flickBounces = parry.wallBounces;
     proj.flickedAt = proj.age;
@@ -4706,11 +4756,12 @@ export class GameSimulation {
    */
   public startHellfireSpread(proj: Projectile, lane: number, centerX: number): void {
     const dir = proj.vz < 0 ? -1 : 1;
-    const farBaseline = dir < 0 ? this.court.p2BaselineZ : this.court.p1BaselineZ;
+    const bounds = getCourtBounds(this.state);
+    const farBaseline = dir < 0 ? bounds.p2BaselineZ : bounds.p1BaselineZ;
     proj.spreadLane = lane;
     proj.spreadCenterX = centerX;
     proj.spreadFromZ = proj.z;
-    proj.spreadToZ = farBaseline - dir * (HELLFIRE_HALF_DEPTH + FIGHTER_RADIUS);
+    proj.spreadToZ = farBaseline - dir * (proj.radius + FIGHTER_RADIUS);
     proj.spreadDriftVx = undefined;
     this.updateHellfireSpread(proj, 0);
   }
@@ -4719,11 +4770,8 @@ export class GameSimulation {
    * A fanning Hellfire column after it moved `moveDt` this step. Its shape follows its travel
    * progress t = (distance crept down the court) / (its whole spread span), clamped to 0..1, never
    * the time it has flown: lane spacing and width run from HELLFIRE_START_* (t = 0) to HELLFIRE_END_*
-   * (t = 1) and hold there, never past. So whatever its speed (Requiem's boost reaching it or leaving
-   * it mid-flight, a Solar Wind slowing it, a slow field), it never jumps or restarts: a faster column
-   * is fully spread sooner, a slowed one later, at the same spot on the court. The width is then scaled
-   * by what its guards and a Solar Wind shrank it to (sizeMult), never above HELLFIRE_END_HALF_WIDTH. A
-   * Solar Wind bending it outward moves its lane's own line (spreadDriftVx), the fan going on around it.
+   * (t = 1) and hold there, never past. Width scales by Demzo's Soul Siphon cast-time `attackScale`
+   * (`1 + 0.03 * souls`) and by guard/Solar Wind shrink (`sizeMult`), clamped inside `getCourtBounds(state)`.
    */
   private updateHellfireSpread(proj: Projectile, moveDt: number): void {
     const lane = proj.spreadLane ?? 0;
@@ -4733,11 +4781,18 @@ export class GameSimulation {
     const drift = proj.spreadDriftVx ?? 0;
     const center = (proj.spreadCenterX ?? proj.x) + drift * moveDt;
     proj.spreadCenterX = center;
-    proj.x = center + lane * (HELLFIRE_START_SPACING + (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * t);
-    proj.halfWidth = Math.min(
-      HELLFIRE_END_HALF_WIDTH,
-      (HELLFIRE_START_HALF_WIDTH + (HELLFIRE_END_HALF_WIDTH - HELLFIRE_START_HALF_WIDTH) * t) * (proj.sizeMult ?? 1),
-    );
+    const scale = proj.attackScale ?? 1;
+    const bounds = getCourtBounds(this.state);
+    const maxHalfWidth = Math.min(HELLFIRE_END_HALF_WIDTH * scale, bounds.halfWidth - 0.05);
+    const rawHalfWidth =
+      (HELLFIRE_START_HALF_WIDTH + (HELLFIRE_END_HALF_WIDTH - HELLFIRE_START_HALF_WIDTH) * t) *
+      scale *
+      (proj.sizeMult ?? 1);
+    proj.halfWidth = Math.min(maxHalfWidth, rawHalfWidth);
+    const rawX = center + lane * (HELLFIRE_START_SPACING + (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * t);
+    // Keep normal fanning columns strictly inside active court bounds (even at max Soul Siphon stacks
+    // on 0.8x Deathmatch), while still letting Solar Wind (`spreadDriftVx !== 0`) blow a column out a side wall.
+    proj.x = drift === 0 ? clamp(rawX, bounds.minX + proj.halfWidth, bounds.maxX - proj.halfWidth) : rawX;
     proj.vx =
       drift +
       (t < 1 && Math.abs(span) > 1e-6
@@ -5114,6 +5169,9 @@ export class GameSimulation {
       proj.homingPhase = undefined;
       proj.homingTimer = undefined;
       proj.rageMud = undefined;
+      proj.curveRate = undefined;
+      proj.curveRemaining = undefined;
+      proj.curveTargetX = undefined;
     }
     const side = proj.windSide ?? 1;
     const dirZ = proj.vz >= 0 ? 1 : -1;
@@ -6473,6 +6531,23 @@ export class GameSimulation {
         // velocity is never touched, so it is back to full speed the step it leaves
         const moveDt =
           dt * this.skillEntities.enemySlowFieldMultiplier(proj.ownerTeam, proj.x, proj.z, proj.radius, proj.halfWidth);
+        // Sun fixed curveball slingshot: smoothly bend velocity inward across the initial curve window,
+        // then lock the velocity vector straight for the closing stretch (no late-flight homing).
+        let postHalfCurveAngle = 0;
+        if (proj.curveRemaining !== undefined && proj.curveRemaining > 1e-6 && proj.curveRate) {
+          const stepCurve = Math.min(moveDt, proj.curveRemaining);
+          const halfAngle = proj.curveRate * stepCurve * 0.5;
+          const curSpeed = Math.hypot(proj.vx, proj.vz);
+          if (curSpeed > 1e-6) {
+            const fwd = proj.vz < 0 ? -1 : 1;
+            const curAngle = Math.atan2(proj.vx, Math.abs(proj.vz));
+            const midAngle = curAngle + halfAngle;
+            proj.vx = Math.sin(midAngle) * curSpeed;
+            proj.vz = fwd * Math.cos(midAngle) * curSpeed;
+            postHalfCurveAngle = halfAngle;
+          }
+          proj.curveRemaining = Math.max(0, proj.curveRemaining - stepCurve);
+        }
         proj.x += proj.vx * moveDt;
         // if (proj.homingPhase) {
         //   proj.x = clamp(proj.x, -ARENA_HALF_WIDTH + proj.radius, ARENA_HALF_WIDTH - proj.radius);
@@ -6483,6 +6558,16 @@ export class GameSimulation {
         //   }
         // }
         proj.z += proj.vz * moveDt;
+        if (postHalfCurveAngle !== 0) {
+          const curSpeed = Math.hypot(proj.vx, proj.vz);
+          if (curSpeed > 1e-6) {
+            const fwd = proj.vz < 0 ? -1 : 1;
+            const midAngle = Math.atan2(proj.vx, Math.abs(proj.vz));
+            const endAngle = midAngle + postHalfCurveAngle;
+            proj.vx = Math.sin(endAngle) * curSpeed;
+            proj.vz = fwd * Math.cos(endAngle) * curSpeed;
+          }
+        }
         if (proj.spreadLane !== undefined) this.updateHellfireSpread(proj, moveDt);
         if (proj.isSkeletonBall) {
           // Side wall: shatters as on a back wall, no Skeleton (its skull hops the shorter non-back-wall range).
@@ -7157,7 +7242,8 @@ export class GameSimulation {
     requiem: boolean,
   ): void {
     if (this.state.status !== 'playing') return;
-    const fromZ = clamp(z, this.court.p2BaselineZ, this.court.p1BaselineZ);
+    const bounds = getCourtBounds(this.state);
+    const fromZ = clamp(z, bounds.p2BaselineZ, bounds.p1BaselineZ);
     // PROJECTILE CLASHING DISABLED (see SKELLY_BALL_CLASH_BOUNCE_MIN): no clash's forward pop
     // const clash = cause === 'clash';
     // const distance = clash
@@ -7166,16 +7252,16 @@ export class GameSimulation {
     // // A clash carries on the way it was going; every other stop rebounds against its travel
     // const way = clash ? travel : -travel;
     const distance = this.skellyBounceDistance(SKELLY_NON_BACKWALL_BOUNCE_MIN, SKELLY_NON_BACKWALL_BOUNCE_MAX);
-    // Every stop rebounds against its travel
+    // Every stop rebounds against its travel (back toward Skelly Belly's side on direct fighter hit)
     const way = -travel;
-    const landZ = clamp(fromZ + way * distance, this.court.p2BaselineZ, this.court.p1BaselineZ);
+    const landZ = clamp(fromZ + way * distance, bounds.p2BaselineZ, bounds.p1BaselineZ);
     const airSec = Math.abs(landZ - fromZ) / SKELLY_BALL_SPEED;
     const bounce: SkeletonBallBounce = {
       ballId,
       team,
       fromX: x,
       fromZ,
-      x: clamp(x, -this.court.halfWidth + SKELETON_RADIUS, this.court.halfWidth - SKELETON_RADIUS),
+      x: clamp(x, bounds.minX + SKELETON_RADIUS, bounds.maxX - SKELETON_RADIUS),
       z: landZ,
       distance,
       airSec,
@@ -7236,8 +7322,9 @@ export class GameSimulation {
     requiem = false,
   ): Skeleton {
     const team = teamOfSlot(owner);
-    const sx = clamp(x, -this.court.halfWidth + SKELETON_RADIUS, this.court.halfWidth - SKELETON_RADIUS);
-    const sz = clamp(z, this.court.p2BaselineZ, this.court.p1BaselineZ);
+    const bounds = getCourtBounds(this.state);
+    const sx = clamp(x, bounds.minX + SKELETON_RADIUS, bounds.maxX - SKELETON_RADIUS);
+    const sz = clamp(z, bounds.p2BaselineZ, bounds.p1BaselineZ);
     this.emit(
       requiem
         ? { type: 'skelly_ball_land', team, x: sx, z: sz, cause, requiem: true }
@@ -7482,11 +7569,12 @@ export class GameSimulation {
     }
     this.releaseSwordsStuckToWall(id);
     this.emit({ type: 'bone_wall_break', team: ownerTeam, x, z, expired });
-    // Spawn the wall's Skeletons across its broken footprint (one stands at the center). A Bone Wall's
-    // skeletons never leave a Skull Marker: whatever ends them, they go to heaven
+    // Destroyed early by enemy damage: spawn 1 skeleton; completes full duration (expired): spawn 2 skeletons.
+    // A Bone Wall's skeletons never leave a Skull Marker: whatever ends them, they go to heaven.
     const spread = 0.85;
-    // Widened to number: the tuning constant may be any count (1 = one skeleton at the center)
-    const spawnCount: number = BONE_WALL_SPAWN_SKELETONS;
+    const spawnCount: number = expired
+      ? BONE_WALL_EXPIRE_SPAWN_SKELETONS
+      : BONE_WALL_BREAK_SPAWN_SKELETONS;
     for (let i = 0; i < spawnCount; i++) {
       const offset = spawnCount === 2 ? (i === 0 ? -spread : spread) : 0;
       this.spawnSkeleton(ownerSlot, x + offset, z, 'w', false, 0, true);

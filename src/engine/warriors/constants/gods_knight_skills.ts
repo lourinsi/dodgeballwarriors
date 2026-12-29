@@ -20,10 +20,10 @@ export const GK_SWORD_STICK_Z = 6.5;
  * ...and stays planted this long (2v2: under a Skelly Belly teammate's Requiem it pops his Skeletons
  * meanwhile, as his Bone Walls do, every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC: skelly_belly_skills.ts)
  */
-export const GK_SWORD_GROUND_SEC = 2.0;
+export const GK_SWORD_GROUND_SEC = 1.75;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
-export const GK_AEGIS_COOLDOWN_SEC = 4.0;
+export const GK_AEGIS_COOLDOWN_SEC = 5.0;
 /**
  * The Aegis is a spatial shield held in front of God's Knight: its block zone is a box centered
  * GK_AEGIS_OFFSET_DISTANCE ahead of him (along his facing), GK_AEGIS_ZONE_HALF_WIDTH to each side

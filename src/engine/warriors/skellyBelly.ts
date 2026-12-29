@@ -2,11 +2,12 @@ import { ARENA_HALF_WIDTH, P1_BASELINE_Z } from '../constants';
 import { BOAR_RAGE_HOLD_Z } from './constants/boar_skills';
 import {
   BONE_WALL_ALLY_BOAR_OFFSET,
+  BONE_WALL_BREAK_SPAWN_SKELETONS,
   BONE_WALL_COOLDOWN_SEC,
   BONE_WALL_DURATION_SEC,
+  BONE_WALL_EXPIRE_SPAWN_SKELETONS,
   BONE_WALL_HITS_BONUS,
   BONE_WALL_MAX_HITS,
-  BONE_WALL_SPAWN_SKELETONS,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_COOLDOWN_SEC,
   REQUIEM_QW_UNLOCK_SEC,
@@ -285,7 +286,7 @@ export const SKELLY_BELLY_WARRIOR: WarriorDefinition = {
     extraTags: ['summon'],
     shortLabel: 'WALL',
     icon: '🦴',
-    description: `Raises a ${BONE_WALL_MAX_HITS}-hit${BONE_WALL_HITS_BONUS > 0 ? ` (${BONE_WALL_MAX_HITS + BONE_WALL_HITS_BONUS} in 2v2)` : ''} row of femur bones for up to ${n(BONE_WALL_DURATION_SEC)}s, always on the same line, ${n(BONE_WALL_ALLY_BOAR_OFFSET)} in front of where a raging Boar of your team would hold (${n(Math.abs(boneWallLineZ(0)))} units short of the center, on your side), in your lane. Every strike or tick counts as 1 hit regardless of damage: any non-exempt projectile is completely absorbed on hit, Hellfire ticks and shrinks against it, Sacred Sword takes 1 hit (sticking if hits remain or cutting through on the breaking hit), Sunray ticks it, Tentacle Slap halts and sweeps at its face, and enemy skeletons latch on and hack at it. On break or expiration it releases ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a Skeleton' : `${BONE_WALL_SPAWN_SKELETONS} Skeletons`}; while Requiem plays it also pops one every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s. A Bone Wall's skeletons leave no Skull Marker: however they end, they go to heaven. ${n(BONE_WALL_COOLDOWN_SEC)}s cooldown.`,
+    description: `Raises a ${BONE_WALL_MAX_HITS}-hit${BONE_WALL_HITS_BONUS > 0 ? ` (${BONE_WALL_MAX_HITS + BONE_WALL_HITS_BONUS} in 2v2)` : ''} row of femur bones for up to ${n(BONE_WALL_DURATION_SEC)}s, always on the same line, ${n(BONE_WALL_ALLY_BOAR_OFFSET)} in front of where a raging Boar of your team would hold (${n(Math.abs(boneWallLineZ(0)))} units short of the center, on your side), in your lane. Every strike or tick counts as 1 hit regardless of damage: any non-exempt projectile is completely absorbed on hit, Hellfire ticks and shrinks against it, Sacred Sword takes 1 hit (sticking if hits remain or cutting through on the breaking hit), Sunray ticks it, Tentacle Slap halts and sweeps at its face, and enemy skeletons latch on and hack at it. Destroyed early by enemy damage it releases ${BONE_WALL_BREAK_SPAWN_SKELETONS} Skeleton; completing its full duration it expires into ${BONE_WALL_EXPIRE_SPAWN_SKELETONS} Skeletons; while Requiem plays it also pops one every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s. A Bone Wall's skeletons leave no Skull Marker: however they end, they go to heaven. ${n(BONE_WALL_COOLDOWN_SEC)}s cooldown.`,
     maxCooldown: BONE_WALL_COOLDOWN_SEC,
     onUse: summonBoneWall,
   },

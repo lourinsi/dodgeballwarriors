@@ -319,6 +319,57 @@ function SunCore({ team }: { team: Team }) {
   );
 }
 
+/**
+ * Burnt Solar Orb (`'solar_wind_w'` counter-orb variant): charred obsidian volcanic core with
+ * glowing magma fissures, scorched conical spikes with molten ember tips, and a scorched-crimson rim.
+ */
+function BurntSunCore({ team }: { team: Team }) {
+  const c = teamTint(team);
+  return (
+    <group>
+      {/* Glowing molten volcanic interior peeking through cracked crust fissures */}
+      <mesh>
+        <sphereGeometry args={[BALL_R * 0.84, 22, 18]} />
+        <meshStandardMaterial color="#ff7a1a" emissive="#ff3b00" emissiveIntensity={2.1} roughness={0.38} />
+      </mesh>
+      {/* Dense charred dark volcanic crust plates leaving glowing magma cracks */}
+      {ROCK_DIRS.map((d, i) => (
+        <mesh key={`crust-${i}`} position={d.pos} quaternion={d.quat} scale={[1.42, 0.4, 1.24]} castShadow={i < 3}>
+          <dodecahedronGeometry args={[d.size, 0]} />
+          <meshStandardMaterial color={i % 3 === 0 ? '#2b1814' : '#1b100e'} roughness={0.96} flatShading />
+        </mesh>
+      ))}
+      {/* Scorched conical spikes (dark charred base + glowing ember tip) */}
+      {RAY_DIRS.map((d, i) => (
+        <group key={`spike-${i}`} position={d.pos} quaternion={d.quat}>
+          <mesh>
+            <coneGeometry args={[BALL_R * 0.145, BALL_R * 0.44, 6]} />
+            <meshStandardMaterial
+              color={i % 2 ? '#3a1a12' : '#26110c'}
+              emissive={i % 2 ? '#b83208' : '#7c1d0a'}
+              emissiveIntensity={0.95}
+              roughness={0.72}
+            />
+          </mesh>
+          <mesh position={[0, BALL_R * 0.15, 0]}>
+            <coneGeometry args={[BALL_R * 0.075, BALL_R * 0.2, 6]} />
+            <meshStandardMaterial
+              color={i % 2 ? '#ffb347' : '#ff6a1a'}
+              emissive={i % 2 ? '#ff6a00' : '#dc2626'}
+              emissiveIntensity={1.8}
+            />
+          </mesh>
+        </group>
+      ))}
+      {/* Scorched ember-crimson rim ring with subtle team tint */}
+      <mesh rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[BALL_R * 0.9, BALL_R * 0.06, 8, 32]} />
+        <meshStandardMaterial color={c.dark} emissive="#ea580c" emissiveIntensity={1.5} roughness={0.45} />
+      </mesh>
+    </group>
+  );
+}
+
 function SparkCore({ team }: { team: Team }) {
   const c = teamTint(team);
   const bolt = (key: number, rot: [number, number, number]) => (
@@ -868,9 +919,10 @@ function VoltCore({ team }: { team: Team }) {
 // }
 
 // Hellfire column flame tongues: [x, z, height, radius, layer] (layer 0 = dark crimson shell, 1 = hot core)
-// Authored HELLFIRE_MODEL_HALF_WIDTH across the court and ~1.4 deep; ProjectilesLayer stretches
-// it on x to the column's live hitbox width as the firestorm fans out.
+// Authored HELLFIRE_MODEL_HALF_WIDTH across the court and HELLFIRE_MODEL_HALF_DEPTH deep;
+// ProjectilesLayer scales it on x/y/z to the column's live hitbox dimensions (base 0.90x + Soul Siphon scaling).
 export const HELLFIRE_MODEL_HALF_WIDTH = 0.45;
+export const HELLFIRE_MODEL_HALF_DEPTH = 1.4;
 const HELLFIRE_TONGUES: readonly (readonly [number, number, number, number, number])[] = [
   [0, -1.2, 1.3, 0.26, 0],
   [-0.18, -0.75, 2.0, 0.32, 0],
@@ -1039,6 +1091,8 @@ export function ProjectileCore({ visualType, team }: { visualType: string; team:
       return <PoopCore team={team} />;
     case 'sun_orb':
       return <SunCore team={team} />;
+    case 'sun_orb_burnt':
+      return <BurntSunCore team={team} />;
     case 'fastboy_spark':
       return <SparkCore team={team} />;
     case 'witch_eye':
@@ -1104,6 +1158,15 @@ export function ProjectileAura({ visualType, team }: { visualType: string; team:
         <>
           <GlowShell color="#ffe27a" opacity={0.28} scale={1.4} />
           <FlameAura hot="#fff0a8" glow="#ffb000" count={3} />
+        </>
+      );
+    case 'sun_orb_burnt':
+      return (
+        <>
+          {/* Smoldering heat aura bubble with scorched-amber / crimson rim */}
+          <GlowShell color="#ea580c" opacity={0.26} scale={1.36} />
+          <GlowShell color="#991b1b" opacity={0.14} scale={1.54} />
+          <FlameAura hot="#ff6a1a" glow="#dc2626" count={3} />
         </>
       );
     case 'fastboy_spark':

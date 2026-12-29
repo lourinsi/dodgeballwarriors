@@ -694,10 +694,18 @@ export interface Projectile {
   windShrinkTimer?: number;
   /** Sun fighter slot whose Solar Wind already intercepted this projectile (prevents double counter-orb triggers) */
   windInterceptedBy?: FighterId;
-  /** Sun: launched from an armed orbiting counter-orb (1.25x Solar Orb speed, distinct visual rim/trail) */
+  /** Sun: launched from an armed orbiting counter-orb (0.8x size, 10 dmg, 1.25x speed, fixed curveball arc) */
   isCounterOrb?: boolean;
-  /** Sun: origin of this launched counter-orb (`'solar_wind_w'` credited to W, `'sunray_q'` credited to Q) */
+  /** Sun: origin of this launched counter-orb (`'solar_wind_w'` credited to W / Burnt Solar Orb, `'sunray_q'` credited to Q) */
   counterOrbOrigin?: SunOrbOrigin;
+  /** Sun counter-orb fixed curveball: angular bend rate (rad/s off straight ahead) during the initial curve window */
+  curveRate?: number;
+  /** Sun counter-orb fixed curveball: remaining curve duration (s); velocity locks straight once 0 */
+  curveRemaining?: number;
+  /** Sun counter-orb fixed curveball: enemy X captured at launch (diagnostics / AI) */
+  curveTargetX?: number;
+  /** Demzo Soul Siphon cast-time attack size multiplier (`1 + 0.03 * souls`) applied on top of base skill size */
+  attackScale?: number;
   /** God's Knight's Divine Aegis cannot deflect it */
   unblockableByShield?: boolean;
   /**
@@ -837,6 +845,8 @@ export interface SunCounterOrbLaunch {
   sweepAngle: number;
   /** Spin direction (+1 = CW top-down / 9 o'clock shoulder, -1 = CCW / 3 o'clock shoulder) */
   spinDir: 1 | -1;
+  /** Optional enemy fighter slot that triggered this launch (preferred curveball target if still alive at release) */
+  targetSlot?: FighterId;
   elapsed: number;
   duration: number;
 }

@@ -14,6 +14,7 @@ import {
   HELLFIRE_CAST_SEC,
   HELLFIRE_COOLDOWN_SEC,
   HELLFIRE_END_GAP_FIGHTERS,
+  HELLFIRE_END_HALF_WIDTH,
   HELLFIRE_END_SPACING,
   HELLFIRE_GUARD_ABSORB,
   HELLFIRE_GUARD_SHRINK_MULT,
@@ -29,6 +30,7 @@ import {
   HELLFIRE_TICK_SEC,
   HELLFIRE_WALL_BURN_SEC,
   HELLFIRE_WALL_TICK_SEC,
+  SIPHON_ATTACK_SIZE_PER_STACK,
   SIPHON_BEAM_HEAL,
   SIPHON_COOLDOWN_SEC,
   SIPHON_GROWTH_PER_STACK,
@@ -38,6 +40,7 @@ import {
   SIPHON_RANGE,
   SIPHON_STANDARD_MAX_HP,
 } from './constants/demzo_skills';
+import { getCourtBounds } from '../deathmatch';
 import { CAT_YARN_PATCH_LOB_DURATION_SEC } from './constants/cat_skills';
 import { SKULL_BURN_SEC } from './constants/skelly_belly_skills';
 import type { GameSimulation } from '../simulation';
@@ -49,14 +52,25 @@ import { closestPointOnSunray, fighterSunrayBeam, type SunrayBeam, type SunrayCo
 export const DEMZO_MOUTH_LOCAL_Y = 0.95;
 export const DEMZO_MOUTH_LOCAL_Z = 0.32;
 
-/** Q: Ember Toss */
+/** Q: Ember Toss (1.00x base radius, scaled +3% per Soul Siphon stack up to 1.60x, clamped inside active court bounds) */
 function fireEmber(fighter: FighterState, sim: GameSimulation): void {
   if (fighter.demzoGulpingSunray) return;
+  const scale = siphonAttackSizeScale(fighter.siphonStacks);
+  const radius = demzoEmberRadius(fighter.siphonStacks);
+  const bounds = getCourtBounds(sim.getState());
+  const nextHand = fighter.throwHand === 1 ? -1 : 1;
+  const rawX = fighter.x + nextHand * 0.16;
+  const spawnX = Math.max(bounds.minX + radius, Math.min(bounds.maxX - radius, rawX));
+  const rawZ = fighter.z + fighter.facingZ * (fighter.radius + radius + 0.12);
+  const spawnZ = Math.max(bounds.minZ + radius, Math.min(bounds.maxZ - radius, rawZ));
   sim.spawnProjectile(fighter, {
     visualType: 'demzo_ember',
     damage: STANDARD_ATTACK_DAMAGE,
     speed: STANDARD_ATTACK_SPEED,
-    radius: STANDARD_ATTACK_RADIUS,
+    radius,
+    attackScale: scale,
+    spawnX,
+    spawnZ,
   });
 }
 
@@ -67,6 +81,33 @@ function canCastEmber(fighter: FighterState): boolean {
 /** Visual + hitbox scale for a number of eaten souls (1.0 .. 3.0 at 20 souls) */
 export function siphonScale(stacks: number): number {
   return 1 + SIPHON_GROWTH_PER_STACK * Math.min(SIPHON_MAX_STACKS, stacks);
+}
+
+/**
+ * Attack size/radius multiplier for ALL Demzo attacks (Ember Toss Q and Hellfire Firestorm E)
+ * from Soul Siphon stacks: `1 + 0.03 * Math.min(souls, SIPHON_MAX_STACKS)` (1.00x .. 1.60x).
+ */
+export function siphonAttackSizeScale(stacks: number): number {
+  return 1 + SIPHON_ATTACK_SIZE_PER_STACK * Math.min(SIPHON_MAX_STACKS, Math.max(0, stacks));
+}
+
+/** Scaled Ember Toss (Q) hitbox & visual radius for `stacks` Soul Siphon stacks (1.00x .. 1.60x) */
+export function demzoEmberRadius(stacks: number): number {
+  return STANDARD_ATTACK_RADIUS * siphonAttackSizeScale(stacks);
+}
+
+/** Scaled Hellfire Firestorm (E) column dimensions for `stacks` Soul Siphon stacks (0.90x base * (1 + 0.03 * stacks)) */
+export function demzoHellfireDimensions(stacks: number): {
+  halfDepth: number;
+  startHalfWidth: number;
+  endHalfWidth: number;
+} {
+  const scale = siphonAttackSizeScale(stacks);
+  return {
+    halfDepth: HELLFIRE_HALF_DEPTH * scale,
+    startHalfWidth: HELLFIRE_START_HALF_WIDTH * scale,
+    endHalfWidth: HELLFIRE_END_HALF_WIDTH * scale,
+  };
 }
 
 /**
@@ -385,20 +426,27 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
 function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.demzoHellfireCastTimer > 0 || fighter.demzoGulpingSunray) return false;
   fighter.demzoHellfireCastTimer = HELLFIRE_CAST_SEC;
-  // The fan is centered on Demzo but kept far enough in that it still fits on court
-  // once fully spread
-  const playerMaxX = sim.getCourt().playerMaxX;
-  const spreadMargin = Math.max(0, playerMaxX - HELLFIRE_END_SPACING);
+  const scale = siphonAttackSizeScale(fighter.siphonStacks);
+  const dims = demzoHellfireDimensions(fighter.siphonStacks);
+  const bounds = getCourtBounds(sim.getState());
+  const halfDepth = Math.min(dims.halfDepth, bounds.halfLength - 0.1);
+  const startHalfWidth = Math.min(dims.startHalfWidth, bounds.halfWidth - 0.05);
+  // The fan is centered on Demzo but kept far enough in that it still fits inside active court bounds
+  const spreadMargin = Math.max(0, bounds.halfWidth - HELLFIRE_END_SPACING - dims.endHalfWidth);
   const centerX = Math.max(-spreadMargin, Math.min(spreadMargin, fighter.x));
+  const rawSpawnZ = fighter.z + fighter.facingZ * HELLFIRE_START_OFFSET;
+  const spawnZ = Math.max(bounds.minZ + halfDepth, Math.min(bounds.maxZ - halfDepth, rawSpawnZ));
   for (const lane of [0, -1, 1]) {
+    const rawColX = centerX + lane * HELLFIRE_START_SPACING;
+    const spawnX = Math.max(bounds.minX + startHalfWidth, Math.min(bounds.maxX - startHalfWidth, rawColX));
     const column = sim.spawnProjectile(fighter, {
-      offsetX: centerX + lane * HELLFIRE_START_SPACING - fighter.x,
+      spawnX,
+      spawnZ,
       vx: 0,
       speed: HELLFIRE_SPEED,
-      radius: HELLFIRE_HALF_DEPTH,
-      // The firestorm starts at Demzo's base, not out in front of him
-      forwardOffset: HELLFIRE_START_OFFSET,
-      halfWidth: HELLFIRE_START_HALF_WIDTH,
+      radius: halfDepth,
+      halfWidth: startHalfWidth,
+      attackScale: scale,
       damage: HELLFIRE_TICK_DAMAGE,
       damageType: 'burn',
       visualType: 'demzo_hellfire',
@@ -449,7 +497,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     name: 'Ember Toss',
     attackType: 'projectile',
     shortLabel: 'Ember',
-    description: `Throws a burning ember (${STANDARD_ATTACK_DAMAGE} dmg). ${DEMZO_EMBER_COOLDOWN_SEC}s cooldown.`,
+    description: `Throws a burning ember (${STANDARD_ATTACK_DAMAGE} dmg; grows +${Math.round(SIPHON_ATTACK_SIZE_PER_STACK * 100)}% per Soul Siphon stack, up to ${Math.round((1 + SIPHON_ATTACK_SIZE_PER_STACK * SIPHON_MAX_STACKS) * 100)}%). ${DEMZO_EMBER_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: fireEmber,
   canPrimary: canCastEmber,
@@ -460,7 +508,7 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
     shortLabel: 'SOUL',
     icon: '👻',
     description:
-      `Arm it (press again to unarm; nothing is spent): it waits until something is in reach, then stretchy arms eat the nearest enemy projectile, skeleton, or airborne Cat Yarnball within ${SIPHON_RANGE} units of you on your half (Standard: arms itself and fires within ${SIPHON_AUTO_RANGE} units) (+${SIPHON_HEAL} HP and +${Math.round(SIPHON_GROWTH_PER_STACK * 100)}% size, up to ${SIPHON_MAX_STACKS} souls); skeletons ascend immediately without leaving a Skull Marker, and eating a Yarnball removes it before it lands. A landed Yarn Patch cannot be eaten. Or physically grab an active Sunray within that reach and put it in your mouth—rooting Demzo until the beam ends or he is interrupted while granting 1 Soul and ${SIPHON_BEAM_HEAL} HP per ${SUNRAY_TICK_SEC}s tick (0 beam damage), then ${DEMZO_DIGEST_SEC}s digesting (you move and cast normally; only Soul Siphon waits). ${SIPHON_COOLDOWN_SEC}s cooldown once digestion ends.`,
+      `Arm it (press again to unarm; nothing is spent): it waits until something is in reach, then stretchy arms eat the nearest enemy projectile, skeleton, or airborne Cat Yarnball within ${SIPHON_RANGE} units of you on your half (Standard: arms itself and fires within ${SIPHON_AUTO_RANGE} units) (+${SIPHON_HEAL} HP, +${Math.round(SIPHON_GROWTH_PER_STACK * 100)}% body size, and +${Math.round(SIPHON_ATTACK_SIZE_PER_STACK * 100)}% size on Ember Toss and Hellfire Firestorm per soul, up to ${SIPHON_MAX_STACKS} souls); skeletons ascend immediately without leaving a Skull Marker, and eating a Yarnball removes it before it lands. A landed Yarn Patch cannot be eaten. Or physically grab an active Sunray within that reach and put it in your mouth—rooting Demzo until the beam ends or he is interrupted while granting 1 Soul and ${SIPHON_BEAM_HEAL} HP per ${SUNRAY_TICK_SEC}s tick (0 beam damage), then ${DEMZO_DIGEST_SEC}s digesting (you move and cast normally; only Soul Siphon waits). ${SIPHON_COOLDOWN_SEC}s cooldown once digestion ends.`,
     maxCooldown: SIPHON_COOLDOWN_SEC,
     cooldownOnEnd: true,
     castGate: siphonGate,
