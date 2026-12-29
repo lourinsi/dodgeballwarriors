@@ -264,7 +264,7 @@ Everything else (how it works, the difficulty model, every option) is in **[AI t
 npm run skills
 ```
 
-For each game mode it prints three tables (basic attacks, defenses and utility, ultimates) for every difficulty on its own (Chill, Normal, Sweaty, Perfect: every column, POINTS included), then the same three tables for all difficulties together, every skill's points by difficulty, and every blocking skill's BLKS/G by difficulty. The full run (both modes, every difficulty) takes about 4 minutes with the trained AI; one slice is much quicker:
+For each game mode it prints three tables (basic attacks, defenses and utility, ultimates) for every difficulty on its own (Chill, Normal, Sweaty, Perfect: every column, POINTS included), then the same three tables for all difficulties together, every skill's points by difficulty, and every blocking skill's BLKS/G by difficulty. Under them, the DIAGNOSTICS tables break the multi-part skills down by difficulty: Sun's orbs, Skelly Belly's balls, Skeletons and skulls, Demzo's stacks and Firestorm, God's Knight's sword with and without God's Hand, Witch's damage in and out of Ritual, Boar's armor and Rage, and what Flick and Cat Leap lead to. `--help` explains each column. The full run (both modes, every difficulty) takes about 4 minutes with the trained AI; one slice is much quicker:
 
 | Command | What it does |
 |---|---|

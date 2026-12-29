@@ -17,6 +17,9 @@
  *
  * Every warrior fights every other warrior; both fighters use the same difficulty. Every
  * number is reported per mode and per difficulty, then for all chosen difficulties together.
+ *
+ * Under the tables, the DIAGNOSTICS blocks (DIAG_TABLES) break the multi-part skills down. They
+ * only read the matches: nothing in them changes a match or a number of the main tables.
  */
 import { writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -27,7 +30,7 @@ import { computeAiInput, computeHeuristicAiInput } from '../src/engine/ai';
 import { hasTrainedPolicyWeights, loadTrainedWeights, quietTrainedWeightsNotes } from '../src/engine/ai/policyNet';
 import { COUNTDOWN_SEC, MATCH_DURATION_SEC, SIMULATION_STEP_SEC } from '../src/engine/constants';
 import { GameSimulation } from '../src/engine/simulation';
-import { isBoarRageDashing } from '../src/engine/warriors/boar';
+import { isBoarRageDashing, isBoarRaging } from '../src/engine/warriors/boar';
 import { createEmptyPlayerInput } from '../src/engine/types';
 import type {
   AiDifficulty,
@@ -38,6 +41,7 @@ import type {
   Projectile,
   SimEvent,
   Skeleton,
+  SkullMarker,
   Team,
   Winion,
 } from '../src/engine/types';
@@ -85,7 +89,7 @@ interface SkillOptions {
 
 const defaultThreads = () => Math.max(1, Math.min(16, availableParallelism() - 1));
 
-const HELP = `
+export const helpText = (): string => `
 Skill report: what every skill does in a match, and how many points of win rate it is
 worth. Full matches on the real engine + AI, no rendering (like npm run sim).
 
@@ -123,6 +127,10 @@ What the columns mean (per game, from the matches where nothing is switched off)
 Every mode gets one set of tables per difficulty (each stat, POINTS included, for that
 difficulty alone), then, with more than one difficulty, the same tables for all of them
 together, POINTS by difficulty and BLKS/G by difficulty.
+
+Below them, the DIAGNOSTICS tables break the multi-part skills down, one row per difficulty.
+"·" = it never happened, "—" = not measured.
+${diagnosticsHelp()}
 
 Switching a skill off: Q never throws (in Auto that also stops the throws other skills ride
 on: Speed of Sound bolts, raging boulders), W never casts (Boar starts without his Iron
@@ -336,7 +344,7 @@ interface SkillTally {
   sunrayHits: number;
 }
 
-type TeamTallies = Record<Slot, SkillTally>;
+export type TeamTallies = Record<Slot, SkillTally>;
 
 const emptyTally = (): SkillTally => ({
   casts: 0,
@@ -356,15 +364,137 @@ const emptyTally = (): SkillTally => ({
 });
 const emptyTeam = (): TeamTallies => ({ q: emptyTally(), w: emptyTally(), e: emptyTally() });
 
+/**
+ * One fighter's sub-mechanics over one match, for the DIAGNOSTICS tables (DIAG_TABLES). Counted beside
+ * the SkillTally numbers, never into them. Only plain totals: matches are added up key by key.
+ */
+export interface DiagTally {
+  /** Skelly Belly: Skeleton Balls that hit the opponent themselves, and the damage of those hits */
+  ballHits: number;
+  ballDamage: number;
+  /** ...the first-life Skeletons they burst into, those that struck the opponent, and their damage */
+  ballSkeletons: number;
+  ballSkeletonsHit: number;
+  ballSkeletonDamage: number;
+  /** ...those of them out of a ball that hit the opponent */
+  onHitSkeletons: number;
+  /** Skull Markers dropped, and those of them out of a ball shattering on a back wall */
+  skulls: number;
+  backWallSkulls: number;
+  /** Bone Walls broken by enemy hits / that ran out of time */
+  wallsBroken: number;
+  wallsExpired: number;
+  /** Bone Wall Skeletons, those that struck the opponent, and their damage */
+  wallSkeletons: number;
+  wallSkeletonsHit: number;
+  wallSkeletonDamage: number;
+  /** Skulls Requiem revived, those Skeletons that struck the opponent, and their damage */
+  revivedSkeletons: number;
+  revivedSkeletonsHit: number;
+  revivedSkeletonDamage: number;
+  /** Skeletons Requiem made without a skull (out of a standing Bone Wall), and their damage */
+  poppedSkeletons: number;
+  poppedSkeletonsHit: number;
+  poppedSkeletonDamage: number;
+  /** Demzo: Q and E casts, his Soul Siphon stacks at each of them (summed), and at the match's end */
+  stackCasts: number;
+  castStacks: number;
+  endStacks: number;
+  /** Hellfire Firestorm's contact ticks on the opponent, and the casts that landed 2 or more */
+  hellfireTicks: number;
+  hellfireMultiCasts: number;
+  /** HP the opponent took off this fighter */
+  damageTaken: number;
+  /** God's Knight: Sacred Sword hits and contact ticks on the opponent; walls, Winions and Skeletons it hit */
+  swordTicks: number;
+  swordObjects: number;
+  /** Divine Aegis / Flick: shots sent back, and those that then hit the opponent */
+  reflects: number;
+  reflectHits: number;
+  /** Witch: ticks played, those with her Ritual Circle up, damage of shots fired under it, HP it drained */
+  liveTicks: number;
+  ritualTicks: number;
+  ritualHexDamage: number;
+  ritualEyeballDamage: number;
+  ritualHpPaid: number;
+  /** Boar: Iron Hide armor put on, and enemy damage it soaked */
+  hideGranted: number;
+  hideAbsorbed: number;
+  /** Rage: shots (and brawls) of it that hit the opponent, and damage that landed on him while raging */
+  rageHits: number;
+  rageTaken: number;
+  /** Cat: Q / W damage on an opponent tangled in her Cat Leap's Yarn Patch */
+  tangledDamage: number;
+}
+
+const emptyDiag = (): DiagTally => ({
+  ballHits: 0,
+  ballDamage: 0,
+  ballSkeletons: 0,
+  ballSkeletonsHit: 0,
+  ballSkeletonDamage: 0,
+  onHitSkeletons: 0,
+  skulls: 0,
+  backWallSkulls: 0,
+  wallsBroken: 0,
+  wallsExpired: 0,
+  wallSkeletons: 0,
+  wallSkeletonsHit: 0,
+  wallSkeletonDamage: 0,
+  revivedSkeletons: 0,
+  revivedSkeletonsHit: 0,
+  revivedSkeletonDamage: 0,
+  poppedSkeletons: 0,
+  poppedSkeletonsHit: 0,
+  poppedSkeletonDamage: 0,
+  stackCasts: 0,
+  castStacks: 0,
+  endStacks: 0,
+  hellfireTicks: 0,
+  hellfireMultiCasts: 0,
+  damageTaken: 0,
+  swordTicks: 0,
+  swordObjects: 0,
+  reflects: 0,
+  reflectHits: 0,
+  liveTicks: 0,
+  ritualTicks: 0,
+  ritualHexDamage: 0,
+  ritualEyeballDamage: 0,
+  ritualHpPaid: 0,
+  hideGranted: 0,
+  hideAbsorbed: 0,
+  rageHits: 0,
+  rageTaken: 0,
+  tangledDamage: 0,
+});
+
+/** Adds one tally's totals onto another, key by key */
+function addTally<T extends { [K in keyof T]: number }>(total: T, tally: T): void {
+  for (const key of Object.keys(total) as (keyof T)[]) total[key] = (total[key] + tally[key]) as T[keyof T];
+}
+
+/** Where a Skeleton came from: the DiagTally counters it adds to */
+type SkeletonOrigin = 'ballSkeleton' | 'wallSkeleton' | 'revivedSkeleton' | 'poppedSkeleton';
+
 /** Which fighter's which skill */
 interface Credit {
   team: Team;
   slot: Slot;
 }
 
-/** The unchanged match being recorded (null while a replay with a skill off plays) */
+/** The match being recorded (null while one that is not plays: see isRecorded) */
 interface Recorder {
   tallies: [TeamTallies, TeamTallies];
+  diag: [DiagTally, DiagTally];
+  /** Every Skeleton by its id: where it came from, and whether it has struck the opponent */
+  skeletons: Map<number, { origin: SkeletonOrigin; struck: boolean }>;
+  /** The Hellfire Firestorm being cast (its columns appear just before its cast is noted) */
+  firestorm: [{ ticks: number } | null, { ticks: number } | null];
+  /** Each fighter's Iron Hide armor when the last step ended */
+  hideArmor: [number, number];
+  /** The match's tick when the last step ended (an impact freeze doesn't advance it) */
+  tick: number;
   /** The current cast of each skill has dealt damage */
   landed: [Record<Slot, boolean>, Record<Slot, boolean>];
   /** A cast of each skill is open (counted into castsHit when the next one starts) */
@@ -390,12 +520,27 @@ let throwSlot: 'q' | 'w' | null = null;
 let inSunrayFighterTick = false;
 /** Skeleton Balls (Skelly Belly Q) whose skeleton has struck the opponent: a hit for that shot */
 const skeletonBallHits = new Set<number>();
+/** Diagnostics: shots sent back that have hit since they last were */
+const returnedHits = new WeakSet<Projectile>();
+/** Diagnostics: Hex Bolts and eyeballs fired while the Witch's Ritual Circle was up */
+const ritualShots = new WeakSet<Projectile>();
+/** Diagnostics: Hellfire column -> its cast */
+const firestormOf = new WeakMap<Projectile, { ticks: number }>();
+/** Diagnostics: Sacred Sword -> the last Bone Wall it hit */
+const swordWall = new WeakMap<Projectile, number>();
+/** Diagnostics: the wall a Skeleton Ball is shattering on right now */
+let shatteringOn: 'back' | 'side' | null = null;
 
 const flagRow = (): Record<Slot, boolean> => ({ q: false, w: false, e: false });
 
 function newRecorder(): Recorder {
   return {
     tallies: [emptyTeam(), emptyTeam()],
+    diag: [emptyDiag(), emptyDiag()],
+    skeletons: new Map(),
+    firestorm: [null, null],
+    hideArmor: [0, 0],
+    tick: 0,
     landed: [flagRow(), flagRow()],
     open: [flagRow(), flagRow()],
     unattributed: 0,
@@ -416,6 +561,9 @@ function closeCast(team: Team, slot: Slot): void {
 }
 
 const otherTeam = (team: Team): Team => (team === 0 ? 1 : 0);
+const warriorIn = (sim: GameSimulation, team: Team): string => sim.getState().fighters[team].warriorId;
+/** Everything enemy damage can take off a fighter: HP and Boar's armor layers */
+const toughness = (f: FighterState): number => f.hp + f.hideArmor + f.boarRageShield;
 
 /** The skill a fresh projectile belongs to */
 function slotOfShot(fighter: FighterState, proj: Projectile): Slot {
@@ -485,6 +633,13 @@ function installHooks(): void {
         shotOf.set(proj, credit);
         rec.tallies[credit.team][credit.slot].shots += 1;
         if (proj.isCounterOrb) rec.tallies[credit.team][credit.slot].counterOrbsFired += 1;
+        if (fighter.witchRitualActive) ritualShots.add(proj);
+        if (proj.visualType === 'demzo_ember') noteStacks(fighter);
+        if (proj.visualType === 'demzo_hellfire') {
+          // Its three columns are one cast
+          const cast = (rec.firestorm[fighter.team] ??= { ticks: 0 });
+          firestormOf.set(proj, cast);
+        }
       }
       return proj;
     },
@@ -498,6 +653,7 @@ function installHooks(): void {
       if (rec && proj?.visualType === 'winion_eyeball') {
         shotOf.set(proj, { team: winion.ownerTeam, slot: 'w' });
         rec.tallies[winion.ownerTeam].w.shots += 1;
+        if (this.getState().fighters[winion.ownerTeam].witchRitualActive) ritualShots.add(proj);
       }
       return result;
     },
@@ -525,15 +681,22 @@ function installHooks(): void {
           shotOf.set(proj, { team: defender.team, slot });
           returned.add(proj);
           rec.tallies[defender.team][slot].blocks += 1;
+          returnedHits.delete(proj);
+          if (slot === 'w') rec.diag[defender.team].reflects += 1;
         }
         return result;
       },
     );
   }
   hook('dealDamage', (original) =>
-    function (this: GameSimulation, attacker: FighterState, ...rest: unknown[]) {
-      const dealt = original.call(this, attacker, ...rest) as number;
+    function (this: GameSimulation, attacker: FighterState, target: FighterState, ...rest: unknown[]) {
+      const raging = rec !== null && isBoarRaging(target);
+      const before = raging ? toughness(target) : 0;
+      const dealt = original.call(this, attacker, target, ...rest) as number;
       if (rec) {
+        const taken = rec.diag[target.team];
+        taken.damageTaken += dealt;
+        if (raging) taken.rageTaken += before - toughness(target);
         if (source && source.team === attacker.team) {
           creditDamage(source, dealt);
           if (inSunrayFighterTick && source.slot === 'e') {
@@ -552,6 +715,7 @@ function installHooks(): void {
       const credit = rec ? creditOfShot(proj) : null;
       if (rec) {
         if (credit) {
+          noteShotHit(this, proj, target, credit, unclaimed);
           creditDamage(credit, unclaimed);
           if (proj.isCounterOrb && !returned.has(proj)) {
             rec.tallies[credit.team][credit.slot].counterOrbDamage += unclaimed;
@@ -643,6 +807,9 @@ function installHooks(): void {
           const lost = hp - target.hp;
           if (attacker.warriorId === 'boar') creditDamage({ team: attacker.team, slot: 'e' }, lost);
           else rec.unattributed += lost;
+          rec.diag[attacker.team].rageHits += 1;
+          rec.diag[target.team].damageTaken += lost;
+          rec.diag[target.team].rageTaken += lost;
         }
       }
       return result;
@@ -657,7 +824,78 @@ function installHooks(): void {
         skeletonBallHits.add(skel.sourceProjId);
         rec.tallies[owner.team].q.shotsHit += 1;
       }
-      return within(original, this, [owner, target, skel, ...rest], credit);
+      // (read first: its last hit crumbles it)
+      const known = rec?.skeletons.get(skel.id);
+      const damageBefore = rec ? rec.tallies[credit.team][credit.slot].damage : 0;
+      const result = within(original, this, [owner, target, skel, ...rest], credit);
+      if (rec && known) {
+        const diag = rec.diag[owner.team];
+        diag[`${known.origin}Damage`] += rec.tallies[credit.team][credit.slot].damage - damageBefore;
+        if (!known.struck) diag[`${known.origin}sHit`] += 1;
+        known.struck = true;
+      }
+      return result;
+    },
+  );
+  // Diagnostics: every Skeleton is made here, for its skill and (E) from a skull or without one
+  hook('spawnSkeleton', (original) =>
+    function (this: GameSimulation, ownerSlot: number, ...rest: unknown[]) {
+      const skel = original.call(this, ownerSlot, ...rest) as Skeleton;
+      if (rec) {
+        const diag = rec.diag[skel.ownerTeam];
+        const origin: SkeletonOrigin =
+          skel.sourceSlot === 'q'
+            ? 'ballSkeleton'
+            : skel.sourceSlot === 'w'
+              ? 'wallSkeleton'
+              : skel.revived && !skel.noSkull
+                ? 'revivedSkeleton'
+                : 'poppedSkeleton';
+        rec.skeletons.set(skel.id, { origin, struck: false });
+        diag[`${origin}s`] += 1;
+        // Its ball is in the set already only if the ball itself hit (its Skeleton has yet to strike)
+        if (origin === 'ballSkeleton' && skeletonBallHits.has(skel.sourceProjId)) diag.onHitSkeletons += 1;
+      }
+      return skel;
+    },
+  );
+  hook('shatterSkeletonBall', (original) =>
+    function (this: GameSimulation, proj: Projectile, wall: 'back' | 'side', ...rest: unknown[]) {
+      shatteringOn = wall;
+      try {
+        return original.call(this, proj, wall, ...rest);
+      } finally {
+        shatteringOn = null;
+      }
+    },
+  );
+  // Every Skull Marker drop comes through here (null: the skull cap sent it straight to heaven)
+  hook('bounceSkullMarker', (original) =>
+    function (this: GameSimulation, ...args: unknown[]) {
+      const skull = original.apply(this, args) as SkullMarker | null;
+      if (rec && skull) {
+        rec.diag[skull.ownerTeam].skulls += 1;
+        if (shatteringOn === 'back') rec.diag[skull.ownerTeam].backWallSkulls += 1;
+      }
+      return skull;
+    },
+  );
+  // A Sacred Sword kills each Winion and Skeleton it touches, so each touch is one of them hit
+  hook('projectileTouches', (original) =>
+    function (this: GameSimulation, proj: Projectile, ...rest: unknown[]) {
+      const touches = original.call(this, proj, ...rest) as boolean;
+      if (rec && touches && proj.isSword && !returned.has(proj)) rec.diag[proj.ownerTeam].swordObjects += 1;
+      return touches;
+    },
+  );
+  // Iron Hide going on: a fresh one is full, one taken off (Classic) goes back on with what it had left
+  hook('notifyHide', (original) =>
+    function (this: GameSimulation, fighter: FighterState, on: boolean, ...rest: unknown[]) {
+      if (rec && on) {
+        rec.diag[fighter.team].hideGranted += Math.max(0, fighter.hideArmor - rec.hideArmor[fighter.team]);
+        rec.hideArmor[fighter.team] = fighter.hideArmor;
+      }
+      return original.call(this, fighter, on, ...rest);
     },
   );
   hook('noteSkillCast', (original) =>
@@ -666,10 +904,54 @@ function installHooks(): void {
         closeCast(fighter.team, slot);
         rec.tallies[fighter.team][slot].casts += 1;
         rec.open[fighter.team][slot] = true;
+        if (slot === 'e' && fighter.warriorId === 'demzo') {
+          noteStacks(fighter);
+          rec.firestorm[fighter.team] = null;
+        }
       }
       return original.call(this, fighter, slot, ...rest);
     },
   );
+}
+
+/** Diagnostics: a Q or E cast of Demzo's, at the Soul Siphon stacks he has right now */
+function noteStacks(demzo: FighterState): void {
+  if (!rec) return;
+  rec.diag[demzo.team].stackCasts += 1;
+  rec.diag[demzo.team].castStacks += demzo.siphonStacks;
+}
+
+/** Diagnostics: a shot of `credit`'s skill lands on the opponent for `damage` HP (before `touched` marks it) */
+function noteShotHit(sim: GameSimulation, proj: Projectile, target: FighterState, credit: Credit, damage: number): void {
+  if (!rec) return;
+  const diag = rec.diag[credit.team];
+  const warrior = warriorIn(sim, credit.team);
+  if (returned.has(proj)) {
+    if (returnedHits.has(proj)) return;
+    returnedHits.add(proj);
+    // (an Aegis's or a Flick's, else a Rage dash's)
+    if (credit.slot === 'w') diag.reflectHits += 1;
+    else diag.rageHits += 1;
+    return;
+  }
+  const first = !touched.has(proj);
+  if (proj.isSkeletonBall) {
+    if (first) diag.ballHits += 1;
+    diag.ballDamage += damage;
+  }
+  if (proj.isSword) diag.swordTicks += 1;
+  const cast = firestormOf.get(proj);
+  if (cast) {
+    cast.ticks += 1;
+    diag.hellfireTicks += 1;
+    if (cast.ticks === 2) diag.hellfireMultiCasts += 1;
+  }
+  if (ritualShots.has(proj)) {
+    if (credit.slot === 'q') diag.ritualHexDamage += damage;
+    else diag.ritualEyeballDamage += damage;
+  }
+  if (first && warrior === 'boar' && credit.slot === 'e') diag.rageHits += 1;
+  if (warrior === 'cat' && credit.slot !== 'e' && target.yarnTangled) diag.tangledDamage += damage;
 }
 
 /** Soaks, heals, HP costs and the stops the engine only announces as events */
@@ -679,6 +961,7 @@ function recordEvent(event: SimEvent, warriors: readonly [string, string]): void
   switch (event.type) {
     case 'hide_armor':
       t[event.team].w.hp += event.absorbed;
+      rec.diag[event.team].hideAbsorbed += event.absorbed;
       break;
     case 'rage_shield':
       t[event.team].e.hp += event.absorbed;
@@ -701,6 +984,7 @@ function recordEvent(event: SimEvent, warriors: readonly [string, string]): void
       break;
     case 'hp_cost':
       t[event.team][event.label === 'RITUAL' ? 'e' : 'w'].hp -= event.amount;
+      if (event.label === 'RITUAL') rec.diag[event.team].ritualHpPaid += event.amount;
       break;
     case 'wind_burn': {
       // `team` owns what burned up: the Sun is the other side. A Skeleton Ball the wind burns away
@@ -719,6 +1003,7 @@ function recordEvent(event: SimEvent, warriors: readonly [string, string]): void
     case 'bone_wall_break':
       // The hit that broke it (a wall that just ran out of time stopped nothing more)
       if (!event.expired) t[event.team].w.blocks += 1;
+      rec.diag[event.team][event.expired ? 'wallsExpired' : 'wallsBroken'] += 1;
       break;
     // (A Skeleton Ball's 'skelly_ball_land' counts no block: a Solar Wind's burn counts on its
     // 'wind_burn', a Bone Wall, a Mr. Eyeball and a Soul Siphon on their own events, and a Divine Aegis
@@ -753,9 +1038,96 @@ function recordEvent(event: SimEvent, warriors: readonly [string, string]): void
 interface MatchResult {
   index: number;
   winner: Team | 'draw';
-  /** Per team, per skill (unchanged matches only) */
+  /** Per team, per skill (recorded matches only: see isRecorded) */
   tallies: [TeamTallies, TeamTallies] | null;
+  /** Per team, the sub-mechanics (recorded matches only) */
+  diag: [DiagTally, DiagTally] | null;
+  /** (unchanged matches only) */
   unattributed: number;
+}
+
+/**
+ * The matches whose hits are counted: every unchanged one, and the replays of God's Knight without
+ * God's Hand (SWD-EOFF% alone reads those; no main-table number does)
+ */
+function isRecorded(job: MatchJob): boolean {
+  return job.off === null || (job.off.slot === 'e' && job.warriors[job.off.team] === 'gods_knight');
+}
+
+/** The numbers of a match being recorded: `afterStep` after each of its steps, `finish` once it is over */
+export interface MatchRecording {
+  afterStep(): void;
+  finish(): { tallies: [TeamTallies, TeamTallies]; diag: [DiagTally, DiagTally]; unattributed: number };
+}
+
+/** Starts counting `sim`'s match from where it stands (one match at a time; it takes the match's events) */
+export function startRecording(sim: GameSimulation): MatchRecording {
+  installHooks();
+  stopRecording();
+  skeletonBallHits.clear();
+  const recorder = newRecorder();
+  rec = recorder;
+  const start = sim.getState();
+  const warriors: [string, string] = [start.fighters[0].warriorId, start.fighters[1].warriorId];
+  recorder.tick = start.tick;
+  // Held W skills (they go up and wait for a hit) are counted each time they go up (an armed Quick
+  // Step that goes off is down again at once: one arm, one cast)
+  const armed = (f: FighterState) =>
+    f.gkShieldUp || f.tentacleFlickArmed || f.sunWindArmed || f.quickStepArmed || f.hideState === 'up';
+  const wasArmed = start.fighters.map(armed);
+  for (const team of [0, 1] as const) {
+    const fighter = start.fighters[team];
+    recorder.hideArmor[team] = fighter.hideArmor;
+    // Iron Hide is on from the start
+    if (fighter.hideState === 'up') recorder.diag[team].hideGranted += fighter.hideArmor;
+  }
+  return {
+    afterStep() {
+      for (const event of sim.drainEvents()) recordEvent(event, warriors);
+      recorder.unattributed += unclaimed;
+      unclaimed = 0;
+      const state = sim.getState();
+      const live = state.tick > recorder.tick;
+      recorder.tick = state.tick;
+      for (const team of [0, 1] as const) {
+        const fighter = state.fighters[team];
+        const diag = recorder.diag[team];
+        const up = armed(fighter);
+        if (up && !wasArmed[team]) recorder.tallies[team].w.arms += 1;
+        wasArmed[team] = up;
+        recorder.hideArmor[team] = fighter.hideArmor;
+        if (live) {
+          diag.liveTicks += 1;
+          if (fighter.witchRitualActive) diag.ritualTicks += 1;
+        }
+      }
+      // Each Bone Wall a Sacred Sword hit: it sticks in it, or cuts on through
+      for (const proj of state.projectiles) {
+        if (!proj.isSword || returned.has(proj)) continue;
+        const wallId = proj.stuckWallId ?? proj.boneWallPassedId;
+        if (wallId === undefined || swordWall.get(proj) === wallId) continue;
+        swordWall.set(proj, wallId);
+        recorder.diag[proj.ownerTeam].swordObjects += 1;
+      }
+    },
+    finish() {
+      for (const team of [0, 1] as const) {
+        for (const slot of SLOTS) closeCast(team, slot);
+        recorder.diag[team].endStacks += sim.getState().fighters[team].siphonStacks;
+      }
+      stopRecording();
+      return { tallies: recorder.tallies, diag: recorder.diag, unattributed: recorder.unattributed };
+    },
+  };
+}
+
+/** Nothing is being recorded any more (nor left half-credited by a match that threw) */
+function stopRecording(): void {
+  rec = null;
+  inSunrayFighterTick = false;
+  shatteringOn = null;
+  source = null;
+  unclaimed = 0;
 }
 
 function aiView(state: Readonly<GameState>, noiseShift: number): Readonly<GameState> {
@@ -801,11 +1173,7 @@ function playMatch(job: MatchJob): MatchResult {
   const { warriors, mode, difficulty, noiseShift, off } = job;
   const aiInput = job.ai === 'scripted' ? computeHeuristicAiInput : computeAiInput;
   const undo = switchOff(job);
-  rec = off === null ? newRecorder() : null;
-  unclaimed = 0;
-  source = null;
-  inSunrayFighterTick = false;
-  skeletonBallHits.clear();
+  stopRecording();
   try {
     const sim = new GameSimulation(warriors);
     sim.reset(warriors, 'countdown', mode);
@@ -822,11 +1190,7 @@ function playMatch(job: MatchJob): MatchResult {
     }
     const maxSteps = Math.ceil(((COUNTDOWN_SEC + MATCH_DURATION_SEC) / SIMULATION_STEP_SEC) * 4);
     let steps = 0;
-    // Held W skills (they go up and wait for a hit) are counted each time they go up (an armed Quick
-    // Step that goes off is down again at once: one arm, one cast)
-    const armed = (f: FighterState) =>
-      f.gkShieldUp || f.tentacleFlickArmed || f.sunWindArmed || f.quickStepArmed || f.hideState === 'up';
-    const wasArmed = sim.getState().fighters.map(armed);
+    const recording = isRecorded(job) ? startRecording(sim) : null;
     while (sim.getState().status === 'playing') {
       if (++steps > maxSteps) throw new Error(`Match #${job.index} (${warriors.join(' vs ')}, ${mode}/${difficulty}) never ended`);
       const live = sim.getState();
@@ -844,32 +1208,20 @@ function playMatch(job: MatchJob): MatchResult {
         }
       }
       sim.stepWithInputs(inputs, SIMULATION_STEP_SEC);
-      const events = sim.drainEvents();
-      if (rec) {
-        for (const event of events) recordEvent(event, warriors);
-        rec.unattributed += unclaimed;
-        unclaimed = 0;
-        for (const team of [0, 1] as const) {
-          const up = armed(sim.getState().fighters[team]);
-          if (up && !wasArmed[team]) rec.tallies[team].w.arms += 1;
-          wasArmed[team] = up;
-        }
-      }
+      if (recording) recording.afterStep();
+      else sim.drainEvents();
     }
-    const end = sim.getState();
-    if (rec) for (const team of [0, 1] as const) for (const slot of SLOTS) closeCast(team, slot);
+    const recorded = recording?.finish();
     return {
       index: job.index,
-      winner: end.winner ?? 'draw',
-      tallies: rec ? rec.tallies : null,
-      unattributed: rec ? rec.unattributed : 0,
+      winner: sim.getState().winner ?? 'draw',
+      tallies: recorded?.tallies ?? null,
+      diag: recorded?.diag ?? null,
+      unattributed: off === null && recorded ? recorded.unattributed : 0,
     };
   } finally {
     undo();
-    rec = null;
-    inSunrayFighterTick = false;
-    source = null;
-    unclaimed = 0;
+    stopRecording();
   }
 }
 
@@ -1032,6 +1384,230 @@ function summarize(jobs: MatchJob[], results: MatchResult[], options: SkillOptio
 }
 
 // =====================================================================================
+// Diagnostics: the multi-part skills broken down
+// =====================================================================================
+
+/** One warrior's sub-mechanics in one mode, over one difficulty or all the chosen ones */
+export interface DiagNumbers {
+  /** Unchanged matches this warrior played */
+  games: number;
+  /** The main tables' numbers for its skills */
+  slots: TeamTallies;
+  diag: DiagTally;
+  /** Its Q over the replays without its E (null: none were counted) */
+  qWithoutE: SkillTally | null;
+}
+
+type DiagRow = AiDifficulty | 'all';
+/** By mode, warrior and row (difficulty, or all of them) */
+type DiagSummary = Map<string, DiagNumbers>;
+export const diagKey = (mode: GameplayMode, warriorId: string, row: DiagRow) => `${mode}|${warriorId}|${row}`;
+
+export const emptyDiagNumbers = (): DiagNumbers => ({ games: 0, slots: emptyTeam(), diag: emptyDiag(), qWithoutE: null });
+
+/** Adds one recorded match of a warrior */
+export function addDiagMatch(n: DiagNumbers, slots: TeamTallies, diag: DiagTally): void {
+  n.games += 1;
+  for (const slot of SLOTS) addTally(n.slots[slot], slots[slot]);
+  addTally(n.diag, diag);
+}
+
+/** Adds one recorded replay of it with its E switched off */
+export function addDiagReplayWithoutE(n: DiagNumbers, slots: TeamTallies): void {
+  n.qWithoutE ??= emptyTally();
+  addTally(n.qWithoutE, slots.q);
+}
+
+function summarizeDiagnostics(jobs: MatchJob[], results: MatchResult[]): DiagSummary {
+  const summary: DiagSummary = new Map();
+  const numbersOf = (mode: GameplayMode, warriorId: string, row: DiagRow): DiagNumbers => {
+    const key = diagKey(mode, warriorId, row);
+    let n = summary.get(key);
+    if (!n) summary.set(key, (n = emptyDiagNumbers()));
+    return n;
+  };
+  for (const job of jobs) {
+    const { tallies, diag } = results[job.index - 1];
+    if (!tallies || !diag) continue;
+    for (const row of [job.difficulty, 'all'] as const) {
+      if (job.off !== null) {
+        const team = job.off.team;
+        addDiagReplayWithoutE(numbersOf(job.mode, job.warriors[team], row), tallies[team]);
+        continue;
+      }
+      for (const team of [0, 1] as const) addDiagMatch(numbersOf(job.mode, job.warriors[team], row), tallies[team], diag[team]);
+    }
+  }
+  return summary;
+}
+
+/** One column of a DIAGNOSTICS table: `part` / `whole`, printed as `show` says */
+interface DiagColumn {
+  name: string;
+  /** Its line in --help */
+  help: string;
+  warriorId: string;
+  /** game: a total per game; percent: a share; average: to 0.1; rate: to 0.01 (as RAY H/C) */
+  show: 'game' | 'percent' | 'average' | 'rate';
+  part: (n: DiagNumbers) => number;
+  /** null: not measured in this run */
+  whole: (n: DiagNumbers) => number | null;
+}
+
+interface DiagTable {
+  title: string;
+  note: string;
+  columns: DiagColumn[];
+}
+
+/** Column makers for one warrior's table */
+function columnsFor(warriorId: string) {
+  type Read = (n: DiagNumbers) => number;
+  const column =
+    (show: DiagColumn['show']) =>
+    (name: string, help: string, part: Read, whole: DiagColumn['whole']): DiagColumn => ({ name, help, warriorId, show, part, whole });
+  return {
+    game: (name: string, help: string, total: Read) => column('game')(name, help, total, (n) => n.games),
+    percent: column('percent'),
+    average: column('average'),
+    rate: column('rate'),
+  };
+}
+
+const skelly = columnsFor('skelly_belly');
+const demzo = columnsFor('demzo');
+const godsKnight = columnsFor('gods_knight');
+const witch = columnsFor('witch');
+const boar = columnsFor('boar');
+const hentopius = columnsFor('hentopius');
+const cat = columnsFor('cat');
+
+export const DIAG_TABLES: readonly DiagTable[] = [
+  {
+    title: 'SKELLY BELLY DIAGNOSTICS',
+    note: 'Q ball vs its Skeletons, Bone Wall ends & its Skeletons, Requiem skulls → revives',
+    columns: [
+      skelly.percent('BALL-HIT%', 'Skeleton Balls that hit the opponent themselves (Q HIT% also counts one whose Skeleton struck)', (n) => n.diag.ballHits, (n) => n.slots.q.shots),
+      skelly.game('BALL-DMG/G', "damage of those ball hits (+ QSK-DMG/G = Q's DMG/G)", (n) => n.diag.ballDamage),
+      skelly.game('QSK-SPN/G', 'first-life Skeletons the balls burst into', (n) => n.diag.ballSkeletons),
+      skelly.percent('QSK-HIT%', '...share of them that struck the opponent at least once', (n) => n.diag.ballSkeletonsHit, (n) => n.diag.ballSkeletons),
+      skelly.game('QSK-DMG/G', '...their damage', (n) => n.diag.ballSkeletonDamage),
+      skelly.game('BW-SKL/G', 'back-wall farming: Skull Markers from balls that shattered on a back wall (no Skeleton)', (n) => n.diag.backWallSkulls),
+      skelly.game('OH-SKL/G', 'on-hit: Skeletons from balls that hit the opponent (the rest of QSK-SPN/G: stopped by a guard)', (n) => n.diag.onHitSkeletons),
+      skelly.percent('BW-BRK%', 'Bone Walls broken by enemy hits, of those broken or timed out', (n) => n.diag.wallsBroken, (n) => n.diag.wallsBroken + n.diag.wallsExpired),
+      skelly.game('WSK-SPN/G', 'Skeletons the Bone Walls left behind', (n) => n.diag.wallSkeletons),
+      skelly.percent('WSK-HIT%', '...share of them that struck the opponent', (n) => n.diag.wallSkeletonsHit, (n) => n.diag.wallSkeletons),
+      skelly.game('WSK-DMG/G', '...their damage', (n) => n.diag.wallSkeletonDamage),
+      skelly.game('SKULL/G', 'every Skull Marker dropped (shattered balls and fallen Q Skeletons)', (n) => n.diag.skulls),
+      skelly.game('ESK-REV/G', 'skulls Requiem revived into Skeletons', (n) => n.diag.revivedSkeletons),
+      skelly.percent('ESK-HIT%', '...share of them that struck the opponent', (n) => n.diag.revivedSkeletonsHit, (n) => n.diag.revivedSkeletons),
+      skelly.game('ESK-DMG/G', '...their damage', (n) => n.diag.revivedSkeletonDamage),
+      skelly.game('POP-SPN/G', 'Skeletons Requiem popped out of his standing Bone Wall (no skull used)', (n) => n.diag.poppedSkeletons),
+      skelly.game('POP-DMG/G', "...their damage (+ ESK-DMG/G = Requiem's DMG/G)", (n) => n.diag.poppedSkeletonDamage),
+    ],
+  },
+  {
+    title: 'DEMZO DIAGNOSTICS',
+    note: 'Soul Siphon stacks, Ember Toss, Firestorm ticks/cast & damage taken',
+    columns: [
+      demzo.average('AVG-STK', 'Soul Siphon stacks when he casts Q or E (mean over casts)', (n) => n.diag.castStacks, (n) => n.diag.stackCasts),
+      demzo.average('END-STK', 'Soul Siphon stacks when the match ends', (n) => n.diag.endStacks, (n) => n.games),
+      demzo.percent('Q-HIT%', 'Ember Tosses that hit the opponent', (n) => n.slots.q.shotsHit, (n) => n.slots.q.shots),
+      demzo.game('Q-DMG/G', 'Ember Toss damage', (n) => n.slots.q.damage),
+      demzo.rate('FS-H/C', 'Hellfire Firestorm contact ticks landed per cast (not the burn it leaves)', (n) => n.diag.hellfireTicks, (n) => n.slots.e.casts),
+      demzo.percent('FS-MULT%', 'Firestorm casts that landed 2+ of those ticks', (n) => n.diag.hellfireMultiCasts, (n) => n.slots.e.casts),
+      demzo.game('DMG-TKN/G', 'HP the opponent took off him', (n) => n.diag.damageTaken),
+    ],
+  },
+  {
+    title: "GOD'S KNIGHT DIAGNOSTICS",
+    note: "Sacred Sword on fighters, with vs without God's Hand, & Divine Aegis reflects",
+    columns: [
+      godsKnight.percent('SWD-FHT%', 'Sacred Swords that hit the enemy warrior', (n) => n.slots.q.shotsHit, (n) => n.slots.q.shots),
+      godsKnight.percent('SWD-EOFF%', "the same in the replays with God's Hand switched off (— with --no-worth)", (n) => n.qWithoutE?.shotsHit ?? 0, (n) => n.qWithoutE?.shots ?? null),
+      godsKnight.rate('SWD-TKS/H', 'hits and contact ticks per sword that hit (1.00 = its first hit alone)', (n) => n.diag.swordTicks, (n) => n.slots.q.shotsHit),
+      godsKnight.game('SWD-OBJ/G', 'Bone Walls, Mr. Eyeballs and Skeletons the swords hit (never in HIT%)', (n) => n.diag.swordObjects),
+      godsKnight.game('AEG-REF/G', 'shots the Divine Aegis sent back', (n) => n.diag.reflects),
+      godsKnight.percent('AEG-HIT%', '...share of them that then hit the enemy warrior', (n) => n.diag.reflectHits, (n) => n.diag.reflects),
+      godsKnight.game('AEG-DMG/G', '...their damage, the burn of a returned Firestorm included', (n) => n.slots.w.damage),
+    ],
+  },
+  {
+    title: 'WITCH DIAGNOSTICS',
+    note: 'Hex Bolt & Mr. Eyeball damage by when the shot was fired: outside vs during Ritual',
+    columns: [
+      witch.percent('RIT-UP%', 'match time with her Ritual Circle up', (n) => n.diag.ritualTicks, (n) => n.diag.liveTicks),
+      witch.game('Q-NRM/G', 'damage of Hex Bolts fired outside Ritual', (n) => n.slots.q.damage - n.diag.ritualHexDamage),
+      witch.game('Q-RIT/G', '...fired during Ritual', (n) => n.diag.ritualHexDamage),
+      witch.game('W-NRM/G', 'damage of Mr. Eyeball shots fired outside Ritual', (n) => n.slots.w.damage - n.diag.ritualEyeballDamage),
+      witch.game('W-RIT/G', '...fired during Ritual', (n) => n.diag.ritualEyeballDamage),
+      witch.game('HP-COST/G', "HP Ritual drained from her (Ritual's HP/G, as a positive number)", (n) => n.diag.ritualHpPaid),
+    ],
+  },
+  {
+    title: 'BOAR DIAGNOSTICS',
+    note: 'Iron Hide armor put on vs used, & what Rage deals vs takes',
+    columns: [
+      boar.game('IH-GRNT/G', 'Iron Hide armor put on (it never times out: only what is left at the end is unused)', (n) => n.diag.hideGranted),
+      boar.game('IH-ABS/G', 'enemy damage it soaked', (n) => n.diag.hideAbsorbed),
+      boar.percent('IH-EFF%', 'IH-ABS/G as a share of IH-GRNT/G', (n) => n.diag.hideAbsorbed, (n) => n.diag.hideGranted),
+      boar.rate('RG-H/C', "Rage's shots that hit per cast (raging boulders and shots its dashes sent back)", (n) => n.diag.rageHits, (n) => n.slots.e.casts),
+      boar.game('RG-DMG/G', "...their damage (Rage's DMG/G)", (n) => n.slots.e.damage),
+      boar.game('RG-TKN/G', 'damage that landed on him while raging, soaked by his armor or not', (n) => n.diag.rageTaken),
+    ],
+  },
+  {
+    title: 'REFLECT & CC DIAGNOSTICS',
+    note: "Hentopius · Flick (FLK), Cat · Cat Leap (CC); Divine Aegis is in God's Knight's table",
+    columns: [
+      hentopius.game('FLK-REF/G', 'shots Flick sent back', (n) => n.diag.reflects),
+      hentopius.percent('FLK-HIT%', '...share of them that then hit the enemy warrior', (n) => n.diag.reflectHits, (n) => n.diag.reflects),
+      hentopius.game('FLK-DMG/G', '...their damage', (n) => n.slots.w.damage),
+      cat.game('CC-S/G', "seconds the opponent was tangled in Cat Leap's Yarn Patch", (n) => n.slots.e.cc),
+      cat.game('CC-FLW-DMG/G', '...damage of her Q and W hits on them meanwhile', (n) => n.diag.tangledDamage),
+    ],
+  },
+];
+
+/** What a column says: null when it has nothing to show, undefined when it was not measured */
+export function diagValue(column: DiagColumn, n: DiagNumbers | undefined): number | null | undefined {
+  if (!n || n.games === 0) return null;
+  const whole = column.whole(n);
+  if (whole === null) return undefined;
+  return whole > 0 ? (column.part(n) / whole) * (column.show === 'percent' ? 100 : 1) : null;
+}
+
+/** ...as it is printed, like the SUN DIAGNOSTICS cells */
+export function diagCell(column: DiagColumn, n: DiagNumbers | undefined): string {
+  const value = diagValue(column, n);
+  if (value === undefined) return dim('—');
+  if (value === null) return dim('·');
+  if (column.show === 'percent') return `${Math.round(value)}%`;
+  return column.show === 'rate' ? value.toFixed(2) : perGame(value, 1);
+}
+
+/** The columns' lines in --help */
+function diagnosticsHelp(): string {
+  const width = Math.max(...DIAG_TABLES.flatMap((t) => t.columns.map((c) => c.name.length)));
+  return DIAG_TABLES.map(
+    (t) => `\n${t.title}\n` + t.columns.map((c) => `  ${c.name.padEnd(width)}  ${c.help}`).join('\n'),
+  ).join('\n');
+}
+
+function printDiagnostics(summary: DiagSummary, mode: GameplayMode, difficulties: readonly AiDifficulty[]): void {
+  const rows: DiagRow[] = difficulties.length > 1 ? [...difficulties, 'all'] : [...difficulties];
+  for (const table of DIAG_TABLES) {
+    if (!table.columns.some((c) => summary.has(diagKey(mode, c.warriorId, 'all')))) continue;
+    console.log();
+    console.log(bold(`  ${table.title}`) + dim(`  (${table.note})`));
+    printTable(
+      ['DIFF', ...table.columns.map((c) => c.name)],
+      rows.map((row) => [row.toUpperCase(), ...table.columns.map((c) => diagCell(c, summary.get(diagKey(mode, c.warriorId, row))))]),
+    );
+  }
+}
+
+// =====================================================================================
 // Printing
 // =====================================================================================
 
@@ -1153,7 +1729,7 @@ function printSlotTables(
   }
 }
 
-function printReport(summaries: SkillSummary[], options: SkillOptions): void {
+function printReport(summaries: SkillSummary[], diagnostics: DiagSummary, options: SkillOptions): void {
   const { difficulties } = options;
   for (const mode of options.modes) {
     const inMode = summaries.filter((s) => s.mode === mode);
@@ -1270,6 +1846,7 @@ function printReport(summaries: SkillSummary[], options: SkillOptions): void {
         diagRows,
       );
     }
+    printDiagnostics(diagnostics, mode, difficulties);
   }
   console.log();
   if (options.worth) {
@@ -1294,6 +1871,16 @@ function progressBar(done: number, total: number, width = 30): string {
 // Main
 // =====================================================================================
 
+/** The numbers behind the report for these command-line options, all played on this thread (for the tests) */
+export function measure(argv: string[]) {
+  const options = parseOptions(argv);
+  if (!options) throw new Error('--help measures nothing');
+  installHooks();
+  const jobs = buildJobs(options);
+  const results = jobs.map(playMatch);
+  return { jobs, results, summaries: summarize(jobs, results, options), diagnostics: summarizeDiagnostics(jobs, results) };
+}
+
 export async function main(argv: string[]): Promise<number> {
   await loadTrainedWeights();
   let options: SkillOptions | null;
@@ -1301,11 +1888,11 @@ export async function main(argv: string[]): Promise<number> {
     options = parseOptions(argv);
   } catch (error) {
     console.error(red(`Error: ${(error as Error).message}`));
-    console.log(HELP);
+    console.log(helpText());
     return 1;
   }
   if (!options) {
-    console.log(HELP);
+    console.log(helpText());
     return 0;
   }
   try {
@@ -1359,7 +1946,8 @@ export async function main(argv: string[]): Promise<number> {
   console.log(`  ${green('✓')} ${num(results.length)} matches ${dim(`in ${elapsed.toFixed(1)}s on ${threads} thread${threads === 1 ? '' : 's'}`)}`);
 
   const summaries = summarize(jobs, results, options);
-  printReport(summaries, options);
+  const diagnostics = summarizeDiagnostics(jobs, results);
+  printReport(summaries, diagnostics, options);
 
   // Damage the hooks could not tie to a skill: a sign the engine changed under them
   const unattributed = results.reduce((s, r) => s + r.unattributed, 0);
@@ -1389,9 +1977,24 @@ export async function main(argv: string[]): Promise<number> {
       ),
     }));
     const { games, modes, difficulties, warriors, seed, ai, worth } = options;
+    // ...and the DIAGNOSTICS tables, unrounded (null: nothing to show, or not measured)
+    const diagnosticsJson = modes.flatMap((mode) =>
+      DIAG_TABLES.map((table) => ({
+        mode,
+        table: table.title,
+        rows: Object.fromEntries(
+          [...difficulties, 'all' as const].map((row) => [
+            row,
+            Object.fromEntries(
+              table.columns.map((c) => [c.name, diagValue(c, diagnostics.get(diagKey(mode, c.warriorId, row))) ?? null]),
+            ),
+          ]),
+        ),
+      })),
+    );
     writeFileSync(
       options.json,
-      JSON.stringify({ generatedAt: new Date().toISOString(), options: { games, modes, difficulties, warriors, seed, ai, worth }, skills }, null, 2) + '\n',
+      JSON.stringify({ generatedAt: new Date().toISOString(), options: { games, modes, difficulties, warriors, seed, ai, worth }, skills, diagnostics: diagnosticsJson }, null, 2) + '\n',
     );
     console.log(dim(`  Wrote every skill's numbers to ${options.json}`));
   }
