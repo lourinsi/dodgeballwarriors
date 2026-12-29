@@ -39,8 +39,8 @@ import {
 import {
   SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_SPEED_MULT,
+  SUN_BURNT_SHRAPNEL_RANGE,
   SUN_COUNTER_ORB_CURVE_DURATION_SEC,
-  SUN_COUNTER_ORB_DAMAGE,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_MAX_CURVE_RAD,
   SUN_COUNTER_ORB_RADIUS,
@@ -54,6 +54,7 @@ import {
   computeSunCounterOrbCurve,
   predictCurveballArrivalSec,
   predictCurveballFlight,
+  sunCounterOrbDamage,
   sunReleaseShoulderOffsetX,
   sunReleaseShoulderSpot,
 } from '../warriors/sun';
@@ -130,7 +131,7 @@ import {
 } from '../warriors/constants/skelly_belly_skills';
 import { rageArmorOf } from '../warriors/boar';
 import { getWarriorDefinition, getWarriorLoadout } from '../warriors/registry';
-import { requiemInEffect } from '../warriors/skellyBelly';
+import { isHunterSkeleton, requiemInEffect } from '../warriors/skellyBelly';
 import { STANDARD_LEAP_DURATION_SEC } from '../warriors/standardKit';
 import {
   tentacleSweepProgress,
@@ -651,6 +652,24 @@ export const SKELLY_DIRECT_BOUNCE_MID = 0.5 * (SKELLY_NON_BACKWALL_BOUNCE_MIN + 
  */
 export function ballHitCost(damage: number, slows: boolean, inks: boolean): number {
   return damage + (slows ? SLOW_HIT_COST : 0) + (inks ? INK_HIT_COST : 0);
+}
+
+/**
+ * True when a Burnt Solar Orb shrapnel chunk can reach `lineZ` before crumbling at its
+ * `shrapnelRemainingRange` limit (non-shrapnel projectiles always return true).
+ */
+export function shrapnelCanReachLine(
+  p: Readonly<Projectile>,
+  lineZ: number,
+  bodyRadius: number,
+): boolean {
+  if (!p.isBurntShrapnel) return true;
+  const speed = Math.hypot(p.vx, p.vz);
+  if (speed <= 1e-6 || Math.abs(p.vz) <= 1e-6) return false;
+  const tta = (lineZ - p.z) / p.vz;
+  if (tta < -0.05) return false;
+  const reachDist = Math.max(0, tta) * speed - (p.radius + bodyRadius);
+  return reachDist <= (p.shrapnelRemainingRange ?? SUN_BURNT_SHRAPNEL_RANGE) + 0.05;
 }
 
 /** ballHitCost of a live projectile (including a direct-hit Skeleton Ball's close-range follow-up skeleton) */
@@ -1733,11 +1752,17 @@ export function predictedParries(state: Readonly<GameState>, team: Team): Array<
     const contactZ = blocker.z - Math.sign(p.vz) * (blocker.radius + p.radius);
     const tIn = (contactZ - p.z) / p.vz;
     if (tIn < 0) continue;
+    if (p.isBurntShrapnel) {
+      const inSpeed = Math.hypot(p.vx, p.vz);
+      if (inSpeed * tIn > (p.shrapnelRemainingRange ?? SUN_BURNT_SHRAPNEL_RANGE) + p.radius) continue;
+    }
     const hitX = ballXAfter(p, tIn, 1, court.halfWidth);
     if (Math.abs(hitX - blocker.x) > blocker.radius + p.radius + AEGIS_STEP_IN) continue;
     const speed = Math.hypot(p.vx, p.vz) * GK_DEFLECT_SPEED_MULT;
     const back = predictAegisParryX(blocker.x, hitX, contactZ, me.z, p.radius, court);
     const vz = -Math.sign(p.vz) * Math.max(0.1, speed * back.cos);
+    const returnDist = Math.abs(me.z - contactZ) / Math.max(0.1, back.cos);
+    if (p.isBurntShrapnel && returnDist > SUN_BURNT_SHRAPNEL_RANGE + p.radius + me.radius) continue;
     const tta = tIn + Math.abs(me.z - contactZ) / Math.abs(vz);
     // (on the last leg of its way, off its last wall)
     const vx = back.dir * Math.sqrt(Math.max(0, speed * speed - vz * vz));
@@ -1754,6 +1779,10 @@ export function predictedParries(state: Readonly<GameState>, team: Team): Array<
         homingPhase: undefined,
         homingTimer: undefined,
         rageMud: undefined,
+        curveRate: undefined,
+        curveRemaining: undefined,
+        curveTargetX: undefined,
+        ...(p.isBurntShrapnel ? { shrapnelRemainingRange: SUN_BURNT_SHRAPNEL_RANGE, shrapnelImmuneSlot: undefined } : {}),
       },
       tta,
     });
@@ -1786,6 +1815,11 @@ export function winionGuarded(state: Readonly<GameState>, team: Team, balls: rea
       if (Math.abs(xAt - w.x) < w.radius + (p.halfWidth ?? p.radius) - 0.08) path.push({ id: w.id, along });
     }
     if (path.length === 0) continue;
+    if (p.isBurntShrapnel) {
+      // Shrapnel crumbles harmlessly against Mr. Eyeball without killing it
+      guarded.add(p);
+      continue;
+    }
     path.sort((a, b) => a.along - b.along);
     const needed = p.isUltimate || p.winionTough ? ULT_WINION_ABSORB - (p.winionsDestroyed ?? 0) : 1;
     for (const w of path.slice(0, Math.max(1, needed))) used.add(w.id);
@@ -1975,6 +2009,11 @@ export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: r
       const used = usedHits.get(wall.id) ?? 0;
       const remainingHits = wall.hitsLeft - used;
       if (remainingHits <= 0) continue;
+      if (p.isBurntShrapnel) {
+        // Shrapnel crumbles harmlessly against a Bone Wall without consuming any hits
+        guarded.add(p);
+        break;
+      }
       if (abilityId === 'hellfire') {
         const ticksLeft = Math.max(1, HELLFIRE_GUARD_ABSORB - guardsPassed);
         const ticksApplied = Math.min(ticksLeft, remainingHits);
@@ -2252,7 +2291,7 @@ export function enemySkeletons(state: Readonly<GameState>, me: Readonly<FighterS
     const escapeHalf = Math.sqrt(Math.max(0.01, breakDist * breakDist - dz * dz)) + 0.2;
     const afterAlly = s.targetSlot !== undefined && s.targetSlot !== me.id;
     if (afterAlly && s.latched && s.latchTargetId === 0) continue;
-    const hunter = s.revived && !afterAlly;
+    const hunter = isHunterSkeleton(s) && !afterAlly;
     // Latched on us (one hacking at a Mr. Eyeball of ours is read as on its way: it comes on once that is gone)
     if (s.latched && s.latchTargetId === 0) {
       out.push({ id: s.id, x: s.x, arrivalX: s.x, tta: 0, half: reach, stay: Infinity, latched: true, escapeHalf, hunter });
@@ -2927,7 +2966,7 @@ export function enemySlingshotOrbLane(
 ): TimedLane {
   const half = me.radius + SUN_COUNTER_ORB_RADIUS + pad;
   const arrivalX = Number.isFinite(read.predictedArrivalX) ? read.predictedArrivalX : read.shoulderX;
-  return timedLane(arrivalX - half, arrivalX + half, read.arrivalIn, 0.1, SUN_COUNTER_ORB_DAMAGE + me.inkStacks);
+  return timedLane(arrivalX - half, arrivalX + half, read.arrivalIn, 0.1, sunCounterOrbDamage(read.origin) + me.inkStacks);
 }
 
 /**

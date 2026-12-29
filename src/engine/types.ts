@@ -747,10 +747,16 @@ export interface Projectile {
   windShrinkTimer?: number;
   /** Sun fighter slot whose Solar Wind already intercepted this projectile (prevents double counter-orb triggers) */
   windInterceptedBy?: FighterId;
-  /** Sun: launched from an armed orbiting counter-orb (0.8x size, 10 dmg, 1.25x speed, fixed curveball arc) */
+  /** Sun: launched from an armed orbiting counter-orb (0.8x size, 12/8 dmg, 1.25x speed, fixed curveball arc) */
   isCounterOrb?: boolean;
   /** Sun: origin of this launched counter-orb (`'solar_wind_w'` credited to W / Burnt Solar Orb, `'sunray_q'` credited to Q) */
   counterOrbOrigin?: SunOrbOrigin;
+  /** Sun Burnt Solar Orb physical on-impact shrapnel chunk (2 dmg, small radius, short range, kit-economy guarded) */
+  isBurntShrapnel?: boolean;
+  /** Remaining travel distance (u) before this Burnt Solar Orb shrapnel chunk crumbles cleanly in mid-air */
+  shrapnelRemainingRange?: number;
+  /** Fighter slot struck directly by the parent Burnt Solar Orb (immune to shrapnel from that same shatter) */
+  shrapnelImmuneSlot?: FighterId;
   /** Sun counter-orb fixed curveball: angular bend rate (rad/s off straight ahead) during the initial curve window */
   curveRate?: number;
   /** Sun counter-orb fixed curveball: remaining curve duration (s); velocity locks straight once 0 */
@@ -987,6 +993,8 @@ export interface SkeletonBallBounce {
   cause: SkeletonBallBurstCause;
   /** A clash: the enemy projectile that burst it, which its Skeleton spares (0 = none; always 0 while projectile clashing is disabled, kept for the snapshot shape) */
   sparedProjId: number;
+  /** Direct enemy fighter hit on Skelly Belly's Q Skeleton Ball: its landed 1st-life Skeleton hunts its target */
+  hunter?: boolean;
   /**
    * A `requiem` one whose Skelly Belly's Requiem was over (its linger run out) or who went down while it
    * was in the air: the flight time it had left then. It flies on as a fading ghost and lands as nothing
@@ -1052,6 +1060,11 @@ export interface Skeleton {
   age: number;
   /** Raised by E Requiem: its second life, so its next death sends it to heaven (no skull) */
   revived: boolean;
+  /**
+   * Direct-enemy-hit Q skeleton: tracks and chases its target like a raised/Requiem hunter while
+   * remaining on its 1st life (`revived: false`, `noSkull: false`) and still dropping its Skull Marker
+   */
+  hunter?: boolean;
   /**
    * A Bone Wall's skeleton (W's, released on its break or expiry, and Requiem's pops): it never leaves a
    * Skull Marker, whatever ends it (an enemy attack, its last sword hit crumbling it, a Divine Aegis,
@@ -1460,6 +1473,8 @@ export type SimEvent =
   | { type: 'yarn_patch'; team: Team; x: number; z: number }
   /** A raging Mud Throw splashed into a Mud Puddle centered at (x, z) (team = the side it helps) */
   | { type: 'mud_puddle'; team: Team; x: number; z: number }
+  /** A Burnt Solar Orb cracked apart on impact into volcanic shrapnel chunks (team = current owner's side) */
+  | { type: 'burnt_orb_shatter'; team: Team; x: number; z: number; dirX: number; dirZ: number }
   | {
       type: 'taunt';
       team: Team;

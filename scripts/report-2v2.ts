@@ -573,7 +573,7 @@ export function installReportHooks(): void {
       if (rec) {
         const credit: Credit = { slot: fighter.id, skill: slotOfShot(fighter, proj) };
         shotOf.set(proj, credit);
-        rec.tallies[credit.slot][credit.skill].shots += 1;
+        if (!proj.isBurntShrapnel) rec.tallies[credit.slot][credit.skill].shots += 1;
       }
       return proj;
     },
@@ -643,7 +643,7 @@ export function installReportHooks(): void {
         if (credit) {
           creditDamage(credit, unclaimed);
           noteHit(credit, proj, target, unclaimed);
-          if (!touched.has(proj) && !returned.has(proj)) {
+          if (!proj.isBurntShrapnel && !touched.has(proj) && !returned.has(proj)) {
             rec.tallies[credit.slot][credit.skill].shotsHit += 1;
             // A Skeleton Ball that hit already counts: the Skeleton it bursts into striking later is the same shot
             if (proj.isSkeletonBall) skeletonBallHits.add(proj.id);

@@ -370,6 +370,42 @@ function BurntSunCore({ team }: { team: Team }) {
   );
 }
 
+/**
+ * Burnt Solar Orb physical shrapnel chunk: compact jagged dark-charred volcanic shard with glowing
+ * molten-amber cracks and a subtle team-tinted ember core so reflected ownership flips stay readable.
+ */
+function BurntShrapnelCore({ team }: { team: Team }) {
+  const c = teamTint(team);
+  return (
+    <group>
+      {/* Glowing molten-amber interior showing through jagged fissures */}
+      <mesh scale={[0.92, 0.72, 1.18]}>
+        <icosahedronGeometry args={[BALL_R * 0.78, 0]} />
+        <meshStandardMaterial color="#ffb347" emissive="#ff4500" emissiveIntensity={2.2} roughness={0.35} flatShading />
+      </mesh>
+      {/* Primary dark-charred jagged volcanic shard shell */}
+      <mesh scale={[1.06, 0.64, 1.32]} rotation={[0.35, 0.5, 0.2]} castShadow>
+        <dodecahedronGeometry args={[BALL_R * 0.84, 0]} />
+        <meshStandardMaterial color="#1f120f" emissive="#7c1d0a" emissiveIntensity={0.45} roughness={0.95} flatShading />
+      </mesh>
+      {/* Secondary angular chipped crust slivers */}
+      <mesh position={[BALL_R * 0.36, BALL_R * 0.14, -BALL_R * 0.16]} rotation={[0.8, 0.4, 1.1]} scale={[0.7, 0.45, 1.1]}>
+        <octahedronGeometry args={[BALL_R * 0.5, 0]} />
+        <meshStandardMaterial color="#2c1610" emissive="#ea580c" emissiveIntensity={0.65} roughness={0.92} flatShading />
+      </mesh>
+      <mesh position={[-BALL_R * 0.32, -BALL_R * 0.12, BALL_R * 0.18]} rotation={[-0.6, 0.9, 0.4]} scale={[0.65, 0.5, 0.95]}>
+        <octahedronGeometry args={[BALL_R * 0.44, 0]} />
+        <meshStandardMaterial color="#170c0a" emissive="#f97316" emissiveIntensity={0.55} roughness={0.94} flatShading />
+      </mesh>
+      {/* Subtle team-colored molten glint on the leading ridge (signals reflect ownership flips) */}
+      <mesh position={[0, BALL_R * 0.36, BALL_R * 0.32]}>
+        <octahedronGeometry args={[BALL_R * 0.2, 0]} />
+        <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.6} />
+      </mesh>
+    </group>
+  );
+}
+
 function SparkCore({ team }: { team: Team }) {
   const c = teamTint(team);
   const bolt = (key: number, rot: [number, number, number]) => (
@@ -1093,6 +1129,8 @@ export function ProjectileCore({ visualType, team }: { visualType: string; team:
       return <SunCore team={team} />;
     case 'sun_orb_burnt':
       return <BurntSunCore team={team} />;
+    case 'sun_burnt_shrapnel':
+      return <BurntShrapnelCore team={team} />;
     case 'fastboy_spark':
       return <SparkCore team={team} />;
     case 'witch_eye':
@@ -1167,6 +1205,13 @@ export function ProjectileAura({ visualType, team }: { visualType: string; team:
           <GlowShell color="#ea580c" opacity={0.26} scale={1.36} />
           <GlowShell color="#991b1b" opacity={0.14} scale={1.54} />
           <FlameAura hot="#ff6a1a" glow="#dc2626" count={3} />
+        </>
+      );
+    case 'sun_burnt_shrapnel':
+      return (
+        <>
+          <GlowShell color="#ff6a1a" opacity={0.26} scale={1.3} />
+          <FlameAura hot="#ffb347" glow="#ea580c" count={2} />
         </>
       );
     case 'fastboy_spark':

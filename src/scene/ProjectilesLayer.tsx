@@ -151,8 +151,8 @@ function paintSwordFade(group: Group, fadeFrac: number): void {
  * Shots drawn at once, Skeleton Balls aside: AI matches peak at 16 in a 1v1 (Witch vs God's Knight) and 29
  * in a 2v2 (two Witches' eyeballs over planted swords)
  */
-const DUEL_PROJECTILES = 20;
-const MAX_RENDERED_PROJECTILES = 32;
+const DUEL_PROJECTILES = 24;
+const MAX_RENDERED_PROJECTILES = 40;
 const MAX_RENDERED_IMPACTS = 12;
 /** Requiem's spectral skeletons, shared by every boosted shot (a Hellfire firestorm's three columns take nine) */
 const REQUIEM_PUSHER_POOL = 16;
@@ -161,7 +161,7 @@ const TRAIL_GHOST_COUNT = 4;
 const TEAMS = [0, 1] as const;
 /** Fighter slots (2 in a 1v1, 4 in a 2v2): each one's Cat yarn lob gets its own meshes */
 const MAX_FIGHTERS = 4;
-const MAX_VARIANTS = 12;
+const MAX_VARIANTS = 16;
 
 const YARN_PATCH_MAX_OPACITY = 0.94;
 const YARN_TRAIL_DOT_COUNT = 3;
@@ -596,7 +596,12 @@ export function ProjectilesLayer({
         proj.visualType === 'cat_hairball' || proj.visualType === 'cat_yarn' || proj.visualType === 'cat_jingle';
       // Subtle parabolic flight arc above the pinned ground shadow (every throw, Skeleton Ball included)
       const flightProgress = Math.min(1, proj.age / NOMINAL_FLIGHT_SEC);
-      const arc = stuck || stuckWall ? 0 : Math.sin(flightProgress * Math.PI) * 0.36;
+      const shrapnel = proj.isBurntShrapnel === true;
+      const shrapnelCrumble =
+        shrapnel && proj.shrapnelRemainingRange !== undefined
+          ? Math.max(0.45, Math.min(1, proj.shrapnelRemainingRange / 0.45))
+          : 1;
+      const arc = stuck || stuckWall ? 0 : shrapnel ? Math.sin(Math.min(1, proj.age * 4) * Math.PI) * 0.14 : Math.sin(flightProgress * Math.PI) * 0.36;
       const visualY = proj.y + arc;
 
       // Wide projectiles (Tentacle Slap, Hellfire) get a matching shadow / trail footprint
@@ -671,6 +676,7 @@ export function ProjectilesLayer({
         elevated.scale.setScalar(
           coreScale *
           // (homing ? 1.14 + Math.sin(proj.age * 42) * 0.1 : spent ? 0.8 : 1) * (Homing Ball, retired, archived in skillBank.ts)
+            shrapnelCrumble *
             (1 + flickPop * 0.55) *
             (1 + revealPop * 0.45),
         );
@@ -806,9 +812,9 @@ export function ProjectilesLayer({
           // Variants are authored for their own team's travel direction; flip deflected balls
           if (active) {
             const natural = variants[v].team === 0 ? -1 : 1;
-            // The Volt Ball and Sun's curveball counter-orbs align their aura/trails along live velocity
+            // The Volt Ball, Sun's curveball counter-orbs, and Burnt Solar Orb shrapnel align along live velocity
             variant.rotation.y =
-              proj.visualType === 'fastboy_volt' || proj.isCounterOrb
+              proj.visualType === 'fastboy_volt' || proj.isCounterOrb || proj.isBurntShrapnel
                 ? Math.atan2(natural * proj.vx, natural * proj.vz)
                 : proj.vz !== 0 && dir !== natural
                   ? Math.PI
@@ -866,6 +872,10 @@ export function ProjectilesLayer({
           spin.rotation.x += dir * delta * 11;
           spin.rotation.y = 0;
           spin.rotation.z = 0;
+        } else if (proj.isBurntShrapnel) {
+          spin.rotation.x += delta * 24;
+          spin.rotation.y += delta * 18;
+          spin.rotation.z += delta * 14;
         } else if (!noSpin) {
           const tumble = flickedBall ? 2.6 : 1;
           spin.rotation.x += dir * delta * 15 * tumble;
@@ -878,13 +888,20 @@ export function ProjectilesLayer({
       const tc = teamColors[proj.ownerTeam];
       const volt = proj.visualType === 'fastboy_volt';
       const counterOrb = proj.isCounterOrb === true;
-      const burntOrb = counterOrb && (proj.counterOrbOrigin === 'solar_wind_w' || proj.visualType === 'sun_orb_burnt');
+      const burntOrb =
+        (counterOrb && (proj.counterOrbOrigin === 'solar_wind_w' || proj.visualType === 'sun_orb_burnt')) ||
+        proj.isBurntShrapnel === true;
       for (let g = 0; g < TRAIL_GHOST_COUNT; g++) {
         const gMesh = trailMeshRefs.current[i][g];
         const gMat = trailMatRefs.current[i][g];
         if (!gMesh || !gMat) continue;
 
         const lagSec = (g + 1) * 0.021;
+        // Brief ember/ash trail on shrapnel (only 2 ghosts)
+        if (proj.isBurntShrapnel && g >= 2) {
+          gMesh.visible = false;
+          continue;
+        }
         // A cat toy draws no trail of its own, but a Requiem-boosted one trails teal like any boosted shot
         if (lessAnim || noSpin || hidden || (catToy && !boosted) || proj.age < lagSec * 0.65) {
           gMesh.visible = false;

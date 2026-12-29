@@ -369,6 +369,43 @@ function verifyReflects(): string {
     assert.deepEqual(cells, ['2.0', '50%', STANDARD_ATTACK_DAMAGE.toFixed(1)], hero);
     return `${prefix} ${cells.join(' ')}`;
   });
+
+  // Reflected Burnt Solar Orb back-wall shatter -> shrapnel damage credited to reflector's W, reflectHits <= reflects
+  {
+    const { sim, a: hen, b: sun, step, until, finish } = scene('hentopius', 'sun');
+    hen.x = 0;
+    sun.x = 0;
+    sim.spawnFlickArmed(hen);
+    step();
+    const burntOrb = sim.spawnProjectile(sun, {
+      visualType: 'sun_orb_burnt',
+      skillSlot: 'w',
+      damage: 8,
+      radius: 0.4,
+      speed: 12.5,
+      vx: 0,
+      vz: 12.5,
+      spawnX: 0,
+      spawnZ: hen.z - 1.2,
+      swapHand: false,
+      playThrowAnim: false,
+      isCounterOrb: true,
+      counterOrbOrigin: 'solar_wind_w',
+    });
+    until('Flick sends Burnt Solar Orb back', () => burntOrb.ownerTeam === 0);
+    // Send reflected orb past Sun onto Sun's back wall so its shrapnel rebounds into Sun for 2 dmg
+    burntOrb.x = 0;
+    burntOrb.z = sun.z - 0.8;
+    burntOrb.vx = 0;
+    burntOrb.vz = -12.5;
+    until('reflected orb and shrapnel finish', () => sim.getState().projectiles.length === 0);
+    const taken = 5000 - sun.hp;
+    assert.ok(taken >= 2 && taken <= 6 && taken % 2 === 0, `Reflected Burnt Solar Orb back-wall shrapnel hits Sun (${taken} dmg)`);
+    const n = finish();
+    assert.equal(n.slots.w.damage, taken, 'Reflected Burnt Orb shrapnel damage credited strictly to Flick W');
+    assert.equal(n.diag.reflects, 1, '1 reflected Burnt Solar Orb');
+    assert.equal(n.diag.reflectHits, 1, 'Multi-chunk shatter counts as at most 1 reflectHit (reflectHits <= reflects)');
+  }
   return shown.join(', ');
 }
 

@@ -14,7 +14,13 @@ import { isWarriorId } from '../engine/warriors/registry';
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (29: 3-warrior balance pass — Skelly Belly steering 24deg/0.22, speed 4.0 / Requiem 1.25x, Bone Wall 1 vs 2
+ * (30: 2-warrior mechanics & balance pass — Skelly Belly Direct-Hit Hunter (direct enemy fighter Q
+ * hits hop ~0.7u off-lane and spawn a hunting 1st-life Q skeleton: `Skeleton.hunter`,
+ * `SkeletonBallBounce.hunter`); Sun `SUNRAY_STEER_SPEED` reverted to 5.0, split counter-orb damage
+ * (12 for `'sunray_q'`, 8 for `'solar_wind_w'` Burnt Solar Orbs), and Burnt Solar Orb physical
+ * on-impact shrapnel (`sun_burnt_shrapnel`, `isBurntShrapnel`, `shrapnelRemainingRange`,
+ * `shrapnelImmuneSlot`, `'burnt_orb_shatter'` event);
+ * 29: 3-warrior balance pass — Skelly Belly steering 24deg/0.22, speed 4.0 / Requiem 1.25x, Bone Wall 1 vs 2
  * break/expire spawns; Sun fixed curveball slingshot counter-orbs at 0.8x size / 10 dmg / 1.25x speed with
  * Burnt Solar Orb visuals (`sun_orb_burnt`, `curveRate`/`curveRemaining`/`curveTargetX`, `targetSlot`);
  * Demzo 0.90x Hellfire base + +3%/soul attack-size scaling (`attackScale`);
@@ -59,7 +65,7 @@ import { isWarriorId } from '../engine/warriors/registry';
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 29;
+export const NET_PROTOCOL_VERSION = 30;
 
 // ------------------------------------------------------------------ timing
 

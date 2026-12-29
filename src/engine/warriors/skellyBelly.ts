@@ -25,6 +25,7 @@ import {
   SKELLY_BALL_COOLDOWN_SEC,
   SKELLY_BALL_DAMAGE,
   SKELLY_BASE_MOVE_SPEED,
+  SKELLY_DIRECT_HIT_LATERAL_HOP,
   SKELLY_NON_BACKWALL_BOUNCE_MAX,
   SKELLY_NON_BACKWALL_BOUNCE_MIN,
   SKULL_BOUNCE_LATERAL_SPREAD,
@@ -35,8 +36,9 @@ import {
   SKULL_WARNING_PULSE_INTERVAL_SEC,
   SKULL_WARNING_SEC,
 } from './constants/skelly_belly_skills';
+import type { CourtGeometry } from '../court';
 import type { GameSimulation } from '../simulation';
-import type { FighterState, MatchFormat, SkellyRequiemState, Team, WarriorDefinition } from '../types';
+import type { FighterState, MatchFormat, Skeleton, SkellyRequiemState, Team, WarriorDefinition } from '../types';
 
 /**
  * Q: Skeleton Ball - a straight throw that ends in 1 Skeleton: knocked back
@@ -53,6 +55,30 @@ function castSkeletonBall(fighter: FighterState, sim: GameSimulation): void {
  */
 function summonBoneWall(fighter: FighterState, sim: GameSimulation): boolean {
   return sim.summonBoneWall(fighter);
+}
+
+/**
+ * True when a Skeleton uses hunting movement (tracking and chasing its target anywhere, never walking
+ * off the far baseline): either raised by E Requiem (`revived`) or spawned from a direct enemy fighter
+ * hit on Q Skeleton Ball (`hunter`, still 1st-life and still drops its Skull Marker).
+ */
+export function isHunterSkeleton(skel: Readonly<Pick<Skeleton, 'revived' | 'hunter'>>): boolean {
+  return skel.revived || skel.hunter === true;
+}
+
+/**
+ * Off-lane landing X for a direct enemy fighter hit on Q Skeleton Ball: hops SKELLY_DIRECT_HIT_LATERAL_HOP
+ * units laterally away from the nearest side wall (alternating by `ballId` parity at exact center x=0),
+ * clamped inside the playable lane (`bounds.minX + SKELETON_RADIUS .. bounds.maxX - SKELETON_RADIUS`).
+ */
+export function skellyDirectHitHopX(
+  fromX: number,
+  ballId: number,
+  bounds: Readonly<Pick<CourtGeometry, 'minX' | 'maxX'>>,
+): number {
+  const side = fromX > 1e-6 ? -1 : fromX < -1e-6 ? 1 : ballId % 2 === 0 ? 1 : -1;
+  const rawX = fromX + side * SKELLY_DIRECT_HIT_LATERAL_HOP;
+  return Math.min(bounds.maxX - SKELETON_RADIUS, Math.max(bounds.minX + SKELETON_RADIUS, rawX));
 }
 
 /**

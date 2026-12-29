@@ -99,6 +99,14 @@ export const SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX = 5.0;
  */
 export const SKELLY_NON_BACKWALL_BOUNCE_MIN = 2.0;
 export const SKELLY_NON_BACKWALL_BOUNCE_MAX = 3.0;
+/**
+ * Direct enemy fighter hits ONLY: lateral off-lane hop distance (u) applied to the bounced Skeleton
+ * Ball (clamped inside the playable lane, keeping the SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX backward
+ * knockback) so it lands outside the target's straight auto-fire lane and spawns a hunting 1st-life
+ * Q skeleton (still dropping its 1st-life Skull Marker on death/crumble). Guard/blocker hits keep
+ * straight-line knockback and standard 24-deg forward-charge behavior.
+ */
+export const SKELLY_DIRECT_HIT_LATERAL_HOP = 0.7;
 // PROJECTILE CLASHING DISABLED (kept commented, not deleted, in case it returns). In Standard's auto-fire
 // an enemy shot intercepted nearly every Q mid-court: the ball was spent for 0 hero damage while the
 // enemy shot flew on unimpeded, so the Skeleton Ball now passes straight through enemy projectiles like

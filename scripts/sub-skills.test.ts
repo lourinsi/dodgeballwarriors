@@ -35,7 +35,12 @@ import {
   SKELETON_MAX_HITS,
   SKELLY_BALL_DAMAGE,
 } from '../src/engine/warriors/constants/skelly_belly_skills';
-import { SOLAR_WIND_RADIUS, SUN_COUNTER_ORB_DAMAGE, SUN_ORB_COOLDOWN_SEC } from '../src/engine/warriors/constants/sun_skills';
+import {
+  SOLAR_WIND_RADIUS,
+  SUN_BURNT_ORB_DAMAGE,
+  SUN_ORB_COOLDOWN_SEC,
+  SUN_SUNRAY_ORB_DAMAGE,
+} from '../src/engine/warriors/constants/sun_skills';
 import { WINION_EYEBALL_DAMAGE, WITCH_HEX_DAMAGE, WITCH_RITUAL_COOLDOWN_MULT } from '../src/engine/warriors/constants/witch_skills';
 import { demzoEmberRadius, demzoHellfireDimensions } from '../src/engine/warriors/demzo';
 
@@ -603,12 +608,12 @@ function verifyKitsWithEverythingOn(on: ReadonlyMap<Kit, Numbers>): void {
     orbDamage: STANDARD_ATTACK_DAMAGE,
     orbCooldown: SUN_ORB_COOLDOWN_SEC,
     otherOrbs: 0,
-    sunrayOrbDamage: SUN_COUNTER_ORB_DAMAGE,
+    sunrayOrbDamage: SUN_SUNRAY_ORB_DAMAGE,
     sunHurt: STANDARD_ATTACK_DAMAGE,
     beamKillsEyeball: 1,
     beamBreaksWall: 1,
     burntOrbs: 1,
-    burntOrbDamage: SUN_COUNTER_ORB_DAMAGE,
+    burntOrbDamage: SUN_BURNT_ORB_DAMAGE,
     windLetsThrough: 0,
   });
   assert.ok(on.get(sunKit)!.sunrayOrbs >= 2 && on.get(sunKit)!.beamDamage > 0 && on.get(sunKit)!.beamTicks > 1);

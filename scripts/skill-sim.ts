@@ -608,6 +608,8 @@ let inSunrayFighterTick = false;
 const skeletonBallHits = new Set<number>();
 /** Diagnostics: shots sent back that have hit since they last were */
 const returnedHits = new WeakSet<Projectile>();
+/** Burnt Solar Orb shatter shrapnel -> its reflected parent orb (so a multi-chunk shatter counts as 1 reflectHit) */
+const shatterParent = new WeakMap<Projectile, Projectile>();
 /** Diagnostics: Hex Bolts and eyeballs fired while the Witch's Ritual Circle was up */
 const ritualShots = new WeakSet<Projectile>();
 /** Diagnostics: Hellfire column -> its cast */
@@ -717,7 +719,7 @@ function installHooks(): void {
       if (rec) {
         const credit: Credit = { team: fighter.team, slot: slotOfShot(fighter, proj) };
         shotOf.set(proj, credit);
-        rec.tallies[credit.team][credit.slot].shots += 1;
+        if (!proj.isBurntShrapnel) rec.tallies[credit.team][credit.slot].shots += 1;
         if (proj.isCounterOrb) rec.tallies[credit.team][credit.slot].counterOrbsFired += 1;
         if (fighter.witchRitualActive) ritualShots.add(proj);
         if (proj.visualType === 'demzo_ember') noteStacks(fighter);
@@ -728,6 +730,23 @@ function installHooks(): void {
         }
       }
       return proj;
+    },
+  );
+  hook('shatterBurntSolarOrb', (original) =>
+    function (this: GameSimulation, parent: Projectile, ...rest: unknown[]) {
+      const spawned = original.call(this, parent, ...rest) as Projectile[];
+      if (rec && spawned.length > 0) {
+        const parentCredit = creditOfShot(parent);
+        const parentReturned = returned.has(parent);
+        for (const chunk of spawned) {
+          if (parentCredit) shotOf.set(chunk, parentCredit);
+          if (parentReturned) {
+            returned.add(chunk);
+            shatterParent.set(chunk, parent);
+          }
+        }
+      }
+      return spawned;
     },
   );
   // Mr. Eyeballs are pushed straight onto the court (not through spawnProjectile)
@@ -766,6 +785,7 @@ function installHooks(): void {
         if (rec) {
           shotOf.set(proj, { team: defender.team, slot });
           returned.add(proj);
+          shatterParent.delete(proj);
           rec.tallies[defender.team][slot].blocks += 1;
           returnedHits.delete(proj);
           if (slot === 'w') rec.diag[defender.team].reflects += 1;
@@ -803,10 +823,10 @@ function installHooks(): void {
         if (credit) {
           noteShotHit(this, proj, target, credit, unclaimed);
           creditDamage(credit, unclaimed);
-          if (proj.isCounterOrb && !returned.has(proj)) {
+          if ((proj.isCounterOrb || proj.isBurntShrapnel) && !returned.has(proj)) {
             rec.tallies[credit.team][credit.slot].counterOrbDamage += unclaimed;
           }
-          if (!touched.has(proj) && !returned.has(proj)) {
+          if (!proj.isBurntShrapnel && !touched.has(proj) && !returned.has(proj)) {
             rec.tallies[credit.team][credit.slot].shotsHit += 1;
             if (proj.isCounterOrb) rec.tallies[credit.team][credit.slot].counterOrbHits += 1;
             // A Skeleton Ball that hit already counts: the Skeleton it bursts into striking later is the same shot
@@ -1013,8 +1033,9 @@ function noteShotHit(sim: GameSimulation, proj: Projectile, target: FighterState
   const diag = rec.diag[credit.team];
   const warrior = warriorIn(sim, credit.team);
   if (returned.has(proj)) {
-    if (returnedHits.has(proj)) return;
-    returnedHits.add(proj);
+    const hitKey = shatterParent.get(proj) ?? proj;
+    if (returnedHits.has(hitKey)) return;
+    returnedHits.add(hitKey);
     // (an Aegis's or a Flick's, else a Rage dash's)
     if (credit.slot === 'w') diag.reflectHits += 1;
     else diag.rageHits += 1;

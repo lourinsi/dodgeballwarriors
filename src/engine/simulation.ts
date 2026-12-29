@@ -94,7 +94,12 @@ import {
   BOAR_BRAWL_SEC,
 } from './warriors/constants/boar_skills';
 import {
-  SUN_COUNTER_ORB_DAMAGE,
+  SUN_BURNT_SHRAPNEL_COUNT,
+  SUN_BURNT_SHRAPNEL_DAMAGE,
+  SUN_BURNT_SHRAPNEL_RADIUS,
+  SUN_BURNT_SHRAPNEL_RANGE,
+  SUN_BURNT_SHRAPNEL_SPEED,
+  SUN_BURNT_SHRAPNEL_SPREAD_DEG,
   SUN_COUNTER_ORB_ICD_SEC,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_ORBIT_SPEED,
@@ -326,6 +331,7 @@ import {
 import {
   computeSunCounterOrbCurve,
   sunCounterOrbCatchupDuration,
+  sunCounterOrbDamage,
   sunNextCounterOrbIndex,
   sunReleaseShoulderSpot,
 } from './warriors/sun';
@@ -363,6 +369,8 @@ import {
   boneWallLineZ,
   requiemInEffect,
   requiemPopSpot,
+  isHunterSkeleton,
+  skellyDirectHitHopX,
   skellyRequiemStateOf,
   skullBounceLandingX,
 } from './warriors/skellyBelly';
@@ -1801,7 +1809,7 @@ export class GameSimulation {
       if (!skel.active || skel.ownerTeam === fighter.team || !this.skeletonTargets(skel, fighter)) continue;
       if (!(skel.latched ? skel.latchTargetId === 0 : skel.frontSlot === 'queue')) continue;
       const owner = this.state.fighters[ownerSlotOf(skel)];
-      this.releaseSkeletonLatch(skel, owner.facingZ, skel.revived || requiemInEffect(owner));
+      this.releaseSkeletonLatch(skel, owner.facingZ, isHunterSkeleton(skel) || requiemInEffect(owner));
     }
   }
 
@@ -2639,10 +2647,16 @@ export class GameSimulation {
       spawnZ?: number;
       /** False to suppress the hand throw animation (used by autonomous counter-orbs) */
       playThrowAnim?: boolean;
-      /** Sun's 0.8x / 10 dmg / 1.25x orbiting counter-orb projectile */
+      /** Sun's 0.8x / 12-or-8 dmg / 1.25x orbiting counter-orb projectile */
       isCounterOrb?: boolean;
       /** Origin of a Sun counter-orb (`'solar_wind_w'` vs `'sunray_q'`) */
       counterOrbOrigin?: SunOrbOrigin;
+      /** Sun Burnt Solar Orb physical on-impact shrapnel chunk (2 dmg, short range, kit-economy guarded) */
+      isBurntShrapnel?: boolean;
+      /** Remaining travel distance (u) before a Burnt Solar Orb shrapnel chunk crumbles cleanly */
+      shrapnelRemainingRange?: number;
+      /** Fighter slot struck by the parent Burnt Solar Orb (immune to that shatter's chunks) */
+      shrapnelImmuneSlot?: FighterId;
       /** Sun counter-orb fixed curveball angular bend rate (rad/s) */
       curveRate?: number;
       /** Sun counter-orb fixed curveball remaining duration (s) */
@@ -2722,7 +2736,7 @@ export class GameSimulation {
     if (opts.isUltimate) projectile.isUltimate = true;
     if (opts.winionTough) projectile.winionTough = true;
     if (opts.isSpecial) projectile.isSpecial = true;
-    else fighter.projectilesThrown += 1;
+    else if (!opts.isBurntShrapnel) fighter.projectilesThrown += 1;
     if (opts.isSword) {
       projectile.isSword = true;
       projectile.swordOf = fighter.team;
@@ -2733,6 +2747,15 @@ export class GameSimulation {
     }
     if (opts.counterOrbOrigin) {
       projectile.counterOrbOrigin = opts.counterOrbOrigin;
+    }
+    if (opts.isBurntShrapnel) {
+      projectile.isBurntShrapnel = true;
+    }
+    if (opts.shrapnelRemainingRange !== undefined) {
+      projectile.shrapnelRemainingRange = opts.shrapnelRemainingRange;
+    }
+    if (opts.shrapnelImmuneSlot !== undefined) {
+      projectile.shrapnelImmuneSlot = opts.shrapnelImmuneSlot;
     }
     if (opts.curveRate !== undefined) {
       projectile.curveRate = opts.curveRate;
@@ -2751,14 +2774,16 @@ export class GameSimulation {
     }
 
     this.state.projectiles.push(projectile);
-    this.emit({
-      type: 'throw',
-      team: fighter.team,
-      warriorId: fighter.warriorId,
-      x: projectile.x,
-      z: projectile.z,
-      visualType: projectile.visualType,
-    });
+    if (!opts.isBurntShrapnel) {
+      this.emit({
+        type: 'throw',
+        team: fighter.team,
+        warriorId: fighter.warriorId,
+        x: projectile.x,
+        z: projectile.z,
+        visualType: projectile.visualType,
+      });
+    }
     return projectile;
   }
 
@@ -4245,7 +4270,7 @@ export class GameSimulation {
       this.spawnProjectile(owner, {
         visualType: launch.origin === 'solar_wind_w' ? 'sun_orb_burnt' : 'sun_orb',
         skillSlot: launch.origin === 'solar_wind_w' ? 'w' : 'q',
-        damage: SUN_COUNTER_ORB_DAMAGE,
+        damage: sunCounterOrbDamage(launch.origin),
         radius: projR,
         speed,
         vx: 0,
@@ -4262,6 +4287,103 @@ export class GameSimulation {
       });
     }
     this.state.sunOrbLaunches = nextLaunches;
+  }
+
+  /** True when `proj` is a Burnt Solar Orb (`'solar_wind_w'` counter-orb) that shatters into shrapnel on impact */
+  private isBurntSolarOrb(proj: Readonly<Projectile>): boolean {
+    return proj.isCounterOrb === true && proj.counterOrbOrigin === 'solar_wind_w';
+  }
+
+  /**
+   * Physical on-impact shatter for a Burnt Solar Orb (`'solar_wind_w'`): cracks apart into
+   * SUN_BURNT_SHRAPNEL_COUNT small volcanic shrapnel chunks fanning out in a readable spread cone
+   * (-24°, 0°, +24°) at SUN_BURNT_SHRAPNEL_SPEED for up to SUN_BURNT_SHRAPNEL_RANGE units before
+   * crumbling cleanly in mid-air.
+   * - Non-backwall hit (fighter, blocker, side wall): shatters forward along travel (side-wall hit
+   *   mirrors sideways component inward so chunks spray forward-inward across the court).
+   * - Back-wall hit: shatters backwards, rebounding back into the court across the baseline.
+   * Ownership follows the orb's current owner (`ownerSlotOf(parent)`), so a Flicked or Aegis-parried
+   * Burnt Solar Orb shatters into chunks owned by the reflector's side and credited to that reflect
+   * skill (`parent.skillSlot`). On a direct fighter hit, `immuneSlot` exempts that struck fighter
+   * from chunks of the same shatter (preventing point-blank shotgunning while still hitting 2v2
+   * allies or targets behind them). Hooked by `scripts/skill-sim.ts`.
+   */
+  private shatterBurntSolarOrb(
+    parent: Projectile,
+    impactX: number,
+    impactZ: number,
+    surface: 'fighter' | 'blocker' | 'side_wall' | 'back_wall',
+    immuneSlot?: FighterId,
+  ): Projectile[] {
+    if (this.state.status !== 'playing') return [];
+    const owner = this.state.fighters[ownerSlotOf(parent)];
+    if (!owner) return [];
+    const bounds = getCourtBounds(this.state);
+    const r = SUN_BURNT_SHRAPNEL_RADIUS;
+    const spawnX = clamp(impactX, bounds.minX + r + 0.01, bounds.maxX - r - 0.01);
+    const spawnZ = clamp(impactZ, bounds.minZ + r + 0.01, bounds.maxZ - r - 0.01);
+
+    let dirX = parent.vx;
+    let dirZ = parent.vz;
+    const mag = Math.hypot(dirX, dirZ);
+    if (mag > 1e-6) {
+      dirX /= mag;
+      dirZ /= mag;
+    } else {
+      dirX = 0;
+      dirZ = owner.facingZ;
+    }
+
+    if (surface === 'back_wall') {
+      const wallSide = Math.sign(impactZ) || Math.sign(dirZ) || 1;
+      dirZ = -Math.abs(dirZ) * wallSide;
+      if (Math.abs(dirZ) < 0.25) dirZ = -wallSide;
+    } else if (surface === 'side_wall') {
+      const wallSide = Math.sign(impactX) || Math.sign(dirX) || 1;
+      dirX = -Math.max(Math.abs(dirX), 0.35) * wallSide;
+    }
+
+    const norm = Math.hypot(dirX, dirZ) || 1;
+    dirX /= norm;
+    dirZ /= norm;
+
+    this.emit({
+      type: 'burnt_orb_shatter',
+      team: owner.team,
+      x: spawnX,
+      z: spawnZ,
+      dirX,
+      dirZ,
+    });
+
+    const baseAngle = Math.atan2(dirX, dirZ);
+    const spreadRad = (SUN_BURNT_SHRAPNEL_SPREAD_DEG * Math.PI) / 180;
+    const halfCount = (SUN_BURNT_SHRAPNEL_COUNT - 1) * 0.5;
+    const spawned: Projectile[] = [];
+    for (let k = 0; k < SUN_BURNT_SHRAPNEL_COUNT; k++) {
+      const angle = baseAngle + (k - halfCount) * spreadRad;
+      const vx = Math.sin(angle) * SUN_BURNT_SHRAPNEL_SPEED;
+      const vz = Math.cos(angle) * SUN_BURNT_SHRAPNEL_SPEED;
+      const chunk = this.spawnProjectile(owner, {
+        visualType: 'sun_burnt_shrapnel',
+        skillSlot: parent.skillSlot ?? 'w',
+        damage: SUN_BURNT_SHRAPNEL_DAMAGE,
+        radius: r,
+        speed: SUN_BURNT_SHRAPNEL_SPEED,
+        vx,
+        vz,
+        spawnX,
+        spawnZ,
+        swapHand: false,
+        playThrowAnim: false,
+        isBurntShrapnel: true,
+        shrapnelRemainingRange: SUN_BURNT_SHRAPNEL_RANGE,
+        shrapnelImmuneSlot: immuneSlot,
+      });
+      chunk.requiemSpawnUsed = true;
+      spawned.push(chunk);
+    }
+    return spawned;
   }
 
   // ===================================================================================
@@ -4628,8 +4750,13 @@ export class GameSimulation {
       dirZ = reflection.dirZ;
     }
     this.setProjectileOwner(proj, hen);
+    proj.skillSlot = 'w';
     proj.vx = dirX * speed;
     proj.vz = dirZ * speed;
+    if (proj.isBurntShrapnel) {
+      proj.shrapnelRemainingRange = SUN_BURNT_SHRAPNEL_RANGE;
+      proj.shrapnelImmuneSlot = undefined;
+    }
     proj.spreadLane = undefined;
     proj.spreadDriftVx = undefined;
     proj.dodgedBy = undefined;
@@ -4767,8 +4894,13 @@ export class GameSimulation {
     const side = blockerX > 0.6 ? -1 : blockerX < -0.6 ? 1 : offset >= 0 ? -1 : 1;
     const towardFoe = by.team === 0 ? -1 : 1;
     this.setProjectileOwner(proj, by);
+    proj.skillSlot = parry === BOAR_RAGE_PARRY ? 'e' : 'w';
     proj.vz = towardFoe * speed * Math.cos(angle);
     proj.vx = side * speed * Math.sin(angle);
+    if (proj.isBurntShrapnel) {
+      proj.shrapnelRemainingRange = SUN_BURNT_SHRAPNEL_RANGE;
+      proj.shrapnelImmuneSlot = undefined;
+    }
     proj.spreadLane = undefined;
     proj.spreadDriftVx = undefined;
     proj.dodgedBy = undefined;
@@ -5178,6 +5310,20 @@ export class GameSimulation {
    * harmless, so it neither sets the wind off nor is caught by it.
    */
   private applySolarWind(proj: Projectile, dt: number): boolean {
+    if (proj.isBurntShrapnel) {
+      // Shrapnel chunks never trigger armed Solar Wind, never trigger counter-orbs, and never
+      // spawn Solar Wind burnt orbs; if an enemy Solar Wind is already blowing, crumble harmlessly.
+      const windSun =
+        this.state.fighters.length > 2
+          ? this.solarWindSunFor(proj)
+          : this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
+      if (windSun && windSun.sunWindArmed && windSun.sunWindTimer > 0 && windSun.hp > 0) {
+        const dx = proj.x - windSun.x;
+        const dz = proj.z - windSun.z;
+        if (dx * dx + dz * dz <= SOLAR_WIND_RADIUS * SOLAR_WIND_RADIUS) return true;
+      }
+      return false;
+    }
     const sun = this.state.fighters.length > 2 ? this.solarWindSunFor(proj) : this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
     if (!sun || !sun.sunWindArmed || sun.hp <= 0 || proj.isStuckSword || proj.flickedHellfire) {
       this.releaseFromWind(proj);
@@ -6507,9 +6653,11 @@ export class GameSimulation {
   }
 
   private updateProjectiles(dt: number): void {
+    const initialCount = this.state.projectiles.length;
     const activeProjectiles: Projectile[] = [];
 
-    for (const proj of this.state.projectiles) {
+    for (let projIdx = 0; projIdx < initialCount; projIdx++) {
+      const proj = this.state.projectiles[projIdx];
       if (this.state.status !== 'playing') {
         activeProjectiles.push(proj);
         continue;
@@ -6562,6 +6710,9 @@ export class GameSimulation {
         // there as its Skeleton, full size: the shrink only ever took the ball. A Requiem-boosted shot
         // of Skelly Belly's side leaves its Skeleton there the same way (endRequiemShot)
         if (this.applySolarWind(proj, dt)) {
+          if (proj.isBurntShrapnel) {
+            continue;
+          }
           if (proj.isSkeletonBall) {
             if (!this.ballLeavesSkeleton(proj)) continue;
             const skel = this.burstSkeletonBall(proj, proj.x, proj.z, 'solar_wind');
@@ -6622,6 +6773,39 @@ export class GameSimulation {
           }
         }
         if (proj.spreadLane !== undefined) this.updateHellfireSpread(proj, moveDt);
+        if (proj.isBurntShrapnel) {
+          const stepDist = Math.hypot(proj.vx * moveDt, proj.vz * moveDt);
+          if (proj.shrapnelRemainingRange !== undefined) {
+            proj.shrapnelRemainingRange -= stepDist;
+            if (proj.shrapnelRemainingRange <= 1e-6) continue;
+          }
+          const ricocheting = (proj.flickBounces ?? 0) > 0 && !proj.noWallBounce;
+          if (
+            (!ricocheting && Math.abs(proj.x) >= this.court.halfWidth - proj.radius && Math.sign(proj.x) === Math.sign(proj.vx)) ||
+            (Math.abs(proj.z) >= this.court.halfLength - proj.radius && Math.sign(proj.z) === Math.sign(proj.vz))
+          ) {
+            continue;
+          }
+        }
+        if (this.isBurntSolarOrb(proj)) {
+          const ricocheting = (proj.flickBounces ?? 0) > 0 && !proj.noWallBounce;
+          if (
+            !ricocheting &&
+            Math.abs(proj.x) >= this.court.halfWidth - proj.radius &&
+            Math.sign(proj.x) === Math.sign(proj.vx)
+          ) {
+            const wallX = Math.sign(proj.x) * (this.court.halfWidth - proj.radius);
+            this.endRequiemShot(proj, 'side_wall', wallX, proj.z);
+            this.shatterBurntSolarOrb(proj, wallX, proj.z, 'side_wall');
+            continue;
+          }
+          if (Math.abs(proj.z) >= this.court.halfLength - proj.radius && Math.sign(proj.z) === Math.sign(proj.vz)) {
+            const wallZ = Math.sign(proj.z) * (this.court.halfLength - proj.radius);
+            this.endRequiemShot(proj, 'back_wall', proj.x, wallZ);
+            this.shatterBurntSolarOrb(proj, proj.x, wallZ, 'back_wall');
+            continue;
+          }
+        }
         if (proj.isSkeletonBall) {
           // Side wall: shatters as on a back wall, no Skeleton (its skull hops the shorter non-back-wall range).
           // Once a Divine Aegis has parried it, God's Knight owns the ball (never its Skeleton): it ricochets
@@ -6730,23 +6914,30 @@ export class GameSimulation {
       // Enemy Skeletons die in 1 hit to any enemy projectile / hazard WITHOUT blocking or stopping it
       // (a skeleton standing behind a Bone Wall that stops this projectile on this tick is shielded).
       // GK Sword passing through alive skeletons sends them straight to heaven.
+      // Burnt Solar Orb shrapnel chunks pass over 1 HP skeletons harmlessly (kit-economy guardrail).
       const travelDirZ = Math.sign(proj.vz);
-      for (const skel of this.state.skeletons) {
-        if (harmless || !skel.active || skel.ownerTeam !== targetTeam) continue;
-        if (blockingWall && wallStopsProjectile && travelDirZ !== 0 && (skel.z - blockingWall.z) * travelDirZ > 0.05) {
-          continue;
-        }
-        // PROJECTILE CLASHING DISABLED (see SKELLY_BALL_CLASH_BOUNCE_MIN): no shot is spared any more
-        // (sparedProjId stays 0, kept in the state and snapshots for shape).
-        // // The shot that burst its Skeleton Ball open in a clash flies on through it
-        // if (skel.sparedProjId === proj.id) continue;
-        if (this.projectileTouches(proj, skel.x, skel.z, skel.radius)) {
-          if (isSword) this.ascendSkeleton(skel);
-          else this.killSkeleton(skel);
+      if (!proj.isBurntShrapnel) {
+        for (const skel of this.state.skeletons) {
+          if (harmless || !skel.active || skel.ownerTeam !== targetTeam) continue;
+          if (blockingWall && wallStopsProjectile && travelDirZ !== 0 && (skel.z - blockingWall.z) * travelDirZ > 0.05) {
+            continue;
+          }
+          // PROJECTILE CLASHING DISABLED (see SKELLY_BALL_CLASH_BOUNCE_MIN): no shot is spared any more
+          // (sparedProjId stays 0, kept in the state and snapshots for shape).
+          // // The shot that burst its Skeleton Ball open in a clash flies on through it
+          // if (skel.sparedProjId === proj.id) continue;
+          if (this.projectileTouches(proj, skel.x, skel.z, skel.radius)) {
+            if (isSword) this.ascendSkeleton(skel);
+            else this.killSkeleton(skel);
+          }
         }
       }
 
       if (blockingWall) {
+        if (proj.isBurntShrapnel) {
+          // Kit-economy guardrail: shrapnel crumbles harmlessly against non-reflect Bone Walls without popping them
+          continue;
+        }
         const hitZ = blockingWall.z - Math.sign(proj.vz || 1) * blockingWall.halfDepth;
         if (isHellfire) {
           // DPS exemption: Hellfire is not absorbed; no damage reduction, shrinks each tick,
@@ -6839,6 +7030,8 @@ export class GameSimulation {
             const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
             if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, frontX, frontZ, 'bone_wall');
             else this.endRequiemShot(proj, 'bone_wall', frontX, frontZ);
+            // A Burnt Solar Orb shatters forward off the Bone Wall into volcanic shrapnel chunks
+            if (this.isBurntSolarOrb(proj)) this.shatterBurntSolarOrb(proj, frontX, hitZ, 'blocker');
             // A raging boulder splashes on the face it was stopped at
             if (proj.leavesMud) this.spawnMudPuddle(proj, frontX, hitZ);
             continue;
@@ -6854,6 +7047,11 @@ export class GameSimulation {
       for (const guard of this.state.winions) {
         if (harmless || !guard.active || guard.ownerTeam !== targetTeam) continue;
         if (!this.projectileTouches(proj, guard.x, guard.z, guard.radius)) continue;
+        if (proj.isBurntShrapnel) {
+          // Kit-economy guardrail: shrapnel crumbles harmlessly against non-reflect blockers without killing Mr. Eyeball
+          absorbed = true;
+          break;
+        }
         if (!this.hitGuard.tryAcquire(this.state.tick, proj.id, guard.id, 'winion_hit')) continue;
         this.killWinion(guard);
         // Eaten by the Mr. Eyeball: a Skeleton Ball is knocked back off the front of where it stood,
@@ -6863,6 +7061,7 @@ export class GameSimulation {
           absorbed = true;
           if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, guard.x, guardFrontZ, 'winion');
           else this.endRequiemShot(proj, 'winion', guard.x, guardFrontZ);
+          if (this.isBurntSolarOrb(proj)) this.shatterBurntSolarOrb(proj, guard.x, guard.z, 'blocker');
           if (proj.leavesMud) this.spawnMudPuddle(proj, guard.x, guard.z);
           break;
         }
@@ -6902,6 +7101,10 @@ export class GameSimulation {
 
     }
 
+    // Preserve projectiles spawned mid-loop (e.g., Burnt Solar Orb on-impact shrapnel chunks)
+    for (let projIdx = initialCount; projIdx < this.state.projectiles.length; projIdx++) {
+      activeProjectiles.push(this.state.projectiles[projIdx]);
+    }
     this.state.projectiles = activeProjectiles;
     // PROJECTILE CLASHING DISABLED (see SKELLY_BALL_CLASH_BOUNCE_MIN): a Skeleton Ball passes straight
     // through enemy projectiles like every other shot
@@ -6960,6 +7163,10 @@ export class GameSimulation {
     target: FighterState,
     spent: boolean,
   ): 'none' | 'dodged' | 'kept' | 'dropped' | 'hit' | 'hitKept' {
+    // Struck-fighter immunity: shrapnel spawned by a Burnt Solar Orb hitting this fighter cannot shotgun them
+    if (proj.isBurntShrapnel && proj.shrapnelImmuneSlot === target.id) {
+      return 'none';
+    }
     const dx = proj.x - target.x;
     const dz = proj.z - target.z;
     const hitRadius = proj.radius + target.radius;
@@ -7149,15 +7356,22 @@ export class GameSimulation {
       }
     }
     this.applyProjectileEffects(proj, target);
+    // Burnt Solar Orb: shatters forward on direct fighter impact; the struck fighter is immune to these chunks
+    if (this.isBurntSolarOrb(proj) && !spent) {
+      this.shatterBurntSolarOrb(proj, impact.x, impact.z, 'fighter', target.id);
+    }
     // Raging Mud Throw: splashes into a Mud Puddle (one, even over two enemies in a 2v2)
     if (proj.leavesMud && !spent) this.spawnMudPuddle(proj, impact.x, impact.z);
     // Sacred Sword: only its first hit deals the full GK_SWORD_HIT_DAMAGE; then it ticks for GK_SWORD_TICK_DAMAGE
     if (proj.isSword) proj.damage = GK_SWORD_TICK_DAMAGE;
     // Skeleton Ball: spent on the hit (its damage dealt), it is knocked back off the impact and bursts
-    // open into its Skeleton where it lands. A Requiem-boosted shot spent on the hit pops its Skeleton
-    // out the same way (a persistent one's tick is no end: it pays nothing)
-    if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, impact.x, impact.z, 'hit');
-    else if (!persistent) this.endRequiemShot(proj, 'hit', impact.x, impact.z);
+    // open into its Skeleton where it lands. Direct enemy fighter hits ONLY hop ~0.7u off-lane and
+    // spawn a hunting 1st-life Q skeleton; guard/blocker hits (and reflected self-hits) stay straight
+    // non-hunting. A Requiem-boosted shot spent on the hit pops its Skeleton out the same way.
+    if (proj.isSkeletonBall) {
+      const directEnemyHit = target.team !== (proj.skeletonTeam ?? proj.ownerTeam);
+      this.bounceSkeletonBall(proj, impact.x, impact.z, 'hit', directEnemyHit);
+    } else if (!persistent) this.endRequiemShot(proj, 'hit', impact.x, impact.z);
     return persistent ? 'hitKept' : 'hit';
   }
 
@@ -7208,8 +7422,8 @@ export class GameSimulation {
       if (contact === 'dropped') return false;
       landed = true;
       keep = contact === 'hitKept';
-      // A Skeleton Ball is knocked back off its first hit
-      if (proj.isSkeletonBall || this.state.status !== 'playing') break;
+      // A Skeleton Ball or Burnt Solar Orb resolves on its first hit
+      if (proj.isSkeletonBall || this.isBurntSolarOrb(proj) || this.state.status !== 'playing') break;
     }
     return keep;
   }
@@ -7292,10 +7506,20 @@ export class GameSimulation {
     x: number,
     z: number,
     cause: SkeletonBallBurstCause,
-    // sparedProjId = 0, (clash only: disabled)
+    directEnemyHit = false,
   ): void {
     if (!this.ballLeavesSkeleton(proj)) return;
-    this.launchSkeletonHop(proj.id, shotTravelZ(proj), skeletonBallOwnerSlot(proj), proj.skeletonTeam ?? proj.ownerTeam, x, z, cause, false);
+    this.launchSkeletonHop(
+      proj.id,
+      shotTravelZ(proj),
+      skeletonBallOwnerSlot(proj),
+      proj.skeletonTeam ?? proj.ownerTeam,
+      x,
+      z,
+      cause,
+      false,
+      directEnemyHit,
+    );
   }
 
   /**
@@ -7304,6 +7528,9 @@ export class GameSimulation {
    * endRequiemShot and payGodsHandRequiem: credited to E, drawn as its spectral skeleton leaping off),
    * hopping back against `travel` (the way what it came out of was going along the court: +1 = +z) from
    * (x, z). `ballId`: the shot it came out of (its Skeleton's sourceProjId), 0 for none. One seeded draw.
+   * When `directHunter` is true (direct enemy fighter hit on Q Skeleton Ball ONLY), the bounced ball
+   * hops SKELLY_DIRECT_HIT_LATERAL_HOP off-lane laterally (clamped inside the court) and spawns a
+   * hunting 1st-life Q skeleton.
    */
   private launchSkeletonHop(
     ballId: number,
@@ -7314,6 +7541,7 @@ export class GameSimulation {
     z: number,
     cause: SkeletonBallBurstCause,
     requiem: boolean,
+    directHunter = false,
   ): void {
     if (this.state.status !== 'playing') return;
     const bounds = getCourtBounds(this.state);
@@ -7329,13 +7557,17 @@ export class GameSimulation {
     // Every stop rebounds against its travel (back toward Skelly Belly's side on direct fighter hit)
     const way = -travel;
     const landZ = clamp(fromZ + way * distance, bounds.p2BaselineZ, bounds.p1BaselineZ);
-    const airSec = Math.abs(landZ - fromZ) / SKELLY_BALL_SPEED;
+    const landX =
+      directHunter && !requiem
+        ? skellyDirectHitHopX(x, ballId, bounds)
+        : clamp(x, bounds.minX + SKELETON_RADIUS, bounds.maxX - SKELETON_RADIUS);
+    const airSec = Math.hypot(landX - x, landZ - fromZ) / SKELLY_BALL_SPEED;
     const bounce: SkeletonBallBounce = {
       ballId,
       team,
       fromX: x,
       fromZ,
-      x: clamp(x, bounds.minX + SKELETON_RADIUS, bounds.maxX - SKELETON_RADIUS),
+      x: landX,
       z: landZ,
       distance,
       airSec,
@@ -7344,6 +7576,7 @@ export class GameSimulation {
       // (clash only, disabled: always 0)
       sparedProjId: 0,
     };
+    if (directHunter && !requiem) bounce.hunter = true;
     if (this.state.fighters.length > 2) bounce.ownerSlot = owner;
     if (requiem) bounce.requiem = true;
     this.state.skellyBounces.push(bounce);
@@ -7374,7 +7607,16 @@ export class GameSimulation {
       }
       b.airTimer = 0;
       if (b.fizzledAt !== undefined) continue;
-      this.spawnBallSkeleton(b.ownerSlot ?? b.team, b.x, b.z, b.cause, b.ballId, b.sparedProjId, b.requiem === true);
+      this.spawnBallSkeleton(
+        b.ownerSlot ?? b.team,
+        b.x,
+        b.z,
+        b.cause,
+        b.ballId,
+        b.sparedProjId,
+        b.requiem === true,
+        b.hunter === true,
+      );
     }
     bounces.length = kept;
   }
@@ -7385,6 +7627,7 @@ export class GameSimulation {
    * spared shot too). `ballId` credits it to its ball; `sparedProjId` flies through it unharmed (always
    * 0 while projectile clashing is disabled: see SKELLY_BALL_CLASH_BOUNCE_MIN). `requiem`: a
    * Requiem-boosted shot's Skeleton (endRequiemShot), the same first-life Skeleton credited to E.
+   * `hunter`: direct enemy fighter hit on Q Skeleton Ball — spawns a hunting 1st-life Skeleton.
    */
   private spawnBallSkeleton(
     owner: FighterId,
@@ -7394,6 +7637,7 @@ export class GameSimulation {
     ballId: number,
     sparedProjId: number,
     requiem = false,
+    hunter = false,
   ): Skeleton {
     const team = teamOfSlot(owner);
     const bounds = getCourtBounds(this.state);
@@ -7406,7 +7650,7 @@ export class GameSimulation {
           ? { type: 'skelly_ball_land', team, x: sx, z: sz, cause, sparedProjId }
           : { type: 'skelly_ball_land', team, x: sx, z: sz, cause },
     );
-    const skel = this.spawnSkeleton(owner, sx, sz, requiem ? 'e' : 'q', false, ballId);
+    const skel = this.spawnSkeleton(owner, sx, sz, requiem ? 'e' : 'q', false, ballId, false, hunter);
     skel.sparedProjId = sparedProjId;
     return skel;
   }
@@ -7871,6 +8115,7 @@ export class GameSimulation {
     revived: boolean,
     sourceProjId: number,
     noSkull = false,
+    hunter = false,
   ): Skeleton {
     const team = teamOfSlot(ownerSlot);
     const base = ownerSlot * SKELETON_MAX_PER_TEAM;
@@ -7920,6 +8165,8 @@ export class GameSimulation {
     skel.swingAnimTimer = 0;
     skel.age = 0;
     skel.revived = revived;
+    if (hunter) skel.hunter = true;
+    else delete skel.hunter;
     skel.noSkull = noSkull;
     skel.latchTargetId = 0;
     skel.frontSlot = null;
@@ -8065,7 +8312,7 @@ export class GameSimulation {
     }
     skel.hitCount += 1;
     if (skel.hitCount >= SKELETON_MAX_HITS) this.crumbleSkeleton(skel);
-    else if (!guard.active) this.releaseSkeletonLatch(skel, forward, skel.revived);
+    else if (!guard.active) this.releaseSkeletonLatch(skel, forward, isHunterSkeleton(skel));
   }
 
   /** Point-vs-C-shaped Bone Wall collision, using five curved femur segments. */
@@ -8343,7 +8590,7 @@ export class GameSimulation {
   private updateGuardLatchedSkeleton(skel: Skeleton, target: FighterState, speed: number, dt: number, forward: number): boolean {
     const guard = this.skeletonGuardTarget(skel, target);
     if (!guard) {
-      this.releaseSkeletonLatch(skel, forward, skel.revived);
+      this.releaseSkeletonLatch(skel, forward, isHunterSkeleton(skel));
       return true;
     }
     const side = skel.frontSlot === 'left' ? -1 : skel.frontSlot === 'right' ? 1 : 0;
@@ -8389,7 +8636,7 @@ export class GameSimulation {
    * raised by Requiem keeps the swing rhythm it had.
    */
   private latchWindup(skel: Skeleton): number {
-    return skel.revived ? Math.max(skel.swingTimer, SKELETON_FIRST_SWING_SEC) : SKELETON_FIRST_SWING_SEC;
+    return isHunterSkeleton(skel) ? Math.max(skel.swingTimer, SKELETON_FIRST_SWING_SEC) : SKELETON_FIRST_SWING_SEC;
   }
 
   /**
@@ -8459,7 +8706,7 @@ export class GameSimulation {
     let target = skel.targetSlot === undefined ? null : fighters[skel.targetSlot];
     if (target && target.hp <= 0) {
       if (skel.latched || skel.frontSlot === 'queue') {
-        this.releaseSkeletonLatch(skel, owner.facingZ, skel.revived || requiemInEffect(owner));
+        this.releaseSkeletonLatch(skel, owner.facingZ, isHunterSkeleton(skel) || requiemInEffect(owner));
       }
       target = null;
     }
@@ -8563,7 +8810,7 @@ export class GameSimulation {
       const target = this.skeletonTargetOf(skel, owner);
       this.promoteWaitingSkeletons(target);
       const forward = owner.facingZ;
-      const hunter = skel.revived;
+      const hunter = isHunterSkeleton(skel);
       const catLeaping = isCatLeaping(target);
       // (ON, or lingering as his arms come down)
       const requiem = requiemInEffect(owner);

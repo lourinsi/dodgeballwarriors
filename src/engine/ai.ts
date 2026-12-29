@@ -145,6 +145,7 @@ import {
   revivableSkulls,
   rootPunishHorizon,
   rootPunishIn,
+  shrapnelCanReachLine,
   SIPHON_BEAM_DROP_SEC,
   SIPHON_BEAM_WAIT_SEC,
   siphonReadyIn,
@@ -871,7 +872,13 @@ function scriptedAiInputRaw(
   //    threat; a Skeleton Ball is a plain 15-dmg straight shot, its skeleton is read below)
   let threats: IncomingThreat[] = [];
   const seenBalls = state.projectiles
-    .filter((p) => p.ownerTeam !== aiTeam && p.vz !== 0 && inView(p))
+    .filter(
+      (p) =>
+        p.ownerTeam !== aiTeam &&
+        p.vz !== 0 &&
+        inView(p) &&
+        !(p.isBurntShrapnel && (p.shrapnelImmuneSlot === ai.id || !shrapnelCanReachLine(p, ai.z, ai.radius))),
+    )
     .sort((a, b) => (ai.z - a.z) / a.vz - (ai.z - b.z) / b.vz);
   // Each Winion eats one ball: the first to reach it (the next one in that lane gets through).
   // A Bone Wall (Skelly Belly) stops every ball crossing it until its hits run out.
@@ -1026,15 +1033,18 @@ function scriptedAiInputRaw(
   const clearOf = (t: IncomingThreat) =>
     Math.abs(t.arrivalX - ai.x) >=
     blockedLanes([t], tune.dodgeMargin, Infinity, siphonBerth)[0][1] - t.arrivalX;
-  // Wide Hellfire walls count their half-width too
-  const primaryThreat =
-    threats.find(
-      (t) =>
-        !besideFire(t) &&
-        !clearOf(t) &&
-        Math.abs(t.arrivalX - ai.x) <
-          Math.max(dodgeCorridor + (t.proj.halfWidth ?? 0), t.proj.isSpecial || t.proj.isStuckSword ? 0 : siphonBerth),
-    ) ?? null;
+  // Wide Hellfire walls count their half-width too.
+  // Burnt Solar Orb shrapnel chunks (2 dmg) have low dodge priority: prefer real projectiles first,
+  // and only treat shrapnel as primary when no real projectile is threatening us.
+  const matchesPrimaryCorridor = (t: IncomingThreat) =>
+    !besideFire(t) &&
+    !clearOf(t) &&
+    Math.abs(t.arrivalX - ai.x) <
+      Math.max(dodgeCorridor + (t.proj.halfWidth ?? 0), t.proj.isSpecial || t.proj.isStuckSword ? 0 : siphonBerth);
+  const realPrimaryThreat = threats.find((t) => !t.proj.isBurntShrapnel && matchesPrimaryCorridor(t)) ?? null;
+  const shrapnelPrimaryThreat =
+    realPrimaryThreat === null ? (threats.find((t) => t.proj.isBurntShrapnel === true && matchesPrimaryCorridor(t)) ?? null) : null;
+  const primaryThreat = realPrimaryThreat;
   /** The balls landing within `horizon` seconds as timed lanes, for picking a way that takes none of them */
   const ballLanesWithin = (horizon: number, berth = 0) =>
     threats
@@ -1045,7 +1055,7 @@ function scriptedAiInputRaw(
         const burns = t.proj.burnShared === true;
         // A column's box burns from when its front edge reaches our front (our body has depth too)
         const zPad = burns ? ai.radius / Math.max(0.1, Math.abs(t.proj.vz)) : 0;
-        return timedLane(
+        const lane = timedLane(
           a,
           b,
           t.timeToArrival - zPad,
@@ -1053,6 +1063,9 @@ function scriptedAiInputRaw(
           burns ? t.proj.damage + ai.inkStacks : projectileHitCost(t.proj) + ai.inkStacks,
           burns ? HELLFIRE_TICK_SEC : 0,
         );
+        // Shrapnel chunks (2 dmg) are soft dodge lanes: avoided when free, never causing a dodge into a real hit
+        if (t.proj.isBurntShrapnel) lane.soft = true;
+        return lane;
       });
   // Their Sacred Swords planted on our line are in the way of every step as long as they stand
   const swordLanes = plantedSwordLanes(state, aiTeam);
@@ -1327,6 +1340,27 @@ function scriptedAiInputRaw(
   } else if (slapEscapeX !== null && !primaryThreat) {
     const deltaX = slapEscapeX - ai.x;
     moveX = Math.abs(deltaX) > 0.08 ? Math.sign(deltaX) : 0;
+  } else if (shrapnelPrimaryThreat && !primaryThreat && !inBeam && !deflecting && !(aegisHoldsFor(shrapnelPrimaryThreat.timeToArrival) && !gkSavesAegis)) {
+    // Low-priority free sidestep for small 2-dmg Burnt Solar Orb shrapnel chunks when no beam/ball/fist threatens
+    const speed = Math.max(0.5, currentMoveSpeed(ai));
+    const lo = laneMin + 0.25;
+    const hi = laneMax - 0.25;
+    const horizon = Math.max(0, shrapnelPrimaryThreat.timeToArrival) + 0.5;
+    const timed = ballLanesWithin(horizon);
+    // Keep shrapnel lanes hard only in this free-sidestep check; any real ball, fist, sword, or beam stays safe
+    for (const lane of timed) lane.soft = false;
+    if (fistLane !== null) timed.push(fistLane);
+    if (slingshotLane !== null) timed.push(slingshotLane);
+    for (const lane of swordLanes) timed.push(lane);
+    const edges = timed.flatMap((l) => [l.a - 0.02, l.b + 0.02]);
+    const spot = pickDodgeSpot(ai.x, speed, timed, edges, lo, hi, tune.burnFear);
+    const beamAtSpot =
+      spot !== null &&
+      opponent.sunrayTimer > 0 &&
+      sunrayHitsBody(fighterSunrayBeam(opponent, beamGulper(state, opponent), wallHalf, court), spot.x, ai.z, ai.radius, 0.2);
+    if (spot !== null && spot.safe && !beamAtSpot && Math.abs(spot.x - ai.x) <= 1.2) {
+      moveX = Math.max(-1, Math.min(1, (spot.x - ai.x) * 4));
+    }
   } else if (primaryThreat) {
     const { proj, timeToArrival, arrivalX } = primaryThreat;
     const lateralGap = Math.abs(arrivalX - ai.x);
@@ -2245,7 +2279,12 @@ function scriptedAiInputRaw(
     secondaryW = wReady;
   } else if (aiLoadout.W === 'divine_aegis') {
     // Divine Aegis: raise it just before a deflectable ball arrives (vs Boar: never for his
-    // plain mud - dodge that - but as soon as he rages: it waits up for his first boulder)
+    // plain mud - dodge that - but as soon as he rages: it waits up for his first boulder).
+    // Also reflect lethal shrapnel chunks if needed, without wasting Aegis on chip-only 2-dmg shrapnel.
+    const lethalShrapnel =
+      shrapnelPrimaryThreat !== null &&
+      shrapnelPrimaryThreat.proj.damage + ai.inkStacks >= ai.hp &&
+      shrapnelPrimaryThreat.timeToArrival < 0.35;
     secondaryW =
       wReady &&
       !shieldUp &&
@@ -2254,6 +2293,7 @@ function scriptedAiInputRaw(
           !gkSavesAegis &&
           !primaryThreat.proj.unblockableByShield &&
           primaryThreat.timeToArrival < 0.42 + (1 - tune.leapAccuracy) * 0.1) ||
+        (!gkSavesAegis && lethalShrapnel) ||
         // ...or an enemy Tentacle Slap about to land in our lane
         (slapApexIn > 0.04 && slapApexIn < 0.5) ||
         // ...or an enemy Sunray sweeping onto us (the Aegis knocks it just off us)

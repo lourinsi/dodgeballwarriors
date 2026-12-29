@@ -52,6 +52,7 @@ import {
   SKELETON_TURN_RAD_PER_SEC,
   SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX,
   SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN,
+  SKELLY_DIRECT_HIT_LATERAL_HOP,
   SKELLY_NON_BACKWALL_BOUNCE_MAX,
   SKELLY_NON_BACKWALL_BOUNCE_MIN,
 } from '../src/engine/warriors/constants/skelly_belly_skills';
@@ -60,8 +61,14 @@ import {
   SOLAR_WIND_RADIUS,
   SOLAR_WIND_SHRINK_MULT,
   SOLAR_WIND_SHRINK_SEC,
+  SUN_BURNT_ORB_DAMAGE,
+  SUN_BURNT_SHRAPNEL_COUNT,
+  SUN_BURNT_SHRAPNEL_DAMAGE,
+  SUN_BURNT_SHRAPNEL_RADIUS,
+  SUN_BURNT_SHRAPNEL_RANGE,
+  SUN_BURNT_SHRAPNEL_SPEED,
+  SUN_BURNT_SHRAPNEL_SPREAD_DEG,
   SUN_COUNTER_ORB_CURVE_DURATION_SEC,
-  SUN_COUNTER_ORB_DAMAGE,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_MAX_CURVE_DEG,
   SUN_COUNTER_ORB_PEEL_SEC,
@@ -71,6 +78,7 @@ import {
   SUN_COUNTER_ORB_SPEED_MULT,
   SUN_COUNTER_ORB_SPIN_DIR,
   SUN_ORB_COOLDOWN_SEC,
+  SUN_SUNRAY_ORB_DAMAGE,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_DURATION_SEC,
   SUNRAY_STEER_SPEED,
@@ -99,10 +107,18 @@ export function verifySunCounterOrbs(): string {
 
   // 0. Core constants check
   assert.equal(SUN_COUNTER_ORB_MAX, 8, 'Sun orbiting counter-orb cap is 8');
-  assert.equal(SUNRAY_STEER_SPEED, 5.5, 'SUNRAY_STEER_SPEED is 5.5');
+  assert.equal(SUNRAY_STEER_SPEED, 5.0, 'SUNRAY_STEER_SPEED reverted to 5.0');
   assert.equal(SUN_COUNTER_ORB_SIZE_MULT, 0.8, 'Sun counter-orbs are 0.8x size');
-  assert.equal(SUN_COUNTER_ORB_DAMAGE, 10, 'Sun counter-orbs deal 10 flat dmg');
+  assert.equal(SUN_SUNRAY_ORB_DAMAGE, 12, 'Sunray counter-orbs deal 12 direct dmg');
+  assert.equal(SUN_BURNT_ORB_DAMAGE, 8, 'Burnt Solar Orbs deal 8 impact dmg');
+  assert.equal(SUN_BURNT_SHRAPNEL_COUNT, 3, 'Burnt Solar Orb shatters into 3 shrapnel chunks');
+  assert.equal(SUN_BURNT_SHRAPNEL_DAMAGE, 2, 'Each shrapnel chunk deals 2 dmg');
+  assert.equal(SUN_BURNT_SHRAPNEL_SPREAD_DEG, 24, 'Shrapnel spread is -24/0/+24 deg');
+  assert.ok(SUN_BURNT_SHRAPNEL_RADIUS >= 0.16 && SUN_BURNT_SHRAPNEL_RADIUS <= 0.2, 'Shrapnel radius in [0.16, 0.20]');
+  assert.ok(SUN_BURNT_SHRAPNEL_SPEED >= 6.5 && SUN_BURNT_SHRAPNEL_SPEED <= 7.5, 'Shrapnel speed in [6.5, 7.5]');
+  assert.ok(SUN_BURNT_SHRAPNEL_RANGE >= 2.5 && SUN_BURNT_SHRAPNEL_RANGE <= 3.0, 'Shrapnel range in [2.5, 3.0]');
   assert.equal(SUN_COUNTER_ORB_SPEED_MULT, 1.25, 'Sun counter-orbs fly at 1.25x speed');
+  assert.ok(Math.abs(SKELLY_DIRECT_HIT_LATERAL_HOP - 0.7) < 1e-6, 'Skelly direct-hit lateral hop is 0.7');
   assert.ok(
     SUN_COUNTER_ORB_MAX_CURVE_DEG >= 25 && SUN_COUNTER_ORB_MAX_CURVE_DEG <= 30,
     `Curveball max bend ${SUN_COUNTER_ORB_MAX_CURVE_DEG} deg in [25, 30]`,
@@ -271,7 +287,7 @@ export function verifySunCounterOrbs(): string {
     assert.ok((firedOrb.curveRemaining ?? 0) > 0.25 && (firedOrb.curveRemaining ?? 0) <= SUN_COUNTER_ORB_CURVE_DURATION_SEC + 1e-6, 'Curve window in range');
     const expectedSpeed = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
     assert.ok(Math.abs(Math.hypot(firedOrb.vx, firedOrb.vz) - expectedSpeed) < 1e-4, `Speed is 1.25x base (${Math.hypot(firedOrb.vx, firedOrb.vz)} vs ${expectedSpeed})`);
-    assert.equal(firedOrb.damage, SUN_COUNTER_ORB_DAMAGE, 'Unified counter-orb damage is 10');
+    assert.equal(firedOrb.damage, SUN_BURNT_ORB_DAMAGE, 'Burnt Solar Orb impact damage is 8');
     assert.ok(Math.abs(firedOrb.radius - SUN_COUNTER_ORB_RADIUS) < 1e-6, 'Unified counter-orb radius is 0.8x');
     assert.equal(firedOrb.counterOrbOrigin, 'solar_wind_w', 'Projectile tagged with counterOrbOrigin');
     assert.equal(firedOrb.visualType, 'sun_orb_burnt', "'solar_wind_w' counter-orb uses Burnt Solar Orb visual");
@@ -332,7 +348,7 @@ export function verifySunCounterOrbs(): string {
         if (p.isCounterOrb && p.ownerTeam === 0 && p.age <= dt + 1e-6) {
           assert.equal(p.skillSlot, 'q', "'sunray_q' counter-orb carries skillSlot 'q' for Q attribution");
           assert.equal(p.visualType, 'sun_orb', "'sunray_q' counter-orb uses golden sun_orb visual");
-          assert.equal(p.damage, SUN_COUNTER_ORB_DAMAGE, "'sunray_q' counter-orb deals 10 flat dmg");
+          assert.equal(p.damage, SUN_SUNRAY_ORB_DAMAGE, "'sunray_q' counter-orb deals 12 direct dmg");
           assert.ok(Math.abs(p.radius - SUN_COUNTER_ORB_RADIUS) < 1e-6, "'sunray_q' counter-orb has 0.8x radius");
           assert.ok(
             Math.abs(Math.hypot(p.vx, p.vz) - STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT) < 1e-4,
@@ -460,7 +476,7 @@ export function verifySunCounterOrbs(): string {
     }
     assert.equal(launchedSkillSlot, 'w', "Q disabled: launched solar_wind_w orb credited to 'w'");
     assert.equal(launchedVisual, 'sun_orb_burnt', "Q disabled: solar_wind_w orb uses Burnt Solar Orb visual");
-    assert.equal(catHpBefore - cat.hp, SUN_COUNTER_ORB_DAMAGE, 'Q disabled: solar_wind_w orb deals 10 flat counter-orb damage');
+    assert.equal(catHpBefore - cat.hp, SUN_BURNT_ORB_DAMAGE, 'Q disabled: solar_wind_w orb deals 8 impact dmg (struck fighter immune to own shatter)');
   }
   report.push('Q-disabled + W-enabled full independence');
 
@@ -562,8 +578,8 @@ export function verifySunCounterOrbs(): string {
   }
   report.push('burnt skeleton->heaven/0-orbs + burnt SkeletonBall->+1-orb/pops-skel');
 
-  // 7. KO/reset cleanup + Snapshot round-trip (NET_PROTOCOL_VERSION >= 28)
-  assert.ok(NET_PROTOCOL_VERSION >= 28, 'NET_PROTOCOL_VERSION >= 28 for Solar Wind burn orbs & slingshot');
+  // 7. KO/reset cleanup + Snapshot round-trip (NET_PROTOCOL_VERSION >= 30)
+  assert.ok(NET_PROTOCOL_VERSION >= 30, 'NET_PROTOCOL_VERSION >= 30 for Skelly Direct-Hit Hunter & Burnt Solar Orb Shatter');
   {
     const host = new GameSimulation(['sun', 'cat'], { seed: 49 });
     host.reset(['sun', 'cat'], 'playing', 'classic');
@@ -737,7 +753,8 @@ export function verifySunCounterOrbs(): string {
   // 9. Skelly Belly: 2-3u direct-hit bounce (clamped, no frame-1 double-hit) vs unchanged back-wall shatter,
   //    and Bone Wall 1 skeleton on early break vs 2 skeletons on natural expiration
   {
-    // 9a. Direct-hit Skeleton Ball bounce (2-3u toward Skelly Belly's side, clamped, no frame-1 double-hit)
+    // 9a. Direct-hit Skeleton Ball bounce (2-3u back + ~0.7u lateral off-lane hop, clamped, no frame-1 double-hit,
+    //     spawns a hunting 1st-life Q skeleton that still drops its 1st-life Skull Marker on death/crumble)
     const sim = new GameSimulation(['skelly_belly', 'cat'], { seed: 61 });
     sim.reset(['skelly_belly', 'cat'], 'playing', 'classic');
     const skelly = sim.getFighterById(0);
@@ -753,6 +770,11 @@ export function verifySunCounterOrbs(): string {
     const hpAfterBall = cat.hp;
     assert.equal(sim.getState().skellyBounces.length, 1, 'Direct hit launches bounce back toward Skelly side');
     const bounce = sim.getState().skellyBounces[0];
+    assert.equal(bounce.hunter, true, 'Direct enemy fighter hit bounce is marked as hunter');
+    assert.ok(
+      Math.abs(Math.abs(bounce.x - bounce.fromX) - SKELLY_DIRECT_HIT_LATERAL_HOP) < 1e-6,
+      `Direct-hit hops ${SKELLY_DIRECT_HIT_LATERAL_HOP}u off-lane laterally (from ${bounce.fromX} to ${bounce.x})`,
+    );
     assert.ok(
       bounce.distance >= SKELLY_NON_BACKWALL_BOUNCE_MIN - 1e-6 &&
         bounce.distance <= SKELLY_NON_BACKWALL_BOUNCE_MAX + 1e-6,
@@ -760,10 +782,13 @@ export function verifySunCounterOrbs(): string {
     );
     assert.ok(bounce.z > cat.z + 1.5, `Bounced spawn z=${bounce.z.toFixed(2)} sits clearly in front of hit target z=${cat.z.toFixed(2)}`);
     assert.equal(sim.getState().skeletons.some((s) => s.active), false, 'No frame-1 double-hit skeleton on impact tick');
-    // Step until bounce lands -> spawns 1st-life skeleton clearly in front of cat without immediate damage
+    // Step until bounce lands -> spawns hunting 1st-life skeleton clearly off-lane without immediate damage
     for (let i = 0; i < 30 && sim.getState().skellyBounces.length > 0; i++) sim.stepWithInputs([IDLE, IDLE], dt);
     const landedSkel = sim.getState().skeletons.find((s) => s.active && s.ownerTeam === 0);
     assert.ok(landedSkel, '1st-life skeleton spawned after bounce');
+    assert.equal(landedSkel.revived, false, 'Direct-hit hunter skeleton is still 1st-life (revived=false)');
+    assert.equal(landedSkel.noSkull, false, 'Direct-hit hunter skeleton still drops a 1st-life Skull Marker');
+    assert.equal(landedSkel.hunter, true, 'Direct-hit Q skeleton has hunter=true');
     assert.equal(landedSkel.latched, false, 'Spawned skeleton is not instantly latched on frame 1');
     assert.equal(cat.hp, hpAfterBall, 'No unavoidable frame-1 double-hit');
     const bounds = getCourtBounds(sim.getState());
@@ -771,6 +796,48 @@ export function verifySunCounterOrbs(): string {
       landedSkel.x >= bounds.minX && landedSkel.x <= bounds.maxX && landedSkel.z >= bounds.p2BaselineZ && landedSkel.z <= bounds.p1BaselineZ,
       'Landed skeleton clamped inside getCourtBounds(state)',
     );
+    // Verify hunting behavior: move Cat far sideways -> skeleton turns sharply (> 24 deg) straight toward Cat!
+    cat.x = -3.8;
+    for (let i = 0; i < 20; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+    assert.ok(landedSkel.x < bounce.x - 0.5, 'Direct-hit hunter tracks laterally straight toward moved opponent');
+    const aiReads = enemySkeletons(sim.getState(), cat);
+    assert.equal(aiReads.length, 1, 'AI sees direct-hit Q skeleton');
+    assert.equal(aiReads[0].hunter, true, 'AI threat read distinguishes direct-hit Q skeleton as a hunter');
+    // Kill the direct-hit hunter skeleton -> confirms it still drops its 1st-life Skull Marker!
+    const killShot = sim.spawnStandardAttack(cat);
+    killShot.x = landedSkel.x;
+    killShot.z = landedSkel.z - 0.25;
+    killShot.vx = 0;
+    for (let i = 0; i < 10 && landedSkel.active; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+    assert.equal(landedSkel.active, false, '1 HP direct-hit hunter killed by enemy shot');
+    assert.equal(
+      sim.getState().skulls.filter((sk) => sk.active && sk.ownerTeam === 0).length,
+      1,
+      'Direct-hit hunter 1st-life Q skeleton still drops its Skull Marker on death',
+    );
+
+    // 9a-ii. Guard/blocker hits (Bone Wall, Mr. Eyeball) keep straight bounce & non-hunting 24-deg behavior
+    const guardSim = new GameSimulation(['skelly_belly', 'witch'], { seed: 64 });
+    guardSim.reset(['skelly_belly', 'witch'], 'playing', 'classic');
+    const skG = guardSim.getFighterById(0);
+    const wiG = guardSim.getFighterById(1);
+    skG.x = 0;
+    wiG.x = 0;
+    assert.ok(guardSim.summonWinion(wiG), 'Winion summoned');
+    const winion = guardSim.getState().winions.find((w) => w.active)!;
+    winion.x = 0;
+    winion.attackTimer = 1e6;
+    const gBall = guardSim.spawnSkeletonBall(skG);
+    for (let i = 0; i < 80 && guardSim.getState().projectiles.includes(gBall); i++) guardSim.stepWithInputs([IDLE, IDLE], dt);
+    assert.equal(guardSim.getState().skellyBounces.length, 1, 'Winion hit launches bounce');
+    const gBounce = guardSim.getState().skellyBounces[0];
+    assert.equal(gBounce.hunter, undefined, 'Guard/blocker hit bounce is NOT a hunter');
+    assert.ok(Math.abs(gBounce.x - gBounce.fromX) < 1e-6, 'Guard/blocker hit keeps straight-line bounce');
+    for (let i = 0; i < 40 && guardSim.getState().skellyBounces.length > 0; i++) guardSim.stepWithInputs([IDLE, IDLE], dt);
+    const gSkel = guardSim.getState().skeletons.find((s) => s.active && s.ownerTeam === 0)!;
+    assert.ok(gSkel, 'Guard-hit Q skeleton spawned');
+    assert.equal(gSkel.hunter, undefined, 'Guard-hit Q skeleton is non-hunting');
+    assert.equal(enemySkeletons(guardSim.getState(), wiG)[0]?.hunter, false, 'AI sees guard-hit Q skeleton as non-hunting');
 
     // 9b. Back-wall shatter unchanged (0 skeletons, 1 skull bounced 4-5u inward)
     const bwSim = new GameSimulation(['skelly_belly', 'cat'], { seed: 62 });
@@ -907,6 +974,296 @@ export function verifySunCounterOrbs(): string {
     }
   }
   report.push('Demzo 0.90x Firestorm + +3%/soul Q/E scaling + bounds clamping');
+
+  // 11. Burnt Solar Orb Physical On-Impact Shatter:
+  //     - 'sunray_q' deals 12 dmg with 0 shrapnel
+  //     - 'solar_wind_w' deals 8 dmg + shatters forward into 3 x 2-dmg shrapnel chunks (struck fighter immune; 2v2 ally hit!)
+  //     - Blocker (Bone Wall, Mr. Eyeball) -> forward shatter; Side wall -> mirrored inward shatter; Back wall -> backward shatter
+  //     - Flick & Divine Aegis flip ownership on BOTH Burnt Orbs (subsequent shatter belongs to reflector) AND individual shrapnel
+  //     - Kit-economy guardrails: shrapnel does NOT feed Demzo Soul Siphon, spawn Sun Solar Wind orbs, pop Bone Walls, or kill 1 HP skeletons
+  {
+    const spawnBurntOrb = (sim: GameSimulation, ownerId: number, x: number, z: number, vx: number, vz: number) =>
+      sim.spawnProjectile(sim.getFighterById(ownerId), {
+        visualType: 'sun_orb_burnt',
+        skillSlot: 'w',
+        damage: SUN_BURNT_ORB_DAMAGE,
+        radius: SUN_COUNTER_ORB_RADIUS,
+        speed: STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT,
+        vx,
+        vz,
+        spawnX: x,
+        spawnZ: z,
+        swapHand: false,
+        playThrowAnim: false,
+        isCounterOrb: true,
+        counterOrbOrigin: 'solar_wind_w',
+      });
+
+    const spawnSunrayOrb = (sim: GameSimulation, ownerId: number, x: number, z: number, vx: number, vz: number) =>
+      sim.spawnProjectile(sim.getFighterById(ownerId), {
+        visualType: 'sun_orb',
+        skillSlot: 'q',
+        damage: SUN_SUNRAY_ORB_DAMAGE,
+        radius: SUN_COUNTER_ORB_RADIUS,
+        speed: STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT,
+        vx,
+        vz,
+        spawnX: x,
+        spawnZ: z,
+        swapHand: false,
+        playThrowAnim: false,
+        isCounterOrb: true,
+        counterOrbOrigin: 'sunray_q',
+      });
+
+    // 11a. 'sunray_q' deals 12 dmg with NO shatter (0 shrapnel)
+    {
+      const sim = new GameSimulation(['sun', 'cat'], { seed: 80 });
+      sim.reset(['sun', 'cat'], 'playing', 'classic');
+      const cat = sim.getFighterById(1);
+      cat.x = 0;
+      const hp0 = cat.hp;
+      spawnSunrayOrb(sim, 0, 0, cat.z + 0.8, 0, -STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT);
+      for (let i = 0; i < 15; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+      assert.equal(hp0 - cat.hp, SUN_SUNRAY_ORB_DAMAGE, 'Sunray counter-orb deals 12 direct dmg');
+      assert.equal(sim.getState().projectiles.filter((p) => p.isBurntShrapnel).length, 0, 'Sunray counter-orb spawns 0 shrapnel');
+    }
+
+    // 11b. 'solar_wind_w' fighter direct hit -> 8 dmg + 3 forward shrapnel chunks; struck fighter immune; 2v2 ally behind/beside hit for 2 dmg!
+    {
+      const sim = new GameSimulation(['sun', 'cat', 'boar', 'witch'], { seed: 81 });
+      sim.reset(['sun', 'cat', 'boar', 'witch'], 'playing', 'classic');
+      const cat = sim.getFighterById(1);
+      const witch = sim.getFighterById(3);
+      cat.x = 0;
+      cat.z = -3.0; // forward position so shrapnel flies forward toward witch behind her
+      // Place Witch offset behind Cat so the +24-deg shrapnel wing hits her for 2 dmg (proving spread & non-immunity)
+      witch.x = 0.9;
+      witch.z = -5.0;
+      const catHp0 = cat.hp;
+      const witchHp0 = witch.hp;
+      spawnBurntOrb(sim, 0, 0, cat.z + 0.7, 0, -STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT);
+      let sawShrapnelCount = 0;
+      for (let i = 0; i < 40; i++) {
+        sim.stepWithInputs([IDLE, IDLE, IDLE, IDLE], dt);
+        const chunks = sim.getState().projectiles.filter((p) => p.isBurntShrapnel);
+        if (chunks.length > sawShrapnelCount) {
+          sawShrapnelCount = chunks.length;
+          assert.ok(chunks.every((c) => c.vz < 0), 'Fighter-hit shatter sprays forward (-Z)');
+          assert.ok(chunks.every((c) => c.shrapnelImmuneSlot === cat.id), 'Struck fighter marked immune');
+          assert.ok(chunks.every((c) => c.damage === SUN_BURNT_SHRAPNEL_DAMAGE), 'Each shrapnel deals 2 dmg');
+        }
+      }
+      assert.equal(sawShrapnelCount, SUN_BURNT_SHRAPNEL_COUNT, 'Direct hit spawns 3 shrapnel chunks');
+      assert.equal(catHp0 - cat.hp, SUN_BURNT_ORB_DAMAGE, 'Struck fighter takes exactly 8 dmg (immune to own shatter)');
+      assert.equal(witchHp0 - witch.hp, SUN_BURNT_SHRAPNEL_DAMAGE, '2v2 teammate behind/beside struck fighter takes 2 dmg from forward shrapnel');
+    }
+
+    // 11c. Back-wall hit -> shatters BACKWARDS across baseline, hitting fighter for 2 dmg, and crumbles at max range
+    {
+      const sim = new GameSimulation(['sun', 'cat'], { seed: 82 });
+      sim.reset(['sun', 'cat'], 'playing', 'classic');
+      const cat = sim.getFighterById(1);
+      // Cat stands at x = 0.85 so only the +24-deg rebounding wing chunk clips her for 2 dmg (proving spread & dodgeable gaps)
+      cat.x = 0.85;
+      const hp0 = cat.hp;
+      const bounds = getCourtBounds(sim.getState());
+      // Place Burnt Solar Orb just past Cat's baseline heading into Team 1's back wall (-Z)
+      spawnBurntOrb(sim, 0, 0, bounds.minZ + SUN_COUNTER_ORB_RADIUS + 0.1, 0, -STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT);
+      sim.stepWithInputs([IDLE, IDLE], dt);
+      const chunks = sim.getState().projectiles.filter((p) => p.isBurntShrapnel);
+      assert.equal(chunks.length, SUN_BURNT_SHRAPNEL_COUNT, 'Back-wall hit spawns 3 shrapnel chunks');
+      assert.ok(chunks.every((c) => c.vz > 0), 'Back-wall shatter rebounds BACKWARDS (+Z) into court');
+      // Let them fly: wing chunk hits Cat on baseline for 2 dmg, remaining chunks crumble cleanly at max range (~2.8u)
+      let maxZReached = -Infinity;
+      for (let i = 0; i < 60; i++) {
+        sim.stepWithInputs([IDLE, IDLE], dt);
+        for (const c of sim.getState().projectiles) {
+          if (c.isBurntShrapnel) maxZReached = Math.max(maxZReached, c.z);
+        }
+      }
+      assert.equal(hp0 - cat.hp, SUN_BURNT_SHRAPNEL_DAMAGE, 'Back-wall rebounding wing shrapnel hits baseline fighter for 2 dmg');
+      assert.equal(sim.getState().projectiles.filter((p) => p.isBurntShrapnel).length, 0, 'Shrapnel crumbles cleanly after max range');
+      assert.ok(maxZReached < bounds.minZ + SUN_BURNT_SHRAPNEL_RANGE + 0.6, 'Shrapnel stops at short-to-moderate range');
+    }
+
+    // 11d. Side-wall hit -> mirrors sideways component inward so chunks spray forward-inward
+    {
+      const sim = new GameSimulation(['sun', 'cat'], { seed: 83 });
+      sim.reset(['sun', 'cat'], 'playing', 'classic');
+      const bounds = getCourtBounds(sim.getState());
+      const speed = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
+      spawnBurntOrb(sim, 0, bounds.maxX - SUN_COUNTER_ORB_RADIUS - 0.05, 0, speed * 0.5, -speed * 0.866);
+      sim.stepWithInputs([IDLE, IDLE], dt);
+      const chunks = sim.getState().projectiles.filter((p) => p.isBurntShrapnel);
+      assert.equal(chunks.length, SUN_BURNT_SHRAPNEL_COUNT, 'Side-wall hit spawns 3 shrapnel chunks');
+      const centerChunk = chunks[1];
+      assert.ok(centerChunk.vx < -0.5 && centerChunk.vz < 0, 'Side-wall shatter mirrors sideways component inward & stays forward');
+    }
+
+    // 11e. Blocker hit (Bone Wall & Mr. Eyeball) -> shatters forward
+    {
+      const sim = new GameSimulation(['sun', 'skelly_belly'], { seed: 84 });
+      sim.reset(['sun', 'skelly_belly'], 'playing', 'classic');
+      const skelly = sim.getFighterById(1);
+      skelly.x = 0;
+      assert.ok(sim.summonBoneWall(skelly), 'Bone Wall up');
+      const wall = sim.getState().boneWalls.find((w) => w.active)!;
+      spawnBurntOrb(sim, 0, 0, wall.z + wall.halfDepth + SUN_COUNTER_ORB_RADIUS + 0.1, 0, -STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT);
+      for (let i = 0; i < 6 && sim.getState().projectiles.filter((p) => p.isBurntShrapnel).length === 0; i++) {
+        sim.stepWithInputs([IDLE, IDLE], dt);
+      }
+      const chunks = sim.getState().projectiles.filter((p) => p.isBurntShrapnel);
+      assert.equal(chunks.length, SUN_BURNT_SHRAPNEL_COUNT, 'Bone Wall hit spawns 3 forward shrapnel chunks');
+      assert.ok(chunks.every((c) => c.vz < 0), 'Bone Wall shatter sprays forward');
+    }
+
+    // 11f. Full Parry/Reflect ownership flip (Flick & Divine Aegis) on BOTH Burnt Orbs AND individual shrapnel chunks
+    for (const [reflectorWarrior, spawnDefense] of [
+      ['hentopius', (s: GameSimulation, f: number) => s.spawnFlick(s.getFighterById(f))],
+      ['gods_knight', (s: GameSimulation, f: number) => s.spawnDivineAegis(s.getFighterById(f))],
+    ] as const) {
+      // 11f-i. Reflecting a Burnt Solar Orb flips it intact -> subsequent back-wall shatter belongs to reflector!
+      const sim = new GameSimulation(['sun', reflectorWarrior], { seed: 85 });
+      sim.reset(['sun', reflectorWarrior], 'playing', 'classic');
+      const sun = sim.getFighterById(0);
+      const def = sim.getFighterById(1);
+      sun.x = 0;
+      def.x = 0;
+      spawnDefense(sim, 1);
+      const orb = spawnBurntOrb(sim, 0, 0, def.z + 1.1, 0, -STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT);
+      for (let i = 0; i < 15 && orb.ownerTeam === 0; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+      assert.equal(orb.ownerTeam, 1, `${reflectorWarrior}: reflected Burnt Solar Orb flips ownership intact`);
+      assert.equal(sim.getState().projectiles.filter((p) => p.isBurntShrapnel).length, 0, `${reflectorWarrior}: no premature shatter on reflect`);
+      // Send reflected orb into Sun's back wall (+Z) -> shatters backwards owned by reflector! (step past Flick hitstop)
+      const bounds = getCourtBounds(sim.getState());
+      orb.x = 0;
+      orb.z = bounds.maxZ - orb.radius - 0.08;
+      orb.vx = 0;
+      orb.vz = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
+      for (let i = 0; i < 15 && sim.getState().projectiles.filter((p) => p.isBurntShrapnel).length === 0; i++) {
+        sim.stepWithInputs([IDLE, IDLE], dt);
+      }
+      const refChunks = sim.getState().projectiles.filter((p) => p.isBurntShrapnel);
+      assert.equal(refChunks.length, SUN_BURNT_SHRAPNEL_COUNT, `${reflectorWarrior}: reflected Burnt Orb shatters on Sun back wall`);
+      assert.ok(refChunks.every((c) => c.ownerTeam === 1 && c.skillSlot === 'w'), `${reflectorWarrior}: shatter chunks belong to reflector & W skill`);
+
+      // 11f-ii. Reflecting an individual shrapnel chunk flips it to reflector as 2-dmg shrapnel with reset range!
+      const sSim = new GameSimulation(['sun', reflectorWarrior], { seed: 86 });
+      sSim.reset(['sun', reflectorWarrior], 'playing', 'classic');
+      const sDef = sSim.getFighterById(1);
+      sDef.x = 0;
+      spawnDefense(sSim, 1);
+      const chunk = sSim.spawnProjectile(sSim.getFighterById(0), {
+        visualType: 'sun_burnt_shrapnel',
+        skillSlot: 'w',
+        damage: SUN_BURNT_SHRAPNEL_DAMAGE,
+        radius: SUN_BURNT_SHRAPNEL_RADIUS,
+        speed: SUN_BURNT_SHRAPNEL_SPEED,
+        vx: 0,
+        vz: -SUN_BURNT_SHRAPNEL_SPEED,
+        spawnX: 0,
+        spawnZ: sDef.z + 1.1,
+        swapHand: false,
+        playThrowAnim: false,
+        isBurntShrapnel: true,
+        shrapnelRemainingRange: 0.6,
+      });
+      for (let i = 0; i < 15 && chunk.ownerTeam === 0; i++) sSim.stepWithInputs([IDLE, IDLE], dt);
+      assert.equal(chunk.ownerTeam, 1, `${reflectorWarrior}: reflected shrapnel flips ownership`);
+      assert.equal(chunk.damage, SUN_BURNT_SHRAPNEL_DAMAGE, `${reflectorWarrior}: reflected shrapnel stays 2 dmg`);
+      assert.equal(chunk.skillSlot, 'w', `${reflectorWarrior}: reflected shrapnel credited to reflect W skill`);
+      assert.ok(
+        (chunk.shrapnelRemainingRange ?? 0) > SUN_BURNT_SHRAPNEL_RANGE - 0.5,
+        `${reflectorWarrior}: reflected shrapnel resets remaining range from reflect point`,
+      );
+    }
+
+    // 11g. Kit-economy guardrails: shrapnel does NOT feed Demzo Soul Siphon, spawn Sun Solar Wind orbs,
+    //      pop Bone Walls, or kill 1 HP skeletons
+    {
+      // Demzo Soul Siphon ignores shrapnel
+      const dSim = new GameSimulation(['sun', 'demzo'], { seed: 87 });
+      dSim.reset(['sun', 'demzo'], 'playing', 'classic');
+      const demzo = dSim.getFighterById(1);
+      demzo.x = 0;
+      demzo.hp = 80;
+      demzo.demzoSiphonArmed = true;
+      dSim.spawnProjectile(dSim.getFighterById(0), {
+        visualType: 'sun_burnt_shrapnel',
+        skillSlot: 'w',
+        damage: SUN_BURNT_SHRAPNEL_DAMAGE,
+        radius: SUN_BURNT_SHRAPNEL_RADIUS,
+        speed: SUN_BURNT_SHRAPNEL_SPEED,
+        vx: 0,
+        vz: -SUN_BURNT_SHRAPNEL_SPEED,
+        spawnX: 0,
+        spawnZ: demzo.z + 1.2,
+        swapHand: false,
+        playThrowAnim: false,
+        isBurntShrapnel: true,
+        shrapnelRemainingRange: SUN_BURNT_SHRAPNEL_RANGE,
+      });
+      for (let i = 0; i < 20; i++) dSim.stepWithInputs([IDLE, IDLE], dt);
+      assert.equal(demzo.siphonStacks, 0, 'Shrapnel does NOT grant Demzo Soul Siphon stacks');
+
+      // Sun Solar Wind does NOT gain orbs from shrapnel
+      const wSim = new GameSimulation(['sun', 'sun'], { seed: 88 });
+      wSim.reset(['sun', 'sun'], 'playing', 'classic');
+      const sun1 = wSim.getFighterById(1);
+      sun1.x = 0;
+      sun1.sunWindArmed = true;
+      sun1.sunWindTimer = 2.5;
+      wSim.spawnProjectile(wSim.getFighterById(0), {
+        visualType: 'sun_burnt_shrapnel',
+        skillSlot: 'w',
+        damage: SUN_BURNT_SHRAPNEL_DAMAGE,
+        radius: SUN_BURNT_SHRAPNEL_RADIUS,
+        speed: SUN_BURNT_SHRAPNEL_SPEED,
+        vx: 0,
+        vz: -SUN_BURNT_SHRAPNEL_SPEED,
+        spawnX: 0,
+        spawnZ: sun1.z + 1.5,
+        swapHand: false,
+        playThrowAnim: false,
+        isBurntShrapnel: true,
+        shrapnelRemainingRange: SUN_BURNT_SHRAPNEL_RANGE,
+      });
+      for (let i = 0; i < 30; i++) wSim.stepWithInputs([IDLE, IDLE], dt);
+      assert.equal(sun1.sunOrbCount, 0, 'Shrapnel does NOT spawn Sun Solar Wind orbs');
+
+      // Bone Wall & 1 HP Skeleton unaffected by shrapnel
+      const skSim = new GameSimulation(['sun', 'skelly_belly'], { seed: 89 });
+      skSim.reset(['sun', 'skelly_belly'], 'playing', 'classic');
+      const skelly = skSim.getFighterById(1);
+      skelly.x = 0;
+      assert.ok(skSim.summonBoneWall(skelly), 'Bone Wall summoned');
+      const wall = skSim.getState().boneWalls.find((w) => w.active)!;
+      const skBall = skSim.spawnSkeletonBall(skelly);
+      const skel = skSim.burstSkeletonBall(skBall, 0, wall.z + 1.0, 'siphon');
+      skSim.getState().projectiles.length = 0;
+      skSim.spawnProjectile(skSim.getFighterById(0), {
+        visualType: 'sun_burnt_shrapnel',
+        skillSlot: 'w',
+        damage: SUN_BURNT_SHRAPNEL_DAMAGE,
+        radius: SUN_BURNT_SHRAPNEL_RADIUS,
+        speed: SUN_BURNT_SHRAPNEL_SPEED,
+        vx: 0,
+        vz: -SUN_BURNT_SHRAPNEL_SPEED,
+        spawnX: 0,
+        spawnZ: wall.z + 1.6,
+        swapHand: false,
+        playThrowAnim: false,
+        isBurntShrapnel: true,
+        shrapnelRemainingRange: SUN_BURNT_SHRAPNEL_RANGE,
+      });
+      for (let i = 0; i < 25; i++) skSim.stepWithInputs([IDLE, IDLE], dt);
+      assert.equal(skel.active, true, 'Shrapnel passes over 1 HP skeletons without killing them');
+      assert.equal(wall.active, true, 'Shrapnel crumbles harmlessly without breaking Bone Wall');
+      assert.equal(wall.hitsLeft, BONE_WALL_MAX_HITS, 'Bone Wall keeps all hits against shrapnel');
+    }
+  }
+  report.push('Burnt Solar Orb 12/8 split + 3x2dmg shrapnel (surfaces, immunity, full reflect flip, kit guardrails)');
 
   return report.join(' | ');
 }

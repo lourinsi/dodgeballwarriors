@@ -56,6 +56,7 @@ import { SOS_CHANNEL_MAX_SEC } from '../warriors/constants/fastboy_skills';
 import { TENTACLE_SWEEP_HALF_WIDTH, TENTACLE_SWEEP_LENGTH, TENTACLE_WHIP_APEX_SEC } from '../warriors/constants/hentopius_skills';
 import {
   SOLAR_WIND_DURATION_SEC,
+  SUN_BURNT_SHRAPNEL_RANGE,
   SUN_COUNTER_ORB_CURVE_DURATION_SEC,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_PEEL_SEC,
@@ -175,6 +176,7 @@ import {
   revivableSkulls,
   rootPunishHorizon,
   rootPunishIn,
+  shrapnelCanReachLine,
   SIPHON_BEAM_DROP_SEC,
   SIPHON_BEAM_WAIT_SEC,
   siphonReadyIn,
@@ -315,9 +317,10 @@ const W_THREATS = 54;
  * unblockable, special, pierce, edible, seconds it stays in its lane, burns (Hellfire), what a
  * hit costs (tactics.projectileHitCost), big shot (tactics.isBigShot), counter-orb origin
  * (+1 solar_wind_w / -1 sunray_q / 0 normal), normalized speed, normalized lateral velocity,
- * curveball angular bend rate, remaining curve window, launch-locked curve target X
+ * curveball angular bend rate, remaining curve window, launch-locked curve target X,
+ * Burnt Solar Orb shrapnel flag, and shrapnel remaining travel range
  */
-const THREAT_FIELDS = 21;
+const THREAT_FIELDS = 23;
 const T_BURNS = 12;
 const T_COST = 13;
 const T_BIG = 14;
@@ -327,6 +330,8 @@ const T_VX = 17;
 const T_CURVE_RATE = 18;
 const T_CURVE_REM = 19;
 const T_CURVE_TARGET = 20;
+const T_SHRAPNEL = 21;
+const T_SHRAPNEL_REM = 22;
 /**
  * Per side's Winions: how many, then the nearest ones' x, then seconds until each spits its
  * next Mr. Eyeball (tactics.nextSpitIn), then that side's eyeball beat (tactics.eyeballBeatSec:
@@ -395,7 +400,8 @@ const W_ERAY_STEER = W_ERAY_ANGLE + 1;
 const W_EWIND_BLOWING = W_ERAY_STEER + 1;
 const W_ESKELLY_BOUNCE_X = W_EWIND_BLOWING + 1;
 const W_ESKELLY_BOUNCE_TTA = W_ESKELLY_BOUNCE_X + 1;
-export const WORLD_SIZE = W_ESKELLY_BOUNCE_TTA + 1;
+const W_ESKELLY_BOUNCE_HUNTER = W_ESKELLY_BOUNCE_TTA + 1;
+export const WORLD_SIZE = W_ESKELLY_BOUNCE_HUNTER + 1;
 /** Normalization denominator for cast-timer observation slots */
 const CAST_OBS_SCALE = 1.5;
 
@@ -500,19 +506,22 @@ export function captureWorld(
     peelRead.origin === 'solar_wind_w' ? 1 : peelRead.origin === 'sunray_q' ? -1 : 0;
   out[W_ERAY_ANGLE] = ray ? Math.atan2(ray.dirX, Math.max(0.05, Math.abs(ray.dirZ))) : 0;
   out[W_ERAY_STEER] = enemy.sunrayTimer > 0 ? sunrayEffectiveSteerSpeed(state, enemy) : 0;
-  // Soonest airborne enemy Skeleton Ball direct-hit bounce landing in front of us
+  // Soonest airborne enemy Skeleton Ball bounce landing in front of us (with off-lane X & hunter read)
   let bounceX = NONE_X;
   let bounceTta = SKELETON_HORIZON_SEC;
+  let bounceHunter = 0;
   for (const b of state.skellyBounces) {
     if (b.team === team || b.fizzledAt !== undefined) continue;
     const estTta = b.airTimer + Math.max(0, Math.abs(me.z - b.z) - me.radius - 0.54) / SKELETON_SPEED;
     if (estTta < bounceTta) {
       bounceTta = estTta;
       bounceX = b.x + aimError;
+      bounceHunter = flag(b.hunter === true);
     }
   }
   out[W_ESKELLY_BOUNCE_X] = bounceX;
   out[W_ESKELLY_BOUNCE_TTA] = bounceTta;
+  out[W_ESKELLY_BOUNCE_HUNTER] = bounceHunter;
   const enemyBlocker = findActiveBlockerEntity(state, enemyTeam);
   const enemyReflector = findActiveReflectorEntity(state, enemyTeam);
   const enemyCancelerAny = findActiveCancelerThreat(state, enemyTeam, true);
@@ -585,6 +594,10 @@ export function captureWorld(
     }
     // (a Skeleton Ball is a plain 15-dmg straight shot like any other; its skeleton is tracked below)
     if (proj.vz === 0) continue;
+    // Skip shrapnel chunks we are immune to or that will crumble in mid-air before reaching our line
+    if (proj.isBurntShrapnel) {
+      if (proj.shrapnelImmuneSlot === me.id || !shrapnelCanReachLine(proj, me.z, me.radius)) continue;
+    }
     if (proj.isStealthEyeball === true && (perception === null || perception.followsEyeball(proj))) {
       scratchFollowed.add(proj);
     }
@@ -610,7 +623,10 @@ export function captureWorld(
       : 0;
     scratchThreats.push({ proj, tta, arrivalX: lane.x + misread, laneHalf: lane.half });
   }
-  scratchThreats.sort((a, b) => a.tta - b.tta);
+  // Keep real projectiles ahead of low-priority 2-dmg shrapnel chunks so shrapnel never evicts primary threats
+  scratchThreats.sort(
+    (a, b) => Number(a.proj.isBurntShrapnel === true) - Number(b.proj.isBurntShrapnel === true) || a.tta - b.tta,
+  );
   out[W_EBURN] = flag(burn);
   out[W_ESWORDX] = swordX;
   // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted). Its two slots now hold W_EINRAY /
@@ -674,6 +690,8 @@ export function captureWorld(
     out[base + T_CURVE_RATE] = p.curveRate ?? 0;
     out[base + T_CURVE_REM] = p.curveRemaining ?? 0;
     out[base + T_CURVE_TARGET] = p.curveTargetX !== undefined ? p.curveTargetX + aimError : NONE_X;
+    out[base + T_SHRAPNEL] = flag(p.isBurntShrapnel === true);
+    out[base + T_SHRAPNEL_REM] = p.isBurntShrapnel ? Math.max(0, p.shrapnelRemainingRange ?? 0) : 0;
   }
 
   // Winions: ours (cover) and the opponent's (her guard), nearest to us first, with their
@@ -822,7 +840,7 @@ export const OBS_SELF_STUNNED = HEADER_SIZE + 22;
 export const OBS_SELF_STUN_REM = HEADER_SIZE + 23;
 export const OBS_ENEMY_STUNNED = HEADER_SIZE + SELF_SIZE + CLOCK_SIZE + 13;
 export const OBS_ENEMY_STUN_REM = HEADER_SIZE + SELF_SIZE + CLOCK_SIZE + 14;
-const THREAT_OBS_FIELDS = 22;
+const THREAT_OBS_FIELDS = 24;
 const SIPHON_SIZE = 2;
 /**
  * Dodge reading, the same for every warrior. Its geometry is the scripted AI's (the teacher's)
@@ -836,9 +854,9 @@ const WINION_OBS_SIZE = 3 + WINION_SLOTS * 3 + 3 + WINION_SLOTS * 4;
 /**
  * Skelly Belly: own Requiem (the teacher's army call) / skulls / skeletons / wall, their Requiem /
  * wall, skeletons coming at us (hunters marked), the escape read, whether a hunter is on us,
- * and airborne direct-hit Skeleton Ball bounce read
+ * and airborne Skeleton Ball bounce read (off-lane X, TTA, direct-hit hunter flag)
  */
-const SKELLY_OBS_SIZE = 18 + 5 + SKEL_SLOTS * 6 + 7;
+const SKELLY_OBS_SIZE = 18 + 5 + SKEL_SLOTS * 6 + 8;
 /** An enemy Yarn Patch on our line: there, its edges, lob and time left, standing in it, the way out */
 const YARN_OBS_SIZE = 7;
 /** An enemy Boar's Mud Puddle on our line: there, its edges, standing in it, the way out */
@@ -921,16 +939,18 @@ function timedBallLanes(
     const half = me.radius + world[base + 2] + LANE_PAD;
     // A column's box burns from when its front edge reaches our front (our body has depth too)
     const zPad = burns ? me.radius / HELLFIRE_SPEED : 0;
-    out.push(
-      timedLane(
-        world[base] - half,
-        world[base] + half,
-        world[base + 1] - zPad,
-        world[base + 11] + 2 * zPad,
-        (burns ? world[base + 4] : world[base + T_COST]) + me.inkStacks,
-        burns ? HELLFIRE_TICK_SEC : 0,
-      ),
+    const lane = timedLane(
+      world[base] - half,
+      world[base] + half,
+      world[base + 1] - zPad,
+      world[base + 11] + 2 * zPad,
+      (burns ? world[base + 4] : world[base + T_COST]) + me.inkStacks,
+      burns ? HELLFIRE_TICK_SEC : 0,
     );
+    // Burnt Solar Orb shrapnel chunks (2 dmg) are low-priority soft lanes: sidestep when free,
+    // never dodge out of position into Sunray or 15-dmg projectiles for them
+    if (world[base + T_SHRAPNEL] > 0) lane.soft = true;
+    out.push(lane);
   }
   return out;
 }
@@ -1297,6 +1317,8 @@ export function buildObservation(
     put(clamp(world[base + T_CURVE_RATE] / SUN_COUNTER_ORB_CURVE_RATE_MAX, -1, 1));
     put(Math.min(1, world[base + T_CURVE_REM] / SUN_COUNTER_ORB_CURVE_DURATION_SEC));
     put(world[base + T_CURVE_TARGET] !== NONE_X ? rel(world[base + T_CURVE_TARGET], me.x) : 0);
+    put(world[base + T_SHRAPNEL]);
+    put(Math.min(1, world[base + T_SHRAPNEL_REM] / SUN_BURNT_SHRAPNEL_RANGE));
   }
 
   // Dodge reading (see DODGE_CORRIDOR), from the (possibly late, misread) world frame: the
@@ -1310,6 +1332,7 @@ export function buildObservation(
     me.warriorId === 'boar' && me.hideState === 'up' && me.hideArmor > 0 && world[W_EPINNED] > 0 && !myHud.boarRaging;
   const trade = armorTrade ? me.hideArmor - me.inkStacks : -1;
   let primary = -1;
+  let shrapnelPrimary = -1;
   for (let s = 0; s < THREAT_SLOTS; s++) {
     const base = W_THREATS + s * THREAT_FIELDS;
     if (!counted(world, base, trade)) continue;
@@ -1320,7 +1343,17 @@ export function buildObservation(
     // kept landing just beside each other froze
     if (off >= me.radius + world[base + 2] + LANE_PAD) continue;
     const corridor = me.radius + DODGE_CORRIDOR + (world[base + 3] > 0 ? world[base + 2] : 0);
-    if (off < corridor && (primary < 0 || world[base + 1] < world[primary + 1])) primary = base;
+    if (off < corridor) {
+      if (world[base + T_SHRAPNEL] > 0) {
+        if (shrapnelPrimary < 0 || world[base + 1] < world[shrapnelPrimary + 1]) shrapnelPrimary = base;
+      } else if (primary < 0 || world[base + 1] < world[primary + 1]) {
+        primary = base;
+      }
+    }
+  }
+  // Low dodge priority for 2-dmg shrapnel chunks: only sidestep them when no real threat or beam/hand is active
+  if (primary < 0 && shrapnelPrimary >= 0 && world[W_EINRAY] <= 0 && world[W_EHAND] <= 0) {
+    primary = shrapnelPrimary;
   }
   const primaryTta = primary >= 0 ? world[primary + 1] : THREAT_HORIZON_SEC;
   put(flag(primary >= 0));
@@ -1345,6 +1378,11 @@ export function buildObservation(
   // that ball is passing, else the cheapest way (a quick step through one burn tick over an
   // Ember) (tactics.pickDodgeSpot), whether it is safe, and what it costs
   timedBallLanes(world, me, horizon, trade, scratchTimed);
+  // If ONLY low-priority shrapnel is threatening us (free sidestep, no real ball/beam/hand), treat its lane
+  // as hard for this spot check so pickDodgeSpot actually takes the compact free sidestep
+  if (primary >= 0 && world[primary + T_SHRAPNEL] > 0) {
+    for (const l of scratchTimed) l.soft = false;
+  }
   scratchEdges.length = 0;
   for (let k = 0; k < soon; k++) scratchEdges.push(scratchLanes[k][0] - 0.02, scratchLanes[k][1] + 0.02);
   // The enemy's God's Hand on its way down: never dodge a ball by stepping under it
@@ -1706,11 +1744,12 @@ export function buildObservation(
   put(escapeX !== null ? Math.sign(escapeX - me.x) : 0);
   // A hunter on us, or about to be: only a ball stopper (Flick, Aegis, Soul Siphon) or a ball gets rid of it
   put(flag(hunterAtUs(skeletons)));
-  // Airborne direct-hit enemy Skeleton Ball bounce about to land 2-3u in front of us
+  // Airborne enemy Skeleton Ball bounce about to land 2-3u in front of us (off-lane X + hunter flag)
   const hasBounce = world[W_ESKELLY_BOUNCE_X] !== NONE_X;
   put(flag(hasBounce));
   put(hasBounce ? rel(world[W_ESKELLY_BOUNCE_X], me.x) : 0);
   put(Math.min(1, world[W_ESKELLY_BOUNCE_TTA] / SKELETON_HORIZON_SEC));
+  put(world[W_ESKELLY_BOUNCE_HUNTER]);
 
   // Nothing else going on. In Classic: into their lane with a throw ready, off it while reloading
   const neutral =
@@ -2042,7 +2081,13 @@ export function buildObservation(
   put(flag(witchRitualRead));
 
   let reactiveLeapRead = false;
-  if (myHud.ultLeap && me.ultCooldown <= 0 && me.jumpTimer <= 0 && primary >= 0) {
+  if (
+    myHud.ultLeap &&
+    me.ultCooldown <= 0 &&
+    me.jumpTimer <= 0 &&
+    primary >= 0 &&
+    (world[primary + T_SHRAPNEL] === 0 || world[primary + 4] + me.inkStacks >= me.hp)
+  ) {
     const tta = primaryTta;
     const half = world[primary + 2];
     const hitDangerWidth = me.radius + half + 0.16;
@@ -2184,8 +2229,10 @@ export function buildObservation(
     const onSword =
       world[W_ESWORDX] !== NONE_X && Math.abs(world[W_ESWORDX] - me.x) < GK_SWORD_RADIUS + me.radius + 0.35;
     const marching = skeletons.find((r) => !r.hunter);
+    const primaryIsLowShrapnel =
+      primary >= 0 && world[primary + T_SHRAPNEL] > 0 && world[primary + 4] + me.inkStacks < me.hp;
     reads.urgent =
-      (primary >= 0 && primaryTta < 0.45) ||
+      (primary >= 0 && !primaryIsLowShrapnel && primaryTta < 0.45) ||
       brake ||
       ((barrage || peelingOrb.count > 0) && !batsBack) ||
       (world[W_ERAY] > 0 && world[W_ERAYCLR] <= DODGE_MARGIN * 0.6) ||

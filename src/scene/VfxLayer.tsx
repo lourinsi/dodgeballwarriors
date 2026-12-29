@@ -307,6 +307,17 @@ export function VfxLayer({ session }: { session: GameSession }) {
             break;
           }
 
+          case 'burnt_orb_shatter': {
+            // Burnt Solar Orb cracks apart on impact into molten volcanic shards (NO floor puddle)
+            spawnRing('hit', ev.x, 0.62, ev.z, 0.24, 1.25, 0.18, '#ff7a1a');
+            spawnRing('dust', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.22, 0.95, 0.2, '#4a3832');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.62, ev.z, 10, 1.8, 4.2, 2.4, 0.08, 0.34, ['#ffb347', '#ff5a14', '#dc2626', '#2b1814']);
+              spawnDustPuffs(ev.x + ev.dirX * 0.2, ev.z + ev.dirZ * 0.2, 4, 1.8);
+            }
+            break;
+          }
+
           case 'yarn_patch': {
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.016, ev.z, 0.45, 2.2, 0.34, '#facc15');
             spawnRing('dust', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.35, 1.6, 0.28, '#f59e0b');

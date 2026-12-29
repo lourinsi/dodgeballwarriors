@@ -1,7 +1,9 @@
 import {
   SUN_ORB_COOLDOWN_SEC,
+  SUN_BURNT_ORB_DAMAGE,
+  SUN_BURNT_SHRAPNEL_COUNT,
+  SUN_BURNT_SHRAPNEL_DAMAGE,
   SUN_COUNTER_ORB_CURVE_DURATION_SEC,
-  SUN_COUNTER_ORB_DAMAGE,
   SUN_COUNTER_ORB_ICD_SEC,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_MAX_CURVE_RAD,
@@ -13,6 +15,7 @@ import {
   SUN_COUNTER_ORB_SPIN_DIR,
   SUN_COUNTER_ORB_WHIP_MIN_SEC,
   SUN_COUNTER_ORB_WHIP_SPEED,
+  SUN_SUNRAY_ORB_DAMAGE,
   SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_DURATION_SEC,
   SOLAR_WIND_RADIUS,
@@ -29,7 +32,7 @@ import {
 import { FIGHTER_MOVE_SPEED, STANDARD_ATTACK_DAMAGE, STANDARD_ATTACK_SPEED } from '../constants';
 import type { CourtGeometry } from '../court';
 import { getSunrayLength } from '../deathmatch';
-import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types';
+import type { ArmedSkillHooks, FighterState, SunOrbOrigin, WarriorDefinition } from '../types';
 import type { GameSimulation } from '../simulation';
 
 const TWO_PI = Math.PI * 2;
@@ -202,6 +205,11 @@ export function sunNextCounterOrbIndex(
   return { index: bestIdx, startAngle: bestStart, sweepAngle: bestSweep, releaseAngle };
 }
 
+/** Direct-hit damage of a launched Sun counter-orb by origin (`'sunray_q'` = 12, `'solar_wind_w'` = 8). */
+export function sunCounterOrbDamage(origin: SunOrbOrigin | null | undefined): number {
+  return origin === 'solar_wind_w' ? SUN_BURNT_ORB_DAMAGE : SUN_SUNRAY_ORB_DAMAGE;
+}
+
 /** Catch-up spin duration (s) along the orbit ring to reach the release shoulder, capped at `SUN_COUNTER_ORB_PEEL_SEC`. */
 export function sunCounterOrbCatchupDuration(sweepAngle: number): number {
   return Math.max(
@@ -269,7 +277,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
   baseMoveSpeed: FIGHTER_MOVE_SPEED,
   attackInterval: SUN_ORB_COOLDOWN_SEC,
   projectileVisual: 'sun_orb',
-  extraProjectileVisuals: ['sun_orb_burnt'],
+  extraProjectileVisuals: ['sun_orb_burnt', 'sun_burnt_shrapnel'],
   taunts: ['Shine on!', 'Feeling hot?', 'Rise and shine!', 'Bask in it!'],
   innate: {
     name: 'Solar Orb & Solar Wind',
@@ -279,7 +287,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     name: 'Solar Orb',
     attackType: 'projectile',
     shortLabel: 'Orb',
-    description: `Throws a blazing orb straight ahead (${STANDARD_ATTACK_DAMAGE} dmg). ${SUN_ORB_COOLDOWN_SEC}s cooldown. While channeling Sunray, Solar Orb's cooldown instead stores orbiting counter-orbs around Sun (up to ${SUN_COUNTER_ORB_MAX} total, shared with Solar Wind's Burnt Solar Orbs). Outside Sunray, armed orbs whip along the ring to Sun's release shoulder and fire one at a time (${SUN_COUNTER_ORB_ICD_SEC}s ICD) as compact ${SUN_COUNTER_ORB_SIZE_MULT}x curveballs (${SUN_COUNTER_ORB_DAMAGE} dmg, ${SUN_COUNTER_ORB_SPEED_MULT}x speed) that bend toward the enemy's launch position before locking straight.`,
+    description: `Throws a blazing orb straight ahead (${STANDARD_ATTACK_DAMAGE} dmg). ${SUN_ORB_COOLDOWN_SEC}s cooldown. While channeling Sunray, Solar Orb's cooldown instead stores orbiting counter-orbs around Sun (up to ${SUN_COUNTER_ORB_MAX} total, shared with Solar Wind's Burnt Solar Orbs). Outside Sunray, armed orbs whip along the ring to Sun's release shoulder and fire one at a time (${SUN_COUNTER_ORB_ICD_SEC}s ICD) as compact ${SUN_COUNTER_ORB_SIZE_MULT}x curveballs (${SUN_SUNRAY_ORB_DAMAGE} dmg for Sunray orbs, ${SUN_COUNTER_ORB_SPEED_MULT}x speed) that bend toward the enemy's launch position before locking straight.`,
   },
   onPrimary: fireSolarOrb,
   secondary: {
@@ -287,7 +295,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'WIND',
     icon: '🌬️',
-    description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball, Hellfire column or Tentacle Slap inside it is slowed ${Math.round((1 - SOLAR_WIND_SPEED_MULT) * 100)}% and bent out toward the sidelines, and shrinks every ${SOLAR_WIND_SHRINK_SEC}s it stays in. Whenever Solar Wind finishes burning away an enemy projectile (including a Skeleton Ball, whose Skeleton still pops out full size), it stores +1 orbiting Burnt Solar Orb (up to ${SUN_COUNTER_ORB_MAX}, ${SUN_COUNTER_ORB_SIZE_MULT}x size, ${SUN_COUNTER_ORB_DAMAGE} dmg, ${SUN_COUNTER_ORB_SPEED_MULT}x speed) that whips off Sun's release shoulder on a fixed curveball arc on the next intercept or direct hit. Live skeletons that walk in crawl ${Math.round((1 - SOLAR_WIND_SPEED_MULT) * 100)}% slower and burn straight to heaven (no Skull Marker, 0 orbs). Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
+    description: `Arm a swirling wind around you. The first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off for ${SOLAR_WIND_DURATION_SEC}s: every incoming ball, Hellfire column or Tentacle Slap inside it is slowed ${Math.round((1 - SOLAR_WIND_SPEED_MULT) * 100)}% and bent out toward the sidelines, and shrinks every ${SOLAR_WIND_SHRINK_SEC}s it stays in. Whenever Solar Wind finishes burning away an enemy projectile (including a Skeleton Ball, whose Skeleton still pops out full size), it stores +1 orbiting Burnt Solar Orb (up to ${SUN_COUNTER_ORB_MAX}, ${SUN_COUNTER_ORB_SIZE_MULT}x size, ${SUN_BURNT_ORB_DAMAGE} dmg, ${SUN_COUNTER_ORB_SPEED_MULT}x speed) that shatters on impact into ${SUN_BURNT_SHRAPNEL_COUNT} small ${SUN_BURNT_SHRAPNEL_DAMAGE}-dmg volcanic shrapnel chunks (forward on fighter/blocker/side-wall hit, backward off the back wall). Live skeletons that walk in crawl ${Math.round((1 - SOLAR_WIND_SPEED_MULT) * 100)}% slower and burn straight to heaven (no Skull Marker, 0 orbs). Can be armed during Sunray. ${SOLAR_WIND_COOLDOWN_SEC}s cooldown once the wind dies down.`,
     maxCooldown: SOLAR_WIND_COOLDOWN_SEC,
     castWhileChanneling: true,
     armed: SOLAR_WIND_ARMED,

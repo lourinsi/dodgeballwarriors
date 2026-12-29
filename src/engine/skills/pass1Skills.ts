@@ -669,11 +669,18 @@ export function predictFlickContactSec(
 
   for (const p of projectiles) {
     if (p.ownerTeam === owner.team || p.isStuckSword || p.flickedHellfire) continue;
+    if (p.isBurntShrapnel && p.shrapnelImmuneSlot !== undefined && p.shrapnelImmuneSlot === (owner.id ?? owner.team)) {
+      continue;
+    }
     if (options?.ignoreInvisible && p.isInvisible) continue;
     if (isReflectImmune(p)) continue;
+    const speed = p.isBurntShrapnel ? Math.hypot(p.vx, p.vz) : 0;
     for (let i = 0; i <= steps; i++) {
       const t = i * step;
       if (t >= best) break;
+      if (p.isBurntShrapnel && p.shrapnelRemainingRange !== undefined && speed * t > p.shrapnelRemainingRange + 1e-6) {
+        break;
+      }
       if (projectileHitsZone(zone, p.x + p.vx * t, p.z + p.vz * t, p)) {
         best = t;
         break;

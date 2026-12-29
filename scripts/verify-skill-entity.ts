@@ -165,7 +165,7 @@ import {
   SKULL_WARNING_PULSE_INTERVAL_SEC,
   SKULL_WARNING_SEC,
 } from '../src/engine/warriors/constants/skelly_belly_skills';
-import { boneWallLineZ, skullBounceLandingX, skullWarningPulse } from '../src/engine/warriors/skellyBelly';
+import { boneWallLineZ, skellyDirectHitHopX, skullBounceLandingX, skullWarningPulse } from '../src/engine/warriors/skellyBelly';
 import {
   SOLAR_WIND_BURN_SIZE,
   SOLAR_WIND_COOLDOWN_SEC,
@@ -1875,9 +1875,18 @@ function assertKnockBack(
   // if (clash) assert.ok((b.z - b.fromZ) * travelZ >= -1e-12, `${label}: on the way it was going, never back`);
   assert.ok((b.z - b.fromZ) * travelZ <= 1e-12, `${label}: back the way it came, never on`);
   assert.equal(b.sparedProjId, 0, `${label}: nothing spared (projectile clashing disabled)`);
-  const laneX = clampN(b.fromX, -ARENA_HALF_WIDTH + SKELETON_RADIUS, ARENA_HALF_WIDTH - SKELETON_RADIUS);
-  assert.ok(Math.abs(b.x - laneX) < 1e-9, `${label}: straight back down its lane`);
-  assert.ok(Math.abs(b.airSec - Math.abs(b.z - b.fromZ) / SKELLY_BALL_SPEED) < 1e-9, `${label}: at SKELLY_BALL_SPEED`);
+  const expectedX =
+    b.hunter === true
+      ? skellyDirectHitHopX(b.fromX, b.ballId, { minX: -ARENA_HALF_WIDTH, maxX: ARENA_HALF_WIDTH })
+      : clampN(b.fromX, -ARENA_HALF_WIDTH + SKELETON_RADIUS, ARENA_HALF_WIDTH - SKELETON_RADIUS);
+  assert.ok(
+    Math.abs(b.x - expectedX) < 1e-9,
+    b.hunter === true
+      ? `${label}: direct-hit off-lane hop to ${expectedX.toFixed(2)} (got ${b.x.toFixed(2)})`
+      : `${label}: straight back down its lane`,
+  );
+  const expectedAirSec = Math.hypot(b.x - b.fromX, b.z - b.fromZ) / SKELLY_BALL_SPEED;
+  assert.ok(Math.abs(b.airSec - expectedAirSec) < 1e-9, `${label}: at SKELLY_BALL_SPEED`);
   assert.equal(b.airTimer, b.airSec, `${label}: all of its flight ahead`);
 }
 
@@ -1931,6 +1940,7 @@ function flyKnockBack(
   assert.ok(skel, `${label}: its Skeleton`);
   assert.equal(skel.ownerTeam, b.team, `${label}: on its side`);
   assert.equal(skel.revived, false, `${label}: first life`);
+  assert.equal(skel.hunter === true, b.hunter === true, `${label}: hunting flag matches bounce`);
   assert.equal(skel.noSkull, false, `${label}: a Q one (it leaves a skull)`);
   assert.equal(skel.sparedProjId, b.sparedProjId, `${label}: sparing the shot that stopped it`);
   // It lands before the skeletons move this tick: its first step is already taken
@@ -3047,7 +3057,8 @@ function verifySkeletonBallVisualSeparation(): string {
     assert.equal(v.drawRadius, skeletonBallDrawRadius(SKELLY_BALL_RADIUS));
     const b = bounceOfBall(sim, ball, 'first tick');
     assert.ok(Math.abs(v.x - b.fromX) < 1e-12 && Math.abs(v.z - b.fromZ) < 1e-12, 'Off where it was stopped');
-    assert.ok(angleGap(v.heading, Math.PI) < 1e-9, 'Its rider facing the way it was rolling (down the court)');
+    const expectedHeading = Math.atan2(-(b.x - b.fromX), -(b.z - b.fromZ));
+    assert.ok(angleGap(v.heading, expectedHeading) < 1e-9, 'Its rider facing back along the knock-back arc');
     let peak = 0;
     for (let i = 0; i < 240 && v.outcome === 'bouncing'; i++) {
       sim.stepWithInputs([IDLE, IDLE], dt);
@@ -5439,7 +5450,8 @@ function verifySkeletonBallKnockBack(): string {
         const { b } = throwUntilStopped(sim, skelly, `seed ${seed}`);
         assertKnockBack(b, -1, 'hit', `seed ${seed}`);
         assert.ok(Math.abs(b.z - b.fromZ - b.distance) < 1e-9, `seed ${seed}: the full draw (no baseline in the way)`);
-        assert.ok(Math.abs(b.x - lane) < 1e-9, `seed ${seed}: its lane`);
+        const expectedX = skellyDirectHitHopX(lane, b.ballId, { minX: -ARENA_HALF_WIDTH, maxX: ARENA_HALF_WIDTH });
+        assert.ok(Math.abs(b.x - expectedX) < 1e-9, `seed ${seed}: direct-hit off-lane hop`);
         return { ...b };
       };
       const first = once();
@@ -5492,7 +5504,10 @@ function verifySkeletonBallKnockBack(): string {
       assert.ok(b.distance > Math.abs(b.z - b.fromZ) + 1e-6, `${label}: a real draw, cut short by his baseline`);
       if (where === 'hit behind his baseline') {
         assert.equal(b.fromZ, hisBaseline, `${label}: stopped behind his baseline, held on it`);
-        assert.equal(b.airSec, 0, `${label}: no flight`);
+        assert.ok(
+          Math.abs(b.airSec - Math.abs(b.x - b.fromX) / SKELLY_BALL_SPEED) < 1e-9,
+          `${label}: lateral-only hop flight`,
+        );
       }
       const { flown, skel } = flyKnockBack(sim, b, label);
       if (b.airSec === 0) assert.equal(flown, 1, `${label}: down on the next live tick`);
@@ -6701,10 +6716,11 @@ function verifySkullBounceEverywhere(): string {
     const { draws, after } = rngDraws(rngBefore, 1);
     assert.equal(rngAfter, after, `lane ${lane}: exactly one draw (its distance)`);
     assert.ok(Math.abs(b.distance - (HOP_MIN + (HOP_MAX - HOP_MIN) * draws[0])) < 1e-12, `lane ${lane}: that draw is its distance`);
-    assert.ok(Math.abs(b.x - lane) < 1e-9 && Math.abs(b.fromX - lane) < 1e-9, `lane ${lane}: straight back down its lane`);
+    const expectedX = skellyDirectHitHopX(lane, b.ballId, { minX: -ARENA_HALF_WIDTH, maxX: ARENA_HALF_WIDTH });
+    assert.ok(Math.abs(b.x - expectedX) < 1e-9 && Math.abs(b.fromX - lane) < 1e-9, `lane ${lane}: direct-hit off-lane hop`);
     const rng = sim.getState().rngState;
     const { landed } = flyKnockBack(sim, b, `lane ${lane}`);
-    assert.ok(Math.abs(landed.x - lane) < 1e-9, `lane ${lane}: lands in its lane`);
+    assert.ok(Math.abs(landed.x - expectedX) < 1e-9, `lane ${lane}: lands at its off-lane hop`);
     assert.equal(sim.getState().rngState, rng, `lane ${lane}: its landing draws nothing`);
     assert.equal(teamSkulls(sim, 0).length, 0, `lane ${lane}: no skull`);
   }

@@ -210,8 +210,14 @@ export function findSiphonTarget(
 ): Projectile | null {
   const candidates: Projectile[] = [];
   for (const proj of projectiles) {
-    // Only real projectiles: planted swords and Hellfire columns (a Special) can't be eaten
-    if (proj.ownerTeam === fighter.team || proj.isStuckSword || proj.stuckWallId !== undefined || proj.isSpecial) continue;
+    // Only real projectiles: planted swords, Hellfire columns (Special), and Burnt Solar Orb shrapnel can't be eaten
+    if (
+      proj.ownerTeam === fighter.team ||
+      proj.isStuckSword ||
+      proj.stuckWallId !== undefined ||
+      proj.isSpecial ||
+      proj.isBurntShrapnel
+    ) continue;
     if (!onOwnHalf(fighter.team, proj.z)) continue;
     if (Math.hypot(proj.x - fighter.x, proj.z - fighter.z) <= range) candidates.push(proj);
   }
