@@ -7,6 +7,7 @@ import {
   verifySunrayCourtScaling,
 } from './deathmatch.test';
 import { verifyNoAiStandoffs, verifyStandoffRules } from './ai-standoffs.test';
+import { verifySubSkillDefaults, verifySubSkillFlags } from './sub-skills.test';
 import { verifySunCounterOrbs } from './sun-counter-orbs.test';
 import { verifyInputAndFlow, verifyNetProtocol, verifyOnlineMatches } from './online.test';
 import { verifyAiRegressions, verifySimRegressions } from './regressions.test';
@@ -11363,6 +11364,8 @@ export async function main(): Promise<number> {
       `Bounce arcs: one proportional peak (~${BOUNCE_ARC_PEAK_PER_UNIT} x ground) for knock-backs and skulls, ${hop} hops under ${bounce} ricochets, clamped short hops`,
       verifyProportionalBounceArcs,
     );
+    runTest('Sub-mechanic ablations: each flag takes only its own effect out of its warrior\'s kit', verifySubSkillFlags);
+    runTest('Sub-mechanic ablations: all on by default (whole matches bit-identical), per fighter, kept through a reset', verifySubSkillDefaults);
     runTest('Back-to-back deterministic replay consistency (fresh vs reset)', verifyDeterministicReplayConsistency);
     runTest('Tips Level (1 / 2 / 3) defaults, hydration, and pre-allocation filtering', verifyTipsLevelFiltering);
     runTest('Game Mode setting persistence, legacy migration, and mid-match safety', verifyGameModeSettingPersistenceAndSync);

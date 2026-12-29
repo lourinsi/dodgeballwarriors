@@ -271,6 +271,8 @@ For each game mode it prints three tables (basic attacks, defenses and utility, 
 | `npm run skills` | Every mode and difficulty, 10 games per matchup |
 | `npm run skills -- --standard -d perfect` | Auto on Perfect only (under a minute) |
 | `npm run skills -- --no-worth` | Per-game numbers only, no replays (about 6 times faster) |
+| `npm run skills -- --subskills` | Also the SUB-MECHANIC POINTS: what each part of a multi-part skill is worth, with that part alone switched off (Sun's four kinds of Sunray and orb damage, a Skeleton Ball's hit, Skeletons and skulls...). Takes almost twice as long; every other table stays the same |
+| `npm run skills -- --subskills=sun,demzo` | The same for the listed warriors only |
 | `npm run skills -- -w cat,boar -n 30` | Fewer warriors, more games |
 | `npm run skills -- --json skills.json` | Also write every number to a file |
 | `npm run skills -- --help` | Every option and column |

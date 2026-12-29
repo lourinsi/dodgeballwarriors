@@ -23,7 +23,8 @@ import type { FighterState, WarriorDefinition } from '../types';
 
 /** Q: Hex Bolt - during the Ritual, angle toward the closest enemy warrior (never a skeleton, winion or wall). */
 function castHexBolt(fighter: FighterState, sim: GameSimulation): void {
-  const target = fighter.witchRitualActive ? sim.resolveClosestEnemyFor(fighter, { warriorsOnly: true }) : null;
+  const aimed = fighter.witchRitualActive && sim.isSubSkillEnabled(fighter.id, 'witch_ritual_q_amp');
+  const target = aimed ? sim.resolveClosestEnemyFor(fighter, { warriorsOnly: true }) : null;
   sim.spawnProjectile(fighter, {
     visualType: 'witch_hex',
     damage: WITCH_HEX_DAMAGE,

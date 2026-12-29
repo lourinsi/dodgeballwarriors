@@ -20,6 +20,10 @@
  *
  * Under the tables, the DIAGNOSTICS blocks (DIAG_TABLES) break the multi-part skills down. They
  * only read the matches: nothing in them changes a match or a number of the main tables.
+ *
+ * With --subskills, the matches are played once more for each part of a multi-part skill (SUB_SKILLS)
+ * with that part alone switched off, for its own POINTS. Those replays come after all the others and
+ * feed the SUB-MECHANIC POINTS tables only.
  */
 import { writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -42,6 +46,7 @@ import type {
   SimEvent,
   Skeleton,
   SkullMarker,
+  SubSkillId,
   Team,
   Winion,
 } from '../src/engine/types';
@@ -84,6 +89,8 @@ interface SkillOptions {
   ai: SimAi;
   /** Also replay every match with each skill switched off (POINTS) */
   worth: boolean;
+  /** Also replay their matches with each of their sub-mechanics switched off (SUB-MECHANIC POINTS); roster order */
+  subSkills: string[];
   json: string | null;
 }
 
@@ -106,6 +113,9 @@ Usage: npm run skills -- [options]
   -t, --threads <n>          CPU threads to use (default: cores - 1, here ${defaultThreads()})
       --ai <which>           game (default: what the game runs) | scripted | trained
       --no-worth             skip the replays with a skill switched off (no POINTS; ~6x faster)
+      --subskills[=<list>]   also replay with each part of a multi-part skill switched off on its own
+                             (SUB-MECHANIC POINTS; about twice as long): every warrior's
+                             ${Object.keys(SUB_SKILLS).length} parts, or only the listed warriors' (--subskills=sun,skelly_belly)
       --json <file>          also write every skill's numbers to a JSON file
   -h, --help                 this help
 
@@ -136,11 +146,14 @@ Switching a skill off: Q never throws (in Auto that also stops the throws other 
 on: Speed of Sound bolts, raging boulders), W never casts (Boar starts without his Iron
 Hide), E is never pressed. The AI still plays as if it had the skill.
 
+${subSkillsHelp()}
+
 Examples:
   npm run skills
   npm run skills -- --standard -d perfect
   npm run skills -- -w cat,boar,witch -n 20
   npm run skills -- --no-worth
+  npm run skills -- --subskills=sun -d perfect
   npm run skills -- --json skills.json
 `;
 
@@ -163,7 +176,8 @@ function parseWholeNumber(raw: string | undefined, fallback: number, label: stri
 
 function parseOptions(argv: string[]): SkillOptions | null {
   const { values } = parseArgs({
-    args: argv,
+    // (parseArgs has no option with an optional value: --subskills on its own means every warrior's)
+    args: argv.map((arg) => (arg === '--subskills' ? '--subskills=all' : arg)),
     options: {
       games: { type: 'string', short: 'n' },
       modes: { type: 'string', short: 'm' },
@@ -176,6 +190,7 @@ function parseOptions(argv: string[]): SkillOptions | null {
       threads: { type: 'string', short: 't' },
       ai: { type: 'string' },
       'no-worth': { type: 'boolean' },
+      subskills: { type: 'string' },
       json: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
@@ -199,6 +214,14 @@ function parseOptions(argv: string[]): SkillOptions | null {
     modes = ALL_MODES.filter((mode) => pickedModes.has(mode));
   }
 
+  // (`npm run skills --subskills` without the `--`: npm_config_subskills=true, or the list)
+  const askedSubSkills = values.subskills ?? process.env.npm_config_subskills?.replace(/^true$/, 'all');
+  const subSkillWarriors = askedSubSkills === undefined ? [] : parseList(askedSubSkills, PLAYABLE_WARRIOR_IDS, '--subskills warrior');
+  const missing = subSkillWarriors.filter((id) => !warriors.includes(id));
+  if (missing.length > 0 && subSkillWarriors.length < PLAYABLE_WARRIOR_IDS.length) {
+    throw new Error(`--subskills: ${missing.join(', ')} not among the --warriors playing`);
+  }
+
   const [ai] = parseList(values.ai, ALL_AIS, 'AI');
   if (values.ai !== undefined && values.ai.includes(',')) throw new Error('--ai takes one value');
   if (ai === 'trained' && !hasTrainedPolicyWeights()) {
@@ -214,6 +237,7 @@ function parseOptions(argv: string[]): SkillOptions | null {
     threads: parseWholeNumber(values.threads, defaultThreads(), '--threads', 1),
     ai: values.ai === undefined ? 'game' : ai,
     worth: !(values['no-worth'] ?? npmFlag('no_worth')),
+    subSkills: warriors.filter((id) => subSkillWarriors.includes(id)),
     json: values.json ?? null,
   };
 }
@@ -231,9 +255,59 @@ function skillName(warriorId: string, slot: Slot, mode: GameplayMode): string | 
   return mode === 'classic' ? (def.classicSecondary?.name ?? 'Throw') : null;
 }
 
+/** One part of a multi-part skill, switched off on its own by --subskills */
+interface SubSkill {
+  warriorId: string;
+  /** The skill it is part of */
+  slot: Slot;
+  name: string;
+  /** What is left of the skill without it (its line in --help) */
+  off: string;
+}
+
+/** Every sub-mechanic, by the engine's own switch for it (GameSimulationOptions.disabledSubSkills) */
+export const SUB_SKILLS: Readonly<Record<SubSkillId, SubSkill>> = {
+  sun_burnt_orbs: { warriorId: 'sun', slot: 'w', name: 'Burnt Counter Orbs', off: 'Solar Wind burns shots up but stores no Burnt Solar Orbs' },
+  sun_sunray_orbs: { warriorId: 'sun', slot: 'e', name: 'Sunray Counter Orbs', off: "Sunray stores no counter-orbs (Q's cooldown runs through it as usual)" },
+  sun_neutral_orb: { warriorId: 'sun', slot: 'q', name: 'Neutral Solar Orb', off: 'no hand-thrown Solar Orbs; both kinds of counter-orbs as usual' },
+  sun_sunray_beam_dmg: { warriorId: 'sun', slot: 'e', name: 'Sunray Beam', off: 'the beam harms nothing (fighters, Mr. Eyeballs, Bone Walls, Skeletons); its orbs as usual' },
+  skelly_ball_direct_dmg: { warriorId: 'skelly_belly', slot: 'q', name: 'Direct Ball Damage', off: 'a ball that hits the opponent deals 0; its Skeleton and skulls as usual' },
+  skelly_q_skeletons: { warriorId: 'skelly_belly', slot: 'q', name: 'First-Life Skeletons', off: 'balls leave no Skeleton, whatever stops them (the opponent, a guard, a Solar Wind...)' },
+  skelly_backwall_skulls: { warriorId: 'skelly_belly', slot: 'q', name: 'Back-Wall Skulls', off: 'balls shattering on a back wall drop no Skull Marker' },
+  skelly_bone_wall_skeletons: { warriorId: 'skelly_belly', slot: 'w', name: 'Bone Wall Skeletons', off: 'Bone Walls leave no Skeletons, broken or timed out' },
+  skelly_requiem_wall_pop: { warriorId: 'skelly_belly', slot: 'e', name: 'Bone Wall Pops', off: 'Requiem pops no Skeletons out of standing Bone Walls; it still revives and speeds up' },
+  demzo_siphon_attack_scale: { warriorId: 'demzo', slot: 'w', name: 'Attack Size per Soul', off: 'stacks still grow him, not Ember Toss or Hellfire Firestorm' },
+  demzo_siphon_heal: { warriorId: 'demzo', slot: 'w', name: 'Heal', off: 'eating a shot or gulping a Sunray heals 0 HP; stacks as usual' },
+  demzo_firestorm_burn: { warriorId: 'demzo', slot: 'e', name: 'Lingering Burn', off: 'only the contact ticks: nothing keeps burning (fighters or Bone Walls)' },
+  gk_aegis_reflect: { warriorId: 'gods_knight', slot: 'w', name: 'Reflect', off: 'blocked shots are destroyed' },
+  gk_hand_cc: { warriorId: 'gods_knight', slot: 'e', name: 'Stun, Throw & Interrupt', off: "the damage alone (an edge punch's wall slam included)" },
+  witch_ritual_q_amp: { warriorId: 'witch', slot: 'e', name: 'Hex Bolt Amp', off: 'Hex Bolt is not sped up or aimed; Summon Winion and Mr. Eyeball still are' },
+  witch_eyeball_dmg: { warriorId: 'witch', slot: 'w', name: 'Mr. Eyeball Damage', off: "Mr. Eyeball's shots deal 0 to the opponent; it still absorbs shots" },
+  boar_rage_heal: { warriorId: 'boar', slot: 'e', name: 'Damage Shield', off: 'no Rage shield, the HP Rage is worth (it heals nothing)' },
+  boar_rage_cc: { warriorId: 'boar', slot: 'e', name: 'Mud Puddle Slow', off: "Mud Puddles slow nobody (Rage's only CC)" },
+  cat_leap_stun: { warriorId: 'cat', slot: 'e', name: 'Yarn Patch Slow', off: "the Yarn Patch burns but doesn't slow (Cat Leap's only CC: it stuns nobody)" },
+  cat_leap_utility: { warriorId: 'cat', slot: 'e', name: 'Dodge & Heal', off: 'attacks hit her in mid-leap as on the ground, and none heals her; the Yarn Patch as usual' },
+  hentopius_flick_reflect: { warriorId: 'hentopius', slot: 'w', name: 'Reflect', off: 'flicked shots are destroyed' },
+  fastboy_dash_ball_proj: { warriorId: 'fastboy', slot: 'q', name: 'Dash Ball Projectile', off: 'no Dash Balls, during Speed of Sound either (the throw has no dash of its own: as good as Q off)' },
+  fastboy_quick_step_dmg: { warriorId: 'fastboy', slot: 'w', name: 'Volt Ball Damage', off: 'the Volt Ball deals 0 to the opponent; the blink and its shockwave as usual' },
+};
+const SUB_SKILL_IDS = Object.keys(SUB_SKILLS) as SubSkillId[];
+
+/** The sub-mechanics' lines in --help */
+function subSkillsHelp(): string {
+  const label = (id: SubSkillId) => `${warriorName(SUB_SKILLS[id].warriorId)} (${SUB_SKILLS[id].slot.toUpperCase()}) ${SUB_SKILLS[id].name}`;
+  const width = Math.max(...SUB_SKILL_IDS.map((id) => label(id).length));
+  return (
+    'With --subskills, SUB-MECHANIC POINTS: win rate with everything minus win rate with that one part\n' +
+    'switched off (same matches replayed, the rest of the skill untouched). What each one leaves:\n' +
+    SUB_SKILL_IDS.map((id) => `  ${label(id).padEnd(width)}  ${SUB_SKILLS[id].off}`).join('\n')
+  );
+}
+
 // =====================================================================================
 // The match list: every pair N times on each mode x difficulty, then (for POINTS) every
-// one of those matches again with each skill of each fighter switched off
+// one of those matches again with each skill of each fighter switched off, then (--subskills)
+// with each sub-mechanic switched off
 // =====================================================================================
 
 interface MatchJob {
@@ -245,9 +319,11 @@ interface MatchJob {
   warriors: [string, string];
   noiseShift: number;
   ai: SimAi;
-  /** The skill switched off (null: the unchanged match) */
+  /** The skill switched off (null: the unchanged match, or a sub-mechanic replay) */
   off: { team: Team; slot: Slot } | null;
-  /** The unchanged match this one replays (its own index when `off` is null) */
+  /** --subskills: the sub-mechanic switched off (these jobs are listed after all the others) */
+  sub?: { team: Team; id: SubSkillId };
+  /** The unchanged match this one replays (its own index when nothing is switched off) */
   baseIndex: number;
 }
 
@@ -295,13 +371,23 @@ function buildJobs(options: SkillOptions): MatchJob[] {
       });
     }
   }
-  if (!options.worth) return base;
   const jobs = [...base];
+  if (options.worth) {
+    for (const job of base) {
+      for (const team of [0, 1] as const) {
+        for (const slot of SLOTS) {
+          if (skillName(job.warriors[team], slot, job.mode) === null) continue;
+          jobs.push({ ...job, index: jobs.length + 1, off: { team, slot }, baseIndex: job.index });
+        }
+      }
+    }
+  }
   for (const job of base) {
     for (const team of [0, 1] as const) {
-      for (const slot of SLOTS) {
-        if (skillName(job.warriors[team], slot, job.mode) === null) continue;
-        jobs.push({ ...job, index: jobs.length + 1, off: { team, slot }, baseIndex: job.index });
+      if (!options.subSkills.includes(job.warriors[team])) continue;
+      for (const id of SUB_SKILL_IDS) {
+        if (SUB_SKILLS[id].warriorId !== job.warriors[team]) continue;
+        jobs.push({ ...job, index: jobs.length + 1, sub: { team, id }, baseIndex: job.index });
       }
     }
   }
@@ -1051,6 +1137,7 @@ interface MatchResult {
  * God's Hand (SWD-EOFF% alone reads those; no main-table number does)
  */
 function isRecorded(job: MatchJob): boolean {
+  if (job.sub) return false;
   return job.off === null || (job.off.slot === 'e' && job.warriors[job.off.team] === 'gods_knight');
 }
 
@@ -1175,7 +1262,8 @@ function playMatch(job: MatchJob): MatchResult {
   const undo = switchOff(job);
   stopRecording();
   try {
-    const sim = new GameSimulation(warriors);
+    const { sub } = job;
+    const sim = new GameSimulation(warriors, sub ? { disabledSubSkills: sub.team === 0 ? [[sub.id], []] : [[], [sub.id]] } : {});
     sim.reset(warriors, 'countdown', mode);
     if (off) {
       sim.setSkillEnabled(off.team, off.slot, false);
@@ -1381,6 +1469,62 @@ function summarize(jobs: MatchJob[], results: MatchResult[], options: SkillOptio
     }
   }
   return summaries;
+}
+
+/** One sub-mechanic in one mode (--subskills) */
+interface SubSkillSummary {
+  mode: GameplayMode;
+  id: SubSkillId;
+  /** Every chosen difficulty together */
+  all: SubSkillNumbers;
+  byDifficulty: Partial<Record<AiDifficulty, SubSkillNumbers>>;
+}
+
+interface SubSkillNumbers {
+  /** Unchanged matches its warrior played, each replayed once without it */
+  games: number;
+  /** Its warrior's win rate in them (draw = half), 0..1: the main tables' ALL */
+  winWith: number;
+  /** POINTS (null: no matches) */
+  worth: Worth | null;
+}
+
+function summarizeSubSkills(jobs: MatchJob[], results: MatchResult[], options: SkillOptions): SubSkillSummary[] {
+  /** What its warrior scored in each match, with and without it */
+  type Pairs = { base: number[]; without: number[] };
+  const pairsOf = new Map<string, Pairs>();
+  const pairsIn = (mode: GameplayMode, id: SubSkillId, row: AiDifficulty | 'all'): Pairs => {
+    const key = `${mode}|${id}|${row}`;
+    let pairs = pairsOf.get(key);
+    if (!pairs) pairsOf.set(key, (pairs = { base: [], without: [] }));
+    return pairs;
+  };
+  for (const job of jobs) {
+    if (!job.sub) continue;
+    const { team, id } = job.sub;
+    for (const row of [job.difficulty, 'all'] as const) {
+      const pairs = pairsIn(job.mode, id, row);
+      pairs.base.push(score(results[job.baseIndex - 1].winner, team));
+      pairs.without.push(score(results[job.index - 1].winner, team));
+    }
+  }
+  const numbersFor = (mode: GameplayMode, id: SubSkillId, row: AiDifficulty | 'all'): SubSkillNumbers => {
+    const { base, without } = pairsIn(mode, id, row);
+    const games = base.length;
+    return {
+      games,
+      winWith: games === 0 ? 0 : base.reduce((s, v) => s + v, 0) / games,
+      worth: worthOf(base.map((v, i) => v - without[i]), without),
+    };
+  };
+  return options.modes.flatMap((mode) =>
+    SUB_SKILL_IDS.filter((id) => options.subSkills.includes(SUB_SKILLS[id].warriorId)).map((id) => ({
+      mode,
+      id,
+      all: numbersFor(mode, id, 'all'),
+      byDifficulty: Object.fromEntries(options.difficulties.map((d) => [d, numbersFor(mode, id, d)])),
+    })),
+  );
 }
 
 // =====================================================================================
@@ -1729,15 +1873,70 @@ function printSlotTables(
   }
 }
 
-function printReport(summaries: SkillSummary[], diagnostics: DiagSummary, options: SkillOptions): void {
+/** A sub-mechanic's first three cells: WARRIOR, PARENT, SUB-MECHANIC */
+function subSkillCells(s: SubSkillSummary): string[] {
+  const { warriorId, slot, name } = SUB_SKILLS[s.id];
+  return [warriorName(warriorId), `${skillName(warriorId, slot, s.mode)} ${dim(`(${slot.toUpperCase()})`)}`, name];
+}
+
+/** ±, and the win rate with everything → without it */
+const errorCell = (worth: Worth | null) => (worth ? dim(worth.error.toFixed(0)) : dim('—'));
+const winCell = (n: SubSkillNumbers) =>
+  n.worth ? `${Math.round(n.winWith * 100)}% → ${Math.round(n.worth.winWithout * 100)}%` : dim('—');
+
+const byPoints = (pick: (s: SubSkillSummary) => SubSkillNumbers | undefined) => (a: SubSkillSummary, b: SubSkillSummary) =>
+  (pick(b)?.worth?.points ?? 0) - (pick(a)?.worth?.points ?? 0);
+
+/** --subskills: one difficulty's SUB-MECHANIC POINTS, most valuable first */
+function printSubSkills(inMode: readonly SubSkillSummary[], difficulty: AiDifficulty): void {
+  const pick = (s: SubSkillSummary) => s.byDifficulty[difficulty];
+  console.log();
+  console.log(bold('  SUB-MECHANIC POINTS') + dim('  (one part of a skill switched off, the rest of it untouched)'));
+  printTable(
+    ['WARRIOR', 'PARENT', 'SUB-MECHANIC', 'POINTS', '±', 'WIN%  ALL → OFF'],
+    [...inMode].sort(byPoints(pick)).flatMap((s) => {
+      const n = pick(s);
+      return n ? [[...subSkillCells(s), points(n.worth), errorCell(n.worth), winCell(n)]] : [];
+    }),
+    3,
+  );
+}
+
+/** --subskills: every sub-mechanic of one mode over the difficulties */
+function printSubSkillMatrix(inMode: readonly SubSkillSummary[], difficulties: readonly AiDifficulty[]): void {
+  console.log();
+  console.log(bold('  SUB-MECHANIC POINTS — ALL DIFFICULTIES') + dim(`  (${num(inMode[0].all.games)} games per warrior, most valuable first)`));
+  printTable(
+    ['WARRIOR', 'PARENT', 'SUB-MECHANIC', ...difficulties.map((d) => d.toUpperCase()), 'ALL', '±', 'ALL → OFF'],
+    [...inMode]
+      .sort(byPoints((s) => s.all))
+      .map((s) => [
+        ...subSkillCells(s),
+        ...difficulties.map((d) => points(s.byDifficulty[d]?.worth)),
+        points(s.all.worth),
+        errorCell(s.all.worth),
+        winCell(s.all),
+      ]),
+    3,
+  );
+}
+
+function printReport(
+  summaries: SkillSummary[],
+  diagnostics: DiagSummary,
+  subSkills: SubSkillSummary[],
+  options: SkillOptions,
+): void {
   const { difficulties } = options;
   for (const mode of options.modes) {
     const inMode = summaries.filter((s) => s.mode === mode);
+    const subSkillsInMode = subSkills.filter((s) => s.mode === mode);
     // One set of tables per difficulty: every stat on that difficulty alone
     for (const difficulty of difficulties) {
       const gamesEach = inMode[0]?.byDifficulty[difficulty]?.games ?? 0;
       printSection(`${modeTitle(mode)} · ${difficulty.toUpperCase()} · SKILL REPORT`, `${num(gamesEach)} games per warrior`);
       printSlotTables(inMode, (s) => s.byDifficulty[difficulty], options.worth);
+      if (subSkillsInMode.length > 0) printSubSkills(subSkillsInMode, difficulty);
     }
     if (difficulties.length > 1) {
       // ...then every difficulty together, and the overviews by difficulty
@@ -1847,9 +2046,11 @@ function printReport(summaries: SkillSummary[], diagnostics: DiagSummary, option
       );
     }
     printDiagnostics(diagnostics, mode, difficulties);
+    // (one difficulty: its own table above already says it all)
+    if (subSkillsInMode.length > 0 && difficulties.length > 1) printSubSkillMatrix(subSkillsInMode, difficulties);
   }
   console.log();
-  if (options.worth) {
+  if (options.worth || subSkills.length > 0) {
     console.log(
       dim(
         '  POINTS = win rate with every skill minus with this one switched off (same matches replayed).\n' +
@@ -1878,7 +2079,14 @@ export function measure(argv: string[]) {
   installHooks();
   const jobs = buildJobs(options);
   const results = jobs.map(playMatch);
-  return { jobs, results, summaries: summarize(jobs, results, options), diagnostics: summarizeDiagnostics(jobs, results) };
+  const main = jobs.filter((job) => !job.sub);
+  return {
+    jobs,
+    results,
+    summaries: summarize(main, results, options),
+    diagnostics: summarizeDiagnostics(main, results),
+    subSkills: summarizeSubSkills(jobs, results, options),
+  };
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -1903,7 +2111,9 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   const jobs = buildJobs(options);
-  const baseCount = jobs.filter((j) => j.off === null).length;
+  const mainJobs = jobs.filter((j) => !j.sub);
+  const baseCount = mainJobs.filter((j) => j.off === null).length;
+  const subCount = jobs.length - mainJobs.length;
   const threads = Math.min(options.threads, Math.ceil(jobs.length / CHUNK_SIZE));
   const trained = options.ai === 'trained' || (options.ai === 'game' && hasTrainedPolicyWeights());
 
@@ -1912,7 +2122,8 @@ export async function main(argv: string[]): Promise<number> {
   console.log(
     `  ${bold(`${num(options.games)} games per matchup`)} on ${options.modes.map(modeLabel).join(' + ')} × ` +
       `${options.difficulties.join(', ')} = ${num(baseCount)} matches` +
-      (options.worth ? ` + ${num(jobs.length - baseCount)} replays with one skill switched off` : ''),
+      (options.worth ? ` + ${num(mainJobs.length - baseCount)} replays with one skill switched off` : '') +
+      (subCount > 0 ? ` + ${num(subCount)} with one sub-mechanic switched off` : ''),
   );
   console.log(
     dim(
@@ -1945,9 +2156,10 @@ export async function main(argv: string[]): Promise<number> {
   if (process.stdout.isTTY) process.stdout.write('\r\x1b[2K');
   console.log(`  ${green('✓')} ${num(results.length)} matches ${dim(`in ${elapsed.toFixed(1)}s on ${threads} thread${threads === 1 ? '' : 's'}`)}`);
 
-  const summaries = summarize(jobs, results, options);
-  const diagnostics = summarizeDiagnostics(jobs, results);
-  printReport(summaries, diagnostics, options);
+  const summaries = summarize(mainJobs, results, options);
+  const diagnostics = summarizeDiagnostics(mainJobs, results);
+  const subSkills = summarizeSubSkills(jobs, results, options);
+  printReport(summaries, diagnostics, subSkills, options);
 
   // Damage the hooks could not tie to a skill: a sign the engine changed under them
   const unattributed = results.reduce((s, r) => s + r.unattributed, 0);
@@ -1992,10 +2204,25 @@ export async function main(argv: string[]): Promise<number> {
         ),
       })),
     );
-    writeFileSync(
-      options.json,
-      JSON.stringify({ generatedAt: new Date().toISOString(), options: { games, modes, difficulties, warriors, seed, ai, worth }, skills, diagnostics: diagnosticsJson }, null, 2) + '\n',
-    );
+    // ...and with --subskills, each sub-mechanic's POINTS
+    const subSkillsJson = subSkills.map((s) => ({
+      mode: s.mode,
+      warrior: SUB_SKILLS[s.id].warriorId,
+      slot: SUB_SKILLS[s.id].slot,
+      parent: skillName(SUB_SKILLS[s.id].warriorId, SUB_SKILLS[s.id].slot, s.mode),
+      id: s.id,
+      name: SUB_SKILLS[s.id].name,
+      ...s.all,
+      byDifficulty: s.byDifficulty,
+    }));
+    const report = {
+      generatedAt: new Date().toISOString(),
+      options: { games, modes, difficulties, warriors, seed, ai, worth, ...(subSkills.length > 0 ? { subSkills: options.subSkills } : {}) },
+      skills,
+      diagnostics: diagnosticsJson,
+      ...(subSkills.length > 0 ? { subSkills: subSkillsJson } : {}),
+    };
+    writeFileSync(options.json, JSON.stringify(report, null, 2) + '\n');
     console.log(dim(`  Wrote every skill's numbers to ${options.json}`));
   }
   console.log(dim(`  Simulated ${num(results.length)} matches in ${elapsed.toFixed(1)}s.`));

@@ -317,6 +317,7 @@ import {
   type SkeletonBallBurstCause,
   type SkullMarker,
   type SnapshotPrediction,
+  type SubSkillId,
   type SunCounterOrbLaunch,
   type SunOrbOrigin,
   type Team,
@@ -1093,6 +1094,11 @@ export interface GameSimulationOptions {
   seed?: number;
   /** Play on the 20%-shorter 0.8x x 0.8x Deathmatch court */
   deathmatch?: boolean;
+  /**
+   * Sub-mechanics switched off for the whole simulation (every reset too), by fighter slot: the ablations
+   * of `npm run skills -- --subskills`. Left out in every real match: everything is on
+   */
+  disabledSubSkills?: readonly (readonly SubSkillId[])[];
 }
 
 /**
@@ -1198,6 +1204,8 @@ export class GameSimulation {
   } = { kind: null, id: 0, x: 0, z: 0, halfWidth: 0, depth: Infinity, enemyBaselineZ: 0 };
   /** Per-fighter explicitly disabled skill slots (for skill ablations & tests, mirror-safe) */
   private disabledSkills: Array<Set<'q' | 'w' | 'e'>> = [new Set(), new Set()];
+  /** Sub-mechanics switched off by fighter slot, or null: all on, as in every real match */
+  private readonly disabledSubSkills: readonly ReadonlySet<SubSkillId>[] | null;
   /** Inputs of the latest combat tick (no taunts): online snapshots carry them for extrapolation */
   private lastInputs: PlayerInput[] = [createEmptyPlayerInput(), createEmptyPlayerInput()];
 
@@ -1215,6 +1223,7 @@ export class GameSimulation {
     this.warriorIds = normalizeWarriorIds(warriorIds);
     this.sizePerFighterState();
     this.rngSeed = rngStateFromSeed(options.seed ?? DEFAULT_RNG_SEED);
+    this.disabledSubSkills = options.disabledSubSkills?.map((subs) => new Set(subs)) ?? null;
     this.state = this.createInitialState();
     this.setMap(options.selectedMapId, options.mapSeed);
   }
@@ -1249,6 +1258,11 @@ export class GameSimulation {
     if (slot === 'q') return def.primary?.enabled !== false;
     if (slot === 'w') return def.secondary?.enabled !== false;
     return def.ultimate.enabled !== false;
+  }
+
+  /** False only when this simulation was set up with `sub` switched off for `fighterId` (GameSimulationOptions.disabledSubSkills) */
+  public isSubSkillEnabled(fighterId: FighterId, sub: SubSkillId): boolean {
+    return this.disabledSubSkills === null || this.disabledSubSkills[fighterId]?.has(sub) !== true;
   }
 
   /** The court of the current match (1.0x regulation; shrinks to 0.8x in Deathmatch overtime) */
@@ -1570,12 +1584,17 @@ export class GameSimulation {
   public isInvulnerable(fighter: FighterState): boolean {
     return (
       fighter.statuses.invulnerable > 0 ||
-      fighter.jumpTimer > 0 ||
+      (fighter.jumpTimer > 0 && !this.leapDodgesNothing(fighter)) ||
       // Boar Rage: immune while charging to the midline and back home
       fighter.boarDashingMid ||
       fighter.boarDashingHome ||
       this.isBlinking(fighter)
     );
+  }
+
+  /** Ablation (cat_leap_utility): every attack meets this Cat in mid-leap as it would on the ground */
+  private leapDodgesNothing(fighter: Readonly<FighterState>): boolean {
+    return fighter.warriorId === 'cat' && !this.isSubSkillEnabled(fighter.id, 'cat_leap_utility');
   }
 
   /**
@@ -1941,7 +1960,7 @@ export class GameSimulation {
     fighter.boarRageTimer = BOAR_RAGE_DURATION_SEC;
     fighter.boarDashingMid = true;
     fighter.boarDashingHome = false;
-    fighter.boarRageShield = rageArmorOf(fighter);
+    fighter.boarRageShield = this.isSubSkillEnabled(fighter.id, 'boar_rage_heal') ? rageArmorOf(fighter) : 0;
     fighter.boarBrawled = false;
     fighter.boarBrawlTimer = 0;
     fighter.boarSwellTimer = 0;
@@ -2151,7 +2170,7 @@ export class GameSimulation {
     }
     fighter.jumpDuration = durationSec;
     fighter.jumpTimer = durationSec;
-    this.applyStatus(fighter, 'invulnerable', durationSec);
+    if (!this.leapDodgesNothing(fighter)) this.applyStatus(fighter, 'invulnerable', durationSec);
     this.emit({
       type: 'jump_start',
       team: fighter.team,
@@ -3168,7 +3187,7 @@ export class GameSimulation {
 
     if (fighter.warriorId === 'witch') {
       const cooldownDt = dt * this.effectiveCooldownSpeedMult(fighter);
-      fighter.qCooldown = Math.max(0, fighter.qCooldown - cooldownDt);
+      fighter.qCooldown = Math.max(0, fighter.qCooldown - dt * this.qCooldownSpeedMult(fighter));
       fighter.wCooldown = Math.max(0, fighter.wCooldown - cooldownDt);
       this.updateWitchRitual(fighter, dt);
     }
@@ -3438,6 +3457,14 @@ export class GameSimulation {
     return this.effectiveCooldownSpeedMult(fighter);
   }
 
+  /** ...and Q's: the same, unless her Ritual leaves Hex Bolt alone (ablation: witch_ritual_q_amp) */
+  private qCooldownSpeedMult(fighter: FighterState): number {
+    if (fighter.warriorId === 'witch' && !this.isSubSkillEnabled(fighter.id, 'witch_ritual_q_amp')) {
+      return 1 / Math.max(0.05, this.skillEntities.getCdrMultiplier('warrior', fighter.id));
+    }
+    return this.effectiveCooldownSpeedMult(fighter);
+  }
+
   private updateFighterTimersAndJump(fighter: FighterState, dt: number): void {
     fighter.hitFlashTimer = Math.max(0, fighter.hitFlashTimer - dt);
     fighter.throwAnimTimer = Math.max(0, fighter.throwAnimTimer - dt);
@@ -3573,6 +3600,7 @@ export class GameSimulation {
         fighter.hellfireBurnOwnerTeam = ownerSlotOf(column);
       } else if (fighter.inHellfire) {
         fighter.inHellfire = false;
+        if (!this.isSubSkillEnabled(fighter.hellfireBurnOwnerTeam, 'demzo_firestorm_burn')) continue;
         fighter.hellfireBurnTimer = HELLFIRE_LINGER_BURN_SEC;
         fighter.hellfireBurnTickTimer = HELLFIRE_LINGER_TICK_SEC;
       } else {
@@ -3593,7 +3621,7 @@ export class GameSimulation {
 
   /** The enemy Hellfire column on `fighter` where they stand, if any, invulnerable or not (a Cat in mid-leap is over it) */
   private hellfireColumnOn(fighter: FighterState): Projectile | undefined {
-    if (fighter.jumpTimer > 0) return undefined;
+    if (fighter.jumpTimer > 0 && !this.leapDodgesNothing(fighter)) return undefined;
     return this.state.projectiles.find(
       (p) =>
         p.burnShared === true &&
@@ -3798,14 +3826,21 @@ export class GameSimulation {
         CAT_YARN_PATCH_DEPTH / 2,
       )
     ) {
-      this.flickProjectile(this.stoppedYarnBall(cat, target), target, reflector);
+      const ball = this.stoppedYarnBall(cat, target);
+      if (this.isSubSkillEnabled(target.id, 'hentopius_flick_reflect')) this.flickProjectile(ball, target, reflector);
+      else {
+        this.flickOnlyBlocks(ball, target, reflector);
+        this.removeProjectile(ball);
+      }
       return true;
     }
     const blocker = this.skillEntities.findActiveByOwnerAndTag(target.id, 'blocker');
     if (blocker) {
       const ball = this.stoppedYarnBall(cat, target);
-      this.aegisParryProjectile(ball, target, blocker.position.x);
-      swingDivineAegisEntity(blocker, ball.vx, ball.vz);
+      if (this.isSubSkillEnabled(target.id, 'gk_aegis_reflect')) {
+        this.aegisParryProjectile(ball, target, blocker.position.x);
+        swingDivineAegisEntity(blocker, ball.vx, ball.vz);
+      } else this.removeProjectile(ball);
       recordDivineAegisBlock(blocker, this);
       this.emit({ type: 'shield_deflect', team: target.team, x: ball.x, z: ball.z });
       return true;
@@ -3815,7 +3850,7 @@ export class GameSimulation {
 
   /** One tick of the enemy standing in Cat's Tangled Yarn (skill-sim hooks this) */
   private yarnPatchTangle(cat: FighterState, target: FighterState, dt: number): void {
-    target.yarnTangled = true;
+    if (this.isSubSkillEnabled(cat.id, 'cat_leap_stun')) target.yarnTangled = true;
     cat.yarnPatchBurnTimer -= dt;
     while (cat.yarnPatchBurnTimer <= 1e-6) {
       cat.yarnPatchBurnTimer += CAT_YARN_PATCH_TICK_SEC;
@@ -3863,8 +3898,8 @@ export class GameSimulation {
   }
 
   /** One tick of an enemy standing in a Mud Puddle of `owner`'s (hooked by `scripts/skill-sim.ts`) */
-  private mudPuddleSlow(_owner: FighterState, target: FighterState, _dt: number): void {
-    target.inMudPuddle = true;
+  private mudPuddleSlow(owner: FighterState, target: FighterState, _dt: number): void {
+    if (this.isSubSkillEnabled(owner.id, 'boar_rage_cc')) target.inMudPuddle = true;
   }
 
   /** Advances the leap arc and emits 'jump_land' on the tick jumpTimer reaches 0 */
@@ -4066,7 +4101,9 @@ export class GameSimulation {
     if (!this.isSkillEnabled(fighter, 'q')) return false;
     this.normalizeSunOrbs(fighter);
     if (fighter.sunOrbs.length >= SUN_COUNTER_ORB_MAX) return false;
-    fighter.sunOrbs.push('sunray_q');
+    // (ablation: no orb, but Q's cooldown restarts all the same, so his neutral Solar Orbs keep their beat)
+    const stored = this.isSubSkillEnabled(fighter.id, 'sun_sunray_orbs');
+    if (stored) fighter.sunOrbs.push('sunray_q');
     fighter.sunOrbCount = fighter.sunOrbs.length;
     fighter.qCdMult = 1;
     if (this.gameplayMode === 'classic') {
@@ -4074,7 +4111,7 @@ export class GameSimulation {
     } else {
       fighter.attackTimer = fighter.attackInterval;
     }
-    return true;
+    return stored;
   }
 
   /**
@@ -4083,7 +4120,7 @@ export class GameSimulation {
    * Never immediately fires the orb it just created; stored visibly on the ring for the next intercept/hit.
    */
   private grantSolarWindBurnOrb(fighter: FighterState): boolean {
-    if (!this.isSkillEnabled(fighter, 'w')) return false;
+    if (!this.isSkillEnabled(fighter, 'w') || !this.isSubSkillEnabled(fighter.id, 'sun_burnt_orbs')) return false;
     this.normalizeSunOrbs(fighter);
     if (fighter.sunOrbs.length >= SUN_COUNTER_ORB_MAX) return false;
     fighter.sunOrbs.push('solar_wind_w');
@@ -4625,6 +4662,13 @@ export class GameSimulation {
     if (activeFlick && reflection) {
       recordFlickContact(activeFlick, this, reflection.contactX, reflection.contactZ, reflection.segment, 'projectile');
     }
+  }
+
+  /** Ablation (hentopius_flick_reflect): Flick meets `proj` as ever, but sends nothing back (the caller takes it off the court) */
+  private flickOnlyBlocks(proj: Projectile, hen: FighterState, flick: SkillEntity): void {
+    this.touchHellfire(hen, proj);
+    const hit = computeFlickReflection(flick, proj.x, proj.z, this.state.fighters[ownerSlotOf(proj)]);
+    recordFlickContact(flick, this, hit.contactX, hit.contactZ, hit.segment, 'projectile');
   }
 
   /** Flick only the nearest enemy skeleton within the entity's configured reach (routed via `resolveClosestEnemy`). */
@@ -5221,7 +5265,8 @@ export class GameSimulation {
     if (gulper) {
       const target = gulper;
       const prevHp = target.hp;
-      target.hp = Math.min(target.maxHp, target.hp + SIPHON_BEAM_HEAL);
+      const heal = this.isSubSkillEnabled(target.id, 'demzo_siphon_heal') ? SIPHON_BEAM_HEAL : 0;
+      target.hp = Math.min(target.maxHp, target.hp + heal);
       const hpGained = target.hp - prevHp;
       const prevStacks = target.siphonStacks;
       target.siphonStacks = Math.min(SIPHON_MAX_STACKS, target.siphonStacks + 1);
@@ -5241,13 +5286,14 @@ export class GameSimulation {
     }
     // Sliding off a blocker: no damage until it has cleared them
     if (sun.sunraySlideTimer > 0) return;
+    const harms = this.isSubSkillEnabled(sun.id, 'sun_sunray_beam_dmg');
     if (sun.sunrayWinionId !== 0) {
       const winion = this.state.winions.find(
         (candidate) => candidate.id === sun.sunrayWinionId && candidate.active,
       );
       if (winion) {
         // A Winion takes the tick like any target (WINION_HP 1: its first, base tick kills it)
-        const damage = sunrayTickDamage(winion.sunrayStacks);
+        const damage = harms ? sunrayTickDamage(winion.sunrayStacks) : 0;
         winion.sunrayStacks += 1;
         winion.hp = Math.max(0, winion.hp - damage);
         if (winion.hp <= 0) this.killWinion(winion);
@@ -5260,7 +5306,7 @@ export class GameSimulation {
       const wall = this.state.boneWalls.find((candidate) => candidate.id === sun.sunrayWallId && candidate.active);
       if (wall) {
         wall.sunrayStacks += 1;
-        this.hitBoneWall(wall, 1, false);
+        this.hitBoneWall(wall, harms ? 1 : 0, false);
         if (!wall.active) {
           sun.sunrayWallId = 0;
           sun.sunrayWallDistance = 0;
@@ -5299,7 +5345,7 @@ export class GameSimulation {
       return;
     }
     // The fighter's own ramp, counted before the hit (a KO it deals clears every stack)
-    const damage = sunrayTickDamage(target.sunrayStacks);
+    const damage = this.isSubSkillEnabled(sun.id, 'sun_sunray_beam_dmg') ? sunrayTickDamage(target.sunrayStacks) : 0;
     target.sunrayStacks += 1;
     this.dealDamage(sun, target, damage, 'lingering', target.x, target.z, true);
   }
@@ -5417,13 +5463,19 @@ export class GameSimulation {
       return;
     }
 
-    const leapInterrupted = this.interruptAirborneLeap(hitTarget);
+    const controls = this.isSubSkillEnabled(gk.id, 'gk_hand_cc');
+    const leapInterrupted = controls && this.interruptAirborneLeap(hitTarget);
     this.dealDamage(gk, hitTarget, GODS_HAND_DAMAGE, 'standard', hitTarget.x, hitTarget.z, true);
     if (this.state.status !== 'playing') return;
     // Landed on an enemy under a Skelly Belly teammate's Requiem: 1 Skeleton for him (once a cast)
     this.payGodsHandRequiem(gk, entity, true, impactX, entity.position.z);
     // 2v2: the slam itself knocked them out. No stun, and no throw left waiting on a fallen fighter
     if (hitTarget.hp <= 0) return;
+    if (!controls) {
+      // (ablation: an edge punch's wall slam lands at once, without the throw that carries it)
+      if (edge !== 0) this.dealDamage(gk, hitTarget, GODS_HAND_WALL_DAMAGE, 'standard', hitTarget.x, hitTarget.z, false);
+      return;
+    }
     if (GODS_HAND_STUN_ENABLED) {
       this.stun(hitTarget, GODS_HAND_STUN_SEC, hitTarget.x, hitTarget.z);
     }
@@ -5869,10 +5921,10 @@ export class GameSimulation {
 
     // A blocked Q holds its timer at 0 and fires the moment it unlocks
     if (qBlocked) {
-      fighter.attackTimer = Math.max(0, fighter.attackTimer - dt * this.witchCooldownSpeedMult(fighter));
+      fighter.attackTimer = Math.max(0, fighter.attackTimer - dt * this.qCooldownSpeedMult(fighter));
       return;
     }
-    fighter.attackTimer -= dt * this.witchCooldownSpeedMult(fighter);
+    fighter.attackTimer -= dt * this.qCooldownSpeedMult(fighter);
     if (fighter.attackTimer <= 0) {
       fighter.qCdMult = 1;
       fighter.attackTimer += fighter.attackInterval;
@@ -6511,6 +6563,7 @@ export class GameSimulation {
         // of Skelly Belly's side leaves its Skeleton there the same way (endRequiemShot)
         if (this.applySolarWind(proj, dt)) {
           if (proj.isSkeletonBall) {
+            if (!this.ballLeavesSkeleton(proj)) continue;
             const skel = this.burstSkeletonBall(proj, proj.x, proj.z, 'solar_wind');
             // Prevent the Skeleton popped out by this burn from immediately self-triggering
             // the 'solar_wind_w' orb that this very burn just created on the next tick
@@ -6699,7 +6752,7 @@ export class GameSimulation {
           // DPS exemption: Hellfire is not absorbed; no damage reduction, shrinks each tick,
           // and flames out after the 3rd tick (matching Hellfire vs. Winion logic). The contact
           // ignites the wall: it burns on once the column has passed (updateBoneWallBurns)
-          blockingWall.hellfireContactTick = this.state.tick;
+          if (this.isSubSkillEnabled(ownerSlotOf(proj), 'demzo_firestorm_burn')) blockingWall.hellfireContactTick = this.state.tick;
           if ((proj.wallTickTimer ?? 0) <= 1e-6) {
             if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockingWall.id, 'hellfire_wall_tick')) {
               this.state.impacts.push({
@@ -6989,6 +7042,10 @@ export class GameSimulation {
       const projKey = `proj:${proj.id}`;
       if (!reflectorEntity.hitTargetIds.has(projKey) && this.hitGuard.tryAcquire(this.state.tick, proj.id, reflectorEntity.id, 'reflect')) {
         reflectorEntity.hitTargetIds.add(projKey);
+        if (!this.isSubSkillEnabled(target.id, 'hentopius_flick_reflect')) {
+          this.flickOnlyBlocks(proj, target, reflectorEntity);
+          return 'dropped';
+        }
         // Contact-point reflection + flash + hitstop (Flick stays live for the rest of its window)
         this.flickProjectile(proj, target, reflectorEntity);
         return 'kept';
@@ -7004,11 +7061,14 @@ export class GameSimulation {
         // to hit Skelly Belly; its Skeleton stays his (skeletonTeam is never touched). Hellfire columns
         // parry the same way (ownership flip, GK_DEFLECT_SPEED_MULT & parry angle, hit budget, Requiem
         // strip/boost, requiemSpawnUsed preserved).
-        this.aegisParryProjectile(proj, target, blockerEntity.position.x);
-        swingDivineAegisEntity(blockerEntity, proj.vx, proj.vz);
+        const reflects = this.isSubSkillEnabled(target.id, 'gk_aegis_reflect');
+        if (reflects) {
+          this.aegisParryProjectile(proj, target, blockerEntity.position.x);
+          swingDivineAegisEntity(blockerEntity, proj.vx, proj.vz);
+        } else this.touchHellfire(target, proj);
         recordDivineAegisBlock(blockerEntity, this);
         this.emit({ type: 'shield_deflect', team: target.team, x: proj.x, z: proj.z });
-        return 'kept';
+        return reflects ? 'kept' : 'dropped';
       }
     }
 
@@ -7058,7 +7118,7 @@ export class GameSimulation {
     }
 
     // Ink glob: INK_BASE_DAMAGE dmg (+1 per Ink stack already on the target, like every enemy hit: inkedHitDamage)
-    const damage = proj.isInk ? INK_BASE_DAMAGE : proj.damage;
+    const damage = this.shotIsHarmless(proj, attacker) ? 0 : proj.isInk ? INK_BASE_DAMAGE : proj.damage;
 
     const impact: ImpactEffectState = {
       id: this.state.nextEntityId++,
@@ -7099,6 +7159,14 @@ export class GameSimulation {
     if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, impact.x, impact.z, 'hit');
     else if (!persistent) this.endRequiemShot(proj, 'hit', impact.x, impact.z);
     return persistent ? 'hitKept' : 'hit';
+  }
+
+  /** Ablations: a hit of `proj` (flying for `attacker`) on a fighter is a hit like any other, but takes no HP off them */
+  private shotIsHarmless(proj: Readonly<Projectile>, attacker: Readonly<FighterState>): boolean {
+    if (this.disabledSubSkills === null) return false;
+    if (proj.isSkeletonBall) return !this.isSubSkillEnabled(attacker.id, 'skelly_ball_direct_dmg');
+    if (proj.isStealthEyeball) return !this.isSubSkillEnabled(attacker.id, 'witch_eyeball_dmg');
+    return proj.visualType === 'fastboy_volt' && !this.isSubSkillEnabled(attacker.id, 'fastboy_quick_step_dmg');
   }
 
   /**
@@ -7183,6 +7251,11 @@ export class GameSimulation {
     return proj;
   }
 
+  /** Whether a Skeleton Ball leaves its Skeleton once something stops it: always, but for an ablation (skelly_q_skeletons) */
+  public ballLeavesSkeleton(proj: Readonly<Projectile>): boolean {
+    return this.isSubSkillEnabled(skeletonBallOwnerSlot(proj), 'skelly_q_skeletons');
+  }
+
   /**
    * A Skeleton Ball bursts open on the spot (a Soul Siphon eats it there; a Solar Wind burns it up there
    * once it has shrunk past the burn threshold; an unblocked hit knocks it back first, see
@@ -7221,6 +7294,7 @@ export class GameSimulation {
     cause: SkeletonBallBurstCause,
     // sparedProjId = 0, (clash only: disabled)
   ): void {
+    if (!this.ballLeavesSkeleton(proj)) return;
     this.launchSkeletonHop(proj.id, shotTravelZ(proj), skeletonBallOwnerSlot(proj), proj.skeletonTeam ?? proj.ownerTeam, x, z, cause, false);
   }
 
@@ -7353,6 +7427,7 @@ export class GameSimulation {
     const owner = skeletonBallOwnerSlot(proj);
     const team = teamOfSlot(owner);
     this.emit({ type: 'skelly_ball_shatter', team, x: proj.x, z: proj.z });
+    if (wall === 'back' && !this.isSubSkillEnabled(owner, 'skelly_backwall_skulls')) return;
     this.dropWallSkull(owner, proj.x, proj.z, proj.vz, proj.ownerTeam, wall);
   }
 
@@ -7572,9 +7647,11 @@ export class GameSimulation {
     // Destroyed early by enemy damage: spawn 1 skeleton; completes full duration (expired): spawn 2 skeletons.
     // A Bone Wall's skeletons never leave a Skull Marker: whatever ends them, they go to heaven.
     const spread = 0.85;
-    const spawnCount: number = expired
-      ? BONE_WALL_EXPIRE_SPAWN_SKELETONS
-      : BONE_WALL_BREAK_SPAWN_SKELETONS;
+    const spawnCount: number = !this.isSubSkillEnabled(ownerSlot, 'skelly_bone_wall_skeletons')
+      ? 0
+      : expired
+        ? BONE_WALL_EXPIRE_SPAWN_SKELETONS
+        : BONE_WALL_BREAK_SPAWN_SKELETONS;
     for (let i = 0; i < spawnCount; i++) {
       const offset = spawnCount === 2 ? (i === 0 ? -spread : spread) : 0;
       this.spawnSkeleton(ownerSlot, x + offset, z, 'w', false, 0, true);
@@ -7931,7 +8008,7 @@ export class GameSimulation {
 
   /** Sunray burns through enemy skeletons in 1 hit without deflecting or stopping the beam */
   private killSkeletonsInSunray(sun: FighterState, foe: FighterState): void {
-    if (gulpsSunrayOf(foe, sun)) return;
+    if (gulpsSunrayOf(foe, sun) || !this.isSubSkillEnabled(sun.id, 'sun_sunray_beam_dmg')) return;
     const beam = fighterSunrayBeam(sun, foe, this.court.halfWidth, this.court);
     for (const skel of this.state.skeletons) {
       if (!skel.active || skel.ownerTeam !== foe.team) continue;
@@ -8931,7 +9008,7 @@ export class GameSimulation {
     pick.depth = Infinity;
     pick.enemyBaselineZ = skelly.facingZ < 0 ? this.court.p2BaselineZ : this.court.p1BaselineZ;
     for (const wall of this.state.boneWalls) {
-      if (wall.active && !wall.wallBroken && wall.ownerTeam === team) {
+      if (wall.active && !wall.wallBroken && wall.ownerTeam === team && this.isSubSkillEnabled(skelly.id, 'skelly_requiem_wall_pop')) {
         this.considerRequiemSpawner('bone_wall', wall.id, wall.x, wall.z, wall.halfWidth);
       }
     }

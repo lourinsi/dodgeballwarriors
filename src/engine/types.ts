@@ -59,6 +59,59 @@ export interface PlayerInput {
 export type FighterStatusType = 'invulnerable' | 'slowed' | 'stunned';
 
 /**
+ * One part of a multi-part skill, for the sim-only ablations of `npm run skills -- --subskills`
+ * (GameSimulationOptions.disabledSubSkills). Every part is always on in a real match, and none of this is
+ * match state: snapshots and the netcode never carry it. What each one leaves out, switched off:
+ */
+export type SubSkillId =
+  /** Solar Wind stores no Burnt Solar Orb for a shot it burns up (it still blocks and burns it) */
+  | 'sun_burnt_orbs'
+  /** Sunray stores no counter-orbs (Q's cooldown still runs through it as if it did) */
+  | 'sun_sunray_orbs'
+  /** The hand-thrown Solar Orb never leaves his hand (its cooldown still runs, for Sunray's counter-orbs) */
+  | 'sun_neutral_orb'
+  /** Sunray's beam harms nothing: no fighter, Mr. Eyeball, Bone Wall or Skeleton */
+  | 'sun_sunray_beam_dmg'
+  /** A Skeleton Ball takes no HP off the fighter it hits (its Skeleton and skulls as ever) */
+  | 'skelly_ball_direct_dmg'
+  /** A Skeleton Ball never leaves its first-life Skeleton, whatever stops it */
+  | 'skelly_q_skeletons'
+  /** A Skeleton Ball shattering on a back wall drops no Skull Marker */
+  | 'skelly_backwall_skulls'
+  /** A Bone Wall leaves no Skeletons, broken or timed out */
+  | 'skelly_bone_wall_skeletons'
+  /** Requiem pops no Skeletons out of standing Bone Walls */
+  | 'skelly_requiem_wall_pop'
+  /** Soul Siphon stacks don't enlarge Ember Toss or Hellfire Firestorm */
+  | 'demzo_siphon_attack_scale'
+  /** Soul Siphon heals nothing, off a meal or a gulped Sunray */
+  | 'demzo_siphon_heal'
+  /** Hellfire Firestorm leaves no lingering burn, on fighters or Bone Walls */
+  | 'demzo_firestorm_burn'
+  /** Divine Aegis destroys the shots it blocks */
+  | 'gk_aegis_reflect'
+  /** God's Hand only deals its damage (an edge punch's wall slam included): no stun, throw or interrupt */
+  | 'gk_hand_cc'
+  /** Ritual neither speeds Hex Bolt up nor aims it */
+  | 'witch_ritual_q_amp'
+  /** Mr. Eyeball's shots take no HP off the fighter they hit */
+  | 'witch_eyeball_dmg'
+  /** Rage comes without its damage shield (the HP it is worth: Rage heals nothing) */
+  | 'boar_rage_heal'
+  /** Rage's Mud Puddles slow nobody (its only crowd control) */
+  | 'boar_rage_cc'
+  /** Cat Leap's Yarn Patch doesn't slow (its only crowd control: it stuns nobody); it still burns */
+  | 'cat_leap_stun'
+  /** Cat Leap dodges nothing, so it heals nothing either */
+  | 'cat_leap_utility'
+  /** Flick destroys the shots it blocks */
+  | 'hentopius_flick_reflect'
+  /** Dash Ball throws nothing (its cooldown still runs), during Speed of Sound too */
+  | 'fastboy_dash_ball_proj'
+  /** Quick Step's Volt Ball takes no HP off the fighter it hits */
+  | 'fastboy_quick_step_dmg';
+
+/**
  * What a skill actually does on the court, shown on Warrior Select and used for match stats:
  * only 'projectile' skills count as thrown projectiles; every other active cast is a Special.
  *  projectile - flies across the court (balls, embers, swords, Hellfire columns...)

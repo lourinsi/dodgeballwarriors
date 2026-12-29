@@ -1,5 +1,5 @@
 /**
- * The DIAGNOSTICS tables of npm run skills (scripts/skill-sim.ts): scripted scenes with every number
+ * The DIAGNOSTICS and SUB-MECHANIC tables of npm run skills (scripts/skill-sim.ts): scripted scenes with every number
  * worked out by hand or read off the fighters, then real matches where they must add up to the main tables.
  * Run by scripts/verify-skill-entity.mjs in a bundle of its own: the report hooks the engine's methods.
  */
@@ -8,7 +8,7 @@ import { computeHeuristicAiInput } from '../src/engine/ai';
 import { SIMULATION_STEP_SEC, STANDARD_ATTACK_DAMAGE } from '../src/engine/constants';
 import { GameSimulation } from '../src/engine/simulation';
 import { createEmptyPlayerInput } from '../src/engine/types';
-import type { BoneWall, FighterState, GameplayMode, PlayerInput, Projectile } from '../src/engine/types';
+import type { BoneWall, FighterState, GameplayMode, PlayerInput, Projectile, SubSkillId } from '../src/engine/types';
 import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../src/engine/warriors/constants/boar_skills';
 import { HELLFIRE_TICK_DAMAGE } from '../src/engine/warriors/constants/demzo_skills';
 import { GK_SWORD_HIT_DAMAGE, GK_SWORD_TICK_DAMAGE } from '../src/engine/warriors/constants/gods_knight_skills';
@@ -34,6 +34,7 @@ import {
   helpText,
   measure,
   startRecording,
+  SUB_SKILLS,
   type DiagNumbers,
 } from './skill-sim.ts';
 
@@ -640,6 +641,60 @@ function verifyColumnsAndHelp(): string {
   return `${COLUMNS.size} columns`;
 }
 
+/** --subskills replays the same matches once more per sub-mechanic, and leaves every other number of the report alone */
+function verifySubSkillReport(): string {
+  const argv = ['--ai', 'scripted', '-d', 'chill,perfect', '-n', '1', '-w', 'sun,skelly_belly,demzo'];
+  const plain = measure(argv);
+  const asked = measure([...argv, '--subskills=demzo,sun']);
+  assert.deepEqual(plain.subSkills, [], 'only when asked for');
+  // The unchanged matches and the Q / W / E replays come first, the very same ones
+  const main = plain.jobs.length;
+  assert.deepEqual(asked.jobs.slice(0, main), plain.jobs);
+  assert.deepEqual(asked.results.slice(0, main), plain.results);
+  assert.deepEqual(asked.summaries, plain.summaries);
+  assert.deepEqual([...asked.diagnostics], [...plain.diagnostics]);
+
+  // Only the listed warriors' parts, in every mode; without a list, all of them
+  const ids = (Object.keys(SUB_SKILLS) as SubSkillId[]).filter((id) => ['demzo', 'sun'].includes(SUB_SKILLS[id].warriorId));
+  assert.deepEqual([...new Set(asked.subSkills.map((s) => s.id))], ids);
+  assert.equal(asked.subSkills.length, 2 * ids.length);
+  const all = measure(['--ai', 'scripted', '--auto', '-d', 'chill', '-n', '1', '--no-worth', '--subskills']);
+  assert.deepEqual(all.subSkills.map((s) => s.id), Object.keys(SUB_SKILLS));
+
+  // POINTS = the main table's win rate minus the replays', match by match on the same seeds
+  const near100 = (rate: number) => Math.round(rate * 1e9) / 1e9;
+  for (const s of asked.subSkills) {
+    const { warriorId, slot } = SUB_SKILLS[s.id];
+    const parent = asked.summaries.find((m) => m.mode === s.mode && m.warriorId === warriorId && m.slot === slot)!;
+    for (const [row, numbers] of [['all', s.all], ...Object.entries(s.byDifficulty)] as const) {
+      const jobs = asked.jobs.filter(
+        (j) => j.sub?.id === s.id && j.mode === s.mode && (row === 'all' || j.difficulty === row),
+      );
+      let without = 0;
+      for (const job of jobs) {
+        const base = asked.jobs[job.baseIndex - 1];
+        assert.deepEqual([base.warriors, base.noiseShift, base.mode, base.difficulty], [job.warriors, job.noiseShift, job.mode, job.difficulty]);
+        assert.ok(!base.off && !base.sub, 'measured against the unchanged match');
+        assert.equal(job.warriors[job.sub!.team], warriorId);
+        const { winner } = asked.results[job.index - 1];
+        without += winner === 'draw' ? 0.5 : Number(winner === job.sub!.team);
+      }
+      const main = row === 'all' ? parent.all : parent.byDifficulty[row as 'chill'];
+      assert.equal(numbers!.games, main!.games, s.id);
+      assert.equal(jobs.length, numbers!.games, s.id);
+      assert.equal(near100(numbers!.winWith), near100(main!.winWith), `${s.id}: the warrior's own win rate`);
+      near(numbers!.worth!.points, 100 * (main!.winWith - without / jobs.length), `${s.id} ${row} POINTS`);
+    }
+  }
+
+  // --help says what each one leaves out; a warrior who is not there is an error
+  const help = helpText();
+  for (const { name, off } of Object.values(SUB_SKILLS)) assert.ok(help.includes(name) && help.includes(off), name);
+  assert.throws(() => measure([...argv, '--subskills=nobody']), /--subskills/);
+  assert.throws(() => measure([...argv, '--subskills=cat']), /--warriors/);
+  return `${ids.length} parts of 2 warriors, ${asked.jobs.length - main} replays; ${all.subSkills.length} without a list`;
+}
+
 const SUITES: readonly (readonly [string, () => string])[] = [
   ['Recording a match never changes it (hooked = plain engine)', verifyRecordingChangesNothing],
   ['Skelly Belly: ball vs its Skeleton, back wall vs on-hit, Bone Wall broken vs expired, revives vs pops', verifySkellyBelly],
@@ -652,6 +707,7 @@ const SUITES: readonly (readonly [string, () => string])[] = [
   ['Real matches: the diagnostics add up to the main tables', verifyAddsUp],
   ["SWD-EOFF%: only the God's Hand replays, and no main-table number moves", verifyEoffReplays],
   ['Every column is there, in order, and in --help', verifyColumnsAndHelp],
+  ['--subskills: POINTS against the same matches, only what was asked for, and nothing else moves', verifySubSkillReport],
 ];
 
 export function main(): number {

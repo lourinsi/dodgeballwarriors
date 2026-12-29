@@ -34,6 +34,7 @@ import type { GameSimulation } from '../simulation';
  * but it stays visible)
  */
 function fireDashBall(fighter: FighterState, sim: GameSimulation): void {
+  if (!sim.isSubSkillEnabled(fighter.id, 'fastboy_dash_ball_proj')) return;
   const supersonic = fighter.speedOfSoundTimer > 0;
   sim.spawnProjectile(fighter, {
     visualType: 'fastboy_bolt',

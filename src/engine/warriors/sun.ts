@@ -212,6 +212,7 @@ export function sunCounterOrbCatchupDuration(sweepAngle: number): number {
 
 /** Q: Solar Orb (strictly straight-ahead standard ball with a sun visual) */
 function fireSolarOrb(fighter: FighterState, sim: GameSimulation): void {
+  if (!sim.isSubSkillEnabled(fighter.id, 'sun_neutral_orb')) return;
   sim.spawnProjectile(fighter, { visualType: 'sun_orb', skillSlot: 'q' });
 }
 

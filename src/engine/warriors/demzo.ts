@@ -52,11 +52,17 @@ import { closestPointOnSunray, fighterSunrayBeam, type SunrayBeam, type SunrayCo
 export const DEMZO_MOUTH_LOCAL_Y = 0.95;
 export const DEMZO_MOUTH_LOCAL_Z = 0.32;
 
+/** The Soul Siphon stacks his attacks grow with: all of them, but for an ablation (demzo_siphon_attack_scale) */
+function attackStacks(fighter: Readonly<FighterState>, sim: GameSimulation): number {
+  return sim.isSubSkillEnabled(fighter.id, 'demzo_siphon_attack_scale') ? fighter.siphonStacks : 0;
+}
+
 /** Q: Ember Toss (1.00x base radius, scaled +3% per Soul Siphon stack up to 1.60x, clamped inside active court bounds) */
 function fireEmber(fighter: FighterState, sim: GameSimulation): void {
   if (fighter.demzoGulpingSunray) return;
-  const scale = siphonAttackSizeScale(fighter.siphonStacks);
-  const radius = demzoEmberRadius(fighter.siphonStacks);
+  const stacks = attackStacks(fighter, sim);
+  const scale = siphonAttackSizeScale(stacks);
+  const radius = demzoEmberRadius(stacks);
   const bounds = getCourtBounds(sim.getState());
   const nextHand = fighter.throwHand === 1 ? -1 : 1;
   const rawX = fighter.x + nextHand * 0.16;
@@ -386,13 +392,15 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
     sim.removeProjectile(target.proj);
     // Eating a Skeleton Ball stops it without sending it back: it bursts open right where it was grabbed.
     // A shot an enemy Skelly Belly's Requiem was speeding up leaves its Skeleton there the same way
-    if (target.proj.isSkeletonBall) sim.burstSkeletonBall(target.proj, target.x, target.z, 'siphon');
-    else sim.endRequiemShot(target.proj, 'siphon', target.x, target.z);
+    if (target.proj.isSkeletonBall) {
+      if (sim.ballLeavesSkeleton(target.proj)) sim.burstSkeletonBall(target.proj, target.x, target.z, 'siphon');
+    } else sim.endRequiemShot(target.proj, 'siphon', target.x, target.z);
   }
   if (target.skel) sim.eatSkeleton(target.skel);
   if (target.yarnCat) sim.consumeYarnLob(target.yarnCat.id);
 
-  fighter.hp = Math.min(fighter.maxHp, fighter.hp + SIPHON_HEAL);
+  const heal = sim.isSubSkillEnabled(fighter.id, 'demzo_siphon_heal') ? SIPHON_HEAL : 0;
+  fighter.hp = Math.min(fighter.maxHp, fighter.hp + heal);
   const before = fighter.siphonStacks;
   fighter.siphonStacks = Math.min(SIPHON_MAX_STACKS, fighter.siphonStacks + 1);
   fighter.radius = FIGHTER_RADIUS * siphonScale(fighter.siphonStacks);
@@ -410,7 +418,7 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
     z: fighter.z,
     grabX: target.x,
     grabZ: target.z,
-    hpGained: SIPHON_HEAL,
+    hpGained: heal,
     stacks: fighter.siphonStacks,
     grew: fighter.siphonStacks > before,
   });
@@ -426,8 +434,9 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
 function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.demzoHellfireCastTimer > 0 || fighter.demzoGulpingSunray) return false;
   fighter.demzoHellfireCastTimer = HELLFIRE_CAST_SEC;
-  const scale = siphonAttackSizeScale(fighter.siphonStacks);
-  const dims = demzoHellfireDimensions(fighter.siphonStacks);
+  const stacks = attackStacks(fighter, sim);
+  const scale = siphonAttackSizeScale(stacks);
+  const dims = demzoHellfireDimensions(stacks);
   const bounds = getCourtBounds(sim.getState());
   const halfDepth = Math.min(dims.halfDepth, bounds.halfLength - 0.1);
   const startHalfWidth = Math.min(dims.startHalfWidth, bounds.halfWidth - 0.05);
