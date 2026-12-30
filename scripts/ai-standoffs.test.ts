@@ -275,17 +275,16 @@ function verifyClock(): void {
 }
 
 /**
- * Sun's Sunray against a ready God's Hand: rooted in his beam he takes the fist for certain, so God's Knight, whom his cast
- * doesn't root, is the one who opens. Ahead he needn't: he sits on it, time runs for him, and Sun saves his beam for the
- * last moment, when no fist can land before the time is up
+ * Sun's Sunray against a ready God's Hand: in normal match time neither throws their ultimate into the other's counter
+ * (God's Knight holds his fist until Sun beams or is trapped, and Sun holds his beam while the fist is ready). When time
+ * runs low ("panic mode"), the loser on HP breaks the standoff to try to turn the tide before the clock expires.
  */
 function verifySunAgainstGodsHand(): void {
   const { sim, blue: sun, red: gk } = faceOff('sun', 'gods_knight', 'classic');
   const state = sim.getState() as GameState;
-  /** `sec` s with only their ultimates ready (God's Knight `lead` HP ahead, `left` s to go): the ticks each wants his, and the longest God's Knight went without */
-  const watch = (sec: number, lead: number, left: number, fistIn = 0): { sun: number; gk: number; longest: number } => {
-    const wants = { sun: 0, gk: 0, longest: 0 };
-    let without = 0;
+  /** `sec` s with only their ultimates ready (God's Knight `lead` HP ahead, `left` s to go): the ticks each wants his */
+  const watch = (sec: number, lead: number, left: number, fistIn = 0): { sun: number; gk: number } => {
+    const wants = { sun: 0, gk: 0 };
     for (let k = 0; k < ticksOf(sec); k++) {
       disarm(sun);
       disarm(gk);
@@ -295,10 +294,7 @@ function verifySunAgainstGodsHand(): void {
       gk.hp = gk.maxHp + Math.min(0, lead);
       state.timeRemaining = left;
       if (teacher(sim, 0).ult) wants.sun += 1;
-      const opens = teacher(sim, 1).ult;
-      if (opens) wants.gk += 1;
-      without = opens ? 0 : without + DT;
-      wants.longest = Math.max(wants.longest, without);
+      if (teacher(sim, 1).ult) wants.gk += 1;
       sim.stepWithInputs([IDLE, IDLE], DT);
     }
     return wants;
@@ -306,17 +302,25 @@ function verifySunAgainstGodsHand(): void {
   for (const [lead, how] of [
     [0, 'level'],
     [-20, 'behind'],
+    [15, 'ahead'],
   ] as const) {
-    const w = watch(12, lead, 40);
-    assert.equal(w.sun, 0, `God's Knight ${how}: Sun never beams into a ready fist`);
-    assert.ok(w.longest <= 4, `God's Knight, ${how}, opens (${w.longest.toFixed(1)} s without)`);
+    const w = watch(8, lead, 40);
+    assert.equal(w.sun, 0, `Normal clock (${how}): Sun holds Sunray against a ready fist`);
+    assert.equal(w.gk, 0, `Normal clock (${how}): God's Knight holds God's Hand waiting for Sunray`);
   }
-  for (const left of [40, GODS_HAND_TELEGRAPH_SEC + 0.5]) {
-    const w = watch(12, 5, left);
-    assert.equal(w.gk, 0, `Ahead, God's Knight sits on it (${left.toFixed(1)} s left)`);
-    assert.equal(w.sun, 0, `...and Sun keeps out of his beam (${left.toFixed(1)} s left)`);
+  // Panic mode: trailing God's Knight breaks the standoff before time runs out, while leading Sun holds
+  {
+    const w = watch(2, -20, 7);
+    assert.ok(w.gk > 0, "Panic mode (God's Knight behind, 7s left): God's Knight casts God's Hand to break standoff");
+    assert.equal(w.sun, 0, "Panic mode (God's Knight behind, 7s left): leading Sun keeps holding");
   }
-  assert.ok(watch(0.2, 5, GODS_HAND_TELEGRAPH_SEC - 0.05).sun > 0, 'Too late for a fist to land: he beams');
+  // Panic mode: trailing Sun breaks the standoff once lined up, while leading God's Knight holds until Sun beams
+  {
+    const w = watch(2, 20, 7);
+    assert.ok(w.sun > 0, 'Panic mode (Sun behind, 7s left): trailing Sun casts Sunray to turn the tide');
+    assert.equal(w.gk, 0, "Panic mode (Sun behind, 7s left): leading God's Knight still waits for the beam");
+  }
+  assert.ok(watch(0.2, 5, GODS_HAND_TELEGRAPH_SEC - 0.05).sun > 0, 'Too late for a fist to land: Sun beams');
   assert.ok(watch(0.5, 5, 40, gk.ultMaxCooldown).sun > 0, 'And right away once the fist is spent');
 }
 
@@ -669,7 +673,10 @@ function playFight(pair: [string, string], mode: GameplayMode, difficulty: AiDif
     const { fighters } = sim.getState();
     fight.length += DT;
     still = fighters.every((f) => Math.abs(f.vx) < STILL_SPEED) ? still + DT : 0;
-    const sitsOnIt = fighters.some((f) => f.warriorId === 'gods_knight' && f.hp > fighters[f.team === 0 ? 1 : 0].hp);
+    const gkVsSunMutualHold =
+      fighters.some((f) => f.warriorId === 'gods_knight') && fighters.some((f) => f.warriorId === 'sun');
+    const sitsOnIt =
+      gkVsSunMutualHold || fighters.some((f) => f.warriorId === 'gods_knight' && f.hp > fighters[f.team === 0 ? 1 : 0].hp);
     ready = !sitsOnIt && fighters.every((f) => f.ultCooldown <= 0 && f.sunrayTimer <= 0 && f.statuses.stunned <= 0) ? ready + DT : 0;
     fight.still = Math.max(fight.still, still);
     fight.bothReady = Math.max(fight.bothReady, ready);
@@ -713,9 +720,9 @@ export function verifyNoAiStandoffs(): string {
   watch(['sun', 'demzo'], [['standard', 'normal'], ['standard', 'perfect']], (f, label) => {
     assert.ok(f.drinking <= f.length * 0.2, `${label}: Soul Siphon on the beam for ${f.drinking.toFixed(1)} of ${f.length.toFixed(1)} s`);
   });
-  // Each sat on a ready ultimate, waiting for the other to go first (for up to 49 s). God's Knight opens now, unless he is ahead
+  // Sun vs God's Knight: mutual ult hold in normal play is intentional, but they must keep actively moving & trading Q/W
   watch(['sun', 'gods_knight'], [['standard', 'sweaty'], ['classic', 'perfect']], (f, label) => {
-    assert.ok(f.bothReady <= 5, `${label}: God's Knight not ahead, both ultimates ready and unused for ${f.bothReady.toFixed(1)} s`);
+    assert.ok(f.still <= 5, `${label}: both stood still for ${f.still.toFixed(1)} s`);
   });
   return `at worst: ${report.join('; ')}`;
 }

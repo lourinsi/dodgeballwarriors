@@ -13,7 +13,7 @@ export const GK_SWORD_TICK_DAMAGE = 3;
 export const GK_SWORD_TICK_SEC = 1.0;
 export const GK_SWORD_SPEED = 12.0;
 /** Hitbox radius; the drawn sword scales with it (the model is built for 0.52) */
-export const GK_SWORD_RADIUS = 0.5;
+export const GK_SWORD_RADIUS = 0.45;
 /** Sword plants upright once |z| reaches this (just behind the target baseline)... */
 export const GK_SWORD_STICK_Z = 6.5;
 /**
@@ -23,7 +23,7 @@ export const GK_SWORD_STICK_Z = 6.5;
 export const GK_SWORD_GROUND_SEC = 1.75;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
-export const GK_AEGIS_COOLDOWN_SEC = 5.0;
+export const GK_AEGIS_COOLDOWN_SEC = 5.5;
 /**
  * The Aegis is a spatial shield held in front of God's Knight: its block zone is a box centered
  * GK_AEGIS_OFFSET_DISTANCE ahead of him (along his facing), GK_AEGIS_ZONE_HALF_WIDTH to each side
@@ -79,7 +79,7 @@ export const GODS_HAND_LAUNCH_SEC = 0.25;
 export const GODS_HAND_TELEGRAPH_SEC = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC;
 /** How long the landed fist stays (visual), however fast it fell */
 export const GODS_HAND_LINGER_SEC = 0.6;
-export const GODS_HAND_RADIUS = 1.2;
+export const GODS_HAND_RADIUS = 1.15;
 /** Locked onto an enemy this far out or more, it is a punch at that edge instead of the center slam */
 export const GODS_HAND_EDGE_X = 2.75;
 /** Edge punch: fist lands at +-3.4 with a 2-unit-wide hitbox (target radius added on top) */

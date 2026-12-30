@@ -16,6 +16,7 @@ import {
   enemyBoneWallPopScore,
   enemyPeelingCounterOrbs,
   enemySkeletons,
+  predictedBurntOrbSplash,
   sunShouldHoldForOrb,
   sunShouldWaitForSolarWind,
   sunrayWeaveTargetX,
@@ -107,15 +108,15 @@ export function verifySunCounterOrbs(): string {
 
   // 0. Core constants check
   assert.equal(SUN_COUNTER_ORB_MAX, 8, 'Sun orbiting counter-orb cap is 8');
-  assert.equal(SUNRAY_STEER_SPEED, 5.0, 'SUNRAY_STEER_SPEED reverted to 5.0');
+  assert.equal(SUNRAY_STEER_SPEED, 4.5, 'SUNRAY_STEER_SPEED is 4.5');
   assert.equal(SUN_COUNTER_ORB_SIZE_MULT, 0.8, 'Sun counter-orbs are 0.8x size');
   assert.equal(SUN_SUNRAY_ORB_DAMAGE, 12, 'Sunray counter-orbs deal 12 direct dmg');
   assert.equal(SUN_BURNT_ORB_DAMAGE, 8, 'Burnt Solar Orbs deal 8 impact dmg');
   assert.equal(SUN_BURNT_SHRAPNEL_COUNT, 3, 'Burnt Solar Orb shatters into 3 shrapnel chunks');
   assert.equal(SUN_BURNT_SHRAPNEL_DAMAGE, 2, 'Each shrapnel chunk deals 2 dmg');
-  assert.equal(SUN_BURNT_SHRAPNEL_SPREAD_DEG, 24, 'Shrapnel spread is -24/0/+24 deg');
+  assert.equal(SUN_BURNT_SHRAPNEL_SPREAD_DEG, 12, 'Shrapnel spread is -12/0/+12 deg');
   assert.ok(SUN_BURNT_SHRAPNEL_RADIUS >= 0.16 && SUN_BURNT_SHRAPNEL_RADIUS <= 0.2, 'Shrapnel radius in [0.16, 0.20]');
-  assert.ok(SUN_BURNT_SHRAPNEL_SPEED >= 6.5 && SUN_BURNT_SHRAPNEL_SPEED <= 7.5, 'Shrapnel speed in [6.5, 7.5]');
+  assert.ok(SUN_BURNT_SHRAPNEL_SPEED >= 4.0 && SUN_BURNT_SHRAPNEL_SPEED <= 7.5, 'Shrapnel speed in [4.0, 7.5]');
   assert.ok(SUN_BURNT_SHRAPNEL_RANGE >= 2.5 && SUN_BURNT_SHRAPNEL_RANGE <= 3.0, 'Shrapnel range in [2.5, 3.0]');
   assert.equal(SUN_COUNTER_ORB_SPEED_MULT, 1.25, 'Sun counter-orbs fly at 1.25x speed');
   assert.ok(Math.abs(SKELLY_DIRECT_HIT_LATERAL_HOP - 0.7) < 1e-6, 'Skelly direct-hit lateral hop is 0.7');
@@ -137,7 +138,7 @@ export function verifySunCounterOrbs(): string {
   assert.equal(BONE_WALL_EXPIRE_SPAWN_SKELETONS, 2, 'Natural Bone Wall expiration spawns 2 skeletons');
   assert.equal(HELLFIRE_BASE_SIZE_MULT, 0.9, 'Hellfire base size nerfed to 0.90x');
   assert.equal(SIPHON_ATTACK_SIZE_PER_STACK, 0.03, 'Soul Siphon grants +3% attack size per stack');
-  assert.equal(SIPHON_GROWTH_PER_STACK, 0.1, 'Soul Siphon body growth rate unchanged (10% per stack)');
+  assert.equal(SIPHON_GROWTH_PER_STACK, 0.12, 'Soul Siphon body growth rate is 12% per stack');
   assert.equal(HELLFIRE_TICK_DAMAGE, 5, 'Hellfire tick damage unchanged (5)');
   assert.equal(HELLFIRE_TICK_SEC, 0.25, 'Hellfire tick interval unchanged (0.25s)');
 
@@ -665,16 +666,16 @@ export function verifySunCounterOrbs(): string {
     const cancelIn = computeTeacherAiInput(sim.getState(), 0);
     assert.equal(cancelIn.ult, true, 'Sun cancels unreachable Sunray when no orb is imminent');
 
-    // 8c. Sunray cross-weaving vs SUNRAY_STEER_SPEED = 5.0: reverses sideways across beam near reachable wall
+    // 8c. Sunray cross-weaving vs SUNRAY_STEER_SPEED = 4.5: reverses sideways across beam near reachable wall
     const weaveSim = new GameSimulation(['sun', 'cat'], { seed: 51 });
     weaveSim.reset(['sun', 'cat'], 'playing', 'classic');
     const s = weaveSim.getFighterById(0);
     const c = weaveSim.getFighterById(1);
-    s.x = 2.0; // beam easily reaches right wall (+4.6)!
-    c.x = 3.8; // near reachable right wall (roomAway = 0.8 < 1.35)
+    s.x = 2.0; // beam easily reaches right wall (+4.2)!
+    c.x = 4.0; // near reachable right wall (roomAway = 0.2 < 0.35)
     s.ultCooldown = 0;
     weaveSim.stepWithInputs([CAST_E, IDLE], dt);
-    s.sunrayX = 2.8; // beam chasing Cat toward +4.6 wall (gap = 1.0 < 1.65)
+    s.sunrayX = 2.9; // beam chasing Cat toward +4.2 wall (gap = 1.1 < 1.42)
     const weaveX = sunrayWeaveTargetX(weaveSim.getState(), c, s, getCourtBounds(weaveSim.getState()));
     assert.ok(weaveX < s.sunrayX, `Sweaty/Perfect weaves BACK across beam (${weaveX.toFixed(2)} < ${s.sunrayX}) instead of stalling at wall`);
 
@@ -898,7 +899,10 @@ export function verifySunCounterOrbs(): string {
     assert.ok(Math.abs(siphonAttackSizeScale(4) - 1.12) < 1e-9, '4 stacks = 1.12x attack scale');
     assert.ok(Math.abs(siphonAttackSizeScale(20) - 1.6) < 1e-9, '20 stacks = 1.60x attack scale');
     assert.ok(Math.abs(siphonAttackSizeScale(25) - 1.6) < 1e-9, '>20 stacks capped at 20-stack scale (1.60x)');
-    assert.ok(Math.abs(siphonScale(0) - 1.0) < 1e-9 && Math.abs(siphonScale(20) - 3.0) < 1e-9, 'Body growth unchanged (1.0x -> 3.0x)');
+    assert.ok(
+      Math.abs(siphonScale(0) - 1.0) < 1e-9 && Math.abs(siphonScale(20) - (1 + SIPHON_GROWTH_PER_STACK * 20)) < 1e-9,
+      'Body growth matches SIPHON_GROWTH_PER_STACK',
+    );
     assert.ok(Math.abs(HELLFIRE_HALF_DEPTH - 1.26) < 1e-6, 'Hellfire base half-depth = 0.90 * 1.4 = 1.26');
     assert.ok(Math.abs(HELLFIRE_START_HALF_WIDTH - 0.27) < 1e-6, 'Hellfire base start half-width = 0.90 * 0.3 = 0.27');
     assert.ok(Math.abs(HELLFIRE_END_HALF_WIDTH - 0.63) < 1e-6, 'Hellfire base end half-width = 0.90 * 0.7 = 0.63');
@@ -1037,14 +1041,14 @@ export function verifySunCounterOrbs(): string {
       const witch = sim.getFighterById(3);
       cat.x = 0;
       cat.z = -3.0; // forward position so shrapnel flies forward toward witch behind her
-      // Place Witch offset behind Cat so the +24-deg shrapnel wing hits her for 2 dmg (proving spread & non-immunity)
-      witch.x = 0.9;
+      // Place Witch offset behind Cat so the +12-deg shrapnel wing hits her for 2 dmg (proving spread & non-immunity)
+      witch.x = 0.85;
       witch.z = -5.0;
       const catHp0 = cat.hp;
       const witchHp0 = witch.hp;
       spawnBurntOrb(sim, 0, 0, cat.z + 0.7, 0, -STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT);
       let sawShrapnelCount = 0;
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 60; i++) {
         sim.stepWithInputs([IDLE, IDLE, IDLE, IDLE], dt);
         const chunks = sim.getState().projectiles.filter((p) => p.isBurntShrapnel);
         if (chunks.length > sawShrapnelCount) {
@@ -1064,8 +1068,8 @@ export function verifySunCounterOrbs(): string {
       const sim = new GameSimulation(['sun', 'cat'], { seed: 82 });
       sim.reset(['sun', 'cat'], 'playing', 'classic');
       const cat = sim.getFighterById(1);
-      // Cat stands at x = 0.85 so only the +24-deg rebounding wing chunk clips her for 2 dmg (proving spread & dodgeable gaps)
-      cat.x = 0.85;
+      // Cat stands at x = 0.80 so only the +12-deg rebounding wing chunk clips her for 2 dmg (proving spread & dodgeable gaps)
+      cat.x = 0.8;
       const hp0 = cat.hp;
       const bounds = getCourtBounds(sim.getState());
       // Place Burnt Solar Orb just past Cat's baseline heading into Team 1's back wall (-Z)
@@ -1076,7 +1080,7 @@ export function verifySunCounterOrbs(): string {
       assert.ok(chunks.every((c) => c.vz > 0), 'Back-wall shatter rebounds BACKWARDS (+Z) into court');
       // Let them fly: wing chunk hits Cat on baseline for 2 dmg, remaining chunks crumble cleanly at max range (~2.8u)
       let maxZReached = -Infinity;
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < 75; i++) {
         sim.stepWithInputs([IDLE, IDLE], dt);
         for (const c of sim.getState().projectiles) {
           if (c.isBurntShrapnel) maxZReached = Math.max(maxZReached, c.z);
@@ -1264,6 +1268,87 @@ export function verifySunCounterOrbs(): string {
     }
   }
   report.push('Burnt Solar Orb 12/8 split + 3x2dmg shrapnel (surfaces, immunity, full reflect flip, kit guardrails)');
+
+  // 12. Burnt Solar Orb shrapnel splash anticipation (perfect dodges pre-shatter vs chill) &
+  //     sunrayWeaveTargetX vx crossover hysteresis against SUNRAY_STEER_SPEED = 4.5 (zero stutter)
+  {
+    // 12a. sunrayWeaveTargetX commits cleanly across 4.5 Sunray without oscillating at the wall trigger
+    const hysteresisSim = new GameSimulation(['sun', 'witch'], { seed: 91 });
+    hysteresisSim.reset(['sun', 'witch'], 'playing', 'classic');
+    for (let i = 0; i < 45; i++) hysteresisSim.stepWithInputs([IDLE, IDLE], dt);
+    const sunH = hysteresisSim.getFighterById(0);
+    const witchH = hysteresisSim.getFighterById(1);
+    sunH.x = 0; // dead center: both -4.2 and +4.2 walls are reachable by Sunray
+    witchH.x = 3.92; // roomAway = 4.2 - 3.92 = 0.28 (< 0.35 crossover trigger)
+    witchH.vx = 8.0; // fleeing right toward reachable wall
+    sunH.ultCooldown = 0;
+    hysteresisSim.stepWithInputs([CAST_E, IDLE], dt);
+    sunH.sunrayX = 2.75; // chasing right ~1.17u behind Witch (beamGap < 1.42)
+    let crossedBeam = false;
+    let directionFlipsBeforeCross = 0;
+    let prevSign = 0;
+    for (let i = 0; i < 45; i++) {
+      const sunIn = computeTeacherAiInput(hysteresisSim.getState(), 0);
+      const witchIn = computeTeacherAiInput(hysteresisSim.getState(), 1);
+      if (!crossedBeam) {
+        const sign = Math.sign(witchIn.moveX);
+        if (sign !== 0 && prevSign !== 0 && sign !== prevSign) directionFlipsBeforeCross += 1;
+        if (sign !== 0) prevSign = sign;
+      }
+      hysteresisSim.stepWithInputs([sunIn, witchIn], dt);
+      if (witchH.x < sunH.sunrayX - 0.6) crossedBeam = true;
+    }
+    assert.equal(crossedBeam, true, 'Teacher commits cleanly across 4.5 Sunray to the open side of the court');
+    assert.ok(
+      directionFlipsBeforeCross <= 1,
+      `Zero crossover oscillation before clearing beam (flips=${directionFlipsBeforeCross})`,
+    );
+
+    // 12b. Pre-shatter Burnt Orb back-wall splash anticipation: Perfect steps clear before shatter, Chill gets hit
+    const runBackWallSplashTrial = (difficulty: 'perfect' | 'chill'): { dmg: number; preShatterMove: number } => {
+      const splashSim = new GameSimulation(['sun', 'witch'], { seed: 92 });
+      splashSim.reset(['sun', 'witch'], 'playing', 'classic');
+      for (let i = 0; i < 45; i++) splashSim.stepWithInputs([IDLE, IDLE], dt);
+      const sunS = splashSim.getFighterById(0);
+      const foeS = splashSim.getFighterById(1);
+      sunS.x = 0; // aligned at 0 so Chill's neutral Classic throw alignment stays at x = 0 unless splash is anticipated
+      foeS.x = 0;
+      foeS.vx = 0;
+      const orbSpeed = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
+      const burnt = splashSim.spawnProjectile(sunS, {
+        visualType: 'sun_orb',
+        skillSlot: 'w',
+        damage: SUN_BURNT_ORB_DAMAGE,
+        radius: SUN_COUNTER_ORB_RADIUS,
+        speed: orbSpeed,
+        vx: 0,
+        vz: -orbSpeed,
+        spawnX: 0,
+        spawnZ: foeS.z - 0.65, // already passed foeS.z heading to -8.0 back wall!
+        swapHand: false,
+        playThrowAnim: false,
+        isCounterOrb: true,
+        counterOrbOrigin: 'solar_wind_w',
+      });
+      burnt.age = 0.5;
+      const splashReads = predictedBurntOrbSplash(splashSim.getState(), 1);
+      assert.equal(splashReads.length, SUN_BURNT_SHRAPNEL_COUNT, 'Predicts 3 rebounding shrapnel chunks before back-wall shatter');
+      const preShatterMove = Math.abs(computeHeuristicAiInput(splashSim.getState(), 1, dt, difficulty).moveX);
+      const startHp = foeS.hp;
+      for (let i = 0; i < 36; i++) {
+        const foeIn = computeHeuristicAiInput(splashSim.getState(), 1, dt, difficulty);
+        splashSim.stepWithInputs([IDLE, { ...foeIn, q: false, w: false, ult: false }], dt);
+      }
+      return { dmg: startHp - foeS.hp, preShatterMove };
+    };
+    const perfectSplash = runBackWallSplashTrial('perfect');
+    const chillSplash = runBackWallSplashTrial('chill');
+    assert.ok(perfectSplash.preShatterMove > 0.35, 'Perfect reacts to Burnt Orb back-wall splash before shatter');
+    assert.ok(chillSplash.preShatterMove < 0.1, 'Chill does not anticipate Burnt Orb back-wall splash before shatter');
+    assert.equal(perfectSplash.dmg, 0, 'Perfect anticipates Burnt Orb back-wall shrapnel splash and dodges completely');
+    assert.ok(chillSplash.dmg >= SUN_BURNT_SHRAPNEL_DAMAGE, 'Chill does not anticipate Burnt Orb shrapnel splash and takes shrapnel hit');
+  }
+  report.push('Burnt Orb pre-shatter splash prediction + 4.5 Sunray crossover hysteresis');
 
   return report.join(' | ');
 }

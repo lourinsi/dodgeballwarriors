@@ -13,10 +13,10 @@ export const SIPHON_COOLDOWN_SEC = 3.0;
 export const SIPHON_HEAL = 5;
 export const SIPHON_BEAM_HEAL = 2;
 /** Standard mode: Soul Siphon only auto-casts when Demzo's HP is at or below this value */
-export const SIPHON_STANDARD_MAX_HP = 95;
+export const SIPHON_STANDARD_MAX_HP = 100;
 export const SIPHON_MAX_STACKS = 20;
 /** +10% body size and hurtbox per soul (20 souls = 3.0x) */
-export const SIPHON_GROWTH_PER_STACK = 0.1;
+export const SIPHON_GROWTH_PER_STACK = 0.12;
 /** +3% size and hitbox on ALL Demzo attacks (Ember Toss Q & Hellfire Firestorm E) per soul stack (up to 1.60x at 20 souls) */
 export const SIPHON_ATTACK_SIZE_PER_STACK = 0.03;
 /**
@@ -51,7 +51,7 @@ export const HELLFIRE_GUARD_SHRINK_MULT = 0.9;
  * it (unless his blink lands him in the fire). A Bone Wall a column has passed burns for the same
  * HELLFIRE_LINGER_TICK_DAMAGE, on its own HELLFIRE_WALL_* timing.
  */
-export const HELLFIRE_LINGER_TICK_DAMAGE = 2;
+export const HELLFIRE_LINGER_TICK_DAMAGE = 1;
 export const HELLFIRE_LINGER_TICK_SEC = 1.0;
 export const HELLFIRE_LINGER_BURN_SEC = 3.0;
 /** Hellfire ignites Bone Walls: HELLFIRE_LINGER_TICK_DAMAGE every HELLFIRE_WALL_TICK_SEC for HELLFIRE_WALL_BURN_SEC */

@@ -11,6 +11,7 @@ import {
 } from './warriors/constants/boar_skills';
 import {
   SUNRAY_CANCEL_DELAY_SEC,
+  SUNRAY_HALF_WIDTH,
   SUNRAY_TICK_SEC,
   SUNRAY_TICK_DAMAGE,
   SUNRAY_DURATION_SEC,
@@ -22,6 +23,7 @@ import {
 import { SOS_CHANNEL_MAX_SEC, SOS_MIN_CHANNEL_SEC } from './warriors/constants/fastboy_skills';
 import {
   DEMZO_DIGEST_SEC,
+  DEMZO_GRAB_SEC,
   HELLFIRE_GUARD_ABSORB,
   HELLFIRE_END_HALF_WIDTH,
   HELLFIRE_TICK_SEC,
@@ -31,7 +33,7 @@ import {
   SIPHON_RANGE,
   SIPHON_STANDARD_MAX_HP,
 } from './warriors/constants/demzo_skills';
-import { GK_SWORD_RADIUS, GODS_HAND_TELEGRAPH_SEC } from './warriors/constants/gods_knight_skills';
+import { GK_SWORD_RADIUS, GODS_HAND_DAMAGE, GODS_HAND_TELEGRAPH_SEC } from './warriors/constants/gods_knight_skills';
 import { witchRitualRadius } from './warriors/constants/witch_skills';
 import {
   CAT_YARN_PATCH_HALF_WIDTH,
@@ -72,6 +74,7 @@ import {
   enemyMudPuddle,
   enemyPeelingCounterOrbs,
   enemySlingshotOrbLane,
+  enemySunrayLane,
   enemySunWindFeedsOrbs,
   godsHandPlan,
   hasInitiative,
@@ -133,6 +136,7 @@ import {
   pickDodgeSpot,
   plantedSwordLanes,
   predictAegisParryX,
+  predictedBurntOrbSplash,
   projectileHitCost,
   predictedParries,
   rageWindowOpen,
@@ -145,6 +149,7 @@ import {
   revivableSkulls,
   rootPunishHorizon,
   rootPunishIn,
+  SHRAPNEL_DODGE_COST,
   shrapnelCanReachLine,
   SIPHON_BEAM_DROP_SEC,
   SIPHON_BEAM_WAIT_SEC,
@@ -174,6 +179,7 @@ import {
   timedLane,
   type TimedLane,
   uncrawledSpeed,
+  wayCrossesLanes,
   winionGuarded,
 } from './ai/tactics';
 
@@ -288,6 +294,8 @@ interface AiTuning {
   timesSpeedOfSound: boolean;
   /** Skelly Belly: skulls his Requiem waits for (the army it raises at once; Normal calls it a little sooner) */
   requiemArmy: number;
+  /** Chance (per Burnt Solar Orb) to anticipate its on-impact shrapnel splash before shatter */
+  splashRead: number;
   /** Enemy stealth eyeballs: followed while hidden, overwhelmed by a swarm, surprised when one pops back */
   stealth: StealthSense;
 }
@@ -317,6 +325,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     timesSpeedOfSound: false,
     // The full army, as Sweaty waits for (the plan is the same: farm, then call it behind a fresh wall)
     requiemArmy: REQUIEM_ARMY_SKULLS,
+    splashRead: 0,
     stealth: STEALTH_SENSE.chill,
   },
   normal: {
@@ -342,6 +351,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     clockSense: 0,
     timesSpeedOfSound: false,
     requiemArmy: 6,
+    splashRead: 0.2,
     stealth: STEALTH_SENSE.normal,
   },
   sweaty: {
@@ -367,6 +377,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     clockSense: 0.3,
     timesSpeedOfSound: true,
     requiemArmy: REQUIEM_ARMY_SKULLS,
+    splashRead: 0.85,
     stealth: STEALTH_SENSE.sweaty,
   },
 };
@@ -396,6 +407,7 @@ const TEACHER_TUNING: Readonly<AiTuning> = {
   barrageRun: 1,
   clockSense: 1,
   timesSpeedOfSound: true,
+  splashRead: 1,
   // Every hidden eyeball followed exactly, however many fly at once
   stealth: STEALTH_SENSE.perfect,
 };
@@ -414,12 +426,14 @@ function blockedLanes(
   horizon: number,
   /** Keep at least this far from every ball Soul Siphon could eat (Demzo saving his Siphon) */
   edibleBerth = 0,
+  includeShrapnel = true,
 ): Array<[number, number]> {
   const raw: Array<[number, number]> = [];
   for (const t of threats) {
     if (t.timeToArrival > horizon) continue;
+    if (!includeShrapnel && t.proj.isBurntShrapnel) continue;
     let half = t.laneHalf + 0.12 + margin * 0.25;
-    if (!t.proj.isSpecial && !t.proj.isStuckSword) half = Math.max(half, edibleBerth);
+    if (!t.proj.isSpecial && !t.proj.isStuckSword && !t.proj.isBurntShrapnel) half = Math.max(half, edibleBerth);
     raw.push([t.arrivalX - half, t.arrivalX + half]);
   }
   raw.sort((a, b) => a[0] - b[0]);
@@ -648,7 +662,8 @@ function scriptedAiInputRaw(
   const clock = clockRead(state, aiTeam);
   const timeLeft = clock.left;
   const desperate = clock.lastPush;
-  const skillRoll = (salt: number) => desperate || tickNoise(state.tick >> 5, salt) < tune.abilityRate;
+  const panic = clock.panic;
+  const skillRoll = (salt: number) => desperate || panic || tickNoise(state.tick >> 5, salt) < tune.abilityRate;
   // Enemy stealth eyeballs: each one is followed through its hidden stretch or lost, settled as
   // it vanishes (the more attacks fly at us then, the likelier it is lost). One that is lost is
   // out of mind until it pops back, and then it is a surprise (tune.stealth).
@@ -707,6 +722,7 @@ function scriptedAiInputRaw(
         opponent.radius,
       );
       let lethalIncoming = false;
+      let heavyIncoming = false;
       const incoming = state.projectiles
         .filter((p) => p.ownerTeam !== aiTeam && !p.isStuckSword && p.vz !== 0 && inView(p))
         .sort((a, b) => (ai.z - a.z) / a.vz - (ai.z - b.z) / b.vz);
@@ -714,18 +730,19 @@ function scriptedAiInputRaw(
       const stopped = winionGuarded(state, aiTeam, incoming);
       for (const p of boneWallGuarded(state, aiTeam, incoming)) stopped.add(p);
       const ballIncoming = incoming.some((p) => {
-        if (stopped.has(p)) return false;
+        if (stopped.has(p) || p.isBurntShrapnel) return false;
         // A deep Hellfire column burns from its front edge until its back edge has passed
         const depthSec = p.halfWidth !== undefined ? p.radius / Math.abs(p.vz) : 0;
         const tta = ballArrivalSec(p, ai.z) - depthSec;
         const arriveX = ballXAfter(p, Math.max(0, tta), tune.angleRead, wallHalf);
         const hits =
           tta > -2 * depthSec &&
-          tta < 0.45 &&
+          tta < 0.6 &&
           Math.abs(arriveX - ai.x) < ai.radius + (p.halfWidth ?? p.radius) + 0.1;
         // Solar Wind bends any off-center ball outward past Sun: only dead-on or lethal shots threaten a wind-shielded Sunray
-        if (hits && ai.sunWindArmed && p.halfWidth === undefined && Math.abs(arriveX - ai.x) > 0.45) return false;
+        if (hits && ai.sunWindArmed && p.halfWidth === undefined && Math.abs(arriveX - ai.x) > 0.38) return false;
         if (hits && p.damage + ai.inkStacks >= ai.hp) lethalIncoming = true;
+        if (hits && (p.damage + ai.inkStacks >= 10 || p.burnShared === true)) heavyIncoming = true;
         return hits;
       });
       const handOnRootedSun =
@@ -744,14 +761,14 @@ function scriptedAiInputRaw(
         siphonBack ||
         losingRace ||
         handOnRootedSun ||
-        (ballIncoming && (ai.hp < ai.maxHp * 0.3 || lethalIncoming));
+        (ballIncoming && (ai.hp < ai.maxHp * 0.3 || lethalIncoming || (heavyIncoming && opponent.hp > 15)));
       const softCancel = !reachable || shielded || (ballIncoming && !onTarget);
       // Hold a soft cancel for a tiny beat when the next orbiting counter-orb is about to finish charging
       const holdForOrb = sunShouldHoldForOrb(ai, state.gameplayMode === 'classic');
       cancelRay = hardCancel || (softCancel && !holdForOrb);
     }
     if (trace) trace.want = steer;
-    return { moveX: steer * (0.55 + tune.trackSkill * 0.45), ult: cancelRay, taunt: null, q: false, w: armWind };
+    return { moveX: steer, ult: cancelRay, taunt: null, q: false, w: armWind };
   }
 
   // Our own Winions (Witch): stationary bodyguards, each eating one enemy shot through it (an
@@ -857,8 +874,17 @@ function scriptedAiInputRaw(
   // offense) while that big hit could come before the leap is back (in the last push nothing is saved)
   /** Seconds in the air per leap (leap ultimates) */
   const leapSec = leapDurationOf(warriorId);
+  // Once Sunray is winding down (<= leapSec + 0.45s left), leaping lands around/after beam end and comes back before the next Sunray
+  const sunrayEndingSoon =
+    foeLoadout.E === 'sunray' &&
+    opponent.sunrayTimer > CAT_YARN_PATCH_LOB_DURATION_SEC &&
+    opponent.sunrayTimer <= leapSec + 0.45;
   const saveLeap =
-    aiHud.ultLeap && !desperate && leapClearsUltOf(opponent) && mustSaveEscape(bigIn, leapSec + ai.ultMaxCooldown);
+    aiHud.ultLeap &&
+    !panic &&
+    !sunrayEndingSoon &&
+    leapClearsUltOf(opponent) &&
+    mustSaveEscape(bigIn, leapSec + ai.ultMaxCooldown);
   // The opponent can barely step aside right now (rooted, gulping, crawling: see isPinned):
   // shots lined up on them land. Every warrior punishes it.
   const opponentPinned = isPinned(state, opponent);
@@ -889,7 +915,15 @@ function scriptedAiInputRaw(
   const parryReturns = predictedParries(state, aiTeam)
     .map((r) => r.proj)
     .filter((p) => tickNoise(p.id, 191) < tune.angleRead);
-  for (const proj of [...seenBalls, ...parryReturns]) {
+  // Predicted volcanic shrapnel splash from enemy Burnt Solar Orbs before they shatter on a wall or blocker
+  // (higher difficulties expect the splash cone; lower difficulties don't realize Burnt Orbs shatter into shrapnel)
+  const splashPredictions =
+    tune.splashRead <= 0
+      ? []
+      : predictedBurntOrbSplash(state, aiTeam)
+          .filter((r) => tickNoise(r.parentId, 241) < tune.splashRead)
+          .map((r) => r.proj);
+  for (const proj of [...seenBalls, ...parryReturns, ...splashPredictions]) {
     if (guarded.has(proj)) continue;
     // Human error: a ball is only reacted to once it has been in view for a moment (a stealth
     // eyeball that was not followed: from when it pops back, after the surprise), and some are
@@ -1051,19 +1085,24 @@ function scriptedAiInputRaw(
       // (a slow Hellfire column further off still counts: dodge into where its gap will be)
       .filter((t) => t.timeToArrival <= horizon || t.proj.burnShared === true)
       .map((t) => {
-        const [[a, b]] = blockedLanes([t], tune.dodgeMargin, Infinity, berth);
+        const margin = t.proj.isBurntShrapnel ? Math.min(tune.dodgeMargin, 0.15) : tune.dodgeMargin;
+        const [[a, b]] = blockedLanes([t], margin, Infinity, berth);
         const burns = t.proj.burnShared === true;
-        // A column's box burns from when its front edge reaches our front (our body has depth too)
+        // A rectangular column's box burns from when its front edge reaches our front; circular shots touch laterally at tta
         const zPad = burns ? ai.radius / Math.max(0.1, Math.abs(t.proj.vz)) : 0;
         const lane = timedLane(
           a,
           b,
           t.timeToArrival - zPad,
           laneStaySec(t.proj) + 2 * zPad,
-          burns ? t.proj.damage + ai.inkStacks : projectileHitCost(t.proj) + ai.inkStacks,
+          burns
+            ? t.proj.damage + ai.inkStacks
+            : t.proj.isBurntShrapnel
+              ? SHRAPNEL_DODGE_COST + ai.inkStacks
+              : projectileHitCost(t.proj) + ai.inkStacks,
           burns ? HELLFIRE_TICK_SEC : 0,
         );
-        // Shrapnel chunks (2 dmg) are soft dodge lanes: avoided when free, never causing a dodge into a real hit
+        // Shrapnel chunks are soft dodge lanes: strongly avoided when a 0-hit spot exists, never causing a dodge into a real hit
         if (t.proj.isBurntShrapnel) lane.soft = true;
         return lane;
       });
@@ -1214,6 +1253,7 @@ function scriptedAiInputRaw(
     desperate,
     opponent.speedOfSoundTimer > 0,
     enemyRaging && coverWinion === null,
+    opponent.sunrayTimer > 0 && myBlocker === null,
   );
 
   let moveX = 0;
@@ -1273,10 +1313,29 @@ function scriptedAiInputRaw(
   //       );
   // const homingRunDir = homing !== null && homing.missBy > 0 ? homing.dir : null;
 
+  // Active enemy Sunray on our baseline (when not covered by our Aegis or Demzo gulp): a burning lane
+  // so ball-dodging never stops inside the beam
+  const activeRayMisread = (tickNoise(state.tick >> 4, 247) - 0.5) * 2 * tune.misjudge;
+  const perceivedRayX = opponent.sunrayX + activeRayMisread;
+  const sunrayDodgeLane =
+    myBlocker === null && !demzoCanGulpRay ? enemySunrayLane(state, aiTeam, perceivedRayX) : null;
+
   // Enemy skeletons with no ball to dodge: run from one latched on us, or step out of the lane
-  // of one about to latch (to a spot clear of the balls on their way too)
+  // of one about to latch (to a spot clear of the balls on their way too).
+  // God's Knight with Divine Aegis raised instead steps into approaching unlatched skeletons,
+  // banishing them straight to heaven at zero shield hit cost and zero Skull Markers.
+  const aegisBanishSkel =
+    myBlocker !== null &&
+    primaryThreat === null &&
+    !inBeam &&
+    handEscapeX === null &&
+    tune.trackSkill >= 0.75
+      ? skeletonReads.find((r) => !r.latched && r.tta < 0.7 && Math.abs(r.x - ai.x) < 1.8) ?? null
+      : null;
   let skeletonEscape: number | null = null;
-  if (skeletonReads.length > 0) {
+  if (aegisBanishSkel !== null) {
+    skeletonEscape = Math.max(laneMin + 0.25, Math.min(laneMax - 0.25, aegisBanishSkel.x));
+  } else if (skeletonReads.length > 0) {
     const ballLanes = threats
       .filter((t) => t.timeToArrival < 1.2)
       .map((t) => {
@@ -1311,12 +1370,12 @@ function scriptedAiInputRaw(
   } else if (swordHazardX !== null && !primaryThreat) {
     moveX = hazardStepSide(ai.x, swordHazardX, laneMin, laneMax, ai.vx, currentMoveSpeed(ai));
   } else if (inBeam && !primaryThreat && myBlocker === null && !demzoCanGulpRay) {
-    if (opponent.warriorId === 'sun' && tune.trackSkill >= 0.85) {
-      const weaveX = sunrayWeaveTargetX(state, ai, opponent, court);
+    if (opponent.warriorId === 'sun' && tune.trackSkill >= 0.5) {
+      const weaveX = sunrayWeaveTargetX(state, ai, opponent, court, perceivedRayX);
       const dWeave = weaveX - ai.x;
-      moveX = Math.abs(dWeave) > 0.1 ? Math.sign(dWeave) : hazardStepSide(ai.x, opponent.sunrayX, laneMin, laneMax, ai.vx, currentMoveSpeed(ai));
+      moveX = Math.abs(dWeave) > 0.08 ? Math.sign(dWeave) : 0;
     } else {
-      moveX = hazardStepSide(ai.x, opponent.sunrayX, laneMin, laneMax, ai.vx, currentMoveSpeed(ai));
+      moveX = hazardStepSide(ai.x, perceivedRayX, laneMin, laneMax, ai.vx, currentMoveSpeed(ai));
     }
   } else if (
     primaryThreat &&
@@ -1347,8 +1406,7 @@ function scriptedAiInputRaw(
     const hi = laneMax - 0.25;
     const horizon = Math.max(0, shrapnelPrimaryThreat.timeToArrival) + 0.5;
     const timed = ballLanesWithin(horizon);
-    // Keep shrapnel lanes hard only in this free-sidestep check; any real ball, fist, sword, or beam stays safe
-    for (const lane of timed) lane.soft = false;
+    // Keep shrapnel lanes soft so spot.safe guarantees 0 real-ball/fist/sword hits while softCost steers clear of the splash cone
     if (fistLane !== null) timed.push(fistLane);
     if (slingshotLane !== null) timed.push(slingshotLane);
     for (const lane of swordLanes) timed.push(lane);
@@ -1358,8 +1416,18 @@ function scriptedAiInputRaw(
       spot !== null &&
       opponent.sunrayTimer > 0 &&
       sunrayHitsBody(fighterSunrayBeam(opponent, beamGulper(state, opponent), wallHalf, court), spot.x, ai.z, ai.radius, 0.2);
-    if (spot !== null && spot.safe && !beamAtSpot && Math.abs(spot.x - ai.x) <= 1.2) {
-      moveX = Math.max(-1, Math.min(1, (spot.x - ai.x) * 4));
+    if (spot !== null && spot.safe && !beamAtSpot && Math.abs(spot.x - ai.x) <= 2.6) {
+      if (Math.abs(spot.x - ai.x) > 0.06) {
+        moveX = Math.max(-1, Math.min(1, (spot.x - ai.x) * 4));
+      } else {
+        // Already inside an arriving chunk's window: still step out of its centerline if clear of real hazards
+        const escapeSide = hazardStepSide(ai.x, shrapnelPrimaryThreat.arrivalX, lo, hi, ai.vx, speed);
+        const probeX = Math.max(lo, Math.min(hi, ai.x + escapeSide * 0.9));
+        const probeBeam =
+          opponent.sunrayTimer > 0 &&
+          sunrayHitsBody(fighterSunrayBeam(opponent, beamGulper(state, opponent), wallHalf, court), probeX, ai.z, ai.radius, 0.2);
+        if (!probeBeam && !wayCrossesLanes(ai.x, probeX, speed, timed)) moveX = escapeSide;
+      }
     }
   } else if (primaryThreat) {
     const { proj, timeToArrival, arrivalX } = primaryThreat;
@@ -1415,6 +1483,11 @@ function scriptedAiInputRaw(
       if (fistLane !== null) {
         timed.push(fistLane);
         edges.push(fistLane.a - 0.02, fistLane.b + 0.02);
+      }
+      // Active enemy Sunray beam: never park inside a burning beam while dodging a ball
+      if (sunrayDodgeLane !== null) {
+        timed.push(sunrayDodgeLane);
+        edges.push(sunrayDodgeLane.a - 0.02, sunrayDodgeLane.b + 0.02);
       }
       // An enemy Sun slingshot counter-orb spinning up to fire straight down its predictable shoulder lane
       if (slingshotLane !== null) {
@@ -1514,9 +1587,12 @@ function scriptedAiInputRaw(
     let besidePatch = false;
     const punishesRootedSun =
       opponent.sunrayTimer > 0 &&
-      // (not God's Hand: it locks onto him from wherever we hide)
-      ((aiLoadout.E === 'tentacle_slap' && ai.ultCooldown <= 0 && mySlap === null && (!inBeam || deflecting)) ||
-        (aiLoadout.E === 'rage' && ai.ultCooldown <= 0.25));
+      // (not God's Hand: it locks onto him from wherever we hide; Hentopius only steps onto Sun's lane once
+      // Flick covers him or Sun has steered the beam off Sun's own lane, preventing edge-of-beam jitter)
+      aiLoadout.E === 'tentacle_slap' &&
+      ai.ultCooldown <= 0 &&
+      mySlap === null &&
+      (deflecting || Math.abs(perceivedRayX - opponent.x) > SUNRAY_HALF_WIDTH + ai.radius + 0.55);
     if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun' && !punishesRootedSun) {
       // Demzo with Soul Siphon ready steps into reach of the Sunray and grabs it from there
       // (no need to stand in it); Sweaty/Perfect weave laterally across SUNRAY_STEER_SPEED = 5.0
@@ -1533,8 +1609,8 @@ function scriptedAiInputRaw(
         ? rayInReach
           ? ai.x
           : opponent.sunrayX
-        : tune.trackSkill >= 0.85
-          ? sunrayWeaveTargetX(state, ai, opponent, court)
+        : tune.trackSkill >= 0.5
+          ? sunrayWeaveTargetX(state, ai, opponent, court, perceivedRayX)
           : safeWall;
     } else if (warriorId === 'fastboy' && ai.speedOfSoundTimer > 0) {
       // Supersonic: sweep the whole baseline to flood every lane with Dash Balls (a raging
@@ -1572,8 +1648,12 @@ function scriptedAiInputRaw(
         const far = opponent.x + away * 2.6;
         desiredX = far < laneMin + 1 || far > laneMax - 1 ? opponent.x - away * 2.6 : far;
       }
-    } else if (warriorId === 'skelly_belly' && myWall !== null) {
-      // Bone Wall up: stand behind it (shots lined up on him hit the bones), ready for a Requiem
+    } else if (
+      warriorId === 'skelly_belly' &&
+      myWall !== null &&
+      (ai.skellyRequiem || skellyAuraWorth || threats.length > 0)
+    ) {
+      // Bone Wall up: stand behind it when starting/channeling Requiem or under fire
       desiredX = myWall.x;
     } else if (
       aiLoadout.Q === 'skeleton_ball' &&
@@ -1628,9 +1708,12 @@ function scriptedAiInputRaw(
         (ai.qCooldown <= 0 || (aiLoadout.W === 'yarnball' && ai.wCooldown <= 0)) &&
         ai.throwLockout <= 0 &&
         state.tick > 24;
-      if (throwReady) {
-        // Step into the opponent's lane before taking the next manual throw, instead of spending
-        // pressure shots from a bad angle.
+      const ownHellfireActive =
+        warriorId === 'demzo' &&
+        state.projectiles.some((p) => p.ownerTeam === aiTeam && p.burnShared === true && !p.flickedHellfire);
+      if (throwReady || ownHellfireActive) {
+        // Step into the opponent's lane before taking the next manual throw (or while pinching a Hellfire gap),
+        // instead of spending pressure shots from a bad angle.
         desiredX = opponent.x + opponent.vx * 0.18;
       } else {
         // After throwing, break the lane while manual throws reload. Prefer the side with room so
@@ -1645,16 +1728,15 @@ function scriptedAiInputRaw(
       }
     }
     // Keep off the walls (cornered = no dodge room) unless hiding from a Sunray, or in the pocket beside a patch
-    const wallPad = besidePatch || (opponent.sunrayTimer > 0 && !punishesRootedSun) ? 0.35 : 1.0;
+    const sunrayHiding = opponent.sunrayTimer > 0 && myBlocker === null && !punishesRootedSun && !demzoCanGulpRay;
+    const wallPad = sunrayHiding ? 0 : besidePatch ? 0.35 : 1.0;
     let targetX = Math.max(laneMin + wallPad, Math.min(laneMax - wallPad, desiredX));
     // Never stand in an enemy Yarn Patch or Mud Puddle: out by its nearer edge on the court
     if (yarnPatch !== null) targetX = yarnPatchExitX(yarnPatch, ai.x, targetX, laneMin + 0.35, laneMax - 0.35);
     if (mudPuddle !== null) targetX = mudPuddleExitX(mudPuddle, ai.x, targetX, laneMin + 0.35, laneMax - 0.35);
-    // Never walk into the lane of an incoming ball (that is what made the AI jitter, or run
-    // into a ball on the way somewhere): a lane between us and the spot we want means stop
-    // short of it on this side, a Hellfire gap included; standing in one, with the spot we
-    // want in it too, means park just outside it on our side
-    const lanes = blockedLanes(threats, tune.dodgeMargin, Infinity, siphonBerth);
+    // Never walk into the lane of an incoming ball (when outrunning an active Sunray, only stop short for
+    // genuinely imminent balls <= 0.45s away so distant shots never freeze us in front of the advancing beam)
+    const lanes = blockedLanes(threats, tune.dodgeMargin, sunrayHiding ? 0.45 : Infinity, siphonBerth, false);
     // ...nor into the path of a skeleton charging in (it would latch on)
     for (const r of laneReads) {
       if (!r.latched && r.tta < 2) lanes.push([r.arrivalX - r.half - 0.15, r.arrivalX + r.half + 0.15]);
@@ -1696,7 +1778,9 @@ function scriptedAiInputRaw(
       else targetX = Math.max(targetX, t.arrivalX + berth);
     }
     const deltaX = targetX - ai.x;
-    if (Math.abs(deltaX) > 0.16) {
+    if (sunrayHiding && Math.abs(deltaX) > 0.1) {
+      moveX = Math.max(-1, Math.min(1, deltaX * 4));
+    } else if (Math.abs(deltaX) > 0.16) {
       moveX = Math.max(-1, Math.min(1, deltaX * 1.75));
     }
   }
@@ -1760,7 +1844,18 @@ function scriptedAiInputRaw(
     ) {
       useUlt = true;
     }
-    if (inBeam && !demzoCanGulpRay && tickNoise(state.tick >> 4, 29) < tune.leapAccuracy * 0.6) useUlt = true;
+    const crossesSunray =
+      opponent.sunrayTimer > 0 &&
+      opponent.warriorId === 'sun' &&
+      myBlocker === null &&
+      !demzoCanGulpRay &&
+      handEscapeX === null &&
+      tune.trackSkill >= 0.5 &&
+      Math.abs(perceivedRayX - ai.x) < SUNRAY_HALF_WIDTH + ai.radius + 0.85 &&
+      (sunrayWeaveTargetX(state, ai, opponent, court, perceivedRayX) - ai.x) * (perceivedRayX - ai.x) > 0;
+    if ((inBeam || crossesSunray) && !demzoCanGulpRay && handEscapeX === null && tickNoise(state.tick >> 4, 29) < tune.leapAccuracy) {
+      useUlt = true;
+    }
   }
   if (catHealLeap) {
     useUlt = true;
@@ -1829,12 +1924,19 @@ function scriptedAiInputRaw(
         Math.sign(t.arrivalX - ai.x) === Math.sign(ai.vx) &&
         Math.abs(t.arrivalX - ai.x) < ai.radius + (t.proj.halfWidth ?? t.proj.radius) + 0.3 + Math.abs(ai.vx) * 0.25,
     );
+    const sunrayFleeUrgent =
+      opponent.sunrayTimer > 0 &&
+      myBlocker === null &&
+      !demzoCanGulpRay &&
+      Math.abs(ai.x - perceivedRayX) < SUNRAY_HALF_WIDTH + ai.radius + 1.5;
     const urgent =
       (primaryThreat !== null && primaryThreat.timeToArrival < 0.45) ||
+      (shrapnelPrimaryThreat !== null && shrapnelPrimaryThreat.timeToArrival < 0.45) ||
       runsBarrage ||
       strafesPeelingOrb ||
       brakeForLane ||
       inBeam ||
+      sunrayFleeUrgent ||
       slapIncoming ||
       handEscapeX !== null ||
       // homingRunDir !== null || (Homing Ball retired (archived in skillBank.ts))
@@ -1855,11 +1957,10 @@ function scriptedAiInputRaw(
     const imminentHit = (primaryThreat !== null && primaryThreat.timeToArrival < 0.32) || peelingOrbReact;
     switch (aiLoadout.E) {
       case 'sunray': {
-        // Rooted beam: avoid casting into an incoming ball; aligned, or healthy enough to trade
+        // Rooted beam: with SUNRAY_STEER_SPEED = 4.5, line up tightly on the opponent before casting
         const healthy = ai.hp / ai.maxHp >= 0.45;
-        // With Solar Wind ready/armed and few counter-orbs stored, Sun can cast slightly wider to
-        // cycle counter-orb charges alongside beam pressure.
-        const healthyRange = ai.sunWindArmed && ai.sunOrbCount < 2 ? 3.0 : 2.6;
+        const alignedRange = Math.min(tune.aimTolerance, 1.35);
+        const healthyRange = ai.sunWindArmed && ai.sunOrbCount < 2 ? 1.65 : 1.45;
         // Sunray burns through guards unless every blocker on its lane will expire before it
         // can be broken. Only Sweaty and Perfect reliably notice and wait out that short window.
         const blockerExpiring =
@@ -1869,12 +1970,23 @@ function scriptedAiInputRaw(
         // Solar Wind up and plenty of Rage left to melt his shield (a broken shield ends the
         // Rage). Otherwise wait it out and beam him once he is home, swollen with no shield.
         const rageWait = enemyRaging && (!boarHolding || !meltsRage);
+        // Panic mode break: when Sun is the loser on HP and running out of time against a held God's Hand or Rage,
+        // break the standoff once lined up inside immediate beam tick reach (as long as Sun survives the counter-fist,
+        // or the clock is down to the final do-or-die seconds).
+        const panicBreakPunish =
+          panic &&
+          clock.lead < 0 &&
+          dxToOpponent < SUNRAY_HALF_WIDTH + opponent.radius + targetHalf - 0.08 &&
+          (foeLoadout.E === 'gods_hand'
+            ? ai.hp > GODS_HAND_DAMAGE + ai.inkStacks + 3 || timeLeft < 3.2
+            : ai.sunWindArmed || ai.wCooldown > 1.0 || timeLeft < 4.0);
         // Rooted in the beam he can't step out of a punish: a Rage (aimed boulders) or God's
         // Hand (it also cuts the beam, and locks onto him from anywhere on the court, so there is
         // no being too far off for it: he beams while it is on cooldown, or too late for it to land
         // before the time is up). Human error: weaker AIs beam into it anyway.
         const punishWait =
           !enemyRaging &&
+          !panicBreakPunish &&
           rootPunishIn(state, opponent) < rootPunishHorizon(opponent) &&
           !crawling &&
           tickNoise(state.tick >> 6, 193) >= tune.badTiming;
@@ -1888,7 +2000,7 @@ function scriptedAiInputRaw(
         // Prefer starting Sunray once Solar Wind is off cooldown & armed (safer channel + burn-orb synergy);
         // skips cleanly when W is disabled or on fallback/urgent overrides so Sun never deadlocks.
         const windWait =
-          sunShouldWaitForSolarWind(ai, aiHud, state.tick, desperate, opponentPinned, opponent.hp) &&
+          sunShouldWaitForSolarWind(ai, aiHud, state.tick, desperate || panic, opponentPinned, opponent.hp) &&
           tickNoise(state.tick >> 6, 269) >= tune.badTiming;
         useUlt =
           ready &&
@@ -1899,9 +2011,9 @@ function scriptedAiInputRaw(
           !imminentHit &&
           !opponentAirborne &&
           !blockerExpiring &&
-          (dxToOpponent < tune.aimTolerance + targetHalf ||
+          (dxToOpponent < alignedRange + targetHalf ||
             (healthy && dxToOpponent < healthyRange + targetHalf) ||
-            (crawling && dxToOpponent < 3.2)) &&
+            (crawling && dxToOpponent < 2.6)) &&
           skillRoll(11);
         break;
       }
@@ -1986,15 +2098,22 @@ function scriptedAiInputRaw(
             primaryThreat.timeToArrival < SOS_HIT_RELEASE_SEC &&
             Math.abs(primaryThreat.arrivalX - ai.x) <
               ai.radius + (primaryThreat.proj.halfWidth ?? primaryThreat.proj.radius) + 0.2;
-          // (a run lasts as long as its charge: let go while there is still time for all of it)
-          useUlt = !bail && !runFor && !goesNow && ai.sosCharge < Math.min(holdFor, timeLeft);
+          // (a run lasts as long as its charge: let go while there is still time left on the clock to actually run and fire)
+          const clockChargeCap =
+            timeLeft < holdFor * 2 + 0.5 ? Math.max(SOS_MIN_CHANNEL_SEC, (timeLeft - 0.4) * 0.5) : holdFor;
+          useUlt = !bail && !runFor && !goesNow && ai.sosCharge < Math.min(holdFor, clockChargeCap, timeLeft);
         } else {
           // Crawling while charging: only start when nothing is about to hit or latch onto him,
-          // and not right before an enemy Sunray comes off cooldown
+          // not right in front of an arriving Hellfire wall, and not right before an enemy Sunray comes off cooldown
           const skelApproaching =
             !ai.quickStepArmed && skeletonReads.some((skel) => skel.latched || skel.tta < 1.3);
+          const hellfireClosing = threats.some((t) => t.proj.burnShared === true && t.timeToArrival < 2.2);
           const calm =
-            (primaryThreat === null || primaryThreat.timeToArrival > 1.1) && !danger && !skelApproaching && !crawlTrap;
+            (primaryThreat === null || primaryThreat.timeToArrival > 1.1) &&
+            !danger &&
+            !skelApproaching &&
+            !hellfireClosing &&
+            !crawlTrap;
           // (timed: the other way around, right before it, to be let go as it fires)
           const sunrayRisk =
             foeLoadout.E === 'sunray' &&
@@ -2004,7 +2123,7 @@ function scriptedAiInputRaw(
           // A raging Boar too late in his Rage to break: save the run for when he is home
           const rageWasted = enemyRaging && !meltsRage;
           useUlt =
-            ready && ai.speedOfSoundTimer <= 0 && calm && (!sunrayRisk || careless) && !rageWasted && skillRoll(17);
+            ready && ai.speedOfSoundTimer <= 0 && calm && (!sunrayRisk || panic || careless) && !rageWasted && skillRoll(17);
         }
         break;
       }
@@ -2129,7 +2248,7 @@ function scriptedAiInputRaw(
           state.tick > 30 &&
           !opponentAirborne &&
           (!fireAhead || careless) &&
-          (rageWindowOpen(state, opponent) || desperate || careless);
+          (rageWindowOpen(state, opponent) || (panic && opponent.speedOfSoundTimer <= 0) || careless);
         break;
       }
       default:
@@ -2254,16 +2373,21 @@ function scriptedAiInputRaw(
       const off = Math.abs(mealThreat.arrivalX - ai.x);
       const mealHalf = meal.halfWidth ?? meal.radius;
       const wouldHit = off < ai.radius + mealHalf + 0.15;
+      const inStackReach = off < ai.radius + mealHalf + 0.45 && ai.siphonStacks < 8;
       const bigComing = (isBigShot(meal) || meal.pierce === true) && off < ai.radius + mealHalf + 0.6;
       const low = ai.hp < ai.maxHp * 0.35;
+      const grabSafe = threats.every((t) => t.proj === meal || t.proj.isBurntShrapnel || t.timeToArrival > DEMZO_GRAB_SEC + 0.25);
+      const wantsStackOrHeal =
+        !reserveSiphon && ai.hp < ai.maxHp && grabSafe && (ai.siphonStacks < 8 || ai.hp <= ai.maxHp * 0.85);
       const isPrimary = primaryThreat !== null && primaryThreat.proj === meal;
       const greedy = isPrimary && tickNoise(meal.id, 143) < tune.badTiming * 0.5;
       eatBall =
         (isPrimary && wouldHit && (reserveSiphon ? dodgeFails && low : dodgeFails || low)) ||
+        (isPrimary && (wouldHit || inStackReach) && wantsStackOrHeal) ||
         (!reserveSiphon && bigComing) ||
         greedy;
     }
-    secondaryW = wReady && siphonReady && (grabRay || eatBall || eatSkeleton || eatYarn);
+    secondaryW = wReady && siphonReady && !ai.demzoSiphonArmed && (grabRay || eatBall || eatSkeleton || eatYarn);
   } else if (aiLoadout.W === 'summon_mr_eyeball') {
     // Summon Winion: spammable (earlier ones stay) and its HP cost never kills (it stops at
     // 1 HP), so cast it whenever it is up
@@ -2298,8 +2422,9 @@ function scriptedAiInputRaw(
         (slapApexIn > 0.04 && slapApexIn < 0.5) ||
         // ...or an enemy Sunray sweeping onto us (the Aegis knocks it just off us)
         (inBeam && opponent.sunrayPushTimer <= 0) ||
-        // ...or a hunter skeleton (raised by Requiem) reaching us: the Aegis parries it apart
-        hunterClose);
+        // ...or a skeleton reaching us: the Aegis banishes any skeleton to heaven at 0 shield hit cost & 0 skulls
+        hunterClose ||
+        (!gkSavesAegis && skeletonReads.some((r) => r.latched || r.tta < 0.35)));
   }
   // A gated W (Classic: e.g. Soul Siphon with nothing in reach) is never pressed
   const wGated = aiHud.wGateReason !== null;

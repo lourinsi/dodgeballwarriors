@@ -36,11 +36,11 @@ export const SUN_BURNT_SHRAPNEL_COUNT = 3;
 /** Angular spread (degrees) between adjacent Burnt Solar Orb shrapnel chunks (-24°, 0°, +24°) */
 export const SUN_BURNT_SHRAPNEL_SPREAD_DEG = 12;
 /** Flat damage dealt by each Burnt Solar Orb shrapnel chunk on hit */
-export const SUN_BURNT_SHRAPNEL_DAMAGE = 1;
+export const SUN_BURNT_SHRAPNEL_DAMAGE = 2;
 /** Small collision & visual radius (u) of each Burnt Solar Orb shrapnel chunk */
 export const SUN_BURNT_SHRAPNEL_RADIUS = 0.18;
 /** Travel speed (u/s) of each Burnt Solar Orb shrapnel chunk */
-export const SUN_BURNT_SHRAPNEL_SPEED = 7.0;
+export const SUN_BURNT_SHRAPNEL_SPEED = 4.5;
 /** Max travel distance (u) of each Burnt Solar Orb shrapnel chunk before crumbling cleanly in mid-air */
 export const SUN_BURNT_SHRAPNEL_RANGE = 2.8;
 /** Flight speed multiplier of a launched counter-orb over base Solar Orb speed */
@@ -117,7 +117,7 @@ export const SUNRAY_TICK_SEC = 0.25;
 export const SUNRAY_TICK_DAMAGE = 3;
 export const SUNRAY_TICK_DAMAGE_INCREMENT = 1;
 export const SUNRAY_TICK_RAMP_STEP = 2;
-export const SUNRAY_STEER_SPEED = 5.0;
+export const SUNRAY_STEER_SPEED = 4.5;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */
 export const SUNRAY_HALF_WIDTH = 0.75;
 /** How far in front of Sun's center the beam starts (his hands) */

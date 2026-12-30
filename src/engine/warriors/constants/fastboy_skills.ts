@@ -20,7 +20,7 @@ export const FASTBOY_DASH_BALL_COOLDOWN_SEC = 1.0;
  */
 export const QUICK_STEP_COOLDOWN_SEC = 4.0;
 /** W Quick Step cooldown during Active Speed of Sound (and cap on entering Active SOS, plus 2v2 ally borrowed Quick Step CD) */
-export const QUICK_STEP_SOS_COOLDOWN_SEC = 0.5;
+export const QUICK_STEP_SOS_COOLDOWN_SEC = 0.75;
 /** How far sideways the blink takes him (the other way when a side wall is in the way) */
 export const QUICK_STEP_DODGE_DIST = 2.0;
 /** The landing shockwave: how far from his landing spot it reaches */
@@ -35,7 +35,7 @@ export const QUICK_STEP_AUTO_TRIGGER_LEAD_SEC = 0.12;
 /** The free counter-shot it fires */
 export const QUICK_STEP_SHOT_NAME = 'Volt Ball';
 /** Volt Ball: its speed and damage (base outside Active SOS, scaled down during Active SOS) */
-export const VOLT_BALL_SPEED = 26;
+export const VOLT_BALL_SPEED = 24;
 export const VOLT_BALL_DAMAGE = 5;
 export const VOLT_BALL_SOS_DAMAGE = 2;
 
@@ -53,10 +53,10 @@ export const SOS_CHANNEL_SPEED_MULT = 0.3;
 export const SOS_MIN_CHANNEL_SEC = 1.0;
 /** How long that hint stays up */
 export const SOS_TOO_SHORT_HINT_SEC = 1.6;
-export const SOS_MOVE_MULT = 1.85;
+export const SOS_MOVE_MULT = 1.875;
 /** Dash Balls during Speed of Sound: thrown this often, this fast, for this much (Ink still adds on top) */
 export const SOS_Q_INTERVAL_SEC = 0.2;
-export const SOS_Q_SPEED = 26;
+export const SOS_Q_SPEED = 24;
 export const SOS_Q_DAMAGE = 5;
 /** After the supersonic run ends Fastboy cramps up: 70% slower (SOS_CRAMP_SLOW_MULT = 0.3, stacks with other slows) for this long */
 export const SOS_CRAMP_SEC = 2;

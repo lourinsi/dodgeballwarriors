@@ -40,13 +40,13 @@ export const WINION_EYEBALL_STEALTH_SEC = 1.0;
 export const WINION_EYEBALL_REVEAL_DIST = 3.0;
 
 /** E Cursed Ritual Circle */
-export const WITCH_RITUAL_COOLDOWN_SEC = 7.0;
+export const WITCH_RITUAL_COOLDOWN_SEC = 6.0;
 export const WITCH_RITUAL_DURATION_SEC = 4.0;
 export const WITCH_RITUAL_CIRCLE_WIDTH_FRAC = 0.35;
 /** 50% CDR while Ritual is active (cooldownMultiplier = 0.5 -> 2.0x cooldown tick speed) */
 export const WITCH_RITUAL_COOLDOWN_MULT = 0.5;
 export const WITCH_RITUAL_CD_SPEED_MULT = 1 / WITCH_RITUAL_COOLDOWN_MULT;
-export const WITCH_RITUAL_DRAIN_SEC = 1.25;
+export const WITCH_RITUAL_DRAIN_SEC = 1.5;
 export const WITCH_RITUAL_DRAIN_HP = 2;
 
 /** The Cursed Ritual Circle's radius: a share of the standard 1v1 lane, the same size on every court (2v2, Deathmatch) */

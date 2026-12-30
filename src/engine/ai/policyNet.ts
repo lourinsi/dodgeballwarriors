@@ -389,6 +389,11 @@ export interface HumanModel {
    * a supersonic ball is picked up late (it crosses the court in ~0.4s)
    */
   boltLateSec: number;
+  /**
+   * Chance an enemy Burnt Solar Orb's on-impact shrapnel splash is anticipated before shatter
+   * (once per Burnt Orb). Higher levels expect the splash; lower levels don't expect shrapnel.
+   */
+  splashRead: number;
   // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted, so it can be restored):
   // /**
   //  * Chance an enemy Homing Ball is read as one to keep running from (fixed per ball): it bends
@@ -420,10 +425,11 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     stealth: STEALTH_SENSE.sweaty,
     barrageRead: 0.7,
     beatRead: 0.7,
-    clockSense: 0.3,
+    clockSense: 0.65,
     handRead: 0.95,
-    handLateSec: 0.05,
+    handLateSec: 0.04,
     boltLateSec: 0.2,
+    splashRead: 0.85,
     // homingRead: 0.7, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.1,
     pressRate: 1,
@@ -437,9 +443,10 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     barrageRead: 0.35,
     beatRead: 0.35,
     clockSense: 0,
-    handRead: 0.45,
-    handLateSec: 0.15,
+    handRead: 0.68,
+    handLateSec: 0.04,
     boltLateSec: 0.25,
+    splashRead: 0.2,
     // homingRead: 0.4, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.35,
     pressRate: 0.75,
@@ -456,8 +463,9 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     beatRead: 0.1,
     clockSense: 0,
     handRead: 0.2,
-    handLateSec: 0.2,
+    handLateSec: 0.15,
     boltLateSec: 0.3,
+    splashRead: 0,
     // homingRead: 0.15, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.8,
     pressRate: 0.35,
@@ -601,6 +609,7 @@ function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel
       foeHandAge >= model.handLateSec &&
       hash01(state.tick - Math.round(foeHandAge * 60), salt, 223) < model.handRead,
     boltLateSec: model.boltLateSec,
+    expectsSplash: (parentId) => hash01(parentId, spawnKey(parentId), 241 + salt) < model.splashRead,
     // (Homing Ball retired (archived in skillBank.ts)) homingRead: (proj) => hash01(proj.id, spawnKey(proj.id), 227 + team) < model.homingRead,
   };
 }

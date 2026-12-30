@@ -39,7 +39,12 @@ import {
 import {
   SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_SPEED_MULT,
+  SUN_BURNT_SHRAPNEL_COUNT,
+  SUN_BURNT_SHRAPNEL_DAMAGE,
+  SUN_BURNT_SHRAPNEL_RADIUS,
   SUN_BURNT_SHRAPNEL_RANGE,
+  SUN_BURNT_SHRAPNEL_SPEED,
+  SUN_BURNT_SHRAPNEL_SPREAD_DEG,
   SUN_COUNTER_ORB_CURVE_DURATION_SEC,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_MAX_CURVE_RAD,
@@ -47,6 +52,7 @@ import {
   SUN_COUNTER_ORB_SPEED_MULT,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_DURATION_SEC,
+  SUNRAY_HALF_WIDTH,
   SUNRAY_STEER_SPEED,
   SUNRAY_TICK_SEC,
 } from '../warriors/constants/sun_skills';
@@ -139,7 +145,7 @@ import {
   tentacleWhipEndZ,
   tentacleWhipStartZ,
 } from '../warriors/tentacle';
-import { sunrayHitsBody, sunrayLaneBeam, sunrayTickDamage } from '../warriors/sunray';
+import { fighterSunrayBeam, sunrayHitsBody, sunrayLaneBeam, sunrayTickDamage } from '../warriors/sunray';
 import { gulpsSunrayOf, ownerSlotOf, skeletonWindSun } from '../teams';
 
 // =====================================================================================
@@ -192,6 +198,11 @@ export interface ClockRead {
    * risk beats waiting. The further behind, the sooner it starts
    */
   readonly lastPush: boolean;
+  /**
+   * Dire late-clock deficit ("panic mode"): trailing on HP as time runs out (or final-buzzer deadlock), where holding
+   * back ultimates in a counter-standoff guarantees a time-up loss, so the losing warrior must cast to turn the tide
+   */
+  readonly panic: boolean;
 }
 
 /**
@@ -201,14 +212,30 @@ export interface ClockRead {
 const LAST_PUSH_SEC = 12;
 /** ...and this much sooner for every HP they are behind (two of them catch up twice as fast) */
 const LAST_PUSH_SEC_PER_HP = 0.4;
+/** Panic mode clock window for a trailing warrior: breaks mutual ult standoffs before time runs out */
+const PANIC_BASE_SEC = 7.5;
+const PANIC_SEC_PER_HP = 0.35;
+const PANIC_MAX_BONUS_SEC = 11.5;
+const PANIC_TIE_BUZZER_SEC = 2.2;
 
 export function clockRead(state: Readonly<GameState>, team: Team): ClockRead {
   const fighters = matchFighters(state);
+  const perSide = Math.max(1, fighters.length / 2);
   let lead = 0;
-  for (const f of fighters) lead += (f.team === team ? 1 : -1) * Math.max(0, f.hp);
+  let ownHp = 0;
+  for (const f of fighters) {
+    const hp = Math.max(0, f.hp);
+    lead += (f.team === team ? 1 : -1) * hp;
+    if (f.team === team) ownHp += hp;
+  }
   const left = playTimeLeft(state);
-  const sooner = (-lead * LAST_PUSH_SEC_PER_HP) / (fighters.length / 2);
-  return { left, lead, lastPush: lead <= 0 && left < LAST_PUSH_SEC + sooner };
+  const sooner = (-lead * LAST_PUSH_SEC_PER_HP) / perSide;
+  const panicBonus = Math.min(PANIC_MAX_BONUS_SEC, (Math.max(0, -lead) * PANIC_SEC_PER_HP) / perSide);
+  const direDefeat = lead <= -25 * perSide && ownHp <= 25 * perSide && left < 22;
+  const panic =
+    (lead < 0 && (left < PANIC_BASE_SEC + panicBonus || direDefeat)) ||
+    (lead === 0 && left < PANIC_TIE_BUZZER_SEC);
+  return { left, lead, lastPush: lead <= 0 && left < LAST_PUSH_SEC + sooner, panic };
 }
 
 export function loadoutOf(fighter: Readonly<FighterState>): FighterLoadout {
@@ -572,18 +599,20 @@ export interface TimedLane {
   soft?: boolean;
 }
 
-/** Seconds a ball stays in its lane once it arrives: a deep column (Hellfire) takes a while to pass */
+/** Seconds a ball stays in its lane once it arrives: a deep column (Hellfire) or slow shrapnel/eyeball takes longer to pass */
 export function laneStaySec(p: Readonly<Projectile>): number {
-  return p.halfWidth !== undefined ? (2 * p.radius) / Math.max(0.1, Math.abs(p.vz)) : 0.1;
+  if (p.halfWidth !== undefined) return (2 * p.radius) / Math.max(0.1, Math.abs(p.vz));
+  return Math.max(0.1, (2 * p.radius) / Math.max(0.5, Math.abs(p.vz)));
 }
 
 /**
  * The `tta` at which a shot is past a body of `bodyRadius` and no threat any more. A deep column (its `tta` is its front
- * edge reaching our middle) burns until its back edge has left our whole body: whoever left the gap beside one a
- * moment sooner, with only their middle clear of it, still caught its end
+ * edge reaching our middle) burns until its back edge has left our whole body; slow circular shots (4.5 u/s shrapnel, 3 u/s
+ * eyeballs) also overlap our body until their trailing edge clears `(p.radius + bodyRadius) / |vz|`.
  */
 export function passedAt(p: Readonly<Projectile>, bodyRadius: number): number {
-  return p.halfWidth !== undefined ? -(2 * p.radius + bodyRadius) / Math.abs(p.vz) : -0.05;
+  if (p.halfWidth !== undefined) return -(2 * p.radius + bodyRadius) / Math.abs(p.vz);
+  return -Math.max(0.05, (p.radius + bodyRadius) / Math.max(0.5, Math.abs(p.vz)));
 }
 
 /** A ball's timed lane, from its lane interval, its arrival time and what a touch costs */
@@ -619,13 +648,13 @@ export function sweptLane(
   const vz = Math.max(0.1, Math.abs(p.vz));
   if (p.halfWidth === undefined) {
     let slant = 0;
-    if (p.flickedAt !== undefined) {
-      slant = vx / vz;
-    } else if (p.isCounterOrb && (p.curveRate ?? 0) !== 0) {
+    if (p.isCounterOrb && (p.curveRate ?? 0) !== 0 && (p.curveRemaining ?? 0) > 1e-6) {
       const theta0 = Math.atan2(p.vx, vz);
       const rem = Math.max(0, p.curveRemaining ?? 0);
       const thetaEnd = theta0 + (p.curveRate ?? 0) * Math.min(Math.max(0, tta), rem);
       slant = Math.tan(thetaEnd) * drift;
+    } else if (vx !== 0) {
+      slant = vx / vz;
     }
     return { x: ballXAfter(p, tta, drift, wallHalf), half: (p.radius + bodyRadius) * Math.hypot(1, slant) };
   }
@@ -924,9 +953,10 @@ export function witchShouldHoldCircle(
   desperate: boolean,
   foeBarrage: boolean,
   unGuardedRage: boolean,
+  foeSunray = false,
 ): boolean {
   if (me.warriorId !== 'witch' || !me.witchRitualActive) return false;
-  if (foeBarrage || unGuardedRage) return false;
+  if (foeBarrage || unGuardedRage || foeSunray) return false;
   if (desperate) return me.hp > 16;
   return me.hp > WITCH_RITUAL_SAFE_HP;
 }
@@ -989,9 +1019,9 @@ const HAND_CATCH_SLACK_SEC = 0.2;
 /** A shot of ours landing up to this long after the fist still meets them as they step out from under it */
 const HAND_HERD_SEC = 0.45;
 /** ...and this far beyond where they step out: they don't stop right there */
-const HAND_HERD_PAST = 0.4;
-/** With no sword there, any fist will do for one second out of this many: God's Knight opens, he never waits long */
-const HAND_OPENS_EVERY_SEC = 4;
+const HAND_HERD_PAST = 0.3;
+/** Fallback naked-fist cadence when Sacred Sword is unavailable or on cooldown */
+const HAND_OPENS_EVERY_SEC = 6;
 /** A Sun whose Sunray is back within this long is about to root himself: a ready hand is what keeps him from it */
 const HAND_WAITS_FOR_BEAM_SEC = 3;
 
@@ -1055,15 +1085,19 @@ export function godsHandPlan(state: Readonly<GameState>, team: Team, playsClock 
   // The way toward the middle, where he has room to go on: is one of our shots there as he steps out?
   const inward = foe.x > 0 ? -1 : 1;
   const stepOut = strike.x + inward * reach;
+  const inHerdZone = (shotX: number, half: number) => {
+    const herdDist = (shotX - strike.x) * inward;
+    return herdDist >= reach - half * 0.65 && herdDist <= reach + half + HAND_HERD_PAST;
+  };
   const herded = state.projectiles.some((p) => {
     if (p.ownerTeam !== team) return false;
     const half = (p.halfWidth ?? p.radius) + foe.radius;
     if (p.isStuckSword) {
-      return Math.abs(p.z - foe.z) < half && (p.groundTimer ?? 0) > tell && Math.abs(p.x - stepOut) < half;
+      return Math.abs(p.z - foe.z) < half && (p.groundTimer ?? 0) > tell && inHerdZone(p.x, half);
     }
     if (p.vz === 0) return false;
     const tta = ballArrivalSec(p, foe.z);
-    return tta > 0 && tta <= tell + HAND_HERD_SEC && Math.abs(ballXAfter(p, tta, 1, court.halfWidth) - stepOut) < half;
+    return tta > 0 && tta <= tell + HAND_HERD_SEC && inHerdZone(ballXAfter(p, tta, 1, court.halfWidth), half);
   });
 
   const soaked =
@@ -1075,19 +1109,31 @@ export function godsHandPlan(state: Readonly<GameState>, team: Team, playsClock 
   const windowOpen = slack < HAND_CATCH_SLACK_SEC;
   const drift = Math.max(court.playerMinX, Math.min(court.playerMaxX, foe.x + foe.vx * tell));
   const staysUnder = Math.abs(drift - strike.x) < reach;
+  const clock = clockRead(state, team);
+  const foeUlt = loadoutOf(foe).E;
   const holds =
     playsClock &&
-    loadoutOf(foe).E === 'sunray' &&
+    foeUlt === 'sunray' &&
     foe.sunrayTimer <= 0 &&
     foe.ultCooldown <= HAND_WAITS_FOR_BEAM_SEC &&
-    clockRead(state, team).lead > 0;
-  const opensAnyway = Math.floor(state.tick * SIMULATION_STEP_SEC) % HAND_OPENS_EVERY_SEC === 0;
+    !clock.panic;
+  const holdsNakedOpen =
+    playsClock &&
+    !clock.panic &&
+    ((foeUlt === 'speed_of_sound' && !foe.sosChanneling && foe.speedOfSoundTimer <= 0 && foe.ultCooldown <= 2.2) ||
+      (foeUlt === 'requiem' && !foe.skellyRequiem) ||
+      (foeUlt === 'ritual' && !foe.witchRitualActive && foe.ultCooldown <= 2.2));
+  const me = state.fighters[team];
+  const qLeft = state.gameplayMode === 'classic' ? me.qCooldown : me.attackTimer;
+  const opensAnyway =
+    loadoutOf(me).Q !== 'sacred_sword' ||
+    (!holdsNakedOpen && qLeft > 0.75 && Math.floor(state.tick * SIMULATION_STEP_SEC) % HAND_OPENS_EVERY_SEC === HAND_OPENS_EVERY_SEC - 1);
   return {
     windowOpen,
     herded,
     herdX: stepOut + inward * HAND_HERD_PAST,
     holds,
-    worthCasting: !soaked && (windowOpen || (staysUnder && (herded || opensAnyway) && !holds)),
+    worthCasting: !soaked && (windowOpen || ((staysUnder || clock.panic) && (herded || opensAnyway || clock.panic) && !holds)),
     slack,
   };
 }
@@ -1097,7 +1143,7 @@ const HERD_FIST_SEC = 1.2;
 /** The sword leaves within this long: time to walk to where it should leave from */
 const HERD_THROW_SEC = 1.0;
 /** As near as this to the spot, a sword thrown now is where they step out */
-export const HERD_THROW_REACH = 0.6;
+export const HERD_THROW_REACH = 0.42;
 
 /**
  * Sacred Sword, then God's Hand: where God's Knight throws the sword from (`throwIn`: seconds until it can leave) when
@@ -1790,6 +1836,266 @@ export function predictedParries(state: Readonly<GameState>, team: Team): Array<
   return out;
 }
 
+/** Soft-lane dodge weight for Burnt Solar Orb shrapnel chunks: worth a clean sidestep when safe, never over a real ball */
+export const SHRAPNEL_DODGE_COST = 10;
+
+/**
+ * Predicted volcanic shrapnel chunks from enemy Burnt Solar Orbs (`counterOrbOrigin === 'solar_wind_w'`)
+ * currently in flight (including orbs that just passed our baseline heading to the back wall) or spinning
+ * up on Sun's release shoulder. Models the exact `shatterBurntSolarOrb` impact surface (`'blocker'` on our
+ * Winion/Bone Wall/teammate, `'side_wall'` inward mirror, or `'back_wall'` rebound) so skilled AIs anticipate
+ * the splash cone before shatter instead of dodging into the rebound zone or camping behind a 1-HP guard.
+ */
+export function predictedBurntOrbSplash(
+  state: Readonly<GameState>,
+  team: Team,
+): Array<{ proj: Projectile; tta: number; parentId: number }> {
+  const me = state.fighters[team];
+  const enemyTeam: Team = team === 0 ? 1 : 0;
+  const court = aiCourtOf(state);
+  const fighters = matchFighters(state);
+  const out: Array<{ proj: Projectile; tta: number; parentId: number }> = [];
+  const r = SUN_BURNT_SHRAPNEL_RADIUS;
+  const orbSpeed = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
+  const spreadRad = (SUN_BURNT_SHRAPNEL_SPREAD_DEG * Math.PI) / 180;
+  const halfCount = (SUN_BURNT_SHRAPNEL_COUNT - 1) * 0.5;
+
+  const traceOrb = (
+    parentId: number,
+    parentAge: number,
+    x0: number,
+    z0: number,
+    vx0: number,
+    vz0: number,
+    curveRate: number,
+    curveRem: number,
+    orbR: number,
+    tOffset: number,
+    canBounceWall: boolean,
+  ) => {
+    const speed = Math.hypot(vx0, vz0);
+    if (speed <= 1e-6 || Math.abs(vz0) <= 1e-6) return;
+    const forward = vz0 >= 0 ? 1 : -1;
+    // Only care about Burnt Orbs heading toward our side of the court
+    if (me.z * forward < 0) return;
+
+    const wallZ = forward * (court.halfLength - orbR);
+    let tBest = predictCurveballArrivalSec(z0, vx0, vz0, curveRate, curveRem, wallZ);
+    if (!Number.isFinite(tBest) || tBest < -0.02 || tOffset + tBest > 1.35) return;
+    tBest = Math.max(0, tBest);
+    const backPos = predictCurveballFlight(x0, z0, vx0, vz0, curveRate, curveRem, tBest, 1);
+    let surface: 'blocker' | 'side_wall' | 'back_wall' | 'fighter' = 'back_wall';
+    let impactX = Math.max(-court.halfWidth + orbR, Math.min(court.halfWidth - orbR, backPos.x));
+    let impactZ = wallZ;
+    let consumedWinionId = -1;
+    let consumedWallId = -1;
+
+    // Check side-wall collision before back wall (unparried Burnt Orbs shatter on side walls)
+    if (!canBounceWall) {
+      const sideLimit = court.halfWidth - orbR;
+      const samples = 10;
+      for (let s = 1; s <= samples; s++) {
+        const ts = (tBest * s) / samples;
+        const pos = predictCurveballFlight(x0, z0, vx0, vz0, curveRate, curveRem, ts, 1);
+        if (Math.abs(pos.x) >= sideLimit) {
+          let lo = (tBest * (s - 1)) / samples;
+          let hi = ts;
+          for (let b = 0; b < 4; b++) {
+            const mid = 0.5 * (lo + hi);
+            if (Math.abs(predictCurveballFlight(x0, z0, vx0, vz0, curveRate, curveRem, mid, 1).x) >= sideLimit) hi = mid;
+            else lo = mid;
+          }
+          const hitPos = predictCurveballFlight(x0, z0, vx0, vz0, curveRate, curveRem, hi, 1);
+          tBest = hi;
+          surface = 'side_wall';
+          impactX = Math.sign(hitPos.x || 1) * sideLimit;
+          impactZ = hitPos.z;
+          break;
+        }
+      }
+    }
+
+    // Check our Bone Walls along flight path
+    for (const bw of state.boneWalls) {
+      if (!bw.active || bw.ownerTeam !== team || bw.hitsLeft <= 0) continue;
+      const contactZ = bw.z - forward * (bw.halfDepth + orbR);
+      if ((contactZ - z0) * forward < -0.1) continue;
+      const tW = Math.max(0, predictCurveballArrivalSec(z0, vx0, vz0, curveRate, curveRem, contactZ));
+      if (tW >= tBest || tOffset + tW > bw.maxDuration - bw.age) continue;
+      const pos = predictCurveballFlight(x0, z0, vx0, vz0, curveRate, curveRem, tW, 1);
+      if (Math.abs(pos.x - bw.x) <= bw.halfWidth + orbR - 0.04) {
+        tBest = tW;
+        surface = 'blocker';
+        impactX = Math.max(bw.x - bw.halfWidth, Math.min(bw.x + bw.halfWidth, pos.x));
+        impactZ = contactZ;
+        consumedWallId = bw.id;
+        consumedWinionId = -1;
+      }
+    }
+
+    // Check our Winions along flight path
+    for (const w of state.winions) {
+      if (!w.active || w.ownerTeam !== team) continue;
+      const contactZ = w.z - forward * (w.radius + orbR) * 0.7;
+      if ((contactZ - z0) * forward < -0.1) continue;
+      const tWin = Math.max(0, predictCurveballArrivalSec(z0, vx0, vz0, curveRate, curveRem, contactZ));
+      if (tWin >= tBest || tOffset + tWin > WINION_LIFESPAN_SEC - w.age) continue;
+      const pos = predictCurveballFlight(x0, z0, vx0, vz0, curveRate, curveRem, tWin, 1);
+      if (Math.abs(pos.x - w.x) <= w.radius + orbR - 0.05) {
+        tBest = tWin;
+        surface = 'blocker';
+        impactX = w.x;
+        impactZ = w.z;
+        consumedWinionId = w.id;
+        consumedWallId = -1;
+      }
+    }
+
+    // 2v2: check living teammate standing ahead of us (e.g. Iron Hide Boar bodyblocking)
+    for (const ally of fighters) {
+      if (ally.team !== team || ally.id === me.id || ally.hp <= 0) continue;
+      if ((me.z - ally.z) * forward <= 0.2) continue;
+      const contactZ = ally.z - forward * (ally.radius + orbR) * 0.75;
+      if ((contactZ - z0) * forward < -0.1) continue;
+      const tAlly = Math.max(0, predictCurveballArrivalSec(z0, vx0, vz0, curveRate, curveRem, contactZ));
+      if (tAlly >= tBest) continue;
+      const pos = predictCurveballFlight(x0, z0, vx0, vz0, curveRate, curveRem, tAlly, 1);
+      if (Math.abs(pos.x - ally.x) <= ally.radius + orbR - 0.05) {
+        tBest = tAlly;
+        surface = 'fighter';
+        impactX = pos.x;
+        impactZ = contactZ;
+        consumedWinionId = -1;
+        consumedWallId = -1;
+      }
+    }
+
+    const theta0 = Math.atan2(vx0, Math.abs(vz0));
+    const thetaEnd = theta0 + curveRate * Math.min(tBest, Math.max(0, curveRem));
+    let dirX = Math.sin(thetaEnd);
+    let dirZ = forward * Math.cos(thetaEnd);
+    if (surface === 'back_wall') {
+      const wallSide = Math.sign(impactZ) || Math.sign(dirZ) || 1;
+      dirZ = -Math.abs(dirZ) * wallSide;
+      if (Math.abs(dirZ) < 0.25) dirZ = -wallSide;
+    } else if (surface === 'side_wall') {
+      const wallSide = Math.sign(impactX) || Math.sign(dirX) || 1;
+      dirX = -Math.max(Math.abs(dirX), 0.35) * wallSide;
+    }
+    const norm = Math.hypot(dirX, dirZ) || 1;
+    dirX /= norm;
+    dirZ /= norm;
+
+    const spawnX = Math.max(-court.halfWidth + r + 0.01, Math.min(court.halfWidth - r - 0.01, impactX));
+    const spawnZ = Math.max(-court.halfLength + r + 0.01, Math.min(court.halfLength - r - 0.01, impactZ));
+    const baseAngle = Math.atan2(dirX, dirZ);
+
+    for (let k = 0; k < SUN_BURNT_SHRAPNEL_COUNT; k++) {
+      const angle = baseAngle + (k - halfCount) * spreadRad;
+      const vx = Math.sin(angle) * SUN_BURNT_SHRAPNEL_SPEED;
+      const vz = Math.cos(angle) * SUN_BURNT_SHRAPNEL_SPEED;
+      if (Math.abs(vz) <= 1e-6) continue;
+      const flightTta = (me.z - spawnZ) / vz;
+      if (flightTta < -0.05) continue;
+      const reachDist = Math.max(0, flightTta) * SUN_BURNT_SHRAPNEL_SPEED - (r + me.radius);
+      if (reachDist > SUN_BURNT_SHRAPNEL_RANGE + 0.05) continue;
+      const totalTta = tOffset + tBest + flightTta;
+      if (totalTta <= -0.05 || totalTta >= 1.48) continue;
+      const arrivalX = spawnX + vx * flightTta;
+      if (Math.abs(arrivalX) > court.halfWidth + me.radius) continue;
+
+      // Check if another surviving guard between spawnZ and me.z will crumble this chunk first
+      const chunkSign = Math.sign(vz);
+      let blockedByOtherGuard = false;
+      for (const w of state.winions) {
+        if (!w.active || w.ownerTeam !== team || w.id === consumedWinionId) continue;
+        if ((w.z - spawnZ) * chunkSign <= 0 || (me.z - w.z) * chunkSign <= 0) continue;
+        const xAtW = spawnX + vx * ((w.z - spawnZ) / vz);
+        if (Math.abs(xAtW - w.x) < w.radius + r - 0.06) {
+          blockedByOtherGuard = true;
+          break;
+        }
+      }
+      if (!blockedByOtherGuard) {
+        for (const bw of state.boneWalls) {
+          if (!bw.active || bw.ownerTeam !== team || bw.hitsLeft <= 0 || bw.id === consumedWallId) continue;
+          if ((bw.z - spawnZ) * chunkSign <= 0 || (me.z - bw.z) * chunkSign <= 0) continue;
+          const xAtBw = spawnX + vx * ((bw.z - spawnZ) / vz);
+          if (Math.abs(xAtBw - bw.x) < bw.halfWidth + r - 0.05) {
+            blockedByOtherGuard = true;
+            break;
+          }
+        }
+      }
+      if (blockedByOtherGuard) continue;
+
+      out.push({
+        parentId,
+        tta: totalTta,
+        proj: {
+          id: parentId * 16 + 9 + k,
+          ownerTeam: enemyTeam,
+          visualType: 'sun_burnt_shrapnel',
+          x: arrivalX - vx * totalTta,
+          y: 0.65,
+          z: me.z - vz * totalTta,
+          vx,
+          vz,
+          radius: r,
+          damage: SUN_BURNT_SHRAPNEL_DAMAGE,
+          damageType: 'standard',
+          age: parentAge,
+          isBurntShrapnel: true,
+          shrapnelRemainingRange: SUN_BURNT_SHRAPNEL_RANGE,
+        },
+      });
+    }
+  };
+
+  for (const p of state.projectiles) {
+    if (p.ownerTeam === team || p.isBurntShrapnel || p.counterOrbOrigin !== 'solar_wind_w' || p.vz === 0) continue;
+    traceOrb(
+      p.id,
+      p.age,
+      p.x,
+      p.z,
+      p.vx,
+      p.vz,
+      p.curveRate ?? 0,
+      p.curveRemaining ?? 0,
+      p.radius,
+      0,
+      Boolean(p.flickBounces && p.flickBounces > 0),
+    );
+  }
+
+  for (const launch of state.sunOrbLaunches ?? []) {
+    if (launch.ownerTeam === team || launch.origin !== 'solar_wind_w') continue;
+    const sun = fighters[ownerSlotOf(launch)] ?? state.fighters[launch.ownerTeam];
+    if (!sun || sun.hp <= 0) continue;
+    const snapIn = Math.max(0, launch.duration - launch.elapsed);
+    const spot = sunReleaseShoulderSpot(sun, court, launch.spinDir, SUN_COUNTER_ORB_RADIUS);
+    const preferred = launch.targetSlot !== undefined ? fighters[launch.targetSlot] : undefined;
+    const target = preferred && preferred.team !== sun.team && preferred.hp > 0 ? preferred : me;
+    const curve = computeSunCounterOrbCurve(spot.x, spot.z, sun.facingZ, target.x, target.z, orbSpeed);
+    traceOrb(
+      launch.id,
+      launch.elapsed,
+      spot.x,
+      spot.z,
+      0,
+      sun.facingZ * orbSpeed,
+      curve.curveRate,
+      curve.curveDuration,
+      SUN_COUNTER_ORB_RADIUS,
+      snapIn,
+      false,
+    );
+  }
+
+  return out;
+}
+
 // =====================================================================================
 // Our Winions as cover (Witch)
 // =====================================================================================
@@ -1805,12 +2111,15 @@ export function winionGuarded(state: Readonly<GameState>, team: Team, balls: rea
   const guarded = new Set<Projectile>();
   const used = new Set<number>();
   const wallHalf = aiCourtOf(state).halfWidth;
+  const meZ = state.fighters[team].z;
   for (const p of balls) {
+    const dirZ = Math.sign(p.vz);
+    if (dirZ === 0) continue;
     const path: Array<{ id: number; along: number }> = [];
     for (const w of state.winions) {
       if (!w.active || w.ownerTeam !== team || used.has(w.id)) continue;
-      const along = (w.z - p.z) * Math.sign(p.vz);
-      if (along <= -0.1) continue;
+      const along = (w.z - p.z) * dirZ;
+      if (along <= -0.1 || (meZ - w.z) * dirZ <= 0) continue;
       const xAt = ballXAfter(p, (w.z - p.z) / p.vz, 1, wallHalf);
       if (Math.abs(xAt - w.x) < w.radius + (p.halfWidth ?? p.radius) - 0.08) path.push({ id: w.id, along });
     }
@@ -1988,14 +2297,16 @@ export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: r
   const guarded = new Set<Projectile>();
   const usedHits = new Map<number, number>();
   const wallHalf = aiCourtOf(state).halfWidth;
+  const meZ = state.fighters[team].z;
   for (const p of balls) {
     if (p.vz === 0 || p.isStuckSword || p.stuckWallId !== undefined) continue;
+    const dirZ = Math.sign(p.vz);
     const walls: Array<{ wall: BoneWall; along: number }> = [];
     for (const bw of state.boneWalls) {
       if (!bw.active || bw.ownerTeam !== team || p.boneWallPassedId === bw.id) continue;
       if (bw.hitsLeft - (usedHits.get(bw.id) ?? 0) <= 0) continue;
-      const along = (bw.z - p.z) * Math.sign(p.vz);
-      if (along < -(bw.halfDepth + p.radius)) continue;
+      const along = (bw.z - p.z) * dirZ;
+      if (along < -(bw.halfDepth + p.radius) || (meZ - bw.z) * dirZ <= 0) continue;
       const tIn = Math.max(0, (bw.z - p.z) / p.vz);
       if (tIn > bw.maxDuration - bw.age) continue;
       const xAt = ballXAfter(p, tIn, 1, wallHalf);
@@ -2681,10 +2992,13 @@ export function ballStopperDownFor(
 export const RAGE_WINDOW_SEC = 2.0;
 
 /**
- * A good moment to Rage: they are pinned (a Sun rooted in his Sunray, a slowed target), or
- * their ball stopper stays down long enough for the boulders to get through
+ * A good moment to Rage: they are pinned (a Sun rooted in his Sunray, a slowed/cramped target), or
+ * their ball stopper stays down long enough for the boulders to get through (never into an active
+ * supersonic Speed of Sound barrage, which outruns the boulders and shreds the Rage shield).
  */
 export function rageWindowOpen(state: Readonly<GameState>, foe: Readonly<FighterState>): boolean {
+  if (foe.speedOfSoundTimer > 0) return false;
+  if (foe.sunWindArmed && (foe.sunWindTimer <= 0 || foe.sunWindTimer >= 1.1)) return false;
   return isPinned(state, foe) || ballStopperDownFor(foe, state) >= RAGE_WINDOW_SEC;
 }
 
@@ -2779,45 +3093,107 @@ export function sunrayEffectiveSteerSpeed(state: Readonly<GameState>, sun: Reado
 }
 
 /**
- * Lateral weave target X against an active enemy Sunray (abusing SUNRAY_STEER_SPEED = 5.0 vs
- * fighter move speed 8.0): hides at an unreachable far corner if free, otherwise runs away from
- * the beam and reverses sideways across it before stalling against a reachable sideline wall.
+ * Lateral weave target X against an active enemy Sunray (abusing SUNRAY_STEER_SPEED = 4.5 vs
+ * fighter move speed 8.0): hides at an unreachable far corner if free, otherwise outruns the beam
+ * and commits cleanly across it with velocity hysteresis before stalling against a reachable wall.
  */
 export function sunrayWeaveTargetX(
   state: Readonly<GameState>,
   me: Readonly<FighterState>,
   sun: Readonly<FighterState>,
   court: CourtGeometry,
+  rayX: number = sun.sunrayX,
 ): number {
   const laneMin = court.playerMinX;
   const laneMax = court.playerMaxX;
-  const leftSafe = !sunrayHitsBody(sunrayLaneBeam(sun, laneMin, court), laneMin, me.z, me.radius, 0.15);
-  const rightSafe = !sunrayHitsBody(sunrayLaneBeam(sun, laneMax, court), laneMax, me.z, me.radius, 0.15);
+  const leftSafe = !sunrayHitsBody(sunrayLaneBeam(sun, laneMin, court), laneMin, me.z, me.radius, 0.02);
+  const rightSafe = !sunrayHitsBody(sunrayLaneBeam(sun, laneMax, court), laneMax, me.z, me.radius, 0.02);
   // If we are already on the side of an unreachable far corner, hide there for 0 damage
-  if (leftSafe && me.x <= sun.sunrayX - 0.15) return laneMin;
-  if (rightSafe && me.x >= sun.sunrayX + 0.15) return laneMax;
+  if (leftSafe && me.x <= rayX - 0.15) return laneMin;
+  if (rightSafe && me.x >= rayX + 0.15) return laneMax;
 
   const mySpeed = currentMoveSpeed(me, state.fighterHooks?.[me.team]);
   const steerSpeed = sunrayEffectiveSteerSpeed(state, sun);
-  const awayDir = Math.abs(me.x - sun.sunrayX) < 0.15 ? (me.x >= 0 ? -1 : 1) : me.x > sun.sunrayX ? 1 : -1;
+  const beamGap = Math.abs(me.x - rayX);
+  // If we start near the center of the beam and exactly one far corner is completely out of Sunray's reach,
+  // exit directly toward that safe corner (0 crossovers needed and forces Sun's unreachable soft-cancel).
+  const oneCornerSafeDir =
+    leftSafe !== rightSafe && beamGap < SUNRAY_HALF_WIDTH + me.radius * 0.65
+      ? leftSafe
+        ? -1
+        : 1
+      : 0;
+  const awayDir =
+    oneCornerSafeDir !== 0
+      ? oneCornerSafeDir
+      : beamGap < 0.15
+        ? me.x >= 0
+          ? -1
+          : 1
+        : me.x > rayX
+          ? 1
+          : -1;
   const roomAway = awayDir > 0 ? laneMax - me.x : me.x - laneMin;
   const roomCross = awayDir > 0 ? me.x - laneMin : laneMax - me.x;
-  const beamGap = Math.abs(me.x - sun.sunrayX);
+  const crossDir = -awayDir;
+  // Use the full court up to the wall (roomAway < 0.35) before committing to a crossover, so a 4.5 u/s
+  // Sunray has to traverse the entire width instead of forcing repeated mid-court crossovers.
+  const crossWallRoom = 0.35;
+  const crossBeamGap = SUNRAY_HALF_WIDTH + me.radius + 0.22;
+  // Catch even the first turnaround tick from easeStick (URGENT_STEER_EASE = 0.55) and hold commitment until crossing rayX
+  const crossingAlready =
+    mySpeed > 0 &&
+    me.vx * crossDir > mySpeed * 0.05 &&
+    roomCross >= HAZARD_TURN_ROOM &&
+    (roomAway < crossWallRoom + HAZARD_CROSS_BAND || beamGap < crossBeamGap + 0.4);
+  const awayWallX = awayDir > 0 ? laneMax - 0.1 : laneMin + 0.1;
+  const distForBeamToCorner = Math.max(0, Math.abs(awayWallX - rayX) - (SUNRAY_HALF_WIDTH + me.radius + 0.12));
+  const timeUntilCornered = steerSpeed > 1e-6 ? distForBeamToCorner / steerSpeed : Infinity;
+  // Only cross through the beam if staying at the wall would take >= 3 ticks (> 0.60s remaining after arrival);
+  // otherwise staying at the wall takes fewer ticks than crossing through a 2.4u-wide beam.
+  const worthCrossingBeforeEnd = sun.sunrayTimer - timeUntilCornered > 0.6;
 
-  // When we outrun Sunray's steer speed and running away would pin us against a reachable wall,
-  // reverse sharply across the beam into the wide open side instead of stalling on the wall.
+  // When we outrun Sunray's steer speed and running away would pin us against a reachable wall long enough
+  // to burn multiple ticks, reverse sharply across the beam into the wide open side instead of stalling.
   const wallOnAwaySideSafe = awayDir > 0 ? rightSafe : leftSafe;
   if (
     !wallOnAwaySideSafe &&
     mySpeed > steerSpeed + 0.5 &&
-    roomAway < 1.35 &&
-    roomCross > 2.2 &&
-    beamGap < 1.65
+    (crossingAlready || (worthCrossingBeforeEnd && roomAway < crossWallRoom && roomCross > 2.2 && beamGap < crossBeamGap))
   ) {
-    const crossDir = -awayDir;
-    return Math.max(laneMin + 0.35, Math.min(laneMax - 0.35, sun.sunrayX + crossDir * 3.0));
+    return crossDir > 0 ? laneMax : laneMin;
   }
   return awayDir > 0 ? laneMax : laneMin;
+}
+
+/**
+ * Active enemy Sunray on our baseline as a burning `TimedLane` for ball-dodge `pickDodgeSpot`, so
+ * dodging an incoming projectile never treats standing inside a live Sunray beam as safe.
+ */
+export function enemySunrayLane(
+  state: Readonly<GameState>,
+  team: Team,
+  rayX?: number,
+  pad = 0.15,
+): TimedLane | null {
+  const me = state.fighters[team];
+  const foe = state.fighters[team === 0 ? 1 : 0];
+  if (foe.sunrayTimer <= 0 || foe.hp <= 0) return null;
+  const court = aiCourtOf(state);
+  const beam = fighterSunrayBeam(foe, beamGulper(state, foe), court.halfWidth, court);
+  const center = rayX ?? foe.sunrayX;
+  // Verify the live beam reaches our baseline (not truncated short by a Bone Wall / Winion / gulp or corner length)
+  const liveCrossX = Math.max(court.playerMinX, Math.min(court.playerMaxX, foe.sunrayX));
+  if (!sunrayHitsBody(beam, liveCrossX, me.z, me.radius, pad)) return null;
+  const half = SUNRAY_HALF_WIDTH + me.radius + pad;
+  return {
+    a: center - half,
+    b: center + half,
+    from: 0,
+    to: foe.sunrayTimer,
+    cost: sunrayTickDamage(me.sunrayStacks) + me.inkStacks,
+    tick: SUNRAY_TICK_SEC,
+  };
 }
 
 /**
