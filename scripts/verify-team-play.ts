@@ -9408,8 +9408,8 @@ export function verifyHellfireLingerBurn(): string {
       col.z = hen.z - FLICK_TUNING.offsetDistance - col.radius;
       col.vz = HELLFIRE_SPEED;
       sim.spawnFlick(hen);
-      stepUntil(sim, 15, () => col.flickedHellfire === true);
-      assert.equal(col.flickedHellfire, true, 'Flicked');
+      stepUntil(sim, 15, () => col.ownerTeam === hen.team);
+      assert.equal(col.ownerTeam, hen.team, 'Flicked');
       assert.equal(hen.hellfireBurnOwnerTeam, demzo.id, 'Burning for Demzo, who cast it');
       sim.removeProjectile(col);
     };

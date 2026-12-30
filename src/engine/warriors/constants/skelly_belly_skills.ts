@@ -215,7 +215,15 @@ export const BONE_WALL_DURATION_SEC = 3.0;
  * team and keeps it between the baselines. In his lane (x kept inside the playable lane).
  */
 export const BONE_WALL_ALLY_BOAR_OFFSET = 1.0;
+/**
+ * How WIDE the wall is, left to right, measured from its middle to one end. Full width = this x 2
+ * (1.5 = 3.0 wide, 2.0 = 4.0 wide). Bigger = wider. Changes both the hitbox and the drawn wall.
+ */
 export const BONE_WALL_HALF_WIDTH = 1.25;
+/**
+ * How THICK the wall is, front to back, measured from its middle to one face. Full thickness = this x 2
+ * (0.34 = 0.68 thick). Bigger = shots hit it a little sooner. Changes the hitbox only, not the drawn wall.
+ */
 export const BONE_WALL_HALF_DEPTH = 0.34;
 
 /**

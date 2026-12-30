@@ -626,8 +626,7 @@ export function captureWorld(
   scratchSeen.length = 0;
   scratchFollowed.clear();
   for (const proj of state.projectiles) {
-    // (a flicked Hellfire of ours comes back harmless)
-    if (proj.ownerTeam === team || proj.flickedHellfire) continue;
+    if (proj.ownerTeam === team) continue;
     if (proj.burnShared) burn = true;
     if (proj.isStuckSword) {
       if (Math.abs(proj.z - me.z) < 1.4 && Math.abs(proj.x - me.x) < Math.abs(swordX - me.x)) {
@@ -1747,7 +1746,7 @@ export function buildObservation(
   const wallFirst =
     skelly &&
     !me.skellyRequiem &&
-    requiemWallFirst(skulls, hunters, timeLeft, myWall, me.wCooldown, army, expiry, me.x, revivable);
+    requiemWallFirst(skulls, hunters, timeLeft, myWall, me.wCooldown, army, expiry, me.x, revivable, myHud.wDisabled);
   const startWorth =
     skelly &&
     !me.skellyRequiem &&
@@ -1865,7 +1864,7 @@ export function buildObservation(
   const classicNeutral = classic && neutral;
   const ownHellfireActive =
     me.warriorId === 'demzo' &&
-    state.projectiles.some((p) => p.ownerTeam === team && p.burnShared === true && !p.flickedHellfire);
+    state.projectiles.some((p) => p.ownerTeam === team && p.burnShared === true);
   let classicStepIn =
     classicNeutral &&
     (((me.qCooldown <= 0 || (myLoadout.W === 'yarnball' && me.wCooldown <= 0)) && me.throwLockout <= 0) || ownHellfireActive) &&

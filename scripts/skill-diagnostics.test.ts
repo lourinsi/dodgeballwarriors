@@ -437,6 +437,8 @@ function verifySunOrbs(): string {
   // A ring one short of full, all Sunray orbs: Sunray fills it up (Q-born), then a ball burned in Solar Wind fuses one
   sun.sunOrbs = Array.from({ length: SUN_COUNTER_ORB_MAX - 1 }, () => 'sunray_q');
   sun.sunOrbCount = SUN_COUNTER_ORB_MAX - 1;
+  // (and E on it too)
+  sun.ultCooldown = 0;
   step(E);
   assert.equal(sun.sunOrbCount, SUN_COUNTER_ORB_MAX);
   sun.sunrayTimer = 0;

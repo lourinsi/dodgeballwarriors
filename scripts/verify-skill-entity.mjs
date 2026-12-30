@@ -23,9 +23,9 @@ const outDir = resolve(cacheDir, `run-${process.pid}`);
  */
 const CONSTANT_OVERRIDES = [
   // (a step longer than his half: he stops at the center line, and still at the Rage line while raging)
-  { file: 'boar_skills.ts', constants: { BOAR_IRON_HIDE_STEP_FORWARD: 9 }, suites: [['verifyIronHideStep']] },
+  { file: 'engine/warriors/constants/boar_skills.ts', constants: { BOAR_IRON_HIDE_STEP_FORWARD: 9 }, suites: [['verifyIronHideStep']] },
   {
-    file: 'boar_skills.ts',
+    file: 'engine/warriors/constants/boar_skills.ts',
     constants: {
       BOAR_RAGE_DEFLECT_SPEED_MULT: 1.5,
       BOAR_RAGE_PARRY_BASE_DEG: 10,
@@ -36,28 +36,31 @@ const CONSTANT_OVERRIDES = [
     suites: [['verifyBoarRageParry', 1.5], ['verifyAegisParryHellfire']],
   },
   {
-    file: 'gods_knight_skills.ts',
+    file: 'engine/warriors/constants/gods_knight_skills.ts',
     constants: { GK_DEFLECT_SPEED_MULT: 1.5, GK_PARRY_BASE_DEG: 30, GK_PARRY_EDGE_DEG: 20, GK_PARRY_OFFSET_DEG: 12 },
     suites: [['verifyBoarRageParry'], ['verifyAegisParryHellfire']],
   },
   {
-    file: 'skelly_belly_skills.ts',
+    file: 'engine/warriors/constants/skelly_belly_skills.ts',
     constants: { REQUIEM_SKELETON_SPEED_MULT: 1.25, REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC: 0.75 },
     suites: [
       ['verifyRequiemMultScaling', 1.25],
       ['verifyRequiemPopInterval', 0.75],
     ],
   },
-  { file: 'skelly_belly_skills.ts', constants: { REQUIEM_SKELETON_SPEED_MULT: 2 }, suites: [['verifyRequiemMultScaling', 2]] },
+  { file: 'engine/warriors/constants/skelly_belly_skills.ts', constants: { REQUIEM_SKELETON_SPEED_MULT: 2 }, suites: [['verifyRequiemMultScaling', 2]] },
 ];
 
-/** For one build, rewrites `export const NAME = <number>;` in one warrior's constants `file` (it fails if a name is not there) */
+/** The engine suites press E on a match's first tick, so their builds start with every ultimate ready */
+const readyUltimates = () => overrideConstants('engine/constants.ts', { START_ULT_COOLDOWN_SEC: 0 });
+
+/** For one build, rewrites `export const NAME = <number>;` in one `file` under src (it fails if a name is not there) */
 function overrideConstants(file, constants) {
   return {
-    name: 'constant-overrides',
+    name: `constant-overrides:${file}`,
     enforce: 'pre',
     transform(code, id) {
-      if (!id.split('?')[0].replace(/\\/g, '/').endsWith(`/src/engine/warriors/constants/${file}`)) return null;
+      if (!id.split('?')[0].replace(/\\/g, '/').endsWith(`/src/${file}`)) return null;
       let out = code;
       for (const [name, value] of Object.entries(constants)) {
         const definition = new RegExp(`export const ${name} = [0-9.]+;`);
@@ -98,7 +101,7 @@ async function runConstantOverrides() {
       .map(([name, value]) => `${name} = ${value}`)
       .join(', ');
     try {
-      await ssrBuild('scripts/verify-team-play.ts', dir, [overrideConstants(file, constants)]);
+      await ssrBuild('scripts/verify-team-play.ts', dir, [readyUltimates(), overrideConstants(file, constants)]);
       const suite = await import(pathToFileURL(resolve(dir, 'verify-team-play.js')).href);
       for (const [name, expected] of suites) {
         try {
@@ -144,7 +147,7 @@ async function runSkillReportSuites() {
 }
 
 try {
-  await ssrBuild('scripts/verify-skill-entity.ts', outDir);
+  await ssrBuild('scripts/verify-skill-entity.ts', outDir, [readyUltimates()]);
   const { main } = await import(pathToFileURL(resolve(outDir, 'verify-skill-entity.js')).href);
   process.exitCode = await main();
 } finally {

@@ -80,6 +80,8 @@ const SKEL_SLOTS = poolSlots(SKELETON_MAX_PER_TEAM);
 const SKULL_SLOTS = poolSlots(SKULL_MAX_PER_TEAM);
 const WALL_SLOTS = poolSlots(BONE_WALL_MAX_PER_TEAM);
 
+/** The half width the Bone Wall model is built for; it stretches along its row to the wall's own `halfWidth` */
+const WALL_MODEL_HALF_WIDTH = 1.25;
 const WALL_BONE_XS = [-1.0, -0.5, 0, 0.5, 1.0] as const;
 const WALL_BONE_HEIGHTS = [0.96, 1.12, 1.2, 1.1, 0.98] as const;
 const WALL_CRUMBLE_SHARDS = 7;
@@ -1005,6 +1007,7 @@ export function SkellyLayer({
       if (!r.root.visible) continue;
 
       r.root.position.set(wallLastPos.current[slot][0], 0, wallLastPos.current[slot][1]);
+      r.root.scale.x = wall.halfWidth / WALL_MODEL_HALF_WIDTH;
       if (r.liveGroup) r.liveGroup.visible = wall.active;
       if (r.crumbleGroup) r.crumbleGroup.visible = crumbling;
 

@@ -11,6 +11,7 @@ import {
   enemyYarnPatch,
   godsHandPlan,
   playTimeLeft,
+  REQUIEM_ARMY_SKULLS,
   ritualStillPays,
   slapEscapeSpot,
   sweepReachesIn,
@@ -21,7 +22,7 @@ import {
   windBurnsSword,
   witchShouldHoldCircle,
 } from '../src/engine/ai/tactics';
-import { SIMULATION_STEP_SEC, ULT_WINION_ABSORB, ULT_WINION_SHRINK_MULT } from '../src/engine/constants';
+import { PLAYER_MAX_X, PLAYER_MIN_X, SIMULATION_STEP_SEC, ULT_WINION_ABSORB, ULT_WINION_SHRINK_MULT } from '../src/engine/constants';
 import { DEATHMATCH_OVERTIME_DURATION_SEC, DEATHMATCH_SHRINK_DURATION_SEC, godsHandPunchX } from '../src/engine/deathmatch';
 import { GameSimulation } from '../src/engine/simulation';
 import { leadSlotOf, skeletonWindSun } from '../src/engine/teams';
@@ -35,10 +36,11 @@ import {
   type Projectile,
   type Skeleton,
   type SkeletonSourceSlot,
+  type SkullMarker,
 } from '../src/engine/types';
 import { BOAR_RAGE_MUD_RADIUS } from '../src/engine/warriors/constants/boar_skills';
 import { CAT_YARN_PATCH_HALF_WIDTH } from '../src/engine/warriors/constants/cat_skills';
-import { HELLFIRE_GUARD_ABSORB } from '../src/engine/warriors/constants/demzo_skills';
+import { HELLFIRE_GUARD_ABSORB, HELLFIRE_LINGER_BURN_SEC, HELLFIRE_TICK_DAMAGE } from '../src/engine/warriors/constants/demzo_skills';
 import {
   GK_SWORD_HIT_DAMAGE,
   GK_SWORD_RADIUS,
@@ -50,6 +52,7 @@ import {
   TENTACLE_SWEEP_SEC,
   TENTACLE_WHIP_APEX_SEC,
 } from '../src/engine/warriors/constants/hentopius_skills';
+import { BONE_WALL_HALF_WIDTH, SKULL_TRANSITION_SEC } from '../src/engine/warriors/constants/skelly_belly_skills';
 import { SOLAR_WIND_BURN_SIZE, SOLAR_WIND_RADIUS, SOLAR_WIND_SHRINK_MULT } from '../src/engine/warriors/constants/sun_skills';
 import {
   WITCH_RITUAL_DRAIN_HP,
@@ -74,10 +77,20 @@ type Lineup = readonly [string, string] | readonly [string, string, string, stri
 /** Private members these checks set up a moment with, or call on their own */
 interface SimPrivates {
   spawnSkeleton(owner: number, x: number, z: number, source: SkeletonSourceSlot, revived: boolean, ball: number): Skeleton;
+  spawnSkullMarker(owner: number, x: number, z: number): SkullMarker | null;
   aegisParryProjectile(proj: Projectile, by: FighterState): void;
   flickProjectile(proj: Projectile, by: FighterState): void;
+  rageParryProjectile(proj: Projectile, by: FighterState): void;
+  setProjectileOwner(proj: Projectile, by: FighterState): void;
 }
 const privates = (sim: GameSimulation): SimPrivates => sim as unknown as SimPrivates;
+
+/** Whoever can send a Hellfire column back, and how */
+const SENDS_FIRE_BACK = [
+  ['hentopius', 'flickProjectile'],
+  ['gods_knight', 'aegisParryProjectile'],
+  ['boar', 'rageParryProjectile'],
+] as const;
 
 function rig(lineup: Lineup, mode: GameplayMode = 'classic', deathmatch = false) {
   const ids = [...lineup] as unknown as ConstructorParameters<typeof GameSimulation>[0];
@@ -264,12 +277,12 @@ export const SIM_REGRESSIONS: readonly Check[] = [
     },
   ],
   [
-    'a Flicked Hellfire column flies home without touching a guard',
+    'a Flicked Hellfire column flies home live: it burns whoever threw it and their side, and leaves past their back wall',
     () => {
       const { sim, state, f } = rig(['demzo', 'hentopius', 'skelly_belly', 'boar']);
       const [demzo, hen, skelly, boar] = f;
-      demzo.x = -3;
-      skelly.x = 2;
+      demzo.x = 1.6;
+      skelly.x = 2.4;
       hen.x = boar.x = -4;
       demzo.ultCooldown = 0;
       step(sim, { 0: { ...IDLE, ult: true } });
@@ -277,17 +290,74 @@ export const SIM_REGRESSIONS: readonly Check[] = [
       for (const other of others) sim.removeProjectile(other);
       Object.assign(col, { spreadLane: undefined, x: 2, z: 0, vx: 0 });
       privates(sim).flickProjectile(col, hen);
-      assert.equal(col.flickedHellfire, true);
       Object.assign(col, { x: 2, vx: 0 });
-      assert.equal(sim.summonBoneWall(skelly), true);
-      const wall = state.boneWalls.find((w) => w.active)!;
       const skel = privates(sim).spawnSkeleton(skelly.id, 2, 2, 'q', false, 0);
-      const hp = [wall.hitsLeft, skel.hp];
-      for (let k = 0; k < 90 && state.projectiles.includes(col); k++) {
-        Object.assign(skel, { x: 2, z: 2, latched: false });
+      const hp = [demzo.hp, skelly.hp];
+      const dealt = hen.damageDealt;
+      let z = col.z;
+      for (let k = 0; k < 400 && state.projectiles.includes(col); k++) {
+        z = col.z;
         step(sim);
       }
-      assert.deepEqual([wall.hitsLeft, skel.hp, skel.active], [...hp, true], 'Bone Wall and Skeleton untouched');
+      const lost = [hp[0] - demzo.hp, hp[1] - skelly.hp];
+      assert.ok(Math.min(...lost) >= 2 * HELLFIRE_TICK_DAMAGE, `Both burned for as long as it passed over them (${lost})`);
+      assert.equal(hen.damageDealt - dealt, lost[0] + lost[1], 'All of it dealt by Hentopius');
+      assert.equal(skel.active, false, 'A Skeleton of theirs in its way died');
+      assert.ok(z > sim.getCourt().halfLength, `It left past their back wall, not on the first body it met (z ${z})`);
+      assert.equal(demzo.hellfireBurnOwnerTeam, hen.id, 'Out of it, Demzo burns on for Hentopius');
+      assert.ok(demzo.hellfireBurnTimer > 0, '...as after any column');
+    },
+  ],
+  [
+    "a Hellfire sent back is the sender's own: it burns Demzo's side tick for tick as one they threw themselves",
+    () => {
+      for (const [by, sendBack] of SENDS_FIRE_BACK) {
+        for (const mate of ['cat', 'fastboy', 'sun', 'witch', 'skelly_belly', 'gods_knight', 'boar', 'hentopius'] as const) {
+          /** What it did to everyone, and to all they have up, after each tick; `own`: one the sender threw, on the same path */
+          const pass = (own: boolean): { log: string[]; lost: number } => {
+            const { sim, state, f } = rig([by, 'demzo', 'demzo', mate], 'standard');
+            const [sender, demzo, ally, partner] = f;
+            demzo.ultCooldown = ally.ultCooldown = 0;
+            step(sim, { 1: { ...IDLE, ult: true }, 2: { ...IDLE, ult: true } });
+            const middle = (team: number) => state.projectiles.find((p) => p.spreadLane === 0 && p.ownerTeam === team)!;
+            const [thrown, theirOwn] = [middle(1), middle(0)];
+            for (const p of state.projectiles.filter((x) => x !== thrown && x !== theirOwn)) sim.removeProjectile(p);
+            sender.x = -1;
+            ally.x = 4.5;
+            Object.assign(thrown, { x: sender.x, z: 0 });
+            privates(sim)[sendBack](thrown, sender);
+            const col = own ? theirOwn : thrown;
+            if (own) {
+              // (only its flight: what it does is its own)
+              const { x, z, vx, vz, radius, halfWidth, noWallBounce, flickBounces } = thrown;
+              Object.assign(theirOwn, { x, z, vx, vz, radius, halfWidth, noWallBounce, flickBounces, spreadLane: undefined });
+              privates(sim).setProjectileOwner(theirOwn, sender);
+            }
+            sim.removeProjectile(own ? thrown : theirOwn);
+            // Demzo stands where it comes down, their teammate beside them
+            demzo.x = thrown.x + (thrown.vx * (demzo.z - thrown.z)) / thrown.vz;
+            partner.x = demzo.x - Math.sign(demzo.x) * 0.9;
+            const log: string[] = [];
+            for (let k = 0, after = 0; k < 900 && after < (HELLFIRE_LINGER_BURN_SEC + 0.5) / DT; k++) {
+              if (!state.projectiles.includes(col)) after += 1;
+              step(sim);
+              log.push(
+                JSON.stringify([
+                  f.map((x) => [x.hp, x.inHellfire, x.hellfireBurnTimer, x.hellfireBurnOwnerTeam, x.hideArmor, x.damageDealt]),
+                  state.boneWalls.map((w) => [w.active, w.hitsLeft, w.hellfireBurnTimer]),
+                  [...state.winions, ...state.skeletons].map((x) => [x.active, x.hp]),
+                  [col.x, col.z, col.halfWidth, col.radius],
+                ]),
+              );
+            }
+            return { log, lost: demzo.maxHp - demzo.hp };
+          };
+          const [back, own] = [pass(false), pass(true)];
+          const at = back.log.findIndex((tick, k) => tick !== own.log[k]);
+          assert.equal(at, -1, `${sendBack} at Demzo and ${mate}: not the same from tick ${at} on`);
+          if (mate === 'cat') assert.ok(back.lost > 2 * HELLFIRE_TICK_DAMAGE, `${sendBack}: Demzo burns (${back.lost})`);
+        }
+      }
     },
   ],
   [
@@ -799,10 +869,12 @@ export const AI_REGRESSIONS: readonly Check[] = [
       const { sim: other, f: two } = rig(['skelly_belly', 'hentopius']);
       const glob = other.spawnInkGlob(two[1]);
       const r = glob.halfWidth ?? glob.radius;
-      assert.deepEqual(play('just past the edge', [{ back: 2, side: 1.18 + r + 0.02, speed: 8 }]), [false]);
+      // Its outer bones end a little short of its half width
+      const edge = (BONE_WALL_HALF_WIDTH * 1.18) / 1.25;
+      assert.deepEqual(play('just past the edge', [{ back: 2, side: edge + r + 0.02, speed: 8 }]), [false]);
       assert.deepEqual(
         play('a graze breaks it for the next one', [
-          { back: 2, side: 1.18 + r - 0.02, speed: 8 },
+          { back: 2, side: edge + r - 0.02, speed: 8 },
           { back: 4, side: 0, speed: 8 },
         ]),
         [true, false],
@@ -863,6 +935,26 @@ export const AI_REGRESSIONS: readonly Check[] = [
     },
   ],
   [
+    'Skelly Belly holds his Requiem for a Bone Wall that is ready, never for one his W-off replay will not raise',
+    () => {
+      /** Does he call it, with an army of skulls about to time out? */
+      const calls = (wOn: boolean, wCooldown: number): boolean => {
+        const { sim, state, f } = rig(['skelly_belly', 'cat']);
+        sim.setSkillEnabled(0, 'w', wOn);
+        const skulls = Array.from({ length: REQUIEM_ARMY_SKULLS }, (_, k) => privates(sim).spawnSkullMarker(0, -2 + k * 0.5, 2));
+        for (let t = 0; t <= SKULL_TRANSITION_SEC / DT; t++) step(sim);
+        for (const skull of skulls) skull!.lifeTimer = 0.5;
+        state.tick = 600;
+        f[0].ultCooldown = 0;
+        f[0].wCooldown = wCooldown;
+        return computeTeacherAiInput(sim.getState(), 0).ult;
+      };
+      assert.equal(calls(true, 5), true, 'No wall for a while: now');
+      assert.equal(calls(true, 0), false, 'The wall first');
+      assert.equal(calls(false, 0), true, 'W off: no wall is coming');
+    },
+  ],
+  [
     'a Deathmatch is not over when its first clock runs out',
     () => {
       const { sim, state } = rig(['boar', 'cat'], 'classic', true);
@@ -903,6 +995,62 @@ export const AI_REGRESSIONS: readonly Check[] = [
           for (const input of inputs) assert.ok(Math.abs(input.moveX) <= 1, `Stick ${input.moveX}`);
           sim.stepWithInputs(inputs, DT);
         }
+      }
+    },
+  ],
+  [
+    'a 2v2 AI splits up from its teammate only once a Hellfire column beside it is all the way past',
+    () => {
+      for (const level of ['normal', 'sweaty', 'perfect'] as const) {
+        const { sim, state, f } = rig(['hentopius', 'demzo', 'witch', 'cat']);
+        const [self, demzo, ally, cat] = f;
+        demzo.ultCooldown = 0;
+        step(sim, { 1: { ...IDLE, ult: true } });
+        const [col, ...others] = state.projectiles.filter((p) => p.ownerTeam === 1);
+        for (const other of others) sim.removeProjectile(other);
+        // Its middle is just past them, its back half still to come, on the side they would step to
+        self.x = 0;
+        ally.x = -0.3;
+        demzo.x = cat.x = 4;
+        Object.assign(col, { spreadLane: undefined, x: self.radius + col.halfWidth! + 0.35, z: self.z + Math.sign(col.vz) * 0.2 });
+        const hp = self.hp;
+        for (let k = 0; k < 150; k++) {
+          const input = computeSlotAiInput(state, 0, DT, level, (view, team) => computeTeacherAiInput(view, team));
+          step(sim, { 0: { ...IDLE, moveX: input.moveX } });
+        }
+        assert.equal(self.hp, hp, `${level}: never into it`);
+        assert.ok(Math.abs(self.x - ally.x) > 1, `${level}: and apart once it is gone (${self.x - ally.x})`);
+      }
+    },
+  ],
+  [
+    'whoever threw a Hellfire gets clear of a column sent back at them: Flicked, or parried by a Divine Aegis or a Rage dash',
+    () => {
+      for (const [by, sendBack] of SENDS_FIRE_BACK) {
+        /** The HP Demzo loses from `x` on, playing or standing there, and where the column crossed their line */
+        const pass = (x: number, plays: boolean): { lost: number; at: number } => {
+          const { sim, state, f } = rig(['demzo', by]);
+          const [demzo, foe] = f;
+          demzo.ultCooldown = 0;
+          step(sim, { 0: { ...IDLE, ult: true } });
+          const col = state.projectiles.find((p) => p.spreadLane === 0);
+          assert.ok(col, 'The middle column');
+          for (const other of state.projectiles.filter((p) => p !== col)) sim.removeProjectile(other);
+          Object.assign(col, { x: foe.x, z: foe.z + col.radius + foe.radius });
+          privates(sim)[sendBack](col, foe);
+          demzo.x = x;
+          const hp = demzo.hp;
+          let at = col.x;
+          for (let k = 0; k < 600 && state.projectiles.includes(col); k++) {
+            if (col.z < demzo.z) at = col.x;
+            step(sim, { 0: { ...IDLE, moveX: plays ? computeTeacherAiInput(state, 0).moveX : 0 } });
+          }
+          return { lost: hp - demzo.hp, at };
+        };
+        const { at } = pass(PLAYER_MIN_X, false);
+        const spot = Math.max(PLAYER_MIN_X, Math.min(PLAYER_MAX_X, at));
+        assert.ok(pass(spot, false).lost > 0, `${sendBack}: it burns whoever stays where it comes down`);
+        assert.equal(pass(spot, true).lost, 0, `${sendBack}: the AI steps out of its way`);
       }
     },
   ],

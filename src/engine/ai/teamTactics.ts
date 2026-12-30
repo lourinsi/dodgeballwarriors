@@ -198,7 +198,7 @@ export function mostUrgentThreat(state: Readonly<GameState>, self: Readonly<Figh
  * Patch is under us, and we are free to walk. Only then does team positioning move us (the 1v1
  * AI's dodging always comes first). `view` is our 1v1 view (its enemy skills read as the foe team's).
  * Nor while our own skill has us crawling: a walk would take most of it. A hidden eyeball only counts when we
- * kept track of it (`difficulty`), and a Hellfire flicked back at us is harmless.
+ * kept track of it (`difficulty`).
  */
 export function calmFor(
   state: Readonly<GameState>,
@@ -219,10 +219,12 @@ export function calmFor(
   }
   const wallHalf = aiCourtOf(state).halfWidth;
   for (const p of state.projectiles) {
-    if (p.ownerTeam === self.team || p.vz === 0 || p.isStuckSword || p.flickedHellfire) continue;
+    if (p.ownerTeam === self.team || p.vz === 0 || p.isStuckSword) continue;
     if (p.isInvisible === true && !eyeballKnown(view, self.team, p, STEALTH_SENSE[difficulty])) continue;
     const tta = (self.z - p.z) / p.vz;
-    if (tta <= -0.05 || tta > CALM_HORIZON_SEC) continue;
+    // (a Hellfire column is deep: on our line from its front edge until its back one is past us)
+    const deep = p.halfWidth !== undefined ? (p.radius + self.radius) / Math.abs(p.vz) : 0;
+    if (tta <= -Math.max(0.05, deep) || tta - deep > CALM_HORIZON_SEC) continue;
     if (Math.abs(ballXAfter(p, tta, 1, wallHalf) - self.x) < self.radius + (p.halfWidth ?? p.radius) + CALM_PAD) return false;
   }
   const foeTeam: Team = self.team === 0 ? 1 : 0;

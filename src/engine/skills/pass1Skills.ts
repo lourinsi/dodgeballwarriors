@@ -668,7 +668,7 @@ export function predictFlickContactSec(
   let best = Infinity;
 
   for (const p of projectiles) {
-    if (p.ownerTeam === owner.team || p.isStuckSword || p.flickedHellfire) continue;
+    if (p.ownerTeam === owner.team || p.isStuckSword) continue;
     if (p.isBurntShrapnel && p.shrapnelImmuneSlot !== undefined && p.shrapnelImmuneSlot === (owner.id ?? owner.team)) {
       continue;
     }

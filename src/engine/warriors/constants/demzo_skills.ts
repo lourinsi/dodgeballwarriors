@@ -16,7 +16,7 @@ export const SIPHON_BEAM_HEAL = 2;
 export const SIPHON_STANDARD_MAX_HP = 100;
 export const SIPHON_MAX_STACKS = 20;
 /** +10% body size and hurtbox per soul (20 souls = 3.0x) */
-export const SIPHON_GROWTH_PER_STACK = 0.12;
+export const SIPHON_GROWTH_PER_STACK = 0.10;
 /** +3% size and hitbox on ALL Demzo attacks (Ember Toss Q & Hellfire Firestorm E) per soul stack (up to 1.60x at 20 souls) */
 export const SIPHON_ATTACK_SIZE_PER_STACK = 0.03;
 /**

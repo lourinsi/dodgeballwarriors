@@ -596,6 +596,8 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
  */
 export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
   await loadTrainedWeights();
+  // The whole clock, and room for the impact freezes it stops in: a match may go all the way to time
+  const wholeMatchTicks = Math.round((MATCH_DURATION_SEC + DEATHMATCH_OVERTIME_DURATION_SEC + 10) / DT);
 
   const runDuelMatch = (
     pair: readonly [string, string],
@@ -603,7 +605,7 @@ export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
     difficulty: AiDifficulty,
     seed: number,
     deathmatch: boolean,
-    maxTicks = 5600,
+    maxTicks = wholeMatchTicks,
   ) => {
     const sim = new GameSimulation(pair, { seed, deathmatch });
     sim.reset(pair, 'playing', mode, deathmatch);
@@ -662,7 +664,7 @@ export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
     const sim2 = new GameSimulation(lineup, { seed: 505, deathmatch: true });
     sim2.reset(lineup, 'playing', mode, true);
     let ticks = 0;
-    while (sim2.getState().status === 'playing' && ticks < 5600) {
+    while (sim2.getState().status === 'playing' && ticks < wholeMatchTicks) {
       const s = sim2.getState();
       const inputs: PlayerInput[] = [0, 1, 2, 3].map((slot) => computeSlotAiInput(s, slot, DT, 'sweaty'));
       for (const inp of inputs) assert.ok(Number.isFinite(inp.moveX), '2v2 AI moveX finite');

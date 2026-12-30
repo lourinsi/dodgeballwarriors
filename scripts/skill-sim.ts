@@ -124,7 +124,8 @@ Usage: npm run skills -- [options]
 What the columns mean (per game, from the matches where nothing is switched off):
   POINTS       win rate with every skill minus win rate with this one switched off
                (same matches replayed; a draw counts as half a win). ± = one standard
-               error: about 2 reruns in 3 with another seed land within it.
+               error: about 2 reruns in 3 with another seed land within it. Gray = under
+               twice its ±: it can be noise.
   WIN%         the warrior's win rate with every skill → with this one switched off
   USES         shots thrown (Q) or casts (W / E; a toggle counts each flip; a held skill
                like the Aegis, Flick, Solar Wind or Iron Hide counts each time it goes up)
@@ -913,10 +914,10 @@ function installHooks(): void {
       return within(original, this, [gk, ...rest], { team: gk.team, slot: 'e' });
     },
   );
-  // Hellfire's burn on a fighter: Demzo's E, or the skill that parried the column back
+  // Hellfire's burn on a fighter: Demzo's E, or the skill that sent the column back (a Divine Aegis or a Flick: W)
   hook('hellfireBurnHit', (original) =>
     function (this: GameSimulation, owner: FighterState, ...rest: unknown[]) {
-      const slot: Slot = owner.warriorId === 'gods_knight' ? 'w' : 'e';
+      const slot: Slot = owner.warriorId === 'gods_knight' || owner.warriorId === 'hentopius' ? 'w' : 'e';
       return within(original, this, [owner, ...rest], { team: owner.team, slot });
     },
   );
@@ -1841,10 +1842,11 @@ function perGame(total: number, games: number, digits = 1): string {
   return Number(shown) === 0 ? dim(`<${(10 ** -digits).toFixed(digits)}`) : shown;
 }
 
-/** Win-rate points, colored: worth a lot (green), worth nothing or less (red) */
+/** Win-rate points, colored: maybe just noise, under twice its ± (gray), worth a lot (green), worth nothing or less (red) */
 function points(worth: Worth | undefined | null): string {
   if (!worth) return dim('—');
   const text = `${worth.points >= 0 ? '+' : ''}${worth.points.toFixed(0)}`;
+  if (Math.abs(worth.points) < 2 * worth.error) return dim(text);
   if (worth.points >= 15) return green(text);
   if (worth.points <= 0) return red(text);
   return text;
@@ -2114,7 +2116,7 @@ function printReport(
     console.log(
       dim(
         '  POINTS = win rate with every skill minus with this one switched off (same matches replayed).\n' +
-          '  ± = one standard error: a gap smaller than about twice it can be noise (add games with -n).',
+          '  ± = one standard error: a gap smaller than about twice it (gray) can be noise (add games with -n).',
       ),
     );
   }

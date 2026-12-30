@@ -23,6 +23,7 @@ import { isWarriorId } from '../engine/warriors/registry';
  * through a Bone Wall, which counts as one of the 2 guards that absorb it or a Sacred Sword;
  * 32: the Witch's Ritual drains WITCH_RITUAL_FIRST_TICK_SEC after every step into the circle (same shape, but older
  * peers would wait a full WITCH_RITUAL_DRAIN_SEC);
+ * 34: a Flicked Hellfire column flies home live, burning whoever threw it (projectiles dropped flickedHellfire);
  * 30: 2-warrior mechanics & balance pass — Skelly Belly Direct-Hit Hunter (direct enemy fighter Q
  * hits hop ~0.7u off-lane and spawn a hunting 1st-life Q skeleton: `Skeleton.hunter`,
  * `SkeletonBallBounce.hunter`); Sun `SUNRAY_STEER_SPEED` reverted to 5.0, split counter-orb damage
@@ -57,6 +58,7 @@ import { isWarriorId } from '../engine/warriors/registry';
  * 18: Boar fighters gained boarArmorBonus, his extra armor in a 2v2 or in Classic;
  * 17: fighters dropped rageHeldSlow / rageHeldStagger, a Rage or Cat Leap ending temporary slows for good;
  * 16: fighters gained inHellfire and hellfireBurnKind, Hellfire burning on for a while after a fighter leaves it;
+ * 33: every E starts a match on START_ULT_COOLDOWN_SEC
  * 15: snapshots gained mudPuddles, fighters inMudPuddle, inkSlowHeld, rageHeldSlow and rageHeldStagger, projectiles leavesMud and events 'mud_puddle' and
  * 'shield_deflect' `by`, Boar's Mud Puddles and his Rage dashes parrying;
  * 14: Requiem's one spawner, fighters swapping yarnPatchRequiemTimer / yarnPatchRequiemSide for
@@ -74,7 +76,7 @@ import { isWarriorId } from '../engine/warriors/registry';
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 32;
+export const NET_PROTOCOL_VERSION = 34;
 
 // ------------------------------------------------------------------ timing
 

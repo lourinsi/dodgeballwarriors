@@ -23,7 +23,7 @@ export const GK_SWORD_STICK_Z = 6.5;
  * ...and stays planted this long (2v2: under a Skelly Belly teammate's Requiem it pops his Skeletons
  * meanwhile, as his Bone Walls do, every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC: skelly_belly_skills.ts)
  */
-export const GK_SWORD_GROUND_SEC = 1.65;
+export const GK_SWORD_GROUND_SEC = 1.5;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
 export const GK_AEGIS_COOLDOWN_SEC = 5.0;
@@ -64,7 +64,7 @@ export const GK_PARRY_SWING_SEC = 0.32;
 
 /** E God's Hand: the cooldown starts on the cast, so this is also the whole cycle from one cast to the next */
 export const GODS_HAND_COOLDOWN_SEC = 5.0;
-export const GODS_HAND_DAMAGE = 12;
+export const GODS_HAND_DAMAGE = 10;
 /** On hit: true stun locking both movement and abilities for this long (also interrupts channels) */
 export const GODS_HAND_STUN_SEC = 1.5;
 export const GODS_HAND_STUN_ENABLED = true;

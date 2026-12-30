@@ -36,17 +36,17 @@ export const WINION_EYEBALL_STEALTH_SEC = 1.0;
 export const WINION_EYEBALL_REVEAL_DIST = 3.0;
 
 /** E Cursed Ritual Circle */
-export const WITCH_RITUAL_COOLDOWN_SEC = 6.0;
+export const WITCH_RITUAL_COOLDOWN_SEC = 7.0;
 export const WITCH_RITUAL_DURATION_SEC = 4.0;
 export const WITCH_RITUAL_CIRCLE_WIDTH_FRAC = 0.35;
 /** 50% CDR while Ritual is active (cooldownMultiplier = 0.5 -> 2.0x cooldown tick speed) */
 export const WITCH_RITUAL_COOLDOWN_MULT = 0.5;
 export const WITCH_RITUAL_CD_SPEED_MULT = 1 / WITCH_RITUAL_COOLDOWN_MULT;
 /** The first ritual tick: the drain comes this soon after stepping into the circle, every time (the cast counts as one) */
-export const WITCH_RITUAL_FIRST_TICK_SEC = 0.5;
+export const WITCH_RITUAL_FIRST_TICK_SEC = 0.25;
 /** ...and then this often while inside */
-export const WITCH_RITUAL_DRAIN_SEC = 1;
-export const WITCH_RITUAL_DRAIN_HP = 1;
+export const WITCH_RITUAL_DRAIN_SEC = 1.5;
+export const WITCH_RITUAL_DRAIN_HP = 2;
 
 /**
  * The drain clock (seconds counted toward the next drain, which comes at WITCH_RITUAL_DRAIN_SEC) as someone steps

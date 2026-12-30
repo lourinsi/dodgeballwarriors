@@ -750,8 +750,6 @@ export interface Projectile {
   tickTimer?: number;
   /** Uses the target's shared Hellfire tick instead of its own */
   burnShared?: boolean;
-  /** Hentopius Flick: the flicker has already been burned; the returned column is harmless on contact */
-  flickedHellfire?: boolean;
   /** Solar Wind: speed when the field caught it (restored on leaving it), and the side it curves to */
   windBaseSpeed?: number;
   windSide?: -1 | 1;

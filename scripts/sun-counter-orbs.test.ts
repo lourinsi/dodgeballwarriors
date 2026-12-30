@@ -686,7 +686,6 @@ export function verifySunCounterOrbs(): string {
   assert.equal(BONE_WALL_EXPIRE_SPAWN_SKELETONS, 2, 'Natural Bone Wall expiration spawns 2 skeletons');
   assert.equal(HELLFIRE_BASE_SIZE_MULT, 0.9, 'Hellfire base size nerfed to 0.90x');
   assert.equal(SIPHON_ATTACK_SIZE_PER_STACK, 0.03, 'Soul Siphon grants +3% attack size per stack');
-  assert.equal(SIPHON_GROWTH_PER_STACK, 0.12, 'Soul Siphon body growth rate is 12% per stack');
   assert.equal(HELLFIRE_TICK_DAMAGE, 5, 'Hellfire tick damage unchanged (5)');
   assert.equal(HELLFIRE_TICK_SEC, 0.25, 'Hellfire tick interval unchanged (0.25s)');
 

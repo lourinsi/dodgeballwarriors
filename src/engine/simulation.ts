@@ -11,6 +11,7 @@ import {
   TAUNT_DURATION_SEC,
   COUNTDOWN_SEC,
   FIRST_ATTACK_DELAY_SEC,
+  START_ULT_COOLDOWN_SEC,
   FIGHTER_RADIUS,
   HIT_FLASH_DURATION_SEC,
   HITSTOP_HIT_SEC,
@@ -595,7 +596,7 @@ function createInitialFighter(
     attackInterval: warrior.attackInterval,
     burstShotsRemaining: 0,
     burstDelayTimer: 0,
-    ultCooldown: 0,
+    ultCooldown: START_ULT_COOLDOWN_SEC,
     ultMaxCooldown: warrior.ultimate.maxCooldown,
     hitFlashTimer: 0,
     throwAnimTimer: 0,
@@ -4750,7 +4751,8 @@ export class GameSimulation {
    * `TENTACLE_DEFLECT_SPEED_MULT` faster and `FLICK_SIZE_MULT` larger. No homing and no side-wall
    * ricochets. Requiem's boost leaves it at once (clearRequiemBoost), so it goes back as fast as it would
    * have unboosted, and is boosted there and then only if it now flies for a side with Requiem ON (2v2: an
-   * enemy shot Skelly Belly's teammate Flicks onto his side). Hooked by `scripts/skill-sim.ts`.
+   * enemy shot Skelly Belly's teammate Flicks onto his side). A Hellfire column burns him for the touch, then
+   * flies home as live as a parried one, burning whoever threw it. Hooked by `scripts/skill-sim.ts`.
    */
   private flickProjectile(proj: Projectile, hen: FighterState, entity?: SkillEntity): void {
     this.touchHellfire(hen, proj);
@@ -4790,12 +4792,8 @@ export class GameSimulation {
     proj.flickBounces = 0;
     proj.noWallBounce = true;
     proj.flickedAt = proj.age;
-    if (proj.visualType === 'demzo_hellfire') {
-      proj.burnShared = undefined;
-      proj.flickedHellfire = true;
-    } else if (proj.tickTimer !== undefined) {
-      proj.tickTimer = 0;
-    }
+    if (proj.tickTimer !== undefined) proj.tickTimer = 0;
+    if (proj.wallTickTimer !== undefined) proj.wallTickTimer = 0;
     if (proj.isSword) {
       // A fresh throw, back the other way: its plant and its full first hit are ahead of it again
       proj.remainingPlants = 1;
@@ -5326,8 +5324,7 @@ export class GameSimulation {
    * updateHellfireSpread), so it still widens to its full shape if it gets through;
    * planted swords are not flying and stay put. Everything inside also shrinks, and burns up
    * past the burn threshold: returns true then (the caller drops it; a Skeleton Ball's Skeleton
-   * pops out there, and a Requiem-boosted shot's Skeleton too). A Flicked Hellfire column is
-   * harmless, so it neither sets the wind off nor is caught by it.
+   * pops out there, and a Requiem-boosted shot's Skeleton too).
    */
   private applySolarWind(proj: Projectile, dt: number): boolean {
     if (proj.isBurntShrapnel) {
@@ -5345,7 +5342,7 @@ export class GameSimulation {
       return false;
     }
     const sun = this.state.fighters.length > 2 ? this.solarWindSunFor(proj) : this.state.fighters[proj.ownerTeam === 0 ? 1 : 0];
-    if (!sun || !sun.sunWindArmed || sun.hp <= 0 || proj.isStuckSword || proj.flickedHellfire) {
+    if (!sun || !sun.sunWindArmed || sun.hp <= 0 || proj.isStuckSword) {
       this.releaseFromWind(proj);
       return false;
     }
@@ -6854,9 +6851,6 @@ export class GameSimulation {
       const abilityId = getAbilityId(proj);
       const isHellfire = abilityId === 'hellfire';
       const isSword = abilityId === 'gk_sword';
-      // A Flicked Hellfire column burned its flicker and is spent: it flies back through Bone Walls,
-      // Skeletons and Winions without touching any of them, as it does over Skull Markers
-      const harmless = proj.flickedHellfire === true;
 
       if (proj.isStealthEyeball) this.updateEyeballStealth(proj, target, dt);
 
@@ -6864,7 +6858,7 @@ export class GameSimulation {
       const isBigShot = isSword || (!isHellfire && (proj.isUltimate === true || proj.winionTough === true));
       let blockingWall: BoneWall | null = null;
       let wallStopsProjectile = false;
-      if (!harmless && !proj.isStuckSword && proj.stuckWallId === undefined) {
+      if (!proj.isStuckSword && proj.stuckWallId === undefined) {
         for (const bw of this.state.boneWalls) {
           if (!bw.active || bw.ownerTeam !== targetTeam || proj.boneWallPassedId === bw.id) continue;
           const projHalfW = proj.halfWidth ?? proj.radius;
@@ -6891,7 +6885,7 @@ export class GameSimulation {
       const travelDirZ = Math.sign(proj.vz);
       if (!proj.isBurntShrapnel) {
         for (const skel of this.state.skeletons) {
-          if (harmless || !skel.active || skel.ownerTeam !== targetTeam) continue;
+          if (!skel.active || skel.ownerTeam !== targetTeam) continue;
           if (blockingWall && wallStopsProjectile && travelDirZ !== 0 && (skel.z - blockingWall.z) * travelDirZ > 0.05) {
             continue;
           }
@@ -7032,7 +7026,7 @@ export class GameSimulation {
       // touch and fly straight on; mitigation hooks enforce centralized damage/size reduction immunities.
       let absorbed = false;
       for (const guard of this.state.winions) {
-        if (harmless || !guard.active || guard.ownerTeam !== targetTeam) continue;
+        if (!guard.active || guard.ownerTeam !== targetTeam) continue;
         if (!this.projectileTouches(proj, guard.x, guard.z, guard.radius)) continue;
         if (proj.isBurntShrapnel) {
           // Kit-economy guardrail: shrapnel crumbles harmlessly against non-reflect blockers without killing Mr. Eyeball
@@ -7117,7 +7111,7 @@ export class GameSimulation {
   //     if (!ball.isSkeletonBall || burst?.has(ball)) continue;
   //     for (const other of list) {
   //       if (other === ball || other.ownerTeam === ball.ownerTeam || burst?.has(other)) continue;
-  //       if (other.isStuckSword || other.stuckWallId !== undefined || other.flickedHellfire) continue;
+  //       if (other.isStuckSword || other.stuckWallId !== undefined) continue;
   //       if (!this.projectileTouches(other, ball.x, ball.z, ball.radius)) continue;
   //       burst ??= new Set<Projectile>();
   //       burst.add(ball);
@@ -7221,17 +7215,8 @@ export class GameSimulation {
       return 'none';
     }
 
-    // Flicking Hellfire burns its reflector caster; its returned column does not damage Demzo on impact.
-    // (It ends there: Requiem pays out on it if it flies for a Skelly Belly's side by now.)
-    if (proj.flickedHellfire && (overlapsWarrior || hitsBlocker || hitsReflector)) {
-      if (overlapsWarrior && !targetInvuln) {
-        this.endRequiemShot(proj, 'hit', proj.x, proj.z);
-        return 'dropped';
-      }
-    }
-
     // Active `reflector` SkillEntity (Flick): bat the first flying projectile at the opponent
-    if (hitsReflector && reflectorEntity && !proj.flickedHellfire && !isReflectImmune(proj)) {
+    if (hitsReflector && reflectorEntity && !isReflectImmune(proj)) {
       const projKey = `proj:${proj.id}`;
       if (!reflectorEntity.hitTargetIds.has(projKey) && this.hitGuard.tryAcquire(this.state.tick, proj.id, reflectorEntity.id, 'reflect')) {
         reflectorEntity.hitTargetIds.add(projKey);
@@ -7246,7 +7231,7 @@ export class GameSimulation {
     }
 
     // Active `blocker` SkillEntity (Divine Aegis): parry the projectile (including Hellfire columns) diagonally across the court
-    if (hitsBlocker && blockerEntity && !proj.unblockableByShield && !proj.flickedHellfire) {
+    if (hitsBlocker && blockerEntity && !proj.unblockableByShield) {
       const projKey = `proj:${proj.id}`;
       if (!blockerEntity.hitTargetIds.has(projKey) && this.hitGuard.tryAcquire(this.state.tick, proj.id, blockerEntity.id, 'block')) {
         blockerEntity.hitTargetIds.add(projKey);
@@ -7271,7 +7256,7 @@ export class GameSimulation {
 
     // A Boar on his Rage dash runs into it: parried as a Divine Aegis would (whatever that cannot parry,
     // or a shot already spent on his teammate this tick, only misses him), every one he meets
-    if (isBoarRageDashing(target) && !spent && !proj.isStuckSword && !proj.unblockableByShield && !proj.flickedHellfire) {
+    if (isBoarRageDashing(target) && !spent && !proj.isStuckSword && !proj.unblockableByShield) {
       this.rageParryProjectile(proj, target);
       this.noteRageParry(target, proj.x, proj.z);
       return 'kept';
@@ -7288,11 +7273,6 @@ export class GameSimulation {
         this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
       }
       return 'dodged';
-    }
-
-    if (proj.flickedHellfire) {
-      this.endRequiemShot(proj, 'hit', proj.x, proj.z);
-      return 'dropped';
     }
 
     const attacker = this.state.fighters[ownerSlotOf(proj)];
@@ -8049,7 +8029,7 @@ export class GameSimulation {
       // Check continuous exposure to any enemy Hellfire column (single-tick guarded per skull)
       let exposedToHellfire = false;
       for (const proj of this.state.projectiles) {
-        if (proj.ownerTeam === sk.ownerTeam || proj.flickedHellfire) continue;
+        if (proj.ownerTeam === sk.ownerTeam) continue;
         if (getAbilityId(proj) !== 'hellfire') continue;
         if (this.projectileTouches(proj, sk.x, sk.z, SKULL_RADIUS)) {
           exposedToHellfire = true;

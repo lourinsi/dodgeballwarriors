@@ -685,8 +685,7 @@ function scriptedAiInputRaw(
   // out of mind until it pops back, and then it is a surprise (tune.stealth).
   const followed = (p: Readonly<Projectile>) =>
     eyeballFollowed(state, aiTeam, p, tune.stealth, tickNoise(p.id, 233));
-  // (nor is a Hellfire of ours they flicked back a threat: it is harmless)
-  const inView = (p: Readonly<Projectile>) => !p.flickedHellfire && stealthInView(p, followed(p), tune.stealth);
+  const inView = (p: Readonly<Projectile>) => stealthInView(p, followed(p), tune.stealth);
 
   // Demzo gulping Sunray: locked in place and channeling until the beam ends or is interrupted
   if (ai.demzoGulpingSunray) {
@@ -1025,6 +1024,7 @@ function scriptedAiInputRaw(
   const isSkelly = warriorId === 'skelly_belly';
   const skellySkulls = isSkelly ? aiHud.skullCount : 0;
   // Skulls ready to raise right now (buried): a Requiem needs REQUIEM_PAYOFF_SKULLS of them, or a wall of his
+  // and REQUIEM_WALL_MIN_SKULLS
   const skellyRevivable = isSkelly ? revivableSkulls(state, aiTeam) : 0;
   const skellyHunters = isSkelly && huntersOut(state, aiTeam);
   const skellyArmy = requiemArmyAt(ai.hp, tune.requiemArmy);
@@ -1056,6 +1056,7 @@ function scriptedAiInputRaw(
       skellyExpiry,
       ai.x,
       skellyRevivable,
+      aiHud.wDisabled,
     );
 
   // Demzo vs Sun: Soul Siphon is the answer to Sunray (it gulps the whole beam: no damage,
@@ -1742,7 +1743,7 @@ function scriptedAiInputRaw(
         state.tick > 24;
       const ownHellfireActive =
         warriorId === 'demzo' &&
-        state.projectiles.some((p) => p.ownerTeam === aiTeam && p.burnShared === true && !p.flickedHellfire);
+        state.projectiles.some((p) => p.ownerTeam === aiTeam && p.burnShared === true);
       if (throwReady || ownHellfireActive) {
         // Step into the opponent's lane before taking the next manual throw (or while pinching a Hellfire gap),
         // instead of spending pressure shots from a bad angle.
@@ -2203,7 +2204,7 @@ function scriptedAiInputRaw(
           (inBeam && opponent.sunrayPushTimer <= 0) ||
           (!fireSheltered &&
             (opponent.demzoHellfireCastTimer > 0 ||
-              state.projectiles.some((p) => p.ownerTeam !== aiTeam && p.burnShared === true && !p.flickedHellfire)));
+              state.projectiles.some((p) => p.ownerTeam !== aiTeam && p.burnShared === true)));
         // Lane attacks that ignore the Winion: Tentacle Slap and God's Hand
         const laneSkillActive = foeSlap !== null || foeCastLock || foeHandPending || foeCanceler !== null;
         const laneSkillReady =
@@ -2234,8 +2235,8 @@ function scriptedAiInputRaw(
         // hands (no Skeleton Ball or Bone Wall while it plays, nor for REQUIEM_QW_UNLOCK_SEC
         // after). So it only goes on when it pays, the same in Auto and Classic: right after a
         // Bone Wall of his rises in his lane (Auto raises it on its own once W is ready; Classic
-        // presses W below), which pops a Skeleton every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC while
-        // it plays and guards the crawl; or, with no wall, once tune.requiemArmy skulls lie on the
+        // presses W below) with a skull ready to raise (REQUIEM_WALL_MIN_SKULLS), which pops a Skeleton
+        // every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC while it plays and guards the crawl; or, with no wall, once tune.requiemArmy skulls lie on the
         // field (REQUIEM_LOW_HP_ARMY once he is low on HP) and the clock or a skull about to time out
         // calls them now. One or two skulls never do, expiring or not: he keeps dodging and throwing
         // Skeleton Balls instead. It stays on while it pays (a skull to raise, or his wall standing),

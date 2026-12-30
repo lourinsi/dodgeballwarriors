@@ -107,6 +107,8 @@ export const MATCH_DURATION_SEC = 60;
 /** 3 -> 2 -> 1 -> FIGHT! (each beat = COUNTDOWN_SEC / 3) */
 export const COUNTDOWN_SEC = 2.4;
 
+/** Every E (ultimate) starts a match on this cooldown */
+export const START_ULT_COOLDOWN_SEC = 2.0;
 /** First auto-attack (Q) lands this long after FIGHT! */
 export const FIRST_ATTACK_DELAY_SEC = 0.45;
 /** First auto-cast W (Standard mode) comes this long after FIGHT! */

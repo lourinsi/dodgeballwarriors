@@ -76,6 +76,7 @@ import {
   SIPHON_RANGE,
 } from '../src/engine/warriors/constants/demzo_skills';
 import {
+  REQUIEM_WALL_MIN_SKULLS,
   requiemWorthKeeping,
   requiemWorthStarting,
   sunrayBlockerWillExpireBeforeBreak,
@@ -4046,7 +4047,7 @@ function verifySkeletonMrEyeballLatch(): string {
 
 /**
  * 19. Requiem AI: it goes on only when it pays (3+ skulls ready to raise, or a wall of his standing in
- *     his lane with time left to pop), never for one or two expiring skulls, and goes off once nothing
+ *     his lane with time left to pop and REQUIEM_WALL_MIN_SKULLS ready to raise), never for one or two expiring skulls, and goes off once nothing
  *     is left for it (no skull, no wall of his: his skeletons alone never keep it on).
  */
 function verifyRequiemAiPayoff(): string {
@@ -4081,11 +4082,15 @@ function verifyRequiemAiPayoff(): string {
   // Three ready to raise, about to time out: yes; three on the field but one still burying: not yet
   assert.equal(requiemWorthStarting(3, false, 100, null, 8, 0.2, 0, 3), true, '3 expiring skulls: Requiem');
   assert.equal(requiemWorthStarting(3, false, 100, null, 8, 0.2, 0, 2), false, 'Only 2 ready: not yet');
-  // A wall of his in his lane with pops left pays on its own; out of its lane, about to fall or broken, not
-  assert.equal(requiemWorthStarting(0, false, 100, wall(), 8, Infinity, 0, 0), true, 'A fresh wall pays');
-  assert.equal(requiemWorthStarting(0, false, 100, wall(), 8, Infinity, 2, 0), false, 'Not out of its lane');
-  assert.equal(requiemWorthStarting(0, false, 100, wall({ age: 2.5 }), 8, Infinity, 0, 0), false, 'Not with one pop left');
-  assert.equal(requiemWorthStarting(0, false, 100, wall({ hitsLeft: 0 }), 8, Infinity, 0, 0), false, 'Not a broken wall');
+  // A wall of his in his lane with pops left pays once enough skulls lie ready beside it, never with one too few
+  // (one still burying counts for nothing); out of its lane, about to fall or broken, not
+  const few = REQUIEM_WALL_MIN_SKULLS;
+  assert.equal(requiemWorthStarting(few, false, 100, wall(), 8, Infinity, 0, few), true, 'A fresh wall and a ready skull pay');
+  assert.equal(requiemWorthStarting(few - 1, false, 100, wall(), 8, Infinity, 0, few - 1), false, 'A fresh wall alone does not');
+  assert.equal(requiemWorthStarting(few, false, 100, wall(), 8, Infinity, 0, few - 1), false, 'Nor with the skull still burying');
+  assert.equal(requiemWorthStarting(few, false, 100, wall(), 8, Infinity, 2, few), false, 'Not out of its lane');
+  assert.equal(requiemWorthStarting(few, false, 100, wall({ age: 2.5 }), 8, Infinity, 0, few), false, 'Not with one pop left');
+  assert.equal(requiemWorthStarting(few, false, 100, wall({ hitsLeft: 0 }), 8, Infinity, 0, few), false, 'Not a broken wall');
   // The army behind no wall still waits (as before)
   assert.equal(requiemWorthStarting(8, false, 100, null, 8, Infinity, 0, 8), false, 'Army, no wall, no hurry: wait');
   // Kept on while it pays (a skull to raise, his wall standing), off once neither is: it takes no skeleton

@@ -2434,7 +2434,7 @@ export function attacksAt(state: Readonly<GameState>, team: Team): number {
   const lineZ = state.fighters[team].z;
   let n = 0;
   for (const p of state.projectiles) {
-    if (p.ownerTeam === team || p.vz === 0 || p.isStuckSword || p.flickedHellfire) continue;
+    if (p.ownerTeam === team || p.vz === 0 || p.isStuckSword) continue;
     if ((lineZ - p.z) / p.vz > 0) n += 1;
   }
   return n;
@@ -3058,7 +3058,8 @@ export function skeletonEscapeX(
 // (Skeleton Balls on cooldown while he dodges, and he hides behind the Bone Wall whenever it
 // stands; the wall goes up whenever W is ready, as Auto casts it). It only goes on when it pays:
 // a Bone Wall of his standing in his lane (it pops a Skeleton every
-// REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC while it plays, and covers the crawl), or REQUIEM_PAYOFF_SKULLS
+// REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC while it plays, and covers the crawl) with REQUIEM_WALL_MIN_SKULLS
+// skulls ready to raise beside it, or REQUIEM_PAYOFF_SKULLS
 // skulls ready to raise once the army is there (or the clock, or a skull timing out, calls it).
 // One or two skulls never do, about to time out or not: they are not worth the crawl and the tied
 // hands. Once on, it plays while it pays (skulls left to raise, or a wall of his standing):
@@ -3088,6 +3089,11 @@ export const REQUIEM_RESUME_SKULLS = 2;
 export const REQUIEM_PAYOFF_SKULLS = 3;
 /** A Bone Wall of his pays for a Requiem while it stands long enough for this many of its pops */
 export const REQUIEM_WALL_PAYOFF_POPS = 2;
+/**
+ * ...and only with at least this many skulls ready to raise (buried, see revivableSkulls) beside it: the wall
+ * goes down on its first hit, often before its first pop, and a call with nothing to raise is then only tied hands
+ */
+export const REQUIEM_WALL_MIN_SKULLS = 1;
 /** Skulls are worth nothing at the buzzer: late in the match, raise what lies there (at least this many)... */
 export const REQUIEM_LATE_MIN_SKULLS = 2;
 /** ...once the clock is down to the raising itself plus this long (the hunters still have to walk and swing) */
@@ -3221,7 +3227,7 @@ export function requiemArmyReady(
 
 /**
  * A Requiem worth starting now: a Bone Wall of his pays for it (wallPaysRequiem: it pops Skeletons
- * while it plays and guards him through the crawl, skulls or none), or, with no such wall, the army
+ * while it plays and guards him) with REQUIEM_WALL_MIN_SKULLS ready to raise, or, with no such wall, the army
  * of skulls is ready (REQUIEM_PAYOFF_SKULLS at the very least) and the clock running out or a skull
  * about to time out calls it now. Otherwise it waits for the next wall (Auto raises it the moment W
  * is ready, Classic presses it), farming on meanwhile. `x`: where he stands (the wall's lane).
@@ -3236,14 +3242,15 @@ export function requiemWorthStarting(
   x = wall?.x ?? 0,
   revivable = skulls,
 ): boolean {
-  if (wallPaysRequiem(wall, x)) return true;
+  if (wallPaysRequiem(wall, x) && revivable >= REQUIEM_WALL_MIN_SKULLS) return true;
   if (!requiemArmyReady(skulls, hunters, timeRemaining, army, soonestExpiry, revivable)) return false;
   return requiemLate(skulls, timeRemaining) || requiemExpiring(skulls, soonestExpiry);
 }
 
 /**
  * The army is ready and W is up with no wall of his paying for the Requiem: raise the wall first,
- * then the Requiem (it only holds the call for the tick the wall takes to rise)
+ * then the Requiem (it only holds the call for the tick the wall takes to rise). `wDisabled`
+ * (FighterHud.wDisabled, a W-off replay): no wall is coming, so there is nothing to hold it for.
  */
 export function requiemWallFirst(
   skulls: number,
@@ -3255,8 +3262,10 @@ export function requiemWallFirst(
   soonestExpiry = Infinity,
   x = wall?.x ?? 0,
   revivable = skulls,
+  wDisabled = false,
 ): boolean {
   return (
+    !wDisabled &&
     wCooldown <= 0 &&
     !wallPaysRequiem(wall, x) &&
     requiemArmyReady(skulls, hunters, timeRemaining, army, soonestExpiry, revivable)
@@ -3758,7 +3767,7 @@ export function fireOnRageLine(state: Readonly<GameState>, team: Team, bodyRadiu
   const side = team === 0 ? 1 : -1;
   const reach = BOAR_RAGE_HOLD_Z + bodyRadius * BOAR_RAGE_SIZE_MULT + 0.2;
   return state.projectiles.some(
-    (p) => p.ownerTeam !== team && p.burnShared === true && !p.flickedHellfire && p.z * side < reach + p.radius,
+    (p) => p.ownerTeam !== team && p.burnShared === true && p.z * side < reach + p.radius,
   );
 }
 

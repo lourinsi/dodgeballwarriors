@@ -13,9 +13,9 @@ export const BOAR_MUD_COOLDOWN_SEC = 1.0;
  * radius of its center move at BOAR_MUD_PUDDLE_SLOW_MULT of their speed (overlapping
  * puddles never stack). The drawn puddle reads this same radius.
  */
-export const BOAR_MUD_PUDDLE_RADIUS = 1.0;
+export const BOAR_MUD_PUDDLE_RADIUS = 1.25;
 /** Each puddle dries up after this long; every raging boulder leaves its own */
-export const BOAR_MUD_PUDDLE_DURATION_SEC = 2.0;
+export const BOAR_MUD_PUDDLE_DURATION_SEC = 3.0;
 /**
  * Share of their speed enemies KEEP while standing in a puddle, so a LOWER number slows more:
  * 0.8 = 20% slower (weak), 0.5 = 50% slower, 0.2 = 80% slower (strong), 1 = no slow
@@ -25,7 +25,7 @@ export const BOAR_MUD_PUDDLE_SLOW_MULT = 0.5;
 /** W Iron Hide (toggle): the cooldown starts when it shatters */
 export const IRON_HIDE_COOLDOWN_SEC = 3.0;
 /** Armor that soaks damage (slows / interrupts still land); emptied, it shatters */
-export const IRON_HIDE_ARMOR = 13;
+export const IRON_HIDE_ARMOR = 10;
 /** Extra Iron Hide armor in a 2v2 (Auto or Classic); none in a 1v1 */
 export const BOAR_IRON_HIDE_ARMOR_BONUS = 2;
 /**
@@ -51,7 +51,7 @@ export const BOAR_RAGE_DURATION_SEC = 3.0;
  * Damage shield (HP) for the duration; Iron Hide armor, if up, soaks damage before it.
  * Breaking it ends the Rage at once: Boar charges home.
  */
-export const BOAR_RAGE_SHIELD = 17;
+export const BOAR_RAGE_SHIELD = 15;
 /** Extra Rage armor in a 2v2 (Auto or Classic); none in a 1v1 */
 export const BOAR_RAGE_ARMOR_BONUS = 3;
 /**
@@ -67,7 +67,7 @@ export const BOAR_RAGE_SWELL_AFTER_SEC = 2.0;
 /** ...waddling at this many times his speed for as long (0.5 = half speed; any slow on him works on top) */
 export const BOAR_RAGE_SWELL_MOVE_SPEED_MULT = 0.5;
 /** Dash speed to the midline and back (immune to damage, slows and knockbacks while dashing) */
-export const BOAR_RAGE_DASH_SPEED = 16;
+export const BOAR_RAGE_DASH_SPEED = 14;
 /**
  * While dashing (to the midline and back home, not while holding) he parries every enemy attack he
  * runs into, with no limit on how many: shots fly back for his side at this many times their speed...

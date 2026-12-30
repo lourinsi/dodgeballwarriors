@@ -104,12 +104,9 @@ export function hasQuickSteppedShot(
   return p.quickSteppedBy === fighterId || p.quickSteppedBy2 === fighterId;
 }
 
-/**
- * An enemy shot Quick Step steps out of: every one but an unblockable shot (which still hits) and a
- * flicked Hellfire column (harmless on contact)
- */
-export function quickStepDodgesShot(p: Readonly<Pick<Projectile, 'unblockableByShield' | 'flickedHellfire'>>): boolean {
-  return p.unblockableByShield !== true && p.flickedHellfire !== true;
+/** An enemy shot Quick Step steps out of: every one but an unblockable shot (which still hits) */
+export function quickStepDodgesShot(p: Readonly<Pick<Projectile, 'unblockableByShield'>>): boolean {
+  return p.unblockableByShield !== true;
 }
 
 /**

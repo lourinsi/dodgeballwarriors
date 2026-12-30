@@ -684,10 +684,10 @@ export function installReportHooks(): void {
       },
     );
   }
-  // Hellfire's burn on a fighter: Demzo's E, or the skill that parried the column back
+  // Hellfire's burn on a fighter: Demzo's E, or the skill that sent the column back (a Divine Aegis or a Flick: W)
   hook('hellfireBurnHit', (original) =>
     function (this: GameSimulation, owner: FighterState, ...rest: unknown[]) {
-      const skill: Slot = owner.warriorId === 'gods_knight' ? 'w' : 'e';
+      const skill: Slot = owner.warriorId === 'gods_knight' || owner.warriorId === 'hentopius' ? 'w' : 'e';
       return castWithin(original, this, [owner, ...rest], { slot: owner.id, skill });
     },
   );
