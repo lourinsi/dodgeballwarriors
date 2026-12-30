@@ -124,6 +124,7 @@ import {
   SOLAR_WIND_BURN_SIZE,
   SOLAR_WIND_RADIUS,
   SOLAR_WIND_SHRINK_MULT,
+  SOLAR_WIND_SHRINK_SEC,
   SOLAR_WIND_SPEED_MULT,
   SUNRAY_COOLDOWN_SEC,
   SUNRAY_DURATION_SEC,
@@ -3699,7 +3700,6 @@ function verifyRequiemHellfireGrowth(): string {
   const GROW_HW = HELLFIRE_END_HALF_WIDTH - HELLFIRE_START_HALF_WIDTH;
   const TOGGLE_ON = 60;
   const TOGGLE_OFF = 150;
-  const WIND_STEPS = 45;
   type Mode = 'normal' | 'requiem' | 'wind' | 'toggle';
   interface Sample {
     step: number;
@@ -3748,9 +3748,11 @@ function verifyRequiemHellfireGrowth(): string {
     const samples = cols.map((c) => [sampleOf(c, 0, `${mode} lane ${c.spreadLane} (cast)`)]);
     const side = cols[2];
     let caughtAt = -1;
+    // How long the wind holds it: up to 45 steps, but over just before the shrink that would burn it up
+    let windSteps = 45;
     for (let step = 1; step < 1200 && cols.some((c) => alive(sim, c)); step++) {
       if (mode === 'toggle' && (step === TOGGLE_ON || step === TOGGLE_OFF)) sim.toggleSkellyRequiem(skelly);
-      if (mode === 'wind' && caughtAt >= 0 && step === caughtAt + WIND_STEPS) scenarioPrivates(sim).endSolarWind(sun);
+      if (mode === 'wind' && caughtAt >= 0 && step === caughtAt + windSteps) scenarioPrivates(sim).endSolarWind(sun);
       stepTicks(sim, 1);
       cols.forEach((c, k) => {
         if (!alive(sim, c)) return;
@@ -3760,7 +3762,12 @@ function verifyRequiemHellfireGrowth(): string {
         assert.ok(s.t >= last.t, `${mode}: its progress never goes back (step ${step})`);
         samples[k].push(s);
       });
-      if (mode === 'wind' && caughtAt < 0 && side.windBaseSpeed !== undefined) caughtAt = step;
+      if (mode === 'wind' && caughtAt < 0 && side.windBaseSpeed !== undefined) {
+        caughtAt = step;
+        const burnsAt = Math.ceil(Math.log(SOLAR_WIND_BURN_SIZE / (side.halfWidth ?? 0)) / Math.log(SOLAR_WIND_SHRINK_MULT));
+        assert.ok(burnsAt >= 2, `The side column is wide enough to outlast one shrink (it burns at shrink ${burnsAt})`);
+        windSteps = Math.min(windSteps, Math.round((burnsAt * SOLAR_WIND_SHRINK_SEC) / DT) - 2);
+      }
     }
     assert.ok(cols.every((c) => !alive(sim, c)), `${mode}: every column flew out`);
     if (mode === 'wind') assert.ok(caughtAt > 0, 'The Solar Wind caught the side column');
@@ -3776,7 +3783,7 @@ function verifyRequiemHellfireGrowth(): string {
         close(s.hw / s.size, HELLFIRE_END_HALF_WIDTH, `${mode} lane ${lane}: exactly HELLFIRE_END_HALF_WIDTH at t = 1 (its shrink aside)`);
       }
     });
-    return { samples, fullAt, span, caughtAt };
+    return { samples, fullAt, span, windSteps };
   };
 
   const normal = run('normal');
@@ -3842,7 +3849,7 @@ function verifyRequiemHellfireGrowth(): string {
   {
     const sideCol = windy.samples[2];
     const inWind = sideCol.filter((s) => s.inWind);
-    assert.ok(inWind.length >= WIND_STEPS - 1, `In the wind for ${inWind.length} steps`);
+    assert.ok(inWind.length >= windy.windSteps - 1, `In the wind for ${inWind.length} steps`);
     const t0 = inWind[0].t;
     assert.ok(t0 > 0.2 && t0 < 0.6, `Caught mid-court (t = ${t0.toFixed(3)})`);
     for (let k = 1; k < inWind.length; k++) {
@@ -3854,7 +3861,7 @@ function verifyRequiemHellfireGrowth(): string {
     const lastIn = inWind[inWind.length - 1];
     assert.ok(lastIn.off > first.off, `Its fan still spreads in the wind (${first.off.toFixed(3)} -> ${lastIn.off.toFixed(3)})`);
     assert.ok(lastIn.size < 1, 'and the wind shrank it');
-    assert.ok(W > N + WIND_STEPS / 2, `Solar Wind: fully spread later (${W} vs ${N})`);
+    assert.ok(W > N + windy.windSteps / 2, `Solar Wind: fully spread later (${W} vs ${N})`);
   }
   return `Hellfire spreads by progress: fully spread at step ${N} Normal, ${R} Requiem (/${M}), ${T} toggled mid-flight (no jump), ${W} through a Solar Wind (its fan still spreading); exactly START at t = 0 and END at t = 1, never past`;
 }
@@ -7847,8 +7854,8 @@ export function verifyBoarMudPuddle(): string {
     close(puddlesOf(sim)[0].z, -3, 'Where the second stopped it');
   }
   for (const share of [0.5, 1]) {
-    // A 1-hit Bone Wall absorbs any non-exempt boulder regardless of damage (even whole 18-dmg Rage Mud):
-    // it breaks on contact and stops the boulder at its face, leaving the Mud Puddle there.
+    // A 1-hit Bone Wall breaks on contact and the boulder flies on, whatever its damage: no puddle there. One worn
+    // down by a guard before it is stopped at its face, leaving the Mud Puddle there.
     const { sim, f } = duelRig(['boar', 'skelly_belly']);
     assert.ok(sim.summonBoneWall(f[1]), 'His Bone Wall');
     const wall = sim.getState().boneWalls.find((w) => w.active)!;
@@ -7856,12 +7863,15 @@ export function verifyBoarMudPuddle(): string {
     const boulder = throwRageMud(sim, f[0]);
     f[1].x = wall.x > 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
     boulder.damage *= share;
+    if (share < 1) boulder.winionsDestroyed = 1;
+    const stops = wall.hitsLeft > 1 || share < 1;
     const holds = wall.hitsLeft > 1;
     const face = wall.z + wall.halfDepth;
     stepUntil(sim, 240, () => !alive(sim, boulder));
     assert.equal(wall.active, holds, holds ? 'The bones held' : 'Smashed');
     assert.equal(puddlesOf(sim).length, 1, 'One puddle either way');
-    close(puddlesOf(sim)[0].z, face, 'On the face that stopped it');
+    if (stops) close(puddlesOf(sim)[0].z, face, 'On the face that stopped it');
+    else assert.ok(puddlesOf(sim)[0].z < wall.z - 1, 'Past the bones, where it ended');
   }
 
   // Never from a boulder thrown calm, on an enemy or the back wall, nor from any other warrior's ball

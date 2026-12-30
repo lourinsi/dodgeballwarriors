@@ -74,6 +74,10 @@ export function categorizeCombatEvent(event: SimEvent): TipCategory | null {
     case 'sunray_gulp_tick':
       return event.hpGained > 0 ? 'hp' : 'verbose';
 
+    // Level 2 (important) when a Fused Orb forms; Level 3 (verbose) for Solar & Burnt Orbs created
+    case 'sun_orb_created':
+      return event.origin === 'fused' ? 'important' : 'verbose';
+
     // Level 2 (important): Broken armor/shield; Level 3 (verbose): routine armor-damaged chip tick
     case 'hide_armor':
     case 'rage_shield':

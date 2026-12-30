@@ -26,7 +26,7 @@ import {
 import { aiCourtOf, courtLandmarkX } from '../court';
 import { currentMoveSpeed, isSlowed, selfCastSpeedMult } from '../movement';
 import { isBoarRageDashing, standZOf } from '../warriors/boar';
-import type { FighterState, GameState, Projectile, Team, Winion } from '../types';
+import type { FighterState, GameState, Projectile, SunOrbOrigin, Team, Winion } from '../types';
 import {
   GK_SWORD_RADIUS,
   GODS_HAND_DAMAGE,
@@ -58,9 +58,11 @@ import { SOS_CHANNEL_MAX_SEC } from '../warriors/constants/fastboy_skills';
 import { TENTACLE_SWEEP_HALF_WIDTH, TENTACLE_SWEEP_LENGTH, TENTACLE_WHIP_APEX_SEC } from '../warriors/constants/hentopius_skills';
 import {
   SOLAR_WIND_DURATION_SEC,
+  SUN_BURNT_SHRAPNEL_COUNT,
   SUN_BURNT_SHRAPNEL_RANGE,
   SUN_COUNTER_ORB_CURVE_DURATION_SEC,
   SUN_COUNTER_ORB_MAX,
+  SUN_FUSED_SHRAPNEL_COUNT,
   SUN_COUNTER_ORB_PEEL_SEC,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_DURATION_SEC,
@@ -96,6 +98,7 @@ import {
   siphonYarnCat,
 } from '../warriors/demzo';
 import { PLAYABLE_WARRIOR_IDS } from '../warriors/registry';
+import { sunCounterOrbRadius } from '../warriors/sun';
 import { closestPointOnSunray, fighterSunrayBeam, sunrayHitsBody, sunrayLaneBeam } from '../warriors/sunray';
 import { sweepReachesBehindDefense } from '../skills/pass1Skills';
 import {
@@ -165,6 +168,8 @@ import {
   plantedSwordReach,
   HERD_THROW_REACH,
   swordHerdX,
+  shotPastGuards,
+  swordThrownFrom,
   playTimeLeft,
   predictedBurntOrbSplash,
   predictedParries,
@@ -181,8 +186,8 @@ import {
   revivableSkulls,
   rootPunishHorizon,
   rootPunishIn,
-  SHRAPNEL_DODGE_COST,
   shrapnelCanReachLine,
+  shrapnelDodgeCost,
   SIPHON_BEAM_DROP_SEC,
   SIPHON_BEAM_WAIT_SEC,
   siphonReadyIn,
@@ -194,6 +199,7 @@ import {
   soonestSkullExpiry,
   slapEscapeSpot,
   slapLeapNow,
+  softWayCost,
   slapSoakedBy,
   stealthInView,
   sunrayBlockerWillExpireBeforeBreak,
@@ -209,6 +215,8 @@ import {
   uncrawledSpeed,
   wallBlocksTentacleLane,
   wallCoversRequiem,
+  windBurnedSwords,
+  windBurnsSword,
   winionGuarded,
   winsSunrayRace,
   witchRitualRestX,
@@ -227,6 +235,12 @@ import {
 
 /** Balls tracked per frame (the ones arriving first) */
 export const THREAT_SLOTS = 5;
+/**
+ * More slots behind those, for shrapnel only: room for all the chunks of two shattering counter-orbs. The dodge
+ * reading keeps out of them too (a Fused Orb and its fan alone overflow THREAT_SLOTS, and the edge of the fan was
+ * left out); the networks' own inputs stay the first THREAT_SLOTS.
+ */
+const DODGE_SLOTS = THREAT_SLOTS + 2 * Math.max(SUN_BURNT_SHRAPNEL_COUNT, SUN_FUSED_SHRAPNEL_COUNT);
 /** Winions tracked per side (the ones nearest the AI) */
 const WINION_SLOTS = 3;
 /** Balls further out than this (seconds) are not tracked yet */
@@ -322,9 +336,9 @@ const W_THREATS = 54;
  * Per ball: arrival x, time to arrival, half width, wide, damage, homing, raging boulder,
  * unblockable, special, pierce, edible, seconds it stays in its lane, burns (Hellfire), what a
  * hit costs (tactics.projectileHitCost), big shot (tactics.isBigShot), counter-orb origin
- * (+1 solar_wind_w / -1 sunray_q / 0 normal), normalized speed, normalized lateral velocity,
+ * (orbOriginCode), normalized speed, normalized lateral velocity,
  * curveball angular bend rate, remaining curve window, launch-locked curve target X,
- * Burnt Solar Orb shrapnel flag, and shrapnel remaining travel range
+ * Burnt Solar Orb / Fused Orb shrapnel flag, and shrapnel remaining travel range
  */
 const THREAT_FIELDS = 23;
 const T_BURNS = 12;
@@ -347,7 +361,7 @@ const WIN_BLOCK = 2 + WINION_SLOTS * 2;
 const WIN_X = 1;
 const WIN_SPIT = 1 + WINION_SLOTS;
 const WIN_BEAT = 1 + WINION_SLOTS * 2;
-const W_MYWIN = W_THREATS + THREAT_SLOTS * THREAT_FIELDS;
+const W_MYWIN = W_THREATS + DODGE_SLOTS * THREAT_FIELDS;
 const W_ENWIN = W_MYWIN + WIN_BLOCK;
 /** Skelly Belly: the opponent's Requiem, and their Bone Wall nearest them (x, hits left) */
 const W_EREQ = W_ENWIN + WIN_BLOCK;
@@ -407,7 +421,24 @@ const W_EWIND_BLOWING = W_ERAY_STEER + 1;
 const W_ESKELLY_BOUNCE_X = W_EWIND_BLOWING + 1;
 const W_ESKELLY_BOUNCE_TTA = W_ESKELLY_BOUNCE_X + 1;
 const W_ESKELLY_BOUNCE_HUNTER = W_ESKELLY_BOUNCE_TTA + 1;
-export const WORLD_SIZE = W_ESKELLY_BOUNCE_HUNTER + 1;
+/** Hitbox radius of the sword at W_ESWORDX (a guard or a Solar Wind may have shrunk it) */
+const W_ESWORDRAD = W_ESKELLY_BOUNCE_HUNTER + 1;
+export const WORLD_SIZE = W_ESWORDRAD + 1;
+/** A Sun counter-orb's kind as a world number: -1 sunray_q, +1 solar_wind_w, +2 fused, 0 none (not a counter-orb) */
+function orbOriginCode(origin: SunOrbOrigin | null | undefined): number {
+  if (origin === 'fused') return 2;
+  return origin === 'solar_wind_w' ? 1 : origin === 'sunray_q' ? -1 : 0;
+}
+/** ...read back */
+function orbOriginOf(code: number): SunOrbOrigin | null {
+  if (code > 1) return 'fused';
+  return code > 0 ? 'solar_wind_w' : code < 0 ? 'sunray_q' : null;
+}
+/**
+ * ...and as the net's input: a Fused Orb reads as a Burnt one ("it shatters"), as the trained nets have only
+ * ever seen -1, 0 and +1 here
+ */
+const orbOriginInput = (code: number): number => Math.min(1, code);
 /** Normalization denominator for cast-timer observation slots */
 const CAST_OBS_SCALE = 1.5;
 
@@ -438,7 +469,7 @@ export interface Perception {
   handSeen: boolean;
   /** A Speed of Sound bolt is only seen once it has flown this long (supersonic: the eye picks it up late) */
   boltLateSec: number;
-  /** This Burnt Solar Orb's on-impact shrapnel splash is anticipated before shatter (higher levels expect it; lower levels don't) */
+  /** This Burnt Solar Orb's or Fused Orb's on-impact shrapnel splash is anticipated before shatter (higher levels expect it; lower levels don't) */
   expectsSplash: (parentId: number) => boolean;
   // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted, so it can be restored):
   // /**
@@ -510,8 +541,7 @@ export function captureWorld(
   out[W_ESUN_LAUNCH_TTA] = peelRead.count > 0 ? peelRead.arrivalIn : THREAT_HORIZON_SEC;
   out[W_ESUN_LAUNCH_CURVE_RATE] = peelRead.count > 0 ? peelRead.curveRate : 0;
   out[W_ESUN_LAUNCH_CURVE_DUR] = peelRead.count > 0 ? peelRead.curveDuration : 0;
-  out[W_ESUN_LAUNCH_ORIGIN] =
-    peelRead.origin === 'solar_wind_w' ? 1 : peelRead.origin === 'sunray_q' ? -1 : 0;
+  out[W_ESUN_LAUNCH_ORIGIN] = orbOriginCode(peelRead.origin);
   out[W_ERAY_ANGLE] = ray ? Math.atan2(ray.dirX, Math.max(0.05, Math.abs(ray.dirZ))) : 0;
   out[W_ERAY_STEER] = enemy.sunrayTimer > 0 ? sunrayEffectiveSteerSpeed(state, enemy) : 0;
   // Soonest airborne enemy Skeleton Ball bounce landing in front of us (with off-lane X & hunter read)
@@ -595,6 +625,7 @@ export function captureWorld(
     if (proj.isStuckSword) {
       if (Math.abs(proj.z - me.z) < 1.4 && Math.abs(proj.x - me.x) < Math.abs(swordX - me.x)) {
         swordX = proj.x;
+        out[W_ESWORDRAD] = proj.radius;
         out[W_ESWORDHALF] = plantedSwordReach(proj, me);
         out[W_ESWORDLEFT] = proj.groundTimer ?? 0;
       }
@@ -616,6 +647,7 @@ export function captureWorld(
   scratchSeen.sort((a, b) => (me.z - a.z) / a.vz - (me.z - b.z) / b.vz);
   const guarded = winionGuarded(state, team, scratchSeen);
   for (const p of boneWallGuarded(state, team, scratchSeen)) guarded.add(p);
+  for (const p of windBurnedSwords(state, team, scratchSeen)) guarded.add(p);
   for (const parried of predictedParries(state, team)) scratchSeen.push(parried.proj);
   const predictedSplashIds = new Set<number>();
   for (const splash of predictedBurntOrbSplash(state, team)) {
@@ -627,10 +659,13 @@ export function captureWorld(
   for (const proj of scratchSeen) {
     if (guarded.has(proj)) continue;
     if (perception && proj.halfWidth === undefined && perception.missed(proj, scratchFollowed.has(proj))) continue;
-    const tta = ballArrivalSec(proj, me.z) - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
+    // (a Sacred Sword or raging boulder as our guards in its way leave it: smaller)
+    const shot = shotPastGuards(state, team, proj);
+    if (shot === null) continue;
+    const tta = ballArrivalSec(shot, me.z) - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
     if (tta <= passedAt(proj, me.radius) || tta >= THREAT_HORIZON_SEC) continue;
     // (Homing Ball, now retired, read where it is: `proj.homingPhase ? proj.x : ballXAfter(proj, tta)`)
-    const lane = sweptLane(proj, tta, me.radius, 1, wallHalf);
+    const lane = sweptLane(shot, tta, me.radius, 1, wallHalf);
     // (a hidden eyeball's landing spot is a guess from where it was last seen)
     const misread = perception
       ? perception.landError(proj.id) * (proj.isInvisible === true ? perception.stealth.hiddenMisjudge : 1)
@@ -671,10 +706,11 @@ export function captureWorld(
     out[W_SIPHONX] = NONE_X;
   }
 
-  for (let s = 0; s < THREAT_SLOTS; s++) {
+  for (let s = 0; s < DODGE_SLOTS; s++) {
     const base = W_THREATS + s * THREAT_FIELDS;
     const t = scratchThreats[s];
-    if (!t) {
+    // (real balls sort first: those past THREAT_SLOTS stay untracked, as ever)
+    if (!t || (s >= THREAT_SLOTS && t.proj.isBurntShrapnel !== true)) {
       out[base] = NONE_X;
       out[base + 1] = THREAT_HORIZON_SEC;
       continue;
@@ -697,8 +733,7 @@ export function captureWorld(
     out[base + T_BURNS] = flag(p.burnShared === true);
     out[base + T_COST] = projectileHitCost(p);
     out[base + T_BIG] = flag(isBigShot(p));
-    out[base + T_ORB_ORIGIN] =
-      p.counterOrbOrigin === 'solar_wind_w' ? 1 : p.counterOrbOrigin === 'sunray_q' ? -1 : 0;
+    out[base + T_ORB_ORIGIN] = orbOriginCode(p.counterOrbOrigin);
     out[base + T_SPEED] = Math.hypot(p.vx, p.vz) / STANDARD_ATTACK_SPEED;
     out[base + T_VX] = p.vx / STANDARD_ATTACK_SPEED;
     out[base + T_CURVE_RATE] = p.curveRate ?? 0;
@@ -923,7 +958,7 @@ function mergedLanes(
   includeShrapnel = false,
 ): number {
   scratchLanes.length = 0;
-  for (let s = 0; s < THREAT_SLOTS; s++) {
+  for (let s = 0; s < DODGE_SLOTS; s++) {
     const base = W_THREATS + s * THREAT_FIELDS;
     const arrivalX = world[base];
     if (!counted(world, base, trade) || world[base + 1] > horizon) continue;
@@ -953,7 +988,7 @@ function timedBallLanes(
   out: TimedLane[] = [],
 ): TimedLane[] {
   out.length = 0;
-  for (let s = 0; s < THREAT_SLOTS; s++) {
+  for (let s = 0; s < DODGE_SLOTS; s++) {
     const base = W_THREATS + s * THREAT_FIELDS;
     const burns = world[base + T_BURNS] > 0;
     if (!counted(world, base, trade) || (world[base + 1] > horizon && !burns)) continue;
@@ -966,10 +1001,10 @@ function timedBallLanes(
       world[base] + half,
       world[base + 1] - zPad,
       world[base + 11] + 2 * zPad,
-      (burns ? world[base + 4] : isShrapnel ? SHRAPNEL_DODGE_COST : world[base + T_COST]) + me.inkStacks,
+      (burns ? world[base + 4] : isShrapnel ? shrapnelDodgeCost(world[base + 4]) : world[base + T_COST]) + me.inkStacks,
       burns ? HELLFIRE_TICK_SEC : 0,
     );
-    // Burnt Solar Orb shrapnel chunks are soft dodge lanes: strongly avoided when a 0-hit spot exists,
+    // Burnt Solar Orb and Fused Orb shrapnel chunks are soft dodge lanes: strongly avoided when a 0-hit spot exists,
     // never causing a dodge into Sunray or 15-dmg projectiles
     if (isShrapnel) lane.soft = true;
     out.push(lane);
@@ -1012,7 +1047,7 @@ function hazardEscapeDir(state: Readonly<GameState>, team: Team, world: Float32A
   if (me.sunrayTimer > 0 || me.demzoGulpingSunray) return 0;
   const { playerMinX: lo, playerMaxX: hi } = aiCourtOf(state);
   const swordX = world[W_ESWORDX];
-  if (swordX !== NONE_X && Math.abs(swordX - me.x) < GK_SWORD_RADIUS + me.radius + 0.35) {
+  if (swordX !== NONE_X && Math.abs(swordX - me.x) < world[W_ESWORDRAD] + me.radius + 0.35) {
     return hazardStepSide(me.x, swordX, lo, hi, me.vx, currentMoveSpeed(me));
   }
   const blocker = findActiveBlockerEntity(state, team);
@@ -1312,7 +1347,7 @@ export function buildObservation(
   put(world[W_ERAY_STEER] / FIGHTER_MOVE_SPEED);
   put(clamp(world[W_ESUN_LAUNCH_CURVE_RATE] / SUN_COUNTER_ORB_CURVE_RATE_MAX, -1, 1));
   put(Math.min(1, world[W_ESUN_LAUNCH_CURVE_DUR] / SUN_COUNTER_ORB_CURVE_DURATION_SEC));
-  put(world[W_ESUN_LAUNCH_ORIGIN]);
+  put(orbOriginInput(world[W_ESUN_LAUNCH_ORIGIN]));
   // Enemy Demzo Soul Siphon scaled attack sizes (Ember Toss radius ratio & Hellfire end half-width)
   put(enemyId === 'demzo' ? demzoEmberRadius(world[W_ESTACKS]) / STANDARD_ATTACK_RADIUS : 1);
   put(enemyId === 'demzo' ? demzoHellfireDimensions(world[W_ESTACKS]).endHalfWidth : 0);
@@ -1343,7 +1378,7 @@ export function buildObservation(
     put(world[base + T_BURNS]);
     put(Math.min(2, world[base + T_COST] / 30));
     put(world[base + T_BIG]);
-    put(world[base + T_ORB_ORIGIN]);
+    put(orbOriginInput(world[base + T_ORB_ORIGIN]));
     put(clamp(world[base + T_SPEED] / 2, 0, 1.5));
     put(clamp(world[base + T_VX], -1.5, 1.5));
     put(clamp(world[base + T_CURVE_RATE] / SUN_COUNTER_ORB_CURVE_RATE_MAX, -1, 1));
@@ -1365,7 +1400,7 @@ export function buildObservation(
   const trade = armorTrade ? me.hideArmor - me.inkStacks : -1;
   let primary = -1;
   let shrapnelPrimary = -1;
-  for (let s = 0; s < THREAT_SLOTS; s++) {
+  for (let s = 0; s < DODGE_SLOTS; s++) {
     const base = W_THREATS + s * THREAT_FIELDS;
     if (!counted(world, base, trade)) continue;
     const off = Math.abs(world[base] - me.x);
@@ -1383,7 +1418,7 @@ export function buildObservation(
       }
     }
   }
-  // Low dodge priority for 2-dmg shrapnel chunks: only sidestep them when no real threat or beam/hand is active
+  // Low dodge priority for small shrapnel chunks: only sidestep them when no real threat or beam/hand is active
   if (primary < 0 && shrapnelPrimary >= 0 && world[W_EINRAY] <= 0 && world[W_EHAND] <= 0) {
     primary = shrapnelPrimary;
   }
@@ -1457,12 +1492,7 @@ export function buildObservation(
         predictedArrivalX: world[W_ESUN_LAUNCH_X],
         curveRate: world[W_ESUN_LAUNCH_CURVE_RATE],
         curveDuration: world[W_ESUN_LAUNCH_CURVE_DUR],
-        origin:
-          world[W_ESUN_LAUNCH_ORIGIN] > 0
-            ? 'solar_wind_w'
-            : world[W_ESUN_LAUNCH_ORIGIN] < 0
-              ? 'sunray_q'
-              : null,
+        origin: orbOriginOf(world[W_ESUN_LAUNCH_ORIGIN]),
         arrivalIn: world[W_ESUN_LAUNCH_TTA],
       },
       LANE_PAD,
@@ -2242,12 +2272,15 @@ export function buildObservation(
       enemySunWindFeedsOrbs(enemy);
     const pressureShot = !respectSunCounter && !distantWallInLane && pressureTick && dxEx < 1.6 + targetHalf + 0.65;
     if (myLoadout.Q === 'sacred_sword') {
+      // (not into a blowing Solar Wind that would burn it up)
+      const swordWouldBurn = enemy.sunWindTimer > 0 && windBurnsSword(swordThrownFrom(me, me.x), enemy);
       classicQRead =
-        Math.abs(ex + evx * 0.35 - me.x) < 1.6 * 0.75 ||
-        pinnedShot ||
-        (world[W_ESTUN] > 0 && dxEx < world[W_ERAD] + GK_SWORD_RADIUS + 0.25) ||
-        pressureTick ||
-        (herdX !== null && Math.abs(me.x - herdX) < HERD_THROW_REACH);
+        !swordWouldBurn &&
+        (Math.abs(ex + evx * 0.35 - me.x) < 1.6 * 0.75 ||
+          pinnedShot ||
+          (world[W_ESTUN] > 0 && dxEx < world[W_ERAD] + GK_SWORD_RADIUS + 0.25) ||
+          pressureTick ||
+          (herdX !== null && Math.abs(me.x - herdX) < HERD_THROW_REACH));
     } else {
       classicQRead =
         aligned ||
@@ -2281,10 +2314,16 @@ export function buildObservation(
     !(world[W_ERAY] > 0 && world[W_ERAYCLR] <= DODGE_MARGIN * 0.6) &&
     !underHand &&
     !me.demzoGulpingSunray;
+  /** Off a chunk's centerline when we are in its lane already, but never through more chunks than standing still costs */
+  const chunkSidestep = (): number => {
+    const side = hazardStepSide(me.x, world[primary], lo, hi, me.vx, speed);
+    const probeX = clamp(me.x + side * 0.9, lo, hi);
+    return softWayCost(me.x, probeX, speed, scratchTimed) <= softWayCost(me.x, me.x, speed, scratchTimed) ? side : 0;
+  };
   const dodgeWant =
     needsDodgeSpot && spot !== null
       ? primaryIsShrapnel && Math.abs(spot.x - me.x) <= 0.06
-        ? hazardStepSide(me.x, world[primary], lo, hi, me.vx, speed)
+        ? chunkSidestep()
         : clamp((spot.x - me.x) * 4, -1, 1)
       : peelStrafe
         ? peelingOrbStrafeDir(
@@ -2295,6 +2334,7 @@ export function buildObservation(
             hi,
             [],
             world[W_ESUN_LAUNCH_X] !== NONE_X ? world[W_ESUN_LAUNCH_X] : peelingOrb.predictedArrivalX,
+            sunCounterOrbRadius(peelingOrb.origin),
           )
         : 0;
   put(dodgeWant);
@@ -2335,7 +2375,7 @@ export function buildObservation(
         (slapComing &&
           Math.abs(me.x - world[W_ESLAPLANE]) < TENTACLE_SWEEP_LENGTH + TENTACLE_SWEEP_HALF_WIDTH + me.radius + 0.2));
     const onSword =
-      world[W_ESWORDX] !== NONE_X && Math.abs(world[W_ESWORDX] - me.x) < GK_SWORD_RADIUS + me.radius + 0.35;
+      world[W_ESWORDX] !== NONE_X && Math.abs(world[W_ESWORDX] - me.x) < world[W_ESWORDRAD] + me.radius + 0.35;
     const marching = skeletons.find((r) => !r.hunter);
     const rayXForUrgent = world[W_ERAYX] !== NONE_X ? world[W_ERAYX] : enemy.sunrayX;
     const sunrayFleeUrgent =

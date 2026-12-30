@@ -14,7 +14,14 @@ import { isWarriorId } from '../engine/warriors/registry';
 
 /**
  * Bumped whenever messages or snapshots change shape: mismatched peers never pair
- * (30: 2-warrior mechanics & balance pass — Skelly Belly Direct-Hit Hunter (direct enemy fighter Q
+ * (31: Sun Fused Orbs (`'fused'` in `sunOrbs`, `SunCounterOrbLaunch.origin` and `counterOrbOrigin`, visuals
+ * `sun_orb_fused` / `sun_fused_shrapnel`, `fused` on 'burnt_orb_shatter'), formed as soon as both kinds orbit and
+ * SUN_FUSED_ORB_SIZE_MULT big, counter-orbs firing Fused, then
+ * Burnt, then Sunray first, and fighters gained `sunOrbSlots`, the place each orb keeps on the ring; God's Knight's Sacred Sword shrinks on
+ * guards and in a Solar Wind (same shape, but older peers would play it full size), and
+ * shots that survive a Mr. Eyeball fly straight on (older peers would bend them 25deg), and a raging boulder breaks
+ * through a Bone Wall, which counts as one of the 2 guards that absorb it or a Sacred Sword;
+ * 30: 2-warrior mechanics & balance pass — Skelly Belly Direct-Hit Hunter (direct enemy fighter Q
  * hits hop ~0.7u off-lane and spawn a hunting 1st-life Q skeleton: `Skeleton.hunter`,
  * `SkeletonBallBounce.hunter`); Sun `SUNRAY_STEER_SPEED` reverted to 5.0, split counter-orb damage
  * (12 for `'sunray_q'`, 8 for `'solar_wind_w'` Burnt Solar Orbs), and Burnt Solar Orb physical
@@ -65,7 +72,7 @@ import { isWarriorId } from '../engine/warriors/registry';
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 30;
+export const NET_PROTOCOL_VERSION = 31;
 
 // ------------------------------------------------------------------ timing
 

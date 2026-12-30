@@ -68,6 +68,8 @@ export type SubSkillId =
   | 'sun_burnt_orbs'
   /** Sunray stores no counter-orbs (Q's cooldown still runs through it as if it did) */
   | 'sun_sunray_orbs'
+  /** No orb ever fuses: a full ring takes no more orbs, whatever is on it, and Q stays ready (Burnt and Sunray ones as ever) */
+  | 'sun_fused_orbs'
   /** The hand-thrown Solar Orb never leaves his hand (its cooldown still runs, for Sunray's counter-orbs) */
   | 'sun_neutral_orb'
   /** Sunray's beam harms nothing: no fighter, Mr. Eyeball, Bone Wall or Skeleton */
@@ -158,8 +160,11 @@ export type SkellyRequiemState = 'reviving' | 'commanding' | 'empty';
 /** Lifecycle state of a Skeleton's dropped Skull Marker */
 export type SkullState = 'transitioning' | 'skull' | 'burning' | 'cremated';
 
-/** Origin of a Sun orbiting counter-orb: Solar Wind projectile burn (`W`) vs. Sunray Q cooldown (`Q`) */
-export type SunOrbOrigin = 'solar_wind_w' | 'sunray_q';
+/**
+ * Kind of a Sun orbiting counter-orb: Burnt from a Solar Wind projectile burn (`W`), golden from a Sunray Q
+ * cooldown (`Q`), or Fused out of one of each as soon as both are in orbit (sunFusionIndex)
+ */
+export type SunOrbOrigin = 'solar_wind_w' | 'sunray_q' | 'fused';
 
 export type FighterStatuses = Record<FighterStatusType, number>;
 
@@ -286,13 +291,20 @@ export interface FighterCoreState {
   sunWindTimer: number;
   /**
    * Sun: orbiting counter-orbs (0..SUN_COUNTER_ORB_MAX) from Sunray Q cooldowns (`'sunray_q'`) or
-   * Solar Wind projectile burns (`'solar_wind_w'`). While Sunray channels triggers are paused; once
-   * Sunray ends they are armed and retaliate via true slingshot straight-ahead release on Solar Wind
-   * intercepts or direct enemy HP damage.
+   * Solar Wind projectile burns (`'solar_wind_w'`); one of each fuse at once into a single
+   * `'fused'` one. While Sunray channels triggers are paused; once Sunray ends they are armed and
+   * retaliate via true slingshot straight-ahead release on Solar Wind intercepts or direct enemy HP
+   * damage: Fused Orbs first, then Burnt, then Sunray ones.
    */
   sunOrbCount: number;
   /** Sun: ordered origins of the currently orbiting counter-orbs (oldest first; length === sunOrbCount) */
   sunOrbs: SunOrbOrigin[];
+  /**
+   * Sun: where each of those orbs sits on the ring, index for index with `sunOrbs`: one of
+   * SUN_COUNTER_ORB_MAX evenly spaced places turning with `sunOrbAngle` (sunOrbSlotAngle). An orb keeps
+   * its place for as long as it orbits, whichever others come and go.
+   */
+  sunOrbSlots: number[];
   /** Sun: internal fire cooldown (s) between counter-orb launches */
   sunOrbIcdTimer: number;
   /** Sun: deterministic orbit phase angle (rad) shared between simulation and 3D visuals */
@@ -716,7 +728,7 @@ export interface Projectile {
    * (at the cast) to spreadToZ (fully spread). Its progress is the distance the column has crept
    * down the court over that span (never time), so a faster column (Requiem) spreads sooner and a
    * slowed one (a Solar Wind) later, always from the START shape to the END one. Cleared when the
-   * column is sent back or knocked off its lane (a Flick, a Divine Aegis parry, a guard it survives).
+   * column is sent back (a Flick, a Divine Aegis parry); past a guard it survives it spreads on.
    */
   spreadLane?: number;
   spreadCenterX?: number;
@@ -747,16 +759,18 @@ export interface Projectile {
   windShrinkTimer?: number;
   /** Sun fighter slot whose Solar Wind already intercepted this projectile (prevents double counter-orb triggers) */
   windInterceptedBy?: FighterId;
-  /** Sun: launched from an armed orbiting counter-orb (0.8x size, 12/8 dmg, 1.25x speed, fixed curveball arc) */
+  /** Sun: launched from an armed orbiting counter-orb (0.8x size, damage by origin, 1.25x speed, fixed curveball arc) */
   isCounterOrb?: boolean;
-  /** Sun: origin of this launched counter-orb (`'solar_wind_w'` credited to W / Burnt Solar Orb, `'sunray_q'` credited to Q) */
+  /** Sun: origin of this launched counter-orb (`'solar_wind_w'` Burnt Solar Orb and `'fused'` credited to W, `'sunray_q'` credited to Q) */
   counterOrbOrigin?: SunOrbOrigin;
-  /** Sun Burnt Solar Orb physical on-impact shrapnel chunk (2 dmg, small radius, short range, kit-economy guarded) */
+  /** Sun Burnt Solar Orb or Fused Orb physical on-impact shrapnel chunk (small radius, short range, kit-economy guarded) */
   isBurntShrapnel?: boolean;
   /** Remaining travel distance (u) before this Burnt Solar Orb shrapnel chunk crumbles cleanly in mid-air */
   shrapnelRemainingRange?: number;
   /** Fighter slot struck directly by the parent Burnt Solar Orb (immune to shrapnel from that same shatter) */
   shrapnelImmuneSlot?: FighterId;
+  /** Sun Fused Orb: true once it has broken through its first guard (Bone Wall or Mr. Eyeball) without shattering */
+  fusedGuardPierced?: boolean;
   /** Sun counter-orb fixed curveball: angular bend rate (rad/s off straight ahead) during the initial curve window */
   curveRate?: number;
   /** Sun counter-orb fixed curveball: remaining curve duration (s); velocity locks straight once 0 */
@@ -779,8 +793,8 @@ export interface Projectile {
   isSpecial?: boolean;
   /**
    * Not an ultimate, but Winions treat it like one (God's Knight's Sacred Sword; Fastboy's
-   * retired Homing Ball was one): the 1st it kills halves it, the 2nd stops it
-   * (ULT_WINION_ABSORB)
+   * retired Homing Ball was one): the 1st guard it breaks (Winion or Bone Wall) halves it, the 2nd
+   * stops it (ULT_WINION_ABSORB)
    */
   winionTough?: boolean;
   /** Number of guards this shot has survived (Winions, Bone Walls, or Divine Aegis) */
@@ -893,7 +907,7 @@ export interface SunCounterOrbLaunch {
   ownerTeam: Team;
   /** 2v2 only: Sun's fighter slot (unset in 1v1, where it equals ownerTeam); read via ownerSlotOf */
   ownerSlot?: FighterId;
-  /** Origin of this orb (`'solar_wind_w'` -> credited to W, `'sunray_q'` -> credited to Q) */
+  /** Origin of this orb (`'solar_wind_w'` and `'fused'` -> credited to W, `'sunray_q'` -> credited to Q) */
   origin: SunOrbOrigin;
   x: number;
   y: number;
@@ -1473,8 +1487,10 @@ export type SimEvent =
   | { type: 'yarn_patch'; team: Team; x: number; z: number }
   /** A raging Mud Throw splashed into a Mud Puddle centered at (x, z) (team = the side it helps) */
   | { type: 'mud_puddle'; team: Team; x: number; z: number }
-  /** A Burnt Solar Orb cracked apart on impact into volcanic shrapnel chunks (team = current owner's side) */
-  | { type: 'burnt_orb_shatter'; team: Team; x: number; z: number; dirX: number; dirZ: number }
+  /** A Burnt Solar Orb (or, `fused`, a Fused Orb) cracked apart on impact into volcanic shrapnel chunks (team = current owner's side) */
+  | { type: 'burnt_orb_shatter'; team: Team; x: number; z: number; dirX: number; dirZ: number; fused?: boolean }
+  /** Sun counter-orb created or fused on Sun's ring (`origin`: 'sunray_q' | 'solar_wind_w' | 'fused') */
+  | { type: 'sun_orb_created'; team: Team; x: number; z: number; origin: SunOrbOrigin }
   | {
       type: 'taunt';
       team: Team;

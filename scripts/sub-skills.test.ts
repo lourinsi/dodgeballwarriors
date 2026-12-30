@@ -36,8 +36,11 @@ import {
   SKELLY_BALL_DAMAGE,
 } from '../src/engine/warriors/constants/skelly_belly_skills';
 import {
+  SOLAR_WIND_BURN_SIZE,
   SOLAR_WIND_RADIUS,
+  SOLAR_WIND_SHRINK_MULT,
   SUN_BURNT_ORB_DAMAGE,
+  SUN_COUNTER_ORB_MAX,
   SUN_ORB_COOLDOWN_SEC,
   SUN_SUNRAY_ORB_DAMAGE,
 } from '../src/engine/warriors/constants/sun_skills';
@@ -111,6 +114,12 @@ function scene(hero: string, foe: string, off: readonly SubSkillId[]) {
 
 function sunKit(off: readonly SubSkillId[]): Numbers {
   const n: Numbers = {};
+  /** A ball at the edge of the wind, small enough to burn up at its first shrink (however far the wind reaches) */
+  const throwIntoWind = ({ a: sun, b: foe, throwAt }: ReturnType<typeof scene>): Projectile => {
+    const ball = throwAt(foe, sun, STANDARD_ATTACK_DAMAGE, SOLAR_WIND_RADIUS);
+    ball.radius = (SOLAR_WIND_BURN_SIZE / SOLAR_WIND_SHRINK_MULT) * 0.99;
+    return ball;
+  };
   {
     // Q by hand
     const { a: sun, b: foe, state, step, run } = scene('sun', 'cat', off);
@@ -156,18 +165,34 @@ function sunKit(off: readonly SubSkillId[]): Numbers {
   }
   {
     // W burns two balls up: the first is stored, the second sets it off
-    const { a: sun, b: foe, state, step, run, until, throwAt, flying } = scene('sun', 'cat', off);
+    const wind = scene('sun', 'cat', off);
+    const { a: sun, b: foe, state, step, run, until, flying } = wind;
     step(W);
-    const throwIn = () => throwAt(foe, sun, STANDARD_ATTACK_DAMAGE, SOLAR_WIND_RADIUS);
-    const first = throwIn();
+    const first = throwIntoWind(wind);
     until('the first ball burns up', () => !flying(first));
     n.burntOrbs = sun.sunOrbs.filter((o) => o === 'solar_wind_w').length;
-    const second = throwIn();
+    const second = throwIntoWind(wind);
     until('the second ball burns up', () => !flying(second));
     run(2);
     n.burntOrbDamage = HP - foe.hp;
     n.windLetsThrough = HP - sun.hp;
     assert.equal(state.projectiles.length, 0);
+  }
+  for (const [name, ring] of [['Wind', 'sunray_q'], ['Sunray', 'solar_wind_w']] as const) {
+    // One more orb on a ring of the other kind makes a Fused Orb, a full ring included (none fires meanwhile)
+    const full = scene('sun', 'cat', off);
+    const { a: sun, step, until, flying } = full;
+    sun.sunOrbs = Array.from({ length: SUN_COUNTER_ORB_MAX }, () => ring);
+    sun.sunOrbCount = SUN_COUNTER_ORB_MAX;
+    sun.sunOrbIcdTimer = HP;
+    if (name === 'Wind') {
+      step(W);
+      const ball = throwIntoWind(full);
+      until('the ball burns up', () => !flying(ball));
+    } else step(E);
+    n[`fusedBy${name}`] = sun.sunOrbs.filter((o) => o === 'fused').length;
+    n[`fullRingAfter${name}`] = sun.sunOrbCount;
+    n[`fullRingCooldownAfter${name}`] = sun.qCooldown;
   }
   return n;
 }
@@ -567,8 +592,10 @@ const FIRE = demzoHellfireDimensions(0).endHalfWidth;
 
 /** Each flag's warrior, and the only numbers of the kit it may move, with what they become */
 const ABLATIONS: Record<SubSkillId, { kit: Kit; becomes: Numbers }> = {
-  sun_burnt_orbs: { kit: sunKit, becomes: { burntOrbs: 0, burntOrbDamage: 0 } },
-  sun_sunray_orbs: { kit: sunKit, becomes: { sunrayOrbs: 0, sunrayOrbDamage: 0 } },
+  sun_burnt_orbs: { kit: sunKit, becomes: { burntOrbs: 0, burntOrbDamage: 0, fusedByWind: 0 } },
+  sun_sunray_orbs: { kit: sunKit, becomes: { sunrayOrbs: 0, sunrayOrbDamage: 0, fusedBySunray: 0 } },
+  // (the ring stays full of what it held, and Q, with nothing to charge, ready)
+  sun_fused_orbs: { kit: sunKit, becomes: { fusedByWind: 0, fusedBySunray: 0, fullRingCooldownAfterSunray: 0 } },
   sun_neutral_orb: { kit: sunKit, becomes: { orbsThrown: 0, orbDamage: 0 } },
   sun_sunray_beam_dmg: { kit: sunKit, becomes: { beamDamage: 0, beamKillsEyeball: 0, beamBreaksWall: 0 } },
   skelly_ball_direct_dmg: { kit: skellyKit, becomes: { ballDamage: 0 } },
@@ -615,6 +642,11 @@ function verifyKitsWithEverythingOn(on: ReadonlyMap<Kit, Numbers>): void {
     burntOrbs: 1,
     burntOrbDamage: SUN_BURNT_ORB_DAMAGE,
     windLetsThrough: 0,
+    fusedByWind: 1,
+    fusedBySunray: 1,
+    fullRingAfterWind: SUN_COUNTER_ORB_MAX,
+    fullRingAfterSunray: SUN_COUNTER_ORB_MAX,
+    fullRingCooldownAfterSunray: SUN_ORB_COOLDOWN_SEC,
   });
   assert.ok(on.get(sunKit)!.sunrayOrbs >= 2 && on.get(sunKit)!.beamDamage > 0 && on.get(sunKit)!.beamTicks > 1);
   has(skellyKit, {

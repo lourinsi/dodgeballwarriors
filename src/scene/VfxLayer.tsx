@@ -308,6 +308,17 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'burnt_orb_shatter': {
+            if (ev.fused) {
+              // Fused Orb: a white-gold burst through a wider molten ring, more and faster splinters
+              spawnRing('hit', ev.x, 0.62, ev.z, 0.24, 1.6, 0.2, '#fff3c4');
+              spawnRing('hit', ev.x, 0.6, ev.z, 0.3, 1.25, 0.26, '#ff8a1f');
+              spawnRing('dust', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.22, 1.05, 0.2, '#24131f');
+              if (!lessAnim) {
+                spawnSparks(ev.x, 0.62, ev.z, 15, 2.2, 5.0, 2.6, 0.09, 0.38, ['#ffffff', '#ffdf85', '#ff8a1f', '#24131f']);
+                spawnDustPuffs(ev.x + ev.dirX * 0.2, ev.z + ev.dirZ * 0.2, 4, 1.8);
+              }
+              break;
+            }
             // Burnt Solar Orb cracks apart on impact into molten volcanic shards (NO floor puddle)
             spawnRing('hit', ev.x, 0.62, ev.z, 0.24, 1.25, 0.18, '#ff7a1a');
             spawnRing('dust', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.22, 0.95, 0.2, '#4a3832');

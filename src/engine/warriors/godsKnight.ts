@@ -40,7 +40,7 @@ function throwSword(fighter: FighterState, sim: GameSimulation): void {
     pierce: true,
     isSword: true,
     remainingPlants: 1,
-    // Mr. Eyeballs: cuts through the 1st unreduced (immune to damage & size reduction), stopped by the 2nd
+    // Mr. Eyeballs: cuts through the 1st at full damage but smaller (ULT_WINION_SHRINK_MULT), stopped by the 2nd
     winionTough: true,
   });
 }
@@ -127,7 +127,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     extraTags: ['dps'],
     shortLabel: 'Sword',
     description:
-      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. Immune to damage and size reduction from blocks and walls. Sends alive Skeletons straight to heaven. Sticks to Bone Walls when impact < wall HP (pausing its planted duration until detached) and plants at the far baseline as a ${GK_SWORD_GROUND_SEC}s hazard. Cuts through one Mr. Eyeball unreduced and is stopped by a second. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
+      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. Blocks and walls never reduce its damage, but each one it hits halves its size, and a Solar Wind shrinks it until it burns up. Sends alive Skeletons straight to heaven. Plants at the far baseline as a ${GK_SWORD_GROUND_SEC}s hazard. Cuts straight through one Mr. Eyeball or Bone Wall and is stopped by a second. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: throwSword,
   canPrimary: canThrowSword,

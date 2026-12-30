@@ -280,6 +280,7 @@ import {
   SkeletonBallVisualTracker,
   skeletonLandingStart,
   skullArcPose,
+  BURN_HEAT_SPAN,
   WIND_BURN_MATCH_DIST,
   // type SkeletonBallLook, (projectile clashing disabled)
   type SkeletonBallSource,
@@ -7292,7 +7293,12 @@ function verifySkeletonBallSiphonVisuals(): string {
       lastHeat = cur.heat;
       last = { x: cur.x, z: cur.z };
     }
-    assert.ok(windFrames > 0 && shrinks >= 2 && lastHeat > 0.5, `Solar Wind: shrank ${shrinks} times, smouldering (heat ${lastHeat.toFixed(2)})`);
+    // (it is drawn through every shrink but the last, the one that burns it up)
+    const drawnShrinks = Math.ceil(Math.log(SOLAR_WIND_BURN_SIZE / SKELLY_BALL_RADIUS) / Math.log(SOLAR_WIND_SHRINK_MULT)) - 1;
+    const hottest = Math.min(1, (1 - SOLAR_WIND_SHRINK_MULT ** drawnShrinks) / BURN_HEAT_SPAN);
+    assert.ok(windFrames > 0 && shrinks >= 1, 'Solar Wind: seen shrinking');
+    assert.equal(shrinks, drawnShrinks, 'Solar Wind: every shrink before the one that burns it is drawn');
+    assert.ok(Math.abs(lastHeat - hottest) < 1e-9, `Solar Wind: smouldering as hot as it shrank (heat ${lastHeat.toFixed(2)} vs ${hottest.toFixed(2)})`);
     assert.ok(events.some((e) => e.type === 'wind_burn'), 'Solar Wind: burned away');
     assert.equal(bursts(events)[0]?.cause, 'solar_wind', 'Solar Wind: its Skeleton popping out where it burned (the sim)');
     assert.equal(bouncesOf(sim).length, 0, 'Solar Wind: no knock-back');

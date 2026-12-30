@@ -121,7 +121,8 @@ export function getAbilityId(ability: AbilityKey): string {
 }
 
 const DAMAGE_REDUCTION_IMMUNE_ABILITIES: ReadonlySet<string> = new Set(['hellfire', 'gk_sword', 'gods_hand']);
-const SIZE_REDUCTION_IMMUNE_ABILITIES: ReadonlySet<string> = new Set(['gk_sword', 'gods_hand']);
+/** (the Sacred Sword keeps its full damage through a guard, but guards and winds do shrink it) */
+const SIZE_REDUCTION_IMMUNE_ABILITIES: ReadonlySet<string> = new Set(['gods_hand']);
 
 /**
  * Where a mitigation comes from. Global immunities (above) cover every source; these per-source

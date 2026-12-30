@@ -60,6 +60,7 @@ import {
   siphonRangeFor,
   siphonYarnCat,
 } from './warriors/demzo';
+import { sunCounterOrbRadius } from './warriors/sun';
 import { fighterSunrayBeam, sunrayHitsBody, sunrayLaneBeam } from './warriors/sunray';
 import { THREAT_HORIZON_SEC } from './ai/observation';
 import { computePolicyPlayerInput } from './ai/policyNet';
@@ -149,8 +150,8 @@ import {
   revivableSkulls,
   rootPunishHorizon,
   rootPunishIn,
-  SHRAPNEL_DODGE_COST,
   shrapnelCanReachLine,
+  shrapnelDodgeCost,
   SIPHON_BEAM_DROP_SEC,
   SIPHON_BEAM_WAIT_SEC,
   siphonReadyIn,
@@ -161,8 +162,11 @@ import {
   yarnPatchLane,
   sunrayBlockerWillExpireBeforeBreak,
   swordHerdX,
+  shotPastGuards,
+  swordThrownFrom,
   sweptLane,
   skeletonEscapeX,
+  softWayCost,
   skeletonLane,
   skellyHandsBusy,
   soonestSkullExpiry,
@@ -180,6 +184,8 @@ import {
   type TimedLane,
   uncrawledSpeed,
   wayCrossesLanes,
+  windBurnedSwords,
+  windBurnsSword,
   winionGuarded,
 } from './ai/tactics';
 
@@ -729,6 +735,7 @@ function scriptedAiInputRaw(
       // (2v2: a teammate's Winions and Bone Walls stop some before they get here)
       const stopped = winionGuarded(state, aiTeam, incoming);
       for (const p of boneWallGuarded(state, aiTeam, incoming)) stopped.add(p);
+      for (const p of windBurnedSwords(state, aiTeam, incoming)) stopped.add(p);
       const ballIncoming = incoming.some((p) => {
         if (stopped.has(p) || p.isBurntShrapnel) return false;
         // A deep Hellfire column burns from its front edge until its back edge has passed
@@ -910,13 +917,15 @@ function scriptedAiInputRaw(
   // A Bone Wall (Skelly Belly) stops every ball crossing it until its hits run out.
   const guarded = winionGuarded(state, aiTeam, seenBalls);
   for (const p of boneWallGuarded(state, aiTeam, seenBalls)) guarded.add(p);
+  // ...and our own Solar Wind burns a Sacred Sword up on its way in to our Sunray
+  for (const p of windBurnedSwords(state, aiTeam, seenBalls)) guarded.add(p);
   // Our own balls a raised Divine Aegis will send back: seen coming as they leave the hand
   // (human error: weaker AIs don't see the parry coming, only the ball once it is on its way)
   const parryReturns = predictedParries(state, aiTeam)
     .map((r) => r.proj)
     .filter((p) => tickNoise(p.id, 191) < tune.angleRead);
-  // Predicted volcanic shrapnel splash from enemy Burnt Solar Orbs before they shatter on a wall or blocker
-  // (higher difficulties expect the splash cone; lower difficulties don't realize Burnt Orbs shatter into shrapnel)
+  // Predicted volcanic shrapnel splash from enemy Burnt Solar Orbs and Fused Orbs before they shatter on a wall or
+  // blocker (higher difficulties expect the splash cone; lower difficulties don't realize they shatter into shrapnel)
   const splashPredictions =
     tune.splashRead <= 0
       ? []
@@ -937,8 +946,11 @@ function scriptedAiInputRaw(
     if (proj.halfWidth === undefined && tickNoise(proj.id, 71) < tune.blindChance * (sneaky ? 2.5 : 1)) continue;
     // Deep Hellfire columns arrive when their front edge does (a drifting Homing Ball did when its surge
     // did: retired, archived in skillBank.ts)
+    // (a Sacred Sword or raging boulder as our guards in its way leave it: smaller)
+    const shot = shotPastGuards(state, aiTeam, proj);
+    if (shot === null) continue;
     const tta =
-      ballArrivalSec(proj, ai.z) - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
+      ballArrivalSec(shot, ai.z) - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
     // A slow wall of fire is seen coming from further off than a ball (up to the trained AI's view)
     const window = proj.burnShared
       ? Math.max(tune.reactionWindow, Math.min(THREAT_HORIZON_SEC, tune.reactionWindow + 0.6))
@@ -948,7 +960,7 @@ function scriptedAiInputRaw(
       const misjudge =
         (tickNoise(proj.id, 89) - 0.5) * 2 * tune.misjudge * (proj.isInvisible === true ? tune.stealth.hiddenMisjudge : 1);
       // (Homing Ball retired (archived in skillBank.ts): `(proj.homingPhase ? proj.x : ballXAfter(...))` read it where it was)
-      const lane = sweptLane(proj, tta, ai.radius, tune.angleRead, wallHalf);
+      const lane = sweptLane(shot, tta, ai.radius, tune.angleRead, wallHalf);
       threats.push({ proj, timeToArrival: tta, arrivalX: lane.x + misjudge, laneHalf: lane.half });
     }
   }
@@ -1068,7 +1080,7 @@ function scriptedAiInputRaw(
     Math.abs(t.arrivalX - ai.x) >=
     blockedLanes([t], tune.dodgeMargin, Infinity, siphonBerth)[0][1] - t.arrivalX;
   // Wide Hellfire walls count their half-width too.
-  // Burnt Solar Orb shrapnel chunks (2 dmg) have low dodge priority: prefer real projectiles first,
+  // Burnt Solar Orb and Fused Orb shrapnel chunks (small dmg) have low dodge priority: prefer real projectiles first,
   // and only treat shrapnel as primary when no real projectile is threatening us.
   const matchesPrimaryCorridor = (t: IncomingThreat) =>
     !besideFire(t) &&
@@ -1098,7 +1110,7 @@ function scriptedAiInputRaw(
           burns
             ? t.proj.damage + ai.inkStacks
             : t.proj.isBurntShrapnel
-              ? SHRAPNEL_DODGE_COST + ai.inkStacks
+              ? shrapnelDodgeCost(t.proj.damage) + ai.inkStacks
               : projectileHitCost(t.proj) + ai.inkStacks,
           burns ? HELLFIRE_TICK_SEC : 0,
         );
@@ -1400,7 +1412,7 @@ function scriptedAiInputRaw(
     const deltaX = slapEscapeX - ai.x;
     moveX = Math.abs(deltaX) > 0.08 ? Math.sign(deltaX) : 0;
   } else if (shrapnelPrimaryThreat && !primaryThreat && !inBeam && !deflecting && !(aegisHoldsFor(shrapnelPrimaryThreat.timeToArrival) && !gkSavesAegis)) {
-    // Low-priority free sidestep for small 2-dmg Burnt Solar Orb shrapnel chunks when no beam/ball/fist threatens
+    // Low-priority free sidestep for small Burnt Solar Orb and Fused Orb shrapnel chunks when no beam/ball/fist threatens
     const speed = Math.max(0.5, currentMoveSpeed(ai));
     const lo = laneMin + 0.25;
     const hi = laneMax - 0.25;
@@ -1420,13 +1432,20 @@ function scriptedAiInputRaw(
       if (Math.abs(spot.x - ai.x) > 0.06) {
         moveX = Math.max(-1, Math.min(1, (spot.x - ai.x) * 4));
       } else {
-        // Already inside an arriving chunk's window: still step out of its centerline if clear of real hazards
+        // Already inside an arriving chunk's window: still step out of its centerline if clear of real hazards, and not
+        // through more chunks than standing still costs (in a corner, the rest of a Fused Orb's fan)
         const escapeSide = hazardStepSide(ai.x, shrapnelPrimaryThreat.arrivalX, lo, hi, ai.vx, speed);
         const probeX = Math.max(lo, Math.min(hi, ai.x + escapeSide * 0.9));
         const probeBeam =
           opponent.sunrayTimer > 0 &&
           sunrayHitsBody(fighterSunrayBeam(opponent, beamGulper(state, opponent), wallHalf, court), probeX, ai.z, ai.radius, 0.2);
-        if (!probeBeam && !wayCrossesLanes(ai.x, probeX, speed, timed)) moveX = escapeSide;
+        if (
+          !probeBeam &&
+          !wayCrossesLanes(ai.x, probeX, speed, timed) &&
+          softWayCost(ai.x, probeX, speed, timed) <= softWayCost(ai.x, ai.x, speed, timed)
+        ) {
+          moveX = escapeSide;
+        }
       }
     }
   } else if (primaryThreat) {
@@ -1736,7 +1755,8 @@ function scriptedAiInputRaw(
     if (mudPuddle !== null) targetX = mudPuddleExitX(mudPuddle, ai.x, targetX, laneMin + 0.35, laneMax - 0.35);
     // Never walk into the lane of an incoming ball (when outrunning an active Sunray, only stop short for
     // genuinely imminent balls <= 0.45s away so distant shots never freeze us in front of the advancing beam)
-    const lanes = blockedLanes(threats, tune.dodgeMargin, sunrayHiding ? 0.45 : Infinity, siphonBerth, false);
+    // (shrapnel too, or we strolled back into a fan we had just stepped clear of; running from a beam comes first)
+    const lanes = blockedLanes(threats, tune.dodgeMargin, sunrayHiding ? 0.45 : Infinity, siphonBerth, !sunrayHiding);
     // ...nor into the path of a skeleton charging in (it would latch on)
     for (const r of laneReads) {
       if (!r.latched && r.tta < 2) lanes.push([r.arrivalX - r.half - 0.15, r.arrivalX + r.half + 0.15]);
@@ -1823,6 +1843,7 @@ function scriptedAiInputRaw(
       laneMax - 0.25,
       orbBlockLanes,
       peelingOrb.predictedArrivalX,
+      sunCounterOrbRadius(peelingOrb.origin),
     );
   }
   // Leap warriors: the big hits a step can't be trusted to clear are what the leap was saved
@@ -2320,10 +2341,18 @@ function scriptedAiInputRaw(
   const handsBusy = skellyHandsBusy(ai);
   // Sun entering Sunray: skip manual Q on the exact cast tick so Q stays ready to immediately charge Orb #1
   const sunSavingQForRay = aiLoadout.E === 'sunray' && useUlt;
+  // A Sacred Sword thrown into a blowing Solar Wind burns up and hands Sun an orb: keep it until it gets there as the
+  // wind dies down (one still waiting is set off with it, or he would sit behind it for good)
+  const swordWouldBurn =
+    aiLoadout.Q === 'sacred_sword' &&
+    opponent.sunWindTimer > 0 &&
+    windBurnsSword(swordThrownFrom(ai, ai.x), opponent) &&
+    tickNoise(state.tick >> 5, 265) >= tune.badTiming;
   const useQ =
     !abilityLocked &&
     !handsBusy &&
     !sunSavingQForRay &&
+    !swordWouldBurn &&
     canThrow &&
     ai.qCooldown <= 0 &&
     // (Skeleton Ball is a plain straight throw: aimed like any ball, since a miss lets out no Skeleton;
@@ -2404,11 +2433,16 @@ function scriptedAiInputRaw(
   } else if (aiLoadout.W === 'divine_aegis') {
     // Divine Aegis: raise it just before a deflectable ball arrives (vs Boar: never for his
     // plain mud - dodge that - but as soon as he rages: it waits up for his first boulder).
-    // Also reflect lethal shrapnel chunks if needed, without wasting Aegis on chip-only 2-dmg shrapnel.
-    const lethalShrapnel =
-      shrapnelPrimaryThreat !== null &&
-      shrapnelPrimaryThreat.proj.damage + ai.inkStacks >= ai.hp &&
-      shrapnelPrimaryThreat.timeToArrival < 0.35;
+    // Also reflect lethal shrapnel if needed, without wasting Aegis on chip damage: every chunk about to land on
+    // us counts, as near the wall most of a Fused Orb's fan lands on one body.
+    const shrapnelBurst = threats.reduce(
+      (sum, t) =>
+        t.proj.isBurntShrapnel && t.timeToArrival < 0.35 && Math.abs(t.arrivalX - ai.x) < t.laneHalf
+          ? sum + t.proj.damage + ai.inkStacks
+          : sum,
+      0,
+    );
+    const lethalShrapnel = shrapnelPrimaryThreat !== null && shrapnelBurst >= ai.hp;
     secondaryW =
       wReady &&
       !shieldUp &&

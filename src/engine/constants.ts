@@ -205,11 +205,12 @@ export const POOP_MAX_SLOW = 0.75;
 
 /**
  * Ultimate-class shots (Boar's raging mud boulder) and the Winion-tough ones (God's Knight's Sacred
- * Sword; Fastboy's retired Homing Ball was one, archived in skillBank.ts) are not stopped by the 1st
- * Winion they destroy: they are absorbed by the 2nd (non-immune shots also halve damage and shrink).
+ * Sword; Fastboy's retired Homing Ball was one, archived in skillBank.ts) fly straight on through the 1st
+ * guard they destroy, a Winion or a Bone Wall, and are absorbed by the 2nd. Each one shrinks them and
+ * halves a non-immune shot's damage.
  * Hellfire columns use HELLFIRE_GUARD_ABSORB (3) and HELLFIRE_GUARD_SHRINK_MULT, and both Hellfire
- * and Sacred Sword are immune to guard damage reduction (Sacred Sword to size reduction as well).
+ * and Sacred Sword are immune to guard damage reduction, not to size reduction.
  */
 export const ULT_WINION_ABSORB = 2;
-/** ...and shrink to this share of their size (width, depth, height) for each Winion they get through */
+/** ...and shrink to this share of their size (width, depth, height) for each guard they get through */
 export const ULT_WINION_SHRINK_MULT = 0.5;

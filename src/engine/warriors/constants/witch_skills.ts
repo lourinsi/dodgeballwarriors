@@ -27,10 +27,6 @@ export const WINION_EYEBALL_DAMAGE = 5;
 /** Slow on purpose: you watch it come out, lose it, then it pops back in right before it lands */
 export const WINION_EYEBALL_SPEED = 3.0;
 export const WINION_EYEBALL_RADIUS = 0.15;
-/** Tough/ultimate shots that survive a Winion are knocked this far sideways */
-export const WINION_SURVIVING_HIT_DEFLECT_DISTANCE = 0;
-/** ...and their flight lane is skewed by this many degrees toward the sideline */
-export const WINION_SURVIVING_HIT_DEFLECT_DEG = 25;
 /**
  * Stealth timeline (straight down the lane, ~10.3 units from the Winion to the enemy
  * baseline at 3 u/s): visible for its first 1.0s, then invisible, then it pops back into

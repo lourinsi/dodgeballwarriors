@@ -5,10 +5,10 @@
  */
 import assert from 'node:assert/strict';
 import { computeHeuristicAiInput } from '../src/engine/ai';
-import { SIMULATION_STEP_SEC, STANDARD_ATTACK_DAMAGE } from '../src/engine/constants';
+import { SIMULATION_STEP_SEC, STANDARD_ATTACK_DAMAGE, STANDARD_ATTACK_SPEED } from '../src/engine/constants';
 import { GameSimulation } from '../src/engine/simulation';
 import { createEmptyPlayerInput } from '../src/engine/types';
-import type { BoneWall, FighterState, GameplayMode, PlayerInput, Projectile, SubSkillId } from '../src/engine/types';
+import type { BoneWall, FighterState, GameplayMode, PlayerInput, Projectile, SubSkillId, SunOrbOrigin } from '../src/engine/types';
 import { BOAR_RAGE_SHIELD, IRON_HIDE_ARMOR } from '../src/engine/warriors/constants/boar_skills';
 import { HELLFIRE_TICK_DAMAGE } from '../src/engine/warriors/constants/demzo_skills';
 import { GK_SWORD_HIT_DAMAGE, GK_SWORD_TICK_DAMAGE } from '../src/engine/warriors/constants/gods_knight_skills';
@@ -21,7 +21,22 @@ import {
   SKELETON_MAX_HITS,
   SKELLY_BALL_DAMAGE,
 } from '../src/engine/warriors/constants/skelly_belly_skills';
+import {
+  SOLAR_WIND_BURN_SIZE,
+  SOLAR_WIND_RADIUS,
+  SOLAR_WIND_SHRINK_MULT,
+  SUN_BURNT_ORB_DAMAGE,
+  SUN_BURNT_SHRAPNEL_COUNT,
+  SUN_BURNT_SHRAPNEL_DAMAGE,
+  SUN_COUNTER_ORB_MAX,
+  SUN_COUNTER_ORB_SPEED_MULT,
+  SUN_FUSED_ORB_DAMAGE,
+  SUN_FUSED_SHRAPNEL_COUNT,
+  SUN_FUSED_SHRAPNEL_DAMAGE,
+  SUN_SUNRAY_ORB_DAMAGE,
+} from '../src/engine/warriors/constants/sun_skills';
 import { WINION_EYEBALL_DAMAGE, WITCH_HEX_DAMAGE } from '../src/engine/warriors/constants/witch_skills';
+import { sunCounterOrbDamage, sunCounterOrbRadius, sunCounterOrbVisual } from '../src/engine/warriors/sun';
 // (with its extension: './skill-sim' is the launcher, skill-sim.mjs)
 import {
   addDiagMatch,
@@ -370,17 +385,20 @@ function verifyReflects(): string {
     return `${prefix} ${cells.join(' ')}`;
   });
 
-  // Reflected Burnt Solar Orb back-wall shatter -> shrapnel damage credited to reflector's W, reflectHits <= reflects
-  {
+  // Reflected Burnt Solar Orb / Fused Orb back-wall shatter -> shrapnel damage credited to reflector's W, reflectHits <= reflects
+  for (const [origin, chunkDamage, chunkCount] of [
+    ['solar_wind_w', SUN_BURNT_SHRAPNEL_DAMAGE, SUN_BURNT_SHRAPNEL_COUNT],
+    ['fused', SUN_FUSED_SHRAPNEL_DAMAGE, SUN_FUSED_SHRAPNEL_COUNT],
+  ] as const) {
     const { sim, a: hen, b: sun, step, until, finish } = scene('hentopius', 'sun');
     hen.x = 0;
     sun.x = 0;
     sim.spawnFlickArmed(hen);
     step();
     const burntOrb = sim.spawnProjectile(sun, {
-      visualType: 'sun_orb_burnt',
+      visualType: sunCounterOrbVisual(origin),
       skillSlot: 'w',
-      damage: 8,
+      damage: sunCounterOrbDamage(origin),
       radius: 0.4,
       speed: 12.5,
       vx: 0,
@@ -390,23 +408,94 @@ function verifyReflects(): string {
       swapHand: false,
       playThrowAnim: false,
       isCounterOrb: true,
-      counterOrbOrigin: 'solar_wind_w',
+      counterOrbOrigin: origin,
     });
     until('Flick sends Burnt Solar Orb back', () => burntOrb.ownerTeam === 0);
-    // Send reflected orb past Sun onto Sun's back wall so its shrapnel rebounds into Sun for 2 dmg
+    // Send reflected orb past Sun onto Sun's back wall so its shrapnel rebounds into Sun
     burntOrb.x = 0;
     burntOrb.z = sun.z - 0.8;
     burntOrb.vx = 0;
     burntOrb.vz = -12.5;
     until('reflected orb and shrapnel finish', () => sim.getState().projectiles.length === 0);
     const taken = 5000 - sun.hp;
-    assert.ok(taken >= 2 && taken <= 6 && taken % 2 === 0, `Reflected Burnt Solar Orb back-wall shrapnel hits Sun (${taken} dmg)`);
+    assert.ok(
+      taken >= chunkDamage && taken <= chunkCount * chunkDamage && taken % chunkDamage === 0,
+      `Reflected ${origin} orb's back-wall shrapnel hits Sun (${taken} dmg)`,
+    );
     const n = finish();
     assert.equal(n.slots.w.damage, taken, 'Reflected Burnt Orb shrapnel damage credited strictly to Flick W');
+    assert.deepEqual([n.slots.w.fusedOrbDamage, n.slots.w.counterOrbDamage], [0, 0], "...and to no orb of Sun's");
     assert.equal(n.diag.reflects, 1, '1 reflected Burnt Solar Orb');
     assert.equal(n.diag.reflectHits, 1, 'Multi-chunk shatter counts as at most 1 reflectHit (reflectHits <= reflects)');
   }
   return shown.join(', ');
+}
+
+/** Sun's three kinds of counter-orbs: each counted once, a Fused Orb in the F- columns only */
+function verifySunOrbs(): string {
+  const { sim, a: sun, b: foe, step, until, throwAt, finish } = scene('sun', 'cat');
+  // A ring one short of full, all Sunray orbs: Sunray fills it up (Q-born), then a ball burned in Solar Wind fuses one
+  sun.sunOrbs = Array.from({ length: SUN_COUNTER_ORB_MAX - 1 }, () => 'sunray_q');
+  sun.sunOrbCount = SUN_COUNTER_ORB_MAX - 1;
+  step(E);
+  assert.equal(sun.sunOrbCount, SUN_COUNTER_ORB_MAX);
+  sun.sunrayTimer = 0;
+  sun.sunOrbIcdTimer = 999;
+  // (a match starts with W on cooldown)
+  sun.wCooldown = 0;
+  step(W);
+  assert.ok(sun.sunWindArmed);
+  // (from the wind's edge, small enough to burn up at its first shrink)
+  const ball = throwAt(foe, sun);
+  ball.z = sun.z + sun.facingZ * SOLAR_WIND_RADIUS;
+  ball.radius = (SOLAR_WIND_BURN_SIZE / SOLAR_WIND_SHRINK_MULT) * 0.99;
+  until('the ball burns up', () => !sim.getState().projectiles.includes(ball));
+  assert.deepEqual(sun.sunOrbs.map((o) => o === 'fused'), sun.sunOrbs.map((_, k) => k === 0));
+  sun.sunWindArmed = false;
+  sun.sunWindTimer = 0;
+  const hpAfterCasts = foe.hp;
+
+  // One orb of each kind hits, and another Fused Orb goes past into the back wall: its chunks come back at the foe
+  const orb = (origin: SunOrbOrigin, past: boolean) => {
+    foe.x = 0;
+    foe.inkStacks = 0;
+    const speed = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
+    sim.spawnProjectile(sun, {
+      visualType: sunCounterOrbVisual(origin),
+      skillSlot: origin === 'sunray_q' ? 'q' : 'w',
+      damage: sunCounterOrbDamage(origin),
+      radius: sunCounterOrbRadius(origin),
+      speed,
+      vx: 0,
+      vz: -speed,
+      spawnX: 0,
+      spawnZ: foe.z + (past ? -0.8 : 0.8),
+      swapHand: false,
+      playThrowAnim: false,
+      isCounterOrb: true,
+      counterOrbOrigin: origin,
+    });
+    const before = foe.hp;
+    until('the orb and its chunks are gone', () => sim.getState().projectiles.length === 0);
+    return before - foe.hp;
+  };
+  assert.equal(orb('fused', false), SUN_FUSED_ORB_DAMAGE);
+  assert.equal(orb('solar_wind_w', false), SUN_BURNT_ORB_DAMAGE);
+  assert.equal(orb('sunray_q', false), SUN_SUNRAY_ORB_DAMAGE);
+  const chunks = orb('fused', true);
+  // (how much of the fan lands on one body depends on its spread)
+  assert.ok(chunks > 0 && chunks <= SUN_FUSED_SHRAPNEL_COUNT * SUN_FUSED_SHRAPNEL_DAMAGE && chunks % SUN_FUSED_SHRAPNEL_DAMAGE === 0, `Fused shrapnel hits (${chunks} dmg)`);
+
+  const { q, w, e } = finish().slots;
+  assert.deepEqual([w.fusedOrbsFormed, w.fusedOrbsFired, w.fusedOrbHits, w.fusedOrbDamage], [1, 2, 1, SUN_FUSED_ORB_DAMAGE + chunks], 'Fused Orbs');
+  assert.deepEqual([w.counterOrbsCreated, w.counterOrbsFired, w.counterOrbHits, w.counterOrbDamage], [0, 1, 1, SUN_BURNT_ORB_DAMAGE], 'W-born: no Fused one');
+  assert.deepEqual([q.counterOrbsCreated, q.counterOrbsFired, q.counterOrbHits, q.counterOrbDamage], [1, 1, 1, SUN_SUNRAY_ORB_DAMAGE], 'Q-born: no Fused one');
+  assert.deepEqual([q.fusedOrbsFormed, q.fusedOrbsFired, q.fusedOrbHits, q.fusedOrbDamage], [0, 0, 0, 0], "Fused Orbs are W's alone");
+  assert.equal(w.shots, w.counterOrbsFired + w.fusedOrbsFired, "All W's shots");
+  assert.equal(w.damage, w.counterOrbDamage + w.fusedOrbDamage, "All W's damage, each hit once");
+  assert.equal(q.damage + w.damage + e.damage, 5000 - foe.hp, 'Together, all the foe lost');
+  assert.equal(e.damage, 5000 - hpAfterCasts, 'The rest is Sunray');
+  return `formed ${w.fusedOrbsFormed}, fired ${w.fusedOrbsFired}, hit ${w.fusedOrbHits} for ${w.fusedOrbDamage} with ${chunks} of shrapnel; Burnt ${w.counterOrbDamage}, Sunray ${q.counterOrbDamage}`;
 }
 
 function verifyWitch(): string {
@@ -738,6 +827,7 @@ const SUITES: readonly (readonly [string, () => string])[] = [
   ['Demzo: stacks per cast and at the end, Firestorm ticks per cast, damage taken', verifyDemzo],
   ["God's Knight: Sacred Sword on fighters with and without God's Hand, ticks, objects", verifyGodsKnight],
   ['Divine Aegis and Flick: shots sent back, and those that hit', verifyReflects],
+  ['Sun: Fused, Burnt and Sunray orbs, each counted once', verifySunOrbs],
   ['Witch: damage inside vs outside Ritual adds up, uptime, HP paid', verifyWitch],
   ['Boar: Iron Hide granted vs absorbed, Rage hits, damage dealt and taken', verifyBoar],
   ['Cat: time tangled, and her hits meanwhile', verifyCatLeap],

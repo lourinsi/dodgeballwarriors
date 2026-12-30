@@ -47,10 +47,12 @@ import type {
   Skeleton,
   SkullMarker,
   SubSkillId,
+  SunOrbOrigin,
   Team,
   Winion,
 } from '../src/engine/types';
 import { getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
+import { sunShrapnelVisual } from '../src/engine/warriors/sun';
 
 const ALL_MODES: readonly GameplayMode[] = ['standard', 'classic'];
 const ALL_DIFFICULTIES: readonly AiDifficulty[] = ['chill', 'normal', 'sweaty', 'perfect'];
@@ -267,9 +269,10 @@ interface SubSkill {
 
 /** Every sub-mechanic, by the engine's own switch for it (GameSimulationOptions.disabledSubSkills) */
 export const SUB_SKILLS: Readonly<Record<SubSkillId, SubSkill>> = {
-  sun_burnt_orbs: { warriorId: 'sun', slot: 'w', name: 'Burnt Counter Orbs', off: 'Solar Wind burns shots up but stores no Burnt Solar Orbs' },
-  sun_sunray_orbs: { warriorId: 'sun', slot: 'e', name: 'Sunray Counter Orbs', off: "Sunray stores no counter-orbs (Q's cooldown runs through it as usual)" },
-  sun_neutral_orb: { warriorId: 'sun', slot: 'q', name: 'Neutral Solar Orb', off: 'no hand-thrown Solar Orbs; both kinds of counter-orbs as usual' },
+  sun_burnt_orbs: { warriorId: 'sun', slot: 'w', name: 'Burnt Counter Orbs', off: 'Solar Wind burns shots up but stores no Burnt Solar Orbs (so none ever fuses)' },
+  sun_sunray_orbs: { warriorId: 'sun', slot: 'e', name: 'Sunray Counter Orbs', off: "Sunray stores no counter-orbs, so none ever fuses (Q's cooldown runs through it as usual)" },
+  sun_fused_orbs: { warriorId: 'sun', slot: 'w', name: 'Fused Counter Orbs', off: 'Sunray and Burnt orbs never fuse: they orbit side by side, and a full ring takes no more of either (Q stays ready)' },
+  sun_neutral_orb: { warriorId: 'sun', slot: 'q', name: 'Neutral Solar Orb', off: 'no hand-thrown Solar Orbs; every kind of counter-orb as usual' },
   sun_sunray_beam_dmg: { warriorId: 'sun', slot: 'e', name: 'Sunray Beam', off: 'the beam harms nothing (fighters, Mr. Eyeballs, Bone Walls, Skeletons); its orbs as usual' },
   skelly_ball_direct_dmg: { warriorId: 'skelly_belly', slot: 'q', name: 'Direct Ball Damage', off: 'a ball that hits the opponent deals 0; its Skeleton and skulls as usual' },
   skelly_q_skeletons: { warriorId: 'skelly_belly', slot: 'q', name: 'First-Life Skeletons', off: 'balls leave no Skeleton, whatever stops them (the opponent, a guard, a Solar Wind...)' },
@@ -426,6 +429,14 @@ interface SkillTally {
   counterOrbHits: number;
   /** Sun diagnostic: HP damage dealt by launched counter-orbs (subset of Q or W damage) */
   counterOrbDamage: number;
+  /**
+   * Sun diagnostic, on W only: Fused Orbs formed on the ring, launched, that hit, and their HP damage (their
+   * shrapnel's included). Subsets of W's shots, shotsHit and damage, never also in W's counterOrb numbers above
+   */
+  fusedOrbsFormed: number;
+  fusedOrbsFired: number;
+  fusedOrbHits: number;
+  fusedOrbDamage: number;
   /** Sun diagnostic: landed Sunray damage ticks on enemy fighters */
   sunrayHits: number;
 }
@@ -446,6 +457,10 @@ const emptyTally = (): SkillTally => ({
   counterOrbsFired: 0,
   counterOrbHits: 0,
   counterOrbDamage: 0,
+  fusedOrbsFormed: 0,
+  fusedOrbsFired: 0,
+  fusedOrbHits: 0,
+  fusedOrbDamage: 0,
   sunrayHits: 0,
 });
 const emptyTeam = (): TeamTallies => ({ q: emptyTally(), w: emptyTally(), e: emptyTally() });
@@ -608,7 +623,7 @@ let inSunrayFighterTick = false;
 const skeletonBallHits = new Set<number>();
 /** Diagnostics: shots sent back that have hit since they last were */
 const returnedHits = new WeakSet<Projectile>();
-/** Burnt Solar Orb shatter shrapnel -> its reflected parent orb (so a multi-chunk shatter counts as 1 reflectHit) */
+/** Burnt Solar Orb / Fused Orb shatter shrapnel -> its reflected parent orb (so a multi-chunk shatter counts as 1 reflectHit) */
 const shatterParent = new WeakMap<Projectile, Projectile>();
 /** Diagnostics: Hex Bolts and eyeballs fired while the Witch's Ritual Circle was up */
 const ritualShots = new WeakSet<Projectile>();
@@ -664,6 +679,17 @@ function slotOfShot(fighter: FighterState, proj: Projectile): Slot {
   return 'q';
 }
 
+/** A Fused Orb of Sun's, or a chunk of its shrapnel */
+const isFusedShot = (proj: Projectile): boolean =>
+  proj.counterOrbOrigin === 'fused' || (proj.isBurntShrapnel === true && proj.visualType === sunShrapnelVisual('fused'));
+
+/** Sun's ring gained an orb (from `slot`'s skill), or one on it fused */
+function noteStoredOrb(team: Team, slot: 'q' | 'w', stored: SunOrbOrigin | null): void {
+  if (!rec || stored === null) return;
+  if (stored === 'fused') rec.tallies[team].w.fusedOrbsFormed += 1;
+  else rec.tallies[team][slot].counterOrbsCreated += 1;
+}
+
 function creditOfShot(proj: Projectile): Credit | null {
   return shotOf.get(proj) ?? null;
 }
@@ -701,16 +727,16 @@ function installHooks(): void {
 
   hook('chargeSunOrb', (original) =>
     function (this: GameSimulation, fighter: FighterState, ...rest: unknown[]) {
-      const created = original.call(this, fighter, ...rest) as boolean;
-      if (rec && created) rec.tallies[fighter.team].q.counterOrbsCreated += 1;
-      return created;
+      const stored = original.call(this, fighter, ...rest) as SunOrbOrigin | null;
+      noteStoredOrb(fighter.team, 'q', stored);
+      return stored;
     },
   );
   hook('grantSolarWindBurnOrb', (original) =>
     function (this: GameSimulation, fighter: FighterState, ...rest: unknown[]) {
-      const created = original.call(this, fighter, ...rest) as boolean;
-      if (rec && created) rec.tallies[fighter.team].w.counterOrbsCreated += 1;
-      return created;
+      const stored = original.call(this, fighter, ...rest) as SunOrbOrigin | null;
+      noteStoredOrb(fighter.team, 'w', stored);
+      return stored;
     },
   );
   hook('spawnProjectile', (original) =>
@@ -720,7 +746,7 @@ function installHooks(): void {
         const credit: Credit = { team: fighter.team, slot: slotOfShot(fighter, proj) };
         shotOf.set(proj, credit);
         if (!proj.isBurntShrapnel) rec.tallies[credit.team][credit.slot].shots += 1;
-        if (proj.isCounterOrb) rec.tallies[credit.team][credit.slot].counterOrbsFired += 1;
+        if (proj.isCounterOrb) rec.tallies[credit.team][credit.slot][isFusedShot(proj) ? 'fusedOrbsFired' : 'counterOrbsFired'] += 1;
         if (fighter.witchRitualActive) ritualShots.add(proj);
         if (proj.visualType === 'demzo_ember') noteStacks(fighter);
         if (proj.visualType === 'demzo_hellfire') {
@@ -824,11 +850,11 @@ function installHooks(): void {
           noteShotHit(this, proj, target, credit, unclaimed);
           creditDamage(credit, unclaimed);
           if ((proj.isCounterOrb || proj.isBurntShrapnel) && !returned.has(proj)) {
-            rec.tallies[credit.team][credit.slot].counterOrbDamage += unclaimed;
+            rec.tallies[credit.team][credit.slot][isFusedShot(proj) ? 'fusedOrbDamage' : 'counterOrbDamage'] += unclaimed;
           }
           if (!proj.isBurntShrapnel && !touched.has(proj) && !returned.has(proj)) {
             rec.tallies[credit.team][credit.slot].shotsHit += 1;
-            if (proj.isCounterOrb) rec.tallies[credit.team][credit.slot].counterOrbHits += 1;
+            if (proj.isCounterOrb) rec.tallies[credit.team][credit.slot][isFusedShot(proj) ? 'fusedOrbHits' : 'counterOrbHits'] += 1;
             // A Skeleton Ball that hit already counts: the Skeleton it bursts into striking later is the same shot
             if (proj.isSkeletonBall) skeletonBallHits.add(proj.id);
           }
@@ -2006,12 +2032,14 @@ function printReport(
         en: SkillNumbers | undefined,
       ): string[] => {
         if (!qn || !wn || !en || qn.games === 0) {
-          return [label, ...Array.from({ length: 12 }, () => dim('·'))];
+          return [label, ...Array.from({ length: 16 }, () => dim('·'))];
         }
         const wc = wn.total.counterOrbsCreated;
         const wf = wn.total.counterOrbsFired;
         const wh = wn.total.counterOrbHits;
         const wd = wn.total.counterOrbDamage;
+        const ff = wn.total.fusedOrbsFired;
+        const fHitPct = ff > 0 ? `${Math.round((wn.total.fusedOrbHits / ff) * 100)}%` : dim('·');
         const qc = qn.total.counterOrbsCreated;
         const qf = qn.total.counterOrbsFired;
         const qh = qn.total.counterOrbHits;
@@ -2032,6 +2060,10 @@ function printReport(
           perGame(qf, qn.games),
           qHitPct,
           perGame(qd, qn.games),
+          perGame(wn.total.fusedOrbsFormed, wn.games),
+          perGame(ff, wn.games),
+          fHitPct,
+          perGame(wn.total.fusedOrbDamage, wn.games),
           perGame(nf, qn.games),
           nHitPct,
           avgRayHits,
@@ -2042,6 +2074,9 @@ function printReport(
       console.log(
         bold('  SUN DIAGNOSTICS') +
           dim('  (W-born Solar Wind burns vs Q-born Sunray cooldown orbs, neutral Q & Sunray hits/cast)'),
+      );
+      console.log(
+        dim("  F = Fused Orbs: CRT = a Sunray and a Burnt one turned into one. Part of W's USES and DMG above, not of W-FIR / W-DMG here"),
       );
       const diagRows = difficulties.map((d) =>
         diagRow(d.toUpperCase(), sunQ.byDifficulty[d], sunW.byDifficulty[d], sunE.byDifficulty[d]),
@@ -2058,6 +2093,10 @@ function printReport(
           'Q-FIR/G',
           'Q-HIT%',
           'Q-DMG/G',
+          'F-CRT/G',
+          'F-FIR/G',
+          'F-HIT%',
+          'F-DMG/G',
           'NEUT Q/G',
           'N-HIT%',
           'RAY H/C',

@@ -207,6 +207,16 @@ export const CombatPopups = memo(function CombatPopups({
                 queuePopup('🌬️ WIND!', 'wind', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`, calm);
                 break;
               }
+              case 'sun_orb_created': {
+                if (event.origin === 'fused') {
+                  queuePopup('☀️🔥 FUSED ORB!', 'requiemsunray', `${px.toFixed(1)}px`, `${(py - 20).toFixed(1)}px`, calm);
+                } else if (event.origin === 'solar_wind_w') {
+                  queuePopup('🔥 +BURNT ORB', 'burn', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`, calm);
+                } else {
+                  queuePopup('☀️ +SOLAR ORB', 'wind', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`, calm);
+                }
+                break;
+              }
               case 'wind_burn': {
                 queuePopup('🔥 BURN!', 'burn', `${px.toFixed(1)}px`, `${py.toFixed(1)}px`, calm);
                 break;

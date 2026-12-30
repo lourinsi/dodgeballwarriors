@@ -9,7 +9,7 @@ import { STANDARD_ATTACK_RADIUS } from '../../constants';
 /** Q Solar Orb */
 export const SUN_ORB_COOLDOWN_SEC = 1.0;
 /** Orbiting counter-orbs (from Sunray Q cooldowns or Solar Wind projectile burns): max stored around Sun */
-export const SUN_COUNTER_ORB_MAX = 8;
+export const SUN_COUNTER_ORB_MAX = 4;
 /** Internal cooldown (s) between counter-orb launches so multi-tick hits cannot dump all orbs at once */
 export const SUN_COUNTER_ORB_ICD_SEC = 0.3;
 /** Maximum catch-up spin duration (s) along the orbit ring to reach the release shoulder before tangent launch */
@@ -23,9 +23,9 @@ export const SUN_COUNTER_ORB_WHIP_SPEED = 26.0;
  * -1 = counter-clockwise (3 o'clock right shoulder relative to forwardDir).
  */
 export const SUN_COUNTER_ORB_SPIN_DIR: 1 | -1 = 1;
-/** Unified size/radius multiplier for all counter-orbs ('sunray_q' and 'solar_wind_w') vs regular Solar Orb */
+/** Size/radius multiplier of the Sunray ('sunray_q') and Burnt ('solar_wind_w') counter-orbs vs regular Solar Orb */
 export const SUN_COUNTER_ORB_SIZE_MULT = 0.8;
-/** Unified collision & visual radius for all counter-orbs (0.8x regular Solar Orb) */
+/** Collision & visual radius of the Sunray and Burnt counter-orbs (a Fused Orb's: SUN_FUSED_ORB_RADIUS) */
 export const SUN_COUNTER_ORB_RADIUS = STANDARD_ATTACK_RADIUS * SUN_COUNTER_ORB_SIZE_MULT;
 /** Direct-hit damage for Sunray-charged ('sunray_q') orbiting counter-orbs (clean burst, no shatter) */
 export const SUN_SUNRAY_ORB_DAMAGE = 12;
@@ -40,11 +40,26 @@ export const SUN_BURNT_SHRAPNEL_DAMAGE = 2;
 /** Small collision & visual radius (u) of each Burnt Solar Orb shrapnel chunk */
 export const SUN_BURNT_SHRAPNEL_RADIUS = 0.18;
 /** Travel speed (u/s) of each Burnt Solar Orb shrapnel chunk */
-export const SUN_BURNT_SHRAPNEL_SPEED = 4.5;
+export const SUN_BURNT_SHRAPNEL_SPEED = 6.0;
 /** Max travel distance (u) of each Burnt Solar Orb shrapnel chunk before crumbling cleanly in mid-air */
 export const SUN_BURNT_SHRAPNEL_RANGE = 2.8;
+/**
+ * Direct-hit impact damage for Fused Orbs ('fused'): a Sunray and a Burnt orb on the ring together fuse into
+ * one at once, however many are in orbit. It shatters on impact like a Burnt Solar Orb.
+ */
+export const SUN_FUSED_ORB_DAMAGE = 15;
+/** Size/radius multiplier of a Fused Orb vs regular Solar Orb: bigger than the two orbs it is made of */
+export const SUN_FUSED_ORB_SIZE_MULT = 1.0;
+/** Collision & visual radius of a Fused Orb */
+export const SUN_FUSED_ORB_RADIUS = STANDARD_ATTACK_RADIUS * SUN_FUSED_ORB_SIZE_MULT;
+/** Number of physical shrapnel chunks spawned when a Fused Orb shatters on impact */
+export const SUN_FUSED_SHRAPNEL_COUNT = 5;
+/** Angular spread (degrees) between adjacent Fused Orb shrapnel chunks (-36°, -18°, 0°, +18°, +36°) */
+export const SUN_FUSED_SHRAPNEL_SPREAD_DEG = 15;
+/** Flat damage dealt by each Fused Orb shrapnel chunk on hit (size, speed and range are the Burnt Solar Orb's) */
+export const SUN_FUSED_SHRAPNEL_DAMAGE = 3;
 /** Flight speed multiplier of a launched counter-orb over base Solar Orb speed */
-export const SUN_COUNTER_ORB_SPEED_MULT = 1.25;
+export const SUN_COUNTER_ORB_SPEED_MULT = 1.35;
 /**
  * Fixed curveball arc window (s): after launching straight off the shoulder tangent, velocity smoothly
  * bends inward toward the enemy position captured at launch across the first ~0.35s (or first half of
@@ -63,7 +78,7 @@ export const SUN_COUNTER_ORB_ORBIT_SPEED = 2.6;
  * W Solar Wind: armed like the Divine Aegis. The first enemy ball to enter the field sets it
  * off for SOLAR_WIND_DURATION_SEC; the cooldown starts when the wind dies down.
  */
-export const SOLAR_WIND_COOLDOWN_SEC = 3.0;
+export const SOLAR_WIND_COOLDOWN_SEC = 4.0;
 export const SOLAR_WIND_DURATION_SEC = 3.0;
 /** Field radius around Sun's center */
 export const SOLAR_WIND_RADIUS = 3.0;
@@ -92,15 +107,15 @@ export const SOLAR_WIND_SHRINK_MULT = 0.85;
 /**
  * Burn threshold: a shrink that leaves something thinner than this (its smallest hitbox
  * half-size, in court units) burns it up on the spot and it is gone. A Winion eyeball
- * burns on its very first shrink; a standard ball after 5 (1.25s in the wind).
+ * burns on its very first shrink; a standard ball after 3 (0.75s in the wind).
  */
-export const SOLAR_WIND_BURN_SIZE = 0.25;
+export const SOLAR_WIND_BURN_SIZE = 0.30;
 
 /** E Sunray: a steerable beam; cooldown starts when Sunray ends (2.5s channel + 5.0s CD = 7.5s cycle) */
 export const SUNRAY_COOLDOWN_SEC = 5.0;
 export const SUNRAY_DURATION_SEC = 3.0;
 /** Earliest time (s) after casting Sunray that pressing E again can cancel it */
-export const SUNRAY_CANCEL_DELAY_SEC = 1.0;
+export const SUNRAY_CANCEL_DELAY_SEC = 0.5;
 /** Cosmetic: how long the beam takes to shrink back into Sun's mouth when Sunray ends */
 export const SUNRAY_END_ANIM_SEC = 0.28;
 /** Cosmetic: how long Sun's overhead label ("THE SUN SETS" etc.) stays up after Sunray ends */
@@ -117,9 +132,9 @@ export const SUNRAY_TICK_SEC = 0.25;
 export const SUNRAY_TICK_DAMAGE = 3;
 export const SUNRAY_TICK_DAMAGE_INCREMENT = 1;
 export const SUNRAY_TICK_RAMP_STEP = 2;
-export const SUNRAY_STEER_SPEED = 4.5;
+export const SUNRAY_STEER_SPEED = 5.5;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */
-export const SUNRAY_HALF_WIDTH = 0.75;
+export const SUNRAY_HALF_WIDTH = 0.65;
 /** How far in front of Sun's center the beam starts (his hands) */
 export const SUNRAY_MUZZLE_OFFSET = 0.42;
 /**

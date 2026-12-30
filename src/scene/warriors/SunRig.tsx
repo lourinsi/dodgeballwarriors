@@ -7,10 +7,12 @@ import {
   SOLAR_WIND_RADIUS,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_RING_RADIUS,
+  SUN_COUNTER_ORB_SIZE_MULT,
   SUN_COUNTER_ORB_SPIN_DIR,
   SUNRAY_END_ANIM_SEC,
 } from '../../engine/warriors/constants/sun_skills';
-import { sunNextCounterOrbIndex, sunReleaseShoulderAngle } from '../../engine/warriors/sun';
+import { sunCounterOrbSizeMult, sunNextCounterOrbIndex, sunOrbSlotAngle, sunReleaseShoulderAngle } from '../../engine/warriors/sun';
+import type { SunOrbOrigin } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
 import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Cloth, Cone, Cylinder, KoEye, SquintEye, Torus, Wrap } from './rigParts';
@@ -32,6 +34,62 @@ const WIND_STREAKS: readonly (readonly [number, number, number])[] = [
 ];
 /** While armed (waiting for a ball) the swirl hugs Sun at this share of the field */
 const WIND_ARMED_SCALE = 0.3;
+
+/** How each kind of orbiting counter-orb tints the ring, the release-shoulder mark and its own halo */
+interface OrbTint {
+  /** The ring line while this orb is the next to fire */
+  ring: string;
+  /** The release mark's ring and chevron: this orb next in line, and this orb launching */
+  mark: string;
+  markLaunch: string;
+  arrow: string;
+  arrowLaunch: string;
+  /** Its halo: next in line, armed, and paused (Sunray running) */
+  haloNext: string;
+  halo: string;
+  haloPaused: string;
+  haloOpacity: number;
+  haloOpacityPaused: number;
+}
+const ORB_TINTS: Readonly<Record<SunOrbOrigin, OrbTint>> = {
+  sunray_q: {
+    ring: '#fff4b8',
+    mark: '#fff7c2',
+    markLaunch: '#ffffff',
+    arrow: '#fff4b8',
+    arrowLaunch: '#ffffff',
+    haloNext: '#ffffff',
+    halo: '#fff5b8',
+    haloPaused: '#ffd447',
+    haloOpacity: 0.34,
+    haloOpacityPaused: 0.22,
+  },
+  solar_wind_w: {
+    ring: '#ff944d',
+    mark: '#ff7b29',
+    markLaunch: '#ff6a1a',
+    arrow: '#ff6a1a',
+    arrowLaunch: '#ff4500',
+    haloNext: '#ff6a1a',
+    halo: '#dc2626',
+    haloPaused: '#dc2626',
+    haloOpacity: 0.42,
+    haloOpacityPaused: 0.32,
+  },
+  fused: {
+    ring: '#ffd08a',
+    mark: '#ffb84d',
+    markLaunch: '#fff3c4',
+    arrow: '#ffa726',
+    arrowLaunch: '#fff3c4',
+    haloNext: '#ffd27a',
+    halo: '#ff9a1f',
+    haloPaused: '#ff9a1f',
+    // (faint: the halo adds its light to the dark crust plates, which would read as plain orange)
+    haloOpacity: 0.16,
+    haloOpacityPaused: 0.14,
+  },
+};
 
 /** E ready: the ray crown blazes white-gold, radiating solar shimmer */
 const SUN_ULT: UltSignalStyle = { glow: '#fff1a8', tint: '#fff7d6', tintMix: 0.5, glowIntensity: 1.6, ring: '#fde047', spark: '#fffbeb', motion: 'orbit', height: 1.6 };
@@ -55,6 +113,7 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
   const counterOrbsRef = useRef<(Group | null)[]>([]);
   const counterOrbGoldRefs = useRef<(Group | null)[]>([]);
   const counterOrbBurntRefs = useRef<(Group | null)[]>([]);
+  const counterOrbFusedRefs = useRef<(Group | null)[]>([]);
   const counterOrbHaloRefs = useRef<(MeshBasicMaterial | null)[]>([]);
   const counterOrbRingMatRef = useRef<MeshBasicMaterial>(null);
   const counterOrbRingRef = useRef<Group>(null);
@@ -141,8 +200,8 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
       miniOrbRef.current.rotation.y += ctx.dt * 2;
     }
 
-    // ---- Orbiting counter-orbs: dynamic spacing up to 8, subtle origin/armed distinction,
-    //      next-in-line highlight & release shoulder launch mark ----
+    // ---- Orbiting counter-orbs: each on its own place on the ring for as long as it orbits, a look per
+    //      origin, next-in-line highlight & release shoulder launch mark ----
     const orbCount = ctx.isKo ? 0 : Math.min(SUN_COUNTER_ORB_MAX, Math.max(0, f.sunOrbCount));
     const hasActiveLaunch =
       !ctx.isKo && ctx.state.sunOrbLaunches.some((l) => ownerSlotOf(l) === f.id);
@@ -150,21 +209,18 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
     const armed = orbCount > 0 && !channeling;
     const localSign = team === 0 ? -1 : 1;
     const nextOrbIdx = armed
-      ? sunNextCounterOrbIndex(f.sunOrbAngle, orbCount, f.facingZ, SUN_COUNTER_ORB_SPIN_DIR).index
+      ? sunNextCounterOrbIndex(f.sunOrbAngle, f.sunOrbs, f.sunOrbSlots, f.facingZ, SUN_COUNTER_ORB_SPIN_DIR).index
       : -1;
-    const nextIsBurnt = nextOrbIdx >= 0 && f.sunOrbs?.[nextOrbIdx] === 'solar_wind_w';
     const activeLaunch = !ctx.isKo
       ? ctx.state.sunOrbLaunches.find((l) => ownerSlotOf(l) === f.id)
       : undefined;
-    const launchIsBurnt = activeLaunch?.origin === 'solar_wind_w';
-    const markBurnt = activeLaunch ? launchIsBurnt : nextIsBurnt;
+    // The orb the ring and the release mark announce: the one launching, else the next in line
+    const markTint = ORB_TINTS[activeLaunch?.origin ?? f.sunOrbs[nextOrbIdx] ?? 'sunray_q'];
     if (counterOrbRingRef.current) {
       counterOrbRingRef.current.visible = showRing;
       if (showRing && counterOrbRingMatRef.current) {
         const ringPulse = armed ? 0.32 + Math.sin(ctx.t * 7.5) * 0.12 : 0.18;
-        counterOrbRingMatRef.current.color.set(
-          armed ? (markBurnt ? '#ff944d' : '#fff4b8') : '#ffd447',
-        );
+        counterOrbRingMatRef.current.color.set(armed ? markTint.ring : '#ffd447');
         counterOrbRingMatRef.current.opacity = ringPulse;
       }
     }
@@ -181,15 +237,7 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
         releaseMarkRef.current.scale.setScalar(markScale);
         if (releaseMarkRingMatRef.current) {
           releaseMarkRingMatRef.current.color.set(
-            hasActiveLaunch
-              ? launchIsBurnt
-                ? '#ff6a1a'
-                : '#ffffff'
-              : armed
-                ? nextIsBurnt
-                  ? '#ff7b29'
-                  : '#fff7c2'
-                : '#ffd447',
+            hasActiveLaunch ? markTint.markLaunch : armed ? markTint.mark : '#ffd447',
           );
           releaseMarkRingMatRef.current.opacity = hasActiveLaunch
             ? 0.82
@@ -198,15 +246,7 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
               : 0.14;
         }
         if (releaseMarkArrowMatRef.current) {
-          releaseMarkArrowMatRef.current.color.set(
-            hasActiveLaunch
-              ? launchIsBurnt
-                ? '#ff4500'
-                : '#ffffff'
-              : markBurnt
-                ? '#ff6a1a'
-                : '#fff4b8',
-          );
+          releaseMarkArrowMatRef.current.color.set(hasActiveLaunch ? markTint.arrowLaunch : markTint.arrow);
           releaseMarkArrowMatRef.current.opacity = hasActiveLaunch
             ? 0.88
             : armed
@@ -216,49 +256,44 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
       }
     }
     const baseOrbScale = orbCount > 5 ? 0.32 : orbCount > 4 ? 0.35 : 0.39;
-    for (let k = 0; k < SUN_COUNTER_ORB_MAX; k++) {
-      const orbGroup = counterOrbsRef.current[k];
+    // One pooled model per place on the ring, not per index: an orb keeps its model (its spin, bob and look)
+    // when another one leaves the ring
+    for (let slot = 0; slot < SUN_COUNTER_ORB_MAX; slot++) {
+      const orbGroup = counterOrbsRef.current[slot];
       if (!orbGroup) continue;
-      const show = k < orbCount;
+      const k = f.sunOrbSlots.indexOf(slot);
+      const show = k >= 0 && k < orbCount;
       orbGroup.visible = show;
       if (!show) continue;
-      const a = f.sunOrbAngle + (k / orbCount) * Math.PI * 2;
+      const a = sunOrbSlotAngle(f.sunOrbAngle, slot);
       const wx = Math.cos(a) * SUN_COUNTER_ORB_RING_RADIUS;
       const wz = Math.sin(a) * SUN_COUNTER_ORB_RING_RADIUS;
-      const bob = Math.sin(ctx.t * (armed ? 5.2 : 3.2) + k * 1.6) * (armed ? 0.055 : 0.04);
+      const bob = Math.sin(ctx.t * (armed ? 5.2 : 3.2) + slot * 1.6) * (armed ? 0.055 : 0.04);
       orbGroup.position.set(localSign * wx, 0.74 + bob, localSign * wz);
-      const pulseWave = 0.5 + 0.5 * Math.sin(ctx.t * 9.5 + k * 1.4);
+      const pulseWave = 0.5 + 0.5 * Math.sin(ctx.t * 9.5 + slot * 1.4);
       const isNext = k === nextOrbIdx;
-      const isWindBorn = f.sunOrbs?.[k] === 'solar_wind_w';
-      const goldCore = counterOrbGoldRefs.current[k];
-      const burntCore = counterOrbBurntRefs.current[k];
-      if (goldCore) goldCore.visible = !isWindBorn;
-      if (burntCore) burntCore.visible = isWindBorn;
+      const origin = f.sunOrbs[k];
+      const tint = ORB_TINTS[origin];
+      const goldCore = counterOrbGoldRefs.current[slot];
+      const burntCore = counterOrbBurntRefs.current[slot];
+      const fusedCore = counterOrbFusedRefs.current[slot];
+      if (goldCore) goldCore.visible = origin === 'sunray_q';
+      if (burntCore) burntCore.visible = origin === 'solar_wind_w';
+      if (fusedCore) fusedCore.visible = origin === 'fused';
       const s = armed
         ? baseOrbScale + 0.03 + pulseWave * 0.045 + (isNext ? 0.06 : 0)
         : baseOrbScale - 0.02;
-      orbGroup.scale.setScalar(s);
+      // (a Fused Orb orbits as much bigger than the other two as it flies)
+      orbGroup.scale.setScalar(s * (sunCounterOrbSizeMult(origin) / SUN_COUNTER_ORB_SIZE_MULT));
       orbGroup.rotation.y += ctx.dt * (armed ? (isNext ? 6.0 : 4.2) : 2.2);
-      const haloMat = counterOrbHaloRefs.current[k];
+      const haloMat = counterOrbHaloRefs.current[slot];
       if (haloMat) {
-        haloMat.color.set(
-          isWindBorn
-            ? isNext
-              ? '#ff6a1a'
-              : '#dc2626'
-            : isNext
-              ? '#ffffff'
-              : armed
-                ? '#fff5b8'
-                : '#ffd447',
-        );
+        haloMat.color.set(isNext ? tint.haloNext : armed ? tint.halo : tint.haloPaused);
         haloMat.opacity = isNext
           ? 0.62 + pulseWave * 0.28
           : armed
-            ? (isWindBorn ? 0.42 : 0.34) + pulseWave * 0.24
-            : isWindBorn
-              ? 0.32
-              : 0.22;
+            ? tint.haloOpacity + pulseWave * 0.24
+            : tint.haloOpacityPaused;
       }
     }
   }, [refs, team]);
@@ -291,7 +326,7 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
         <ProjectileCore visualType="sun_orb" team={team} />
       </group>
 
-      {/* Orbiting counter-orbs ring + subtle release-shoulder launch mark + 8 pooled orb slots */}
+      {/* Orbiting counter-orbs ring + subtle release-shoulder launch mark + one pooled orb per place */}
       <group ref={counterOrbRingRef} visible={false} position={[0, 0.74, 0]}>
         <mesh rotation={[Math.PI / 2, 0, 0]}>
           <torusGeometry args={[SUN_COUNTER_ORB_RING_RADIUS, 0.022, 6, 48]} />
@@ -355,6 +390,14 @@ export function SunRig({ simulation, team, slot = team }: RigProps) {
             visible={false}
           >
             <ProjectileCore visualType="sun_orb_burnt" team={team} />
+          </group>
+          <group
+            ref={(el) => {
+              counterOrbFusedRefs.current[k] = el;
+            }}
+            visible={false}
+          >
+            <ProjectileCore visualType="sun_orb_fused" team={team} />
           </group>
           <mesh scale={1.45}>
             <sphereGeometry args={[0.42, 14, 12]} />

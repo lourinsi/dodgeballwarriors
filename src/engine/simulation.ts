@@ -69,7 +69,6 @@ import {
   recordFlickContact,
   registerPass1Skills,
   swingDivineAegisEntity,
-  syncTentacleSlapRayHitbox,
 } from './skills/pass1Skills';
 import {
   IRON_HIDE_BREAK_SLOW_SEC,
@@ -94,16 +93,12 @@ import {
   BOAR_BRAWL_SEC,
 } from './warriors/constants/boar_skills';
 import {
-  SUN_BURNT_SHRAPNEL_COUNT,
-  SUN_BURNT_SHRAPNEL_DAMAGE,
   SUN_BURNT_SHRAPNEL_RADIUS,
   SUN_BURNT_SHRAPNEL_RANGE,
   SUN_BURNT_SHRAPNEL_SPEED,
-  SUN_BURNT_SHRAPNEL_SPREAD_DEG,
   SUN_COUNTER_ORB_ICD_SEC,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_ORBIT_SPEED,
-  SUN_COUNTER_ORB_RADIUS,
   SUN_COUNTER_ORB_RING_RADIUS,
   SUN_COUNTER_ORB_SPEED_MULT,
   SUN_COUNTER_ORB_SPIN_DIR,
@@ -233,8 +228,6 @@ import {
   WINION_MAX_PER_TEAM,
   WINION_HP,
   WINION_RADIUS,
-  WINION_SURVIVING_HIT_DEFLECT_DEG,
-  WINION_SURVIVING_HIT_DEFLECT_DISTANCE,
   WITCH_RITUAL_COOLDOWN_MULT,
   WITCH_RITUAL_DURATION_SEC,
   WITCH_RITUAL_DRAIN_SEC,
@@ -332,7 +325,16 @@ import {
   computeSunCounterOrbCurve,
   sunCounterOrbCatchupDuration,
   sunCounterOrbDamage,
+  sunCounterOrbRadius,
+  sunCounterOrbVisual,
+  sunFreeOrbSlot,
+  sunFusionIndex,
   sunNextCounterOrbIndex,
+  sunOrbShatters,
+  sunShrapnelCount,
+  sunShrapnelDamage,
+  sunShrapnelSpreadDeg,
+  sunShrapnelVisual,
   sunReleaseShoulderSpot,
 } from './warriors/sun';
 import {
@@ -495,6 +497,7 @@ function createInitialFighter(
     sunWindTimer: 0,
     sunOrbCount: 0,
     sunOrbs: [],
+    sunOrbSlots: [],
     sunOrbIcdTimer: 0,
     sunOrbAngle: 0,
     quickStepArmed: false,
@@ -643,6 +646,7 @@ function cloneFighter(
     id: fighter.id ?? fighter.team,
     loadout: fighter.loadout ? { ...fighter.loadout } : createFighterLoadout(fighter.warriorId, 'standard'),
     sunOrbs: [...(fighter.sunOrbs ?? [])],
+    sunOrbSlots: [...(fighter.sunOrbSlots ?? [])],
     statuses: { ...fighter.statuses },
   };
   return attachFighterSkillCompatGetters(copy as FighterState, getEntities, getHooks);
@@ -2351,6 +2355,7 @@ export class GameSimulation {
       f.sunrayLength = f.sunrayLength ?? 0;
       f.sunOrbCount = f.sunOrbCount ?? 0;
       f.sunOrbs = Array.isArray(f.sunOrbs) ? [...f.sunOrbs] : [];
+      f.sunOrbSlots = Array.isArray(f.sunOrbSlots) ? [...f.sunOrbSlots] : [];
       this.normalizeSunOrbs(f);
       f.sunOrbIcdTimer = f.sunOrbIcdTimer ?? 0;
       f.sunOrbAngle = f.sunOrbAngle ?? 0;
@@ -2647,11 +2652,11 @@ export class GameSimulation {
       spawnZ?: number;
       /** False to suppress the hand throw animation (used by autonomous counter-orbs) */
       playThrowAnim?: boolean;
-      /** Sun's 0.8x / 12-or-8 dmg / 1.25x orbiting counter-orb projectile */
+      /** Sun's orbiting counter-orb projectile (damage and size by origin: sunCounterOrbDamage, sunCounterOrbRadius) */
       isCounterOrb?: boolean;
-      /** Origin of a Sun counter-orb (`'solar_wind_w'` vs `'sunray_q'`) */
+      /** Origin of a Sun counter-orb (`'solar_wind_w'`, `'sunray_q'` or `'fused'`) */
       counterOrbOrigin?: SunOrbOrigin;
-      /** Sun Burnt Solar Orb physical on-impact shrapnel chunk (2 dmg, short range, kit-economy guarded) */
+      /** Sun Burnt Solar Orb or Fused Orb physical on-impact shrapnel chunk (short range, kit-economy guarded) */
       isBurntShrapnel?: boolean;
       /** Remaining travel distance (u) before a Burnt Solar Orb shrapnel chunk crumbles cleanly */
       shrapnelRemainingRange?: number;
@@ -4025,9 +4030,7 @@ export class GameSimulation {
         fighter.sunrayX = fighter.sunraySlideFromX + (fighter.sunraySlideToX - fighter.sunraySlideFromX) * ease;
       }
       const qReady = this.gameplayMode === 'classic' ? fighter.qCooldown <= 1e-6 : fighter.attackTimer <= 1e-6;
-      if (qReady && this.isSkillEnabled(fighter, 'q') && fighter.sunOrbCount < SUN_COUNTER_ORB_MAX) {
-        this.chargeSunOrb(fighter);
-      }
+      if (qReady) this.chargeSunOrb(fighter);
       fighter.sunrayTimer -= dt;
       fighter.sunrayTickTimer -= dt;
       while (fighter.sunrayTickTimer <= 1e-6) {
@@ -4097,39 +4100,70 @@ export class GameSimulation {
   }
 
   /**
-   * Keeps `fighter.sunOrbs` and `fighter.sunOrbCount` in sync (even if a legacy snapshot or test
-   * mutated `sunOrbCount` directly).
+   * Keeps `fighter.sunOrbs`, their places `fighter.sunOrbSlots` and `fighter.sunOrbCount` in sync (even if a
+   * legacy snapshot or test set `sunOrbCount` or `sunOrbs` directly): an orb without a place of its own gets one.
    */
   private normalizeSunOrbs(fighter: FighterState): void {
     if (!Array.isArray(fighter.sunOrbs)) fighter.sunOrbs = [];
+    if (!Array.isArray(fighter.sunOrbSlots)) fighter.sunOrbSlots = [];
     const target = clamp(Math.floor(fighter.sunOrbCount), 0, SUN_COUNTER_ORB_MAX);
     while (fighter.sunOrbs.length < target) fighter.sunOrbs.push('sunray_q');
     if (fighter.sunOrbs.length > target) fighter.sunOrbs.length = target;
+    const slots = fighter.sunOrbSlots;
+    if (slots.length > target) slots.length = target;
+    for (let k = 0; k < target; k++) {
+      const slot = slots[k];
+      const placed = Number.isInteger(slot) && slot >= 0 && slot < SUN_COUNTER_ORB_MAX && slots.indexOf(slot) === k;
+      if (!placed) slots[k] = sunFreeOrbSlot(slots.slice(0, k));
+    }
     fighter.sunOrbCount = fighter.sunOrbs.length;
+  }
+
+  /** The orb on his ring that one more of `origin` would fuse (sunFusionIndex), -1 for none */
+  private sunFusingOrb(fighter: FighterState, origin: Exclude<SunOrbOrigin, 'fused'>): number {
+    return this.isSubSkillEnabled(fighter.id, 'sun_fused_orbs') ? sunFusionIndex(fighter.sunOrbs, origin) : -1;
   }
 
   /**
-   * Called on entering Sunray: if Solar Orb (Q) is enabled, ready, and orbiting counter-orbs < cap,
+   * Adds one more counter-orb to a (normalized) ring: by fusing with one of the other kind where that one is
+   * (sunFusionIndex), or else on a free place. Nothing in orbit is ever moved, replaced by a lower kind or
+   * dropped. Returns what the ring gained, or null when it had no use for it (full, and nothing to fuse with).
+   */
+  private storeSunOrb(fighter: FighterState, origin: Exclude<SunOrbOrigin, 'fused'>): SunOrbOrigin | null {
+    const fusing = this.sunFusingOrb(fighter, origin);
+    if (fusing >= 0) {
+      fighter.sunOrbs[fusing] = 'fused';
+      this.emit({ type: 'sun_orb_created', team: fighter.team, x: fighter.x, z: fighter.z, origin: 'fused' });
+      return 'fused';
+    }
+    if (fighter.sunOrbs.length >= SUN_COUNTER_ORB_MAX) return null;
+    fighter.sunOrbSlots.push(sunFreeOrbSlot(fighter.sunOrbSlots));
+    fighter.sunOrbs.push(origin);
+    fighter.sunOrbCount = fighter.sunOrbs.length;
+    this.emit({ type: 'sun_orb_created', team: fighter.team, x: fighter.x, z: fighter.z, origin });
+    return origin;
+  }
+
+  /**
+   * Called on entering Sunray: if Solar Orb (Q) is enabled and ready and the ring has a use for one more orb,
    * immediately spawn 1 `'sunray_q'` orbiting orb and put Q on its normal cooldown (shared across Auto & Classic).
    */
   public onSunrayStart(fighter: FighterState): void {
-    if (!this.isSkillEnabled(fighter, 'q')) return;
-    this.normalizeSunOrbs(fighter);
     const qReady = this.gameplayMode === 'classic' ? fighter.qCooldown <= 1e-6 : fighter.attackTimer <= 1e-6;
-    if (qReady && fighter.sunOrbs.length < SUN_COUNTER_ORB_MAX) {
-      this.chargeSunOrb(fighter);
-    }
+    if (qReady) this.chargeSunOrb(fighter);
   }
 
-  /** Spawns 1 `'sunray_q'` orbiting counter-orb on Sun (up to SUN_COUNTER_ORB_MAX) and restarts Q's cooldown */
-  private chargeSunOrb(fighter: FighterState): boolean {
-    if (!this.isSkillEnabled(fighter, 'q')) return false;
+  /**
+   * Spawns 1 `'sunray_q'` orbiting counter-orb on Sun (it fuses at once with a Burnt one in orbit) and restarts
+   * Q's cooldown. On a full ring it only does so when that orb fuses; otherwise nothing happens and Q stays
+   * ready. Returns what the ring gained, if anything.
+   */
+  private chargeSunOrb(fighter: FighterState): SunOrbOrigin | null {
+    if (!this.isSkillEnabled(fighter, 'q')) return null;
     this.normalizeSunOrbs(fighter);
-    if (fighter.sunOrbs.length >= SUN_COUNTER_ORB_MAX) return false;
+    if (fighter.sunOrbs.length >= SUN_COUNTER_ORB_MAX && this.sunFusingOrb(fighter, 'sunray_q') < 0) return null;
     // (ablation: no orb, but Q's cooldown restarts all the same, so his neutral Solar Orbs keep their beat)
-    const stored = this.isSubSkillEnabled(fighter.id, 'sun_sunray_orbs');
-    if (stored) fighter.sunOrbs.push('sunray_q');
-    fighter.sunOrbCount = fighter.sunOrbs.length;
+    const stored = this.isSubSkillEnabled(fighter.id, 'sun_sunray_orbs') ? this.storeSunOrb(fighter, 'sunray_q') : null;
     fighter.qCdMult = 1;
     if (this.gameplayMode === 'classic') {
       fighter.qCooldown = fighter.attackInterval;
@@ -4141,21 +4175,20 @@ export class GameSimulation {
 
   /**
    * Spawns 1 `'solar_wind_w'` orbiting counter-orb on Sun when active Solar Wind finishes burning
-   * away an enemy projectile (up to SUN_COUNTER_ORB_MAX). Gated by W enabled (fully Q-independent).
-   * Never immediately fires the orb it just created; stored visibly on the ring for the next intercept/hit.
+   * away an enemy projectile (up to SUN_COUNTER_ORB_MAX; it fuses at once with a Sunray one in orbit, on a full ring too). Gated by W
+   * enabled (fully Q-independent). Never immediately fires the orb it just created; stored visibly on the
+   * ring for the next intercept/hit. Returns what the ring gained, if anything.
    */
-  private grantSolarWindBurnOrb(fighter: FighterState): boolean {
-    if (!this.isSkillEnabled(fighter, 'w') || !this.isSubSkillEnabled(fighter.id, 'sun_burnt_orbs')) return false;
+  private grantSolarWindBurnOrb(fighter: FighterState): SunOrbOrigin | null {
+    if (!this.isSkillEnabled(fighter, 'w') || !this.isSubSkillEnabled(fighter.id, 'sun_burnt_orbs')) return null;
     this.normalizeSunOrbs(fighter);
-    if (fighter.sunOrbs.length >= SUN_COUNTER_ORB_MAX) return false;
-    fighter.sunOrbs.push('solar_wind_w');
-    fighter.sunOrbCount = fighter.sunOrbs.length;
-    return true;
+    return this.storeSunOrb(fighter, 'solar_wind_w');
   }
 
   /** Clears all orbiting, armed, and mid-catch-up-spin counter-orbs belonging to `fighter` without firing */
   private clearSunCounterOrbs(fighter: FighterState): void {
     fighter.sunOrbs.length = 0;
+    fighter.sunOrbSlots.length = 0;
     fighter.sunOrbCount = 0;
     fighter.sunOrbIcdTimer = 0;
     if (this.state.sunOrbLaunches.length > 0) {
@@ -4165,8 +4198,9 @@ export class GameSimulation {
 
   /**
    * Armed counter-orb trigger (paused while Sunray channels, gated by SUN_COUNTER_ORB_ICD_SEC, never
-   * gated by Q enabled): picks the armed orb next in line approaching Sun's spin-tangent release
-   * shoulder (ties broken by oldest created) and whips it rapidly along the orbit ring to the shoulder.
+   * gated by Q enabled): picks a Fused Orb first, then a Burnt, then a Sunray one, next in line approaching
+   * Sun's spin-tangent release shoulder (ties broken by oldest created), and whips it rapidly along the
+   * orbit ring to the shoulder. Every orb left behind keeps its place on the ring.
    */
   private tryTriggerSunCounterOrb(sun: FighterState, attacker: FighterState | null): boolean {
     if (this.state.status !== 'playing' || sun.hp <= 0 || this.isOut(sun)) return false;
@@ -4176,14 +4210,15 @@ export class GameSimulation {
     if (sun.sunOrbs.length <= 0) return false;
 
     const spinDir = SUN_COUNTER_ORB_SPIN_DIR;
-    const pick = sunNextCounterOrbIndex(sun.sunOrbAngle, sun.sunOrbs.length, sun.facingZ, spinDir);
+    const pick = sunNextCounterOrbIndex(sun.sunOrbAngle, sun.sunOrbs, sun.sunOrbSlots, sun.facingZ, spinDir);
     if (pick.index < 0) return false;
     const [origin] = sun.sunOrbs.splice(pick.index, 1);
+    sun.sunOrbSlots.splice(pick.index, 1);
     sun.sunOrbCount = sun.sunOrbs.length;
     sun.sunOrbIcdTimer = SUN_COUNTER_ORB_ICD_SEC;
 
     const bounds = getCourtBounds(this.state);
-    const projR = SUN_COUNTER_ORB_RADIUS;
+    const projR = sunCounterOrbRadius(origin);
     const minX = bounds.minX + projR;
     const maxX = bounds.maxX - projR;
     const minZ = bounds.minZ + projR;
@@ -4220,7 +4255,7 @@ export class GameSimulation {
    * Advances winding-up counter-orbs rapidly along Sun's live orbit ring (no hitbox yet) until they
    * reach the spin-tangent release shoulder, then launches them straight off the tangent onto a fixed
    * curveball arc toward the enemy position captured at launch (preferring the triggering attacker,
-   * otherwise nearest live enemy). All counter-orbs share 0.8x size, 10 dmg, and 1.25x speed.
+   * otherwise nearest live enemy). All counter-orbs share one speed; damage and size go by origin.
    */
   private updateSunOrbLaunches(dt: number): void {
     if (this.state.sunOrbLaunches.length === 0) return;
@@ -4230,22 +4265,18 @@ export class GameSimulation {
     }
     const nextLaunches: SunCounterOrbLaunch[] = [];
     const bounds = getCourtBounds(this.state);
-    const projR = SUN_COUNTER_ORB_RADIUS;
-    const minX = bounds.minX + projR;
-    const maxX = bounds.maxX - projR;
-    const minZ = bounds.minZ + projR;
-    const maxZ = bounds.maxZ - projR;
     const r = SUN_COUNTER_ORB_RING_RADIUS;
 
     for (const launch of this.state.sunOrbLaunches) {
       const owner = this.state.fighters[ownerSlotOf(launch)];
       if (!owner || owner.hp <= 0 || this.isOut(owner)) continue;
+      const projR = sunCounterOrbRadius(launch.origin);
       launch.elapsed += dt;
       if (launch.elapsed < launch.duration - 1e-6) {
         const u = clamp(launch.elapsed / Math.max(1e-6, launch.duration), 0, 1);
         const angle = launch.startAngle + launch.spinDir * launch.sweepAngle * u;
-        launch.x = clamp(owner.x + Math.cos(angle) * r, minX, maxX);
-        launch.z = clamp(owner.z + Math.sin(angle) * r, minZ, maxZ);
+        launch.x = clamp(owner.x + Math.cos(angle) * r, bounds.minX + projR, bounds.maxX - projR);
+        launch.z = clamp(owner.z + Math.sin(angle) * r, bounds.minZ + projR, bounds.maxZ - projR);
         nextLaunches.push(launch);
         continue;
       }
@@ -4268,8 +4299,9 @@ export class GameSimulation {
         speed,
       );
       this.spawnProjectile(owner, {
-        visualType: launch.origin === 'solar_wind_w' ? 'sun_orb_burnt' : 'sun_orb',
-        skillSlot: launch.origin === 'solar_wind_w' ? 'w' : 'q',
+        visualType: sunCounterOrbVisual(launch.origin),
+        // (a Fused Orb is credited to W: it shatters, as only what a Solar Wind burned does)
+        skillSlot: launch.origin === 'sunray_q' ? 'q' : 'w',
         damage: sunCounterOrbDamage(launch.origin),
         radius: projR,
         speed,
@@ -4289,13 +4321,14 @@ export class GameSimulation {
     this.state.sunOrbLaunches = nextLaunches;
   }
 
-  /** True when `proj` is a Burnt Solar Orb (`'solar_wind_w'` counter-orb) that shatters into shrapnel on impact */
-  private isBurntSolarOrb(proj: Readonly<Projectile>): boolean {
-    return proj.isCounterOrb === true && proj.counterOrbOrigin === 'solar_wind_w';
+  /** True when `proj` is a counter-orb that shatters into shrapnel on impact (a Burnt Solar Orb or a Fused Orb) */
+  private isShatteringSolarOrb(proj: Readonly<Projectile>): boolean {
+    return proj.isCounterOrb === true && sunOrbShatters(proj.counterOrbOrigin);
   }
 
   /**
-   * Physical on-impact shatter for a Burnt Solar Orb (`'solar_wind_w'`): cracks apart into
+   * Physical on-impact shatter for a Burnt Solar Orb (`'solar_wind_w'`) or a Fused Orb (`'fused'`, the same
+   * but for its chunks' damage and look: sunShrapnelDamage / sunShrapnelVisual): cracks apart into
    * SUN_BURNT_SHRAPNEL_COUNT small volcanic shrapnel chunks fanning out in a readable spread cone
    * (-24°, 0°, +24°) at SUN_BURNT_SHRAPNEL_SPEED for up to SUN_BURNT_SHRAPNEL_RANGE units before
    * crumbling cleanly in mid-air.
@@ -4354,20 +4387,22 @@ export class GameSimulation {
       z: spawnZ,
       dirX,
       dirZ,
+      ...(parent.counterOrbOrigin === 'fused' ? { fused: true } : {}),
     });
 
     const baseAngle = Math.atan2(dirX, dirZ);
-    const spreadRad = (SUN_BURNT_SHRAPNEL_SPREAD_DEG * Math.PI) / 180;
-    const halfCount = (SUN_BURNT_SHRAPNEL_COUNT - 1) * 0.5;
+    const chunkCount = sunShrapnelCount(parent.counterOrbOrigin);
+    const spreadRad = (sunShrapnelSpreadDeg(parent.counterOrbOrigin) * Math.PI) / 180;
+    const halfCount = (chunkCount - 1) * 0.5;
     const spawned: Projectile[] = [];
-    for (let k = 0; k < SUN_BURNT_SHRAPNEL_COUNT; k++) {
+    for (let k = 0; k < chunkCount; k++) {
       const angle = baseAngle + (k - halfCount) * spreadRad;
       const vx = Math.sin(angle) * SUN_BURNT_SHRAPNEL_SPEED;
       const vz = Math.cos(angle) * SUN_BURNT_SHRAPNEL_SPEED;
       const chunk = this.spawnProjectile(owner, {
-        visualType: 'sun_burnt_shrapnel',
+        visualType: sunShrapnelVisual(parent.counterOrbOrigin),
         skillSlot: parent.skillSlot ?? 'w',
-        damage: SUN_BURNT_SHRAPNEL_DAMAGE,
+        damage: sunShrapnelDamage(parent.counterOrbOrigin),
         radius: r,
         speed: SUN_BURNT_SHRAPNEL_SPEED,
         vx,
@@ -4607,7 +4642,6 @@ export class GameSimulation {
             markExtendingHaltAtReach(entity, guardReach, reach, laneX, startZ + dir * span * guardReach);
             break;
           }
-          this.deflectTentacleEntityAtGuard(entity, guardWinion.x, WINION_SURVIVING_HIT_DEFLECT_DISTANCE);
         }
       }
 
@@ -4656,22 +4690,6 @@ export class GameSimulation {
         }
       }
     }
-  }
-
-  private deflectTentacleEntityAtGuard(entity: SkillEntity, guardX: number, distance: number): void {
-    const curLane = Number(entity.data.laneX ?? entity.position.x);
-    let side = Math.sign(curLane - guardX);
-    if (side === 0) side = this.court.playerMaxX - curLane >= curLane + this.court.playerMaxX ? 1 : -1;
-    let laneX = clamp(curLane + side * distance, -this.court.playerMaxX, this.court.playerMaxX);
-    if (Math.abs(laneX - curLane) < 0.05) {
-      side *= -1;
-      laneX = clamp(curLane + side * distance, -this.court.playerMaxX, this.court.playerMaxX);
-    }
-    entity.data.windSkew = laneX - entity.position.x;
-    entity.data.laneX = laneX;
-    entity.data.tipX = laneX;
-    entity.data.prevTipX = laneX;
-    syncTentacleSlapRayHitbox(entity);
   }
 
   /** Entrypoint forwarding to `landTentacle` so `scripts/skill-sim.ts` attributes damage to slot E. */
@@ -6411,65 +6429,6 @@ export class GameSimulation {
     return dx * dx + dz * dz <= r * r;
   }
 
-  /**
-   * Tough shots that survive a guard are knocked off its lane and sent on a sideways-skewed path,
-   * always AWAY from the guard. `clearHalf` (a Bone Wall's half-width): the shot is moved right out
-   * of the guard's footprint, so it leaves beside it instead of flying on through its bones.
-   */
-  private deflectSurvivingProjectile(
-    proj: Projectile,
-    guardX: number,
-    distance: number,
-    angleDeg: number,
-    clearHalf = 0,
-  ): void {
-    const halfWidth = proj.halfWidth ?? proj.radius;
-    const minX = -this.court.halfWidth + halfWidth;
-    const maxX = this.court.halfWidth - halfWidth;
-    const clearance = clearHalf > 0 ? clearHalf + halfWidth + 0.1 : 0;
-    let side = Math.sign(proj.x - guardX);
-    if (side === 0) side = maxX - proj.x >= proj.x - minX ? 1 : -1;
-    const push = (dir: number) =>
-      clamp(proj.x + dir * Math.max(distance, clearance - Math.abs(proj.x - guardX)), minX, maxX);
-    let nextX = push(side);
-    // Against a side wall with no room to clear the guard on this side: leave on its other side
-    if (clearance > 0 && Math.abs(nextX - guardX) < clearance - 0.05) {
-      const otherX = clamp(guardX - side * clearance, minX, maxX);
-      if (Math.abs(otherX - guardX) > Math.abs(nextX - guardX)) {
-        side = -side;
-        nextX = otherX;
-      }
-    }
-    if (Math.abs(nextX - proj.x) < 0.05) {
-      side *= -1;
-      nextX = push(side);
-    }
-    if (Math.abs(nextX - proj.x) >= 0.05) side = Math.sign(nextX - proj.x);
-    proj.x = nextX;
-
-    // Always AWAY from the guard: whatever sideways speed the shot carried (an aimed boulder or a
-    // homing ball heading back toward the fighter behind the guard has it pointing inward), only its
-    // outward share is kept and the skew is added on top, so the shot never bends back across the guard
-    const speed = Math.hypot(proj.vx, proj.vz);
-    const skew = (angleDeg * Math.PI) / 180;
-    if (speed > 1e-6 && Math.abs(proj.vz) > 1e-6) {
-      const maxAngle = (75 * Math.PI) / 180;
-      const outward = Math.max(0, side * Math.atan2(proj.vx, Math.abs(proj.vz)));
-      const angle = side * Math.min(maxAngle, outward + skew);
-      proj.vx = Math.sin(angle) * speed;
-      proj.vz = Math.sign(proj.vz) * Math.cos(angle) * speed;
-    } else if (speed > 1e-6) {
-      // Running sideways along a line (no forward speed): just keep going away from the guard
-      proj.vx = side * Math.max(Math.abs(proj.vx), Math.sin(skew) * speed);
-    }
-
-    proj.homingPhase = undefined;
-    proj.homingTimer = undefined;
-    proj.rageMud = undefined;
-    proj.spreadLane = undefined;
-    proj.spreadDriftVx = undefined;
-  }
-
   /** Winions' spit clocks accelerate only while their Witch stands inside her Ritual Circle. */
   private updateWinions(dt: number): void {
     if (this.state.status !== 'playing') return;
@@ -6787,7 +6746,7 @@ export class GameSimulation {
             continue;
           }
         }
-        if (this.isBurntSolarOrb(proj)) {
+        if (this.isShatteringSolarOrb(proj)) {
           const ricocheting = (proj.flickBounces ?? 0) > 0 && !proj.noWallBounce;
           if (
             !ricocheting &&
@@ -6888,7 +6847,8 @@ export class GameSimulation {
 
       if (proj.isStealthEyeball) this.updateEyeballStealth(proj, target, dt);
 
-      // Bone Wall collision (hit-based BONE_WALL_MAX_HITS barrier with DPS exemptions for Hellfire & GK Sword)
+      // Bone Wall collision (hit-based BONE_WALL_MAX_HITS barrier; Hellfire, the GK Sword and a raging boulder break through)
+      const isBigShot = isSword || (!isHellfire && (proj.isUltimate === true || proj.winionTough === true));
       let blockingWall: BoneWall | null = null;
       let wallStopsProjectile = false;
       if (!harmless && !proj.isStuckSword && proj.stuckWallId === undefined) {
@@ -6899,9 +6859,9 @@ export class GameSimulation {
             blockingWall = bw;
             if (isHellfire) {
               wallStopsProjectile = false;
-            } else if (isSword) {
-              // GK Sword sticks only if the wall survives the impact hit (> 1 hit left); on the breaking hit it cuts through
-              wallStopsProjectile = bw.hitsLeft > 1;
+            } else if (isBigShot) {
+              // Cuts through on the breaking hit, unless this is the guard that absorbs it (ULT_WINION_ABSORB)
+              wallStopsProjectile = bw.hitsLeft > 1 || (proj.winionsDestroyed ?? 0) + 1 >= ULT_WINION_ABSORB;
             } else {
               // Hit-based Bone Wall: absorbs every non-exempt projectile regardless of damage
               wallStopsProjectile = true;
@@ -6973,9 +6933,11 @@ export class GameSimulation {
               }
             }
           }
-        } else if (isSword) {
-          // DPS exemption: GK Sword deals 1 hit; if the wall survives it sticks and ticks 1 hit per
-          // GK_SWORD_TICK_SEC until detached; if this hit breaks it, the sword cuts through unreduced.
+        } else if (isBigShot) {
+          // The Sacred Sword or a raging boulder: 1 hit, and if it breaks the wall the shot flies straight on, worn down
+          // as by a Mr. Eyeball: smaller (ULT_WINION_SHRINK_MULT) and at half damage (never the sword's, which is immune).
+          // The wall counts as one of the ULT_WINION_ABSORB guards that absorb it. If the wall survives, the sword sticks and ticks 1 hit per
+          // GK_SWORD_TICK_SEC until detached, and a boulder is stopped.
           if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockingWall.id, 'wall_hit')) {
             this.state.impacts.push({
               id: this.state.nextEntityId++,
@@ -6986,10 +6948,18 @@ export class GameSimulation {
               timer: IMPACT_EFFECT_DURATION_SEC,
               maxTimer: IMPACT_EFFECT_DURATION_SEC,
             });
-            // Centralized immunity hooks: GK Sword is immune to both damage and size reduction.
             applyProjectileDamageReduction(proj, 0.5);
             applyProjectileSizeReduction(proj, ULT_WINION_SHRINK_MULT);
             this.hitBoneWall(blockingWall, 1);
+            proj.winionsDestroyed = (proj.winionsDestroyed ?? 0) + 1;
+            if (proj.winionsDestroyed >= ULT_WINION_ABSORB || (blockingWall.active && !isSword)) {
+              // Absorbed on the bones: a boosted shot's Skeleton and a boulder's mud land at their face
+              const frontZ = blockingWall.z - Math.sign(proj.vz || 1) * (blockingWall.halfDepth + SKELETON_RADIUS);
+              const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
+              this.endRequiemShot(proj, 'bone_wall', frontX, frontZ);
+              if (proj.leavesMud) this.spawnMudPuddle(proj, frontX, hitZ);
+              continue;
+            }
             if (blockingWall.active) {
               proj.stuckWallId = blockingWall.id;
               proj.savedVx = proj.vx;
@@ -7003,7 +6973,7 @@ export class GameSimulation {
               activeProjectiles.push(proj);
               continue;
             }
-            // Wall broke on impact: DPS-exempt ability continues unreduced
+            // Wall broke on impact: on it flies
             proj.boneWallPassedId = blockingWall.id;
           }
         } else {
@@ -7024,17 +6994,21 @@ export class GameSimulation {
             if (proj.isInk && blockingWall.active) {
               blockingWall.inkStacks = Math.min(INK_MAX_STACKS, blockingWall.inkStacks + 1);
             }
-            // Stopped by the bones: a Skeleton Ball is knocked back off their face, bursting open
-            // where it lands, and so is a Requiem-boosted shot's Skeleton
-            const frontZ = blockingWall.z - Math.sign(proj.vz || 1) * (blockingWall.halfDepth + SKELETON_RADIUS);
-            const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
-            if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, frontX, frontZ, 'bone_wall');
-            else this.endRequiemShot(proj, 'bone_wall', frontX, frontZ);
-            // A Burnt Solar Orb shatters forward off the Bone Wall into volcanic shrapnel chunks
-            if (this.isBurntSolarOrb(proj)) this.shatterBurntSolarOrb(proj, frontX, hitZ, 'blocker');
-            // A raging boulder splashes on the face it was stopped at
-            if (proj.leavesMud) this.spawnMudPuddle(proj, frontX, hitZ);
-            continue;
+            // A Fused Orb breaks through its first guard (Bone Wall or Mr. Eyeball) and keeps flying without shattering
+            if (proj.counterOrbOrigin === 'fused' && !proj.fusedGuardPierced) {
+              proj.fusedGuardPierced = true;
+              proj.boneWallPassedId = blockingWall.id;
+            } else {
+              // Stopped by the bones: a Skeleton Ball is knocked back off their face, bursting open
+              // where it lands, and so is a Requiem-boosted shot's Skeleton
+              const frontZ = blockingWall.z - Math.sign(proj.vz || 1) * (blockingWall.halfDepth + SKELETON_RADIUS);
+              const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
+              if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, frontX, frontZ, 'bone_wall');
+              else this.endRequiemShot(proj, 'bone_wall', frontX, frontZ);
+              // A Burnt Solar Orb or a Fused Orb shatters forward off the Bone Wall into volcanic shrapnel chunks
+              if (this.isShatteringSolarOrb(proj)) this.shatterBurntSolarOrb(proj, frontX, hitZ, 'blocker');
+              continue;
+            }
           }
         }
       }
@@ -7042,7 +7016,7 @@ export class GameSimulation {
       // An enemy Winion bodyguards its Witch: it absorbs the first BASIC attack that touches
       // it and dies (balls, Hex Bolts...). Ultimate-class shots (Hellfire, a raging Boar's
       // boulder) and Winion-tough ones (the Sacred Sword, the Homing Ball) kill each Winion they
-      // touch; mitigation hooks enforce centralized damage/size reduction immunities.
+      // touch and fly straight on; mitigation hooks enforce centralized damage/size reduction immunities.
       let absorbed = false;
       for (const guard of this.state.winions) {
         if (harmless || !guard.active || guard.ownerTeam !== targetTeam) continue;
@@ -7057,11 +7031,16 @@ export class GameSimulation {
         // Eaten by the Mr. Eyeball: a Skeleton Ball is knocked back off the front of where it stood,
         // bursting open where it lands, and so is a Requiem-boosted shot's Skeleton
         const guardFrontZ = guard.z - Math.sign(proj.vz || 1) * (guard.radius + SKELETON_RADIUS);
+        if (proj.counterOrbOrigin === 'fused' && !proj.fusedGuardPierced) {
+          // A Fused Orb pops its first Mr. Eyeball and keeps flying at full size and damage
+          proj.fusedGuardPierced = true;
+          continue;
+        }
         if (!proj.isUltimate && !proj.winionTough) {
           absorbed = true;
           if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, guard.x, guardFrontZ, 'winion');
           else this.endRequiemShot(proj, 'winion', guard.x, guardFrontZ);
-          if (this.isBurntSolarOrb(proj)) this.shatterBurntSolarOrb(proj, guard.x, guard.z, 'blocker');
+          if (this.isShatteringSolarOrb(proj)) this.shatterBurntSolarOrb(proj, guard.x, guard.z, 'blocker');
           if (proj.leavesMud) this.spawnMudPuddle(proj, guard.x, guard.z);
           break;
         }
@@ -7076,7 +7055,7 @@ export class GameSimulation {
           if (proj.leavesMud) this.spawnMudPuddle(proj, guard.x, guard.z);
           break;
         }
-        // Centralized immunity-checked mitigation (hellfire & gk_sword exempt from dmg reduction; gk_sword exempt from size reduction)
+        // Centralized immunity-checked mitigation (hellfire & gk_sword exempt from dmg reduction, not from size reduction)
         if (this.hitGuard.tryAcquire(this.state.tick, proj.id, guard.id, 'damage')) {
           applyProjectileDamageReduction(proj, 0.5);
         }
@@ -7084,12 +7063,6 @@ export class GameSimulation {
         if (this.hitGuard.tryAcquire(this.state.tick, proj.id, guard.id, 'shrink')) {
           applyProjectileSizeReduction(proj, shrinkMult);
         }
-        this.deflectSurvivingProjectile(
-          proj,
-          guard.x,
-          WINION_SURVIVING_HIT_DEFLECT_DISTANCE,
-          WINION_SURVIVING_HIT_DEFLECT_DEG,
-        );
       }
       if (absorbed) continue;
       if (this.state.fighters.length > 2) {
@@ -7356,8 +7329,8 @@ export class GameSimulation {
       }
     }
     this.applyProjectileEffects(proj, target);
-    // Burnt Solar Orb: shatters forward on direct fighter impact; the struck fighter is immune to these chunks
-    if (this.isBurntSolarOrb(proj) && !spent) {
+    // Burnt Solar Orb / Fused Orb: shatters forward on direct fighter impact; the struck fighter is immune to these chunks
+    if (this.isShatteringSolarOrb(proj) && !spent) {
       this.shatterBurntSolarOrb(proj, impact.x, impact.z, 'fighter', target.id);
     }
     // Raging Mud Throw: splashes into a Mud Puddle (one, even over two enemies in a 2v2)
@@ -7378,9 +7351,11 @@ export class GameSimulation {
   /** Ablations: a hit of `proj` (flying for `attacker`) on a fighter is a hit like any other, but takes no HP off them */
   private shotIsHarmless(proj: Readonly<Projectile>, attacker: Readonly<FighterState>): boolean {
     if (this.disabledSubSkills === null) return false;
-    if (proj.isSkeletonBall) return !this.isSubSkillEnabled(attacker.id, 'skelly_ball_direct_dmg');
-    if (proj.isStealthEyeball) return !this.isSubSkillEnabled(attacker.id, 'witch_eyeball_dmg');
-    return proj.visualType === 'fastboy_volt' && !this.isSubSkillEnabled(attacker.id, 'fastboy_quick_step_dmg');
+    // (only the shot of his own kit: one parried back flies for a warrior who has no such part to switch off)
+    const off = (warriorId: string, id: SubSkillId) => attacker.warriorId === warriorId && !this.isSubSkillEnabled(attacker.id, id);
+    if (proj.isSkeletonBall) return off('skelly_belly', 'skelly_ball_direct_dmg');
+    if (proj.isStealthEyeball) return off('witch', 'witch_eyeball_dmg');
+    return proj.visualType === 'fastboy_volt' && off('fastboy', 'fastboy_quick_step_dmg');
   }
 
   /**
@@ -7422,8 +7397,8 @@ export class GameSimulation {
       if (contact === 'dropped') return false;
       landed = true;
       keep = contact === 'hitKept';
-      // A Skeleton Ball or Burnt Solar Orb resolves on its first hit
-      if (proj.isSkeletonBall || this.isBurntSolarOrb(proj) || this.state.status !== 'playing') break;
+      // A Skeleton Ball, Burnt Solar Orb or Fused Orb resolves on its first hit
+      if (proj.isSkeletonBall || this.isShatteringSolarOrb(proj) || this.state.status !== 'playing') break;
     }
     return keep;
   }

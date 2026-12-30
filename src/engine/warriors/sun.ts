@@ -3,6 +3,7 @@ import {
   SUN_BURNT_ORB_DAMAGE,
   SUN_BURNT_SHRAPNEL_COUNT,
   SUN_BURNT_SHRAPNEL_DAMAGE,
+  SUN_BURNT_SHRAPNEL_SPREAD_DEG,
   SUN_COUNTER_ORB_CURVE_DURATION_SEC,
   SUN_COUNTER_ORB_ICD_SEC,
   SUN_COUNTER_ORB_MAX,
@@ -15,6 +16,12 @@ import {
   SUN_COUNTER_ORB_SPIN_DIR,
   SUN_COUNTER_ORB_WHIP_MIN_SEC,
   SUN_COUNTER_ORB_WHIP_SPEED,
+  SUN_FUSED_ORB_DAMAGE,
+  SUN_FUSED_ORB_RADIUS,
+  SUN_FUSED_ORB_SIZE_MULT,
+  SUN_FUSED_SHRAPNEL_COUNT,
+  SUN_FUSED_SHRAPNEL_DAMAGE,
+  SUN_FUSED_SHRAPNEL_SPREAD_DEG,
   SUN_SUNRAY_ORB_DAMAGE,
   SOLAR_WIND_COOLDOWN_SEC,
   SOLAR_WIND_DURATION_SEC,
@@ -176,27 +183,68 @@ export function predictCurveballArrivalSec(
   return Math.max(0, (Math.asin(sinNext) - theta0) / curveRate);
 }
 
+/** Which stored counter-orb fires first, at all times: the highest here */
+const SUN_ORB_PRIORITY: Readonly<Record<SunOrbOrigin, number>> = { fused: 2, solar_wind_w: 1, sunray_q: 0 };
+
+/** World-space angle (rad) of place `slot` (`0..SUN_COUNTER_ORB_MAX-1`) on an orbit ring turned to `orbAngle`. */
+export function sunOrbSlotAngle(orbAngle: number, slot: number): number {
+  return modTwoPi(orbAngle + (slot / SUN_COUNTER_ORB_MAX) * TWO_PI);
+}
+
 /**
- * Picks which evenly-spaced orbiting counter-orb (`0..orbCount-1`, oldest first) is next in line
- * approaching the release shoulder along `spinDir`, breaking exact ties by oldest created (lowest index).
+ * The place on the ring a new counter-orb takes: the free one farthest from every orb already there (the
+ * lowest on a tie), so the ring fills up evenly without moving any of them. -1 when none is free.
+ */
+export function sunFreeOrbSlot(taken: readonly number[]): number {
+  let best = -1;
+  let bestGap = -1;
+  for (let slot = 0; slot < SUN_COUNTER_ORB_MAX; slot++) {
+    let gap = SUN_COUNTER_ORB_MAX;
+    for (const t of taken) {
+      const d = Math.abs(slot - t);
+      gap = Math.min(gap, d, SUN_COUNTER_ORB_MAX - d);
+    }
+    if (gap > 0 && gap > bestGap) {
+      best = slot;
+      bestGap = gap;
+    }
+  }
+  return best;
+}
+
+/**
+ * Which orbiting counter-orb (index into `orbs`, oldest first) one more `incoming` orb turns into a Fused
+ * Orb, in its place: the oldest of the other kind (Sunray for a Burnt one, Burnt for a Sunray one), however
+ * many are in orbit. So the two never orbit side by side. -1: none there, no fusion.
+ */
+export function sunFusionIndex(orbs: readonly SunOrbOrigin[], incoming: Exclude<SunOrbOrigin, 'fused'>): number {
+  return orbs.indexOf(incoming === 'sunray_q' ? 'solar_wind_w' : 'sunray_q');
+}
+
+/**
+ * Picks which orbiting counter-orb (index into `orbs`, oldest first, each on its place in `slots`) fires
+ * next: a Fused Orb if there is one, else a Burnt one, else a Sunray one (SUN_ORB_PRIORITY). Among those,
+ * the next in line approaching the release shoulder along `spinDir`, breaking exact ties by oldest created.
  */
 export function sunNextCounterOrbIndex(
   orbAngle: number,
-  orbCount: number,
+  orbs: readonly SunOrbOrigin[],
+  slots: readonly number[],
   facingZ: -1 | 1,
   spinDir: 1 | -1 = SUN_COUNTER_ORB_SPIN_DIR,
 ): { index: number; startAngle: number; sweepAngle: number; releaseAngle: number } {
   const releaseAngle = sunReleaseShoulderAngle(facingZ, spinDir);
-  if (orbCount <= 0) {
-    return { index: -1, startAngle: releaseAngle, sweepAngle: 0, releaseAngle };
-  }
-  let bestIdx = 0;
-  let bestStart = modTwoPi(orbAngle);
-  let bestSweep = Infinity;
-  for (let k = 0; k < orbCount; k++) {
-    const a = modTwoPi(orbAngle + (k / orbCount) * TWO_PI);
+  let bestIdx = -1;
+  let bestStart = releaseAngle;
+  let bestSweep = 0;
+  let bestPriority = -1;
+  for (let k = 0; k < orbs.length; k++) {
+    const priority = SUN_ORB_PRIORITY[orbs[k]];
+    if (priority < bestPriority) continue;
+    const a = sunOrbSlotAngle(orbAngle, slots[k]);
     const sweep = modTwoPi(spinDir * (releaseAngle - a));
-    if (sweep < bestSweep - 1e-6) {
+    if (priority > bestPriority || sweep < bestSweep - 1e-6) {
+      bestPriority = priority;
       bestSweep = sweep;
       bestIdx = k;
       bestStart = a;
@@ -205,9 +253,51 @@ export function sunNextCounterOrbIndex(
   return { index: bestIdx, startAngle: bestStart, sweepAngle: bestSweep, releaseAngle };
 }
 
-/** Direct-hit damage of a launched Sun counter-orb by origin (`'sunray_q'` = 12, `'solar_wind_w'` = 8). */
+/** Direct-hit damage of a launched Sun counter-orb by origin. */
 export function sunCounterOrbDamage(origin: SunOrbOrigin | null | undefined): number {
+  if (origin === 'fused') return SUN_FUSED_ORB_DAMAGE;
   return origin === 'solar_wind_w' ? SUN_BURNT_ORB_DAMAGE : SUN_SUNRAY_ORB_DAMAGE;
+}
+
+/** Collision & visual size of a Sun counter-orb by origin, as a multiple of the regular Solar Orb. */
+export function sunCounterOrbSizeMult(origin: SunOrbOrigin | null | undefined): number {
+  return origin === 'fused' ? SUN_FUSED_ORB_SIZE_MULT : SUN_COUNTER_ORB_SIZE_MULT;
+}
+
+/** Collision & visual radius of a Sun counter-orb by origin. */
+export function sunCounterOrbRadius(origin: SunOrbOrigin | null | undefined): number {
+  return origin === 'fused' ? SUN_FUSED_ORB_RADIUS : SUN_COUNTER_ORB_RADIUS;
+}
+
+/** True for a counter-orb that shatters into shrapnel on impact: a Burnt Solar Orb or a Fused Orb. */
+export function sunOrbShatters(origin: SunOrbOrigin | null | undefined): boolean {
+  return origin === 'solar_wind_w' || origin === 'fused';
+}
+
+/** Damage of each shrapnel chunk a shattering counter-orb of `origin` bursts into. */
+export function sunShrapnelDamage(origin: SunOrbOrigin | null | undefined): number {
+  return origin === 'fused' ? SUN_FUSED_SHRAPNEL_DAMAGE : SUN_BURNT_SHRAPNEL_DAMAGE;
+}
+
+/** Number of shrapnel chunks a shattering counter-orb of `origin` bursts into. */
+export function sunShrapnelCount(origin: SunOrbOrigin | null | undefined): number {
+  return origin === 'fused' ? SUN_FUSED_SHRAPNEL_COUNT : SUN_BURNT_SHRAPNEL_COUNT;
+}
+
+/** Angular spread (degrees) between adjacent shrapnel chunks for a shattering counter-orb of `origin`. */
+export function sunShrapnelSpreadDeg(origin: SunOrbOrigin | null | undefined): number {
+  return origin === 'fused' ? SUN_FUSED_SHRAPNEL_SPREAD_DEG : SUN_BURNT_SHRAPNEL_SPREAD_DEG;
+}
+
+/** Projectile visual of a launched counter-orb by origin. */
+export function sunCounterOrbVisual(origin: SunOrbOrigin): string {
+  if (origin === 'fused') return 'sun_orb_fused';
+  return origin === 'solar_wind_w' ? 'sun_orb_burnt' : 'sun_orb';
+}
+
+/** Projectile visual of the shrapnel a shattering counter-orb of `origin` bursts into. */
+export function sunShrapnelVisual(origin: SunOrbOrigin | null | undefined): string {
+  return origin === 'fused' ? 'sun_fused_shrapnel' : 'sun_burnt_shrapnel';
 }
 
 /** Catch-up spin duration (s) along the orbit ring to reach the release shoulder, capped at `SUN_COUNTER_ORB_PEEL_SEC`. */
@@ -229,7 +319,8 @@ function fireSolarOrb(fighter: FighterState, sim: GameSimulation): void {
  * the first enemy ball enters the field; that sets off SOLAR_WIND_DURATION_SEC of wind that slows
  * incoming balls by 85% and curves them toward the sidelines. Whenever Solar Wind finishes burning
  * away an enemy projectile (including a Skeleton Ball, never a live skeleton), it stores +1 orbiting
- * Solar Orb (up to SUN_COUNTER_ORB_MAX). The cooldown starts when the wind dies down.
+ * Solar Orb (up to SUN_COUNTER_ORB_MAX), which fuses at once with a Sunray one in orbit (sunFusionIndex). The cooldown starts
+ * when the wind dies down.
  */
 function armSolarWind(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.sunWindArmed) return false;
@@ -277,7 +368,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
   baseMoveSpeed: FIGHTER_MOVE_SPEED,
   attackInterval: SUN_ORB_COOLDOWN_SEC,
   projectileVisual: 'sun_orb',
-  extraProjectileVisuals: ['sun_orb_burnt', 'sun_burnt_shrapnel'],
+  extraProjectileVisuals: ['sun_orb_burnt', 'sun_burnt_shrapnel', 'sun_orb_fused', 'sun_fused_shrapnel'],
   taunts: ['Shine on!', 'Feeling hot?', 'Rise and shine!', 'Bask in it!'],
   innate: {
     name: 'Solar Orb & Solar Wind',
@@ -287,7 +378,7 @@ export const SUN_WARRIOR: WarriorDefinition = {
     name: 'Solar Orb',
     attackType: 'projectile',
     shortLabel: 'Orb',
-    description: `Throws a blazing orb straight ahead (${STANDARD_ATTACK_DAMAGE} dmg). ${SUN_ORB_COOLDOWN_SEC}s cooldown. While channeling Sunray, Solar Orb's cooldown instead stores orbiting counter-orbs around Sun (up to ${SUN_COUNTER_ORB_MAX} total, shared with Solar Wind's Burnt Solar Orbs). Outside Sunray, armed orbs whip along the ring to Sun's release shoulder and fire one at a time (${SUN_COUNTER_ORB_ICD_SEC}s ICD) as compact ${SUN_COUNTER_ORB_SIZE_MULT}x curveballs (${SUN_SUNRAY_ORB_DAMAGE} dmg for Sunray orbs, ${SUN_COUNTER_ORB_SPEED_MULT}x speed) that bend toward the enemy's launch position before locking straight.`,
+    description: `Throws a blazing orb straight ahead (${STANDARD_ATTACK_DAMAGE} dmg). ${SUN_ORB_COOLDOWN_SEC}s cooldown. While channeling Sunray, Solar Orb's cooldown instead stores orbiting counter-orbs around Sun (up to ${SUN_COUNTER_ORB_MAX} total, shared with Solar Wind's Burnt Solar Orbs). Outside Sunray, armed orbs whip along the ring to Sun's release shoulder and fire one at a time (${SUN_COUNTER_ORB_ICD_SEC}s ICD) as compact ${SUN_COUNTER_ORB_SIZE_MULT}x curveballs (${SUN_SUNRAY_ORB_DAMAGE} dmg for Sunray orbs, ${SUN_COUNTER_ORB_SPEED_MULT}x speed) that bend toward the enemy's launch position before locking straight. A Sunray orb and a Burnt one in orbit together fuse at once into a bigger ${SUN_FUSED_ORB_SIZE_MULT}x Fused Orb (${SUN_FUSED_ORB_DAMAGE} dmg, breaks through 1 Mr. Eyeball or Bone Wall, shatters into ${SUN_FUSED_SHRAPNEL_COUNT} chunks of ${SUN_FUSED_SHRAPNEL_DAMAGE} dmg in an ${SUN_FUSED_SHRAPNEL_SPREAD_DEG}° fan). Fused Orbs always fire first, then Burnt, then Sunray ones.`,
   },
   onPrimary: fireSolarOrb,
   secondary: {

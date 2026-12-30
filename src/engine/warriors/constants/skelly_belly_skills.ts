@@ -184,9 +184,10 @@ export const SKELETON_LATCH_BREAK_DIST = 2.15;
 
 /**
  * W Bone Wall: a hit-based barrier (BONE_WALL_MAX_HITS = 1, no HP bar) lasting up to BONE_WALL_DURATION_SEC.
- * Every hit or tick removes 1 hit regardless of damage or Ink: any non-exempt projectile breaks/chips the
- * wall by 1 hit and is completely absorbed; Hellfire ticks (1 hit/tick) and shrinks against it, Sacred
- * Sword deals 1 hit (sticking if hits remain, cutting through on the breaking hit), Sunray deals 1 hit/tick,
+ * Every hit or tick removes 1 hit regardless of damage or Ink: any ordinary projectile breaks/chips the
+ * wall by 1 hit and is completely absorbed; Hellfire ticks (1 hit/tick) and shrinks against it; a Sacred
+ * Sword or a raging boulder deals 1 hit and, breaking it, flies on smaller, a boulder at half damage too (it counts as one of the
+ * ULT_WINION_ABSORB guards that absorb them; if hits remain the sword sticks), Sunray deals 1 hit/tick,
  * Tentacle Slap deals 1 hit and halts at its face, and enemy skeletons deal 1 hit/swing. Spawns
  * BONE_WALL_SPAWN_SKELETONS Skeleton(s) on break or expiration. The old multi-HP Bone Wall is archived
  * in src/engine/skillBank.ts (OLD_BONE_WALL).
@@ -216,13 +217,6 @@ export const BONE_WALL_DURATION_SEC = 3.0;
 export const BONE_WALL_ALLY_BOAR_OFFSET = 1.0;
 export const BONE_WALL_HALF_WIDTH = 1.25;
 export const BONE_WALL_HALF_DEPTH = 0.34;
-/**
- * Tough/ultimate shots that survive a Bone Wall are knocked this far sideways, always AWAY from the wall
- * (even an aimed boulder or homing ball that was heading back toward the fighter behind it)...
- */
-export const BONE_WALL_SURVIVING_HIT_DEFLECT_DISTANCE = 0.5;
-/** ...and their flight lane is skewed by this many degrees further toward the sideline */
-export const BONE_WALL_SURVIVING_HIT_DEFLECT_DEG = 35;
 
 /**
  * E Requiem (toggle, "aura farming"): REQUIEM_COOLDOWN_SEC cooldown on end; ON he moves at

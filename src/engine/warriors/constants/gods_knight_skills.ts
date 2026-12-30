@@ -5,14 +5,17 @@
  */
 
 /** Q Sacred Sword */
-export const GK_SWORD_COOLDOWN_SEC = 2.0;
+export const GK_SWORD_COOLDOWN_SEC = 1.75;
 /** Its first hit in flight deals this... */
 export const GK_SWORD_HIT_DAMAGE = 10;
 /** ...after that (and once planted) 3 damage, at most once per second of contact (3 dps) */
 export const GK_SWORD_TICK_DAMAGE = 3;
 export const GK_SWORD_TICK_SEC = 1.0;
 export const GK_SWORD_SPEED = 12.0;
-/** Hitbox radius; the drawn sword scales with it (the model is built for 0.52) */
+/**
+ * Hitbox radius; the drawn sword scales with it (the model is built for 0.52). A Mr. Eyeball or Bone Wall it
+ * hits shrinks it (ULT_WINION_SHRINK_MULT), and so does a Solar Wind, burning it up below SOLAR_WIND_BURN_SIZE
+ */
 export const GK_SWORD_RADIUS = 0.45;
 /** Sword plants upright once |z| reaches this (just behind the target baseline)... */
 export const GK_SWORD_STICK_Z = 6.5;
@@ -20,7 +23,7 @@ export const GK_SWORD_STICK_Z = 6.5;
  * ...and stays planted this long (2v2: under a Skelly Belly teammate's Requiem it pops his Skeletons
  * meanwhile, as his Bone Walls do, every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC: skelly_belly_skills.ts)
  */
-export const GK_SWORD_GROUND_SEC = 1.75;
+export const GK_SWORD_GROUND_SEC = 1.5;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
 export const GK_AEGIS_COOLDOWN_SEC = 5.5;

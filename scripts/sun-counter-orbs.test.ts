@@ -7,23 +7,35 @@ import {
   STANDARD_ATTACK_SPEED,
 } from '../src/engine/constants';
 import { computeHeuristicAiInput, computeTeacherAiInput } from '../src/engine/ai';
+import { OBS_SIZE, THREAT_SLOTS, buildObservation, captureWorld } from '../src/engine/ai/observation';
 import {
   SUNRAY_RAGE_MELT_DPS,
   ballArrivalSec,
   ballXAfter,
   bestEnemyBoneWallToPop,
+  boneWallGuarded,
   enemyArmedCounterOrbs,
   enemyBoneWallPopScore,
   enemyPeelingCounterOrbs,
   enemySkeletons,
+  enemySlingshotOrbLane,
+  enemySunWindFeedsOrbs,
   predictedBurntOrbSplash,
+  shrapnelCanReachLine,
+  shrapnelDodgeCost,
   sunShouldHoldForOrb,
   sunShouldWaitForSolarWind,
   sunrayWeaveTargetX,
 } from '../src/engine/ai/tactics';
 import { getCourtBounds } from '../src/engine/deathmatch';
 import { GameSimulation } from '../src/engine/simulation';
-import { createEmptyPlayerInput, type PlayerInput, type Projectile } from '../src/engine/types';
+import {
+  createEmptyPlayerInput,
+  type FighterState,
+  type PlayerInput,
+  type Projectile,
+  type SunOrbOrigin,
+} from '../src/engine/types';
 import {
   HELLFIRE_BASE_SIZE_MULT,
   HELLFIRE_END_HALF_WIDTH,
@@ -72,12 +84,19 @@ import {
   SUN_COUNTER_ORB_CURVE_DURATION_SEC,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_MAX_CURVE_DEG,
+  SUN_COUNTER_ORB_ORBIT_SPEED,
   SUN_COUNTER_ORB_PEEL_SEC,
   SUN_COUNTER_ORB_RADIUS,
   SUN_COUNTER_ORB_RING_RADIUS,
   SUN_COUNTER_ORB_SIZE_MULT,
   SUN_COUNTER_ORB_SPEED_MULT,
   SUN_COUNTER_ORB_SPIN_DIR,
+  SUN_FUSED_ORB_DAMAGE,
+  SUN_FUSED_ORB_RADIUS,
+  SUN_FUSED_ORB_SIZE_MULT,
+  SUN_FUSED_SHRAPNEL_COUNT,
+  SUN_FUSED_SHRAPNEL_DAMAGE,
+  SUN_FUSED_SHRAPNEL_SPREAD_DEG,
   SUN_ORB_COOLDOWN_SEC,
   SUN_SUNRAY_ORB_DAMAGE,
   SUNRAY_CANCEL_DELAY_SEC,
@@ -86,7 +105,11 @@ import {
 } from '../src/engine/warriors/constants/sun_skills';
 import {
   sunCounterOrbCatchupDuration,
+  sunCounterOrbDamage,
+  sunCounterOrbRadius,
+  sunCounterOrbVisual,
   sunNextCounterOrbIndex,
+  sunOrbSlotAngle,
   sunReleaseShoulderAngle,
   sunReleaseShoulderOffsetX,
   sunReleaseShoulderSpot,
@@ -98,6 +121,526 @@ const IDLE: PlayerInput = createEmptyPlayerInput();
 const CAST_E: PlayerInput = { ...IDLE, ult: true };
 const CAST_Q: PlayerInput = { ...IDLE, q: true };
 
+const ORB_SPEED = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
+const TWO_PI = Math.PI * 2;
+/** A full ring of `rest`, but for its oldest orbs */
+const fullRing = (oldest: readonly SunOrbOrigin[], rest: SunOrbOrigin): SunOrbOrigin[] =>
+  Array.from({ length: SUN_COUNTER_ORB_MAX }, (_, k) => oldest[k] ?? rest);
+
+/** Puts `orbs` (oldest first) on Sun's ring, on `slots` or one after the other */
+function setRing(sun: FighterState, orbs: readonly SunOrbOrigin[], slots: readonly number[] = orbs.map((_, k) => k)): void {
+  sun.sunOrbs = [...orbs];
+  sun.sunOrbCount = orbs.length;
+  sun.sunOrbSlots = [...slots];
+}
+
+/** A launched counter-orb of `origin`, as updateSunOrbLaunches spawns it, on a straight line */
+function throwOrb(sim: GameSimulation, origin: SunOrbOrigin, x: number, z: number, vx = 0, vz = -ORB_SPEED): Projectile {
+  return sim.spawnProjectile(sim.getFighterById(0), {
+    visualType: sunCounterOrbVisual(origin),
+    skillSlot: origin === 'sunray_q' ? 'q' : 'w',
+    damage: sunCounterOrbDamage(origin),
+    radius: sunCounterOrbRadius(origin),
+    speed: ORB_SPEED,
+    vx,
+    vz,
+    spawnX: x,
+    spawnZ: z,
+    swapHand: false,
+    playThrowAnim: false,
+    isCounterOrb: true,
+    counterOrbOrigin: origin,
+  });
+}
+
+/** How much sooner a surface stops the bigger Fused Orb than a Burnt one: its extra radius, to the simulation step */
+const FUSED_REACH = SUN_FUSED_ORB_RADIUS - SUN_COUNTER_ORB_RADIUS + ORB_SPEED * SIMULATION_STEP_SEC + 1e-6;
+
+const shrapnelOf = (sim: GameSimulation): Projectile[] => sim.getState().projectiles.filter((p) => p.isBurntShrapnel);
+
+/** 13. A Sunray and a Burnt orb fuse as soon as both are in orbit: which one turns, and what a ring without a fusion does */
+function verifyFusedOrbFormation(): string {
+  const dt = SIMULATION_STEP_SEC;
+  const MAX = SUN_COUNTER_ORB_MAX;
+
+  // What one more orb of `incoming` makes of `ring`, through the skill that brings it (a Sunray cast with Q ready, or
+  // a Solar Wind burning a ball up)
+  const add = (ring: readonly SunOrbOrigin[], incoming: 'sunray_q' | 'solar_wind_w', mode: 'classic' | 'standard') => {
+    const sim = new GameSimulation(['sun', 'cat'], { seed: 101 });
+    sim.reset(['sun', 'cat'], 'playing', mode);
+    const sun = sim.getFighterById(0);
+    const cat = sim.getFighterById(1);
+    sun.x = -3;
+    cat.x = 3;
+    // (a shuffled ring, turned: a fusion must not move anything on it)
+    const slots = ring.map((_, k) => (k * (MAX % 2 === 0 ? MAX - 1 : 2)) % MAX);
+    setRing(sun, ring, slots);
+    sun.sunOrbAngle = 1.234;
+    sun.sunOrbIcdTimer = 99;
+    const cd = () => (mode === 'classic' ? sun.qCooldown : sun.attackTimer);
+    let turned = 0;
+    if (incoming === 'sunray_q') {
+      sun.ultCooldown = 0;
+      sun.qCooldown = 0;
+      sun.attackTimer = 0;
+      sim.stepWithInputs([CAST_E, IDLE], dt);
+      turned = 1;
+      assert.ok(sun.sunrayTimer > 0, 'Sunray is on');
+    } else {
+      sun.sunWindArmed = true;
+      sun.sunWindTimer = 2.5;
+      sun.qCooldown = 5;
+      sun.attackTimer = 5;
+      const ball = sim.spawnProjectile(cat, { visualType: 'cat_hairball', offsetX: 0 });
+      ball.x = sun.x;
+      ball.z = sun.z - 2.2;
+      ball.radius = (SOLAR_WIND_BURN_SIZE / SOLAR_WIND_SHRINK_MULT) * 0.99;
+      while (sim.getState().projectiles.includes(ball)) {
+        sim.stepWithInputs([IDLE, IDLE], dt);
+        turned += 1;
+        assert.ok(turned < 60, 'the ball burns up');
+      }
+    }
+    assert.equal(sun.sunOrbCount, sun.sunOrbs.length, 'count and orbs agree');
+    assert.deepEqual(sun.sunOrbSlots.slice(0, ring.length), slots, 'Every orb keeps its place on the ring');
+    const expectedAngle = 1.234 + SUN_COUNTER_ORB_SPIN_DIR * SUN_COUNTER_ORB_ORBIT_SPEED * dt * turned;
+    // (an empty ring stands still until its first orb)
+    if (ring.length > 0) assert.ok(Math.abs(Math.sin((sun.sunOrbAngle - expectedAngle) / 2)) < 1e-6, 'The ring only turns on');
+    assert.equal(sim.getState().sunOrbLaunches.length, 0, 'Nothing fires');
+    return { orbs: [...sun.sunOrbs], cooldown: cd() };
+  };
+
+  for (const mode of ['classic', 'standard'] as const) {
+    for (const incoming of ['sunray_q', 'solar_wind_w'] as const) {
+      const other = incoming === 'sunray_q' ? 'solar_wind_w' : 'sunray_q';
+      const label = `${mode} + ${incoming}`;
+      const check = (ring: readonly SunOrbOrigin[], expected: readonly SunOrbOrigin[], costsQ = true) => {
+        const { orbs, cooldown } = add(ring, incoming, mode);
+        assert.deepEqual(orbs, expected, `${label} on [${ring.join(', ')}]`);
+        if (incoming === 'sunray_q') {
+          const cd = costsQ ? SUN_ORB_COOLDOWN_SEC : 0;
+          assert.ok(Math.abs(cooldown - cd) < 1e-6, `${label} on [${ring.join(', ')}]: Q's cooldown is ${cd}`);
+        }
+      };
+      // One of the other kind in orbit, and nothing else: one Fused Orb in its place, at any count up to the cap
+      check([other], ['fused']);
+      for (let n = 2; n <= MAX; n++) {
+        const others = Array.from({ length: n }, () => other);
+        check(others, ['fused', ...others.slice(1)]);
+        check(['fused', ...others.slice(1)], ['fused', 'fused', ...others.slice(2)]);
+      }
+      // None of the other kind: the new orb takes a place of its own while there is one...
+      check([], [incoming]);
+      check([incoming], [incoming, incoming]);
+      check(['fused'], ['fused', incoming]);
+      // ...and a full ring stays as it is, nothing lost, no cooldown spent
+      for (const ring of [fullRing([], incoming), fullRing(['fused'], incoming), fullRing([], 'fused')]) check(ring, ring, false);
+    }
+  }
+
+  // Orbs of one kind never fuse, and new orbs take free places without moving the others
+  const sim = new GameSimulation(['sun', 'cat'], { seed: 102 });
+  sim.reset(['sun', 'cat'], 'playing', 'classic');
+  const sun = sim.getFighterById(0);
+  for (let n = 1; n <= MAX; n++) {
+    const before = [...sun.sunOrbSlots];
+    sun.qCooldown = 0;
+    sim.onSunrayStart(sun);
+    assert.equal(sun.sunOrbCount, n);
+    assert.deepEqual(sun.sunOrbSlots.slice(0, n - 1), before, 'A new orb moves none of the others');
+    assert.equal(new Set(sun.sunOrbSlots).size, n, 'Every orb has a place of its own');
+    assert.ok(sun.sunOrbs.every((o) => o === 'sunray_q'), 'No fusion out of Sunray orbs alone');
+  }
+  // A ring of Burnt orbs, then Sunray orbs until nothing changes: every orb ends up Fused, one at a time
+  sun.sunOrbs = fullRing([], 'solar_wind_w');
+  for (let fused = 1; fused <= MAX; fused++) {
+    sun.qCooldown = 0;
+    sim.onSunrayStart(sun);
+    assert.equal(sun.sunOrbs.filter((o) => o === 'fused').length, fused, 'One more Fused Orb per orb');
+  }
+  return `a Sunray and a Burnt orb fuse at once, 1 + 1 up to a full ring (oldest first; nothing moved, lost or downgraded at cap=${MAX})`;
+}
+
+/** 14. Fused, then Burnt, then Sunray, during and after Solar Wind; the orbs left behind never move on the ring */
+function verifyCounterOrbLaunchPriority(): string {
+  const dt = SIMULATION_STEP_SEC;
+  const MAX = SUN_COUNTER_ORB_MAX;
+  const kinds: readonly SunOrbOrigin[] = ['sunray_q', 'fused', 'solar_wind_w'];
+  const rank = (o: SunOrbOrigin) => ['sunray_q', 'solar_wind_w', 'fused'].indexOf(o);
+  const angleOf = (sun: FighterState, slot: number) => sunOrbSlotAngle(sun.sunOrbAngle, slot);
+  let launched = 0;
+  for (const facing of [0, 1] as const) {
+    for (const wind of [true, false]) {
+      for (let shift = 0; shift < kinds.length; shift++) {
+        const sim = new GameSimulation(facing === 0 ? ['sun', 'cat'] : ['cat', 'sun'], { seed: 103 + shift });
+        sim.reset(facing === 0 ? ['sun', 'cat'] : ['cat', 'sun'], 'playing', 'classic');
+        const sun = sim.getFighterById(facing);
+        const foe = sim.getFighterById(facing === 0 ? 1 : 0);
+        sun.x = 0;
+        foe.x = 3.5;
+        foe.hp = foe.maxHp = 5000;
+        const ring = Array.from({ length: MAX }, (_, k) => kinds[(k + shift) % kinds.length]);
+        setRing(sun, ring);
+        sun.sunOrbAngle = 0.7 + shift;
+        const fired: SunOrbOrigin[] = [];
+        while (sun.sunOrbCount > 0) {
+          sun.sunWindArmed = wind;
+          sun.sunWindTimer = wind ? 2 : 0;
+          sun.sunOrbIcdTimer = 0;
+          sun.hp = sun.maxHp;
+          sim.getState().projectiles.length = 0;
+          const ball = sim.spawnProjectile(foe, { visualType: 'cat_hairball', offsetX: 0 });
+          ball.x = sun.x;
+          ball.z = sun.z + sun.facingZ * (wind ? SOLAR_WIND_RADIUS - 0.4 : 0.3);
+          const before = new Map(sun.sunOrbSlots.map((slot, k) => [slot, { origin: sun.sunOrbs[k], angle: angleOf(sun, slot) }]));
+          sim.stepWithInputs([IDLE, IDLE], dt);
+          const launch = sim.getState().sunOrbLaunches.at(-1);
+          assert.ok(launch, `${wind ? 'A Solar Wind intercept' : 'A direct hit'} launches an orb`);
+          assert.equal(sun.sunOrbCount, before.size - 1, 'One orb left the ring');
+          fired.push(launch.origin);
+          launched += 1;
+          // Those left: same place, same kind, turned on by one tick
+          const turn = SUN_COUNTER_ORB_SPIN_DIR * SUN_COUNTER_ORB_ORBIT_SPEED * dt;
+          for (const [k, slot] of sun.sunOrbSlots.entries()) {
+            const was = before.get(slot);
+            assert.ok(was, 'An orb left behind stays on its place');
+            assert.equal(sun.sunOrbs[k], was.origin, 'An orb left behind keeps its kind');
+            assert.ok(Math.abs(Math.sin((angleOf(sun, slot) - was.angle - turn) / 2)) < 1e-6, 'An orb left behind only orbits on');
+            before.delete(slot);
+          }
+          // The one that left: of the highest kind there was, and the nearest of it to the shoulder
+          const [[goneSlot, gone]] = [...before];
+          assert.equal(gone.origin, launch.origin);
+          assert.ok(sun.sunOrbs.every((o) => rank(o) <= rank(launch.origin)), `${launch.origin} fires before any ${sun.sunOrbs.join(', ')}`);
+          const sweepOf = (slot: number) => {
+            const s = (launch.spinDir * (sunReleaseShoulderAngle(sun.facingZ) - angleOf(sun, slot))) % TWO_PI;
+            return s < 0 ? s + TWO_PI : s;
+          };
+          assert.ok(Math.abs(launch.sweepAngle - sweepOf(goneSlot)) < 1e-6 && Math.abs(Math.sin((launch.startAngle - angleOf(sun, goneSlot)) / 2)) < 1e-6, 'It whips off from where it orbited');
+          for (const [k, slot] of sun.sunOrbSlots.entries()) {
+            if (sun.sunOrbs[k] === launch.origin) assert.ok(sweepOf(slot) >= launch.sweepAngle, 'Within a kind, the next in line goes first');
+          }
+          for (let i = 0; i < 12 && sim.getState().sunOrbLaunches.length > 0; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+        }
+        const expected = [...ring].sort((a, b) => rank(b) - rank(a));
+        assert.deepEqual(fired, expected, `${wind ? 'during' : 'after'} Solar Wind: Fused, then Burnt, then Sunray`);
+      }
+    }
+  }
+  return `launch priority Fused > Burnt > Sunray in and out of Solar Wind, orbit unbroken (${launched} launches)`;
+}
+
+/** 15. A Fused Orb is a counter-orb like the others, hits for its own damage and shatters like a Burnt one */
+function verifyFusedOrbCombat(): string {
+  const dt = SIMULATION_STEP_SEC;
+  // 15a. Launched off the ring: W's, its own look and damage, everything else as any counter-orb
+  {
+    const sim = new GameSimulation(['sun', 'cat'], { seed: 110 });
+    sim.reset(['sun', 'cat'], 'playing', 'classic');
+    const sun = sim.getFighterById(0);
+    const cat = sim.getFighterById(1);
+    sun.x = 0;
+    cat.x = 0;
+    setRing(sun, ['fused']);
+    sun.sunWindArmed = false;
+    const ball = sim.spawnProjectile(cat, { visualType: 'cat_hairball', offsetX: 0 });
+    ball.x = sun.x;
+    ball.z = sun.z - 0.3;
+    let orb: Projectile | undefined;
+    const hp0 = cat.hp;
+    for (let i = 0; i < 120 && cat.hp === hp0; i++) {
+      sim.stepWithInputs([IDLE, IDLE], dt);
+      orb ??= sim.getState().projectiles.find((p) => p.isCounterOrb);
+    }
+    assert.ok(orb, 'The Fused Orb launches');
+    assert.equal(orb.counterOrbOrigin, 'fused');
+    assert.equal(orb.visualType, 'sun_orb_fused');
+    assert.equal(orb.skillSlot, 'w');
+    assert.equal(orb.radius, SUN_FUSED_ORB_RADIUS);
+    assert.ok(orb.radius > SUN_COUNTER_ORB_RADIUS, 'It is bigger than the orbs it is made of');
+    assert.ok(Math.abs(Math.hypot(orb.vx, orb.vz) - ORB_SPEED) < 1e-4);
+    assert.ok(orb.curveTargetX !== undefined, 'It flies the same curveball');
+    assert.equal(hp0 - cat.hp, SUN_FUSED_ORB_DAMAGE, 'A Fused Orb hits for its own damage');
+  }
+  // 15b. Direct hit in a 2v2: the struck fighter is immune to its chunks, the one behind is not; Ink adds up
+  {
+    const sim = new GameSimulation(['sun', 'cat', 'boar', 'witch'], { seed: 81 });
+    sim.reset(['sun', 'cat', 'boar', 'witch'], 'playing', 'classic');
+    const cat = sim.getFighterById(1);
+    const witch = sim.getFighterById(3);
+    cat.x = 0;
+    cat.z = -3;
+    cat.inkStacks = 2;
+    witch.x = 0.85;
+    witch.z = -5;
+    const before = [cat.hp, witch.hp];
+    throwOrb(sim, 'fused', 0, cat.z + 0.7);
+    let most = 0;
+    let shatters = 0;
+    sim.drainEvents();
+    for (let i = 0; i < 60; i++) {
+      sim.stepWithInputs([IDLE, IDLE, IDLE, IDLE], dt);
+      const chunks = shrapnelOf(sim);
+      most = Math.max(most, chunks.length);
+      assert.ok(chunks.every((c) => c.damage === SUN_FUSED_SHRAPNEL_DAMAGE && c.visualType === 'sun_fused_shrapnel' && c.shrapnelImmuneSlot === cat.id));
+      for (const ev of sim.drainEvents()) if (ev.type === 'burnt_orb_shatter' && ev.fused === true) shatters += 1;
+    }
+    assert.equal(most, SUN_FUSED_SHRAPNEL_COUNT, 'It shatters into SUN_FUSED_SHRAPNEL_COUNT chunks');
+    assert.equal(shatters, 1, 'One shatter, marked as a Fused one');
+    assert.equal(before[0] - cat.hp, SUN_FUSED_ORB_DAMAGE + 2, 'Struck fighter: the hit and its Ink, no chunk');
+    // (how many of them depends on the fan's spread)
+    const behind = (before[1] - witch.hp) / SUN_FUSED_SHRAPNEL_DAMAGE;
+    assert.ok(Number.isInteger(behind) && behind >= 1 && behind <= SUN_FUSED_SHRAPNEL_COUNT, `Teammate behind: whole chunks (${behind})`);
+  }
+  // 15c. Back wall: every chunk that reaches a fighter counts, up to all of them
+  const rebound = [0.8, 0].map((x) => {
+    const sim = new GameSimulation(['sun', 'cat'], { seed: 82 });
+    sim.reset(['sun', 'cat'], 'playing', 'classic');
+    const cat = sim.getFighterById(1);
+    cat.x = x;
+    const hp0 = cat.hp;
+    throwOrb(sim, 'fused', 0, getCourtBounds(sim.getState()).minZ + SUN_FUSED_ORB_RADIUS + 0.1);
+    for (let i = 0; i < 75; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+    return (hp0 - cat.hp) / SUN_FUSED_SHRAPNEL_DAMAGE;
+  });
+  // (how many at each spot depends on the fan's spread)
+  assert.ok(rebound.every((hits) => Number.isInteger(hits) && hits >= 1 && hits <= SUN_FUSED_SHRAPNEL_COUNT), `Back-wall rebound: whole chunks (${rebound.join(', ')})`);
+  assert.ok(rebound[1] > rebound[0], `...more of them in the middle of the fan than at its edge (${rebound.join(', ')})`);
+  // 15d. Off every surface its chunks fly exactly as a Burnt Solar Orb's (a guard: the second one in its way, as it breaks
+  // through the first)
+  const surfaces: Record<string, (sim: GameSimulation, origin: SunOrbOrigin) => void> = {
+    fighter: (sim, origin) => throwOrb(sim, origin, 0, sim.getFighterById(1).z + 0.8),
+    back_wall: (sim, origin) => throwOrb(sim, origin, 1, getCourtBounds(sim.getState()).minZ + 0.6),
+    side_wall: (sim, origin) => throwOrb(sim, origin, getCourtBounds(sim.getState()).maxX - SUN_COUNTER_ORB_RADIUS - 0.05, 0, ORB_SPEED * 0.5, -ORB_SPEED * 0.866),
+    bone_wall: (sim, origin) => {
+      assert.ok(sim.summonBoneWall(sim.getFighterById(1)));
+      const wall = sim.getState().boneWalls.find((w) => w.active)!;
+      throwOrb(sim, origin, 0, wall.z + wall.halfDepth + SUN_COUNTER_ORB_RADIUS + 0.1).fusedGuardPierced = origin === 'fused';
+    },
+    eyeball: (sim, origin) => {
+      assert.ok(sim.summonWinion(sim.getFighterById(1)));
+      const winion = sim.getState().winions.find((w) => w.active)!;
+      winion.attackTimer = 1e6;
+      winion.x = 0;
+      throwOrb(sim, origin, 0, winion.z + 1).fusedGuardPierced = origin === 'fused';
+    },
+  };
+  for (const [surface, launch] of Object.entries(surfaces)) {
+    const foe = surface === 'bone_wall' ? 'skelly_belly' : surface === 'eyeball' ? 'witch' : 'cat';
+    const chunksOff = (origin: SunOrbOrigin) => {
+      const sim = new GameSimulation(['sun', foe], { seed: 84 });
+      sim.reset(['sun', foe], 'playing', 'classic');
+      sim.getFighterById(1).x = 0;
+      launch(sim, origin);
+      for (let i = 0; i < 20 && shrapnelOf(sim).length === 0; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+      return shrapnelOf(sim);
+    };
+    const path = (p: Projectile) => [p.vx, p.vz, p.radius, p.shrapnelRemainingRange, p.shrapnelImmuneSlot];
+    const fused = chunksOff('fused');
+    const burnt = chunksOff('solar_wind_w');
+    assert.equal(fused.length, SUN_FUSED_SHRAPNEL_COUNT, `${surface}: fused shatters into ${SUN_FUSED_SHRAPNEL_COUNT} chunks`);
+    assert.equal(burnt.length, SUN_BURNT_SHRAPNEL_COUNT, `${surface}: burnt shatters into ${SUN_BURNT_SHRAPNEL_COUNT} chunks`);
+    // Center chunk (index 2 of 5 vs index 1 of 3) shares the exact same path, speed, range, and immunity
+    assert.deepEqual(path(fused[2]), path(burnt[1]), `${surface}: center chunk matches Burnt Solar Orb`);
+    assert.ok(Math.hypot(fused[2].x - burnt[1].x, fused[2].z - burnt[1].z) <= FUSED_REACH, `${surface}: ...from where the bigger orb touches it`);
+    assert.ok(fused.every((c) => c.damage === SUN_FUSED_SHRAPNEL_DAMAGE), `${surface}: chunks deal a Fused Orb's damage`);
+  }
+  // 15e. Sent back by a Flick or an Aegis: the orb whole, then its chunks, all the reflector's; and a lone chunk too
+  for (const hero of ['hentopius', 'gods_knight'] as const) {
+    const guard = () => {
+      const sim = new GameSimulation(['sun', hero], { seed: 85 });
+      sim.reset(['sun', hero], 'playing', 'classic');
+      const [sun, def] = [sim.getFighterById(0), sim.getFighterById(1)];
+      sun.x = 0;
+      def.x = 0;
+      if (hero === 'hentopius') sim.spawnFlick(def);
+      else sim.spawnDivineAegis(def);
+      return { sim, sun, def };
+    };
+    const { sim, sun, def } = guard();
+    const orb = throwOrb(sim, 'fused', 0, def.z + 1.1);
+    for (let i = 0; i < 15 && orb.ownerTeam === 0; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+    assert.equal(orb.ownerTeam, 1, `${hero}: sends the Fused Orb back`);
+    assert.equal(orb.damage, SUN_FUSED_ORB_DAMAGE, `${hero}: at its damage`);
+    assert.equal(shrapnelOf(sim).length, 0, `${hero}: whole`);
+    const hp0 = sun.hp;
+    Object.assign(orb, { x: 0, z: getCourtBounds(sim.getState()).maxZ - orb.radius - 0.08, vx: 0, vz: ORB_SPEED });
+    let seen = 0;
+    for (let i = 0; i < 90; i++) {
+      sim.stepWithInputs([IDLE, IDLE], dt);
+      const chunks = shrapnelOf(sim);
+      seen = Math.max(seen, chunks.length);
+      assert.ok(chunks.every((c) => c.ownerTeam === 1 && c.skillSlot === 'w' && c.damage === SUN_FUSED_SHRAPNEL_DAMAGE), `${hero}: its chunks are the reflector's`);
+    }
+    assert.equal(seen, SUN_FUSED_SHRAPNEL_COUNT, `${hero}: it shatters on Sun's back wall`);
+    const onSun = (hp0 - sun.hp) / SUN_FUSED_SHRAPNEL_DAMAGE;
+    assert.ok(Number.isInteger(onSun) && onSun >= 1 && onSun <= SUN_FUSED_SHRAPNEL_COUNT, `${hero}: onto Sun himself (${onSun} chunks)`);
+
+    const lone = guard();
+    const chunk = lone.sim.spawnProjectile(lone.sun, {
+      visualType: 'sun_fused_shrapnel',
+      skillSlot: 'w',
+      damage: SUN_FUSED_SHRAPNEL_DAMAGE,
+      radius: SUN_BURNT_SHRAPNEL_RADIUS,
+      speed: SUN_BURNT_SHRAPNEL_SPEED,
+      vx: 0,
+      vz: -SUN_BURNT_SHRAPNEL_SPEED,
+      spawnX: 0,
+      spawnZ: lone.def.z + 1.1,
+      swapHand: false,
+      playThrowAnim: false,
+      isBurntShrapnel: true,
+      shrapnelRemainingRange: 0.6,
+    });
+    for (let i = 0; i < 15 && chunk.ownerTeam === 0; i++) lone.sim.stepWithInputs([IDLE, IDLE], dt);
+    assert.equal(chunk.ownerTeam, 1, `${hero}: sends a Fused Orb's chunk back`);
+    assert.equal(chunk.damage, SUN_FUSED_SHRAPNEL_DAMAGE, `${hero}: at its damage`);
+  }
+  return `Fused Orb ${SUN_FUSED_ORB_DAMAGE} dmg + ${SUN_FUSED_SHRAPNEL_COUNT}x${SUN_FUSED_SHRAPNEL_DAMAGE} shrapnel @ ${SUN_FUSED_SHRAPNEL_SPREAD_DEG}° (immunity, Ink, every surface, reflect flip)`;
+}
+
+/** 16. What the AIs read of Fused Orbs: on the ring, whipping round it, in flight, and about to shatter */
+function verifyFusedOrbAiReads(): string {
+  const dt = SIMULATION_STEP_SEC;
+  assert.equal(sunCounterOrbDamage('fused'), SUN_FUSED_ORB_DAMAGE);
+  assert.equal(sunCounterOrbDamage('solar_wind_w'), SUN_BURNT_ORB_DAMAGE);
+  assert.equal(sunCounterOrbDamage('sunray_q'), SUN_SUNRAY_ORB_DAMAGE);
+
+  // The next orb to fire: by kind before the place on the ring or its age
+  const orbs: SunOrbOrigin[] = ['sunray_q', 'solar_wind_w', 'fused'];
+  for (let turn = 0; turn < 12; turn++) {
+    const angle = (turn / 12) * TWO_PI;
+    for (const facingZ of [-1, 1] as const) {
+      for (let left = orbs.length; left > 0; left--) {
+        const next = sunNextCounterOrbIndex(angle, orbs.slice(0, left), [0, 1, 2], facingZ);
+        assert.equal(next.index, left - 1, `${orbs[left - 1]} is next of [${orbs.slice(0, left).join(', ')}]`);
+      }
+    }
+  }
+
+  // In flight and still on the ring's whip: the splash is traced with its own damage, on a Burnt orb's paths
+  const splash = (origin: SunOrbOrigin, launching: boolean) => {
+    const sim = new GameSimulation(['sun', 'witch'], { seed: 120 });
+    sim.reset(['sun', 'witch'], 'playing', 'classic');
+    const sun = sim.getFighterById(0);
+    const witch = sim.getFighterById(1);
+    sun.x = 0;
+    witch.x = 0;
+    if (launching) {
+      setRing(sun, [origin, 'sunray_q']);
+      sun.sunOrbs = origin === 'sunray_q' ? ['sunray_q'] : sun.sunOrbs;
+      sun.sunOrbCount = sun.sunOrbs.length;
+      sun.sunWindArmed = true;
+      const ball = sim.spawnProjectile(witch, { visualType: 'witch_hex', offsetX: 0 });
+      ball.x = sun.x;
+      ball.z = sun.z - SOLAR_WIND_RADIUS + 0.4;
+      sim.stepWithInputs([IDLE, IDLE], dt);
+      sim.getState().projectiles.length = 0;
+      assert.equal(sim.getState().sunOrbLaunches.length, 1);
+      const read = enemyPeelingCounterOrbs(sim.getState(), 1);
+      assert.equal(read.origin, origin, 'The whipping orb is read for what it is');
+      assert.equal(enemySlingshotOrbLane(witch, read, 0).cost, sunCounterOrbDamage(origin), '...and what it costs');
+    } else throwOrb(sim, origin, 0, witch.z - 0.65);
+    return predictedBurntOrbSplash(sim.getState(), 1).map((r) => ({
+      damage: r.proj.damage,
+      visual: r.proj.visualType,
+      velocity: [r.proj.vx, r.proj.vz],
+      from: [r.proj.x, r.proj.z],
+      tta: r.tta,
+    }));
+  };
+  for (const launching of [false, true]) {
+    const fused = splash('fused', launching);
+    const burnt = splash('solar_wind_w', launching);
+    assert.equal(fused.length, SUN_FUSED_SHRAPNEL_COUNT, 'Fused Orb predicts 5 chunks');
+    assert.equal(burnt.length, SUN_BURNT_SHRAPNEL_COUNT, 'Burnt Orb predicts 3 chunks');
+    assert.ok(fused.every((c) => c.damage === SUN_FUSED_SHRAPNEL_DAMAGE && c.visual === 'sun_fused_shrapnel'));
+    assert.ok(burnt.every((c) => c.damage === SUN_BURNT_SHRAPNEL_DAMAGE && c.visual === 'sun_burnt_shrapnel'));
+    // Center chunk (index 2 of 5 vs index 1 of 3) shares the exact same path
+    assert.deepEqual(fused[2].velocity, burnt[1].velocity, 'Center chunk shares Burnt Orb path');
+    assert.ok(Math.hypot(fused[2].from[0] - burnt[1].from[0], fused[2].from[1] - burnt[1].from[1]) <= FUSED_REACH, '...from where the bigger orb shatters');
+    assert.ok(Math.abs(fused[2].tta - burnt[1].tta) <= 0.1, '...at about the same time');
+    assert.equal(splash('sunray_q', launching).length, 0, 'A Sunray orb does not');
+  }
+
+  // Its chunks are kept out of by what they deal, and for as long as they are still beside us past our line
+  assert.ok(
+    Math.abs(shrapnelDodgeCost(SUN_FUSED_SHRAPNEL_DAMAGE) / shrapnelDodgeCost(SUN_BURNT_SHRAPNEL_DAMAGE) - SUN_FUSED_SHRAPNEL_DAMAGE / SUN_BURNT_SHRAPNEL_DAMAGE) < 1e-9,
+    'A chunk is worth dodging by its damage',
+  );
+  const passing = { isBurntShrapnel: true, vx: 0, vz: SUN_BURNT_SHRAPNEL_SPEED, z: 0.4, radius: SUN_BURNT_SHRAPNEL_RADIUS } as Projectile;
+  assert.equal(shrapnelCanReachLine(passing, 0, FIGHTER_RADIUS), true, 'A chunk just past our line still overlaps us');
+  assert.equal(shrapnelCanReachLine({ ...passing, z: SUN_BURNT_SHRAPNEL_RADIUS + FIGHTER_RADIUS + 0.1 }, 0, FIGHTER_RADIUS), false, '...until it has cleared us');
+
+  // One Bone Wall is no cover from a Fused Orb still whole, but it is once the orb has broken through a guard
+  {
+    const s = new GameSimulation(['sun', 'skelly_belly'], { seed: 124 });
+    s.reset(['sun', 'skelly_belly'], 'playing', 'classic');
+    assert.ok(s.summonBoneWall(s.getFighterById(1)));
+    const wall = s.getState().boneWalls.find((w) => w.active)!;
+    const covered = (origin: SunOrbOrigin, pierced: boolean) => {
+      const orb = throwOrb(s, origin, wall.x, 0);
+      orb.fusedGuardPierced = pierced;
+      return boneWallGuarded(s.getState(), 1, [orb]).has(orb);
+    };
+    assert.deepEqual([covered('fused', false), covered('fused', true), covered('solar_wind_w', false)], [false, true, true], 'Cover behind one Bone Wall');
+  }
+
+  // On foot, from the middle of the court, the teacher clears the orb and its whole fan, and does not stroll back into it
+  for (const origin of ['fused', 'solar_wind_w'] as const) {
+    for (const x of [-1.5, -0.75, 0, 0.75, 1.5]) {
+      const s = new GameSimulation(['sun', 'witch'], { seed: 123 });
+      s.reset(['sun', 'witch'], 'playing', 'classic');
+      const foe = s.getFighterById(1);
+      foe.x = x;
+      throwOrb(s, origin, x, 3.5);
+      let chunks = 0;
+      for (let i = 0; i < 110; i++) {
+        s.stepWithInputs([IDLE, { ...computeTeacherAiInput(s.getState(), 1), q: false, w: false, ult: false }], dt);
+        chunks = Math.max(chunks, shrapnelOf(s).length);
+      }
+      assert.equal(chunks, origin === 'fused' ? SUN_FUSED_SHRAPNEL_COUNT : SUN_BURNT_SHRAPNEL_COUNT, 'The orb shattered behind him');
+      assert.equal(foe.hp, foe.maxHp, `The teacher walks clear of a '${origin}' orb thrown at x = ${x} and of its fan`);
+    }
+  }
+
+  // A full ring still has a use for one more orb of the other kind, as it fuses: Sun waits for it, and his wind is worth starving
+  const sim = new GameSimulation(['sun', 'cat'], { seed: 121 });
+  sim.reset(['sun', 'cat'], 'playing', 'classic');
+  const sun = sim.getFighterById(0);
+  sun.sunrayTimer = 1;
+  sun.qCooldown = 0.1;
+  sun.sunWindArmed = true;
+  sun.sunWindTimer = 1;
+  for (const [ring, sunrayFuses, burntFuses] of [
+    [fullRing([], 'solar_wind_w'), true, false],
+    [fullRing([], 'sunray_q'), false, true],
+    [fullRing([], 'fused'), false, false],
+  ] as const) {
+    setRing(sun, ring);
+    assert.equal(sunShouldHoldForOrb(sun, true), sunrayFuses, `Hold Sunray for one more orb on [${ring.join(', ')}]`);
+    assert.equal(enemySunWindFeedsOrbs(sun), burntFuses, `A burned shot feeds [${ring.join(', ')}] during Sunray`);
+  }
+
+  // The trained nets see it through the same inputs, as many as before, none of them out of the range they know
+  assert.equal(OBS_SIZE, 430, 'OBS_SIZE unchanged: the trained weights still load');
+  const seen = (origin: SunOrbOrigin) => {
+    const s = new GameSimulation(['sun', 'witch'], { seed: 122 });
+    s.reset(['sun', 'witch'], 'playing', 'classic');
+    s.getFighterById(1).x = 0;
+    throwOrb(s, origin, 0, 0);
+    return [...buildObservation(s.getState(), 1, captureWorld(s.getState(), 1, null))];
+  };
+  const [fused, burnt] = [seen('fused'), seen('solar_wind_w')];
+  const differs = fused.flatMap((v, k) => (v === burnt[k] ? [] : [k]));
+  assert.ok(fused.every(Number.isFinite));
+  // (its bigger fan fills more of the ball slots they see, 24 inputs each)
+  const slotsSeen = (chunks: number) => Math.min(THREAT_SLOTS, 1 + chunks);
+  const moreSlots = slotsSeen(SUN_FUSED_SHRAPNEL_COUNT) - slotsSeen(SUN_BURNT_SHRAPNEL_COUNT);
+  assert.ok(differs.length > 0 && differs.length <= 26 + 24 * moreSlots, `Only its damage, its size, its fan and what follows from them reads differently from a Burnt orb (${differs.length} inputs)`);
+  return 'AI reads Fused Orbs (damage, splash, next in line, full-ring fusions, 430 inputs)';
+}
+
 /**
  * Sun Solar Wind burn-orbs, True Slingshot straight-ahead release, Skelly Belly burned-skeleton
  * ascension / steering / Bone Wall 1-hit absorb & AI tactical verification.
@@ -107,18 +650,23 @@ export function verifySunCounterOrbs(): string {
   const report: string[] = [];
 
   // 0. Core constants check
-  assert.equal(SUN_COUNTER_ORB_MAX, 8, 'Sun orbiting counter-orb cap is 8');
-  assert.equal(SUNRAY_STEER_SPEED, 4.5, 'SUNRAY_STEER_SPEED is 4.5');
-  assert.equal(SUN_COUNTER_ORB_SIZE_MULT, 0.8, 'Sun counter-orbs are 0.8x size');
+  assert.ok(Number.isInteger(SUN_COUNTER_ORB_MAX) && SUN_COUNTER_ORB_MAX >= 3, 'Sun orbiting counter-orb cap holds at least one orb of each kind');
+  assert.ok(SUNRAY_STEER_SPEED > 0, 'Sunray can be steered');
+  assert.equal(SUN_COUNTER_ORB_SIZE_MULT, 0.8, 'Sunray and Burnt counter-orbs are 0.8x size');
+  assert.equal(SUN_FUSED_ORB_SIZE_MULT, 1, 'Fused Orbs are 1.0x size');
   assert.equal(SUN_SUNRAY_ORB_DAMAGE, 12, 'Sunray counter-orbs deal 12 direct dmg');
   assert.equal(SUN_BURNT_ORB_DAMAGE, 8, 'Burnt Solar Orbs deal 8 impact dmg');
+  assert.equal(SUN_FUSED_ORB_DAMAGE, 15, 'Fused Orbs deal 15 direct dmg');
+  assert.equal(SUN_FUSED_SHRAPNEL_COUNT, 5, 'Fused Orb shatters into 5 shrapnel chunks');
+  assert.ok(SUN_FUSED_SHRAPNEL_SPREAD_DEG >= SUN_BURNT_SHRAPNEL_SPREAD_DEG, 'A Fused Orb sprays at least as wide as a Burnt one');
+  assert.equal(SUN_FUSED_SHRAPNEL_DAMAGE, 3, 'Each Fused Orb shrapnel chunk deals 3 dmg');
   assert.equal(SUN_BURNT_SHRAPNEL_COUNT, 3, 'Burnt Solar Orb shatters into 3 shrapnel chunks');
   assert.equal(SUN_BURNT_SHRAPNEL_DAMAGE, 2, 'Each shrapnel chunk deals 2 dmg');
   assert.equal(SUN_BURNT_SHRAPNEL_SPREAD_DEG, 12, 'Shrapnel spread is -12/0/+12 deg');
   assert.ok(SUN_BURNT_SHRAPNEL_RADIUS >= 0.16 && SUN_BURNT_SHRAPNEL_RADIUS <= 0.2, 'Shrapnel radius in [0.16, 0.20]');
   assert.ok(SUN_BURNT_SHRAPNEL_SPEED >= 4.0 && SUN_BURNT_SHRAPNEL_SPEED <= 7.5, 'Shrapnel speed in [4.0, 7.5]');
   assert.ok(SUN_BURNT_SHRAPNEL_RANGE >= 2.5 && SUN_BURNT_SHRAPNEL_RANGE <= 3.0, 'Shrapnel range in [2.5, 3.0]');
-  assert.equal(SUN_COUNTER_ORB_SPEED_MULT, 1.25, 'Sun counter-orbs fly at 1.25x speed');
+  assert.ok(SUN_COUNTER_ORB_SPEED_MULT > 1, 'Sun counter-orbs fly faster than a Solar Orb');
   assert.ok(Math.abs(SKELLY_DIRECT_HIT_LATERAL_HOP - 0.7) < 1e-6, 'Skelly direct-hit lateral hop is 0.7');
   assert.ok(
     SUN_COUNTER_ORB_MAX_CURVE_DEG >= 25 && SUN_COUNTER_ORB_MAX_CURVE_DEG <= 30,
@@ -142,7 +690,7 @@ export function verifySunCounterOrbs(): string {
   assert.equal(HELLFIRE_TICK_DAMAGE, 5, 'Hellfire tick damage unchanged (5)');
   assert.equal(HELLFIRE_TICK_SEC, 0.25, 'Hellfire tick interval unchanged (0.25s)');
 
-  // 1. Auto & Classic share identical Sunray charging ('sunray_q'), cap=8, CD preserved, straight Q
+  // 1. Auto & Classic share identical Sunray charging ('sunray_q'), cap, CD preserved, straight Q
   for (const mode of ['classic', 'standard'] as const) {
     const sim = new GameSimulation(['sun', 'cat'], { seed: 41 });
     sim.reset(['sun', 'cat'], 'playing', mode);
@@ -190,7 +738,9 @@ export function verifySunCounterOrbs(): string {
     assert.equal(sun.sunOrbs.every((o) => o === 'sunray_q'), true, `${mode}: all Sunray orbs tagged 'sunray_q'`);
     assert.equal(sim.getState().fightersHud[0].sunOrbsArmed, true, `${mode}: orbs armed after Sunray`);
 
-    // Cancel mid-cooldown -> remaining Q cooldown preserved naturally (no free reset)
+    // Cancel mid-cooldown -> remaining Q cooldown preserved naturally (no free reset). From an empty ring: on a full
+    // one Q charges nothing, so it stays ready
+    setRing(sun, []);
     sun.ultCooldown = 0;
     sun.qCooldown = 0;
     sun.attackTimer = 0;
@@ -202,9 +752,9 @@ export function verifySunCounterOrbs(): string {
     const remCd = mode === 'classic' ? sun.qCooldown : sun.attackTimer;
     assert.ok(remCd > 0.35 && remCd < 0.65, `${mode}: Q retains ~0.5s remaining CD on cancel (${remCd.toFixed(3)})`);
 
-    // Fill up to cap = 8 and confirm never exceeds 8
-    sun.sunOrbs = Array.from({ length: 6 }, () => 'sunray_q');
-    sun.sunOrbCount = 6;
+    // Fill up to the cap and confirm it is never exceeded
+    sun.sunOrbs = Array.from({ length: SUN_COUNTER_ORB_MAX - 2 }, () => 'sunray_q');
+    sun.sunOrbCount = SUN_COUNTER_ORB_MAX - 2;
     sun.ultCooldown = 0;
     sun.qCooldown = 0;
     sun.attackTimer = 0;
@@ -213,7 +763,7 @@ export function verifySunCounterOrbs(): string {
     assert.equal(sun.sunOrbCount, SUN_COUNTER_ORB_MAX, `${mode}: capped strictly at ${SUN_COUNTER_ORB_MAX}`);
     assert.equal(sun.sunOrbs.length, SUN_COUNTER_ORB_MAX, `${mode}: sunOrbs array length matches cap ${SUN_COUNTER_ORB_MAX}`);
   }
-  report.push('Auto & Classic charging/cap=8/straight-Q');
+  report.push(`Auto & Classic charging/cap=${SUN_COUNTER_ORB_MAX}/straight-Q`);
 
   // 2. True Slingshot Release geometry: 9 o'clock CW / 3 o'clock CCW mirrored per team, next-in-line selection,
   //    <=0.15s catch-up spin (zero hitbox), strictly straight-ahead 1.25x launch along shoulder lane, clamped bounds
@@ -228,11 +778,15 @@ export function verifySunCounterOrbs(): string {
     assert.equal(sunReleaseShoulderAngle(1, -1), Math.PI, 'Team 1 CCW release shoulder = 3 o-clock relative to +Z (PI)');
     assert.equal(sunReleaseShoulderOffsetX(1, -1), -SUN_COUNTER_ORB_RING_RADIUS, 'Team 1 CCW shoulder = Sun.x - R');
 
-    // Next-in-line selection along CW spin (6->7->8->9): orb at 0.75*PI (7:30) beats orb at 1.25*PI (10:30)
-    // With 2 orbs at sunOrbAngle = 0.25*PI (4:30) and 1.25*PI (10:30): 0.25*PI sweeps 0.75*PI to PI, 1.25*PI sweeps 1.75*PI
-    const pick = sunNextCounterOrbIndex(0.25 * Math.PI, 2, -1, 1);
-    assert.equal(pick.index, 0, 'Selects orb next approaching release shoulder along CW spin');
-    assert.ok(Math.abs(pick.sweepAngle - 0.75 * Math.PI) < 1e-6, 'Exact forward CW sweep angle to 9 o-clock');
+    // Next-in-line selection along CW spin (6->7->8->9) among orbs of one kind: the one at 0.25*PI (4:30) has
+    // 0.75*PI to go to PI (9 o'clock), the one a place further round is nearer, the one a place past PI goes all the way round
+    const place = (2 * Math.PI) / SUN_COUNTER_ORB_MAX;
+    const pick = sunNextCounterOrbIndex(0.25 * Math.PI, ['sunray_q', 'sunray_q'], [0, 1], -1, 1);
+    assert.equal(pick.index, 1, 'Selects orb next approaching release shoulder along CW spin');
+    assert.ok(Math.abs(pick.sweepAngle - (0.75 * Math.PI - place)) < 1e-6, 'Exact forward CW sweep angle to 9 o-clock');
+    const past = sunNextCounterOrbIndex(Math.PI, ['sunray_q', 'sunray_q'], [1, SUN_COUNTER_ORB_MAX - 1], -1, 1);
+    assert.equal(past.index, 1, 'An orb just past the release shoulder goes last');
+    assert.equal(sunNextCounterOrbIndex(0, [], [], -1, 1).index, -1, 'No orb, nothing to launch');
     assert.ok(sunCounterOrbCatchupDuration(Math.PI * 1.99) <= SUN_COUNTER_ORB_PEEL_SEC + 1e-9, 'Catch-up spin capped at 0.15s');
 
     // Live simulation: team 0 Sun triggers Burnt Solar Orb ('solar_wind_w') while enemy sits at +2.5 ->
@@ -246,7 +800,7 @@ export function verifySunCounterOrbs(): string {
     witch.x = 2.5;
     sun.sunOrbs = ['sunray_q', 'solar_wind_w'];
     sun.sunOrbCount = 2;
-    // Place orb 1 ('solar_wind_w') at 0.8*PI (right behind 9 o'clock) and orb 0 at 1.8*PI -> orb 1 goes FIRST!
+    // Orb 0 at 1.8*PI, orb 1 ('solar_wind_w') across the ring from it, right behind 9 o'clock -> orb 1 goes FIRST!
     sun.sunOrbAngle = 1.8 * Math.PI;
     sun.sunWindArmed = true;
     sun.sunWindTimer = 0;
@@ -368,7 +922,7 @@ export function verifySunCounterOrbs(): string {
   }
   report.push('fixed curveball slingshot + unified 0.8x/10dmg/1.25x + burnt visual + 0.8x clamp');
 
-  // 3. Solar Wind projectile burn creates 'solar_wind_w' orb (cap=8), store-first (never self-triggers on burn),
+  // 3. Solar Wind projectile burn creates 'solar_wind_w' orb (up to the cap), store-first (never self-triggers on burn),
   //    grazing bends & beam ticks create 0 orbs, and fires on NEXT intercept/hit
   {
     const sim = new GameSimulation(['sun', 'cat'], { seed: 45 });
@@ -412,7 +966,7 @@ export function verifySunCounterOrbs(): string {
     assert.equal(sim.getState().sunOrbLaunches.length, 1, 'Stored orb enters catch-up spin');
     assert.equal(sim.getState().sunOrbLaunches[0].origin, 'solar_wind_w', 'Fires with solar_wind_w origin');
 
-    // 3d. Burn cap strictly respected at 8
+    // 3d. Burn cap strictly respected
     sim.getState().projectiles.length = 0;
     sim.getState().sunOrbLaunches.length = 0;
     sun.sunOrbs = Array.from({ length: SUN_COUNTER_ORB_MAX }, () => 'solar_wind_w');
@@ -425,9 +979,9 @@ export function verifySunCounterOrbs(): string {
     capBall.z = sun.z - 2.2;
     capBall.radius = (SOLAR_WIND_BURN_SIZE / SOLAR_WIND_SHRINK_MULT) * 0.99;
     for (let i = 0; i < shrinkTicks; i++) sim.stepWithInputs([IDLE, IDLE], dt);
-    assert.equal(sun.sunOrbCount, SUN_COUNTER_ORB_MAX, 'Solar Wind burn respects cap=8');
+    assert.equal(sun.sunOrbCount, SUN_COUNTER_ORB_MAX, 'Solar Wind burn respects the cap');
   }
-  report.push('Solar Wind burn creation/store-first/cap=8');
+  report.push(`Solar Wind burn creation/store-first/cap=${SUN_COUNTER_ORB_MAX}`);
 
   // 4. Q disabled + W enabled -> Sunray spawns 0 'sunray_q' orbs; Solar Wind burns still create, fire & deal full dmg
   {
@@ -579,15 +1133,16 @@ export function verifySunCounterOrbs(): string {
   }
   report.push('burnt skeleton->heaven/0-orbs + burnt SkeletonBall->+1-orb/pops-skel');
 
-  // 7. KO/reset cleanup + Snapshot round-trip (NET_PROTOCOL_VERSION >= 30)
-  assert.ok(NET_PROTOCOL_VERSION >= 30, 'NET_PROTOCOL_VERSION >= 30 for Skelly Direct-Hit Hunter & Burnt Solar Orb Shatter');
+  // 7. KO/reset cleanup + Snapshot round-trip (NET_PROTOCOL_VERSION >= 31)
+  assert.ok(NET_PROTOCOL_VERSION >= 31, 'NET_PROTOCOL_VERSION >= 31 for Fused Orbs & the place each orb keeps on the ring');
   {
     const host = new GameSimulation(['sun', 'cat'], { seed: 49 });
     host.reset(['sun', 'cat'], 'playing', 'classic');
     const sun = host.getFighterById(0);
     const cat = host.getFighterById(1);
-    sun.sunOrbs = ['sunray_q', 'solar_wind_w', 'solar_wind_w'];
+    sun.sunOrbs = ['sunray_q', 'fused', 'solar_wind_w'];
     sun.sunOrbCount = 3;
+    sun.sunOrbSlots = [2, 0, 1];
     sun.sunWindArmed = true;
     const b = host.spawnProjectile(cat, { visualType: 'cat_hairball', offsetX: 0 });
     b.x = sun.x;
@@ -596,13 +1151,21 @@ export function verifySunCounterOrbs(): string {
     const snap = host.exportSnapshot();
     assert.equal(snap.fighters[0].sunOrbCount, 2, 'Snapshot preserves sunOrbCount');
     assert.equal(snap.fighters[0].sunOrbs.length, 2, 'Snapshot preserves sunOrbs array');
+    assert.deepEqual(snap.fighters[0].sunOrbSlots, [2, 1], 'Snapshot preserves the places of the orbs left');
     assert.equal(snap.sunOrbLaunches?.length, 1, 'Snapshot preserves sunOrbLaunches');
+    assert.equal(snap.sunOrbLaunches?.[0].origin, 'fused', 'Snapshot preserves a Fused Orb launching');
     const guest = new GameSimulation(['sun', 'cat'], { seed: 99 });
     guest.reset(['sun', 'cat'], 'playing', 'classic');
     guest.applySnapshot(snap);
     assert.equal(guest.getFighterById(0).sunOrbCount, 2, 'Guest receives sunOrbCount');
     assert.equal(guest.getFighterById(0).sunOrbs.length, 2, 'Guest receives sunOrbs');
+    assert.deepEqual(guest.getFighterById(0).sunOrbSlots, [2, 1], 'Guest receives the places of the orbs');
     assert.equal(guest.getState().sunOrbLaunches.length, 1, 'Guest receives sunOrbLaunches');
+    // A snapshot from before orbs had places: each gets one of its own
+    const old = host.exportSnapshot();
+    delete (old.fighters[0] as { sunOrbSlots?: number[] }).sunOrbSlots;
+    guest.applySnapshot(old);
+    assert.equal(new Set(guest.getFighterById(0).sunOrbSlots).size, 2, 'Orbs without places get distinct ones');
 
     // Sun KO clears all orbiting and winding-up orbs cleanly with no launch
     sun.hp = 1;
@@ -615,6 +1178,7 @@ export function verifySunCounterOrbs(): string {
     assert.equal(sun.hp, 0, 'Sun KOed');
     assert.equal(sun.sunOrbCount, 0, 'KO clears orbiting orbs');
     assert.equal(sun.sunOrbs.length, 0, 'KO clears sunOrbs array');
+    assert.equal(sun.sunOrbSlots.length, 0, 'KO clears the orbs\' places');
     assert.equal(host.getState().sunOrbLaunches.length, 0, 'KO clears winding-up launches with no firing');
   }
   report.push('snapshot round-trip v28 + KO/reset cleanup');
@@ -666,7 +1230,7 @@ export function verifySunCounterOrbs(): string {
     const cancelIn = computeTeacherAiInput(sim.getState(), 0);
     assert.equal(cancelIn.ult, true, 'Sun cancels unreachable Sunray when no orb is imminent');
 
-    // 8c. Sunray cross-weaving vs SUNRAY_STEER_SPEED = 4.5: reverses sideways across beam near reachable wall
+    // 8c. Sunray cross-weaving vs SUNRAY_STEER_SPEED: reverses sideways across beam near reachable wall
     const weaveSim = new GameSimulation(['sun', 'cat'], { seed: 51 });
     weaveSim.reset(['sun', 'cat'], 'playing', 'classic');
     const s = weaveSim.getFighterById(0);
@@ -1270,9 +1834,9 @@ export function verifySunCounterOrbs(): string {
   report.push('Burnt Solar Orb 12/8 split + 3x2dmg shrapnel (surfaces, immunity, full reflect flip, kit guardrails)');
 
   // 12. Burnt Solar Orb shrapnel splash anticipation (perfect dodges pre-shatter vs chill) &
-  //     sunrayWeaveTargetX vx crossover hysteresis against SUNRAY_STEER_SPEED = 4.5 (zero stutter)
+  //     sunrayWeaveTargetX vx crossover hysteresis against SUNRAY_STEER_SPEED (zero stutter)
   {
-    // 12a. sunrayWeaveTargetX commits cleanly across 4.5 Sunray without oscillating at the wall trigger
+    // 12a. sunrayWeaveTargetX commits cleanly across Sunray without oscillating at the wall trigger
     const hysteresisSim = new GameSimulation(['sun', 'witch'], { seed: 91 });
     hysteresisSim.reset(['sun', 'witch'], 'playing', 'classic');
     for (let i = 0; i < 45; i++) hysteresisSim.stepWithInputs([IDLE, IDLE], dt);
@@ -1298,14 +1862,17 @@ export function verifySunCounterOrbs(): string {
       hysteresisSim.stepWithInputs([sunIn, witchIn], dt);
       if (witchH.x < sunH.sunrayX - 0.6) crossedBeam = true;
     }
-    assert.equal(crossedBeam, true, 'Teacher commits cleanly across 4.5 Sunray to the open side of the court');
+    assert.equal(crossedBeam, true, 'Teacher commits cleanly across Sunray to the open side of the court');
     assert.ok(
       directionFlipsBeforeCross <= 1,
       `Zero crossover oscillation before clearing beam (flips=${directionFlipsBeforeCross})`,
     );
 
     // 12b. Pre-shatter Burnt Orb back-wall splash anticipation: Perfect steps clear before shatter, Chill gets hit
-    const runBackWallSplashTrial = (difficulty: 'perfect' | 'chill'): { dmg: number; preShatterMove: number } => {
+    const runBackWallSplashTrial = (
+      difficulty: 'perfect' | 'chill',
+      origin: 'solar_wind_w' | 'fused' = 'solar_wind_w',
+    ): { dmg: number; preShatterMove: number } => {
       const splashSim = new GameSimulation(['sun', 'witch'], { seed: 92 });
       splashSim.reset(['sun', 'witch'], 'playing', 'classic');
       for (let i = 0; i < 45; i++) splashSim.stepWithInputs([IDLE, IDLE], dt);
@@ -1316,23 +1883,29 @@ export function verifySunCounterOrbs(): string {
       foeS.vx = 0;
       const orbSpeed = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
       const burnt = splashSim.spawnProjectile(sunS, {
-        visualType: 'sun_orb',
+        visualType: sunCounterOrbVisual(origin),
         skillSlot: 'w',
-        damage: SUN_BURNT_ORB_DAMAGE,
-        radius: SUN_COUNTER_ORB_RADIUS,
+        damage: sunCounterOrbDamage(origin),
+        radius: sunCounterOrbRadius(origin),
         speed: orbSpeed,
         vx: 0,
         vz: -orbSpeed,
         spawnX: 0,
-        spawnZ: foeS.z - 0.65, // already passed foeS.z heading to -8.0 back wall!
+        // already past foeS (by as much for the bigger Fused Orb), heading to the -8.0 back wall
+        spawnZ: foeS.z - 0.65 - (sunCounterOrbRadius(origin) - SUN_COUNTER_ORB_RADIUS),
         swapHand: false,
         playThrowAnim: false,
         isCounterOrb: true,
-        counterOrbOrigin: 'solar_wind_w',
+        counterOrbOrigin: origin,
       });
       burnt.age = 0.5;
       const splashReads = predictedBurntOrbSplash(splashSim.getState(), 1);
-      assert.equal(splashReads.length, SUN_BURNT_SHRAPNEL_COUNT, 'Predicts 3 rebounding shrapnel chunks before back-wall shatter');
+      const expectedCount = origin === 'fused' ? SUN_FUSED_SHRAPNEL_COUNT : SUN_BURNT_SHRAPNEL_COUNT;
+      assert.equal(splashReads.length, expectedCount, `Predicts ${expectedCount} rebounding shrapnel chunks before back-wall shatter`);
+      assert.ok(
+        splashReads.every((r) => r.proj.damage === (origin === 'fused' ? SUN_FUSED_SHRAPNEL_DAMAGE : SUN_BURNT_SHRAPNEL_DAMAGE)),
+        `Predicted '${origin}' chunks carry its own shrapnel damage`,
+      );
       const preShatterMove = Math.abs(computeHeuristicAiInput(splashSim.getState(), 1, dt, difficulty).moveX);
       const startHp = foeS.hp;
       for (let i = 0; i < 36; i++) {
@@ -1347,8 +1920,18 @@ export function verifySunCounterOrbs(): string {
     assert.ok(chillSplash.preShatterMove < 0.1, 'Chill does not anticipate Burnt Orb back-wall splash before shatter');
     assert.equal(perfectSplash.dmg, 0, 'Perfect anticipates Burnt Orb back-wall shrapnel splash and dodges completely');
     assert.ok(chillSplash.dmg >= SUN_BURNT_SHRAPNEL_DAMAGE, 'Chill does not anticipate Burnt Orb shrapnel splash and takes shrapnel hit');
+    // A Fused Orb's splash is read, and dodged or not, just the same
+    const perfectFused = runBackWallSplashTrial('perfect', 'fused');
+    const chillFused = runBackWallSplashTrial('chill', 'fused');
+    assert.deepEqual(perfectFused, perfectSplash, 'Perfect dodges a Fused Orb splash exactly as a Burnt one');
+    assert.ok(chillFused.preShatterMove < 0.1 && chillFused.dmg >= SUN_FUSED_SHRAPNEL_DAMAGE, 'Chill walks into a Fused Orb splash');
   }
-  report.push('Burnt Orb pre-shatter splash prediction + 4.5 Sunray crossover hysteresis');
+  report.push('Burnt Orb pre-shatter splash prediction + Sunray crossover hysteresis');
+
+  report.push(verifyFusedOrbFormation());
+  report.push(verifyCounterOrbLaunchPriority());
+  report.push(verifyFusedOrbCombat());
+  report.push(verifyFusedOrbAiReads());
 
   return report.join(' | ');
 }

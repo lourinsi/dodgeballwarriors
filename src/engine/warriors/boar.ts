@@ -89,7 +89,8 @@ export function boarSizeMult(fighter: Readonly<FighterState>): number {
  * Q: a mud boulder, larger (BOAR_RAGE_MUD_RADIUS) and +BOAR_RAGE_MUD_DAMAGE_BONUS damage while raging,
  * and then it is aimed like a Mr. Eyeball: in a straight line at the spot the enemy stands on when it
  * is thrown (no homing, so moving after the throw dodges it). The raging boulder is ultimate-class: a
- * Winion does not stop it (the 2nd does; the 1st halves its damage and size). Only the raging boulder
+ * Winion or a Bone Wall does not stop it (the 2nd of them does; the 1st halves its size and damage).
+ * Only the raging boulder
  * leaves a Mud Puddle, where it ends: on an enemy warrior, the back wall, or the Winion or Bone Wall that
  * stopped it (GameSimulation.spawnMudPuddle).
  */
@@ -170,7 +171,7 @@ export const BOAR_WARRIOR: WarriorDefinition = {
     name: 'Mud Throw',
     attackType: 'projectile',
     shortLabel: 'Mud',
-    description: `Hurls a mud boulder (${STANDARD_ATTACK_DAMAGE} dmg). Larger (${BOAR_RAGE_MUD_RADIUS} radius) and ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg while raging, and aimed straight at the spot the enemy stands on when he throws (like a Mr. Eyeball: no homing, so moving dodges it); a raging boulder also smashes through the first Mr. Eyeball in its way (at half damage and half size) and deals ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg to a Bone Wall. Only a raging boulder leaves a Mud Puddle, wherever it hits an enemy or the back wall or is blocked, for ${BOAR_MUD_PUDDLE_DURATION_SEC}s: no damage, but enemies standing in it are ${pct(BOAR_MUD_PUDDLE_SLOW_MULT)}% slower. Rage no longer tramples skeletons by body contact. ${BOAR_MUD_COOLDOWN_SEC}s cooldown.`,
+    description: `Hurls a mud boulder (${STANDARD_ATTACK_DAMAGE} dmg). Larger (${BOAR_RAGE_MUD_RADIUS} radius) and ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg while raging, and aimed straight at the spot the enemy stands on when he throws (like a Mr. Eyeball: no homing, so moving dodges it); a raging boulder also smashes straight through the first Mr. Eyeball or Bone Wall in its way (at half damage and half size), and the second one stops it. Only a raging boulder leaves a Mud Puddle, wherever it hits an enemy or the back wall or is blocked, for ${BOAR_MUD_PUDDLE_DURATION_SEC}s: no damage, but enemies standing in it are ${pct(BOAR_MUD_PUDDLE_SLOW_MULT)}% slower. Rage no longer tramples skeletons by body contact. ${BOAR_MUD_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: throwMud,
   secondary: {

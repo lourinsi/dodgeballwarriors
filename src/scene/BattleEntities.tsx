@@ -198,6 +198,7 @@ function SceneOverlayProjector({
             : ev.type === 'ko' ||
                 ev.type === 'fighter_down' ||
                 ev.type === 'solar_wind' ||
+                ev.type === 'sun_orb_created' ||
                 ev.type === 'boar_brawl' ||
                 ev.type === 'heaven_ascension'
               ? 1.8

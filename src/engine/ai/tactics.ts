@@ -11,6 +11,7 @@ import {
   SIMULATION_STEP_SEC,
   STANDARD_ATTACK_SPEED,
   ULT_WINION_ABSORB,
+  ULT_WINION_SHRINK_MULT,
 } from '../constants';
 import { COURT_1V1, aiCourtOf, type CourtGeometry } from '../court';
 import { DEATHMATCH_OVERTIME_DURATION_SEC } from '../deathmatch';
@@ -28,6 +29,7 @@ import type {
   Projectile,
   Skeleton,
   SkillEntitySnapshot,
+  SunOrbOrigin,
   Team,
   Winion,
 } from '../types';
@@ -37,14 +39,19 @@ import {
   BOAR_RAGE_SIZE_MULT,
 } from '../warriors/constants/boar_skills';
 import {
+  SOLAR_WIND_BURN_SIZE,
   SOLAR_WIND_COOLDOWN_SEC,
+  SOLAR_WIND_DURATION_SEC,
+  SOLAR_WIND_MAX_TURN_DEG,
+  SOLAR_WIND_RADIUS,
+  SOLAR_WIND_SHRINK_MULT,
+  SOLAR_WIND_SHRINK_SEC,
   SOLAR_WIND_SPEED_MULT,
-  SUN_BURNT_SHRAPNEL_COUNT,
+  SOLAR_WIND_TURN_DEG_PER_SEC,
   SUN_BURNT_SHRAPNEL_DAMAGE,
   SUN_BURNT_SHRAPNEL_RADIUS,
   SUN_BURNT_SHRAPNEL_RANGE,
   SUN_BURNT_SHRAPNEL_SPEED,
-  SUN_BURNT_SHRAPNEL_SPREAD_DEG,
   SUN_COUNTER_ORB_CURVE_DURATION_SEC,
   SUN_COUNTER_ORB_MAX,
   SUN_COUNTER_ORB_MAX_CURVE_RAD,
@@ -61,8 +68,15 @@ import {
   predictCurveballArrivalSec,
   predictCurveballFlight,
   sunCounterOrbDamage,
+  sunCounterOrbRadius,
+  sunFusionIndex,
+  sunOrbShatters,
   sunReleaseShoulderOffsetX,
   sunReleaseShoulderSpot,
+  sunShrapnelCount,
+  sunShrapnelDamage,
+  sunShrapnelSpreadDeg,
+  sunShrapnelVisual,
 } from '../warriors/sun';
 import {
   CAT_YARN_PATCH_DEPTH,
@@ -91,6 +105,8 @@ import {
   GK_PARRY_BASE_DEG,
   GK_PARRY_EDGE_DEG,
   GK_PARRY_OFFSET_DEG,
+  GK_SWORD_RADIUS,
+  GK_SWORD_SPEED,
   GK_SWORD_TICK_DAMAGE,
   GK_SWORD_TICK_SEC,
   GODS_HAND_DAMAGE,
@@ -684,8 +700,8 @@ export function ballHitCost(damage: number, slows: boolean, inks: boolean): numb
 }
 
 /**
- * True when a Burnt Solar Orb shrapnel chunk can reach `lineZ` before crumbling at its
- * `shrapnelRemainingRange` limit (non-shrapnel projectiles always return true).
+ * True when a Burnt Solar Orb or Fused Orb shrapnel chunk can reach `lineZ` before crumbling at its
+ * `shrapnelRemainingRange` limit, or has not cleared it yet (non-shrapnel projectiles always return true).
  */
 export function shrapnelCanReachLine(
   p: Readonly<Projectile>,
@@ -696,7 +712,8 @@ export function shrapnelCanReachLine(
   const speed = Math.hypot(p.vx, p.vz);
   if (speed <= 1e-6 || Math.abs(p.vz) <= 1e-6) return false;
   const tta = (lineZ - p.z) / p.vz;
-  if (tta < -0.05) return false;
+  // (past our line it is still beside us for a moment: a Fused Orb's outer chunks caught whoever stepped back in then)
+  if (tta <= passedAt(p, bodyRadius)) return false;
   const reachDist = Math.max(0, tta) * speed - (p.radius + bodyRadius);
   return reachDist <= (p.shrapnelRemainingRange ?? SUN_BURNT_SHRAPNEL_RANGE) + 0.05;
 }
@@ -734,6 +751,21 @@ function secondsInLane(fromX: number, x: number, speed: number, lane: Readonly<T
 /** Whether the way from `fromX` to `x` (at `speed`, then standing there) is inside a hard lane while it is live */
 export function wayCrossesLanes(fromX: number, x: number, speed: number, lanes: readonly TimedLane[]): boolean {
   return lanes.some((lane) => !lane.soft && secondsInLane(fromX, x, speed, lane) > 1e-6);
+}
+
+/** What a lane costs whoever is `inside` it that many seconds: a burn ticks on the first touch, then every `tick` */
+const laneCost = (lane: Readonly<TimedLane>, inside: number): number =>
+  lane.tick > 0 ? lane.cost * (1 + Math.floor(inside / lane.tick)) : lane.cost;
+
+/** What the soft lanes on the way from `fromX` to `x` (at `speed`, then standing there) cost together */
+export function softWayCost(fromX: number, x: number, speed: number, lanes: readonly TimedLane[]): number {
+  let cost = 0;
+  for (const lane of lanes) {
+    if (!lane.soft) continue;
+    const inside = secondsInLane(fromX, x, speed, lane);
+    if (inside > 1e-6) cost += laneCost(lane, inside);
+  }
+  return cost;
 }
 
 /**
@@ -774,11 +806,10 @@ export function pickDodgeSpot(
       const inside = secondsInLane(fromX, x, speed, lane);
       if (inside <= 1e-6) continue;
       if (lane.soft) {
-        softCost += lane.tick > 0 ? lane.cost * (1 + Math.floor(inside / lane.tick)) : lane.cost;
+        softCost += laneCost(lane, inside);
         continue;
       }
-      // A burn ticks on the first touch, then every `tick` seconds inside
-      cost += lane.tick > 0 ? lane.cost * burnFear * (1 + Math.floor(inside / lane.tick)) : lane.cost;
+      cost += laneCost(lane, inside) * (lane.tick > 0 ? burnFear : 1);
     }
     return cost;
   };
@@ -1006,6 +1037,8 @@ export interface GodsHandPlan {
   readonly herded: boolean;
   /** Where our next sword should go to be that shot (swordHerdX) */
   readonly herdX: number;
+  /** A sword thrown there now would burn up in their Solar Wind: none can herd them, the fist goes on its own */
+  readonly swordBurns: boolean;
   /** Kept back on purpose: ahead on the clock, it is what keeps a Sun out of his Sunray */
   readonly holds: boolean;
   /** Worth casting now, our own cooldown apart: what the teacher casts on */
@@ -1070,7 +1103,7 @@ export function godsHandPlan(state: Readonly<GameState>, team: Team, playsClock 
     for (const p of state.projectiles) {
       if (p.ownerTeam !== team || p.isStuckSword || p.vz === 0) continue;
       const tta = ballArrivalSec(p, foe.z);
-      if (tta <= 0 || tta > tell) continue;
+      if (tta <= 0 || tta > tell || (p.isSword && windBurnsSword(p, foe))) continue;
       const at = ballXAfter(p, tta, 1, court.halfWidth);
       const half = (p.halfWidth ?? p.radius) + foe.radius;
       const lane = timedLane(at - half, at + half, tta, laneStaySec(p));
@@ -1095,7 +1128,7 @@ export function godsHandPlan(state: Readonly<GameState>, team: Team, playsClock 
     if (p.isStuckSword) {
       return Math.abs(p.z - foe.z) < half && (p.groundTimer ?? 0) > tell && inHerdZone(p.x, half);
     }
-    if (p.vz === 0) return false;
+    if (p.vz === 0 || (p.isSword && windBurnsSword(p, foe))) return false;
     const tta = ballArrivalSec(p, foe.z);
     return tta > 0 && tta <= tell + HAND_HERD_SEC && inHerdZone(ballXAfter(p, tta, 1, court.halfWidth), half);
   });
@@ -1124,14 +1157,18 @@ export function godsHandPlan(state: Readonly<GameState>, team: Team, playsClock 
       (foeUlt === 'requiem' && !foe.skellyRequiem) ||
       (foeUlt === 'ritual' && !foe.witchRitualActive && foe.ultCooldown <= 2.2));
   const me = state.fighters[team];
+  const herdX = stepOut + inward * HAND_HERD_PAST;
+  const swordBurns = loadoutOf(me).Q === 'sacred_sword' && windBurnsSword(swordThrownFrom(me, herdX), foe);
   const qLeft = state.gameplayMode === 'classic' ? me.qCooldown : me.attackTimer;
   const opensAnyway =
     loadoutOf(me).Q !== 'sacred_sword' ||
+    swordBurns ||
     (!holdsNakedOpen && qLeft > 0.75 && Math.floor(state.tick * SIMULATION_STEP_SEC) % HAND_OPENS_EVERY_SEC === HAND_OPENS_EVERY_SEC - 1);
   return {
     windowOpen,
     herded,
-    herdX: stepOut + inward * HAND_HERD_PAST,
+    herdX,
+    swordBurns,
     holds,
     worthCasting: !soaked && (windowOpen || ((staysUnder || clock.panic) && (herded || opensAnyway || clock.panic) && !holds)),
     slack,
@@ -1148,10 +1185,10 @@ export const HERD_THROW_REACH = 0.42;
 /**
  * Sacred Sword, then God's Hand: where God's Knight throws the sword from (`throwIn`: seconds until it can leave) when
  * the fist comes next. Not at them, but where they will step out from under the fist toward the middle. Null: any
- * throw will do (the fist is not back in time, is being kept, or a sword is in place already)
+ * throw will do (the fist is not back in time, is being kept, a sword is in place already, or it would burn up on its way)
  */
 export function swordHerdX(me: Readonly<FighterState>, plan: GodsHandPlan, throwIn: number): number | null {
-  if (me.ultCooldown > HERD_FIST_SEC || throwIn > HERD_THROW_SEC || plan.herded || plan.holds) return null;
+  if (me.ultCooldown > HERD_FIST_SEC || throwIn > HERD_THROW_SEC || plan.herded || plan.holds || plan.swordBurns) return null;
   return plan.herdX;
 }
 
@@ -1836,11 +1873,16 @@ export function predictedParries(state: Readonly<GameState>, team: Team): Array<
   return out;
 }
 
-/** Soft-lane dodge weight for Burnt Solar Orb shrapnel chunks: worth a clean sidestep when safe, never over a real ball */
-export const SHRAPNEL_DODGE_COST = 10;
+/** Soft-lane dodge weight of a Burnt Solar Orb's shrapnel chunk: worth a clean sidestep when safe, never over a real ball */
+const SHRAPNEL_DODGE_COST = 10;
+
+/** ...of a chunk that deals `damage`: a Fused Orb's harder ones are kept out of that much more */
+export function shrapnelDodgeCost(damage: number): number {
+  return (SHRAPNEL_DODGE_COST * damage) / Math.max(1, SUN_BURNT_SHRAPNEL_DAMAGE);
+}
 
 /**
- * Predicted volcanic shrapnel chunks from enemy Burnt Solar Orbs (`counterOrbOrigin === 'solar_wind_w'`)
+ * Predicted volcanic shrapnel chunks from enemy Burnt Solar Orbs and Fused Orbs (sunOrbShatters)
  * currently in flight (including orbs that just passed our baseline heading to the back wall) or spinning
  * up on Sun's release shoulder. Models the exact `shatterBurntSolarOrb` impact surface (`'blocker'` on our
  * Winion/Bone Wall/teammate, `'side_wall'` inward mirror, or `'back_wall'` rebound) so skilled AIs anticipate
@@ -1857,10 +1899,9 @@ export function predictedBurntOrbSplash(
   const out: Array<{ proj: Projectile; tta: number; parentId: number }> = [];
   const r = SUN_BURNT_SHRAPNEL_RADIUS;
   const orbSpeed = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
-  const spreadRad = (SUN_BURNT_SHRAPNEL_SPREAD_DEG * Math.PI) / 180;
-  const halfCount = (SUN_BURNT_SHRAPNEL_COUNT - 1) * 0.5;
 
   const traceOrb = (
+    origin: SunOrbOrigin | undefined,
     parentId: number,
     parentAge: number,
     x0: number,
@@ -1872,11 +1913,12 @@ export function predictedBurntOrbSplash(
     orbR: number,
     tOffset: number,
     canBounceWall: boolean,
+    fusedGuardPierced = false,
   ) => {
     const speed = Math.hypot(vx0, vz0);
     if (speed <= 1e-6 || Math.abs(vz0) <= 1e-6) return;
     const forward = vz0 >= 0 ? 1 : -1;
-    // Only care about Burnt Orbs heading toward our side of the court
+    // Only care about shattering orbs heading toward our side of the court
     if (me.z * forward < 0) return;
 
     const wallZ = forward * (court.halfLength - orbR);
@@ -1890,7 +1932,7 @@ export function predictedBurntOrbSplash(
     let consumedWinionId = -1;
     let consumedWallId = -1;
 
-    // Check side-wall collision before back wall (unparried Burnt Orbs shatter on side walls)
+    // Check side-wall collision before back wall (unparried ones shatter on side walls)
     if (!canBounceWall) {
       const sideLimit = court.halfWidth - orbR;
       const samples = 10;
@@ -1915,7 +1957,8 @@ export function predictedBurntOrbSplash(
       }
     }
 
-    // Check our Bone Walls along flight path
+    // Collect our Bone Walls and Winions along flight path (a Fused Orb breaks through its 1st guard before shattering)
+    const guardHits: Array<{ t: number; impactX: number; impactZ: number; wallId: number; winionId: number }> = [];
     for (const bw of state.boneWalls) {
       if (!bw.active || bw.ownerTeam !== team || bw.hitsLeft <= 0) continue;
       const contactZ = bw.z - forward * (bw.halfDepth + orbR);
@@ -1924,16 +1967,16 @@ export function predictedBurntOrbSplash(
       if (tW >= tBest || tOffset + tW > bw.maxDuration - bw.age) continue;
       const pos = predictCurveballFlight(x0, z0, vx0, vz0, curveRate, curveRem, tW, 1);
       if (Math.abs(pos.x - bw.x) <= bw.halfWidth + orbR - 0.04) {
-        tBest = tW;
-        surface = 'blocker';
-        impactX = Math.max(bw.x - bw.halfWidth, Math.min(bw.x + bw.halfWidth, pos.x));
-        impactZ = contactZ;
-        consumedWallId = bw.id;
-        consumedWinionId = -1;
+        guardHits.push({
+          t: tW,
+          impactX: Math.max(bw.x - bw.halfWidth, Math.min(bw.x + bw.halfWidth, pos.x)),
+          impactZ: contactZ,
+          wallId: bw.id,
+          winionId: -1,
+        });
       }
     }
 
-    // Check our Winions along flight path
     for (const w of state.winions) {
       if (!w.active || w.ownerTeam !== team) continue;
       const contactZ = w.z - forward * (w.radius + orbR) * 0.7;
@@ -1942,13 +1985,20 @@ export function predictedBurntOrbSplash(
       if (tWin >= tBest || tOffset + tWin > WINION_LIFESPAN_SEC - w.age) continue;
       const pos = predictCurveballFlight(x0, z0, vx0, vz0, curveRate, curveRem, tWin, 1);
       if (Math.abs(pos.x - w.x) <= w.radius + orbR - 0.05) {
-        tBest = tWin;
-        surface = 'blocker';
-        impactX = w.x;
-        impactZ = w.z;
-        consumedWinionId = w.id;
-        consumedWallId = -1;
+        guardHits.push({ t: tWin, impactX: w.x, impactZ: w.z, wallId: -1, winionId: w.id });
       }
+    }
+
+    guardHits.sort((a, b) => a.t - b.t);
+    const skipFirstGuard = origin === 'fused' && !fusedGuardPierced ? 1 : 0;
+    const stopGuard = guardHits[skipFirstGuard];
+    if (stopGuard && stopGuard.t < tBest) {
+      tBest = stopGuard.t;
+      surface = 'blocker';
+      impactX = stopGuard.impactX;
+      impactZ = stopGuard.impactZ;
+      consumedWallId = stopGuard.wallId;
+      consumedWinionId = stopGuard.winionId;
     }
 
     // 2v2: check living teammate standing ahead of us (e.g. Iron Hide Boar bodyblocking)
@@ -1990,7 +2040,10 @@ export function predictedBurntOrbSplash(
     const spawnZ = Math.max(-court.halfLength + r + 0.01, Math.min(court.halfLength - r - 0.01, impactZ));
     const baseAngle = Math.atan2(dirX, dirZ);
 
-    for (let k = 0; k < SUN_BURNT_SHRAPNEL_COUNT; k++) {
+    const chunkCount = sunShrapnelCount(origin);
+    const spreadRad = (sunShrapnelSpreadDeg(origin) * Math.PI) / 180;
+    const halfCount = (chunkCount - 1) * 0.5;
+    for (let k = 0; k < chunkCount; k++) {
       const angle = baseAngle + (k - halfCount) * spreadRad;
       const vx = Math.sin(angle) * SUN_BURNT_SHRAPNEL_SPEED;
       const vz = Math.cos(angle) * SUN_BURNT_SHRAPNEL_SPEED;
@@ -2035,14 +2088,14 @@ export function predictedBurntOrbSplash(
         proj: {
           id: parentId * 16 + 9 + k,
           ownerTeam: enemyTeam,
-          visualType: 'sun_burnt_shrapnel',
+          visualType: sunShrapnelVisual(origin),
           x: arrivalX - vx * totalTta,
           y: 0.65,
           z: me.z - vz * totalTta,
           vx,
           vz,
           radius: r,
-          damage: SUN_BURNT_SHRAPNEL_DAMAGE,
+          damage: sunShrapnelDamage(origin),
           damageType: 'standard',
           age: parentAge,
           isBurntShrapnel: true,
@@ -2053,8 +2106,9 @@ export function predictedBurntOrbSplash(
   };
 
   for (const p of state.projectiles) {
-    if (p.ownerTeam === team || p.isBurntShrapnel || p.counterOrbOrigin !== 'solar_wind_w' || p.vz === 0) continue;
+    if (p.ownerTeam === team || p.isBurntShrapnel || !sunOrbShatters(p.counterOrbOrigin) || p.vz === 0) continue;
     traceOrb(
+      p.counterOrbOrigin,
       p.id,
       p.age,
       p.x,
@@ -2066,19 +2120,21 @@ export function predictedBurntOrbSplash(
       p.radius,
       0,
       Boolean(p.flickBounces && p.flickBounces > 0),
+      p.fusedGuardPierced === true,
     );
   }
 
   for (const launch of state.sunOrbLaunches ?? []) {
-    if (launch.ownerTeam === team || launch.origin !== 'solar_wind_w') continue;
+    if (launch.ownerTeam === team || !sunOrbShatters(launch.origin)) continue;
     const sun = fighters[ownerSlotOf(launch)] ?? state.fighters[launch.ownerTeam];
     if (!sun || sun.hp <= 0) continue;
     const snapIn = Math.max(0, launch.duration - launch.elapsed);
-    const spot = sunReleaseShoulderSpot(sun, court, launch.spinDir, SUN_COUNTER_ORB_RADIUS);
+    const spot = sunReleaseShoulderSpot(sun, court, launch.spinDir, sunCounterOrbRadius(launch.origin));
     const preferred = launch.targetSlot !== undefined ? fighters[launch.targetSlot] : undefined;
     const target = preferred && preferred.team !== sun.team && preferred.hp > 0 ? preferred : me;
     const curve = computeSunCounterOrbCurve(spot.x, spot.z, sun.facingZ, target.x, target.z, orbSpeed);
     traceOrb(
+      launch.origin,
       launch.id,
       launch.elapsed,
       spot.x,
@@ -2087,7 +2143,7 @@ export function predictedBurntOrbSplash(
       sun.facingZ * orbSpeed,
       curve.curveRate,
       curve.curveDuration,
-      SUN_COUNTER_ORB_RADIUS,
+      sunCounterOrbRadius(launch.origin),
       snapIn,
       false,
     );
@@ -2102,9 +2158,9 @@ export function predictedBurntOrbSplash(
 
 /**
  * Which of `balls` (sorted by arrival) our own Winions eat before they reach us. Each Winion
- * stops one ball and dies; a tough or ultimate-class shot (the Sacred Sword, a raging boulder,
- * Hellfire...) takes ULT_WINION_ABSORB of them (minus any it already killed) and plows
- * through fewer, killing them. Counting one Winion as cover for every ball in its lane is
+ * stops one ball and dies; a tough or ultimate-class shot (the Sacred Sword, a raging boulder)
+ * takes ULT_WINION_ABSORB of them and Hellfire HELLFIRE_GUARD_ABSORB (minus any guard it already
+ * broke), plowing through fewer, killing them. Counting one Winion as cover for every ball in its lane is
  * what let the second ball of a volley through unwatched.
  */
 export function winionGuarded(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): Set<Projectile> {
@@ -2123,18 +2179,162 @@ export function winionGuarded(state: Readonly<GameState>, team: Team, balls: rea
       const xAt = ballXAfter(p, (w.z - p.z) / p.vz, 1, wallHalf);
       if (Math.abs(xAt - w.x) < w.radius + (p.halfWidth ?? p.radius) - 0.08) path.push({ id: w.id, along });
     }
-    if (path.length === 0) continue;
+    // (a big shot only grazing the first one is told apart below: it is worn down all the same)
+    const big = wearsDown(p);
+    if (path.length === 0 && !big) continue;
     if (p.isBurntShrapnel) {
       // Shrapnel crumbles harmlessly against Mr. Eyeball without killing it
       guarded.add(p);
       continue;
     }
     path.sort((a, b) => a.along - b.along);
-    const needed = p.isUltimate || p.winionTough ? ULT_WINION_ABSORB - (p.winionsDestroyed ?? 0) : 1;
+    const needed =
+      big || p.isUltimate
+        ? (big ? ULT_WINION_ABSORB : HELLFIRE_GUARD_ABSORB) - (p.winionsDestroyed ?? 0)
+        : p.counterOrbOrigin === 'fused' && !p.fusedGuardPierced
+          ? 2
+          : 1;
     for (const w of path.slice(0, Math.max(1, needed))) used.add(w.id);
-    if (path.length >= needed) guarded.add(p);
+    // (a big shot is smaller past the first one: it may slip by the next)
+    if (big ? shotPastGuards(state, team, p) === null : path.length >= needed) guarded.add(p);
   }
   return guarded;
+}
+
+// =====================================================================================
+// Sacred Swords worn down: smaller past a Mr. Eyeball or Bone Wall, burned up in a Solar Wind
+// =====================================================================================
+
+/** What it takes to follow a sword through a Solar Wind */
+type SwordFlight = Pick<Projectile, 'x' | 'z' | 'vx' | 'vz' | 'radius' | 'windBaseSpeed' | 'windSide' | 'windShrinkTimer'>;
+
+/** The Sacred Sword `me` would throw right now standing at `x` */
+export function swordThrownFrom(me: Readonly<FighterState>, x: number): SwordFlight {
+  return {
+    x,
+    z: me.z + me.facingZ * (me.radius + GK_SWORD_RADIUS + 0.12),
+    vx: 0,
+    vz: me.facingZ * GK_SWORD_SPEED,
+    radius: GK_SWORD_RADIUS,
+  };
+}
+
+/**
+ * `sun`'s Solar Wind burns this enemy sword up before it touches him, if he stays about where he is: armed, the sword
+ * sets it off itself; blowing, it has to blow for long enough. Flown as the engine does (simulation.applySolarWind)
+ */
+export function windBurnsSword(sword: Readonly<SwordFlight>, sun: Readonly<FighterState>): boolean {
+  if (!sun.sunWindArmed || sun.hp <= 0 || sword.vz === 0) return false;
+  let dx = sword.x - sun.x;
+  let dz = sword.z - sun.z;
+  let windLeft = sun.sunWindTimer > 0 ? sun.sunWindTimer : SOLAR_WIND_DURATION_SEC;
+  if (sword.windBaseSpeed === undefined) {
+    // Straight on to the edge of the field, on its way at him
+    const speedSq = sword.vx * sword.vx + sword.vz * sword.vz;
+    const closing = -(dx * sword.vx + dz * sword.vz);
+    const outside = dx * dx + dz * dz - SOLAR_WIND_RADIUS * SOLAR_WIND_RADIUS;
+    if (outside > 0) {
+      const disc = closing * closing - speedSq * outside;
+      if (closing <= 0 || disc <= 0) return false;
+      const enterIn = (closing - Math.sqrt(disc)) / speedSq;
+      if (sun.sunWindTimer > 0) windLeft -= enterIn;
+      dx += sword.vx * enterIn;
+      dz += sword.vz * enterIn;
+    }
+    if (dz * sword.vz >= 0) return false;
+  }
+  const side =
+    sword.windSide ??
+    (Math.abs(dx) > 0.05 ? Math.sign(dx) : Math.abs(sword.vx) > 0.05 ? Math.sign(sword.vx) : sun.x >= 0 ? -1 : 1);
+  const dirZ = Math.sign(sword.vz);
+  const speed = (sword.windBaseSpeed ?? Math.hypot(sword.vx, sword.vz)) * SOLAR_WIND_SPEED_MULT;
+  const maxTurn = (SOLAR_WIND_MAX_TURN_DEG * Math.PI) / 180;
+  const turnStep = ((SOLAR_WIND_TURN_DEG_PER_SEC * Math.PI) / 180) * SIMULATION_STEP_SEC;
+  let angle = Math.atan2(side * sword.vx, Math.abs(sword.vz));
+  let radius = sword.radius;
+  let shrinkTimer = sword.windShrinkTimer ?? 0;
+  for (let t = SIMULATION_STEP_SEC; t <= windLeft + 1e-6; t += SIMULATION_STEP_SEC) {
+    if (angle < maxTurn) angle = Math.min(maxTurn, angle + turnStep);
+    shrinkTimer += SIMULATION_STEP_SEC;
+    if (shrinkTimer >= SOLAR_WIND_SHRINK_SEC - 1e-6) {
+      shrinkTimer -= SOLAR_WIND_SHRINK_SEC;
+      radius *= SOLAR_WIND_SHRINK_MULT;
+      if (radius < SOLAR_WIND_BURN_SIZE) return true;
+    }
+    dx += side * Math.sin(angle) * speed * SIMULATION_STEP_SEC;
+    dz += dirZ * Math.cos(angle) * speed * SIMULATION_STEP_SEC;
+    const distSq = dx * dx + dz * dz;
+    if (distSq > SOLAR_WIND_RADIUS * SOLAR_WIND_RADIUS) return false;
+    if (distSq <= (radius + sun.radius) * (radius + sun.radius)) return false;
+  }
+  return false;
+}
+
+/**
+ * Which of `balls` are swords our own Solar Wind burns up on their way in while we are rooted in our Sunray: no threat, as
+ * if a guard stopped them. Only then: on his feet he walks, and a sword he walks away from is let go at full speed
+ */
+export function windBurnedSwords(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): Set<Projectile> {
+  const me = state.fighters[team];
+  if (me.sunrayTimer <= 0) return new Set();
+  return new Set(balls.filter((p) => p.isSword === true && !p.isStuckSword && windBurnsSword(p, me)));
+}
+
+/** A shot that breaks through the first guard in its way, smaller: a Sacred Sword or a raging boulder (Hellfire has its own count) */
+const wearsDown = (p: Readonly<Projectile>): boolean =>
+  p.isSword === true || ((p.isUltimate === true || p.winionTough === true) && getAbilityId(p) !== 'hellfire');
+
+/**
+ * An enemy big shot (wearsDown) as it comes out past our own guards in its way: the first Mr. Eyeball or Bone Wall it
+ * breaks leaves it smaller, on the same line. Null: they stop it (the second does). Any other shot, or one with nothing
+ * in its way, comes back as it is
+ */
+export function shotPastGuards(state: Readonly<GameState>, team: Team, thrown: Projectile): Projectile | null {
+  if (!wearsDown(thrown) || thrown.isStuckSword || thrown.stuckWallId !== undefined || thrown.vz === 0) return thrown;
+  const wallHalf = aiCourtOf(state).halfWidth;
+  const meZ = state.fighters[team].z;
+  const dirZ = Math.sign(thrown.vz);
+  let shot = thrown;
+  /** Guards at or before this many seconds from now are behind it */
+  let passed = -0.1;
+  let broken = thrown.winionsDestroyed ?? 0;
+  const cut = new Set<number>();
+  for (;;) {
+    let at = Infinity;
+    let guard: Readonly<Winion> | null = null;
+    let wall: Readonly<BoneWall> | null = null;
+    for (const w of state.winions) {
+      if (!w.active || w.ownerTeam !== team || cut.has(w.id) || (meZ - w.z) * dirZ <= 0) continue;
+      // Touching it from `half` before its nearest to it until `half` after
+      const level = (w.z - shot.z) / shot.vz;
+      const beside = ballXAfter(shot, level, 1, wallHalf) - w.x;
+      const reach = w.radius + shot.radius;
+      const speedSq = shot.vx * shot.vx + shot.vz * shot.vz;
+      const nearest = level - (beside * shot.vx) / speedSq;
+      const missBySq = (beside * shot.vz) ** 2 / speedSq;
+      if (missBySq >= reach * reach) continue;
+      const half = Math.sqrt((reach * reach - missBySq) / speedSq);
+      const tIn = nearest - half;
+      if (tIn >= at || nearest + half <= passed) continue;
+      at = Math.max(passed, tIn);
+      guard = w;
+    }
+    for (const bw of state.boneWalls) {
+      if (!bw.active || bw.ownerTeam !== team || shot.boneWallPassedId === bw.id || cut.has(bw.id) || (meZ - bw.z) * dirZ <= 0) continue;
+      const tIn = Math.max(0, (bw.z - dirZ * (bw.halfDepth + shot.radius) - shot.z) / shot.vz);
+      if (tIn < passed || tIn >= at || tIn > bw.maxDuration - bw.age) continue;
+      if (Math.abs(ballXAfter(shot, tIn, 1, wallHalf) - bw.x) > bw.halfWidth + shot.radius) continue;
+      at = tIn;
+      guard = null;
+      wall = bw;
+    }
+    if (guard === null && wall === null) return shot;
+    passed = at;
+    broken += 1;
+    if (broken >= ULT_WINION_ABSORB || (wall !== null && wall.hitsLeft > 1)) return null;
+    cut.add((guard ?? wall)!.id);
+    shot = { ...shot, radius: shot.radius * ULT_WINION_SHRINK_MULT };
+  }
 }
 
 // =====================================================================================
@@ -2289,8 +2489,9 @@ export function nextSpitIn(w: Readonly<Winion>, owner: Readonly<FighterState>): 
 
 /**
  * Which of `balls` (sorted by arrival) our own Bone Walls stop before they reach us.
- * Models the hit-based Bone Wall (BONE_WALL_MAX_HITS): every non-exempt projectile takes 1 hit and is
- * completely absorbed regardless of damage; GK Sword takes 1 hit and sticks only if hits remain;
+ * Models the hit-based Bone Wall (BONE_WALL_MAX_HITS): every ordinary projectile takes 1 hit and is
+ * completely absorbed regardless of damage; a Sacred Sword or raging boulder takes 1 hit and breaks through,
+ * unless hits remain or it is the last guard it can take (ULT_WINION_ABSORB);
  * Hellfire takes 1 hit per tick and flames out on its 3rd guard tick.
  */
 export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): Set<Projectile> {
@@ -2325,6 +2526,12 @@ export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: r
         guarded.add(p);
         break;
       }
+      if (p.counterOrbOrigin === 'fused' && !p.fusedGuardPierced && guardsPassed === 0) {
+        // A Fused Orb breaks through its first guard (Bone Wall or Mr. Eyeball): a second wall behind it stops it
+        usedHits.set(wall.id, used + 1);
+        guardsPassed += 1;
+        continue;
+      }
       if (abilityId === 'hellfire') {
         const ticksLeft = Math.max(1, HELLFIRE_GUARD_ABSORB - guardsPassed);
         const ticksApplied = Math.min(ticksLeft, remainingHits);
@@ -2334,9 +2541,10 @@ export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: r
           guarded.add(p);
           break;
         }
-      } else if (abilityId === 'gk_sword') {
+      } else if (wearsDown(p)) {
         usedHits.set(wall.id, used + 1);
-        if (remainingHits > 1) {
+        guardsPassed += 1;
+        if (remainingHits > 1 || guardsPassed >= ULT_WINION_ABSORB) {
           guarded.add(p);
           break;
         }
@@ -3074,11 +3282,13 @@ export const SUNRAY_RAGE_MELT_DPS =
 export const SUN_ORB_HOLD_WINDOW_SEC = 0.2;
 
 /**
- * True when Sun is channeling Sunray with room for another orbiting counter-orb (< cap) and Q's
- * cooldown is about to finish within SUN_ORB_HOLD_WINDOW_SEC, so holding a soft cancel banks 1 more orb.
+ * True when Sun is channeling Sunray with a use for another counter-orb (room on the ring, or a Burnt one
+ * there to fuse with) and Q's cooldown is about to finish within SUN_ORB_HOLD_WINDOW_SEC, so holding a soft
+ * cancel banks 1 more orb.
  */
 export function sunShouldHoldForOrb(sun: Readonly<FighterState>, classic: boolean): boolean {
-  if (sun.sunrayTimer <= 0 || sun.sunOrbCount >= SUN_COUNTER_ORB_MAX) return false;
+  if (sun.sunrayTimer <= 0) return false;
+  if (sun.sunOrbCount >= SUN_COUNTER_ORB_MAX && sunFusionIndex(sun.sunOrbs, 'sunray_q') < 0) return false;
   const qLeft = classic ? sun.qCooldown : sun.attackTimer;
   return qLeft > 1e-6 && qLeft <= SUN_ORB_HOLD_WINDOW_SEC && sun.sunrayTimer >= qLeft + 0.02;
 }
@@ -3227,12 +3437,15 @@ export function enemyArmedCounterOrbs(foe: Readonly<FighterState>): boolean {
 /**
  * True when an opponent should avoid feeding speculative/off-line Q spam into an enemy Sun's
  * Solar Wind: either Sun has armed counter-orbs ready to fire on intercept, or Solar Wind is
- * actively blowing and can burn extra projectiles into free `'solar_wind_w'` orbs.
+ * actively blowing and can burn extra projectiles into free `'solar_wind_w'` orbs (or, with a Sunray one in orbit, a Fused one).
  */
 export function enemySunWindFeedsOrbs(foe: Readonly<FighterState>): boolean {
   if (!foe.sunWindArmed) return false;
   if (enemyArmedCounterOrbs(foe)) return true;
-  return foe.sunWindTimer > 0 && foe.sunOrbCount < SUN_COUNTER_ORB_MAX;
+  return (
+    foe.sunWindTimer > 0 &&
+    (foe.sunOrbCount < SUN_COUNTER_ORB_MAX || sunFusionIndex(foe.sunOrbs, 'solar_wind_w') >= 0)
+  );
 }
 
 /** Exact clamped world X of `sun`'s straight-ahead release shoulder lane. */
@@ -3261,15 +3474,15 @@ export interface PeelingCounterOrbRead {
   readonly curveRate: number;
   /** Fixed curveball bend window (s) predicted at launch */
   readonly curveDuration: number;
-  /** Variant of the soonest spinning-up orb (`'solar_wind_w'` Burnt Solar Orb vs `'sunray_q'` Golden) */
-  readonly origin: 'solar_wind_w' | 'sunray_q' | null;
+  /** Variant of the soonest spinning-up orb (`'fused'`, `'solar_wind_w'` Burnt Solar Orb or `'sunray_q'` Golden) */
+  readonly origin: SunOrbOrigin | null;
   /** Total seconds until the soonest spinning-up orb reaches `team`'s baseline (Infinity if none) */
   readonly arrivalIn: number;
 }
 
 /**
  * Enemy Sun counter-orbs currently in their catch-up spin (<= 0.15s) before launching off Sun's
- * release shoulder onto a fixed curveball arc (0.8x radius, 10 dmg, 1.25x speed).
+ * release shoulder onto a fixed curveball arc (one speed, radius and damage by origin).
  */
 export function enemyPeelingCounterOrbs(
   state: Readonly<GameState>,
@@ -3302,7 +3515,7 @@ export function enemyPeelingCounterOrbs(
   let predictedArrivalX = 0;
   let curveRate = 0;
   let curveDuration = 0;
-  let origin: 'solar_wind_w' | 'sunray_q' | null = null;
+  let origin: SunOrbOrigin | null = null;
   let arrivalIn = Infinity;
   for (const launch of launches) {
     if (launch.ownerTeam === team) continue;
@@ -3311,7 +3524,7 @@ export function enemyPeelingCounterOrbs(
     if (!sun || sun.hp <= 0) continue;
     count += 1;
     const snapIn = Math.max(0, launch.duration - launch.elapsed);
-    const spot = sunReleaseShoulderSpot(sun, court, launch.spinDir, SUN_COUNTER_ORB_RADIUS);
+    const spot = sunReleaseShoulderSpot(sun, court, launch.spinDir, sunCounterOrbRadius(launch.origin));
     const preferred = launch.targetSlot !== undefined ? fighters[launch.targetSlot] : undefined;
     const target =
       preferred && preferred.team !== sun.team && preferred.hp > 0 ? preferred : me;
@@ -3324,7 +3537,8 @@ export function enemyPeelingCounterOrbs(
       minSnapIn = snapIn;
       soonestId = launch.id;
       shoulderX = spot.x;
-      predictedArrivalX = Math.max(court.minX + SUN_COUNTER_ORB_RADIUS, Math.min(court.maxX - SUN_COUNTER_ORB_RADIUS, landing.x));
+      const r = sunCounterOrbRadius(launch.origin);
+      predictedArrivalX = Math.max(court.minX + r, Math.min(court.maxX - r, landing.x));
       curveRate = curve.curveRate;
       curveDuration = curve.curveDuration;
       origin = launch.origin;
@@ -3340,7 +3554,7 @@ export function enemySlingshotOrbLane(
   read: Readonly<PeelingCounterOrbRead>,
   pad: number,
 ): TimedLane {
-  const half = me.radius + SUN_COUNTER_ORB_RADIUS + pad;
+  const half = me.radius + sunCounterOrbRadius(read.origin) + pad;
   const arrivalX = Number.isFinite(read.predictedArrivalX) ? read.predictedArrivalX : read.shoulderX;
   return timedLane(arrivalX - half, arrivalX + half, read.arrivalIn, 0.1, sunCounterOrbDamage(read.origin) + me.inkStacks);
 }
@@ -3358,10 +3572,11 @@ export function peelingOrbStrafeDir(
   hi: number,
   lanes: BallLanes = [],
   predictedX?: number,
+  orbRadius: number = SUN_COUNTER_ORB_RADIUS,
 ): number {
   if (predictedX !== undefined) {
     const gap = x - predictedX;
-    const clearDist = FIGHTER_RADIUS + SUN_COUNTER_ORB_RADIUS + 0.38;
+    const clearDist = FIGHTER_RADIUS + orbRadius + 0.38;
     if (Math.abs(gap) < clearDist) {
       const away = Math.abs(gap) > 0.08 ? Math.sign(gap) : x >= 0 ? -1 : 1;
       const roomAway = away > 0 ? hi - x : x - lo;

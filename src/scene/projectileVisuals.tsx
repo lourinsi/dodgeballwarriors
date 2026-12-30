@@ -370,6 +370,71 @@ function BurntSunCore({ team }: { team: Team }) {
   );
 }
 
+/** The Fused Orb's obsidian crust: every other plate, so the core blazes through between them */
+const FUSED_CRUST = ROCK_DIRS.filter((_, i) => i % 2 === 0);
+
+/**
+ * Fused Orb (`'fused'` counter-orb variant, a Sunray orb and a Burnt one in one): a white-hot solar core
+ * under broken obsidian plates, inside two crossed corona rings that neither of the other two orbs has.
+ */
+function FusedSunCore({ team }: { team: Team }) {
+  const c = teamTint(team);
+  return (
+    <group>
+      <mesh>
+        <sphereGeometry args={[BALL_R * 0.86, 22, 18]} />
+        <meshStandardMaterial color="#ffffff" emissive="#ffe9a8" emissiveIntensity={2.4} roughness={0.3} />
+      </mesh>
+      {FUSED_CRUST.map((d, i) => (
+        <mesh key={`crust-${i}`} position={d.pos} quaternion={d.quat} scale={[1.5, 0.5, 1.3]} castShadow={i < 3}>
+          <dodecahedronGeometry args={[d.size, 0]} />
+          <meshStandardMaterial color="#120b12" emissive="#ff4a00" emissiveIntensity={0.05} roughness={0.5} metalness={0.3} flatShading />
+        </mesh>
+      ))}
+      {/* Twin-ring corona, crossed like a gyroscope: white-gold and molten orange */}
+      <mesh rotation={[Math.PI / 2 + 0.75, 0, 0]}>
+        <torusGeometry args={[BALL_R * 1.34, BALL_R * 0.075, 8, 36]} />
+        <meshStandardMaterial color="#fff6d0" emissive="#ffd76a" emissiveIntensity={2.4} />
+      </mesh>
+      <mesh rotation={[Math.PI / 2 - 0.75, 0, 0]}>
+        <torusGeometry args={[BALL_R * 1.34, BALL_R * 0.075, 8, 36]} />
+        <meshStandardMaterial color="#ffb14a" emissive="#ff6a00" emissiveIntensity={2.2} />
+      </mesh>
+      {/* Team-tinted equator, as on the golden orb */}
+      <mesh rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[BALL_R * 0.98, BALL_R * 0.06, 8, 32]} />
+        <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.4} />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * Fused Orb shrapnel chunk: a white-gold molten splinter in a cracked obsidian shell, brighter and with more
+ * of its core bare than a Burnt Solar Orb's, with the same team-colored glint for reflected ones.
+ */
+function FusedShrapnelCore({ team }: { team: Team }) {
+  const c = teamTint(team);
+  return (
+    <group>
+      <mesh scale={[1.0, 0.86, 1.5]}>
+        <octahedronGeometry args={[BALL_R * 0.95, 0]} />
+        <meshStandardMaterial color="#ffffff" emissive="#ffdf85" emissiveIntensity={2.5} roughness={0.3} flatShading />
+      </mesh>
+      {([-1, 1] as const).map((side) => (
+        <mesh key={side} position={[side * BALL_R * 0.5, side * BALL_R * 0.16, -side * BALL_R * 0.2]} rotation={[0.5 * side, 0.6, 0.7 * side]} scale={[0.6, 0.55, 1.25]}>
+          <dodecahedronGeometry args={[BALL_R * 0.62, 0]} />
+          <meshStandardMaterial color="#120b12" emissive="#ff4a00" emissiveIntensity={0.08} roughness={0.5} metalness={0.3} flatShading />
+        </mesh>
+      ))}
+      <mesh position={[0, BALL_R * 0.62, BALL_R * 0.3]}>
+        <octahedronGeometry args={[BALL_R * 0.22, 0]} />
+        <meshStandardMaterial color={c.light} emissive={c.glow} emissiveIntensity={1.6} />
+      </mesh>
+    </group>
+  );
+}
+
 /**
  * Burnt Solar Orb physical shrapnel chunk: compact jagged dark-charred volcanic shard with glowing
  * molten-amber cracks and a subtle team-tinted ember core so reflected ownership flips stay readable.
@@ -1131,6 +1196,10 @@ export function ProjectileCore({ visualType, team }: { visualType: string; team:
       return <BurntSunCore team={team} />;
     case 'sun_burnt_shrapnel':
       return <BurntShrapnelCore team={team} />;
+    case 'sun_orb_fused':
+      return <FusedSunCore team={team} />;
+    case 'sun_fused_shrapnel':
+      return <FusedShrapnelCore team={team} />;
     case 'fastboy_spark':
       return <SparkCore team={team} />;
     case 'witch_eye':
@@ -1212,6 +1281,22 @@ export function ProjectileAura({ visualType, team }: { visualType: string; team:
         <>
           <GlowShell color="#ff6a1a" opacity={0.26} scale={1.3} />
           <FlameAura hot="#ffb347" glow="#ea580c" count={2} />
+        </>
+      );
+    case 'sun_orb_fused':
+      return (
+        <>
+          {/* White-hot bloom inside a wide molten halo, with a fuller white-gold flame behind */}
+          <GlowShell color="#fff3c4" opacity={0.3} scale={1.46} />
+          <GlowShell color="#ff7a1a" opacity={0.16} scale={1.85} />
+          <FlameAura hot="#fffbe8" glow="#ffb000" count={4} />
+        </>
+      );
+    case 'sun_fused_shrapnel':
+      return (
+        <>
+          <GlowShell color="#ffe9a8" opacity={0.36} scale={1.5} />
+          <FlameAura hot="#fffbe8" glow="#ffb000" count={2} />
         </>
       );
     case 'fastboy_spark':
