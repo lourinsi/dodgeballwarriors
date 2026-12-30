@@ -5,7 +5,7 @@
  */
 
 /** Q Sacred Sword */
-export const GK_SWORD_COOLDOWN_SEC = 1.75;
+export const GK_SWORD_COOLDOWN_SEC = 1.8;
 /** Its first hit in flight deals this... */
 export const GK_SWORD_HIT_DAMAGE = 10;
 /** ...after that (and once planted) 3 damage, at most once per second of contact (3 dps) */
@@ -23,10 +23,10 @@ export const GK_SWORD_STICK_Z = 6.5;
  * ...and stays planted this long (2v2: under a Skelly Belly teammate's Requiem it pops his Skeletons
  * meanwhile, as his Bone Walls do, every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC: skelly_belly_skills.ts)
  */
-export const GK_SWORD_GROUND_SEC = 1.5;
+export const GK_SWORD_GROUND_SEC = 1.65;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
-export const GK_AEGIS_COOLDOWN_SEC = 5.5;
+export const GK_AEGIS_COOLDOWN_SEC = 5.0;
 /**
  * The Aegis is a spatial shield held in front of God's Knight: its block zone is a box centered
  * GK_AEGIS_OFFSET_DISTANCE ahead of him (along his facing), GK_AEGIS_ZONE_HALF_WIDTH to each side
@@ -46,7 +46,7 @@ export const GK_PARRY_SEC = 2.0;
  * every parried ball / Hellfire column, blocked Tentacle Slap or Sunray block is one hit)
  */
 export const GK_PARRY_MAX_HITS = 3;
-export const GK_DEFLECT_SPEED_MULT = 1.25;
+export const GK_DEFLECT_SPEED_MULT = 1.35;
 /**
  * A parried ball is launched diagonally across the court, away from the side GK stands on
  * (dead center: away from where it struck the shield), and bounces off the side walls.
@@ -82,7 +82,7 @@ export const GODS_HAND_LAUNCH_SEC = 0.25;
 export const GODS_HAND_TELEGRAPH_SEC = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC;
 /** How long the landed fist stays (visual), however fast it fell */
 export const GODS_HAND_LINGER_SEC = 0.6;
-export const GODS_HAND_RADIUS = 1.15;
+export const GODS_HAND_RADIUS = 1.25;
 /** Locked onto an enemy this far out or more, it is a punch at that edge instead of the center slam */
 export const GODS_HAND_EDGE_X = 2.75;
 /** Edge punch: fist lands at +-3.4 with a 2-unit-wide hitbox (target radius added on top) */

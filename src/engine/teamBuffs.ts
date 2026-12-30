@@ -39,7 +39,7 @@ export const SHARED_TEAM_BUFFS: readonly SharedTeamBuff[] = [
     warriorId: 'witch',
     skill: 'E Cursed Ritual Circle',
     benefit: 'Q / W / auto-attack cooldowns tick at 1 / WITCH_RITUAL_COOLDOWN_MULT while standing in her circle',
-    sourceCost: 'WITCH_RITUAL_DRAIN_HP every WITCH_RITUAL_DRAIN_SEC inside, never below 1 HP',
+    sourceCost: 'WITCH_RITUAL_DRAIN_HP a WITCH_RITUAL_FIRST_TICK_SEC after each step in, then every WITCH_RITUAL_DRAIN_SEC inside, never below 1 HP',
     allyCost:
       'the same drain, on its own clock, with its cadence scaled by ritualAllyCostShare ' +
       '(1 while both get WITCH_RITUAL_COOLDOWN_MULT); never below 1 HP',
@@ -55,7 +55,7 @@ export function ritualCooldownGainPerSec(mult: number): number {
  * The share of the Witch's HP trade her teammate pays while her circle buffs them: the speed-up they
  * get (`allyMult`) over the one she pays for (WITCH_RITUAL_COOLDOWN_MULT). Their drain clock runs at
  * this rate, so the HP per drain stays WITCH_RITUAL_DRAIN_HP. Both get WITCH_RITUAL_COOLDOWN_MULT,
- * so today the share is exactly 1, the same 2 HP every 1 s.
+ * so today the share is exactly 1, the same drain at the same pace.
  */
 export function ritualAllyCostShare(allyMult: number): number {
   const witchGain = ritualCooldownGainPerSec(WITCH_RITUAL_COOLDOWN_MULT);

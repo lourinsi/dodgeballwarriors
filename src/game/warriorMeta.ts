@@ -15,6 +15,7 @@ import {
   WITCH_RITUAL_CD_SPEED_MULT,
   WITCH_RITUAL_DRAIN_HP,
   WITCH_RITUAL_DRAIN_SEC,
+  WITCH_RITUAL_FIRST_TICK_SEC,
   WITCH_RITUAL_DURATION_SEC,
 } from '../engine/warriors/constants/witch_skills';
 import { PLAYABLE_WARRIOR_IDS } from '../engine/warriors/registry';
@@ -166,7 +167,7 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
       w: (WINION_EYEBALL_HEAL as number) > 0
         ? `Free Mr. Eyeballs; their hits heal her for ${WINION_EYEBALL_HEAL} HP.`
         : 'Free Mr. Eyeballs that tank basic hits and spit stealth eyeballs.',
-      e: `${WITCH_RITUAL_DURATION_SEC}s circle: ${WITCH_RITUAL_CD_SPEED_MULT}x cooldowns and ${WITCH_RITUAL_DRAIN_HP} HP drain every ${WITCH_RITUAL_DRAIN_SEC}s inside.`,
+      e: `${WITCH_RITUAL_DURATION_SEC}s circle: ${WITCH_RITUAL_CD_SPEED_MULT}x cooldowns and ${WITCH_RITUAL_DRAIN_HP} HP drain ${WITCH_RITUAL_FIRST_TICK_SEC}s after stepping in, then every ${WITCH_RITUAL_DRAIN_SEC}s.`,
     },
   },
   skelly_belly: {

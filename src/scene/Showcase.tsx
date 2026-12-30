@@ -16,6 +16,7 @@ import {
   WINION_FORWARD_OFFSET,
   WINION_MAX_PER_TEAM,
   WITCH_RITUAL_DRAIN_SEC,
+  witchRitualEntryClock,
   WITCH_RITUAL_DURATION_SEC,
 } from '../engine/warriors/constants/witch_skills';
 import {
@@ -340,7 +341,7 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           f.witchRitualX = f.x;
           f.witchRitualZ = f.z;
           f.witchRitualTime = WITCH_RITUAL_DURATION_SEC;
-          f.witchTickTimer = since % WITCH_RITUAL_DRAIN_SEC;
+          f.witchTickTimer = (since + witchRitualEntryClock()) % WITCH_RITUAL_DRAIN_SEC;
           if (e.id === 'skelly_belly') {
             f.skellyRequiem = true;
             f.skellyRequiemTime = since;

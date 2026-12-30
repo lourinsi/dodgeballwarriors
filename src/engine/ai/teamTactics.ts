@@ -11,6 +11,7 @@ import { sunReleaseShoulderSpot } from '../warriors/sun';
 import {
   WITCH_RITUAL_DRAIN_HP,
   witchRitualContains,
+  witchRitualEntryClock,
   witchRitualRadius,
 } from '../warriors/constants/witch_skills';
 import { getWarriorDefinition } from '../warriors/registry';
@@ -23,6 +24,7 @@ import {
   findActiveCancelerThreat,
   findActiveExtendingSweepEntity,
   loadoutOf,
+  ritualStillPays,
   STEALTH_SENSE,
 } from './tactics';
 
@@ -50,19 +52,21 @@ export interface TeamTuning {
   readonly focus: number;
   /** Calm footing: the Ritual Circle in / out, spacing, 1v2 lanes */
   readonly positioning: boolean;
+  /** Our teammate's Ritual Circle: not (back) in for less of it than the first ritual tick is worth (tactics.ritualStillPays) */
+  readonly mindsRitualTick: boolean;
   /** A Sunray, Ink or Hellfire lined up on both enemies when they bunch up */
   readonly punishClusters: boolean;
 }
 
 /**
- * Chill plays its man and stands where its 1v1 AI puts it; Normal spaces out and uses the Ritual;
- * Sweaty and Perfect also focus fire and line wide shots up on two enemies at once.
+ * Chill plays its man and stands where its 1v1 AI puts it; Normal spaces out and uses the Ritual, whatever a step in
+ * burns; Sweaty and Perfect mind that, and also focus fire and line wide shots up on two enemies at once.
  */
 export const TEAM_TUNING: Readonly<Record<AiDifficulty, TeamTuning>> = {
-  chill: { focus: 0, positioning: false, punishClusters: false },
-  normal: { focus: 0.5, positioning: true, punishClusters: false },
-  sweaty: { focus: 1, positioning: true, punishClusters: true },
-  perfect: { focus: 1, positioning: true, punishClusters: true },
+  chill: { focus: 0, positioning: false, mindsRitualTick: false, punishClusters: false },
+  normal: { focus: 0.5, positioning: true, mindsRitualTick: false, punishClusters: false },
+  sweaty: { focus: 1, positioning: true, mindsRitualTick: true, punishClusters: true },
+  perfect: { focus: 1, positioning: true, mindsRitualTick: true, punishClusters: true },
 };
 
 /** Focus fire pulls (court units at focus 1): a nearly KO'd enemy, a pinned one */
@@ -255,9 +259,10 @@ function runningCooldownSec(state: Readonly<GameState>, self: Readonly<FighterSt
  * Our teammate Witch's Ritual Circle (2v2, see SHARED_TEAM_BUFFS: we pay its drain too): the spot
  * to walk to, inside it on our side of her while our cooldowns run (RITUAL_MIN_COOLDOWN_SEC) and our
  * HP can pay (RITUAL_MIN_HP_FRAC, and more than a few drains), just outside it once we are low
- * (RITUAL_LEAVE_HP_FRAC) or nothing runs; null when it has nothing to say.
+ * (RITUAL_LEAVE_HP_FRAC) or nothing runs, or (`mindsTick`) for a ritual tick that would buy us too little;
+ * null when it has nothing to say.
  */
-export function ritualSpotX(state: Readonly<GameState>, self: Readonly<FighterState>): number | null {
+export function ritualSpotX(state: Readonly<GameState>, self: Readonly<FighterState>, mindsTick = true): number | null {
   if (self.warriorId === 'witch') return null;
   const witch = teammateOf(state.fighters, self);
   if (!witch || witch.warriorId !== 'witch' || witch.hp <= 0 || !witch.witchRitualActive) return null;
@@ -268,10 +273,11 @@ export function ritualSpotX(state: Readonly<GameState>, self: Readonly<FighterSt
   const side = self.x >= witch.x ? 1 : -1;
   const running = runningCooldownSec(state, self);
   const canPay = self.hp >= self.maxHp * RITUAL_MIN_HP_FRAC && self.hp > WITCH_RITUAL_DRAIN_HP * 4;
-  if (inside && (self.hp < self.maxHp * RITUAL_LEAVE_HP_FRAC || running < RITUAL_MIN_COOLDOWN_SEC / 3)) {
+  const pays = !mindsTick || ritualStillPays(self, witch, witch.witchAllyDrainTimer ?? witchRitualEntryClock());
+  if (inside && (self.hp < self.maxHp * RITUAL_LEAVE_HP_FRAC || running < RITUAL_MIN_COOLDOWN_SEC / 3 || !pays)) {
     return onCourt(state, witch.witchRitualX + side * (half + 0.35), witch.witchRitualX - side * (half + 0.35));
   }
-  if (running >= RITUAL_MIN_COOLDOWN_SEC && canPay) {
+  if (running >= RITUAL_MIN_COOLDOWN_SEC && canPay && pays) {
     return inside ? self.x : witch.witchRitualX + side * Math.max(0, half - 0.35);
   }
   return null;
@@ -352,7 +358,7 @@ export function teamSpotX(
 ): { x: number; hold: boolean } | null {
   const tune = TEAM_TUNING[difficulty];
   if (!tune.positioning) return null;
-  const ritual = ritualSpotX(state, self);
+  const ritual = ritualSpotX(state, self, tune.mindsRitualTick);
   if (ritual !== null) return { x: ritual, hold: false };
   if (tune.punishClusters) {
     const cluster = clusterSpotX(state, self);

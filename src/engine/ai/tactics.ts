@@ -129,6 +129,7 @@ import {
   WINION_EYEBALL_COOLDOWN_SEC,
   WINION_LIFESPAN_SEC,
   WITCH_RITUAL_CD_SPEED_MULT,
+  WITCH_RITUAL_DRAIN_SEC,
   witchRitualContains,
   witchRitualRadius,
 } from '../warriors/constants/witch_skills';
@@ -156,6 +157,7 @@ import { getWarriorDefinition, getWarriorLoadout } from '../warriors/registry';
 import { isHunterSkeleton, requiemInEffect } from '../warriors/skellyBelly';
 import { STANDARD_LEAP_DURATION_SEC } from '../warriors/standardKit';
 import {
+  tentacleExtendTime,
   tentacleSweepProgress,
   tentacleSweepTipX,
   tentacleWhipEndZ,
@@ -972,12 +974,41 @@ export function mudPuddleExitX(
   return wayOut(p.a - 0.2, p.b + 0.2, fromX, lo, hi, lanes) ?? x;
 }
 
+/** A ritual tick is worth its HP while it buys at least this much more time on faster cooldowns */
+const RITUAL_TICK_WORTH_SEC = 1.0;
+/** Stepping out ahead of a ritual tick starts this much before the walk to the edge would have to */
+const RITUAL_STEP_OUT_LEAD_SEC = 0.15;
+
 /**
- * Below this HP floor, Witch steps just outside her Ritual Circle to pause its -2 HP/s self-drain
+ * Whether being in `owner`'s Cursed Ritual Circle still pays for `self`, read off its drain clock (`clock`: hers, or
+ * her teammate's). Every step in burns within WITCH_RITUAL_FIRST_TICK_SEC, so outside it is worth going (back) in only
+ * for RITUAL_TICK_WORTH_SEC of circle, or for so little that it is gone before it burns. Inside, what is paid for is
+ * used up, then out just ahead of a tick the circle would hardly outlast.
+ */
+export function ritualStillPays(self: Readonly<FighterState>, owner: Readonly<FighterState>, clock: number): boolean {
+  const left = owner.witchRitualTime;
+  const tickIn = Math.max(0, WITCH_RITUAL_DRAIN_SEC - clock);
+  const radius = witchRitualRadius();
+  const dz = self.z - owner.witchRitualZ;
+  const half = Math.sqrt(Math.max(0, radius * radius - dz * dz));
+  const edgeIn = Math.abs(Math.abs(self.x - owner.witchRitualX) - half) / Math.max(0.5, currentMoveSpeed(self));
+  if (witchRitualContains(self.x, self.z, owner.witchRitualX, owner.witchRitualZ)) {
+    return tickIn > edgeIn + RITUAL_STEP_OUT_LEAD_SEC || left <= tickIn || left - tickIn >= RITUAL_TICK_WORTH_SEC;
+  }
+  const stay = left - edgeIn;
+  return stay > 0 && (stay <= tickIn || stay >= RITUAL_TICK_WORTH_SEC);
+}
+
+/**
+ * Below this HP floor, Witch steps just outside her Ritual Circle to pause its self-drain
  * while keeping 100% aimed Hex Bolts and aimed Mr. Eyeball shots.
  */
 export const WITCH_RITUAL_SAFE_HP = 20;
 
+/**
+ * Whether Witch wants to be in her circle. `readsDrain`: she minds its drain clock (ritualStillPays); weaker players
+ * don't, and walk straight back in whatever it costs
+ */
 export function witchShouldHoldCircle(
   me: Readonly<FighterState>,
   _foeHp: number,
@@ -985,9 +1016,11 @@ export function witchShouldHoldCircle(
   foeBarrage: boolean,
   unGuardedRage: boolean,
   foeSunray = false,
+  readsDrain = true,
 ): boolean {
   if (me.warriorId !== 'witch' || !me.witchRitualActive) return false;
   if (foeBarrage || unGuardedRage || foeSunray) return false;
+  if (readsDrain && !ritualStillPays(me, me, me.witchTickTimer)) return false;
   if (desperate) return me.hp > 16;
   return me.hp > WITCH_RITUAL_SAFE_HP;
 }
@@ -1966,7 +1999,7 @@ export function predictedBurntOrbSplash(
       const tW = Math.max(0, predictCurveballArrivalSec(z0, vx0, vz0, curveRate, curveRem, contactZ));
       if (tW >= tBest || tOffset + tW > bw.maxDuration - bw.age) continue;
       const pos = predictCurveballFlight(x0, z0, vx0, vz0, curveRate, curveRem, tW, 1);
-      if (Math.abs(pos.x - bw.x) <= bw.halfWidth + orbR - 0.04) {
+      if (Math.abs(pos.x - bw.x) <= boneWallReach(bw) + orbR) {
         guardHits.push({
           t: tW,
           impactX: Math.max(bw.x - bw.halfWidth, Math.min(bw.x + bw.halfWidth, pos.x)),
@@ -2074,7 +2107,7 @@ export function predictedBurntOrbSplash(
           if (!bw.active || bw.ownerTeam !== team || bw.hitsLeft <= 0 || bw.id === consumedWallId) continue;
           if ((bw.z - spawnZ) * chunkSign <= 0 || (me.z - bw.z) * chunkSign <= 0) continue;
           const xAtBw = spawnX + vx * ((bw.z - spawnZ) / vz);
-          if (Math.abs(xAtBw - bw.x) < bw.halfWidth + r - 0.05) {
+          if (Math.abs(xAtBw - bw.x) < boneWallReach(bw) + r) {
             blockedByOtherGuard = true;
             break;
           }
@@ -2287,9 +2320,14 @@ const wearsDown = (p: Readonly<Projectile>): boolean =>
 /**
  * An enemy big shot (wearsDown) as it comes out past our own guards in its way: the first Mr. Eyeball or Bone Wall it
  * breaks leaves it smaller, on the same line. Null: they stop it (the second does). Any other shot, or one with nothing
- * in its way, comes back as it is
+ * in its way, comes back as it is. A wall something else breaks first (`broken`, boneWallReads) is not in its way
  */
-export function shotPastGuards(state: Readonly<GameState>, team: Team, thrown: Projectile): Projectile | null {
+export function shotPastGuards(
+  state: Readonly<GameState>,
+  team: Team,
+  thrown: Projectile,
+  broken?: BoneWallReads['broken'],
+): Projectile | null {
   if (!wearsDown(thrown) || thrown.isStuckSword || thrown.stuckWallId !== undefined || thrown.vz === 0) return thrown;
   const wallHalf = aiCourtOf(state).halfWidth;
   const meZ = state.fighters[team].z;
@@ -2297,7 +2335,7 @@ export function shotPastGuards(state: Readonly<GameState>, team: Team, thrown: P
   let shot = thrown;
   /** Guards at or before this many seconds from now are behind it */
   let passed = -0.1;
-  let broken = thrown.winionsDestroyed ?? 0;
+  let guardsBroken = thrown.winionsDestroyed ?? 0;
   const cut = new Set<number>();
   for (;;) {
     let at = Infinity;
@@ -2321,17 +2359,18 @@ export function shotPastGuards(state: Readonly<GameState>, team: Team, thrown: P
     }
     for (const bw of state.boneWalls) {
       if (!bw.active || bw.ownerTeam !== team || shot.boneWallPassedId === bw.id || cut.has(bw.id) || (meZ - bw.z) * dirZ <= 0) continue;
-      const tIn = Math.max(0, (bw.z - dirZ * (bw.halfDepth + shot.radius) - shot.z) / shot.vz);
-      if (tIn < passed || tIn >= at || tIn > bw.maxDuration - bw.age) continue;
-      if (Math.abs(ballXAfter(shot, tIn, 1, wallHalf) - bw.x) > bw.halfWidth + shot.radius) continue;
+      const breaks = broken?.get(bw.id);
+      if (breaks && breaks.by !== thrown) continue;
+      const tIn = boneWallTouchIn(shot, bw, wallHalf);
+      if (tIn === null || tIn < passed || tIn >= at || tIn > bw.maxDuration - bw.age) continue;
       at = tIn;
       guard = null;
       wall = bw;
     }
     if (guard === null && wall === null) return shot;
     passed = at;
-    broken += 1;
-    if (broken >= ULT_WINION_ABSORB || (wall !== null && wall.hitsLeft > 1)) return null;
+    guardsBroken += 1;
+    if (guardsBroken >= ULT_WINION_ABSORB || (wall !== null && wall.hitsLeft > 1)) return null;
     cut.add((guard ?? wall)!.id);
     shot = { ...shot, radius: shot.radius * ULT_WINION_SHRINK_MULT };
   }
@@ -2488,75 +2527,137 @@ export function nextSpitIn(w: Readonly<Winion>, owner: Readonly<FighterState>): 
 // =====================================================================================
 
 /**
- * Which of `balls` (sorted by arrival) our own Bone Walls stop before they reach us.
- * Models the hit-based Bone Wall (BONE_WALL_MAX_HITS): every ordinary projectile takes 1 hit and is
- * completely absorbed regardless of damage; a Sacred Sword or raging boulder takes 1 hit and breaks through,
- * unless hits remain or it is the last guard it can take (ULT_WINION_ABSORB);
- * Hellfire takes 1 hit per tick and flames out on its 3rd guard tick.
+ * How far to either side of its middle `wall`'s bones really reach: its outer femurs end a little short of its
+ * `halfWidth` (simulation.boneWallHitsPoint), so a ball just past them flies by
  */
-export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): Set<Projectile> {
-  const guarded = new Set<Projectile>();
-  const usedHits = new Map<number, number>();
-  const wallHalf = aiCourtOf(state).halfWidth;
-  const meZ = state.fighters[team].z;
-  for (const p of balls) {
-    if (p.vz === 0 || p.isStuckSword || p.stuckWallId !== undefined) continue;
-    const dirZ = Math.sign(p.vz);
-    const walls: Array<{ wall: BoneWall; along: number }> = [];
-    for (const bw of state.boneWalls) {
-      if (!bw.active || bw.ownerTeam !== team || p.boneWallPassedId === bw.id) continue;
-      if (bw.hitsLeft - (usedHits.get(bw.id) ?? 0) <= 0) continue;
-      const along = (bw.z - p.z) * dirZ;
-      if (along < -(bw.halfDepth + p.radius) || (meZ - bw.z) * dirZ <= 0) continue;
-      const tIn = Math.max(0, (bw.z - p.z) / p.vz);
-      if (tIn > bw.maxDuration - bw.age) continue;
-      const xAt = ballXAfter(p, tIn, 1, wallHalf);
-      if (Math.abs(xAt - bw.x) > bw.halfWidth + (p.halfWidth ?? p.radius) - 0.05) continue;
-      walls.push({ wall: bw, along });
-    }
-    walls.sort((a, b) => a.along - b.along);
-    const abilityId = getAbilityId(p);
-    let guardsPassed = p.winionsDestroyed ?? 0;
-    for (const { wall } of walls) {
-      const used = usedHits.get(wall.id) ?? 0;
-      const remainingHits = wall.hitsLeft - used;
-      if (remainingHits <= 0) continue;
-      if (p.isBurntShrapnel) {
-        // Shrapnel crumbles harmlessly against a Bone Wall without consuming any hits
-        guarded.add(p);
-        break;
-      }
-      if (p.counterOrbOrigin === 'fused' && !p.fusedGuardPierced && guardsPassed === 0) {
-        // A Fused Orb breaks through its first guard (Bone Wall or Mr. Eyeball): a second wall behind it stops it
-        usedHits.set(wall.id, used + 1);
-        guardsPassed += 1;
-        continue;
-      }
-      if (abilityId === 'hellfire') {
-        const ticksLeft = Math.max(1, HELLFIRE_GUARD_ABSORB - guardsPassed);
-        const ticksApplied = Math.min(ticksLeft, remainingHits);
-        usedHits.set(wall.id, used + ticksApplied);
-        guardsPassed += ticksApplied;
-        if (guardsPassed >= HELLFIRE_GUARD_ABSORB) {
-          guarded.add(p);
-          break;
-        }
-      } else if (wearsDown(p)) {
-        usedHits.set(wall.id, used + 1);
-        guardsPassed += 1;
-        if (remainingHits > 1 || guardsPassed >= ULT_WINION_ABSORB) {
-          guarded.add(p);
-          break;
-        }
-      } else {
-        // Hit-based Bone Wall: every non-exempt projectile spends 1 hit and is completely absorbed
-        usedHits.set(wall.id, used + 1);
-        guarded.add(p);
-        break;
-      }
+const boneWallReach = (wall: Readonly<BoneWall>): number => (wall.halfWidth * 1.18) / 1.25;
+
+/** Seconds until `p` first touches `wall` (0: touching it now), or null if it passes beside it or already has */
+function boneWallTouchIn(p: Readonly<Projectile>, wall: Readonly<BoneWall>, wallHalf: number): number | null {
+  const dirZ = Math.sign(p.vz);
+  const across = Math.abs(ballXAfter(p, ballArrivalSec(p, wall.z), 1, wallHalf) - wall.x);
+  // Its C bows toward the shooter, most in the middle
+  const bow = 0.22 - Math.min(1, across / (wall.halfWidth / 1.25)) * 0.16;
+  const backZ = wall.z + dirZ * (wall.halfDepth - bow + p.radius);
+  if ((backZ - p.z) * dirZ <= 0) return null;
+  const tIn = Math.max(0, ballArrivalSec(p, wall.z - dirZ * (wall.halfDepth + bow + p.radius)));
+  const tOut = ballArrivalSec(p, backZ);
+  // (exact, no margin: a ball that only grazes the bones takes the hit too, and the one behind it gets through)
+  const reach = boneWallReach(wall) + (p.halfWidth ?? p.radius);
+  const offIn = ballXAfter(p, tIn, 1, wallHalf) - wall.x;
+  if (Math.abs(offIn) <= reach) return tIn;
+  // Drifting in from the side while it is level with the bones
+  const offOut = ballXAfter(p, tOut, 1, wallHalf) - wall.x;
+  if (offIn * offOut > 0 && Math.abs(offOut) > reach) return null;
+  return tIn + ((tOut - tIn) * (Math.abs(offIn) - reach)) / Math.abs(offOut - offIn);
+}
+
+/**
+ * Seconds until something other than a ball breaks `wall`: an enemy Tentacle Slap winding out down its lane, a Sunray
+ * already burning it, or a Skeleton hacking at it. Infinity: nothing of the kind is on it
+ */
+function boneWallBrokenIn(state: Readonly<GameState>, wall: Readonly<BoneWall>): number {
+  const fighters = matchFighters(state);
+  let at = Infinity;
+  for (const f of fighters) {
+    if (f.team === wall.ownerTeam || f.sunrayTimer <= 0 || f.sunrayWallId !== wall.id) continue;
+    const burnt = Math.max(f.sunraySlideTimer, f.sunrayTickTimer) + (wall.hitsLeft - 1) * SUNRAY_TICK_SEC;
+    if (burnt <= f.sunrayTimer) at = Math.min(at, burnt);
+  }
+  // (each of these takes one hit)
+  if (wall.hitsLeft > 1) return at;
+  for (const e of state.skillEntities ?? []) {
+    if (e.skillId !== 'tentacle_slap' || e.state !== 'extending' || e.data.thrustResolved) continue;
+    if (Number(e.data.blockedAt ?? -1) >= 0 || Number(e.data.wallPassedId ?? 0) === wall.id) continue;
+    if (fighters.find((f) => f.id === e.ownerId)?.team === wall.ownerTeam) continue;
+    const laneHalf = TENTACLE_SLAP_HALF_WIDTH * Number(e.data.sizeMult ?? 1);
+    if (Math.abs(wall.x - Number(e.data.laneX ?? e.position.x)) > laneHalf + wall.halfWidth) continue;
+    at = Math.min(at, Math.max(0, whipReachesWallIn(wall, e.position.z, Number(e.data.targetZ ?? 0), e.facing.z) - e.elapsed));
+  }
+  for (const skel of state.skeletons) {
+    if (skel.active && skel.latched && skel.ownerTeam !== wall.ownerTeam && skel.latchTargetId === wall.id) {
+      at = Math.min(at, Math.max(0, skel.swingTimer));
     }
   }
-  return guarded;
+  return at;
+}
+
+/** Seconds into its thrust a Tentacle Slap from `startZ` at a target on `targetZ` gets to `wall` (Infinity: never) */
+function whipReachesWallIn(wall: Readonly<BoneWall>, startZ: number, targetZ: number, facingZ: number): number {
+  const dir = facingZ >= 0 ? 1 : -1;
+  const span = (tentacleWhipEndZ(targetZ, dir) - startZ) * dir;
+  const face = (wall.z - dir * wall.halfDepth - startZ) * dir;
+  return span > 1e-3 && face >= 0 && face <= span ? tentacleExtendTime(face / span) : Infinity;
+}
+
+export interface BoneWallReads {
+  /** The shots our walls stop before they reach us */
+  guarded: Set<Projectile>;
+  /** The walls about to break, by id: in how many seconds, and on which shot (null: on a whip, a beam or a Skeleton) */
+  broken: Map<number, { at: number; by: Projectile | null }>;
+}
+
+/**
+ * What `team`'s Bone Walls will do about `balls`, played out in the order the shots get to the bones (not to us: a slow
+ * ball ahead of a fast one can meet the wall first). A wall has hits, not HP (BONE_WALL_MAX_HITS, one): whatever a shot's
+ * damage, it takes one and is stopped, and the next one finds no wall. Past it go: a Fused Orb, through its first guard;
+ * a Sacred Sword or raging boulder, unless hits are left or it is the last guard it can take (ULT_WINION_ABSORB); and
+ * Hellfire, which goes out on its HELLFIRE_GUARD_ABSORB-th guard tick. Shrapnel crumbles on the bones at no cost.
+ */
+export function boneWallReads(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): BoneWallReads {
+  const guarded = new Set<Projectile>();
+  const broken: BoneWallReads['broken'] = new Map();
+  const touches: Array<{ p: Projectile; wall: BoneWall; at: number }> = [];
+  const hitsLeft = new Map<number, number>();
+  const wallHalf = aiCourtOf(state).halfWidth;
+  const meZ = state.fighters[team].z;
+  for (const wall of state.boneWalls) {
+    if (!wall.active || wall.ownerTeam !== team || wall.hitsLeft <= 0) continue;
+    let stands = wall.maxDuration - wall.age;
+    const brokenIn = boneWallBrokenIn(state, wall);
+    if (brokenIn < stands) {
+      stands = brokenIn;
+      broken.set(wall.id, { at: brokenIn, by: null });
+    }
+    hitsLeft.set(wall.id, wall.hitsLeft);
+    for (const p of balls) {
+      if (p.vz === 0 || p.isStuckSword || p.stuckWallId !== undefined || p.boneWallPassedId === wall.id) continue;
+      if ((meZ - wall.z) * Math.sign(p.vz) <= 0) continue;
+      const at = boneWallTouchIn(p, wall, wallHalf);
+      if (at !== null && at < stands) touches.push({ p, wall, at });
+    }
+  }
+  touches.sort((a, b) => a.at - b.at);
+  const guardsPassed = new Map<Projectile, number>();
+  for (const { p, wall, at } of touches) {
+    const left = hitsLeft.get(wall.id) ?? 0;
+    if (left <= 0 || guarded.has(p)) continue;
+    if (p.isBurntShrapnel) {
+      guarded.add(p);
+      continue;
+    }
+    const passed = guardsPassed.get(p) ?? p.winionsDestroyed ?? 0;
+    let hits = 1;
+    let stopped = true;
+    if (p.counterOrbOrigin === 'fused') {
+      stopped = p.fusedGuardPierced === true || passed > 0;
+    } else if (getAbilityId(p) === 'hellfire') {
+      hits = Math.min(left, Math.max(1, HELLFIRE_GUARD_ABSORB - passed));
+      stopped = passed + hits >= HELLFIRE_GUARD_ABSORB;
+    } else if (wearsDown(p)) {
+      stopped = left > 1 || passed + 1 >= ULT_WINION_ABSORB;
+    }
+    guardsPassed.set(p, passed + hits);
+    hitsLeft.set(wall.id, left - hits);
+    if (left - hits <= 0) broken.set(wall.id, { at, by: p });
+    if (stopped) guarded.add(p);
+  }
+  return { guarded, broken };
+}
+
+/** Which of `balls` our own Bone Walls stop before they reach us (boneWallReads) */
+export function boneWallGuarded(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): Set<Projectile> {
+  return boneWallReads(state, team, balls).guarded;
 }
 
 /**
@@ -2662,8 +2763,12 @@ export function bestEnemyBoneWallToPop(
 ): BoneWall | null {
   let best: BoneWall | null = null;
   let bestScore = 0;
+  let broken: BoneWallReads['broken'] | null = null;
   for (const wall of state.boneWalls) {
     if (!wall.active || wall.ownerTeam === me.team) continue;
+    // One hit is all it takes: a shot, whip or beam of ours already on its way breaks it, no need for another
+    broken ??= boneWallReads(state, wall.ownerTeam, state.projectiles.filter((p) => p.ownerTeam === me.team)).broken;
+    if (broken.has(wall.id)) continue;
     const score = enemyBoneWallPopScore(state, me, opponent, wall);
     if (score > bestScore) {
       bestScore = score;
@@ -2682,14 +2787,11 @@ export function wallBlocksTentacleLane(
 ): boolean {
   const dir = hen.facingZ;
   const startZ = tentacleWhipStartZ(hen.z, dir);
-  const endZ = tentacleWhipEndZ(targetZ, dir);
-  const span = Math.abs(endZ - startZ);
-  if (span <= 1e-3) return false;
   for (const wall of state.boneWalls) {
     if (!wall.active || wall.ownerTeam === hen.team || wall.hitsLeft <= 0) continue;
     if (Math.abs(wall.x - laneX) > TENTACLE_SLAP_HALF_WIDTH + wall.halfWidth) continue;
-    const nearWall = (wall.z - dir * wall.halfDepth - startZ) * dir;
-    if (nearWall >= 0 && nearWall <= span) return true;
+    // (one that crumbles before the whip gets there is in nobody's way)
+    if (whipReachesWallIn(wall, startZ, targetZ, dir) < wall.maxDuration - wall.age) return true;
   }
   return false;
 }
@@ -2738,7 +2840,13 @@ export function slapSoakedBy(
   }
   for (const bw of state.boneWalls) {
     if (!bw.active || bw.ownerTeam !== team || bw.id === slap.wallPassedId) continue;
-    if (Math.abs(bw.x - slap.laneX) <= laneHalf + bw.halfWidth) return true;
+    if (Math.abs(bw.x - slap.laneX) > laneHalf + bw.halfWidth) continue;
+    // (winding out, it only stops at a wall still up when it gets there)
+    const { entity } = slap;
+    if (entity.state !== 'extending') return true;
+    const reachesIn =
+      whipReachesWallIn(bw, entity.position.z, Number(entity.data.targetZ ?? 0), entity.facing.z) - slap.elapsed;
+    if (reachesIn < bw.maxDuration - bw.age) return true;
   }
   return guards >= TENTACLE_WINION_ABSORB;
 }

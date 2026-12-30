@@ -42,8 +42,20 @@ export const WITCH_RITUAL_CIRCLE_WIDTH_FRAC = 0.35;
 /** 50% CDR while Ritual is active (cooldownMultiplier = 0.5 -> 2.0x cooldown tick speed) */
 export const WITCH_RITUAL_COOLDOWN_MULT = 0.5;
 export const WITCH_RITUAL_CD_SPEED_MULT = 1 / WITCH_RITUAL_COOLDOWN_MULT;
-export const WITCH_RITUAL_DRAIN_SEC = 1.5;
-export const WITCH_RITUAL_DRAIN_HP = 2;
+/** The first ritual tick: the drain comes this soon after stepping into the circle, every time (the cast counts as one) */
+export const WITCH_RITUAL_FIRST_TICK_SEC = 0.5;
+/** ...and then this often while inside */
+export const WITCH_RITUAL_DRAIN_SEC = 1;
+export const WITCH_RITUAL_DRAIN_HP = 1;
+
+/**
+ * The drain clock (seconds counted toward the next drain, which comes at WITCH_RITUAL_DRAIN_SEC) as someone steps
+ * into the circle: the first ritual tick away. One that was already closer when they stepped out stays closer, so
+ * hopping over the edge never puts a drain off.
+ */
+export function witchRitualEntryClock(clock = 0): number {
+  return Math.max(clock, WITCH_RITUAL_DRAIN_SEC - WITCH_RITUAL_FIRST_TICK_SEC);
+}
 
 /** The Cursed Ritual Circle's radius: a share of the standard 1v1 lane, the same size on every court (2v2, Deathmatch) */
 export function witchRitualRadius(): number {

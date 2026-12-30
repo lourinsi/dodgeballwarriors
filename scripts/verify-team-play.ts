@@ -137,6 +137,8 @@ import {
   WITCH_RITUAL_DRAIN_HP,
   WITCH_RITUAL_DRAIN_SEC,
   WITCH_RITUAL_DURATION_SEC,
+  WITCH_RITUAL_FIRST_TICK_SEC,
+  witchRitualEntryClock,
   witchRitualContains,
 } from '../src/engine/warriors/constants/witch_skills';
 import { currentMoveSpeed } from '../src/engine/movement';
@@ -751,8 +753,8 @@ export function verifyTeamSharedHitboxes(): string {
  * Witch · Ritual in a 2v2, shared benefit = shared cost: her living teammate inside her circle gets the
  * Ritual's faster Q / W cooldowns and pays for them the way she does, their share of her HP trade
  * (ritualAllyCostShare: the same speed-up, so the same WITCH_RITUAL_DRAIN_HP every
- * WITCH_RITUAL_DRAIN_SEC), on their own clock that pauses while they are out of the circle and never
- * takes them below 1 HP. Her own drain is her 1v1 rule. An enemy standing in it gets nothing and pays
+ * WITCH_RITUAL_DRAIN_SEC, the first one WITCH_RITUAL_FIRST_TICK_SEC after each step in), on their own
+ * clock that pauses while they are out of the circle and never takes them below 1 HP. Her own drain is her 1v1 rule. An enemy standing in it gets nothing and pays
  * nothing; once she is down (the circle ends with her) her teammate is back to the normal rate and
  * pays nothing.
  */
@@ -778,7 +780,7 @@ export function verifyTeamWitchRitual(): string {
   witch.ultCooldown = 0;
   stepTicks(sim, 1, { 0: CAST_E });
   assert.equal(witch.witchRitualActive, true, 'E casts the Ritual Circle');
-  assert.equal(witch.witchAllyDrainTimer, 0, "A new circle starts her teammate's drain clock over");
+  assert.equal(witch.witchAllyDrainTimer, witchRitualEntryClock(), "A new circle starts her teammate's drain clock over");
   const cx = witch.witchRitualX;
   const cz = witch.witchRitualZ;
   ally.x = cx + 0.5;
@@ -806,9 +808,9 @@ export function verifyTeamWitchRitual(): string {
   close(cat.qCooldown, normal, 'An enemy in her circle gets nothing (Q)', 1e-6);
   close(cat.wCooldown, normal, 'An enemy in her circle gets nothing (W)', 1e-6);
   close(boar.qCooldown, normal, 'Nor one outside it', 1e-6);
-  // Both pay a drain each WITCH_RITUAL_DRAIN_SEC inside: hers counting the cast step, his from his first step in
-  const drains = Math.floor(((ticks + 1) * DT + 1e-6) / WITCH_RITUAL_DRAIN_SEC);
-  const allyDrains = Math.floor((ticks * DT + 1e-6) / allyPeriod);
+  // Both pay the first ritual tick, then a drain each WITCH_RITUAL_DRAIN_SEC inside
+  const drains = Math.floor((witchRitualEntryClock() + ticks * DT + 1e-6) / WITCH_RITUAL_DRAIN_SEC);
+  const allyDrains = Math.floor((witchRitualEntryClock() + ticks * DT * share + 1e-6) / WITCH_RITUAL_DRAIN_SEC);
   assert.ok(drains >= 1 && allyDrains >= 1, 'At least one drain went by for each');
   assert.equal(witch.hp, hp.witch - drains * WITCH_RITUAL_DRAIN_HP, 'The Witch pays the Ritual HP (her 1v1 rule)');
   assert.equal(ally.hp, hp.ally - allyDrains * WITCH_RITUAL_DRAIN_HP, 'Her teammate in it pays the same drain');
@@ -828,9 +830,10 @@ export function verifyTeamWitchRitual(): string {
   }
   for (const e of witchCosts) assert.equal(e.sourceSlot, witch.id, 'Hers names her own circle');
 
-  // Out of the circle: the normal rate, no drain, and his clock holds its progress
-  const held = witch.witchAllyDrainTimer ?? 0;
-  close(held, ticks * DT - allyDrains * allyPeriod, 'His clock keeps what is left toward the next drain', 1e-9);
+  // Out of the circle: the normal rate, no drain, and his clock waits at the first ritual tick, or closer
+  const clockIn = witch.witchAllyDrainTimer ?? 0;
+  close(clockIn, witchRitualEntryClock() + ticks * DT * share - allyDrains * WITCH_RITUAL_DRAIN_SEC, 'His clock runs on from the last drain', 1e-9);
+  const held = witchRitualEntryClock(clockIn);
   ally.x = cx + 3;
   assert.ok(!witchRitualContains(ally.x, ally.z, cx, cz));
   ally.qCooldown = start;
@@ -839,11 +842,11 @@ export function verifyTeamWitchRitual(): string {
   close(ally.qCooldown, start - 30 * DT, 'Outside her circle: the normal rate', 1e-6);
   assert.equal(ally.hp, hpOut, 'and no drain');
   assert.equal(witch.witchAllyDrainTimer, held, 'His clock pauses outside');
-  // Back in: the next drain comes once the clock completes its period, not a full period later
+  // Back in: the next drain is the first ritual tick, at most WITCH_RITUAL_FIRST_TICK_SEC away
   ally.x = cx + 0.5;
   let clock = held;
   let expectTicks = 0;
-  while (clock < allyPeriod - 1e-6) {
+  while (clock < WITCH_RITUAL_DRAIN_SEC - 1e-6) {
     clock += DT * share;
     expectTicks += 1;
   }
@@ -853,7 +856,8 @@ export function verifyTeamWitchRitual(): string {
     backIn += 1;
     return ally.hp < hpBackIn;
   });
-  assert.equal(backIn, expectTicks, 'Back in, his drain picks up where it paused');
+  assert.equal(backIn, expectTicks, 'Back in, he burns on the first ritual tick');
+  assert.ok(backIn * DT <= WITCH_RITUAL_FIRST_TICK_SEC / share + 1e-6, 'Never later than that');
   assert.equal(ally.hp, hpBackIn - WITCH_RITUAL_DRAIN_HP);
 
   // She goes down: the circle goes with her; back inside it buffs nobody and drains nobody
@@ -871,7 +875,7 @@ export function verifyTeamWitchRitual(): string {
   assert.equal(ally.hp, hpAfter, 'and drains nobody');
   assert.ok(!after.some((e) => e.type === 'hp_cost'));
   const floor = verifyRitualShareFloor();
-  return `teammate in her circle: Q / W x${(1 / WITCH_RITUAL_COOLDOWN_MULT).toFixed(1)} for -${WITCH_RITUAL_DRAIN_HP} HP / ${allyPeriod}s (share ${share}; enemy in it x1.0, -0); Witch -${drains * WITCH_RITUAL_DRAIN_HP} HP, teammate -${allyDrains * WITCH_RITUAL_DRAIN_HP} HP by ${(ticks * DT).toFixed(2)}s; his clock pauses outside; ${floor}; after her KO x1.0, -0`;
+  return `teammate in her circle: Q / W x${(1 / WITCH_RITUAL_COOLDOWN_MULT).toFixed(1)} for -${WITCH_RITUAL_DRAIN_HP} HP / ${allyPeriod}s (share ${share}; enemy in it x1.0, -0); Witch -${drains * WITCH_RITUAL_DRAIN_HP} HP, teammate -${allyDrains * WITCH_RITUAL_DRAIN_HP} HP by ${(ticks * DT).toFixed(2)}s; burned ${(backIn * DT).toFixed(2)}s after stepping back in; ${floor}; after her KO x1.0, -0`;
 }
 
 /** The Ritual's share never knocks anyone out: at 1 HP her teammate keeps the speed-up for free, as she does */

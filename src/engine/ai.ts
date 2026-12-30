@@ -101,6 +101,7 @@ import {
   bigHitIn,
   blockerHoldsFor,
   boneWallGuarded,
+  boneWallReads,
   catLeapHealOpportunity,
   classicReloadX,
   clockRead,
@@ -294,6 +295,11 @@ interface AiTuning {
   /** Chance (per ~4s) to play the clock: ahead, sit on a ready skill that keeps theirs away (weaker players just use it) */
   clockSense: number;
   /**
+   * Chance (per ~4s) to mind her own Ritual Circle's drain clock: every step in burns, so stay in it to dodge and don't
+   * go back in for less than the burn is worth (tactics.ritualStillPays). Weaker players wander out and in, burned each time
+   */
+  ritualSense: number;
+  /**
    * Speed of Sound is held to the cap and let go just before a hit or as an enemy Sunray fires (see
    * SOS_HIT_RELEASE_SEC); weaker players let go after a random while and shy away from a Sunray instead
    */
@@ -328,6 +334,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     burnFear: 2,
     barrageRun: 0.1,
     clockSense: 0,
+    ritualSense: 0,
     timesSpeedOfSound: false,
     // The full army, as Sweaty waits for (the plan is the same: farm, then call it behind a fresh wall)
     requiemArmy: REQUIEM_ARMY_SKULLS,
@@ -355,6 +362,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     burnFear: 1.5,
     barrageRun: 0.35,
     clockSense: 0,
+    ritualSense: 0.35,
     timesSpeedOfSound: false,
     requiemArmy: 6,
     splashRead: 0.2,
@@ -381,6 +389,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     burnFear: 1,
     barrageRun: 0.7,
     clockSense: 0.3,
+    ritualSense: 0.85,
     timesSpeedOfSound: true,
     requiemArmy: REQUIEM_ARMY_SKULLS,
     splashRead: 0.85,
@@ -412,6 +421,7 @@ const TEACHER_TUNING: Readonly<AiTuning> = {
   burnFear: 1,
   barrageRun: 1,
   clockSense: 1,
+  ritualSense: 1,
   timesSpeedOfSound: true,
   splashRead: 1,
   // Every hidden eyeball followed exactly, however many fly at once
@@ -914,9 +924,10 @@ function scriptedAiInputRaw(
     )
     .sort((a, b) => (ai.z - a.z) / a.vz - (ai.z - b.z) / b.vz);
   // Each Winion eats one ball: the first to reach it (the next one in that lane gets through).
-  // A Bone Wall (Skelly Belly) stops every ball crossing it until its hits run out.
+  // A Bone Wall (Skelly Belly) stops the first ball to touch it, however hard it hits, and breaks.
   const guarded = winionGuarded(state, aiTeam, seenBalls);
-  for (const p of boneWallGuarded(state, aiTeam, seenBalls)) guarded.add(p);
+  const wallReads = boneWallReads(state, aiTeam, seenBalls);
+  for (const p of wallReads.guarded) guarded.add(p);
   // ...and our own Solar Wind burns a Sacred Sword up on its way in to our Sunray
   for (const p of windBurnedSwords(state, aiTeam, seenBalls)) guarded.add(p);
   // Our own balls a raised Divine Aegis will send back: seen coming as they leave the hand
@@ -947,7 +958,7 @@ function scriptedAiInputRaw(
     // Deep Hellfire columns arrive when their front edge does (a drifting Homing Ball did when its surge
     // did: retired, archived in skillBank.ts)
     // (a Sacred Sword or raging boulder as our guards in its way leave it: smaller)
-    const shot = shotPastGuards(state, aiTeam, proj);
+    const shot = shotPastGuards(state, aiTeam, proj, wallReads.broken);
     if (shot === null) continue;
     const tta =
       ballArrivalSec(shot, ai.z) - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
@@ -1257,8 +1268,9 @@ function scriptedAiInputRaw(
       ? swordHerdX(ai, gkPlan, state.gameplayMode === 'classic' ? ai.qCooldown : ai.attackTimer)
       : null;
   const gkPlantX = herdX === null ? null : Math.max(laneMin + 0.2, Math.min(laneMax - 0.2, herdX));
-  // Witch holds her circle while healthy enough to pay its -2 HP/s drain; once no healthier than her
-  // floor (or her opponent), she steps just outside to pause the drain while keeping aimed shots.
+  // Witch holds her circle while healthy enough to pay its drain; once no healthier than her floor, or for a
+  // tick that would buy her too little (tune.ritualSense), she stays just outside, still aiming her shots.
+  const readsRitual = tickNoise(state.tick >> 8, 263) < tune.ritualSense;
   const witchHoldsCircle = witchShouldHoldCircle(
     ai,
     opponent.hp,
@@ -1266,6 +1278,7 @@ function scriptedAiInputRaw(
     opponent.speedOfSoundTimer > 0,
     enemyRaging && coverWinion === null,
     opponent.sunrayTimer > 0 && myBlocker === null,
+    readsRitual,
   );
 
   let moveX = 0;
@@ -1535,7 +1548,7 @@ function scriptedAiInputRaw(
         timed.push(lane);
         edges.push(lane.a - 0.02, lane.b + 0.02);
       }
-      if (witchHoldsCircle) {
+      if (witchHoldsCircle && readsRitual) {
         const ritualRadius = witchRitualRadius();
         const dz = ai.z - ai.witchRitualZ;
         const halfWidth = Math.sqrt(Math.max(0, ritualRadius * ritualRadius - dz * dz)) - 0.08;

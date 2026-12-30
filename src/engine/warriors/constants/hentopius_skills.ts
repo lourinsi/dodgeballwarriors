@@ -34,9 +34,9 @@ export const INK_GLOB_RADIUS = 0.45;
  * reflectable enemy attack that enters the C in that window is flicked back (each one once). The
  * cooldown starts when the C is cast.
  */
-export const TENTACLE_DEFLECT_COOLDOWN_SEC = 4.5;
+export const TENTACLE_DEFLECT_COOLDOWN_SEC = 4.0;
 /** A flicked projectile flies this much faster... */
-export const TENTACLE_DEFLECT_SPEED_MULT = 1.25;
+export const TENTACLE_DEFLECT_SPEED_MULT = 1.35;
 /** ...and this much larger than it came in */
 export const FLICK_SIZE_MULT = 1.0;
 /** How long the C-curve hitbox is live (reflects everything entering it) */
@@ -95,7 +95,7 @@ export const TENTACLE_RETRACT_SEC = 0.85;
 /** Whole slap, wind-out to home */
 export const TENTACLE_WHIP_SEC = TENTACLE_WHIP_APEX_SEC + TENTACLE_SWEEP_SEC + TENTACLE_RETRACT_SEC;
 /** The sweep always slides this far from the landing lane (stopping at the court edge) */
-export const TENTACLE_SWEEP_LENGTH = 3.0;
+export const TENTACLE_SWEEP_LENGTH = 2.5;
 /** Lane half-width of the thrust (target radius is added on top) */
 export const TENTACLE_SLAP_HALF_WIDTH = 0.85;
 /** Half-thickness of the sweeping tentacle body (target radius is added on top) */

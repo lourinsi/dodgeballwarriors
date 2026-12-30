@@ -232,6 +232,7 @@ import {
   WITCH_RITUAL_DURATION_SEC,
   WITCH_RITUAL_DRAIN_SEC,
   WITCH_RITUAL_DRAIN_HP,
+  witchRitualEntryClock,
   witchRitualContains,
   witchRitualRadius,
 } from './warriors/constants/witch_skills';
@@ -1872,7 +1873,7 @@ export class GameSimulation {
    * 2v2: the enemy shots the caster's own team's cover stops before they can reach the caster, so a
    * reactive W is not spent on them: plain shots (never an ultimate-class, Winion-tough, Hellfire,
    * sword, ricocheting or wind-bent one) whose straight path crosses a standing Mr. Eyeball (each eats
-   * one, earliest shot first) or a Bone Wall with the HP left to stop them, between the shot and the
+   * one, earliest shot first) or a Bone Wall with a hit left to stop them, between the shot and the
    * caster and before that cover runs out. Anything that might get through still counts as a threat
    * (and a shot that does reach an armed Quick Step still sets it off on contact). Null: no cover up.
    */
@@ -3437,15 +3438,16 @@ export class GameSimulation {
 
   /**
    * 2v2: a teammate standing in a living Witch's circle gets her cooldown speed-up, so they pay her HP
-   * trade too: WITCH_RITUAL_DRAIN_HP every WITCH_RITUAL_DRAIN_SEC inside, the clock scaled by their
-   * share of her speed-up (ritualAllyCostShare: the same multiplier, so the same 2 HP every 1 s). It
-   * runs on its own pause-preserving clock (witchAllyDrainTimer, on the Witch, reset with each new
-   * circle) and, like hers, never takes them below 1 HP.
+   * trade too: WITCH_RITUAL_DRAIN_HP a WITCH_RITUAL_FIRST_TICK_SEC after each step in, then every
+   * WITCH_RITUAL_DRAIN_SEC inside, the clock scaled by their share of her speed-up (ritualAllyCostShare:
+   * the same multiplier, so the same drain). It runs on its own clock (witchAllyDrainTimer, on the Witch,
+   * reset with each new circle, set for the next step in by updateWitchRitual) and, like hers, never takes
+   * them below 1 HP.
    */
   private payRitualShare(ally: FighterState, witch: FighterState, dt: number): void {
     const share = ritualAllyCostShare(WITCH_RITUAL_COOLDOWN_MULT);
     if (share <= 0) return;
-    let timer = (witch.witchAllyDrainTimer ?? 0) + dt * share;
+    let timer = (witch.witchAllyDrainTimer ?? witchRitualEntryClock()) + dt * share;
     while (timer >= WITCH_RITUAL_DRAIN_SEC - 1e-6) {
       timer = Math.max(0, timer - WITCH_RITUAL_DRAIN_SEC);
       const hpBefore = ally.hp;
@@ -6533,9 +6535,10 @@ export class GameSimulation {
     witch.witchRitualActive = true;
     witch.witchRitualX = clamp(witch.x, this.court.playerMinX + radius, this.court.playerMaxX - radius);
     witch.witchRitualZ = witch.z;
-    witch.witchTickTimer = 0;
+    // She stands in it: the first ritual tick is on its way
+    witch.witchTickTimer = witchRitualEntryClock();
     // 2v2: her teammate's share of the drain starts over with the new circle too
-    if (this.isTeamMatch()) witch.witchAllyDrainTimer = 0;
+    if (this.isTeamMatch()) witch.witchAllyDrainTimer = witchRitualEntryClock();
     witch.witchRitualTime = WITCH_RITUAL_DURATION_SEC;
     this.emit({
       type: 'skill',
@@ -6548,12 +6551,22 @@ export class GameSimulation {
     return true;
   }
 
-  /** Advance the circle's lifetime and pause-preserving blood-drain timer. */
+  /**
+   * Advance the circle's lifetime and blood drain. The drain clock only runs inside; outside, it waits at the
+   * first ritual tick (witchRitualEntryClock), so every step back in burns within WITCH_RITUAL_FIRST_TICK_SEC.
+   */
   private updateWitchRitual(witch: FighterState, dt: number): void {
     if (!witch.witchRitualActive) return;
     const inside = witchRitualContains(witch.x, witch.z, witch.witchRitualX, witch.witchRitualZ);
     witch.witchRitualTime = Math.max(0, witch.witchRitualTime - dt);
-    if (inside) {
+    // team-aware: shared-buff:witch_ritual (her teammate's own clock, while the circle isn't buffing them)
+    const ally = this.teammateOf(witch);
+    if (ally && this.ritualBuffFrom(ally) !== witch) {
+      witch.witchAllyDrainTimer = witchRitualEntryClock(witch.witchAllyDrainTimer);
+    }
+    if (!inside) {
+      witch.witchTickTimer = witchRitualEntryClock(witch.witchTickTimer);
+    } else {
       witch.witchTickTimer += dt;
       while (witch.witchTickTimer >= WITCH_RITUAL_DRAIN_SEC - 1e-6) {
         witch.witchTickTimer = Math.max(0, witch.witchTickTimer - WITCH_RITUAL_DRAIN_SEC);
@@ -7466,7 +7479,7 @@ export class GameSimulation {
 
   /**
    * A Skeleton Ball stopped by an unblocked hit at (x, z) (a fighter, a Bone Wall, a Mr. Eyeball; a
-   * side wall shatters it instead), its impact already dealt by the caller (damage, the wall's Ink-amplified hit). One seeded
+   * side wall shatters it instead), its impact already dealt by the caller (damage, the wall's 1 hit). One seeded
    * skellyBounceDistance draw (SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX; no sideways draw) knocks it back
    * along the court against its travel, in its lane (kept inside the side walls) and no deeper than the
    * baselines, flying there at SKELLY_BALL_SPEED. A 0 flight (a baseline right there) has airSec 0 and
@@ -7893,8 +7906,7 @@ export class GameSimulation {
    * Demzo Hellfire's lingering burn on Bone Walls, after this tick's projectiles. A column touching a
    * wall ignites it, but no burn ticks while it is still in contact (the pass deals its own Hellfire
    * ticks, as before); once it has passed (gone on, flamed out or expired) the wall burns for
-   * HELLFIRE_WALL_BURN_SEC, a HELLFIRE_LINGER_TICK_DAMAGE tick (Hellfire's one burn) every
-   * HELLFIRE_WALL_TICK_SEC on its HP (Ink-amplified, lethal like any hit). A later pass starts it over
+   * HELLFIRE_WALL_BURN_SEC, taking 1 hit off it every HELLFIRE_WALL_TICK_SEC (the last one breaks it). A later pass starts it over
    * once that pass is through: refreshed, never stacked.
    */
   private updateBoneWallBurns(dt: number): void {
@@ -8264,7 +8276,7 @@ export class GameSimulation {
 
   /**
    * A latched skeleton's sword hit on the enemy guard it hacks at: SKELETON_DAMAGE off a Mr. Eyeball's
-   * HP (killing it at 0), or off a Bone Wall's like any hit on it (Ink-amplified; a lethal one is its
+   * HP (killing it at 0), or 1 hit off a Bone Wall like any other (its last one is its
    * normal break, its Skeleton(s) and all). Counted toward the skeleton's SKELETON_MAX_HITS like a hit
    * on a fighter: its last one crumbles it (crumbleSkeleton). The guard gone with hits left, it lets go
    * (hits kept).

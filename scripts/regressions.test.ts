@@ -4,11 +4,14 @@ import { computeSlotAiInput, teamAiView } from '../src/engine/ai/teamView';
 import {
   ballArrivalSec,
   ballXAfter,
+  bestEnemyBoneWallToPop,
   boneWallGuarded,
+  boneWallReads,
   enemySkeletons,
   enemyYarnPatch,
   godsHandPlan,
   playTimeLeft,
+  ritualStillPays,
   slapEscapeSpot,
   sweepReachesIn,
   swordHerdX,
@@ -16,6 +19,7 @@ import {
   swordThrownFrom,
   windBurnedSwords,
   windBurnsSword,
+  witchShouldHoldCircle,
 } from '../src/engine/ai/tactics';
 import { SIMULATION_STEP_SEC, ULT_WINION_ABSORB, ULT_WINION_SHRINK_MULT } from '../src/engine/constants';
 import { DEATHMATCH_OVERTIME_DURATION_SEC, DEATHMATCH_SHRINK_DURATION_SEC, godsHandPunchX } from '../src/engine/deathmatch';
@@ -47,6 +51,14 @@ import {
   TENTACLE_WHIP_APEX_SEC,
 } from '../src/engine/warriors/constants/hentopius_skills';
 import { SOLAR_WIND_BURN_SIZE, SOLAR_WIND_RADIUS, SOLAR_WIND_SHRINK_MULT } from '../src/engine/warriors/constants/sun_skills';
+import {
+  WITCH_RITUAL_DRAIN_HP,
+  WITCH_RITUAL_DRAIN_SEC,
+  WITCH_RITUAL_DURATION_SEC,
+  WITCH_RITUAL_FIRST_TICK_SEC,
+  witchRitualEntryClock,
+  witchRitualRadius,
+} from '../src/engine/warriors/constants/witch_skills';
 import { isWarriorId } from '../src/engine/warriors/registry';
 
 /**
@@ -127,7 +139,60 @@ function swordRig(foe: 'sun' | 'witch') {
   return { sim, state, gk: f[0], foe: f[1] };
 }
 
+/** A Witch just in her new Ritual Circle, and how many ticks go by until its next drain (null: none within `max` s) */
+function ritualRig() {
+  const { sim, f } = rig(['witch', 'cat']);
+  const witch = f[0];
+  witch.ultCooldown = 0;
+  assert.equal(sim.castWitchRitual(witch), true);
+  const cx = witch.witchRitualX;
+  const wait = (sec: number): number => {
+    const hp = witch.hp;
+    for (let t = DT; t < sec - 1e-6; t += DT) step(sim);
+    step(sim);
+    return hp - witch.hp;
+  };
+  const drainIn = (max = WITCH_RITUAL_DURATION_SEC): number | null => {
+    const hp = witch.hp;
+    for (let k = 1; k * DT < max; k++) {
+      step(sim);
+      if (witch.hp === hp) continue;
+      assert.equal(hp - witch.hp, WITCH_RITUAL_DRAIN_HP, 'One drain at a time');
+      return k * DT;
+    }
+    return null;
+  };
+  return { witch, wait, drainIn, goIn: () => (witch.x = cx), goOut: () => (witch.x = cx + witchRitualRadius() + 0.6) };
+}
+
 export const SIM_REGRESSIONS: readonly Check[] = [
+  [
+    'every step into the Ritual Circle burns on the first ritual tick, and hopping over its edge never puts one off',
+    () => {
+      const near = (got: number | null, want: number, label: string) =>
+        assert.ok(got !== null && Math.abs(got - want) <= DT + 1e-6, `${label}: ${got}, not ${want}`);
+      const { witch, wait, drainIn, goIn, goOut } = ritualRig();
+      near(drainIn(), WITCH_RITUAL_FIRST_TICK_SEC, 'The cast');
+      near(drainIn(), WITCH_RITUAL_DRAIN_SEC, 'Staying in');
+      goOut();
+      assert.equal(wait(0.3), 0, 'Nothing outside');
+      goIn();
+      near(drainIn(), WITCH_RITUAL_FIRST_TICK_SEC, 'Back in');
+      assert.ok(witch.witchRitualActive);
+
+      // Out again just before each tick: the next step in finds it as close as it was
+      const hopper = ritualRig();
+      const stay = WITCH_RITUAL_FIRST_TICK_SEC * 0.6;
+      let burned = 0;
+      for (let hop = 0; hop < 4; hop++) {
+        burned += hopper.wait(stay);
+        hopper.goOut();
+        assert.equal(hopper.wait(0.05), 0, 'Nothing outside');
+        hopper.goIn();
+      }
+      assert.equal(burned, 2 * WITCH_RITUAL_DRAIN_HP, 'Two hops a burn, however short each stay');
+    },
+  ],
   [
     'a snapshot from the first tick of overtime: the court has yet to shrink',
     () => {
@@ -526,6 +591,30 @@ export const SIM_REGRESSIONS: readonly Check[] = [
 
 export const AI_REGRESSIONS: readonly Check[] = [
   [
+    'the Witch goes back into her Ritual Circle for what a tick is worth, and a careless one whatever it burns',
+    () => {
+      const { witch, goIn, goOut } = ritualRig();
+      const holds = (reads: boolean) => witchShouldHoldCircle(witch, 100, false, false, false, false, reads);
+      const at = (inside: boolean, left: number, clock: number) => {
+        if (inside) goIn();
+        else goOut();
+        witch.witchRitualTime = left;
+        witch.witchTickTimer = clock;
+        assert.equal(holds(false), true, 'Careless: always in');
+        assert.equal(holds(true), ritualStillPays(witch, witch, clock));
+        return holds(true);
+      };
+      const entry = witchRitualEntryClock();
+      assert.equal(at(false, WITCH_RITUAL_DURATION_SEC, entry), true, 'Most of it left: back in');
+      assert.equal(at(false, WITCH_RITUAL_FIRST_TICK_SEC + 0.3, entry), false, 'Burned for next to nothing: stays out');
+      assert.equal(at(false, WITCH_RITUAL_FIRST_TICK_SEC - 0.1, entry), true, 'Gone before it burns: free');
+      const dueSoon = WITCH_RITUAL_DRAIN_SEC - 0.05;
+      assert.equal(at(true, WITCH_RITUAL_DURATION_SEC, dueSoon), true, 'A tick due with most of it left: pays it');
+      assert.equal(at(true, 0.5, dueSoon), false, 'A tick due with little left: out of its way');
+      assert.equal(at(true, 0.5, 0), true, 'Paid for, and gone before the next tick: stays');
+    },
+  ],
+  [
     'a Sacred Sword cut down by Mr. Eyeballs is read where it comes out, as small as it is then',
     () => {
       let cut = 0;
@@ -653,7 +742,7 @@ export const AI_REGRESSIONS: readonly Check[] = [
     },
   ],
   [
-    'an Ink glob is weighed against a Bone Wall at the damage it does',
+    'a Bone Wall takes one hit whatever the damage: the first Ink glob, not the second',
     () => {
       const { sim, state, f } = rig(['skelly_belly', 'hentopius']);
       assert.equal(sim.summonBoneWall(f[0]), true);
@@ -667,6 +756,97 @@ export const AI_REGRESSIONS: readonly Check[] = [
       const guardedBoth = boneWallGuarded(state, 0, [glob1, glob2]);
       assert.equal(guardedBoth.has(glob1), true, 'First glob is absorbed');
       assert.equal(guardedBoth.has(glob2), false, 'Second glob passes through after the wall breaks');
+    },
+  ],
+  [
+    'the AI reads a one-hit Bone Wall as the engine plays it: first shot to touch the bones, their real edge',
+    () => {
+      // Each shot: how far short of the wall it starts, how far to its side, how fast, and its damage
+      type Shot = { back: number; side: number; speed: number; damage?: number };
+      const play = (label: string, shots: Shot[]) => {
+        const { sim, state, f } = rig(['skelly_belly', 'hentopius']);
+        const [skelly, hen] = f;
+        assert.equal(sim.summonBoneWall(skelly), true);
+        const wall = state.boneWalls.find((w) => w.active)!;
+        const toward = Math.sign(skelly.z - hen.z);
+        const balls = shots.map(({ back, side, speed, damage }) => {
+          const p = sim.spawnInkGlob(hen);
+          Object.assign(p, { x: wall.x + side, z: wall.z - toward * back, vx: 0, vz: toward * speed });
+          if (damage !== undefined) p.damage = damage;
+          return p;
+        });
+        // (as every caller hands them over: by arrival at us)
+        const sorted = [...balls].sort((a, b) => ballArrivalSec(a, skelly.z) - ballArrivalSec(b, skelly.z));
+        const guarded = boneWallGuarded(state, 0, sorted);
+        // Skelly well out of the way: whatever goes past his line got through
+        skelly.x = wall.x > 0 ? -4 : 4;
+        const through = new Set<number>();
+        for (let i = 0; i < 90; i++) {
+          step(sim);
+          for (const p of sim.getState().projectiles) if ((p.z - wall.z) * toward > 0.8) through.add(p.id);
+        }
+        balls.forEach((p, i) => assert.equal(guarded.has(p), !through.has(p.id), `${label}: shot ${i}`));
+        return balls.map((p) => guarded.has(p));
+      };
+      assert.deepEqual(play('one huge hit', [{ back: 2, side: 0, speed: 8, damage: 500 }]), [true]);
+      assert.deepEqual(
+        play('a slow shot at the bones, a fast one that would be at us first', [
+          { back: 1.6, side: 0, speed: 3 },
+          { back: 4.5, side: 0.4, speed: 12 },
+        ]),
+        [true, false],
+      );
+      const { sim: other, f: two } = rig(['skelly_belly', 'hentopius']);
+      const glob = other.spawnInkGlob(two[1]);
+      const r = glob.halfWidth ?? glob.radius;
+      assert.deepEqual(play('just past the edge', [{ back: 2, side: 1.18 + r + 0.02, speed: 8 }]), [false]);
+      assert.deepEqual(
+        play('a graze breaks it for the next one', [
+          { back: 2, side: 1.18 + r - 0.02, speed: 8 },
+          { back: 4, side: 0, speed: 8 },
+        ]),
+        [true, false],
+      );
+    },
+  ],
+  [
+    'a Bone Wall a Tentacle Slap is about to break is no cover from the shot behind it, and needs no ball to pop it',
+    () => {
+      const { sim, state, f } = rig(['skelly_belly', 'hentopius']);
+      const [skelly, hen] = f;
+      assert.equal(sim.summonBoneWall(skelly), true);
+      const wall = state.boneWalls.find((w) => w.active)!;
+      hen.x = wall.x;
+      const toward = Math.sign(skelly.z - hen.z);
+      const glob = sim.spawnInkGlob(hen);
+      Object.assign(glob, { x: wall.x, z: wall.z - toward * 5, vx: 0, vz: toward * 8 });
+      state.projectiles.length = 0;
+      assert.equal(bestEnemyBoneWallToPop(state, hen, skelly)?.id, wall.id, 'Worth a ball');
+      assert.equal(boneWallGuarded(state, 0, [glob]).has(glob), true, 'Cover while nothing else is on it');
+      hen.ultCooldown = 0;
+      step(sim, { 1: { ...IDLE, ult: true } });
+      assert.ok((state.skillEntities ?? []).some((e) => e.skillId === 'tentacle_slap'), 'Slap out');
+      assert.equal(boneWallGuarded(state, 0, [glob]).has(glob), false, 'The whip gets there first');
+      assert.equal(bestEnemyBoneWallToPop(state, hen, skelly), null, 'The whip pops it');
+    },
+  ],
+  [
+    'one ball on its way to a Bone Wall is enough, and a raging boulder behind it comes at full size',
+    () => {
+      const { sim, state, f } = rig(['skelly_belly', 'boar']);
+      const [skelly, boar] = f;
+      assert.equal(sim.summonBoneWall(skelly), true);
+      const wall = state.boneWalls.find((w) => w.active)!;
+      const toward = Math.sign(skelly.z - boar.z);
+      assert.equal(bestEnemyBoneWallToPop(state, boar, skelly)?.id, wall.id, 'Worth a ball');
+      const rock = ballAt(sim, boar, skelly, 3, 8);
+      Object.assign(rock, { x: wall.x, z: wall.z - toward * 2 });
+      assert.equal(bestEnemyBoneWallToPop(state, boar, skelly), null, 'Already as good as broken');
+      const boulder: Projectile = { ...rock, id: rock.id + 1000, isUltimate: true, z: wall.z - toward * 4 };
+      assert.equal(shotPastGuards(state, 0, boulder)?.radius, boulder.radius * ULT_WINION_SHRINK_MULT, 'Alone: worn down');
+      const { broken } = boneWallReads(state, 0, [rock, boulder]);
+      assert.equal(broken.get(wall.id)?.by, rock);
+      assert.equal(shotPastGuards(state, 0, boulder, broken)?.radius, boulder.radius, 'Behind the rock: whole');
     },
   ],
   [

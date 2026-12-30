@@ -444,7 +444,7 @@ export interface FighterCoreState {
   witchRitualZ: number;
   /** Seconds remaining before the Cursed Ritual Circle expires */
   witchRitualTime: number;
-  /** Seconds accumulated toward the next 1 HP drain while Witch is inside the circle */
+  /** Seconds counted toward the next drain (due at WITCH_RITUAL_DRAIN_SEC) while Witch is inside the circle: witchRitualEntryClock */
   witchTickTimer: number;
   /**
    * 2v2 only: the same drain clock for her teammate while the circle buffs them (they pay their share

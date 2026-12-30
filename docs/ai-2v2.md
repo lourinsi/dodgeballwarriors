@@ -31,12 +31,12 @@ One skill shares a buff today: the Witch's **Cursed Ritual Circle** (E).
 
 | Who | Gets, standing in her circle | Pays |
 |---|---|---|
-| The Witch | Q, W and auto-attack cooldowns tick at 1 / `WITCH_RITUAL_COOLDOWN_MULT` | `WITCH_RITUAL_DRAIN_HP` every `WITCH_RITUAL_DRAIN_SEC` inside, never below 1 HP (her 1v1 rule, unchanged) |
+| The Witch | Q, W and auto-attack cooldowns tick at 1 / `WITCH_RITUAL_COOLDOWN_MULT` | `WITCH_RITUAL_DRAIN_HP` at `WITCH_RITUAL_FIRST_TICK_SEC` after every step in, then every `WITCH_RITUAL_DRAIN_SEC` inside, never below 1 HP (her 1v1 rule, unchanged) |
 | Her living teammate | The same speed-up | The same drain, never below 1 HP |
 
-With today's numbers, both of them get cooldowns at double speed for 2 HP a second.
+With today's numbers, both of them get cooldowns at double speed for 2 HP at 0.5 s and 2 more every 1.5 s after that.
 
-The teammate's drain runs on its own clock (`witchAllyDrainTimer`). It counts only while they stand inside the circle and restarts with each new circle. One circle applies at a time, so circles never stack. A Witch standing in her own circle pays only her own drain.
+The teammate's drain runs on its own clock (`witchAllyDrainTimer`). It counts only while they stand inside the circle, restarts with each new circle, and is never more than the first ritual tick away when they step in (`witchRitualEntryClock`). One circle applies at a time, so circles never stack. A Witch standing in her own circle pays only her own drain.
 
 Players see the teammate's drain as the same "🩸 -2 HP" popup over that teammate. Each drain is an `hp_cost` event with `slot` (who paid) and `sourceSlot` (whose circle). The 2v2 report shows these events as ALLY COST.
 
@@ -116,6 +116,7 @@ Each AI slot runs three steps every tick (`computeSlotAiInput` in `src/engine/ai
 |---|---|---|---|
 | Focus fire | None: the nearest enemy | Half pull | Full pull |
 | Ritual in and out, spacing, 1v2 lanes | No | Yes | Yes |
+| Skips the Ritual when a tick buys too little (`ritualStillPays`) | No | No | Yes |
 | Wide shots lined up on both enemies (Sunray, Ink, Hellfire) | No | No | Yes |
 
 On calm footing, team play walks the fighter to the first of these that applies:

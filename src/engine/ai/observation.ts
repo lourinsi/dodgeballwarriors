@@ -115,7 +115,7 @@ import {
   bestEnemyBoneWallToPop,
   bigHitIn,
   blockerHoldsFor,
-  boneWallGuarded,
+  boneWallReads,
   classicReloadX,
   clockRead,
   coveringBoneWall,
@@ -423,7 +423,9 @@ const W_ESKELLY_BOUNCE_TTA = W_ESKELLY_BOUNCE_X + 1;
 const W_ESKELLY_BOUNCE_HUNTER = W_ESKELLY_BOUNCE_TTA + 1;
 /** Hitbox radius of the sword at W_ESWORDX (a guard or a Solar Wind may have shrunk it) */
 const W_ESWORDRAD = W_ESKELLY_BOUNCE_HUNTER + 1;
-export const WORLD_SIZE = W_ESWORDRAD + 1;
+/** Our own Ritual Circle's drain clock is minded just now (Perception.readsRitual) */
+const W_RITUALREAD = W_ESWORDRAD + 1;
+export const WORLD_SIZE = W_RITUALREAD + 1;
 /** A Sun counter-orb's kind as a world number: -1 sunray_q, +1 solar_wind_w, +2 fused, 0 none (not a counter-orb) */
 function orbOriginCode(origin: SunOrbOrigin | null | undefined): number {
   if (origin === 'fused') return 2;
@@ -462,6 +464,11 @@ export interface Perception {
   beatRead: boolean;
   /** Plays the clock just now: ahead, a ready God's Hand is sat on to keep a Sun out of his Sunray (godsHandPlan) */
   playsClock: boolean;
+  /**
+   * Minds her Cursed Ritual Circle's drain clock (every step in burns: tactics.ritualStillPays) and dodges inside the
+   * circle where she can. Unread, she dodges out of it and walks straight back in, burned each time
+   */
+  readsRitual: boolean;
   /**
    * The enemy God's Hand tell (arms up, then the fist) has been noticed by this frame: unseen,
    * the fist, its cast and the "pinned" read of a casting God's Knight stay hidden until it lands
@@ -646,7 +653,8 @@ export function captureWorld(
   }
   scratchSeen.sort((a, b) => (me.z - a.z) / a.vz - (me.z - b.z) / b.vz);
   const guarded = winionGuarded(state, team, scratchSeen);
-  for (const p of boneWallGuarded(state, team, scratchSeen)) guarded.add(p);
+  const wallReads = boneWallReads(state, team, scratchSeen);
+  for (const p of wallReads.guarded) guarded.add(p);
   for (const p of windBurnedSwords(state, team, scratchSeen)) guarded.add(p);
   for (const parried of predictedParries(state, team)) scratchSeen.push(parried.proj);
   const predictedSplashIds = new Set<number>();
@@ -660,7 +668,7 @@ export function captureWorld(
     if (guarded.has(proj)) continue;
     if (perception && proj.halfWidth === undefined && perception.missed(proj, scratchFollowed.has(proj))) continue;
     // (a Sacred Sword or raging boulder as our guards in its way leave it: smaller)
-    const shot = shotPastGuards(state, team, proj);
+    const shot = shotPastGuards(state, team, proj, wallReads.broken);
     if (shot === null) continue;
     const tta = ballArrivalSec(shot, me.z) - (proj.halfWidth !== undefined ? proj.radius / Math.abs(proj.vz) : 0);
     if (tta <= passedAt(proj, me.radius) || tta >= THREAT_HORIZON_SEC) continue;
@@ -744,6 +752,7 @@ export function captureWorld(
   }
 
   // Winions: ours (cover) and the opponent's (her guard), nearest to us first, with their
+  out[W_RITUALREAD] = flag(perception === null || perception.readsRitual);
   // Mr. Eyeball rhythm (ours always known; theirs only when the beat is read)
   fillWinions(state, team, me.x, out, W_MYWIN, true);
   fillWinions(state, enemyTeam, me.x, out, W_ENWIN, perception === null || perception.beatRead);
@@ -1224,6 +1233,7 @@ export function buildObservation(
     world[W_ESOS] > 0,
     world[W_ERAGE] > 0 && myHud.winionCount === 0,
     world[W_ERAY] > 0 && myBlocker === null,
+    world[W_RITUALREAD] > 0,
   );
   const witchRestX = witchRitualRestX(me, court.playerMinX + 0.45, court.playerMaxX - 0.45, witchHoldsCircle);
   put(flag(witchHoldsCircle));
@@ -1524,7 +1534,7 @@ export function buildObservation(
   }
   let spot: { x: number; safe: boolean; cost: number } | null = null;
   if (primary >= 0) {
-    if (witchHoldsCircle) {
+    if (witchHoldsCircle && world[W_RITUALREAD] > 0) {
       const ritualRadius = witchRitualRadius();
       const dz = me.z - me.witchRitualZ;
       const halfWidth = Math.sqrt(Math.max(0, ritualRadius * ritualRadius - dz * dz)) - 0.08;

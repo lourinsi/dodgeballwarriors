@@ -41,6 +41,7 @@ import {
   WITCH_RITUAL_CD_SPEED_MULT,
   WITCH_RITUAL_DRAIN_HP,
   WITCH_RITUAL_DRAIN_SEC,
+  WITCH_RITUAL_FIRST_TICK_SEC,
 } from '../engine/warriors/constants/witch_skills';
 import {
   BONE_WALL_SPAWN_SKELETONS,
@@ -169,7 +170,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
       <Badge
         key="ritual"
         className={`bg-fuchsia-700/90 text-fuchsia-50 ring-1 ${fighter.witchRitualInside ? 'ring-emerald-300/70' : 'ring-slate-400/50'}`}
-        title={`Cursed Ritual Circle: ${fighter.witchRitualInside ? 'inside' : 'outside'}; +${Math.round((WITCH_RITUAL_CD_SPEED_MULT - 1) * 100)}% Q / W / Mr. Eyeball cooldown speed and lose ${WITCH_RITUAL_DRAIN_HP} HP every ${WITCH_RITUAL_DRAIN_SEC}s while inside. Full movement speed.`}
+        title={`Cursed Ritual Circle: ${fighter.witchRitualInside ? 'inside' : 'outside'}; +${Math.round((WITCH_RITUAL_CD_SPEED_MULT - 1) * 100)}% Q / W / Mr. Eyeball cooldown speed and lose ${WITCH_RITUAL_DRAIN_HP} HP ${WITCH_RITUAL_FIRST_TICK_SEC}s after every step in, then every ${WITCH_RITUAL_DRAIN_SEC}s while inside. Full movement speed.`}
       >
         🕯️ {fighter.witchRitualTime.toFixed(1)}s {fighter.witchRitualInside ? 'IN' : 'OUT'}
       </Badge>,

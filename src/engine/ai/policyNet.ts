@@ -378,6 +378,11 @@ export interface HumanModel {
   /** Chance (per ~4s) to play the clock: ahead, sit on a ready God's Hand that keeps a Sun out of his Sunray */
   clockSense: number;
   /**
+   * Chance (per ~4s) our own Ritual Circle's drain clock is minded: stay in it to dodge, and don't step back in for
+   * less than the burn is worth. Unminded, she wanders out and in, and every step in burns
+   */
+  ritualSense: number;
+  /**
    * Chance an enemy God's Hand tell (arms up, then the fist, GODS_HAND_TELEGRAPH_SEC before it
    * lands) is noticed at all (once per cast). Unnoticed, the fist is a surprise
    */
@@ -426,6 +431,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     barrageRead: 0.7,
     beatRead: 0.7,
     clockSense: 0.65,
+    ritualSense: 0.85,
     handRead: 0.95,
     handLateSec: 0.04,
     boltLateSec: 0.2,
@@ -443,6 +449,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     barrageRead: 0.35,
     beatRead: 0.35,
     clockSense: 0,
+    ritualSense: 0.35,
     handRead: 0.68,
     handLateSec: 0.04,
     boltLateSec: 0.25,
@@ -462,6 +469,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     barrageRead: 0.1,
     beatRead: 0.1,
     clockSense: 0,
+    ritualSense: 0,
     handRead: 0.2,
     handLateSec: 0.15,
     boltLateSec: 0.3,
@@ -604,6 +612,7 @@ function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel
     barrageRead: hash01(state.tick >> 5, salt, 201) < model.barrageRead,
     beatRead: hash01(state.tick >> 5, salt, 211) < model.beatRead,
     playsClock: hash01(state.tick >> 8, salt, 259) < model.clockSense,
+    readsRitual: hash01(state.tick >> 8, salt, 263) < model.ritualSense,
     // Once per cast (keyed to the tick it started): noticed or not, and from how far into the tell
     handSeen:
       foeHandAge >= model.handLateSec &&

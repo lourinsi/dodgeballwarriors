@@ -100,6 +100,7 @@ The networks themselves have no difficulty. Each difficulty applies the same hum
 | An enemy Homing Ball read as one to keep running from (once per ball; unread, it gets a sidestep, which it bends after) | 70% | 40% | 15% |
 | The enemy Mr. Eyeballs' rhythm followed: when each spits next (chance per ~½ s; unread, each eyeball is a surprise) | 70% | 35% | 10% |
 | Plays the clock (chance per ~4 s): ahead, God's Knight sits on a ready fist that keeps a Sun out of his Sunray (otherwise he just throws it) | 30% | never | never |
+| Minds the Witch's own Ritual drain (chance per ~4 s): dodges inside the circle where she can, and skips a step back in that burns more than it buys (otherwise she wanders out and in, burned each time) | 85% | 35% | never |
 | Stick noise (how often a less-than-best direction is picked) | 0.1 | 0.35 | 0.8 |
 | Skill hesitation: chance per ~½ s that a ready E / W gets pressed | 100% | 75% | 35% |
 
