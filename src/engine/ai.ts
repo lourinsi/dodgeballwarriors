@@ -26,10 +26,14 @@ import {
   DEMZO_GRAB_SEC,
   HELLFIRE_GUARD_ABSORB,
   HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_LINGER_BURN_SEC,
+  HELLFIRE_LINGER_TICK_DAMAGE,
+  HELLFIRE_LINGER_TICK_SEC,
   HELLFIRE_TICK_SEC,
   HELLFIRE_END_SPACING,
   SIPHON_AUTO_RANGE,
   SIPHON_COOLDOWN_SEC,
+  SIPHON_HEAL,
   SIPHON_RANGE,
   SIPHON_STANDARD_MAX_HP,
 } from './warriors/constants/demzo_skills';
@@ -56,6 +60,7 @@ import {
   demzoEmberRadius,
   findSiphonMeal,
   findSunrayGulpTarget,
+  isHellfireProjectile,
   siphonAttackSizeScale,
   siphonRangeFor,
   siphonYarnCat,
@@ -449,7 +454,8 @@ function blockedLanes(
     if (t.timeToArrival > horizon) continue;
     if (!includeShrapnel && t.proj.isBurntShrapnel) continue;
     let half = t.laneHalf + 0.12 + margin * 0.25;
-    if (!t.proj.isSpecial && !t.proj.isStuckSword && !t.proj.isBurntShrapnel) half = Math.max(half, edibleBerth);
+    const edible = (!t.proj.isSpecial || isHellfireProjectile(t.proj)) && !t.proj.isStuckSword && !t.proj.isBurntShrapnel;
+    if (edible && edibleBerth > 0) half = Math.max(half, (t.proj.halfWidth ?? 0) + edibleBerth);
     raw.push([t.arrivalX - half, t.arrivalX + half]);
   }
   raw.sort((a, b) => a[0] - b[0]);
@@ -1085,7 +1091,9 @@ function scriptedAiInputRaw(
   // just a wall to keep out of, not the ball to dodge: as the "first" threat its early
   // arrival cut the Ember coming down our gap out of the dodge's horizon, and we stood still
   const besideFire = (t: IncomingThreat) =>
-    t.proj.burnShared === true && Math.abs(t.arrivalX - ai.x) >= t.laneHalf + 0.05;
+    t.proj.burnShared === true &&
+    Math.abs(t.arrivalX - ai.x) >=
+      Math.max(t.laneHalf + 0.05, siphonBerth > 0 ? (t.proj.halfWidth ?? 0) + siphonBerth : 0);
   // The same for a ball whose lane we already stand clear of. As the ball to dodge it only ever said "hold": two
   // fighters whose shots kept landing just beside each other both held for the next one, and never moved again
   const clearOf = (t: IncomingThreat) =>
@@ -1094,11 +1102,17 @@ function scriptedAiInputRaw(
   // Wide Hellfire walls count their half-width too.
   // Burnt Solar Orb and Fused Orb shrapnel chunks (small dmg) have low dodge priority: prefer real projectiles first,
   // and only treat shrapnel as primary when no real projectile is threatening us.
-  const matchesPrimaryCorridor = (t: IncomingThreat) =>
-    !besideFire(t) &&
-    !clearOf(t) &&
-    Math.abs(t.arrivalX - ai.x) <
-      Math.max(dodgeCorridor + (t.proj.halfWidth ?? 0), t.proj.isSpecial || t.proj.isStuckSword ? 0 : siphonBerth);
+  const matchesPrimaryCorridor = (t: IncomingThreat) => {
+    const extraBerth =
+      siphonBerth > 0 && (!t.proj.isSpecial || isHellfireProjectile(t.proj)) && !t.proj.isStuckSword
+        ? (t.proj.halfWidth ?? 0) + siphonBerth
+        : 0;
+    return (
+      !besideFire(t) &&
+      !clearOf(t) &&
+      Math.abs(t.arrivalX - ai.x) < Math.max(dodgeCorridor + (t.proj.halfWidth ?? 0), extraBerth)
+    );
+  };
   const realPrimaryThreat = threats.find((t) => !t.proj.isBurntShrapnel && matchesPrimaryCorridor(t)) ?? null;
   const shrapnelPrimaryThreat =
     realPrimaryThreat === null ? (threats.find((t) => t.proj.isBurntShrapnel === true && matchesPrimaryCorridor(t)) ?? null) : null;
@@ -2424,11 +2438,29 @@ function scriptedAiInputRaw(
         !reserveSiphon && ai.hp < ai.maxHp && grabSafe && (ai.siphonStacks < 8 || ai.hp <= ai.maxHp * 0.85);
       const isPrimary = primaryThreat !== null && primaryThreat.proj === meal;
       const greedy = isPrimary && tickNoise(meal.id, 143) < tune.badTiming * 0.5;
-      eatBall =
-        (isPrimary && wouldHit && (reserveSiphon ? dodgeFails && low : dodgeFails || low)) ||
-        (isPrimary && (wouldHit || inStackReach) && wantsStackOrHeal) ||
-        (!reserveSiphon && bigComing) ||
-        greedy;
+      if (isHellfireProjectile(meal)) {
+        // Extinguishing a Hellfire column heals up to SIPHON_HEAL (+1 stack) but still scorches
+        // Demzo with its non-stacking lingering burn (3 dmg over 3s). Always siphon when trapped
+        // (avoids heavy direct column ticks even at full HP) or clutching low HP; otherwise only
+        // take it opportunistically when not reserving Siphon for Sunray, the grab is safe, and it
+        // nets positive HP (injured enough to beat the burn cost, or already burning so burn refreshes).
+        const burnCost =
+          HELLFIRE_LINGER_TICK_DAMAGE * Math.round(HELLFIRE_LINGER_BURN_SEC / HELLFIRE_LINGER_TICK_SEC);
+        const healGain = Math.min(SIPHON_HEAL, Math.max(0, ai.maxHp - ai.hp));
+        const netHpGain = ai.hellfireBurnTimer > 0 ? healGain > 0 : healGain > burnCost;
+        const trapped = (isPrimary && dodgeFails) || ai.inHellfire;
+        eatBall =
+          (wouldHit && trapped && (!reserveSiphon || low || ai.hp <= 25)) ||
+          (wouldHit && low && !reserveSiphon) ||
+          (!reserveSiphon && grabSafe && (wouldHit || inStackReach) && netHpGain) ||
+          greedy;
+      } else {
+        eatBall =
+          (isPrimary && wouldHit && (reserveSiphon ? dodgeFails && low : dodgeFails || low)) ||
+          (isPrimary && (wouldHit || inStackReach) && wantsStackOrHeal) ||
+          (!reserveSiphon && bigComing) ||
+          greedy;
+      }
     }
     secondaryW = wReady && siphonReady && !ai.demzoSiphonArmed && (grabRay || eatBall || eatSkeleton || eatYarn);
   } else if (aiLoadout.W === 'summon_mr_eyeball') {

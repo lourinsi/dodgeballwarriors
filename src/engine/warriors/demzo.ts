@@ -199,29 +199,52 @@ export function findSunrayGulpTarget(
   return { grabX: closest.segX, grabZ: closest.segZ };
 }
 
+/** True when `proj` is a Hellfire Firestorm column (enemy-cast or enemy-owned reflected) */
+export function isHellfireProjectile(proj: Readonly<Pick<Projectile, 'visualType' | 'burnShared'>>): boolean {
+  return proj.visualType === 'demzo_hellfire' || proj.burnShared === true;
+}
+
+/** Closest point on `proj` to `fighter` (box footprint for Hellfire columns, center for standard balls) */
+function siphonTargetPoint(
+  fighter: Readonly<FighterState>,
+  proj: Readonly<Projectile>,
+): { x: number; z: number } {
+  if (isHellfireProjectile(proj) && proj.halfWidth !== undefined) {
+    return {
+      x: Math.max(proj.x - proj.halfWidth, Math.min(proj.x + proj.halfWidth, fighter.x)),
+      z: Math.max(proj.z - proj.radius, Math.min(proj.z + proj.radius, fighter.z)),
+    };
+  }
+  return { x: proj.x, z: proj.z };
+}
+
 /**
- * Soul Siphon target: the nearest enemy projectile, skeleton, or Cat yarn threat within `range`
- * of Demzo (his tongue's reach) on his half of the court. Planted swords and Hellfire don't count.
+ * Soul Siphon target: the nearest enemy projectile or Hellfire column within `range` of Demzo
+ * (his tongue's reach) on his half of the court. Planted swords and Burnt Solar Orb shrapnel don't count.
  */
 export function findSiphonTarget(
   fighter: Readonly<FighterState>,
   projectiles: readonly Projectile[],
   range = SIPHON_RANGE,
 ): Projectile | null {
-  const candidates: Projectile[] = [];
+  const candidates: Array<{ id: number; ownerTeam: 0 | 1; x: number; z: number; proj: Projectile }> = [];
   for (const proj of projectiles) {
-    // Only real projectiles: planted swords, Hellfire columns (Special), and Burnt Solar Orb shrapnel can't be eaten
+    const hellfireCol = isHellfireProjectile(proj);
+    // Real projectiles plus enemy Hellfire columns (planted swords, other specials, and Burnt Solar Orb shrapnel can't be eaten)
     if (
       proj.ownerTeam === fighter.team ||
       proj.isStuckSword ||
       proj.stuckWallId !== undefined ||
-      proj.isSpecial ||
+      (proj.isSpecial && !hellfireCol) ||
       proj.isBurntShrapnel
     ) continue;
-    if (!onOwnHalf(fighter.team, proj.z)) continue;
-    if (Math.hypot(proj.x - fighter.x, proj.z - fighter.z) <= range) candidates.push(proj);
+    const pt = siphonTargetPoint(fighter, proj);
+    if (!onOwnHalf(fighter.team, pt.z)) continue;
+    if (Math.hypot(pt.x - fighter.x, pt.z - fighter.z) <= range) {
+      candidates.push({ id: proj.id, ownerTeam: proj.ownerTeam, x: pt.x, z: pt.z, proj });
+    }
   }
-  return resolveClosestEnemy(fighter, candidates);
+  return resolveClosestEnemy(fighter, candidates)?.proj ?? null;
 }
 
 /** Soul Siphon on Skelly Belly's skeletons: the nearest enemy skeleton within `range` on his half */
@@ -284,7 +307,10 @@ export function findSiphonMeal(
   const skel = findSiphonSkeleton(fighter, skeletons, range);
   const candidates: Array<SiphonMeal & { ownerTeam: 0 | 1 }> = [];
   if (skel) candidates.push({ x: skel.x, z: skel.z, proj: null, skel, yarnCat: null, ownerTeam: skel.ownerTeam });
-  if (proj) candidates.push({ x: proj.x, z: proj.z, proj, skel: null, yarnCat: null, ownerTeam: proj.ownerTeam });
+  if (proj) {
+    const pt = siphonTargetPoint(fighter, proj);
+    candidates.push({ x: pt.x, z: pt.z, proj, skel: null, yarnCat: null, ownerTeam: proj.ownerTeam });
+  }
   if (yarnCat && yarnCat.team !== fighter.team) {
     const yarn = yarnLobPosition(yarnCat);
     if (yarn && onOwnHalf(fighter.team, yarn.z) && Math.hypot(yarn.x - fighter.x, yarn.z - fighter.z) <= range) {
@@ -303,13 +329,14 @@ export function findSiphonMeal(
  */
 export function siphonGate(
   fighter: Readonly<FighterState>,
-  _projectiles: readonly Projectile[],
+  projectiles: readonly Projectile[],
   opponent?: Readonly<FighterState>,
   _skeletons: readonly Skeleton[] = [],
 ): string | null {
   if (fighter.demzoGulpingSunray) return 'gulping';
   if (fighter.demzoDigestTimer > 0) return 'digesting';
   if (opponent && opponent.sunrayTimer > 0) return null;
+  if (projectiles.some((p) => p.ownerTeam !== fighter.team && isHellfireProjectile(p))) return null;
   if (fighter.hp >= fighter.maxHp) return 'full';
   return null;
 }
@@ -370,26 +397,34 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
     return false;
   }
 
-  // Standard mode: only auto-eat a ball when HP is 95 or below
-  if (!sim.isClassicMode() && fighter.hp > SIPHON_STANDARD_MAX_HP) return false;
-  // Projectile siphon: it keeps waiting (no cooldown spent) at full HP or with no ball in reach
-  if (fighter.hp >= fighter.maxHp) return false;
-  // 2v2: only what threatens him (no shot flying strictly at his teammate, no skeleton on his
-  // teammate), and the nearest enemy Cat's Yarnball in flight
-  const yarnCat = sim.isTeamMatch()
-    ? siphonYarnCat(fighter, sim.enemiesOf(fighter.team))
-    : opponent.warriorId === 'cat'
-      ? opponent
-      : undefined;
-  const target = findSiphonMeal(
-    fighter,
-    sim.reactiveThreatsFor(fighter),
-    sim.reactiveSkeletonsFor(fighter),
-    range,
-    yarnCat,
-  );
+  // Standard mode only auto-eats regular balls at/below SIPHON_STANDARD_MAX_HP, and regular
+  // projectile siphon keeps waiting at full HP; an enemy Hellfire column can always be siphoned
+  // (like Sunray) so a full-HP Demzo can still extinguish an incoming column without taking direct ticks first
+  const fullHp = fighter.hp >= fighter.maxHp || (!sim.isClassicMode() && fighter.hp > SIPHON_STANDARD_MAX_HP);
+  const threats = sim.reactiveThreatsFor(fighter);
+  let target: SiphonMeal | null;
+  if (fullHp) {
+    const hellfireOnly = threats.filter((p) => p.ownerTeam !== fighter.team && isHellfireProjectile(p));
+    target = hellfireOnly.length > 0 ? findSiphonMeal(fighter, hellfireOnly, [], range, undefined) : null;
+  } else {
+    // 2v2: only what threatens him (no shot flying strictly at his teammate, no skeleton on his
+    // teammate), and the nearest enemy Cat's Yarnball in flight
+    const yarnCat = sim.isTeamMatch()
+      ? siphonYarnCat(fighter, sim.enemiesOf(fighter.team))
+      : opponent.warriorId === 'cat'
+        ? opponent
+        : undefined;
+    target = findSiphonMeal(
+      fighter,
+      threats,
+      sim.reactiveSkeletonsFor(fighter),
+      range,
+      yarnCat,
+    );
+  }
   if (!target) return false;
 
+  const eatenHellfire = target.proj !== null && isHellfireProjectile(target.proj);
   fighter.demzoSiphonArmed = false;
   fighter.demzoGrabX = target.x;
   fighter.demzoGrabZ = target.z;
@@ -405,6 +440,8 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
   if (target.skel) sim.eatSkeleton(target.skel);
   if (target.yarnCat) sim.consumeYarnLob(target.yarnCat.id);
 
+  // Heal first, burn second: resolve the Soul Siphon heal and Soul stack immediately on absorb
+  // before Hellfire's lingering burn is applied so a low-HP clutch siphon still saves Demzo
   const heal = sim.isSubSkillEnabled(fighter.id, 'demzo_siphon_heal') ? SIPHON_HEAL : 0;
   fighter.hp = Math.min(fighter.maxHp, fighter.hp + heal);
   const before = fighter.siphonStacks;
@@ -416,6 +453,12 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
   fighter.demzoMouthX = mouth.x;
   fighter.demzoMouthY = mouth.y;
   fighter.demzoMouthZ = mouth.z;
+
+  if (eatenHellfire && target.proj) {
+    // Extinguished the single column, but eating Hellfire still scorches Demzo with its lingering burn
+    // (updateHellfireBurns resolves/refreshes the 3s non-stacking burn and respects demzo_firestorm_burn)
+    sim.touchHellfire(fighter, target.proj);
+  }
 
   sim.emitEvent({
     type: 'soul_eat',

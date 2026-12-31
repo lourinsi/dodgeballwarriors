@@ -144,6 +144,9 @@ export type DamageType = 'standard' | 'lingering' | 'burn';
 /** Vs AI opponent picker: 'random' (re-rolled every match) or a specific warrior id */
 export type OpponentChoice = 'random' | (string & {});
 
+/** Parrier/reflector source for visual ownership feedback (strictly render-only metadata) */
+export type ReflectSource = 'aegis' | 'flick';
+
 /** On-hit side effects carried by a projectile */
 export type ProjectileEffect = 'poop';
 
@@ -719,6 +722,8 @@ export interface Projectile {
   /** Flicked by Hentopius / parried by an Aegis: side-wall bounces left, and the projectile age it was sent back at */
   flickBounces?: number;
   flickedAt?: number;
+  /** Latest parrier that reflected this projectile (`'aegis'` = Divine Aegis, `'flick'` = Flick); render-only metadata overwritten on re-reflects */
+  reflectedBy?: ReflectSource;
   /** Never ricochets off the side walls (a Flick-reflected ball flies straight along its new line) */
   noWallBounce?: boolean;
   /** Box hitbox half-width on x (Hellfire wall); `radius` is then the half-depth on z */

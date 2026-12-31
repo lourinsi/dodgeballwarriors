@@ -3643,11 +3643,12 @@ export class GameSimulation {
   }
 
   /**
-   * `fighter` met an enemy Hellfire column that they send back (Divine Aegis, a Rage dash, a Flick) this
-   * tick: touched all the same, so they burn for its owner, as if they had just left it
+   * `fighter` met an enemy Hellfire column that they send back (Divine Aegis, a Rage dash, a Flick) or
+   * ate with Soul Siphon this tick: touched all the same, so they burn for its owner, as if they had
+   * just left it
    */
-  private touchHellfire(fighter: FighterState, proj: Readonly<Projectile>): void {
-    if (proj.burnShared !== true) return;
+  public touchHellfire(fighter: FighterState, proj: Readonly<Projectile>): void {
+    if (proj.burnShared !== true && proj.visualType !== 'demzo_hellfire') return;
     fighter.inHellfire = true;
     fighter.hellfireBurnOwnerTeam = ownerSlotOf(proj);
   }
@@ -4792,6 +4793,7 @@ export class GameSimulation {
     proj.flickBounces = 0;
     proj.noWallBounce = true;
     proj.flickedAt = proj.age;
+    proj.reflectedBy = 'flick';
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
     if (proj.wallTickTimer !== undefined) proj.wallTickTimer = 0;
     if (proj.isSword) {
@@ -4931,6 +4933,7 @@ export class GameSimulation {
     proj.boneWallPassedId = undefined;
     proj.flickBounces = parry.wallBounces;
     proj.flickedAt = proj.age;
+    proj.reflectedBy = parry === AEGIS_PARRY ? 'aegis' : undefined;
     if (proj.tickTimer !== undefined) proj.tickTimer = 0;
     if (proj.wallTickTimer !== undefined) proj.wallTickTimer = 0;
     if (proj.isSword) {

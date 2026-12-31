@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { computeTeacherAiInput } from '../src/engine/ai';
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial } from 'three';
+import { computeTeacherAiInput, computeTeacherLabel } from '../src/engine/ai';
 import { computeSlotAiInput, teamAiView } from '../src/engine/ai/teamView';
 import {
   ballArrivalSec,
@@ -40,7 +41,15 @@ import {
 } from '../src/engine/types';
 import { BOAR_RAGE_MUD_RADIUS } from '../src/engine/warriors/constants/boar_skills';
 import { CAT_YARN_PATCH_HALF_WIDTH } from '../src/engine/warriors/constants/cat_skills';
-import { HELLFIRE_GUARD_ABSORB, HELLFIRE_LINGER_BURN_SEC, HELLFIRE_TICK_DAMAGE } from '../src/engine/warriors/constants/demzo_skills';
+import {
+  DEMZO_DIGEST_SEC,
+  HELLFIRE_GUARD_ABSORB,
+  HELLFIRE_LINGER_BURN_SEC,
+  HELLFIRE_LINGER_TICK_DAMAGE,
+  HELLFIRE_LINGER_TICK_SEC,
+  HELLFIRE_TICK_DAMAGE,
+  SIPHON_HEAL,
+} from '../src/engine/warriors/constants/demzo_skills';
 import {
   GK_SWORD_HIT_DAMAGE,
   GK_SWORD_RADIUS,
@@ -63,6 +72,8 @@ import {
   witchRitualRadius,
 } from '../src/engine/warriors/constants/witch_skills';
 import { isWarriorId } from '../src/engine/warriors/registry';
+import { applyReflectTint, REFLECT_PALETTES, shouldShowParrierBadge } from '../src/scene/reflectVisuals';
+import { SkeletonBallVisualTracker } from '../src/scene/skeletonBallVisuals';
 
 /**
  * One check per bug fixed in the 2026-12 audit of the engine and the AI, each on the smallest setup that
@@ -318,6 +329,8 @@ export const SIM_REGRESSIONS: readonly Check[] = [
             const { sim, state, f } = rig([by, 'demzo', 'demzo', mate], 'standard');
             const [sender, demzo, ally, partner] = f;
             demzo.ultCooldown = ally.ultCooldown = 0;
+            // Hold Demzo's Soul Siphon so this burn-through parity check lets the column cross him un-siphoned
+            demzo.wCooldown = 99;
             step(sim, { 1: { ...IDLE, ult: true }, 2: { ...IDLE, ult: true } });
             const middle = (team: number) => state.projectiles.find((p) => p.spreadLane === 0 && p.ownerTeam === team)!;
             const [thrown, theirOwn] = [middle(1), middle(0)];
@@ -654,6 +667,332 @@ export const SIM_REGRESSIONS: readonly Check[] = [
           }
           if (guards.length === 2) assert.equal(state.mudPuddles.length, from === 'boar' ? 1 : 0, `${label}: mud where it was stopped`);
         }
+      }
+    },
+  ],
+  [
+    'reflected visual ownership metadata (reflectedBy), re-reflects, pooled tint/reset, and parrier badge gating',
+    () => {
+      // 1. reflectedBy tracks Divine Aegis & Flick cleanly across re-reflects and clears on Rage dash parry
+      const { sim, f } = rig(['gods_knight', 'hentopius']);
+      const [gk, hen] = f;
+      const ball = sim.spawnStandardAttack(gk);
+      assert.equal(ball.reflectedBy, undefined, 'Fresh projectile is unreflected');
+
+      privates(sim).flickProjectile(ball, hen);
+      assert.equal(ball.reflectedBy, 'flick', 'Flick sets reflectedBy = flick');
+      assert.equal(ball.ownerTeam, hen.team);
+
+      privates(sim).aegisParryProjectile(ball, gk);
+      assert.equal(ball.reflectedBy, 'aegis', 'Re-reflect (Flick -> Aegis) overwrites reflectedBy = aegis');
+      assert.equal(ball.ownerTeam, gk.team);
+
+      privates(sim).flickProjectile(ball, hen);
+      assert.equal(ball.reflectedBy, 'flick', 'Re-reflect (Aegis -> Flick) overwrites reflectedBy = flick');
+
+      // Snapshots preserve reflectedBy
+      const snap = sim.getState();
+      assert.equal(snap.projectiles.find((p) => p.id === ball.id)?.reflectedBy, 'flick');
+
+      // Rage parry clears stale Aegis/Flick metadata
+      const rageRig = rig(['boar', 'gods_knight']);
+      const rBall = rageRig.sim.spawnStandardAttack(rageRig.f[0]);
+      privates(rageRig.sim).aegisParryProjectile(rBall, rageRig.f[1]);
+      assert.equal(rBall.reflectedBy, 'aegis');
+      privates(rageRig.sim).rageParryProjectile(rBall, rageRig.f[0]);
+      assert.equal(rBall.reflectedBy, undefined, 'Boar Rage parry clears stale aegis/flick visual source');
+
+      // SkeletonBallVisualTracker mirrors reflectedBy across re-reflects without mutating sim
+      const skRig = rig(['skelly_belly', 'hentopius']);
+      const skBall = skRig.sim.spawnSkeletonBall(skRig.f[0]);
+      const tracker = new SkeletonBallVisualTracker();
+      tracker.sync(skRig.state, DT);
+      assert.equal(tracker.get(skBall.id)?.reflectedBy, null);
+      privates(skRig.sim).flickProjectile(skBall, skRig.f[1]);
+      tracker.sync(skRig.state, DT);
+      assert.equal(tracker.get(skBall.id)?.reflectedBy, 'flick');
+      privates(skRig.sim).aegisParryProjectile(skBall, skRig.f[0]);
+      tracker.sync(skRig.state, DT);
+      assert.equal(tracker.get(skBall.id)?.reflectedBy, 'aegis');
+
+      // 2. Pooled material tinting: Aegis gold, Flick purple/magenta, re-reflect non-compounding, clean reset
+      const buildMockHellfireGroup = () => {
+        const g = new Group();
+        const geo = new BoxGeometry(1, 1, 1);
+        const outerMat = new MeshStandardMaterial({ color: '#4c0a0a', emissive: '#991b1b', emissiveIntensity: 1.1 });
+        const innerMat = new MeshStandardMaterial({ color: '#ff8a3d', emissive: '#ff4d00', emissiveIntensity: 2.2 });
+        const smokeMat = new MeshBasicMaterial({ color: '#1c0a0a' });
+        g.add(new Mesh(geo, outerMat), new Mesh(geo, innerMat), new Mesh(geo, smokeMat));
+        return { g, outerMat, innerMat, smokeMat };
+      };
+      const pooled = buildMockHellfireGroup();
+      const freshFlick = buildMockHellfireGroup();
+      const freshAegis = buildMockHellfireGroup();
+      const baseOuterHex = pooled.outerMat.color.getHex();
+      const baseOuterEmHex = pooled.outerMat.emissive.getHex();
+      const baseOuterEmInt = pooled.outerMat.emissiveIntensity;
+      const baseInnerHex = pooled.innerMat.color.getHex();
+      const baseInnerEmHex = pooled.innerMat.emissive.getHex();
+      const baseInnerEmInt = pooled.innerMat.emissiveIntensity;
+      const baseSmokeHex = pooled.smokeMat.color.getHex();
+
+      applyReflectTint(pooled.g, 'aegis');
+      applyReflectTint(freshAegis.g, 'aegis');
+      assert.equal(pooled.outerMat.emissive.getHex(), REFLECT_PALETTES.aegis.emissiveMid.getHex(), 'Aegis outer flame -> gold emissive');
+      assert.equal(pooled.innerMat.emissive.getHex(), REFLECT_PALETTES.aegis.emissiveHot.getHex(), 'Aegis inner flame -> radiant warm-white emissive');
+      assert.equal(pooled.smokeMat.color.getHex(), REFLECT_PALETTES.aegis.dark.getHex(), 'Aegis smoke -> warm burnished gold');
+
+      // Re-reflect Aegis -> Flick must match fresh Flick bit-for-bit (no color compounding)
+      applyReflectTint(pooled.g, 'flick');
+      applyReflectTint(freshFlick.g, 'flick');
+      assert.equal(pooled.outerMat.color.getHex(), freshFlick.outerMat.color.getHex(), 'Aegis->Flick outer color matches fresh Flick');
+      assert.equal(pooled.outerMat.emissive.getHex(), REFLECT_PALETTES.flick.emissiveMid.getHex(), 'Flick outer flame -> purple emissive');
+      assert.equal(pooled.innerMat.emissive.getHex(), REFLECT_PALETTES.flick.emissiveHot.getHex(), 'Flick inner flame -> inky magenta emissive');
+      assert.equal(pooled.smokeMat.color.getHex(), REFLECT_PALETTES.flick.dark.getHex(), 'Flick smoke -> deep purple');
+
+      // Re-reflect Flick -> Aegis must match fresh Aegis bit-for-bit
+      applyReflectTint(pooled.g, 'aegis');
+      assert.equal(pooled.outerMat.color.getHex(), freshAegis.outerMat.color.getHex(), 'Flick->Aegis matches fresh Aegis');
+      assert.equal(pooled.innerMat.color.getHex(), freshAegis.innerMat.color.getHex());
+
+      // Pool recycle reset (null) must restore exact baseline colors and emissives
+      applyReflectTint(pooled.g, null);
+      assert.equal(pooled.outerMat.color.getHex(), baseOuterHex, 'Reset restores outer color');
+      assert.equal(pooled.outerMat.emissive.getHex(), baseOuterEmHex, 'Reset restores outer emissive');
+      assert.equal(pooled.outerMat.emissiveIntensity, baseOuterEmInt, 'Reset restores outer emissiveIntensity');
+      assert.equal(pooled.innerMat.color.getHex(), baseInnerHex, 'Reset restores inner color');
+      assert.equal(pooled.innerMat.emissive.getHex(), baseInnerEmHex, 'Reset restores inner emissive');
+      assert.equal(pooled.innerMat.emissiveIntensity, baseInnerEmInt, 'Reset restores inner emissiveIntensity');
+      assert.equal(pooled.smokeMat.color.getHex(), baseSmokeHex, 'Reset restores smoke color');
+
+      // 3. Parrier badge gating: shown on reflected ultimates/lingering hazards only, never on fast Q balls
+      assert.equal(shouldShowParrierBadge({ reflectedBy: undefined, isUltimate: true, isSpecial: true }), false, 'Unreflected Hellfire: no badge');
+      assert.equal(shouldShowParrierBadge({ reflectedBy: 'aegis', isUltimate: true, isSpecial: true }), true, 'Aegis Hellfire: badge');
+      assert.equal(shouldShowParrierBadge({ reflectedBy: 'flick', isUltimate: true, isSpecial: true }), true, 'Flick Hellfire: badge');
+      assert.equal(shouldShowParrierBadge({ reflectedBy: 'flick', isStuckSword: true }), true, 'Flick planted Sacred Sword hazard: badge');
+      assert.equal(shouldShowParrierBadge({ reflectedBy: 'aegis' }), false, 'Reflected fast Q ball (Aegis): no badge');
+      assert.equal(shouldShowParrierBadge({ reflectedBy: 'flick' }), false, 'Reflected fast Q ball (Flick): no badge');
+    },
+  ],
+  [
+    'Demzo Soul Siphon vs enemy Hellfire: extinguishes 1 column, heals +1 stack, ends Siphon, applies non-stacking 3s lingering burn (heal-first, respects toggle)',
+    () => {
+      const PRESS_W: PlayerInput = { ...IDLE, w: true };
+      const PRESS_E: PlayerInput = { ...IDLE, ult: true };
+      const stepEv = (sim: GameSimulation, inputs: Readonly<Record<number, PlayerInput>> = {}) => {
+        step(sim, inputs);
+        return sim.drainEvents();
+      };
+      const parkCol = (c: Projectile, x: number) => {
+        c.spreadLane = undefined;
+        c.vx = 0;
+        c.x = x;
+      };
+
+      // 1. Standard absorb vs enemy Hellfire Firestorm: extinguishes 1 of 3 columns, heals first, +1 stack,
+      //    ends Siphon, no direct column damage, applies 3s (1 dmg/s) lingering burn
+      {
+        const { sim, state, f } = rig(['demzo', 'demzo']);
+        const [d0, d1] = f;
+        d0.x = 0;
+        d1.x = 0;
+        d0.hp = 60;
+        d0.wCooldown = 0;
+        d1.ultCooldown = 0;
+        stepEv(sim, { 0: PRESS_W, 1: PRESS_E });
+        assert.equal(d0.demzoSiphonArmed, true, 'Demzo 0 arms Soul Siphon');
+        const cols0 = state.projectiles.filter((p) => p.visualType === 'demzo_hellfire');
+        assert.equal(cols0.length, 3, 'Enemy Demzo spawns 3 Hellfire columns');
+
+        let ate = false;
+        for (let k = 0; k < 600 && !ate; k++) {
+          const evs = stepEv(sim);
+          if (evs.some((e) => e.type === 'soul_eat' && e.team === 0)) ate = true;
+        }
+        assert.equal(ate, true, 'Soul Siphon intercepts and eats an incoming enemy Hellfire column');
+        const colsAfter = state.projectiles.filter((p) => p.visualType === 'demzo_hellfire');
+        assert.equal(colsAfter.length, 2, 'Exactly 1 column extinguished; the other 2 remain active');
+        assert.equal(d0.demzoSiphonArmed, false, 'Soul Siphon ends after absorbing 1 column');
+        assert.equal(d0.demzoDigestTimer, DEMZO_DIGEST_SEC, 'Normal digestion starts');
+        assert.equal(d0.siphonStacks, 1, 'Grants +1 Soul stack');
+        assert.equal(d0.hp, 60 + SIPHON_HEAL, 'Immediately grants full Soul Siphon heal with ZERO direct column damage');
+        close(d0.hellfireBurnTimer, HELLFIRE_LINGER_BURN_SEC, 'Lingering burn starts at full 3s');
+        close(d0.hellfireBurnTickTimer, HELLFIRE_LINGER_TICK_SEC, 'First burn tick waits 1s');
+        assert.equal(d0.hellfireBurnOwnerTeam, d1.id, 'Burn credits column owner');
+
+        // Move Demzo 0 clear of the remaining 2 columns and verify exact 3x 1-dmg burn ticks
+        d0.x = PLAYER_MAX_X;
+        for (const p of colsAfter) parkCol(p, PLAYER_MIN_X);
+        let burnTicks = 0;
+        const hpBeforeBurn = d0.hp;
+        for (let k = 0; k < Math.ceil((HELLFIRE_LINGER_BURN_SEC + 0.5) / DT); k++) {
+          const evs = stepEv(sim);
+          for (const e of evs) {
+            if (e.type === 'hit' && e.target === 0 && e.damageType === 'burn') {
+              assert.equal(e.damage, HELLFIRE_LINGER_TICK_DAMAGE);
+              burnTicks += 1;
+            }
+          }
+        }
+        assert.equal(burnTicks, 3, 'Exactly 3 lingering burn ticks (1 dmg/s for 3s)');
+        assert.equal(d0.hp, hpBeforeBurn - 3 * HELLFIRE_LINGER_TICK_DAMAGE, 'Net HP reflects heal minus 3 burn damage');
+        assert.equal(d0.hellfireBurnTimer, 0, 'Burn cleanly expires after 3s');
+      }
+
+      // 2. Heal first, burn second: low-HP clutch siphon at 1 HP (even with a burn tick imminent) saves Demzo
+      {
+        const { sim, state, f } = rig(['demzo', 'demzo']);
+        const [d0, d1] = f;
+        d0.x = 0;
+        d1.x = 0;
+        d0.hp = 1;
+        d0.wCooldown = 0;
+        d1.ultCooldown = 0;
+        stepEv(sim, { 0: PRESS_W, 1: PRESS_E });
+        // Now set an imminent lethal burn tick AND place the center column in Siphon reach:
+        // on the very next tick, Soul Siphon heals first (1 -> 6 HP) and refreshes the burn to 3s/1s!
+        d0.hellfireBurnTimer = 2.0;
+        d0.hellfireBurnTickTimer = 0.005;
+        d0.hellfireBurnOwnerTeam = d1.id;
+        const cols = state.projectiles.filter((p) => p.visualType === 'demzo_hellfire');
+        const center = cols.find((p) => p.spreadLane === 0) ?? cols[0];
+        center.x = d0.x;
+        center.z = d0.z - 1.5;
+        for (const c of cols) if (c !== center) parkCol(c, PLAYER_MIN_X);
+
+        const evs = stepEv(sim);
+        assert.ok(evs.some((e) => e.type === 'soul_eat' && e.team === 0), 'Clutch siphon triggers');
+        assert.equal(state.status, 'playing', 'Demzo survives the clutch siphon');
+        assert.equal(d0.hp, 1 + SIPHON_HEAL, 'Heal resolves immediately before any burn ticks');
+        close(d0.hellfireBurnTimer, HELLFIRE_LINGER_BURN_SEC, 'Existing burn refreshes cleanly to 3s');
+        close(d0.hellfireBurnTickTimer, HELLFIRE_LINGER_TICK_SEC, 'Burn tick timer resets to 1s');
+      }
+
+      // 3. Non-stacking refresh: siphoning a 2nd Hellfire column while already burning refreshes 3s timer (no double burn)
+      {
+        const { sim, state, f } = rig(['demzo', 'demzo']);
+        const [d0, d1] = f;
+        d0.x = 0;
+        d1.x = 0;
+        d0.hp = 70;
+        d0.wCooldown = 0;
+        d1.ultCooldown = 0;
+        stepEv(sim, { 0: PRESS_W, 1: PRESS_E });
+        const cols = state.projectiles.filter((p) => p.visualType === 'demzo_hellfire');
+        parkCol(cols[0], 0);
+        cols[0].z = d0.z - 1.5;
+        parkCol(cols[1], PLAYER_MIN_X);
+        parkCol(cols[2], PLAYER_MAX_X);
+        stepEv(sim);
+        assert.equal(d0.siphonStacks, 1);
+
+        // Advance 1.2s (1 burn tick lands; ~1.8s remaining)
+        for (let k = 0; k < Math.round(1.2 / DT); k++) stepEv(sim);
+        assert.equal(d0.hp, 70 + SIPHON_HEAL - 1, '1 burn tick landed before refresh');
+        assert.ok(d0.hellfireBurnTimer > 1.5 && d0.hellfireBurnTimer < 2.0);
+
+        // Re-arm Siphon and feed column #2
+        d0.demzoDigestTimer = 0;
+        d0.wCooldown = 0;
+        parkCol(cols[1], d0.x);
+        cols[1].z = d0.z - 1.5;
+        stepEv(sim, { 0: PRESS_W });
+        assert.equal(d0.siphonStacks, 2, 'Siphoned 2nd column');
+        close(d0.hellfireBurnTimer, HELLFIRE_LINGER_BURN_SEC, 'Burn timer refreshed to 3s');
+        parkCol(cols[2], PLAYER_MAX_X);
+        d0.x = PLAYER_MIN_X;
+
+        let burnTicksAfterRefresh = 0;
+        for (let k = 0; k < Math.ceil((HELLFIRE_LINGER_BURN_SEC + 0.5) / DT); k++) {
+          const evs = stepEv(sim);
+          for (const e of evs) if (e.type === 'hit' && e.target === 0 && e.damageType === 'burn') burnTicksAfterRefresh += 1;
+        }
+        assert.equal(burnTicksAfterRefresh, 3, 'Non-stacking: only 3 burn ticks after refresh (never 2 dmg/s)');
+      }
+
+      // 4. Enemy-owned reflected Hellfire column: Demzo siphons his own Hellfire after Aegis parry
+      {
+        const { sim, state, f } = rig(['demzo', 'gods_knight']);
+        const [demzo, gk] = f;
+        demzo.x = 0;
+        gk.x = 0;
+        demzo.hp = 60;
+        demzo.ultCooldown = 0;
+        demzo.wCooldown = 0;
+        stepEv(sim, { 0: PRESS_E });
+        const cols = state.projectiles.filter((p) => p.visualType === 'demzo_hellfire');
+        assert.equal(cols.length, 3);
+        const parried = cols[0];
+        privates(sim).aegisParryProjectile(parried, gk);
+        assert.equal(parried.ownerTeam, gk.team, 'Column now belongs to enemy God\'s Knight');
+        assert.equal(parried.reflectedBy, 'aegis');
+        parried.x = demzo.x;
+        parried.z = demzo.z - 1.4;
+        // Move Demzo's own unreflected columns away
+        for (const c of cols) if (c !== parried) parkCol(c, PLAYER_MIN_X);
+
+        const evs = stepEv(sim, { 0: PRESS_W });
+        assert.ok(evs.some((e) => e.type === 'soul_eat' && e.team === 0), 'Demzo siphons enemy-owned reflected Hellfire column');
+        assert.equal(state.projectiles.includes(parried), false, 'Reflected column extinguished');
+        assert.equal(demzo.hp, 60 + SIPHON_HEAL, 'Healed on reflected column absorb');
+        assert.equal(demzo.siphonStacks, 1);
+        close(demzo.hellfireBurnTimer, HELLFIRE_LINGER_BURN_SEC, 'Reflected Hellfire still applies lingering burn');
+        assert.equal(demzo.hellfireBurnOwnerTeam, gk.id, 'Lingering burn credits enemy parrier');
+      }
+
+      // 5. Sub-mechanic ablation: when `demzo_firestorm_burn` is disabled, skip applying lingering burn
+      {
+        const sim = new GameSimulation(['demzo', 'demzo'], {
+          seed: 7,
+          disabledSubSkills: [[], ['demzo_firestorm_burn']],
+        });
+        sim.reset(['demzo', 'demzo'], 'playing', 'classic');
+        sim.drainEvents();
+        const state = sim.getState();
+        const [d0, d1] = state.fighters;
+        d0.x = 0;
+        d1.x = 0;
+        d0.hp = 60;
+        d0.wCooldown = 0;
+        d1.ultCooldown = 0;
+        stepEv(sim, { 0: PRESS_W, 1: PRESS_E });
+        const cols = state.projectiles.filter((p) => p.visualType === 'demzo_hellfire');
+        parkCol(cols[0], d0.x);
+        cols[0].z = d0.z - 1.5;
+        parkCol(cols[1], PLAYER_MIN_X);
+        parkCol(cols[2], PLAYER_MAX_X);
+
+        const evs = stepEv(sim);
+        assert.ok(evs.some((e) => e.type === 'soul_eat' && e.team === 0), 'Still siphons when lingering burn is disabled');
+        assert.equal(d0.hp, 60 + SIPHON_HEAL);
+        assert.equal(d0.siphonStacks, 1);
+        assert.equal(d0.hellfireBurnTimer, 0, 'Respects demzo_firestorm_burn sub-skill toggle: no burn applied');
+        for (let k = 0; k < Math.ceil((HELLFIRE_LINGER_BURN_SEC + 0.5) / DT); k++) stepEv(sim);
+        assert.equal(d0.hp, 60 + SIPHON_HEAL, 'Zero burn damage taken when sub-skill is disabled');
+      }
+
+      // 6. Full HP (100/100): Classic W gate still allows arming against an active enemy Hellfire column
+      //    so Demzo can extinguish it before taking direct column ticks
+      {
+        const { sim, state, f } = rig(['demzo', 'demzo']);
+        const [d0, d1] = f;
+        d0.x = 0;
+        d1.x = 0;
+        d0.hp = d0.maxHp;
+        d0.wCooldown = 0;
+        d1.ultCooldown = 0;
+        stepEv(sim, { 1: PRESS_E });
+        const cols = state.projectiles.filter((p) => p.visualType === 'demzo_hellfire');
+        parkCol(cols[0], d0.x);
+        cols[0].z = d0.z - 1.5;
+        parkCol(cols[1], PLAYER_MIN_X);
+        parkCol(cols[2], PLAYER_MAX_X);
+        const evs = stepEv(sim, { 0: PRESS_W });
+        assert.ok(evs.some((e) => e.type === 'soul_eat' && e.team === 0), 'Full-HP Demzo can siphon an enemy Hellfire column');
+        assert.equal(state.projectiles.filter((p) => p.visualType === 'demzo_hellfire').length, 2);
+        assert.equal(d0.siphonStacks, 1);
+        assert.equal(d0.hp, d0.maxHp, 'Zero direct column damage at full HP');
+        close(d0.hellfireBurnTimer, HELLFIRE_LINGER_BURN_SEC, 'Still takes lingering burn at full HP');
       }
     },
   ],
@@ -1051,6 +1390,96 @@ export const AI_REGRESSIONS: readonly Check[] = [
         const spot = Math.max(PLAYER_MIN_X, Math.min(PLAYER_MAX_X, at));
         assert.ok(pass(spot, false).lost > 0, `${sendBack}: it burns whoever stays where it comes down`);
         assert.equal(pass(spot, true).lost, 0, `${sendBack}: the AI steps out of its way`);
+      }
+    },
+  ],
+  [
+    'Demzo Classic AI skips full-HP dodgeable Hellfire siphon (-3 net HP), siphons when injured or trapped, and keeps siphonBerth when reserving Siphon for Sunray',
+    () => {
+      // Helper: place one enemy Hellfire column heading straight down lane `colX` at distance `gap` ahead of Demzo 0
+      const setupSingleColumn = (hp: number, colX: number, gap: number, inHellfire = false) => {
+        const { sim, state, f } = rig(['demzo', 'demzo'], 'classic');
+        const [d0, d1] = f;
+        d0.x = 0;
+        d1.x = 0;
+        d0.hp = hp;
+        d0.wCooldown = 0;
+        d0.inHellfire = inHellfire;
+        d1.ultCooldown = 0;
+        step(sim, { 1: { ...IDLE, ult: true } });
+        // Past the opening 24-tick Classic W gate so `wReady` is live
+        state.tick = 40;
+        const cols = state.projectiles.filter((p) => p.visualType === 'demzo_hellfire');
+        const col = cols[0];
+        for (const other of cols) if (other !== col) sim.removeProjectile(other);
+        col.spreadLane = undefined;
+        col.vx = 0;
+        col.x = colX;
+        col.z = d0.z - gap;
+        return { sim, state, d0, col };
+      };
+
+      // 1. Full HP with enough lead to walk clear (front edge ~1.9u away, inside SIPHON_CLASSIC_ARM_RANGE):
+      //    teacher steps aside cleanly instead of taking -3 HP lingering burn
+      {
+        const { state } = setupSingleColumn(100, 0, 3.2, false);
+        const inp = computeTeacherAiInput(state, 0);
+        assert.equal(inp.w, false, 'Full HP with room to dodge: skip wasteful Hellfire siphon');
+        assert.ok(Math.abs(inp.moveX) > 0.2, 'Steps aside into the clear lane instead');
+      }
+
+      // 2. Full HP when too close to walk out in time (trapped / dodgeFails) or already inside fire:
+      //    teacher DOES press W to extinguish instead of eating direct column ticks
+      {
+        const { state } = setupSingleColumn(100, 0, 2.0, false);
+        const inp = computeTeacherAiInput(state, 0);
+        assert.equal(inp.w, true, 'Full HP when trapped (dodgeFails): siphon to avoid direct column ticks');
+      }
+      {
+        const { state } = setupSingleColumn(100, 0, 1.5, true);
+        const inp = computeTeacherAiInput(state, 0);
+        assert.equal(inp.w, true, 'Full HP when already inside Hellfire: siphon to extinguish');
+      }
+
+      // 3. Injured (60 HP -> +5 heal vs 3 burn = +2 net HP + 1 stack) and grab safe: teacher DOES press W
+      {
+        const { state } = setupSingleColumn(60, 0, 3.2, false);
+        const inp = computeTeacherAiInput(state, 0);
+        assert.equal(inp.w, true, 'Injured with net-positive heal & safe grab: siphon Hellfire column');
+      }
+
+      // 4. Standard Demzo reserving Soul Siphon for Sun's upcoming Sunray keeps siphonBerth around a stray enemy Hellfire column
+      {
+        const { sim, state, f } = rig(['demzo', 'sun', 'cat', 'demzo'], 'standard');
+        const [d0, sun, , foeDemzo] = f;
+        d0.x = 0;
+        sun.x = -0.3;
+        foeDemzo.x = 3.5;
+        d0.hp = 80;
+        d0.wCooldown = 0;
+        d0.demzoSiphonArmed = true;
+        sun.ultCooldown = 0.5;
+        foeDemzo.ultCooldown = 0;
+        step(sim, { 3: { ...IDLE, ult: true } });
+        const cols = state.projectiles.filter((p) => p.visualType === 'demzo_hellfire');
+        const col = cols[0];
+        for (const other of cols) if (other !== col) sim.removeProjectile(other);
+        col.spreadLane = undefined;
+        col.vx = 0;
+        // Put the column just outside body collision (~1.6u off center) but inside SIPHON_AUTO_RANGE (2.0u from its box edge)
+        col.x = -1.6;
+        col.z = d0.z - 2.6;
+        const view = teamAiView(state, 0);
+        assert.equal(view.fighters[1].warriorId, 'sun', 'Target view sees enemy Sun');
+        const trace = { want: 0 };
+        const inp = computeTeacherLabel(view, 0, trace);
+        assert.ok(trace.want > 0.8 && inp.moveX > 0, `Reserving Siphon for Sunray: steers away (+x) from Hellfire column (want=${trace.want}, moveX=${inp.moveX})`);
+
+        // Control: when Sun's Sunray is far off cooldown, Demzo does not need siphonBerth and stays/tracks toward Sun (-x)
+        sun.ultCooldown = 99;
+        const ctrlTrace = { want: 0 };
+        computeTeacherLabel(teamAiView(state, 0), 0, ctrlTrace);
+        assert.ok(ctrlTrace.want < trace.want - 0.5, `Control (no Sunray reserve): no siphonBerth push right (ctrl=${ctrlTrace.want}, reserve=${trace.want})`);
       }
     },
   ],

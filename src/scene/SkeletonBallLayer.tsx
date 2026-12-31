@@ -8,6 +8,7 @@ import { gameSettings } from '../game/settings';
 import { emptyMiniSkeletonJoints, storeMiniSkeletonJoint, type MiniSkeletonJoints } from './miniSkeletonJoints';
 import { MiniSkeletonModel } from './miniSkeletonModel';
 import { BALL_R, ProjectileCore } from './projectileVisuals';
+import { applyReflectTint, REFLECT_PALETTES } from './reflectVisuals';
 import {
   drawRequiemBoostFx,
   drawSpectralSkeleton,
@@ -119,6 +120,7 @@ interface BallSlot {
   roll: Group | null;
   variants: (Group | null)[];
   shell: Mesh | null;
+  shellMat: MeshBasicMaterial | null;
   flash: Mesh | null;
   flashMat: MeshBasicMaterial | null;
   rider: Group | null;
@@ -148,6 +150,7 @@ function emptySlot(): BallSlot {
     roll: null,
     variants: [null, null],
     shell: null,
+    shellMat: null,
     flash: null,
     flashMat: null,
     rider: null,
@@ -533,7 +536,8 @@ export function SkeletonBallLayer({
     // Up on its knock-back arc (0 on the turf): ball, rider and trails ride it, the shadow stays below
     const lift = v.lift;
 
-    // The ball: rolled (world-space quaternion from the tracker), in Skelly Belly's team colors
+    // The ball: rolled (world-space quaternion from the tracker), tinted to the latest parrier when reflected
+    const reflectPal = v.reflectedBy ? REFLECT_PALETTES[v.reflectedBy] : null;
     if (slot.roll) {
       slot.roll.visible = !shattering;
       slot.roll.position.set(0, r + lift, 0);
@@ -542,19 +546,39 @@ export function SkeletonBallLayer({
     }
     for (let k = 0; k < slot.variants.length; k++) {
       const variant = slot.variants[k];
-      if (variant) variant.visible = k === v.team;
+      if (!variant) continue;
+      const active = k === v.team;
+      variant.visible = active;
+      if (active) applyReflectTint(variant, v.reflectedBy);
     }
     if (slot.shell) {
       slot.shell.visible = !shattering;
       slot.shell.position.set(0, r + lift, 0);
       slot.shell.scale.setScalar(r);
     }
+    if (slot.shellMat) {
+      if (reflectPal) {
+        slot.shellMat.color.copy(reflectPal.shell);
+        slot.shellMat.opacity = 0.28;
+      } else {
+        slot.shellMat.color.copy(SHELL_COLOR);
+        slot.shellMat.opacity = 0.16;
+      }
+    }
     if (slot.shadow && slot.shadowMat) {
       slot.shadow.visible = !shattering;
       // A smaller shadow the higher it flies
       slot.shadow.scale.setScalar(r * (1 - Math.min(0.45, lift * 0.3)));
     }
-    if (slot.ring) slot.ring.visible = false;
+    if (slot.ring && slot.ringMat) {
+      const showRing = reflectPal !== null && !shattering;
+      slot.ring.visible = showRing;
+      if (showRing) {
+        slot.ring.scale.setScalar((r * 1.48) / 0.34);
+        slot.ringMat.color.copy(reflectPal.ring);
+        slot.ringMat.opacity = 0.85;
+      }
+    }
     // Caught and shrinking in a Solar Wind: the ball smoulders, hotter the smaller it gets (r already
     // follows its shrunk hitbox), until the wind burns it away and its rider pops out
     const heat = shattering ? 0 : v.heat;
@@ -572,7 +596,7 @@ export function SkeletonBallLayer({
         const k = v.flickAgo / FLICK_FLASH_SEC;
         slot.flash.position.set(0, r + lift, 0);
         slot.flash.scale.setScalar(r * (1.5 + (1 - k) * 0.9));
-        slot.flashMat.color.copy(FLARE_FLICK);
+        slot.flashMat.color.copy(reflectPal ? reflectPal.flare : FLARE_FLICK);
         slot.flashMat.opacity = 0.55 * (1 - k);
       }
     }
@@ -665,8 +689,9 @@ export function SkeletonBallLayer({
       if (!echo.visible) continue;
       echo.position.set(-v.dirX * lag, r + lift, -v.dirZ * lag);
       echo.scale.setScalar(r * (0.95 - k * 0.12));
-      // Requiem-boosted, the trail turns the shared Requiem teal; burning, it turns to smoke
-      if (boosted) mat.color.copy(k % 2 === 0 ? REQUIEM_BOOST_GLOW_HOT : REQUIEM_BOOST_GLOW);
+      // Reflected shots shift echoes into the parrier's palette; Requiem-boosted uses teal; burning turns to smoke
+      if (reflectPal) mat.color.copy(k % 2 === 0 ? reflectPal.trailHot : reflectPal.trailPrimary);
+      else if (boosted) mat.color.copy(k % 2 === 0 ? REQUIEM_BOOST_GLOW_HOT : REQUIEM_BOOST_GLOW);
       else mat.color.copy(k % 2 === 0 ? tc.light : tc.glow);
       mat.color.lerp(SMOKE, Math.min(1, heat * 1.4));
     }
@@ -688,8 +713,11 @@ export function SkeletonBallLayer({
       );
       fleck.rotation.set(a * 9, a * 7 + k, 0);
       fleck.scale.setScalar(0.034 + hash01(cycle, k + 3) * 0.028);
-      // Burning, the pink flecks turn to embers
-      mat.color.copy(FLECK_BASE[k % FLECK_BASE.length]).lerp(EMBERS[k % EMBERS.length], Math.min(1, heat * 1.6));
+      // Reflected shifts flecks into the parrier palette; burning turns them to embers
+      const baseFleck = reflectPal
+        ? (k % 2 === 0 ? reflectPal.trailHot : reflectPal.trailPrimary)
+        : FLECK_BASE[k % FLECK_BASE.length];
+      mat.color.copy(baseFleck).lerp(EMBERS[k % EMBERS.length], Math.min(1, heat * 1.6));
       mat.opacity = 0.85 * (1 - a / FLECK_LIFE_SEC);
     }
     for (let k = 0; k < WISP_COUNT; k++) {
@@ -901,7 +929,15 @@ export function SkeletonBallLayer({
             }}
           >
             <sphereGeometry args={[1.28, 18, 14]} />
-            <meshBasicMaterial color="#fdf2f8" transparent opacity={0.16} depthWrite={false} />
+            <meshBasicMaterial
+              ref={(el) => {
+                slots.current[si].shellMat = el;
+              }}
+              color="#fdf2f8"
+              transparent
+              opacity={0.16}
+              depthWrite={false}
+            />
           </mesh>
 
           {/* Flick flare, or its smoulder in a Solar Wind (colored per frame) */}

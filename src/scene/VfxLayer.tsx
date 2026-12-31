@@ -585,13 +585,12 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'tentacle_deflect': {
-            // Splashy flash at the exact contact point on Flick's C: cyan for a batted attack,
-            // gold-cyan for a shoved Sunray, with a few ink droplets flung off the tentacle
-            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.35, 1.9, 0.26, '#22d3ee');
-            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 1.3, 0.2, ev.kind === 'sunray' ? '#ffd23f' : '#ffffff');
+            // Splashy inky purple/magenta flash at the exact contact point on Flick's C
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.35, 1.9, 0.26, '#d946ef');
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 1.3, 0.2, ev.kind === 'sunray' ? '#ffd23f' : '#f5d0fe');
             if (!lessAnim) {
-              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 14, 3.0, 6.0, 3.6, 0.13, 0.42, ['#22d3ee', '#5ccf6a', '#a5f3fc', '#ffffff']);
-              if (ev.segment) spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 5, 1.2, 2.6, 2.2, 0.08, 0.5, ['#1e1b3a', '#312e81', '#0f172a']);
+              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 14, 3.0, 6.0, 3.6, 0.13, 0.42, ['#d946ef', '#9333ea', '#f0abfc', '#ffffff']);
+              if (ev.segment) spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 5, 1.2, 2.6, 2.2, 0.08, 0.5, ['#3b0764', '#581c87', '#1e0533']);
             }
             break;
           }

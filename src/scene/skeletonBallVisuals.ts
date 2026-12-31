@@ -19,7 +19,7 @@
  * tracker). Three.js-free on purpose, so it runs headless: SkeletonBallLayer copies the numbers onto
  * meshes, SkellyLayer plays the drop-off and the cracked ball's touchdown.
  */
-import type { FighterState, MatchStatus, Projectile, Skeleton, SkeletonBallBounce, SkullMarker, Team } from '../engine/types';
+import type { FighterState, MatchStatus, Projectile, ReflectSource, Skeleton, SkeletonBallBounce, SkullMarker, Team } from '../engine/types';
 import { SKELLY_BALL_RADIUS } from '../engine/warriors/constants/skelly_belly_skills';
 import { createRequiemGlow, requiemShotGlow, stepRequiemFade, type RequiemGlow } from './requiemBoostVisuals';
 
@@ -107,6 +107,8 @@ export interface SkeletonBallVisual {
   team: Team;
   /** True while a reflect (Flick) has it flying for the other side */
   reflected: boolean;
+  /** Latest parrier that reflected this ball (`'aegis'` or `'flick'`), or `null` when unreflected */
+  reflectedBy: ReflectSource | null;
   /** Sim position at the last sync (on its knock-back arc: where along it, over the ground) */
   x: number;
   z: number;
@@ -427,6 +429,7 @@ export class SkeletonBallVisualTracker {
     v.id = proj.id;
     v.team = proj.skeletonTeam ?? proj.ownerTeam;
     v.reflected = proj.ownerTeam !== v.team;
+    v.reflectedBy = proj.reflectedBy ?? null;
     v.x = proj.x;
     v.z = proj.z;
     v.lift = 0;
@@ -485,6 +488,7 @@ export class SkeletonBallVisualTracker {
     v.heading = turnToward(v.heading, Math.atan2(v.dirX, v.dirZ), RIDER_TURN_RAD_PER_SEC * Math.max(0, dt));
     v.team = proj.skeletonTeam ?? proj.ownerTeam;
     v.reflected = proj.ownerTeam !== v.team;
+    v.reflectedBy = proj.reflectedBy ?? null;
     v.age = proj.age;
     v.flickAgo = proj.flickedAt !== undefined ? Math.max(0, proj.age - proj.flickedAt) : Infinity;
     this.readRequiem(v, proj, dt);
@@ -557,6 +561,7 @@ export class SkeletonBallVisualTracker {
     v.id = b.ballId;
     v.team = b.team;
     v.reflected = false;
+    v.reflectedBy = null;
     v.x = b.fromX;
     v.z = b.fromZ;
     v.lift = 0;

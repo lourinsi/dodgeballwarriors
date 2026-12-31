@@ -9,6 +9,8 @@ import {
   type Mesh,
   type MeshBasicMaterial,
   type MeshStandardMaterial,
+  type Sprite,
+  type SpriteMaterial,
 } from 'three';
 import {
   FIGHTER_RADIUS,
@@ -43,6 +45,14 @@ import {
   ProjectileAura,
   ProjectileCore,
 } from './projectileVisuals';
+import {
+  applyReflectTint,
+  createParrierBadgeTexture,
+  isLargeReflectedHazard,
+  paintReflectedSwordFade,
+  REFLECT_PALETTES,
+  shouldShowParrierBadge,
+} from './reflectVisuals';
 import {
   drawRequiemBoostFx,
   drawSpectralSkeleton,
@@ -105,52 +115,7 @@ const REVEAL_FLASH_SEC = 0.26;
 const SWORD_MODEL_RADIUS = 0.52;
 /** Final expiration fade-out window for a planted GK Sword (opacity, scale, emissive dissolve) */
 const SWORD_FADE_WINDOW_SEC = 0.45;
-
-interface SwordMatEntry {
-  mat: MeshStandardMaterial;
-  baseEmissive: number;
-}
-
-const swordMatCache = new WeakMap<Group, SwordMatEntry[]>();
-
-function getSwordMaterials(group: Group): SwordMatEntry[] {
-  let cached = swordMatCache.get(group);
-  if (!cached) {
-    cached = [];
-    group.traverse((obj) => {
-      const mesh = obj as Mesh;
-      if (!mesh.isMesh) return;
-      const mat = mesh.material as MeshStandardMaterial | undefined;
-      if (mat && mat.isMeshStandardMaterial) {
-        // Keep transparent enabled upfront so paintSwordFade never toggles transparent/needsUpdate
-        // mid-frame (which would trigger a synchronous WebGL shader recompilation).
-        if (!mat.transparent) {
-          mat.transparent = true;
-          mat.needsUpdate = true;
-        }
-        cached!.push({ mat, baseEmissive: mat.emissiveIntensity });
-      }
-    });
-    swordMatCache.set(group, cached);
-  }
-  return cached;
-}
-
-function paintSwordFade(group: Group, fadeFrac: number): void {
-  const entries = getSwordMaterials(group);
-  const fading = fadeFrac < 0.999;
-  const eased = fadeFrac * fadeFrac * (3 - 2 * fadeFrac);
-  for (let i = 0; i < entries.length; i++) {
-    const { mat, baseEmissive } = entries[i];
-    if (fading) {
-      mat.opacity = eased;
-      mat.emissiveIntensity = (baseEmissive + (1 - fadeFrac) * 1.6) * eased;
-    } else {
-      mat.opacity = 1;
-      mat.emissiveIntensity = baseEmissive;
-    }
-  }
-}
+const SWORD_HAZARD_GOLD = new Color('#ffd54a');
 // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted):
 // /** Homing Ball "!" warning: height above the ball's ground point, and how fast it pops in */
 // const ALERT_Y = 1.55;
@@ -505,13 +470,23 @@ export function ProjectilesLayer({
   const shotsRef = useRef<Projectile[]>([]);
 
   const yarnPatchTexture = useMemo(() => createStickyYarnPatchTexture(), []);
+  const aegisBadgeTex = useMemo(() => createParrierBadgeTexture('aegis'), []);
+  const flickBadgeTex = useMemo(() => createParrierBadgeTexture('flick'), []);
   useEffect(() => () => {
     yarnPatchTexture?.dispose();
-  }, [yarnPatchTexture]);
+    aegisBadgeTex?.dispose();
+    flickBadgeTex?.dispose();
+  }, [yarnPatchTexture, aegisBadgeTex, flickBadgeTex]);
 
   const rootRefs = useRef<(Group | null)[]>([]);
   const shadowRefs = useRef<(Mesh | null)[]>([]);
   const shadowMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
+  const reflectRingRefs = useRef<(Mesh | null)[]>([]);
+  const reflectRingMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
+  const reflectPadRefs = useRef<(Mesh | null)[]>([]);
+  const reflectPadMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
+  const parrierBadgeRefs = useRef<(Sprite | null)[]>([]);
+  const parrierBadgeMatRefs = useRef<(SpriteMaterial | null)[]>([]);
   const elevatedRefs = useRef<(Group | null)[]>([]);
   const variantRefs = useRef<(Group | null)[][]>(makeGrid(MAX_RENDERED_PROJECTILES, MAX_VARIANTS, null));
   const spinRefs = useRef<(Group | null)[][]>(makeGrid(MAX_RENDERED_PROJECTILES, MAX_VARIANTS, null));
@@ -617,7 +592,9 @@ export function ProjectilesLayer({
       const sizeRatio = proj.radius / STANDARD_ATTACK_RADIUS;
       const noSpin = NON_SPINNING_VISUALS.has(proj.visualType) || stuck || stuckWall;
 
-      // Planted Sacred Sword: pulsing golden hazard ring for its time on the ground
+      // Planted Sacred Sword: pulsing hazard ring for its time on the ground (flips palette if reflected)
+      const reflectSource = proj.reflectedBy ?? null;
+      const reflectPal = reflectSource ? REFLECT_PALETTES[reflectSource] : null;
       const hazard = hazardRefs.current[i];
       const hazardMat = hazardMatRefs.current[i];
       if (hazard && hazardMat) {
@@ -627,6 +604,7 @@ export function ProjectilesLayer({
           const pulse = 1 + Math.sin(proj.age * 9) * 0.06;
           const grow = Math.min(1, (GK_SWORD_GROUND_SEC - left) / 0.15);
           hazard.scale.setScalar((proj.radius + FIGHTER_RADIUS) * pulse * (0.4 + grow * 0.6) * (0.55 + 0.45 * swordFadeEased));
+          hazardMat.color.copy(reflectPal ? reflectPal.ring : SWORD_HAZARD_GOLD);
           hazardMat.opacity = 0.75 * swordFadeEased;
         }
       }
@@ -647,6 +625,43 @@ export function ProjectilesLayer({
         const wide = proj.halfWidth !== undefined ? proj.halfWidth / proj.radius : 1;
         shadow.scale.set(s * wide, s, 1);
         shadowMat.opacity = 0.38 * s * swordFadeEased;
+      }
+
+      // Reflected projectile/hazard ground ownership indicator (bold floor pad + thick ring on large hazards like Hellfire)
+      const reflectRing = reflectRingRefs.current[i];
+      const reflectRingMat = reflectRingMatRefs.current[i];
+      const reflectPad = reflectPadRefs.current[i];
+      const reflectPadMat = reflectPadMatRefs.current[i];
+      const showGroundRing = reflectPal !== null && !hidden && !stuck && !stuckWall;
+      if (reflectRing && reflectRingMat) {
+        reflectRing.visible = showGroundRing;
+        if (showGroundRing) {
+          const largeHazard = isLargeReflectedHazard(proj);
+          const pulse = lessAnim ? 1 : 1 + Math.sin(proj.age * 11 + i) * (largeHazard ? 0.06 : 0.04);
+          const rx =
+            proj.halfWidth !== undefined
+              ? Math.max(proj.halfWidth * (largeHazard ? 1.38 : 1.18), proj.radius * 0.75) * pulse
+              : Math.max(proj.radius * 1.42, STANDARD_ATTACK_RADIUS * 1.2) * pulse;
+          const rz =
+            proj.halfWidth !== undefined
+              ? proj.radius * (largeHazard ? 1.16 : 1.25) * pulse
+              : rx;
+          reflectRing.scale.set(rx, rz, 1);
+          reflectRingMat.color.copy(reflectPal.ring);
+          reflectRingMat.opacity = largeHazard ? 0.92 : 0.78;
+          if (reflectPad && reflectPadMat) {
+            reflectPad.visible = largeHazard;
+            if (largeHazard) {
+              reflectPad.scale.set(rx * 0.96, rz * 0.96, 1);
+              reflectPadMat.color.copy(reflectPal.floorWash);
+              reflectPadMat.opacity = 0.34 + (lessAnim ? 0 : Math.sin(proj.age * 9 + i) * 0.06);
+            }
+          }
+        } else if (reflectPad) {
+          reflectPad.visible = false;
+        }
+      } else if (reflectPad) {
+        reflectPad.visible = false;
       }
 
       // Flicked by Hentopius: a pop + frantic tumble + cyan flare right after the flick
@@ -711,6 +726,34 @@ export function ProjectilesLayer({
       const burning = proj.windShrinkTimer !== undefined && (proj.sizeMult ?? 1) < 0.999;
       const heat = burning ? Math.min(1, (1 - (proj.sizeMult ?? 1)) / 0.6) : 0;
 
+      // Floating parrier badge on reflected ultimates and lingering hazards only (never on fast Q balls)
+      const badge = parrierBadgeRefs.current[i];
+      const badgeMat = parrierBadgeMatRefs.current[i];
+      if (badge && badgeMat) {
+        const showBadge = reflectSource !== null && !hidden && shouldShowParrierBadge(proj);
+        const tex = reflectSource === 'aegis' ? aegisBadgeTex : reflectSource === 'flick' ? flickBadgeTex : null;
+        if (showBadge && tex) {
+          if (badgeMat.map !== tex) {
+            badgeMat.map = tex;
+            badgeMat.needsUpdate = true;
+          }
+          const baseY =
+            proj.visualType === 'demzo_hellfire'
+              ? (proj.radius / HELLFIRE_MODEL_HALF_DEPTH) * 2.95 + 0.45
+              : stuck
+                ? 1.55
+                : elevatedY + proj.radius * 1.6 + 0.55;
+          const bob = lessAnim ? 0 : Math.sin(proj.age * 6.5 + i) * 0.08;
+          const badgeSize = proj.visualType === 'demzo_hellfire' ? 0.88 : 0.68;
+          badge.visible = true;
+          badge.position.set(0, baseY + bob, 0);
+          badge.scale.set(badgeSize, badgeSize, 1);
+          badgeMat.opacity = stuck ? 0.95 * swordFadeEased : 0.96;
+        } else {
+          badge.visible = false;
+        }
+      }
+
       const flare = flareRefs.current[i];
       const flareMat = flareMatRefs.current[i];
       if (flare && flareMat) {
@@ -718,7 +761,7 @@ export function ProjectilesLayer({
         const shimmer = vanishAge >= 0 && vanishAge < VANISH_SHIMMER_SEC;
         const counterOrb = proj.isCounterOrb === true;
         // (Homing Ball, now retired, flared too: `homing || flickGlow || ...`)
-        flare.visible = !catToy && (flickGlow || shimmer || revealPop > 0 || burning || counterOrb);
+        flare.visible = (flickGlow && (!catToy || reflectPal !== null)) || (!catToy && (shimmer || revealPop > 0 || burning || counterOrb));
         if (burning) {
           const flicker = lessAnim ? 0 : Math.sin(proj.age * 37 + i) * 0.5 + Math.sin(proj.age * 61) * 0.5;
           flare.scale.setScalar(1.25 + heat * 0.45 + flicker * 0.08);
@@ -743,7 +786,7 @@ export function ProjectilesLayer({
         //   flareMat.opacity = 0.35 + Math.sin(proj.age * 42) * 0.12;
         } else if (flickGlow) {
           flare.scale.setScalar(1.5 + flickPop * 1.2);
-          flareMat.color.copy(FLARE_FLICK);
+          flareMat.color.copy(reflectPal ? reflectPal.flare : FLARE_FLICK);
           flareMat.opacity = 0.55 * (1 - flickAge / 0.55);
         } else if (counterOrb) {
           // Bright solar rim flash for 'sunray_q' orbs; scorched amber-crimson ember rim for Burnt Solar Orbs
@@ -822,6 +865,7 @@ export function ProjectilesLayer({
           variant.visible = active && !hidden;
           // Variants are authored for their own team's travel direction; flip deflected balls
           if (active) {
+            applyReflectTint(variant, reflectSource);
             const natural = variants[v].team === 0 ? -1 : 1;
             // The Volt Ball, Sun's curveball counter-orbs, and their shrapnel align along live velocity
             variant.rotation.y =
@@ -835,7 +879,7 @@ export function ProjectilesLayer({
         const spin = spinRefs.current[i][v];
         if (!active || !spin) continue;
         if (sword) {
-          paintSwordFade(spin, swordFadeFrac);
+          if (variant) paintReflectedSwordFade(variant, swordFadeFrac);
           if (stuck) {
             // Planted point-down, with a faint holy quiver and final expiration fade-out
             spin.rotation.set(Math.PI, Math.sin(proj.age * 30) * 0.03 * swordFadeEased, 0);
@@ -914,8 +958,8 @@ export function ProjectilesLayer({
           gMesh.visible = false;
           continue;
         }
-        // A cat toy draws no trail of its own, but a Requiem-boosted one trails teal like any boosted shot
-        if (lessAnim || noSpin || hidden || (catToy && !boosted) || proj.age < lagSec * 0.65) {
+        // A cat toy draws no trail of its own, unless Requiem-boosted or reflected by Aegis/Flick
+        if (lessAnim || noSpin || hidden || (catToy && !boosted && reflectPal === null) || proj.age < lagSec * 0.65) {
           gMesh.visible = false;
           continue;
         }
@@ -937,37 +981,41 @@ export function ProjectilesLayer({
         const lagProg = Math.min(1, Math.max(0, proj.age - lagSec) / NOMINAL_FLIGHT_SEC);
         gMesh.visible = true;
         gMesh.position.set(-proj.vx * lagSec, proj.y + Math.sin(lagProg * Math.PI) * 0.36, -proj.vz * lagSec);
-        // Requiem-boosted: the trail turns the shared Requiem teal (it also runs longer: it lags by velocity)
+        // Reflected shots shift trail into the parrier's palette (holy gold for Aegis, dark purple / magenta for Flick)
         gMat.color.copy(
-          boosted
+          reflectPal
             ? g % 2 === 0
-              ? REQUIEM_BOOST_GLOW
-              : REQUIEM_BOOST_GLOW_HOT
-            : volt
+              ? reflectPal.trailHot
+              : reflectPal.trailPrimary
+            : boosted
               ? g % 2 === 0
-                ? VOLT_TRAIL_GOLD
-                : VOLT_TRAIL_HOT
-              : fusedOrb
-                ? g === 0
-                  ? FUSED_ORB_TRAIL_HOT
-                  : g === 1
-                    ? FUSED_ORB_TRAIL_GOLD
-                    : g === 2
-                      ? FUSED_ORB_TRAIL_MAGMA
-                      : FUSED_ORB_TRAIL_OBSIDIAN
-              : burntOrb
-                ? g === 0
-                  ? BURNT_ORB_TRAIL_EMBER
-                  : g === 1
-                    ? BURNT_ORB_TRAIL_CRIMSON
-                    : BURNT_ORB_TRAIL_ASH
-                : counterOrb
-                  ? g % 2 === 0
-                    ? COUNTER_ORB_TRAIL_HOT
-                    : COUNTER_ORB_TRAIL_GOLD
-                  : g % 2 === 0
-                    ? tc.glow
-                    : tc.light,
+                ? REQUIEM_BOOST_GLOW
+                : REQUIEM_BOOST_GLOW_HOT
+              : volt
+                ? g % 2 === 0
+                  ? VOLT_TRAIL_GOLD
+                  : VOLT_TRAIL_HOT
+                : fusedOrb
+                  ? g === 0
+                    ? FUSED_ORB_TRAIL_HOT
+                    : g === 1
+                      ? FUSED_ORB_TRAIL_GOLD
+                      : g === 2
+                        ? FUSED_ORB_TRAIL_MAGMA
+                        : FUSED_ORB_TRAIL_OBSIDIAN
+                  : burntOrb
+                    ? g === 0
+                      ? BURNT_ORB_TRAIL_EMBER
+                      : g === 1
+                        ? BURNT_ORB_TRAIL_CRIMSON
+                        : BURNT_ORB_TRAIL_ASH
+                    : counterOrb
+                      ? g % 2 === 0
+                        ? COUNTER_ORB_TRAIL_HOT
+                        : COUNTER_ORB_TRAIL_GOLD
+                      : g % 2 === 0
+                        ? tc.glow
+                        : tc.light,
         );
         gMesh.scale.setScalar(counterOrb ? sizeRatio * 1.15 : sizeRatio);
       }
@@ -1365,6 +1413,63 @@ export function ProjectilesLayer({
               depthWrite={false}
             />
           </mesh>
+
+          {/* Bold ground pad + ring indicating reflected ownership on the court floor */}
+          <mesh
+            ref={(el) => {
+              reflectPadRefs.current[idx] = el;
+            }}
+            position={[0, 0.026, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            visible={false}
+          >
+            <circleGeometry args={[0.92, 36]} />
+            <meshBasicMaterial
+              ref={(el) => {
+                reflectPadMatRefs.current[idx] = el;
+              }}
+              color="#f59e0b"
+              transparent
+              opacity={0.34}
+              depthWrite={false}
+            />
+          </mesh>
+          <mesh
+            ref={(el) => {
+              reflectRingRefs.current[idx] = el;
+            }}
+            position={[0, 0.032, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            visible={false}
+          >
+            <ringGeometry args={[0.78, 1, 40]} />
+            <meshBasicMaterial
+              ref={(el) => {
+                reflectRingMatRefs.current[idx] = el;
+              }}
+              color="#ffd54a"
+              transparent
+              opacity={0.82}
+              depthWrite={false}
+            />
+          </mesh>
+
+          {/* Floating parrier badge for reflected ultimates and lingering hazards only */}
+          <sprite
+            ref={(el) => {
+              parrierBadgeRefs.current[idx] = el;
+            }}
+            visible={false}
+          >
+            <spriteMaterial
+              ref={(el) => {
+                parrierBadgeMatRefs.current[idx] = el;
+              }}
+              transparent
+              opacity={0.96}
+              depthWrite={false}
+            />
+          </sprite>
 
           {Array.from({ length: TRAIL_GHOST_COUNT }).map((__, gIdx) => (
             <mesh
