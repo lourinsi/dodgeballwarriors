@@ -1450,6 +1450,11 @@ export function verifySunCounterOrbs(): string {
         earlyBreak ? 1 : 2,
         earlyBreak ? 'Early broken Bone Wall spawns exactly 1 skeleton' : 'Naturally expired Bone Wall spawns exactly 2 skeletons',
       );
+      for (const s of spawned) {
+        assert.equal(s.noSkull, false, 'Bone Wall break/expiry skeleton drops a Skull Marker when dead');
+        assert.equal(s.revived, false, 'Bone Wall break/expiry skeleton is 1st-life');
+        assert.equal(Boolean(s.hunter), false, 'Bone Wall break/expiry skeleton is a regular non-hunter skeleton');
+      }
     }
   }
   report.push('Skelly 2-3u direct-hit bounce + back-wall unchanged + Bone Wall 1-vs-2 spawn');

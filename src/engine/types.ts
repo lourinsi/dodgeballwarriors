@@ -1068,7 +1068,8 @@ export interface Skeleton {
   swingTimer: number;
   /**
    * Sword hits landed so far: it crumbles once it reaches SKELETON_MAX_HITS (its Skull Marker bouncing
-   * back toward his side on its first life; taken to heaven on its second, or if it is a Bone Wall's)
+   * back toward his side on its first life, including W Bone Wall break/expiry spawns; taken to heaven on
+   * its second life or if `noSkull` is set)
    */
   hitCount: number;
   /** Cosmetic countdown after each sword swing (drives the 3D slash pose) */
@@ -1083,9 +1084,9 @@ export interface Skeleton {
    */
   hunter?: boolean;
   /**
-   * A Bone Wall's skeleton (W's, released on its break or expiry, and Requiem's pops): it never leaves a
-   * Skull Marker, whatever ends it (an enemy attack, its last sword hit crumbling it, a Divine Aegis,
-   * the far baseline), going to heaven instead
+   * A Requiem spawner pop (`updateRequiemSpawner`): it never leaves a Skull Marker, whatever ends it (an
+   * enemy attack, its last sword hit crumbling it, a Divine Aegis, etc.), going to heaven instead. W Bone
+   * Wall break/expiry spawns are regular 1st-life skeletons (`noSkull: false`) and drop Skull Markers.
    */
   noSkull: boolean;
   /** Front C-pocket slot, or queue behind a waiter; null until the melee swarm assigns it */

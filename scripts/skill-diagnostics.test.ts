@@ -166,6 +166,17 @@ function verifySkellyBelly(): string {
   const state = sim.getState();
   const quiet = () => !state.skeletons.some((s) => s.active) && state.skellyBounces.length === 0 && state.projectiles.length === 0;
 
+  // W 1 runs out, W 2 is broken: their Skeletons are killed at once, before they strike (run before
+  // Q 1 so the 3s wall expiry does not age Q 1's skull past SKULL_LIFESPAN_SEC)
+  const killAll = () => state.skeletons.forEach((s) => (s.active = false));
+  assert.ok(sim.summonBoneWall(skelly));
+  run(BONE_WALL_DURATION_SEC + 0.1);
+  killAll();
+  assert.ok(sim.summonBoneWall(skelly));
+  const wall = state.boneWalls.find((w) => w.active)!;
+  engine.hitBoneWall(wall, wall.maxHits);
+  killAll();
+
   // Q 1: the ball hits, and the Skeleton it bursts into strikes until it crumbles into a skull
   sim.spawnSkeletonBall(skelly);
   until('the ball hits', () => foe.hp < 5000);
@@ -182,31 +193,24 @@ function verifySkellyBelly(): string {
   until('the ball shatters', quiet);
   assert.equal(state.skulls.filter((s) => s.active).length, 2, 'one skull off the Skeleton, one off the wall');
 
-  // W 1 runs out, W 2 is broken: their Skeletons are killed at once, before they strike
-  const killAll = () => state.skeletons.forEach((s) => (s.active = false));
-  assert.ok(sim.summonBoneWall(skelly));
-  run(BONE_WALL_DURATION_SEC + 0.1);
-  killAll();
-  assert.ok(sim.summonBoneWall(skelly));
-  const wall = state.boneWalls.find((w) => w.active)!;
-  engine.hitBoneWall(wall, wall.maxHits);
-  killAll();
-  // W 3 is broken too, and its Skeletons get to strike
+  // W 3 is broken too, and its Skeletons get to strike and crumble into a Skull Marker
   foe.x = skelly.x;
   assert.ok(sim.summonBoneWall(skelly));
   const third = state.boneWalls.find((w) => w.active)!;
   engine.hitBoneWall(third, third.maxHits);
   const beforeWall = foe.hp;
   until('its Skeletons are gone', quiet);
+  until('the W skeleton skull has buried', () => !state.skulls.some((s) => s.active && s.state === 'transitioning'));
   const wallDamage = beforeWall - foe.hp;
   assert.equal(wallDamage, BONE_WALL_BREAK_SPAWN_SKELETONS * skeletonDamage);
 
-  // E: both skulls are revived (no wall up: nothing else is raised); then one pop out of a standing wall
+  // E: all 3 skulls (Q hit, Q backwall, W break crumble) are revived; then one pop out of a standing wall
+  const expectedSkulls = 2 + BONE_WALL_BREAK_SPAWN_SKELETONS;
   const skulls = state.skulls.filter((s) => s.active && s.state === 'skull').length;
-  assert.equal(skulls, 2);
+  assert.equal(skulls, expectedSkulls);
   const beforeRequiem = foe.hp;
   step(E);
-  until('both skulls are up again', () => !state.skulls.some((s) => s.active));
+  until('all skulls are up again', () => !state.skulls.some((s) => s.active));
   until('the revived Skeletons are gone', quiet);
   const revivedDamage = beforeRequiem - foe.hp;
   assert.ok(revivedDamage > 0, 'they struck');
@@ -221,23 +225,23 @@ function verifySkellyBelly(): string {
   assert.equal(slots.q.shotsHit, 1, 'main table: the ball and its Skeleton are one hit');
   assert.deepEqual([diag.ballHits, diag.ballDamage], [1, SKELLY_BALL_DAMAGE], 'the ball itself');
   assert.deepEqual([diag.ballSkeletons, diag.ballSkeletonsHit, diag.ballSkeletonDamage], [1, 1, skeletonDamage], 'its Skeleton');
-  assert.deepEqual([diag.onHitSkeletons, diag.backWallSkulls, diag.skulls], [1, 1, 2], 'on-hit vs back wall');
+  assert.deepEqual([diag.onHitSkeletons, diag.backWallSkulls, diag.skulls], [1, 1, expectedSkulls], 'on-hit vs back wall + W skull');
   assert.deepEqual([diag.wallsExpired, diag.wallsBroken], [1, 2]);
   const expectedWallSkels = BONE_WALL_EXPIRE_SPAWN_SKELETONS + 2 * BONE_WALL_BREAK_SPAWN_SKELETONS;
   assert.deepEqual(
     [diag.wallSkeletons, diag.wallSkeletonsHit, diag.wallSkeletonDamage],
     [expectedWallSkels, BONE_WALL_BREAK_SPAWN_SKELETONS, wallDamage],
   );
-  assert.deepEqual([diag.revivedSkeletons, diag.revivedSkeletonDamage], [2, revivedDamage]);
+  assert.deepEqual([diag.revivedSkeletons, diag.revivedSkeletonDamage], [expectedSkulls, revivedDamage]);
   assert.ok(diag.poppedSkeletons >= 1, 'a pop is no revive');
   assert.equal(diag.ballDamage + diag.ballSkeletonDamage, slots.q.damage, 'Q adds up');
   assert.equal(diag.wallSkeletonDamage, slots.w.damage, 'W adds up');
   assert.equal(diag.revivedSkeletonDamage + diag.poppedSkeletonDamage, slots.e.damage, 'E adds up');
   assert.deepEqual(
     ['BALL-HIT%', 'QSK-HIT%', 'BW-BRK%', 'WSK-HIT%', 'SKULL/G'].map((name) => cell('skelly_belly', name, n)),
-    ['50%', '100%', '67%', '25%', '2.0'],
+    ['50%', '100%', '67%', '25%', `${expectedSkulls.toFixed(1)}`],
   );
-  return `ball ${diag.ballDamage} + Skeleton ${diag.ballSkeletonDamage}, walls 2 broken / 1 expired, 2 skulls revived, ${diag.poppedSkeletons} popped`;
+  return `ball ${diag.ballDamage} + Skeleton ${diag.ballSkeletonDamage}, walls 2 broken / 1 expired, ${expectedSkulls} skulls revived, ${diag.poppedSkeletons} popped`;
 }
 
 function verifyDemzo(): string {

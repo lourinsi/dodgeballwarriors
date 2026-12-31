@@ -61,7 +61,7 @@ import {
   TENTACLE_SWEEP_SEC,
   TENTACLE_WHIP_APEX_SEC,
 } from '../src/engine/warriors/constants/hentopius_skills';
-import { BONE_WALL_HALF_WIDTH, SKULL_TRANSITION_SEC } from '../src/engine/warriors/constants/skelly_belly_skills';
+import { BONE_WALL_HALF_WIDTH, SKULL_MAX_PER_TEAM, SKULL_TRANSITION_SEC } from '../src/engine/warriors/constants/skelly_belly_skills';
 import { SOLAR_WIND_BURN_SIZE, SOLAR_WIND_RADIUS, SOLAR_WIND_SHRINK_MULT } from '../src/engine/warriors/constants/sun_skills';
 import {
   WITCH_RITUAL_DRAIN_HP,
@@ -1280,7 +1280,8 @@ export const AI_REGRESSIONS: readonly Check[] = [
       const calls = (wOn: boolean, wCooldown: number): boolean => {
         const { sim, state, f } = rig(['skelly_belly', 'cat']);
         sim.setSkillEnabled(0, 'w', wOn);
-        const skulls = Array.from({ length: REQUIEM_ARMY_SKULLS }, (_, k) => privates(sim).spawnSkullMarker(0, -2 + k * 0.5, 2));
+        const skullCount = Math.min(REQUIEM_ARMY_SKULLS, SKULL_MAX_PER_TEAM);
+        const skulls = Array.from({ length: skullCount }, (_, k) => privates(sim).spawnSkullMarker(0, -2 + k * 0.5, 2));
         for (let t = 0; t <= SKULL_TRANSITION_SEC / DT; t++) step(sim);
         for (const skull of skulls) skull!.lifeTimer = 0.5;
         state.tick = 600;

@@ -10,12 +10,13 @@ export const SKELLY_BASE_MOVE_SPEED = FIGHTER_MOVE_SPEED;
 
 /**
  * Passive — Skull Markers & Heaven Ascension + pre-allocated per-team entity pool capacities.
- * A Q skeleton gets one second life: the first time it dies, killed by an enemy attack or crumbling once
- * it has landed its last sword hit (SKELETON_MAX_HITS, on a fighter, a Mr. Eyeball or a Bone Wall), it
- * leaves a persistent Skull Marker for Requiem to raise, popped back SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX
- * toward his own side and up to SKULL_BOUNCE_LATERAL_SPREAD to either side of where it fell (every skull
- * drop bounces; a back-wall shatter's further). A Bone Wall's skeletons never leave one (Skeleton.noSkull):
- * the one its break or expiry spawns (W) and the ones it pops under Requiem are taken to heaven however
+ * A 1st-life skeleton (from Q Skeleton Ball, W Bone Wall break/expiry, or a Requiem-boosted shot payout)
+ * gets one second life: the first time it dies, killed by an enemy attack or crumbling once it has landed
+ * its last sword hit (SKELETON_MAX_HITS, on a fighter, a Mr. Eyeball or a Bone Wall), it leaves a
+ * persistent Skull Marker for Requiem to raise, popped back SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX toward his
+ * own side and up to SKULL_BOUNCE_LATERAL_SPREAD to either side of where it fell (every skull drop bounces;
+ * a back-wall shatter's further). Requiem spawner pops never leave one (Skeleton.noSkull, revived: true):
+ * the ones a standing Bone Wall (or 2v2 spawner) pops under Requiem are hunters taken to heaven however
  * they end. A raised skeleton (revived from a skull, or
  * popped by a Bone Wall under Requiem) hunts: it walks straight at its target, never walks off, and lets
  * go only to chase again; when it dies or crumbles it is taken to heaven (no skull). Straight to heaven
@@ -28,9 +29,8 @@ export const SKELLY_BASE_MOVE_SPEED = FIGHTER_MOVE_SPEED;
  */
 export const SKELETON_MAX_PER_TEAM = 20;
 /**
- * At most this many Skull Markers (dead skeletons) lie on the field per team: one more and the skull
- * nearest his own baseline (deepest in his half, by court length only; the new one included) flies to
- * heaven to make room
+ * At most this many Skull Markers (dead skeletons) lie on the field per team: one more and the oldest
+ * skull (closest to its lifespan timer) flies to heaven to make room
  */
 export const SKULL_MAX_PER_TEAM = 10;
 /** Skull lifecycle: 0.5s burying transition (blocks revive & Hellfire burn), then SKULL_BURN_SEC of continuous Hellfire burn to Cremated */
@@ -41,7 +41,7 @@ export const SKULL_RADIUS = 0.25;
  * A Skull Marker stays revivable this long once its burying transition ends; unrevived by then it is
  * taken to heaven (Heaven Ascension, not Cremated). Hellfire burning it first still cremates it.
  */
-export const SKULL_LIFESPAN_SEC = 12.0;
+export const SKULL_LIFESPAN_SEC = 10.0;
 /** The last this-many seconds of a skull's lifespan: it crackles and shakes as a warning (render only) */
 export const SKULL_WARNING_SEC = 3.0;
 /** One crackle-and-shake pulse this often through the warning (at 3s, 2s and 1s left) */
@@ -91,11 +91,11 @@ export const SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX = 5.0;
  * Every bounce but the back-wall shatter's, drawn the same way (uniform between MIN and
  * MAX, seeded): a Skeleton Ball knocked back off an unblocked hit before its Skeleton (a fighter, a
  * Bone Wall, a Mr. Eyeball; see above), straight back down its lane against its travel with no
- * scatter; a first-life Q skeleton's Skull Marker, killed or crumbling, popped this far back toward
- * his own side from where it stood; and a side-wall shatter's Skull Marker, popped this far back along
- * the court against the ball's travel from where it broke (both skulls scattered up to
- * SKULL_BOUNCE_LATERAL_SPREAD, flying and burying as above). All are kept between the baselines,
- * flying there at SKELLY_BALL_SPEED.
+ * scatter; a first-life skeleton's Skull Marker (Q, W Bone Wall break/expiry, or Requiem-boosted shot),
+ * killed or crumbling, popped this far back toward his own side from where it stood; and a side-wall
+ * shatter's Skull Marker, popped this far back along the court against the ball's travel from where it
+ * broke (both skulls scattered up to SKULL_BOUNCE_LATERAL_SPREAD, flying and burying as above). All are
+ * kept between the baselines, flying there at SKELLY_BALL_SPEED.
  */
 export const SKELLY_NON_BACKWALL_BOUNCE_MIN = 2.0;
 export const SKELLY_NON_BACKWALL_BOUNCE_MAX = 3.0;
@@ -143,11 +143,12 @@ export const SKELETON_HP = 1;
 export const SKELETON_DAMAGE = 5;
 export const SKELETON_SWING_SEC = 1.0;
 /**
- * Sword hits a skeleton lands before it crumbles (it dies the moment its last swing connects). On a Q
- * skeleton's first life its Skull Marker bounces SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along
- * the court toward his own side, as when it is killed (seeded, up to SKULL_BOUNCE_LATERAL_SPREAD to
- * either side, kept between the baselines; flying at SKELLY_BALL_SPEED, then burying where it lands); on
- * its second, or a Bone Wall's skeleton, it is taken to heaven
+ * Sword hits a skeleton lands before it crumbles (it dies the moment its last swing connects). On a 1st-life
+ * skeleton (Q, W Bone Wall break/expiry, or Requiem-boosted shot) its Skull Marker bounces
+ * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX back along the court toward his own side, as when it is killed
+ * (seeded, up to SKULL_BOUNCE_LATERAL_SPREAD to either side, kept between the baselines; flying at
+ * SKELLY_BALL_SPEED, then burying where it lands); on its second life (`revived`) or a Requiem spawner
+ * pop (`noSkull`), it is taken to heaven
  */
 export const SKELETON_MAX_HITS = 2;
 export const SKELETON_FIRST_SWING_SEC = 0.5;
@@ -197,10 +198,11 @@ export const BONE_WALL_MAX_HITS = 1;
 /** Extra Bone Wall hits in a 2v2 (Auto or Classic); none in a 1v1 */
 export const BONE_WALL_HITS_BONUS = 0;
 /**
- * Skeletons a breaking or expiring Bone Wall spawns: W-credited and marching forward like a Q one (its
- * HP and SKELETON_MAX_HITS, counted toward the cap, latching the enemy fighter first), but it never
- * leaves a Skull Marker: killed, crumbled, touched by a Divine Aegis or past the far baseline, it is
- * taken to heaven (Skeleton.noSkull).
+ * Skeletons a breaking or expiring Bone Wall spawns: W-credited regular 1st-life skeletons marching forward
+ * like a Q one (its HP and SKELETON_MAX_HITS, counted toward the cap, latching the enemy fighter first),
+ * dropping a Skull Marker when killed or crumbled (`noSkull: false`); touched by a Divine Aegis / Flick /
+ * Sacred Sword / Quick Step, burnt by Solar Wind, or walking past the far baseline unlatched, they still go
+ * to heaven as usual.
  * - Destroyed early by enemy damage before expiration: spawns BONE_WALL_BREAK_SPAWN_SKELETONS (1).
  * - Completes full duration and expires naturally: spawns BONE_WALL_EXPIRE_SPAWN_SKELETONS (2).
  */
@@ -229,7 +231,7 @@ export const BONE_WALL_HALF_DEPTH = 0.34;
 /**
  * E Requiem (toggle, "aura farming"): REQUIEM_COOLDOWN_SEC cooldown on end; ON he moves at
  * REQUIEM_SPEED_MULT of his speed and OFF at full speed. While ON his arms are spread wide, so he cannot
- * cast Q or W. He revives 1 dead skeleton every REQUIEM_REVIVE_INTERVAL_SEC (closest skull first), and
+ * cast Q or W. He revives 1 dead skeleton every REQUIEM_REVIVE_INTERVAL_SEC (oldest / soonest-to-expire skull first), and
  * every allied skeleton moves REQUIEM_SKELETON_SPEED_MULT times as fast. So does every shot of his side
  * in flight (his own Skeleton Ball, and his teammate's balls and abilities in a 2v2; never an enemy's,
  * nor one a Flick or an Aegis has turned on him), boosted once however often Requiem is re-cast and back
@@ -268,8 +270,8 @@ export const REQUIEM_SPEED_MULT = 1.0;
 /**
  * ...and his side's one Requiem spawner pops 1 Skeleton every this long while Requiem is in effect
  * (the Universal 1-Spawner Rule): just outside its left edge first (his left), then its right, strictly
- * alternating, kept inside the side walls and the baselines. Raised by the Requiem and a Bone Wall's
- * (no skull however it ends), counted in the skeleton pool.
+ * alternating, kept inside the side walls and the baselines. Raised by the Requiem (`revived: true`,
+ * `noSkull: true` — hunter, no skull however it ends), counted in the skeleton pool.
  * Eligible: his side's standing Bone Walls and, in a 2v2, his teammate's planted and lasting attacks: a
  * Sacred Sword planted past the far baseline (not one stuck in a Bone Wall; the plant itself pays
  * nothing), a Cat's Tangled Yarn Patch on the floor (not its lob in the air), a Winion, and the tip of a

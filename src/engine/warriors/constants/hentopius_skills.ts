@@ -40,7 +40,7 @@ export const TENTACLE_DEFLECT_SPEED_MULT = 1.35;
 /** ...and this much larger than it came in */
 export const FLICK_SIZE_MULT = 1.0;
 /** How long the C-curve hitbox is live (reflects everything entering it) */
-export const FLICK_ACTIVE_SEC = 0.25;
+export const FLICK_ACTIVE_SEC = 0.22;
 /** Then a purely cosmetic ink smear fades along the swept arc (no hitbox, no reflection) */
 export const FLICK_INK_SMEAR_SEC = 0.4;
 /** Forward distance from Hentopius to the apex (middle) of the C-curve */
@@ -49,7 +49,7 @@ export const FLICK_OFFSET_DISTANCE = 0.95;
  * Radius of curvature of the C. Its pivot sits this far behind the apex, so when it equals
  * FLICK_OFFSET_DISTANCE the C is a ring arc centered on Hentopius
  */
-export const FLICK_CURVE_RADIUS = 0.75;
+export const FLICK_CURVE_RADIUS = 0.7;
 /** Half the angular span of the C, each side of facing */
 export const FLICK_CURVE_HALF_ANGLE_DEG = 70;
 /** Half-thickness of the C band (the attack's own radius is added on top) */
@@ -85,7 +85,7 @@ export const TENTACLE_SLAP_COOLDOWN_SEC = 5.0;
 /** Thrust contact damage */
 export const TENTACLE_SLAP_DAMAGE = 12;
 /** The sweep is a second attack: it hits for this even when the thrust already landed */
-export const TENTACLE_SWEEP_DAMAGE = 5;
+export const TENTACLE_SWEEP_DAMAGE = 3;
 /** Thrust out to the far end (a slow, readable wind-out) */
 export const TENTACLE_WHIP_APEX_SEC = 0.85;
 /** Sideways sweep along the far end, from the landing lane toward the enemy */

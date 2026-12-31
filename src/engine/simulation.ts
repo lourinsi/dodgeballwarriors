@@ -7860,7 +7860,7 @@ export class GameSimulation {
     this.releaseSwordsStuckToWall(id);
     this.emit({ type: 'bone_wall_break', team: ownerTeam, x, z, expired });
     // Destroyed early by enemy damage: spawn 1 skeleton; completes full duration (expired): spawn 2 skeletons.
-    // A Bone Wall's skeletons never leave a Skull Marker: whatever ends them, they go to heaven.
+    // W Bone Wall break/expiry spawns are regular 1st-life skeletons (`noSkull: false`) that drop a Skull Marker when killed or crumbled.
     const spread = 0.85;
     const spawnCount: number = !this.isSubSkillEnabled(ownerSlot, 'skelly_bone_wall_skeletons')
       ? 0
@@ -7869,7 +7869,7 @@ export class GameSimulation {
         : BONE_WALL_BREAK_SPAWN_SKELETONS;
     for (let i = 0; i < spawnCount; i++) {
       const offset = spawnCount === 2 ? (i === 0 ? -spread : spread) : 0;
-      this.spawnSkeleton(ownerSlot, x + offset, z, 'w', false, 0, true);
+      this.spawnSkeleton(ownerSlot, x + offset, z, 'w', false, 0, false);
     }
   }
 
@@ -7922,9 +7922,9 @@ export class GameSimulation {
   /**
    * Puts a Skull Marker for Requiem down at (x, z) in the `transitioning` state (0.5s burying transition
    * that blocks revive and blocks Hellfire burn start). At most SKULL_MAX_PER_TEAM lie on the field per
-   * team: one more and the skull deepest in Skelly Belly's own half flies to heaven to make room.
-   * Returns it on the ground, or null when it was the deepest itself and went straight to heaven. Every
-   * drop in a match comes through bounceSkullMarker, which sends it flying there first.
+   * team: one more and the oldest skull (closest to its lifespan timer; tie-break by lowest id) flies to
+   * heaven to make room. Every drop in a match comes through bounceSkullMarker, which sends it flying
+   * there first.
    */
   private spawnSkullMarker(
     owner: FighterId,
@@ -7946,29 +7946,29 @@ export class GameSimulation {
       }
     }
     if (!slot) {
-      // Depth into his own half: bigger = nearer his baseline
-      const homeSign = Math.sign(team === 0 ? this.court.p1BaselineZ : this.court.p2BaselineZ);
-      let deepest: SkullMarker | null = null;
-      let deepestDepth = sz * homeSign;
-      for (let k = 0; k < SKULL_MAX_PER_TEAM; k++) {
+      // Evict the skull closest to its lifespan timer (including airborne/bury time if transitioning;
+      // tie-break by lowest id = spawned earliest)
+      let oldest = this.state.skulls[base];
+      let oldestRem =
+        oldest.state === 'transitioning'
+          ? SKULL_LIFESPAN_SEC + oldest.airTimer + oldest.transitionTimer
+          : oldest.lifeTimer;
+      for (let k = 1; k < SKULL_MAX_PER_TEAM; k++) {
         const sk = this.state.skulls[base + k];
-        const depth = sk.z * homeSign;
-        if (depth > deepestDepth) {
-          deepestDepth = depth;
-          deepest = sk;
+        const rem =
+          sk.state === 'transitioning' ? SKULL_LIFESPAN_SEC + sk.airTimer + sk.transitionTimer : sk.lifeTimer;
+        if (rem < oldestRem - 1e-9 || (Math.abs(rem - oldestRem) <= 1e-9 && sk.id < oldest.id)) {
+          oldest = sk;
+          oldestRem = rem;
         }
       }
-      if (!deepest) {
-        this.emit({ type: 'heaven_ascension', team, x: sx, z: sz });
-        return null;
-      }
-      deepest.active = false;
-      deepest.state = 'skull';
-      deepest.transitionTimer = 0;
-      deepest.lifeTimer = 0;
-      deepest.burnTimer = 0;
-      this.emit({ type: 'heaven_ascension', team, x: deepest.x, z: deepest.z });
-      slot = deepest;
+      oldest.active = false;
+      oldest.state = 'skull';
+      oldest.transitionTimer = 0;
+      oldest.lifeTimer = 0;
+      oldest.burnTimer = 0;
+      this.emit({ type: 'heaven_ascension', team, x: oldest.x, z: oldest.z });
+      slot = oldest;
     }
     slot.id = this.state.nextEntityId++;
     slot.active = true;
@@ -8074,8 +8074,8 @@ export class GameSimulation {
 
   /**
    * A Skeleton for fighter `ownerSlot`'s Skelly Belly at (x, z), from `sourceSlot` (its credit), on its
-   * second life when `revived`. `noSkull`: it never leaves a Skull Marker, whatever ends it (a Bone
-   * Wall's: Skeleton.noSkull). In a 2v2 it goes for the enemy nearest to where it rises (targetSlot).
+   * second life when `revived`. `noSkull`: it never leaves a Skull Marker, whatever ends it (Requiem's
+   * spawner pops: Skeleton.noSkull). In a 2v2 it goes for the enemy nearest to where it rises (targetSlot).
    */
   private spawnSkeleton(
     ownerSlot: FighterId,
@@ -8149,11 +8149,11 @@ export class GameSimulation {
   }
 
   /**
-   * Slain by an enemy attack (a ball, a beam, a slap, a Mr. Eyeball's eyeball...). A first death leaves a
-   * persistent Skull Marker for Requiem, popped back toward his own side from where it fell
-   * (dropSkeletonSkull: the usual flight, bury, cap and lifespan); a skeleton on its second life (raised
-   * by Requiem from a skull or a Bone Wall), or any Bone Wall's (`noSkull`), is taken to heaven instead.
-   * Its last sword hit crumbling it is `crumbleSkeleton`.
+   * Slain by an enemy attack (a ball, a beam, a slap, a Mr. Eyeball's eyeball...). A first death (Q, W
+   * Bone Wall break/expiry, or a Requiem-boosted shot payout) leaves a persistent Skull Marker for Requiem,
+   * popped back toward his own side from where it fell (dropSkeletonSkull: the usual flight, bury, cap and
+   * lifespan); a skeleton on its second life (raised by Requiem from a skull or a spawner), or any `noSkull`
+   * skeleton (Requiem spawner pops), is taken to heaven instead. Its last sword hit crumbling it is `crumbleSkeleton`.
    */
   private killSkeleton(skel: Skeleton): void {
     if (!skel.active) return;
@@ -8166,19 +8166,19 @@ export class GameSimulation {
 
   /**
    * Its last sword hit (SKELETON_MAX_HITS, on a fighter, a Mr. Eyeball or a Bone Wall) landed: it
-   * crumbles where it stands, ending as a kill does. On its first life its Skull Marker pops back toward
-   * his own side (dropSkeletonSkull); on its second life, or a Bone Wall's (`noSkull`), it is taken to
-   * heaven (no skull).
+   * crumbles where it stands, ending as a kill does. On its first life (Q, W Bone Wall break/expiry, or
+   * Requiem-boosted shot payout) its Skull Marker pops back toward his own side (dropSkeletonSkull); on its
+   * second life (`revived`) or a Requiem spawner pop (`noSkull`), it is taken to heaven (no skull).
    */
   private crumbleSkeleton(skel: Skeleton): void {
     this.killSkeleton(skel);
   }
 
   /**
-   * A first-life Q skeleton's end, killed or crumbled: off the court where it stood ('skeleton_death'
-   * there), its Skull Marker popping back from that spot (bounceSkullMarker):
-   * SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX toward his own side and up to SKULL_BOUNCE_LATERAL_SPREAD
-   * across, seeded, kept between the baselines
+   * A first-life skeleton's end (Q, W Bone Wall break/expiry, or Requiem-boosted shot payout), killed or
+   * crumbled: off the court where it stood ('skeleton_death' there), its Skull Marker popping back from that
+   * spot (bounceSkullMarker): SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX toward his own side and up to
+   * SKULL_BOUNCE_LATERAL_SPREAD across, seeded, kept between the baselines
    */
   private dropSkeletonSkull(skel: Skeleton): void {
     const { ownerTeam, x, z, dirX, dirZ } = skel;
@@ -8212,9 +8212,9 @@ export class GameSimulation {
   /**
    * Taken to Heaven (a Q / W skeleton past the far end unlatched, GK Sword, Flick, a Divine Aegis it
    * touches, an enemy Quick Step going off while it is on him or its landing shockwave reaching it, a
-   * second-life one dying or crumbling after its last hit, or a Bone Wall's (`noSkull`) however it ends): NO Skull Marker left. A
-   * broken latch (its target got away, or the guard it hacked at is gone) never sends one here: it
-   * lets go.
+   * second-life one dying or crumbling after its last hit, or a Requiem spawner pop (`noSkull`) however it
+   * ends): NO Skull Marker left. A broken latch (its target got away, or the guard it hacked at is gone)
+   * never sends one here: it lets go.
    */
   private ascendSkeleton(skel: Skeleton): void {
     if (!skel.active) return;
@@ -8948,8 +8948,8 @@ export class GameSimulation {
   /**
    * Skelly Belly E Requiem: toggle the aura-farming pose ON / OFF (REQUIEM_COOLDOWN_SEC cooldown on end,
    * REQUIEM_SPEED_MULT movement speed while ON).
-   * ON: arms spread wide (no Q / W), revives 1 dead skeleton every REQUIEM_REVIVE_INTERVAL_SEC (closest
-   * skull first), allied skeletons move REQUIEM_SKELETON_SPEED_MULT times as fast, and his side's spawner
+   * ON: arms spread wide (no Q / W), revives 1 dead skeleton every REQUIEM_REVIVE_INTERVAL_SEC (oldest /
+   * soonest-to-expire skull first), allied skeletons move REQUIEM_SKELETON_SPEED_MULT times as fast, and his side's spawner
    * pops Skeletons (updateRequiemSpawner). A raised skeleton is on its second life: its next death sends
    * it to heaven.
    * OFF: Q / W stay locked REQUIEM_QW_UNLOCK_SEC while his arms come down, and for that window all of
@@ -9166,8 +9166,8 @@ export class GameSimulation {
    * never starts ready and a swap never pops twice. Due, it pops 1 Skeleton every
    * REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC (a tick's leftover carried so the beat never drifts) just outside
    * the bound spawner (requiemPopSpot: his own left first, then strictly alternating, whichever spawner it
-   * is; inside the side walls and the baselines). Raised by the Requiem: on its second life and a Bone
-   * Wall's kind (no skull however it ends, Skeleton.noSkull), from his pool, boosted like the rest,
+   * is; inside the side walls and the baselines). Raised by the Requiem: on its second life (hunter) and
+   * flagged `Skeleton.noSkull` (no skull however it ends), from his pool, boosted like the rest,
    * credited to E. A spawner going leaves nothing behind (no Skull Marker), and a Sacred Sword planting
    * is no shot ending (no payout). Draws no random number.
    */
@@ -9312,18 +9312,21 @@ export class GameSimulation {
     else this.dropWallSkull(skelly.id, x, z, gk.facingZ, gk.team, 'back');
   }
 
-  /** Revives 1 dead skeleton strictly choosing the closest eligible allied Skull Marker (blocks transitioning & cremated). */
+  /**
+   * Revives 1 dead skeleton strictly choosing the oldest / soonest-to-expire eligible allied Skull Marker
+   * (lowest remaining `lifeTimer`, deterministic tie-break on lowest `id`; blocks transitioning & cremated).
+   */
   private reviveClosestSkull(fighter: FighterState): boolean {
     let best: SkullMarker | null = null;
-    let bestDistSq = Infinity;
+    let bestLife = Infinity;
     for (const sk of this.state.skulls) {
       if (!sk.active || ownerSlotOf(sk) !== fighter.id) continue;
       if (sk.state === 'transitioning' || sk.state === 'cremated') continue;
-      const dx = sk.x - fighter.x;
-      const dz = sk.z - fighter.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < bestDistSq - 1e-9 || (Math.abs(d2 - bestDistSq) <= 1e-9 && (!best || sk.id < best.id))) {
-        bestDistSq = d2;
+      if (
+        sk.lifeTimer < bestLife - 1e-9 ||
+        (Math.abs(sk.lifeTimer - bestLife) <= 1e-9 && (!best || sk.id < best.id))
+      ) {
+        bestLife = sk.lifeTimer;
         best = sk;
       }
     }

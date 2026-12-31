@@ -13,7 +13,7 @@ export const BOAR_MUD_COOLDOWN_SEC = 1.0;
  * radius of its center move at BOAR_MUD_PUDDLE_SLOW_MULT of their speed (overlapping
  * puddles never stack). The drawn puddle reads this same radius.
  */
-export const BOAR_MUD_PUDDLE_RADIUS = 1.25;
+export const BOAR_MUD_PUDDLE_RADIUS = 1.00;
 /** Each puddle dries up after this long; every raging boulder leaves its own */
 export const BOAR_MUD_PUDDLE_DURATION_SEC = 3.0;
 /**
@@ -25,9 +25,9 @@ export const BOAR_MUD_PUDDLE_SLOW_MULT = 0.5;
 /** W Iron Hide (toggle): the cooldown starts when it shatters */
 export const IRON_HIDE_COOLDOWN_SEC = 3.0;
 /** Armor that soaks damage (slows / interrupts still land); emptied, it shatters */
-export const IRON_HIDE_ARMOR = 10;
+export const IRON_HIDE_ARMOR = 12;
 /** Extra Iron Hide armor in a 2v2 (Auto or Classic); none in a 1v1 */
-export const BOAR_IRON_HIDE_ARMOR_BONUS = 2;
+export const BOAR_IRON_HIDE_ARMOR_BONUS = 0;
 /**
  * Distance Boar steps forward (toward the opponent half) when activating Iron Hide: he holds that spot, in
  * front of his team, while it is on, and steps back to his baseline once it shatters or comes off. Never past
@@ -46,14 +46,14 @@ export const IRON_HIDE_BREAK_SLOW_MULT = 1;
 /** E Rage: the cooldown starts when Rage ends (after Boar returns home; 3.0s duration + 7.0s CD) */
 export const BOAR_RAGE_COOLDOWN_SEC = 7.0;
 /** Rage lasts this long from the press (the dash in counts), then Boar charges home */
-export const BOAR_RAGE_DURATION_SEC = 3.0;
+export const BOAR_RAGE_DURATION_SEC = 3.5;
 /**
  * Damage shield (HP) for the duration; Iron Hide armor, if up, soaks damage before it.
  * Breaking it ends the Rage at once: Boar charges home.
  */
 export const BOAR_RAGE_SHIELD = 15;
 /** Extra Rage armor in a 2v2 (Auto or Classic); none in a 1v1 */
-export const BOAR_RAGE_ARMOR_BONUS = 3;
+export const BOAR_RAGE_ARMOR_BONUS = 0;
 /**
  * Strafe speed while he holds the midline, x his own (0.5 = half speed, his own bulk; not on the dashes).
  * Pressing Rage ends every temporary slow on him for good and holds the permanent ones (Ink, Poop) off until he

@@ -4010,7 +4010,7 @@ function verifyRequiemHellfireEnds(): string {
     report.push(`pool full: 3 staggered payouts recycle his 3 oldest (never past ${SKELETON_MAX_PER_TEAM}, the pool never grows)`);
   }
 
-  // His skull cap full: a wall payout's Skull Marker sends his deepest skull to heaven
+  // His skull cap full: a wall payout's Skull Marker sends his oldest skull to heaven
   {
     const { sim, f } = requiemRig(['skelly_belly', 'cat', 'demzo', 'boar']);
     const [, cat, demzo, boar] = f;
@@ -4018,15 +4018,15 @@ function verifyRequiemHellfireEnds(): string {
     cat.x = -2;
     boar.x = -4;
     const ball = ballAt(sim, demzo, 2, { z: -ARENA_HALF_LENGTH }, 2);
-    // Deep in his own half (each still burying, so Requiem cannot raise one before the payout)
+    // Still burying, so Requiem cannot raise one before the payout
     for (let k = 0; k < SKULL_MAX_PER_TEAM; k++) scenarioPrivates(sim).spawnSkullMarker(0, -4 + k * 0.8, 5);
     assert.equal(skullsOf(sim, 0).length, SKULL_MAX_PER_TEAM, 'His skull cap is full');
     const end = followShot(sim, ball);
     assert.equal(end.ends.length, 1);
     assert.equal(end.ends[0].outcome, 'skull');
     assert.equal(skullsOf(sim, 0).length, SKULL_MAX_PER_TEAM, 'Never past the skull cap');
-    assert.equal(end.events.filter((e) => e.type === 'heaven_ascension').length, 1, 'his deepest skull went to heaven');
-    report.push(`skull cap full: a wall payout sends his deepest skull to heaven (${SKULL_MAX_PER_TEAM} kept)`);
+    assert.equal(end.events.filter((e) => e.type === 'heaven_ascension').length, 1, 'his oldest skull went to heaven');
+    report.push(`skull cap full: a wall payout sends his oldest skull to heaven (${SKULL_MAX_PER_TEAM} kept)`);
   }
   return report.join('; ');
 }

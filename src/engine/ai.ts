@@ -130,6 +130,7 @@ import {
   hazardStepSide,
   // homingRun, (Homing Ball retired (archived in skillBank.ts))
   hunterAtUs,
+  hunterSnipeX,
   huntersOut,
   isBigShot,
   isPinned,
@@ -369,7 +370,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     clockSense: 0,
     ritualSense: 0.35,
     timesSpeedOfSound: false,
-    requiemArmy: 6,
+    requiemArmy: 5,
     splashRead: 0.2,
     stealth: STEALTH_SENSE.normal,
   },
@@ -1382,15 +1383,36 @@ function scriptedAiInputRaw(
         const [[a, b]] = blockedLanes([t], tune.dodgeMargin, Infinity);
         return timedLane(a, b, t.timeToArrival, laneStaySec(t.proj), projectileHitCost(t.proj) + ai.inkStacks);
       });
-    skeletonEscape = skeletonEscapeX(
-      skeletonReads,
-      ai.x,
-      ai.vx,
-      Math.max(0.5, currentMoveSpeed(ai)),
-      ballLanes,
-      laneMin + 0.25,
-      laneMax - 0.25,
-    );
+    const snipe =
+      tune.trackSkill >= 0.75 &&
+      primaryThreat === null &&
+      !inBeam &&
+      handEscapeX === null &&
+      !skellyHandsBusy(ai) &&
+      ai.sunrayTimer <= 0 &&
+      !ai.sosChanneling &&
+      !(witchHoldsCircle && readsRitual)
+        ? hunterSnipeX(
+            skeletonReads,
+            ai.x,
+            Math.max(0.5, currentMoveSpeed(ai)),
+            ballLanes,
+            state.gameplayMode === 'classic' ? ai.qCooldown : ai.attackTimer,
+            laneMin + 0.25,
+            laneMax - 0.25,
+          )
+        : null;
+    skeletonEscape =
+      snipe ??
+      skeletonEscapeX(
+        skeletonReads,
+        ai.x,
+        ai.vx,
+        Math.max(0.5, currentMoveSpeed(ai)),
+        ballLanes,
+        laneMin + 0.25,
+        laneMax - 0.25,
+      );
   }
 
   // Enemy Sun's counter-orbs currently spinning up on his ring (<= 0.15s before firing straight ahead
@@ -1711,13 +1733,34 @@ function scriptedAiInputRaw(
       // passes straight through their shots)
       desiredX = opponent.x + opponent.vx * 0.16;
     } else if (warriorId === 'witch' && ai.witchRitualActive) {
-      desiredX = witchRitualRestX(ai, laneMin + 0.45, laneMax - 0.45, witchHoldsCircle);
+      desiredX = witchRitualRestX(ai, laneMin + 0.45, laneMax - 0.45, witchHoldsCircle, readsRitual);
     } else if (huntWitch && !(warriorId === 'witch' && coverWinion)) {
       // Go through her guard: stand right in her lane (a Winion in the way just eats one
       // ball, and the next one gets through); a crawling Witch cannot step out of it
       desiredX = opponent.x + opponent.vx * 0.2;
-    } else if (warriorId === 'witch' && coverWinion && ai.ultCooldown <= 0) {
-      // When the circle is ready, shelter behind the nearest Winion before placing it.
+    } else if (warriorId === 'witch' && !ai.witchRitualActive && ai.ultCooldown <= 0) {
+      // When the circle is ready, shelter behind a Winion with dodge room on both sides (or step
+      // slightly inward from a side wall so the circle isn't pinned against an edge).
+      const margin = Math.min(2.0, witchRitualRadius() * 0.75);
+      const minCastX = laneMin + margin;
+      const maxCastX = laneMax - margin;
+      if (coverWinion && coverWinion.x >= minCastX && coverWinion.x <= maxCastX) {
+        desiredX = coverWinion.x;
+      } else if (readsRitual && (ai.x < minCastX || ai.x > maxCastX)) {
+        desiredX = Math.max(minCastX, Math.min(maxCastX, ai.x));
+      } else if (coverWinion) {
+        desiredX = coverWinion.x;
+      }
+    } else if (
+      warriorId === 'witch' &&
+      !ai.witchRitualActive &&
+      tune.trackSkill >= 0.75 &&
+      (state.gameplayMode === 'classic' ? ai.qCooldown : ai.attackTimer) <= 0.35
+    ) {
+      // Outside Ritual, Hex Bolt flies straight: line it up on the opponent right as it fires
+      desiredX = opponent.x + opponent.vx * 0.16;
+    } else if (warriorId === 'witch' && !ai.witchRitualActive && tune.trackSkill >= 0.75 && coverWinion) {
+      // Between straight Hex Bolts outside Ritual, shelter behind the nearest Winion
       desiredX = coverWinion.x;
     } else if (gkPlantX !== null) {
       // Go throw the sword where the fist will drive them

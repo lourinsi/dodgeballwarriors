@@ -1025,18 +1025,28 @@ export function witchShouldHoldCircle(
   return me.hp > WITCH_RITUAL_SAFE_HP;
 }
 
-/** Where Witch stands while her Cursed Ritual Circle is active (`holdCircle`: inside for CDR, else just outside) */
+/**
+ * Where Witch stands while her Cursed Ritual Circle is active (`holdCircle`: inside for CDR, else
+ * just outside). With `weave` (high-skill `ritualSense`), she glides smoothly inside the circle so
+ * her aimed Hex Bolts fire from shifting angles and fresh Winions spread across her lane without
+ * ever stepping across the edge and triggering a re-entry burn.
+ */
 export function witchRitualRestX(
   me: Readonly<FighterState>,
   lo: number,
   hi: number,
   holdCircle: boolean,
+  weave = false,
 ): number {
   if (!me.witchRitualActive) return me.x;
-  if (holdCircle) return Math.max(lo, Math.min(hi, me.witchRitualX));
   const ritualRadius = witchRitualRadius();
   const dz = me.z - me.witchRitualZ;
   const half = Math.sqrt(Math.max(0, ritualRadius * ritualRadius - dz * dz));
+  if (holdCircle) {
+    const innerHalf = Math.max(0, half - 0.35);
+    const sway = weave && innerHalf > 0.2 ? Math.sin(me.witchRitualTime * 2.4) * Math.min(1.0, innerHalf * 0.75) : 0;
+    return Math.max(lo, Math.min(hi, me.witchRitualX + sway));
+  }
   if (half <= 0.05) return me.x;
   const left = me.witchRitualX - half - 0.28;
   const right = me.witchRitualX + half + 0.28;
@@ -2991,6 +3001,33 @@ export const SKELETON_REACT_SEC = 1.0;
 /** A ball stopper (Flick, Aegis, Soul Siphon) goes up for a hunter this close (seconds) to latching on */
 export const HUNTER_STOP_SEC = 0.35;
 
+/**
+ * High-skill counterplay vs Skelly Belly's approaching Hunters: when an unlatched hunter is closing in
+ * and our piercing Q is about to fire (and stepping into its lane doesn't cross any incoming ball),
+ * step into its x-lane to snipe it cleanly before it latches.
+ */
+export function hunterSnipeX(
+  reads: readonly SkeletonRead[],
+  fromX: number,
+  speed: number,
+  ballLanes: readonly TimedLane[],
+  attackReadyIn: number,
+  lo: number,
+  hi: number,
+  maxTta = 1.4,
+): number | null {
+  if (attackReadyIn > 0.32) return null;
+  let best: SkeletonRead | null = null;
+  for (const r of reads) {
+    if (!r.hunter || r.latched || r.tta > maxTta) continue;
+    if (!best || r.tta < best.tta) best = r;
+  }
+  if (!best) return null;
+  const x = Math.max(lo, Math.min(hi, best.x));
+  if (wayCrossesLanes(fromX, x, speed, ballLanes)) return null;
+  return x;
+}
+
 /** A hunter (raised by Requiem) latched on us, or about to: only a stopper or a ball gets rid of it */
 export function hunterAtUs(reads: readonly SkeletonRead[]): boolean {
   return reads.some((r) => r.hunter && (r.latched || r.tta < HUNTER_STOP_SEC));
@@ -3071,8 +3108,9 @@ export function skeletonEscapeX(
 // =====================================================================================
 
 /**
- * Skulls a Requiem waits for: an army (one hunter every 0.5s; at 8 skulls a 4s call, about what a
- * fresh Bone Wall stands). Fewer is a crawl without Skeleton Balls for a handful of hunters.
+ * Skulls a Requiem waits for: an 8-skull army under the 10-skull cap (one hunter every 0.5s, a 4s
+ * call). With oldest-first revives, Skelly Belly can patiently farm up to 8 skulls (or behind a fresh
+ * Bone Wall) without panic-calling Requiem early for a distant expiring skull.
  */
 export const REQUIEM_ARMY_SKULLS = 8;
 /** At this much HP or less he may not live to see the full army: he calls it at... */
@@ -3177,11 +3215,12 @@ export function requiemLate(skulls: number, timeRemaining: number): boolean {
 }
 
 /**
- * Slack on top of the raising itself before a skull would time out (SKULL_LIFESPAN_SEC): the
- * Requiem goes on once the soonest skull to ascend has no more than this left past the time it
- * takes to raise them all (the revive countdown never starts ready, and nearest skulls go first)
+ * Slack on top of the first revive beat (REQUIEM_REVIVE_INTERVAL_SEC) before the oldest skull would
+ * time out (SKULL_LIFESPAN_SEC). Because Requiem always revives the soonest-to-expire skull first
+ * (and revives at 0.5s/skull, faster than Q spawns new skulls), rescuing the oldest skull in time
+ * automatically outruns every younger skull behind it—no need to scale the lead by total skull count.
  */
-export const REQUIEM_EXPIRY_SLACK_SEC = 1.5;
+export const REQUIEM_EXPIRY_SLACK_SEC = 1.0;
 
 /**
  * Seconds until the first of `team`'s revivable Skull Markers times out unrevived (its
@@ -3197,11 +3236,12 @@ export function soonestSkullExpiry(state: Readonly<GameState>, team: Team): numb
 }
 
 /**
- * A skull will ascend unrevived unless the Requiem starts now: raise what lies there, wall or no wall
- * (once it pays: requiemArmyReady wants REQUIEM_PAYOFF_SKULLS ready to raise, so one or two never do)
+ * The oldest skull will ascend unrevived unless the Requiem starts soon: oldest-first revive only
+ * needs one beat (REQUIEM_REVIVE_INTERVAL_SEC) plus REQUIEM_EXPIRY_SLACK_SEC to rescue it (once it
+ * pays: requiemArmyReady wants REQUIEM_PAYOFF_SKULLS ready to raise, so one or two never do).
  */
 export function requiemExpiring(skulls: number, soonestExpiry: number): boolean {
-  return skulls >= 1 && soonestExpiry <= skulls * REQUIEM_REVIVE_INTERVAL_SEC + REQUIEM_EXPIRY_SLACK_SEC;
+  return skulls >= 1 && soonestExpiry <= REQUIEM_REVIVE_INTERVAL_SEC + REQUIEM_EXPIRY_SLACK_SEC;
 }
 
 /**
@@ -3227,10 +3267,12 @@ export function requiemArmyReady(
 
 /**
  * A Requiem worth starting now: a Bone Wall of his pays for it (wallPaysRequiem: it pops Skeletons
- * while it plays and guards him) with REQUIEM_WALL_MIN_SKULLS ready to raise, or, with no such wall, the army
- * of skulls is ready (REQUIEM_PAYOFF_SKULLS at the very least) and the clock running out or a skull
- * about to time out calls it now. Otherwise it waits for the next wall (Auto raises it the moment W
- * is ready, Classic presses it), farming on meanwhile. `x`: where he stands (the wall's lane).
+ * while it plays and guards him) with REQUIEM_WALL_MIN_SKULLS ready to raise; or, with no such wall,
+ * the army of skulls is ready (REQUIEM_PAYOFF_SKULLS at the very least) and either enough buried skulls
+ * are already ready to reach the army target (revivable >= min(army, SKULL_MAX_PER_TEAM), so extra
+ * skulls don't overflow the cap) or the clock running out / a skull about to time out calls it now.
+ * Otherwise it waits for the next wall (Auto raises it the moment W is ready, Classic presses it),
+ * farming on meanwhile. `x`: where he stands (the wall's lane).
  */
 export function requiemWorthStarting(
   skulls: number,
@@ -3244,6 +3286,7 @@ export function requiemWorthStarting(
 ): boolean {
   if (wallPaysRequiem(wall, x) && revivable >= REQUIEM_WALL_MIN_SKULLS) return true;
   if (!requiemArmyReady(skulls, hunters, timeRemaining, army, soonestExpiry, revivable)) return false;
+  if (revivable >= Math.min(army, SKULL_MAX_PER_TEAM)) return true;
   return requiemLate(skulls, timeRemaining) || requiemExpiring(skulls, soonestExpiry);
 }
 

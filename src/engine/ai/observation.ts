@@ -149,6 +149,7 @@ import {
   leapClearsUltOf,
   // homingRun, (Homing Ball retired (archived in skillBank.ts))
   hunterAtUs,
+  hunterSnipeX,
   huntersOut,
   isPinned,
   isSupersonicBolt,
@@ -425,7 +426,9 @@ const W_ESKELLY_BOUNCE_HUNTER = W_ESKELLY_BOUNCE_TTA + 1;
 const W_ESWORDRAD = W_ESKELLY_BOUNCE_HUNTER + 1;
 /** Our own Ritual Circle's drain clock is minded just now (Perception.readsRitual) */
 const W_RITUALREAD = W_ESWORDRAD + 1;
-export const WORLD_SIZE = W_RITUALREAD + 1;
+/** High-skill clock & anti-hunter snipe awareness (Perception.playsClock: 0 on Chill/Normal, Sweaty/Perfect only) */
+const W_PLAYSCLOCK = W_RITUALREAD + 1;
+export const WORLD_SIZE = W_PLAYSCLOCK + 1;
 /** A Sun counter-orb's kind as a world number: -1 sunray_q, +1 solar_wind_w, +2 fused, 0 none (not a counter-orb) */
 function orbOriginCode(origin: SunOrbOrigin | null | undefined): number {
   if (origin === 'fused') return 2;
@@ -752,6 +755,7 @@ export function captureWorld(
 
   // Winions: ours (cover) and the opponent's (her guard), nearest to us first, with their
   out[W_RITUALREAD] = flag(perception === null || perception.readsRitual);
+  out[W_PLAYSCLOCK] = flag(perception === null || perception.playsClock);
   // Mr. Eyeball rhythm (ours always known; theirs only when the beat is read)
   fillWinions(state, team, me.x, out, W_MYWIN, true);
   fillWinions(state, enemyTeam, me.x, out, W_ENWIN, perception === null || perception.beatRead);
@@ -1234,7 +1238,13 @@ export function buildObservation(
     world[W_ERAY] > 0 && myBlocker === null,
     world[W_RITUALREAD] > 0,
   );
-  const witchRestX = witchRitualRestX(me, court.playerMinX + 0.45, court.playerMaxX - 0.45, witchHoldsCircle);
+  const witchRestX = witchRitualRestX(
+    me,
+    court.playerMinX + 0.45,
+    court.playerMaxX - 0.45,
+    witchHoldsCircle,
+    world[W_RITUALREAD] > 0,
+  );
   put(flag(witchHoldsCircle));
   put(me.witchRitualActive ? rel(witchRestX, me.x) : 0);
   // Sun: own orbiting counter-orbs & shoulder alignment offset toward opponent
@@ -1831,12 +1841,34 @@ export function buildObservation(
     !underHand
       ? skeletons.find((r) => !r.latched && r.tta < 0.7 && Math.abs(r.x - me.x) < 1.8) ?? null
       : null;
+  const hunterSnipe =
+    aegisBanishSkel === null &&
+    world[W_PLAYSCLOCK] > 0 &&
+    primary < 0 &&
+    world[W_EINRAY] <= 0 &&
+    !underHand &&
+    !skellyHandsBusy(me) &&
+    me.sunrayTimer <= 0 &&
+    !me.sosChanneling &&
+    !(witchHoldsCircle && world[W_RITUALREAD] > 0)
+      ? hunterSnipeX(
+          skeletons,
+          me.x,
+          speed,
+          ballLanes,
+          classic ? me.qCooldown : me.attackTimer,
+          lo,
+          hi,
+        )
+      : null;
   const escapeX =
     aegisBanishSkel !== null
       ? clamp(aegisBanishSkel.x, lo, hi)
-      : skeletons.length > 0
-        ? skeletonEscapeX(skeletons, me.x, me.vx, speed, ballLanes, lo, hi)
-        : null;
+      : hunterSnipe !== null
+        ? hunterSnipe
+        : skeletons.length > 0
+          ? skeletonEscapeX(skeletons, me.x, me.vx, speed, ballLanes, lo, hi)
+          : null;
   put(flag(escapeX !== null));
   put(escapeX !== null ? rel(escapeX, me.x) : 0);
   put(escapeX !== null ? Math.sign(escapeX - me.x) : 0);

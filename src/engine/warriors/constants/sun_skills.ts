@@ -109,7 +109,7 @@ export const SOLAR_WIND_SHRINK_MULT = 0.85;
  * half-size, in court units) burns it up on the spot and it is gone. A Winion eyeball
  * burns on its very first shrink; a standard ball after 3 (0.75s in the wind).
  */
-export const SOLAR_WIND_BURN_SIZE = 0.30;
+export const SOLAR_WIND_BURN_SIZE = 0.25;
 
 /** E Sunray: a steerable beam; cooldown starts when Sunray ends (2.5s channel + 5.0s CD = 7.5s cycle) */
 export const SUNRAY_COOLDOWN_SEC = 5.0;

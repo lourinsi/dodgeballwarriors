@@ -40,13 +40,13 @@ export const GK_AEGIS_ZONE_HALF_DEPTH = 0.3;
  * Active parry: the shield stays up until the first hit, then keeps parrying everything
  * for this long (from that first hit)...
  */
-export const GK_PARRY_SEC = 2.0;
+export const GK_PARRY_SEC = 2.25;
 /**
  * ...or until it has blocked this many hits, whichever comes first (the opening hit counts;
  * every parried ball / Hellfire column, blocked Tentacle Slap or Sunray block is one hit)
  */
 export const GK_PARRY_MAX_HITS = 3;
-export const GK_DEFLECT_SPEED_MULT = 1.35;
+export const GK_DEFLECT_SPEED_MULT = 1.25;
 /**
  * A parried ball is launched diagonally across the court, away from the side GK stands on
  * (dead center: away from where it struck the shield), and bounces off the side walls.

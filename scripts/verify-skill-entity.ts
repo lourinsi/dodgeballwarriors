@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { computeAiInput, computeHeuristicAiInput, computeTeacherAiInput } from '../src/engine/ai';
+import { computeSlotAiInput } from '../src/engine/ai/teamView';
 import {
   buildObservation,
   captureWorld,
@@ -76,6 +77,8 @@ import {
   SIPHON_RANGE,
 } from '../src/engine/warriors/constants/demzo_skills';
 import {
+  REQUIEM_ARMY_SKULLS,
+  REQUIEM_LOW_HP_ARMY,
   REQUIEM_WALL_MIN_SKULLS,
   requiemWorthKeeping,
   requiemWorthStarting,
@@ -2420,8 +2423,8 @@ function verifySkeletonLatchBreak(): string {
   /** A team-0 skeleton walks onto Cat (x = 0, on her baseline), latches on and lands its first sword hit */
   const latchedSkeleton = (slot: SkeletonSourceSlot, revived = false) => {
     const { sim, enemy } = skellyRig('cat');
-    // A W one as a Bone Wall spawns it: it never leaves a Skull Marker (Skeleton.noSkull)
-    const skel = privates(sim).spawnSkeleton(0, 0, enemy.z + 3, slot, revived, 0, slot === 'w');
+    // Both Q and W Bone Wall break/expiry spawns are regular 1st-life skeletons (`noSkull: false`)
+    const skel = privates(sim).spawnSkeleton(0, 0, enemy.z + 3, slot, revived, 0, false);
     stepIdle(sim, 120, () => skel.latched);
     assert.equal(skel.latched, true, `${slot}: latches on`);
     assert.equal(skel.frontSlot, 'center', `${slot}: in the center melee slot`);
@@ -2494,9 +2497,9 @@ function verifySkeletonLatchBreak(): string {
     report.push(`${slot}: let go (1 hit kept), marched, re-latched (windup ${SKELETON_FIRST_SWING_SEC}s), heaven @z=${gone[0].z.toFixed(2)}`);
   }
 
-  // 12e. Killed after letting go (an enemy attack): an ordinary death; a Q one's Skull Marker pops off
-  //      where it fell, back toward his side and scattered across (suite 27), a Bone Wall's W one goes to
-  //      heaven (no skull)
+  // 12e. Killed after letting go (an enemy attack): an ordinary death; both Q and W Bone Wall
+  //      break/expiry skeletons drop a Skull Marker popped off where they fell, back toward his side
+  //      and scattered across (suite 27)
   for (const slot of ['q', 'w'] as const) {
     const { sim, enemy, skel } = latchedSkeleton(slot);
     enemy.x = PLAYER_MAX_X;
@@ -2511,25 +2514,20 @@ function verifySkeletonLatchBreak(): string {
     assert.equal(skel.active, false, `${slot}: killed by the enemy shot`);
     const gone = removals(events);
     assert.equal(gone.length, 1);
-    if (slot === 'q') {
-      assert.equal(gone[0].type, 'skeleton_death', 'q: dies (not Heaven Ascension)');
-      const skulls = skullsOf(sim);
-      assert.equal(skulls.length, 1, 'q: drops a Skull Marker');
-      const sk = skulls[0];
-      assert.ok(Math.abs(sk.launchX - gone[0].x) < 1e-9 && Math.abs(sk.launchZ - gone[0].z) < 1e-9, 'q: pops off where it fell');
-      const back = (sk.z - gone[0].z) * -forward;
-      assert.ok(
-        back >= SKELLY_NON_BACKWALL_BOUNCE_MIN - 1e-9 && back <= SKELLY_NON_BACKWALL_BOUNCE_MAX + 1e-9,
-        `q: ${back.toFixed(2)} back toward his side (${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX})`,
-      );
-      assert.ok(Math.abs(sk.x - gone[0].x) <= SKULL_BOUNCE_LATERAL_SPREAD + 1e-9, 'q: up to SKULL_BOUNCE_LATERAL_SPREAD across');
-      assert.equal(sk.state, 'transitioning', 'q: in the air');
-    } else {
-      assert.equal(gone[0].type, 'heaven_ascension', "w: a Bone Wall's goes to heaven");
-      assert.equal(skullsOf(sim).length, 0, 'w: no skull');
-    }
+    assert.equal(gone[0].type, 'skeleton_death', `${slot}: dies (not Heaven Ascension)`);
+    const skulls = skullsOf(sim);
+    assert.equal(skulls.length, 1, `${slot}: drops a Skull Marker`);
+    const sk = skulls[0];
+    assert.ok(Math.abs(sk.launchX - gone[0].x) < 1e-9 && Math.abs(sk.launchZ - gone[0].z) < 1e-9, `${slot}: pops off where it fell`);
+    const back = (sk.z - gone[0].z) * -forward;
+    assert.ok(
+      back >= SKELLY_NON_BACKWALL_BOUNCE_MIN - 1e-9 && back <= SKELLY_NON_BACKWALL_BOUNCE_MAX + 1e-9,
+      `${slot}: ${back.toFixed(2)} back toward his side (${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX})`,
+    );
+    assert.ok(Math.abs(sk.x - gone[0].x) <= SKULL_BOUNCE_LATERAL_SPREAD + 1e-9, `${slot}: up to SKULL_BOUNCE_LATERAL_SPREAD across`);
+    assert.equal(sk.state, 'transitioning', `${slot}: in the air`);
   }
-  report.push('killed after letting go -> Q skull popped back, W heaven');
+  report.push('killed after letting go -> Q and W drop skull popped back');
 
   // 12f. Cat Leap (airborne): shaken off the same way and never latched mid-leap; once she lands within
   //      reach it latches on again, its hit kept and its windup reset
@@ -2578,9 +2576,9 @@ function verifySkeletonLatchBreak(): string {
     report.push('hunter chases & re-latches');
   }
 
-  // 12h. Its last sword hit crumbles it where it stood, even when that hit lands after a re-latch: a Q
-  //      one on its first life leaves its Skull Marker bouncing back toward his side (one
-  //      skeleton_death there, no Heaven Ascension); a Bone Wall's W one goes to heaven (no skull)
+  // 12h. Its last sword hit crumbles it where it stood, even when that hit lands after a re-latch: both
+  //      Q and W Bone Wall break/expiry skeletons on their first life leave a Skull Marker bouncing back
+  //      toward his side (one skeleton_death there, no Heaven Ascension)
   for (const slot of ['q', 'w'] as const) {
     const { sim, enemy, skel } = latchedSkeleton(slot);
     enemy.x = PLAYER_MAX_X;
@@ -2597,17 +2595,12 @@ function verifySkeletonLatchBreak(): string {
     const gone = removals(last);
     assert.equal(gone.length, 1, `${slot}: removed once`);
     assert.ok(Math.hypot(gone[0].x - skel.x, gone[0].z - skel.z) < 1e-9, `${slot}: where it stood`);
-    if (slot === 'q') {
-      assert.equal(gone[0].type, 'skeleton_death', 'q: crumbles (first life: no heaven)');
-      const skulls = skullsOf(sim);
-      assert.equal(skulls.length, 1, 'q: a Skull Marker');
-      assertCrumbleBounce(skulls[0], 0, skel.x, skel.z, slot);
-    } else {
-      assert.equal(gone[0].type, 'heaven_ascension', "w: a Bone Wall's crumbles to heaven");
-      assert.equal(skullsOf(sim).length, 0, 'w: no skull');
-    }
+    assert.equal(gone[0].type, 'skeleton_death', `${slot}: crumbles (first life: no heaven)`);
+    const skulls = skullsOf(sim);
+    assert.equal(skulls.length, 1, `${slot}: a Skull Marker`);
+    assertCrumbleBounce(skulls[0], 0, skel.x, skel.z, slot);
   }
-  report.push(`last hit after a re-latch -> Q skull bounced back toward his side, W heaven`);
+  report.push(`last hit after a re-latch -> Q and W drop skull bounced back toward his side`);
 
   return report.join('; ');
 }
@@ -3322,7 +3315,7 @@ function verifyBackWallSkullBounce(): string {
   }
   report.push('air+bury: no revive/burn, lifespan after');
 
-  // 14e. The cap: an 11th skull sends the deepest one in his half to heaven (the bounced one included)
+  // 14e. The cap: an extra skull sends the oldest / soonest-expiring skull to heaven (even if it sits forward)
   {
     const { sim, skelly } = seededSkellyRig(5);
     for (let k = 0; k < SKULL_MAX_PER_TEAM; k++) r3(sim).spawnSkullMarker(0, -4 + k * 0.9, 4);
@@ -3330,7 +3323,9 @@ function verifyBackWallSkullBounce(): string {
     const { events } = throwAtFarWall(sim, skelly);
     const skulls = teamSkulls(sim, 0);
     assert.equal(skulls.length, SKULL_MAX_PER_TEAM, 'Still at the cap');
-    assert.equal(eventsOfType(events, 'heaven_ascension').length, 1, 'One deep skull made room');
+    const up = eventsOfType(events, 'heaven_ascension');
+    assert.equal(up.length, 1, 'One oldest skull made room');
+    assert.equal(up[0].x, -4, 'The oldest skull ascended');
     assert.ok(skulls.some((s) => s.airTimer > 0 && s.z < 0), 'The bounced skull is in');
   }
   {
@@ -3342,12 +3337,9 @@ function verifyBackWallSkullBounce(): string {
     assert.equal(skulls.length, SKULL_MAX_PER_TEAM, 'Still at the cap');
     const up = eventsOfType(events, 'heaven_ascension');
     assert.equal(up.length, 1, 'One to heaven');
-    const upBounce = up[0].z + ARENA_HALF_LENGTH;
-    assert.ok(
-      upBounce >= SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MIN - 1e-9 && upBounce <= SKELLY_BALL_BACKWALL_SKULL_BOUNCE_MAX + 1e-9,
-      'The bounced skull itself, deepest in his half',
-    );
-    assert.equal(skulls.filter((s) => s.airTimer > 0).length, 0, 'Nothing in the air');
+    assert.equal(up[0].z, -7, 'Evicts the oldest existing skull even when it sits forward');
+    assert.equal(up[0].x, -4, 'Specifically the oldest skull by id/lifespan');
+    assert.equal(skulls.filter((s) => s.airTimer > 0).length, 1, 'The newly bounced skull enters in the air');
   }
   report.push('cap enforced');
   return report.join('; ');
@@ -4091,8 +4083,29 @@ function verifyRequiemAiPayoff(): string {
   assert.equal(requiemWorthStarting(few, false, 100, wall(), 8, Infinity, 2, few), false, 'Not out of its lane');
   assert.equal(requiemWorthStarting(few, false, 100, wall({ age: 2.5 }), 8, Infinity, 0, few), false, 'Not with one pop left');
   assert.equal(requiemWorthStarting(few, false, 100, wall({ hitsLeft: 0 }), 8, Infinity, 0, few), false, 'Not a broken wall');
-  // The army behind no wall still waits (as before)
-  assert.equal(requiemWorthStarting(8, false, 100, null, 8, Infinity, 0, 8), false, 'Army, no wall, no hurry: wait');
+  // Full buried army (REQUIEM_ARMY_SKULLS, capped at SKULL_MAX_PER_TEAM) triggers Requiem even without a
+  // wall; fewer buried skulls or still-burying skulls wait unless expiring/late
+  assert.equal(REQUIEM_ARMY_SKULLS, 8, 'Requiem army threshold is 8 under the 10-skull cap');
+  assert.equal(
+    requiemWorthStarting(REQUIEM_ARMY_SKULLS, false, 100, null, REQUIEM_ARMY_SKULLS, Infinity, 0, REQUIEM_ARMY_SKULLS),
+    true,
+    'Full buried army without a wall triggers Requiem',
+  );
+  assert.equal(
+    requiemWorthStarting(REQUIEM_ARMY_SKULLS, false, 100, null, REQUIEM_ARMY_SKULLS, Infinity, 0, REQUIEM_ARMY_SKULLS - 1),
+    false,
+    'Full skull count with one still burying waits when no hurry',
+  );
+  assert.equal(
+    requiemWorthStarting(REQUIEM_ARMY_SKULLS - 1, false, 100, null, REQUIEM_ARMY_SKULLS, Infinity, 0, REQUIEM_ARMY_SKULLS - 1),
+    false,
+    'Below full army, no wall, no hurry: wait',
+  );
+  assert.equal(
+    requiemWorthStarting(REQUIEM_LOW_HP_ARMY, false, 100, null, REQUIEM_LOW_HP_ARMY, Infinity, 0, REQUIEM_LOW_HP_ARMY),
+    true,
+    'Low-HP full buried army without a wall triggers Requiem',
+  );
   // Kept on while it pays (a skull to raise, his wall standing), off once neither is: it takes no skeleton
   // count, so his skeletons alone never keep it on (suite 24 plays that out with skeletons of his out)
   assert.equal(requiemWorthKeeping(0, false), false, 'Nothing left: off');
@@ -4621,18 +4634,29 @@ function verifyFirstLifeCrumbleSkull(): string {
     }
   }
   {
-    // A Bone Wall's W skeleton crumbling on a warrior: heaven where it stood, no skull (suite 26)
+    // A W Bone Wall break/expiry skeleton crumbling on a warrior: regular 1st-life skeleton drops a Skull Marker
     const { sim, enemy } = skellyRig('cat');
     enemy.maxHp = 100000;
     enemy.hp = 100000;
-    const skel = privates(sim).spawnSkeleton(0, 0, enemy.z + 3, 'w', false, 0, true);
+    const skel = privates(sim).spawnSkeleton(0, 0, enemy.z + 3, 'w', false, 0, false);
     const { gone } = crumble(sim, skel);
     assert.equal(gone.length, 1);
-    assert.equal(gone[0].type, 'heaven_ascension', "w: a Bone Wall's crumbles to heaven");
-    assert.equal(teamSkulls(sim, 0).length, 0, 'w: no skull');
+    assert.equal(gone[0].type, 'skeleton_death', 'w: Bone Wall skeleton crumbles into a skull');
+    assertBounced(sim, gone[0], 'w on a warrior');
   }
   {
-    // The skull cap holds: with the field full, the skull deepest in his half makes room
+    // A Requiem spawner pop (`noSkull: true`) crumbling on a warrior: heaven where it stood, no skull
+    const { sim, enemy } = skellyRig('cat');
+    enemy.maxHp = 100000;
+    enemy.hp = 100000;
+    const skel = privates(sim).spawnSkeleton(0, 0, enemy.z + 3, 'e', true, 0, true);
+    const { gone } = crumble(sim, skel);
+    assert.equal(gone.length, 1);
+    assert.equal(gone[0].type, 'heaven_ascension', 'e: Requiem pop crumbles to heaven');
+    assert.equal(teamSkulls(sim, 0).length, 0, 'e: no skull');
+  }
+  {
+    // The skull cap holds: with the field full, the oldest / soonest-expiring skull makes room
     const { sim, enemy } = skellyRig('cat');
     enemy.maxHp = 100000;
     enemy.hp = 100000;
@@ -4642,8 +4666,8 @@ function verifyFirstLifeCrumbleSkull(): string {
     const events = stepIdle(sim, 600, () => !skel.active);
     assert.equal(teamSkulls(sim, 0).length, SKULL_MAX_PER_TEAM, 'Still at the cap');
     const up = eventsOfType(events, 'heaven_ascension');
-    assert.equal(up.length, 1, 'One deep skull made room');
-    assert.ok(up[0].z > 4, 'The deepest one in his half');
+    assert.equal(up.length, 1, 'One oldest skull made room');
+    assert.equal(up[0].x, -4, 'The oldest one ascended');
     assert.ok(teamSkulls(sim, 0).some((s) => s.z < 4 && s.airTimer > 0), 'The crumbled one is in, in the air');
   }
   report.push('warrior: skull bounced back toward his side (flight, bury, revive, lifespan, cap)');
@@ -4943,7 +4967,7 @@ function verifyCrumbleSkullBounce(): string {
   }
   report.push('air+bury: no revive/burn, lifespan after');
 
-  // 23d. The cap: with the field full the deepest skull in his half makes room (the bounced one included)
+  // 23d. The cap: with the field full the oldest / soonest-expiring skull makes room (even if it sits forward)
   {
     const { sim, cat } = crumbleRig(5, 0);
     for (let k = 0; k < SKULL_MAX_PER_TEAM; k++) r3(sim).spawnSkullMarker(0, -4 + k * 0.9, 4);
@@ -4952,21 +4976,22 @@ function verifyCrumbleSkullBounce(): string {
     const skulls = teamSkulls(sim, 0);
     assert.equal(skulls.length, SKULL_MAX_PER_TEAM, 'Still at the cap');
     const up = eventsOfType(events, 'heaven_ascension');
-    assert.equal(up.length, 1, 'One deep skull made room');
-    assert.equal(up[0].z, 4, 'One of the deep ones');
+    assert.equal(up.length, 1, 'One oldest skull made room');
+    assert.equal(up[0].x, -4, 'The oldest one');
     assert.ok(skulls.some((s) => s.airTimer > 0 && s.z < 3), 'The bounced skull is in, in the air');
   }
   {
     const { sim, cat } = crumbleRig(5, 0);
     for (let k = 0; k < SKULL_MAX_PER_TEAM; k++) r3(sim).spawnSkullMarker(0, -4 + k * 0.9, -5);
     sim.drainEvents();
-    const { events, death } = crumbleOn(sim, 0, cat);
+    const { events } = crumbleOn(sim, 0, cat);
     const skulls = teamSkulls(sim, 0);
     assert.equal(skulls.length, SKULL_MAX_PER_TEAM, 'Still at the cap');
     const up = eventsOfType(events, 'heaven_ascension');
     assert.equal(up.length, 1, 'One to heaven');
-    assert.ok(up[0].z - death.z >= SKELLY_NON_BACKWALL_BOUNCE_MIN - 1e-9, 'The bounced skull itself, deepest in his half');
-    assert.equal(skulls.filter((s) => s.airTimer > 0).length, 0, 'Nothing in the air');
+    assert.equal(up[0].z, -5, 'Evicts the oldest forward skull, not the new bounced skull');
+    assert.equal(up[0].x, -4, 'Specifically the oldest one');
+    assert.equal(skulls.filter((s) => s.airTimer > 0).length, 1, 'The new crumbled skull enters in the air');
   }
   report.push('cap enforced');
 
@@ -5858,18 +5883,18 @@ function verifySkeletonBallKnockBack(): string {
 }
 
 /**
- * 26. A Bone Wall's skeletons never leave a Skull Marker: the W ones its break or expiry spawns and the
- *     ones it pops under Requiem (Skeleton.noSkull) go to heaven however they end - killed by a shot or
- *     a Mr. Eyeball's eyeball, crumbling on their last hit (on a warrior, a Mr. Eyeball or an enemy Bone
- *     Wall), touching a Divine Aegis, walking past the far baseline. Otherwise a W one is any
- *     first-life skeleton (HP, march, latch, swings, cap), and a Q one still leaves its skull.
- *     Snapshots carry the flag (an older one: none).
+ * 26. W Bone Wall break/expiry spawns are regular 1st-life skeletons (`noSkull: false`, `revived: false`,
+ *     not hunters): they drop a Skull Marker when killed (by a shot or a Mr. Eyeball's eyeball) or
+ *     crumbling on their last hit (on a warrior, a Mr. Eyeball or an enemy Bone Wall), while still going
+ *     to heaven on Divine Aegis or walking past the far baseline unlatched. Requiem spawner pops stay
+ *     2nd-life hunters (`revived: true`, `noSkull: true`) that go to heaven however they end. Snapshots
+ *     still carry `noSkull` (an older snapshot without it: unflagged).
  */
 function verifyBoneWallSkeletonsHeaven(): string {
   const report: string[] = [];
   const dt = SIMULATION_STEP_SEC;
-  /** A W skeleton of his as his Bone Wall spawns it */
-  const wSkel = (sim: Sim, x: number, z: number) => privates(sim).spawnSkeleton(0, x, z, 'w', false, 0, true);
+  /** A W skeleton as a Bone Wall break/expiry spawns it: regular 1st-life (`noSkull: false`) */
+  const wSkel = (sim: Sim, x: number, z: number) => privates(sim).spawnSkeleton(0, x, z, 'w', false, 0, false);
   /** Gone to heaven where it was: one Heaven Ascension, no skeleton_death, no Skull Marker */
   const assertHeaven = (sim: Sim, skel: Skeleton, events: readonly SimEvent[], label: string) => {
     assert.equal(skel.active, false, `${label}: gone`);
@@ -5878,9 +5903,17 @@ function verifyBoneWallSkeletonsHeaven(): string {
     assert.equal(gone[0].type, 'heaven_ascension', `${label}: to heaven`);
     assert.equal(teamSkulls(sim, 0).length, 0, `${label}: no Skull Marker`);
   };
+  /** Normal 1st-life death: one skeleton_death, no heaven_ascension, 1 Skull Marker dropped */
+  const assertSkullDrop = (sim: Sim, skel: Skeleton, events: readonly SimEvent[], label: string) => {
+    assert.equal(skel.active, false, `${label}: gone`);
+    const gone = skeletonRemovals(events);
+    assert.equal(gone.length, 1, `${label}: removed once`);
+    assert.equal(gone[0].type, 'skeleton_death', `${label}: dies normally`);
+    assert.equal(teamSkulls(sim, 0).length, 1, `${label}: drops a Skull Marker`);
+  };
 
-  // 26a. His wall's break and its expiry spawn W skeletons flagged noSkull (first life, full HP, no hits
-  //      yet, as before); a Requiem pop is flagged too (and on its second life, E)
+  // 26a. His wall's break and its expiry spawn regular 1st-life W skeletons (`noSkull: false`, not
+  //      hunters, full HP, no hits yet); a Requiem pop stays flagged `noSkull: true` & `revived: true`
   for (const how of ['break', 'expire'] as const) {
     const { sim, skelly } = skellyRig('cat');
     assert.equal(sim.summonBoneWall(skelly), true);
@@ -5897,8 +5930,9 @@ function verifyBoneWallSkeletonsHeaven(): string {
     const expectedCount = how === 'expire' ? BONE_WALL_EXPIRE_SPAWN_SKELETONS : BONE_WALL_BREAK_SPAWN_SKELETONS;
     assert.equal(skels.length, expectedCount, `${how}: spawns ${expectedCount} Skeleton(s)`);
     for (const s of skels) {
-      assert.equal(s.noSkull, true, `${how}: never a skull`);
+      assert.equal(s.noSkull, false, `${how}: drops skull when dead`);
       assert.equal(s.revived, false, `${how}: first life`);
+      assert.equal(Boolean(s.hunter), false, `${how}: regular skeleton (not hunter)`);
       assert.equal(s.hp, SKELETON_HP, `${how}: full HP`);
       assert.equal(s.hitCount, 0, `${how}: no hits yet`);
     }
@@ -5930,9 +5964,9 @@ function verifyBoneWallSkeletonsHeaven(): string {
     const events = stepIdle(sim, 60, () => !pop.active);
     assertHeaven(sim, pop, events, 'Requiem pop shot');
   }
-  report.push(`break / expiry -> W noSkull (first life), Requiem pop noSkull`);
+  report.push(`break / expiry -> W regular 1st-life (skull on death), Requiem pop noSkull hunter`);
 
-  // 26b. Killed: by a shot, by a Mr. Eyeball's eyeball
+  // 26b. W Bone Wall skeleton killed: by a shot, by a Mr. Eyeball's eyeball -> drops Skull Marker
   {
     const { sim, enemy } = skellyRig('cat');
     const skel = wSkel(sim, 0, 0);
@@ -5942,7 +5976,7 @@ function verifyBoneWallSkeletonsHeaven(): string {
     shot.vx = 0;
     shot.homingPhase = undefined;
     const events = stepIdle(sim, 60, () => !skel.active);
-    assertHeaven(sim, skel, events, 'killed by a shot');
+    assertSkullDrop(sim, skel, events, 'killed by a shot');
   }
   {
     const rig = skellyRig('witch');
@@ -5953,17 +5987,17 @@ function verifyBoneWallSkeletonsHeaven(): string {
     const skel = wSkel(rig.sim, eye.x, eye.z + 3);
     const events = stepIdle(rig.sim, 120, () => !skel.active);
     assert.equal(skel.latched, false, 'Killed by the eyeball before it latched');
-    assertHeaven(rig.sim, skel, events, "killed by Mr. Eyeball's eyeball");
+    assertSkullDrop(rig.sim, skel, events, "killed by Mr. Eyeball's eyeball");
     assert.equal(eye.active, true);
   }
-  report.push('shot / eyeball kill -> heaven');
+  report.push('W shot / eyeball kill -> skull');
 
-  // 26c. Crumbling on its last hit: on a warrior, a Mr. Eyeball, an enemy Bone Wall (a real one: his own
-  //      wall broken, its skeleton marching onto the enemy's)
+  // 26c. W Bone Wall skeleton crumbling on its last hit: on a warrior, a Mr. Eyeball, an enemy Bone Wall
+  //      (a real one: his own wall broken, its skeleton marching onto the enemy's) -> drops Skull Marker
   const crumbleOut = (sim: Sim, skel: Skeleton, label: string) => {
     const events = stepIdle(sim, 600, () => !skel.active);
     assert.equal(skel.hitCount, SKELETON_MAX_HITS, `${label}: after its last hit`);
-    assertHeaven(sim, skel, events, label);
+    assertSkullDrop(sim, skel, events, label);
   };
   {
     const { sim, enemy } = skellyRig('cat');
@@ -5999,15 +6033,15 @@ function verifyBoneWallSkeletonsHeaven(): string {
     const spawned = liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w');
     const [skel] = spawned;
     for (const extra of spawned.slice(1)) extra.active = false;
-    assert.ok(skel && skel.noSkull, "His broken wall's skeleton");
+    assert.ok(skel && !skel.noSkull && !skel.revived && !skel.hunter, "His broken wall's regular skeleton");
     stepIdle(sim, 240, () => skel.latched);
     assert.equal(skel.latchTargetId, wall.id, "Latched on the enemy's Bone Wall");
     crumbleOut(sim, skel, 'crumbled on a Bone Wall');
     assert.equal(wall.active, true);
   }
-  report.push('crumble on warrior / eye / wall -> heaven');
+  report.push('W crumble on warrior / eye / wall -> skull');
 
-  // 26d. A Divine Aegis; past the far baseline unlatched (as before, every skeleton)
+  // 26d. A Divine Aegis; past the far baseline unlatched (as before, every skeleton goes to heaven)
   {
     const { sim, enemy: gk } = skellyRig('gods_knight');
     sim.spawnDivineAegis(gk);
@@ -6024,14 +6058,14 @@ function verifyBoneWallSkeletonsHeaven(): string {
   }
   report.push('Aegis / far baseline -> heaven');
 
-  // 26e. Otherwise a W one is any first-life skeleton: it marches, latches and swings exactly as a Q one,
+  // 26e. A W one is any regular first-life skeleton: it marches, latches and swings exactly as a Q one,
   //      takes a slot (a full pool recycles the oldest, no skull), and a Q one killed still leaves its skull
   {
     const trace = (slot: 'q' | 'w') => {
       const { sim, enemy } = skellyRig('cat');
       enemy.maxHp = 100000;
       enemy.hp = 100000;
-      const skel = privates(sim).spawnSkeleton(0, 1, enemy.z + 4, slot, false, 0, slot === 'w');
+      const skel = privates(sim).spawnSkeleton(0, 1, enemy.z + 4, slot, false, 0, false);
       const path: number[] = [];
       let dealt = 0;
       for (let i = 0; i < 600 && skel.active; i++) {
@@ -6077,12 +6111,12 @@ function verifyBoneWallSkeletonsHeaven(): string {
     assert.equal(eventsOfType(events, 'heaven_ascension').length, 0, 'Q: not to heaven');
     assert.equal(teamSkulls(sim, 0).length, 1, 'Q: its Skull Marker');
   }
-  report.push('W otherwise as Q (path, swings, cap), Q keeps its skull');
+  report.push('W matches Q (path, swings, cap, skull), Q keeps its skull');
 
-  // 26f. Snapshots carry the flag; an older snapshot without it: unflagged (as before)
+  // 26f. Snapshots carry the `noSkull` flag (used by Requiem spawner pops); an older snapshot without it: unflagged
   {
     const { sim } = skellyRig('cat');
-    const skel = wSkel(sim, 0, 3);
+    const skel = privates(sim).spawnSkeleton(0, 0, 3, 'e', true, 0, true);
     assert.equal(sim.getSnapshot().skeletons.find((s) => s.id === skel.id)?.noSkull, true, 'getSnapshot carries it');
     const snap = sim.exportSnapshot();
     const guest = new GameSimulation(['skelly_belly', 'cat']);
@@ -6095,6 +6129,170 @@ function verifyBoneWallSkeletonsHeaven(): string {
   }
   report.push('snapshots carry noSkull');
   return report.join('; ');
+}
+
+/**
+ * 26b. Skull cap hard invariant (`SKULL_MAX_PER_TEAM = 10`) & oldest-first Requiem revive order:
+ *      Skelly Belly never has more than SKULL_MAX_PER_TEAM active Skull Markers on the ground — across
+ *      direct spawns, mixed real combat drops (Q back-wall shatters, Q skeleton kills, W Bone Wall
+ *      break/expiry skeleton kills & crumbles), and full 1v1 / 2v2 AI matches — and Requiem always
+ *      revives the soonest-to-expire skull first even when a younger skull sits closer to him.
+ */
+function verifySkullCapMax6(): string {
+  const dt = SIMULATION_STEP_SEC;
+  const cap = SKULL_MAX_PER_TEAM;
+  assert.equal(cap, 10, 'SKULL_MAX_PER_TEAM is 10');
+  assert.ok(REQUIEM_ARMY_SKULLS <= cap, 'REQUIEM_ARMY_SKULLS does not exceed SKULL_MAX_PER_TEAM');
+
+  // 0. Requiem revives the oldest / soonest-to-expire skull first, even if a younger skull is closer
+  {
+    const { sim, skelly } = skellyRig('cat');
+    skelly.x = 0;
+    const nearFresh = r3(sim).spawnSkullMarker(0, 0, 5.5); // right next to skelly (z = 6.2)
+    const farOld = r3(sim).spawnSkullMarker(0, 3.5, -5.0); // far across the court
+    assert.ok(nearFresh && farOld);
+    stepIdle(sim, Math.round(SKULL_TRANSITION_SEC / dt) + 2);
+    nearFresh.lifeTimer = 8.0;
+    farOld.lifeTimer = 1.5;
+    sim.drainEvents();
+    assert.equal(r3(sim).reviveClosestSkull(skelly), true, 'First revive succeeds');
+    const rev1 = eventsOfType(sim.drainEvents(), 'requiem_revive');
+    assert.equal(rev1.length, 1);
+    assert.equal(rev1[0].z, -5.0, 'Revived far oldest skull (lifeTimer=1.5) before closer younger skull (lifeTimer=8.0)');
+    assert.equal(farOld.active, false);
+    assert.equal(nearFresh.active, true);
+    assert.equal(r3(sim).reviveClosestSkull(skelly), true, 'Second revive takes remaining skull');
+    const rev2 = eventsOfType(sim.drainEvents(), 'requiem_revive');
+    assert.equal(rev2[0].z, 5.5);
+  }
+
+  // 1. Direct spawning past cap: evicts oldest / soonest-expiring skulls first (even if they sit forward)
+  {
+    const { sim } = skellyRig('cat');
+    const spawned: SkullMarker[] = [];
+    for (let k = 0; k < cap; k++) {
+      // Put skull #2 forward at z = -5 with the lowest remaining lifeTimer (closest to expiring)
+      const sk = r3(sim).spawnSkullMarker(0, -3.5 + k * 0.75, k === 2 ? -5 : 4.5);
+      assert.ok(sk);
+      spawned.push(sk);
+    }
+    stepIdle(sim, Math.round(SKULL_TRANSITION_SEC / dt) + 2);
+    for (let k = 0; k < cap; k++) spawned[k].lifeTimer = k === 2 ? 1.0 : 8.0 - k * 0.2;
+    sim.drainEvents();
+    // (cap + 1)th skull in the back (z = 5) still evicts skull #2 (forward at z = -5, closest to expiring!)
+    const added = r3(sim).spawnSkullMarker(0, 0, 5);
+    assert.ok(added, 'New skull always gets a slot');
+    assert.equal(teamSkulls(sim, 0).length, cap, `Active count remains capped at ${cap}`);
+    const up = eventsOfType(sim.drainEvents(), 'heaven_ascension');
+    assert.equal(up.length, 1, 'Exactly one skull ascended');
+    assert.equal(up[0].z, -5, 'Evicted the soonest-expiring skull even though it sat forward');
+
+    // Spawning 4 more skulls keeps cap strictly at cap with 4 more ascensions
+    let moreAsc = 0;
+    for (let k = 0; k < 4; k++) {
+      r3(sim).spawnSkullMarker(0, -2 + k, 3);
+      assert.ok(teamSkulls(sim, 0).length <= cap, `Extra spawn #${k + 1}: active <= ${cap}`);
+      moreAsc += eventsOfType(sim.drainEvents(), 'heaven_ascension').length;
+    }
+    assert.equal(teamSkulls(sim, 0).length, cap, `Still exactly ${cap} active skulls`);
+    assert.equal(moreAsc, 4, `4 more oldest skulls ascended to maintain the ${cap}-skull cap`);
+  }
+
+  // 2. Mixed real combat drops (Q back-wall shatters + Q skeleton kills + W Bone Wall break/expiry kills):
+  //    generate >cap skull drops without Requiem and assert active count & HUD count never exceed cap on any tick
+  {
+    const { sim, skelly, enemy } = skellyRig('cat');
+    enemy.maxHp = 100000;
+    enemy.hp = 100000;
+    let maxActive = 0;
+    let maxHud = 0;
+    let totalDrops = 0;
+    const checkCap = () => {
+      const active = teamSkulls(sim, 0).length;
+      const hud = sim.getState().fightersHud[0].skullCount;
+      assert.ok(active <= cap, `Combat tick: active skulls ${active} <= ${cap}`);
+      assert.ok(hud <= cap, `Combat tick: HUD skullCount ${hud} <= ${cap}`);
+      if (active > maxActive) maxActive = active;
+      if (hud > maxHud) maxHud = hud;
+    };
+
+    const stepAndCheck = () => {
+      sim.stepWithInputs([IDLE, IDLE], dt);
+      const evs = sim.drainEvents();
+      totalDrops += eventsOfType(evs, 'skelly_ball_shatter').length;
+      totalDrops += eventsOfType(evs, 'skeleton_death').length;
+      checkCap();
+    };
+
+    // 6 Q back-wall shatters
+    skelly.x = -3;
+    enemy.x = 3;
+    for (let i = 0; i < 6; i++) {
+      skelly.qCooldown = 0;
+      sim.spawnSkeletonBall(skelly);
+      for (let t = 0; t < 10; t++) stepAndCheck();
+    }
+    // 5 W Bone Wall break/expiry spawns + 5 Q skeletons, all killed by enemy shots
+    for (let wave = 0; wave < 5; wave++) {
+      skelly.x = -2.4 + wave * 1.1;
+      assert.equal(sim.summonBoneWall(skelly), true);
+      const wall = teamWall(sim, 0);
+      assert.ok(wall);
+      if (wave % 2 === 0) r3(sim).hitBoneWall(wall, 999, false);
+      else wall.maxDuration = wall.age + dt / 2;
+      privates(sim).spawnSkeleton(0, skelly.x, 0, 'q', false, 0, false);
+      stepAndCheck();
+      for (const s of liveSkeletons(sim, 0)) {
+        const shot = sim.spawnStandardAttack(enemy);
+        shot.x = s.x;
+        shot.z = s.z - 0.8;
+        shot.vx = 0;
+        shot.homingPhase = undefined;
+      }
+      for (let t = 0; t < 25; t++) stepAndCheck();
+    }
+    // Let any airborne balls finish shattering
+    for (let t = 0; t < 120; t++) stepAndCheck();
+    assert.ok(totalDrops > cap, `Generated ${totalDrops} skull drops (> ${cap})`);
+    assert.equal(maxActive, cap, `Reached cap of ${cap} skulls on ground and never exceeded it`);
+    assert.equal(maxHud, cap, `HUD skullCount capped at ${cap}`);
+  }
+
+  // 3. Full AI vs AI matches (1v1 Auto, 1v1 Classic, 2v2 Auto): every fighter's active skulls <= cap every tick
+  const matches: Array<{ lineup: [string, string] | [string, string, string, string]; mode: 'standard' | 'classic'; seed: number }> = [
+    { lineup: ['skelly_belly', 'cat'], mode: 'standard', seed: 101 },
+    { lineup: ['skelly_belly', 'skelly_belly'], mode: 'classic', seed: 102 },
+    { lineup: ['skelly_belly', 'skelly_belly', 'witch', 'boar'], mode: 'standard', seed: 103 },
+  ];
+  let aiTicksChecked = 0;
+  let aiMaxSeen = 0;
+  for (const m of matches) {
+    const sim = new GameSimulation(m.lineup, { seed: m.seed });
+    sim.reset(m.lineup, 'playing', m.mode);
+    for (let t = 0; t < 2400 && sim.getState().status === 'playing'; t++) {
+      const state = sim.getState();
+      const perOwner = new Array<number>(state.fighters.length).fill(0);
+      for (const sk of state.skulls) {
+        if (!sk.active) continue;
+        const owner = sk.ownerSlot ?? sk.ownerTeam;
+        perOwner[owner]++;
+      }
+      for (let slot = 0; slot < state.fighters.length; slot++) {
+        assert.ok(perOwner[slot] <= cap, `${m.lineup.join(',')} (${m.mode}) t=${t} slot=${slot}: ${perOwner[slot]} <= ${cap}`);
+        assert.ok(
+          state.fightersHud[slot].skullCount <= cap,
+          `${m.lineup.join(',')} (${m.mode}) t=${t} slot=${slot}: HUD ${state.fightersHud[slot].skullCount} <= ${cap}`,
+        );
+        if (perOwner[slot] > aiMaxSeen) aiMaxSeen = perOwner[slot];
+      }
+      const inputs = state.fighters.map((f) => computeSlotAiInput(state, f.id, dt, 'sweaty', computeHeuristicAiInput));
+      sim.stepWithInputs(inputs, dt);
+      sim.drainEvents();
+      aiTicksChecked++;
+    }
+  }
+  assert.ok(aiMaxSeen <= cap, `AI matches max skulls seen = ${aiMaxSeen} <= ${cap}`);
+  return `SKULL_MAX_PER_TEAM=${cap} & oldest-first revive verified (14 direct -> ${cap}, >${cap} mixed Q+W combat drops -> max ${cap}, ${aiTicksChecked} AI ticks -> max ${aiMaxSeen})`;
 }
 
 // =====================================================================================
@@ -6656,8 +6854,8 @@ function verifySkullBounceEverywhere(): string {
     assert.equal(skel.active, false, 'cap: killed');
     assert.equal(teamSkulls(sim, 0).length, SKULL_MAX_PER_TEAM, 'Still at the cap');
     const up = eventsOfType(events, 'heaven_ascension');
-    assert.equal(up.length, 1, 'One deep skull made room');
-    assert.equal(up[0].z, 5, 'One of the deep ones');
+    assert.equal(up.length, 1, 'One oldest skull made room');
+    assert.equal(up[0].x, -4, 'The oldest one');
     assert.ok(teamSkulls(sim, 0).some((s) => s.airTimer > 0 && s.z < 5), "The kill's skull is in, in the air");
   }
   {
@@ -6674,8 +6872,8 @@ function verifySkullBounceEverywhere(): string {
   }
   report.push('kill skull: no revive/burn in the air or burying, lifespan after, cap; zero flight buries at once');
 
-  // 27g. Heaven exits drop no skull and draw nothing: a Bone Wall's skeleton, a Requiem pop or a
-  //      second-life one shot, a Divine Aegis, the far baseline
+  // 27g. Heaven exits drop no skull and draw nothing: a Requiem pop or a second-life one shot, a
+  //      Divine Aegis, the far baseline
   const heavenNoDraw = (sim: Sim, skel: Skeleton, ticks: number, label: string) => {
     const rng = sim.getState().rngState;
     const events = stepIdle(sim, ticks, () => !skel.active);
@@ -6687,7 +6885,6 @@ function verifySkullBounceEverywhere(): string {
     assert.equal(sim.getState().rngState, rng, `${label}: no bounce drawn`);
   };
   for (const [slot, revived, noSkull, label] of [
-    ['w', false, true, "a Bone Wall's W"],
     ['e', true, true, 'a Requiem pop'],
     ['q', true, false, 'a second-life Q'],
   ] as const) {
@@ -6708,7 +6905,7 @@ function verifySkullBounceEverywhere(): string {
     const skel = privates(sim).spawnSkeleton(0, -PLAYER_MAX_X, 0, 'q', false, 0);
     heavenNoDraw(sim, skel, 600, 'far baseline');
   }
-  report.push('heaven (W, Requiem pop, second life, Aegis, far baseline): no skull, no draw');
+  report.push('heaven (Requiem pop, second life, Aegis, far baseline): no skull, no draw');
 
   // 27h. The Skeleton Ball's knock-back stays straight down its lane on its one draw (no scatter, the
   //      shorter HOP_MIN..HOP_MAX), and its landing draws nothing more (a Skeleton, no skull)
@@ -11352,7 +11549,7 @@ export async function main(): Promise<number> {
       verifySkeletonTargetPriority,
     );
     runTest(
-      "First-life Q crumble -> Skull Marker bounced back toward his side (warrior / Mr. Eyeball / Bone Wall); second life, a Bone Wall's, far baseline & Aegis -> heaven",
+      "First-life Q & W crumble -> Skull Marker bounced back toward his side (warrior / Mr. Eyeball / Bone Wall); second life, Requiem pop, far baseline & Aegis -> heaven",
       verifyFirstLifeCrumbleSkull,
     );
     runTest(
@@ -11368,8 +11565,12 @@ export async function main(): Promise<number> {
       verifySkeletonBallKnockBack,
     );
     runTest(
-      "A Bone Wall's skeletons: W break / expiry and Requiem pops go to heaven (no skull) however they end; W otherwise a Q one; Q keep their skulls; snapshots",
+      "Bone Wall W break / expiry skeletons are regular 1st-life (drop Skull Marker on death/crumble); Requiem pops stay noSkull hunters; snapshots",
       verifyBoneWallSkeletonsHeaven,
+    );
+    runTest(
+      `Skull cap hard invariant & oldest-first revive: never more than SKULL_MAX_PER_TEAM (${SKULL_MAX_PER_TEAM}) skulls on ground and Requiem revives soonest-expiring first`,
+      verifySkullCapMax6,
     );
     runTest(
       `Every Skull Marker drop bounces: kill (ball / eyeball / slap), crumble, far, reflected own-wall & side-wall shatters through one seeded bounce, ${hop} back (back-wall shatters ${bounce} in), up to 2 across (reflected off the side limit, distance independent of it), no revive/burn in flight, lifespan after, cap, same-seed replays & snapshots; heaven exits draw nothing; knock-back straight; render arc proportional & read-only`,
