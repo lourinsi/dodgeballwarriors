@@ -111,7 +111,10 @@ import {
   classicReloadX,
   clockRead,
   crawlSpeedMultOf,
+  airborneBounceEscapeX,
+  airborneBounceSnipeX,
   enemiesInMatch,
+  enemyAirborneSkeletons,
   enemySkeletons,
   eyeballFollowed,
   findActiveBlockerEntity,
@@ -1373,17 +1376,21 @@ function scriptedAiInputRaw(
     tune.trackSkill >= 0.75
       ? skeletonReads.find((r) => !r.latched && r.tta < 0.7 && Math.abs(r.x - ai.x) < 1.8) ?? null
       : null;
+  const airborneBounces =
+    tune.trackSkill >= 0.5
+      ? enemyAirborneSkeletons(state, ai).filter((r) => tickNoise(r.id, 211) >= tune.blindChance)
+      : [];
   let skeletonEscape: number | null = null;
   if (aegisBanishSkel !== null) {
     skeletonEscape = Math.max(laneMin + 0.25, Math.min(laneMax - 0.25, aegisBanishSkel.x));
-  } else if (skeletonReads.length > 0) {
+  } else if (skeletonReads.length > 0 || airborneBounces.length > 0) {
     const ballLanes = threats
       .filter((t) => t.timeToArrival < 1.2)
       .map((t) => {
         const [[a, b]] = blockedLanes([t], tune.dodgeMargin, Infinity);
         return timedLane(a, b, t.timeToArrival, laneStaySec(t.proj), projectileHitCost(t.proj) + ai.inkStacks);
       });
-    const snipe =
+    const canSnipe =
       tune.trackSkill >= 0.75 &&
       primaryThreat === null &&
       !inBeam &&
@@ -1391,28 +1398,59 @@ function scriptedAiInputRaw(
       !skellyHandsBusy(ai) &&
       ai.sunrayTimer <= 0 &&
       !ai.sosChanneling &&
-      !(witchHoldsCircle && readsRitual)
+      !(witchHoldsCircle && readsRitual);
+    const moveSpd = Math.max(0.5, currentMoveSpeed(ai));
+    const attackReadyIn = state.gameplayMode === 'classic' ? ai.qCooldown : ai.attackTimer;
+    const snipe =
+      canSnipe && skeletonReads.length > 0
         ? hunterSnipeX(
             skeletonReads,
             ai.x,
-            Math.max(0.5, currentMoveSpeed(ai)),
+            moveSpd,
             ballLanes,
-            state.gameplayMode === 'classic' ? ai.qCooldown : ai.attackTimer,
+            attackReadyIn,
+            laneMin + 0.25,
+            laneMax - 0.25,
+          )
+        : null;
+    const groundEscape =
+      snipe ??
+      (skeletonReads.length > 0
+        ? skeletonEscapeX(
+            skeletonReads,
+            ai.x,
+            ai.vx,
+            moveSpd,
+            ballLanes,
+            laneMin + 0.25,
+            laneMax - 0.25,
+          )
+        : null);
+    const airSnipe =
+      groundEscape === null && canSnipe && airborneBounces.length > 0
+        ? airborneBounceSnipeX(
+            airborneBounces,
+            ai,
+            moveSpd,
+            ballLanes,
+            attackReadyIn,
             laneMin + 0.25,
             laneMax - 0.25,
           )
         : null;
     skeletonEscape =
-      snipe ??
-      skeletonEscapeX(
-        skeletonReads,
-        ai.x,
-        ai.vx,
-        Math.max(0.5, currentMoveSpeed(ai)),
-        ballLanes,
-        laneMin + 0.25,
-        laneMax - 0.25,
-      );
+      groundEscape ??
+      airSnipe ??
+      (airborneBounces.length > 0
+        ? airborneBounceEscapeX(
+            airborneBounces,
+            ai.x,
+            moveSpd,
+            ballLanes,
+            laneMin + 0.25,
+            laneMax - 0.25,
+          )
+        : null);
   }
 
   // Enemy Sun's counter-orbs currently spinning up on his ring (<= 0.15s before firing straight ahead

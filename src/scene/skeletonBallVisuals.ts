@@ -49,10 +49,9 @@ export const BOUNCE_ARC_MAX_PEAK = 1.5;
 export const BOUNCE_ARC_MAX_RISE = 0.5;
 /** A cracked-open ball (a Soul Siphon's, or a Solar Wind's burn): its shards, shell halves and team flecks fade out in place over this long */
 export const CLASH_CRACK_SEC = 0.45;
-// (projectile clashing disabled, with its airborne flight) A clash: the mini skeleton popped out of the
-// cracked ball to full size this fast
-// export const CLASH_POP_SEC = 0.07;
-/** A cracked-open ball's skeleton (a Soul Siphon's, or a Solar Wind's burn) popping out on the turf: squash-stretch into its run */
+/** A Bone Wall forward-launched skeleton pops out of the crumbling bones to full size this fast */
+export const CLASH_POP_SEC = 0.07;
+/** A cracked-open ball's or Bone Wall-launched skeleton touching down on the turf: squash-stretch into its run */
 export const CLASH_LAND_SEC = 0.18;
 /**
  * How near a Skeleton must stand to an enemy Demzo's live grab (demzoGrabX, demzoGrabZ while
@@ -317,8 +316,8 @@ export class SkeletonBallVisualTracker {
     // A ball knocked back before any frame saw it roll (it hit on its first tick): met on its arc
     const over = state.status !== undefined && state.status !== 'playing';
     for (const b of state.skellyBounces) {
-      // (a Requiem-boosted shot's Skeleton is no ball: ProjectilesLayer draws it as its spectral skeleton leaping off)
-      if (!b.requiem && !this.byId.has(b.ballId)) this.addBounce(b, sync);
+      // (a Requiem-boosted shot's Skeleton is drawn by ProjectilesLayer; a Bone Wall forward launch by SkellyLayer)
+      if (!b.requiem && !b.boneWall && !this.byId.has(b.ballId)) this.addBounce(b, sync);
       // (projectile clashing disabled) A clash's was never picked up once the match was over:
       // if (!this.byId.has(b.ballId) && !(over && b.cause === 'clash')) this.addBounce(b, sync);
     }
@@ -640,7 +639,7 @@ export function skullArcPose(
 
 /** The bounce the sim holds for a knocked-back ball, if it is still in the air */
 function bounceOf(bounces: readonly Readonly<SkeletonBallBounce>[], ballId: number): Readonly<SkeletonBallBounce> | undefined {
-  for (const b of bounces) if (b.ballId === ballId && !b.requiem) return b;
+  for (const b of bounces) if (b.ballId === ballId && !b.requiem && !b.boneWall) return b;
   return undefined;
 }
 
@@ -916,129 +915,168 @@ export function dropOffFrame(age: number, startLift: number, out: DropOffFrame):
 }
 
 // =====================================================================================
-// Cracked open (a Soul Siphon's, or a Solar Wind's burn): its mini skeleton pops out on the turf (clashLandingFrame)
+// Bone Wall forward launch: a mini skeleton vaults forward out of the breaking/expiring wall
 // =====================================================================================
 
-// PROJECTILE CLASHING DISABLED (kept commented, not deleted, in case it returns: see
-// SKELLY_BALL_CLASH_BOUNCE_MIN). A clash's mini skeleton flew its forward pop alone in this airborne pose;
-// a Soul Siphon's cracked ball has no flight, its skeleton pops out straight on the turf.
-// // =====================================================================================
-// // Clash: the ball cracks open and its mini skeleton flies the knock-back arc alone
-// // =====================================================================================
-//
-// /**
-//  * One frame of a clash's flying mini skeleton, in the mini skeleton's joint space (radians unless
-//  * noted), layered on its spot along the arc (SkeletonBallVisual x, z, lift: its feet)
-//  */
-// export interface FlyingSkeletonPose {
-//   /** Pop out of the cracked ball: its scale, a quick overshoot up to 1 */
-//   pop: number;
-//   /** Body pitch about x (+ tips forward): springing out leaning forward, tucked over at the top, leaning into the landing */
-//   pitch: number;
-//   /** A little tumble about its facing (z) and a twist about y that unwinds before it lands */
-//   roll: number;
-//   spin: number;
-//   /** Arms out to its sides (about z; the left arm is negated by the renderer)... */
-//   armSpreadL: number;
-//   armSpreadR: number;
-//   /** ...and swung forward ahead of it (about x; - reaches forward), beating a little */
-//   armForwardL: number;
-//   armForwardR: number;
-//   /** Open hands, finger curl 0 .. 1 */
-//   curlL: number;
-//   curlR: number;
-//   /** Legs (about x; - swings a foot forward): trailing off the push, swung forward under it to land */
-//   legL: number;
-//   legR: number;
-//   /** Skull up toward where it goes on the push, chin tucked over the top, and a wobble */
-//   headPitch: number;
-//   headTilt: number;
-// }
-//
-// export function createFlyingSkeletonPose(): FlyingSkeletonPose {
-//   return {
-//     pop: 1,
-//     pitch: 0,
-//     roll: 0,
-//     spin: 0,
-//     armSpreadL: 0,
-//     armSpreadR: 0,
-//     armForwardL: 0,
-//     armForwardR: 0,
-//     curlL: 0,
-//     curlR: 0,
-//     legL: 0,
-//     legR: 0,
-//     headPitch: 0,
-//     headTilt: 0,
-//   };
-// }
-//
-// /** Its pitch springing out of the cracked ball (already leaning forward, the way it pops) and on the way down */
-// export const FLYING_LAUNCH_PITCH = 0.3;
-// export const FLYING_LAND_PITCH = 0.42;
-// /** The forward vault's extra tuck over the top of the hop (added on a sine over the flight, 0 at both ends) */
-// export const FLYING_VAULT_PITCH = 0.55;
-//
-// /**
-//  * A clash's flying mini skeleton `age` seconds after the crack, `p` (0..1) of the way through its
-//  * flight, with a per-ball `seed`. The sim's clash pop carries it FORWARD 0-1 units, the way the ball was
-//  * going (0-8 frames at SKELLY_BALL_SPEED), so it reads off `p`, not the clock: it pops out of the cracked
-//  * ball already leaning forward, arms swung out ahead of it and legs trailing off the push, vaults
-//  * over tucked (its pitch peaking at the top of the hop, chin in, feet swinging forward under it),
-//  * twisting a hair and unwinding, and comes down leaning into the landing facing its charge
-//  * (FLYING_LAND_PITCH, where clashLandingFrame takes it). Never thrown backward. `calm` (Less
-//  * Animation) keeps the same vault, no beating arms, kicks or wobble. Fills and returns `out`.
-//  */
-// export function flyingSkeletonPose(age: number, p: number, seed: number, calm: boolean, out: FlyingSkeletonPose): FlyingSkeletonPose {
-//   const a = Math.max(0, age);
-//   const k = Math.max(0, Math.min(1, p));
-//   // Pop: a quick overshoot out of the bones
-//   const pk = Math.min(1, a / CLASH_POP_SEC);
-//   const back = pk - 1;
-//   out.pop = a >= CLASH_POP_SEC ? 1 : 0.55 + 0.45 * (1 + 2.4 * back * back * back + 1.4 * back * back);
-//   // The vault: leaning forward off the push, tucked over the top, leaning into the landing
-//   const level = smoothstep(0.1, 0.95, k);
-//   const top = Math.sin(k * Math.PI);
-//   out.pitch = FLYING_LAUNCH_PITCH + (FLYING_LAND_PITCH - FLYING_LAUNCH_PITCH) * level + FLYING_VAULT_PITCH * top;
-//   // Arms reach out ahead on the push and open out for balance by the landing
-//   const reach = -1.05 + 0.5 * level;
-//   // Legs trail off the push, then swing forward under it to land
-//   const legs = 0.45 * (1 - level) - 0.5 * top;
-//   if (calm) {
-//     out.roll = 0;
-//     out.spin = 0;
-//     out.armSpreadL = 1.2;
-//     out.armSpreadR = 1.2;
-//     out.armForwardL = reach;
-//     out.armForwardR = reach;
-//     out.curlL = 0.1;
-//     out.curlR = 0.1;
-//     out.legL = legs - 0.1;
-//     out.legR = legs + 0.1;
-//     out.headPitch = -0.2 * (1 - level) + 0.2 * top;
-//     out.headTilt = 0;
-//     return out;
-//   }
-//   // A small tumble and a twist that unwinds by the landing (it touches down facing its charge)
-//   const twistSide = Math.sin(seed * 12.9898) >= 0 ? 1 : -1;
-//   out.roll = Math.sin(a * 23 + seed) * 0.12 * (1 - k);
-//   out.spin = twistSide * 0.35 * top;
-//   // Arms out ahead, beating a little out of step
-//   out.armSpreadL = 1.2 + Math.sin(a * 42 + seed) * 0.22;
-//   out.armSpreadR = 1.2 + Math.sin(a * 42 + seed + 2.1) * 0.22;
-//   out.armForwardL = reach + Math.sin(a * 31 + seed) * 0.25;
-//   out.armForwardR = reach + Math.sin(a * 31 + seed + Math.PI) * 0.25;
-//   out.curlL = 0.1 + 0.3 * Math.max(0, Math.sin(a * 37 + seed));
-//   out.curlR = 0.1 + 0.3 * Math.max(0, Math.sin(a * 33 + seed * 1.7));
-//   // A scissor kick over the trail-then-tuck
-//   const kick = Math.sin(a * 36 + seed) * 0.35 * (1 - level);
-//   out.legL = legs + kick - 0.1;
-//   out.legR = legs - kick + 0.1;
-//   out.headPitch = -0.2 * (1 - level) + 0.2 * top + Math.sin(a * 27 + seed) * 0.05;
-//   out.headTilt = Math.sin(a * 19 + seed) * 0.15;
-//   return out;
-// }
+/**
+ * One frame of a Bone Wall's forward-launching mini skeleton, in the mini skeleton's joint space
+ * (radians unless noted), layered on its spot along the parabolic arc (boneWallLaunchPose).
+ */
+export interface FlyingSkeletonPose {
+  /** Pop out of the crumbling wall: its scale, a quick overshoot up to 1 */
+  pop: number;
+  /** Body pitch about x (+ tips forward): springing out leaning forward, tucked over at the top, leaning into the landing */
+  pitch: number;
+  /** A little tumble about its facing (z) and a twist about y that unwinds before it lands */
+  roll: number;
+  spin: number;
+  /** Arms out to its sides (about z; the left arm is negated by the renderer)... */
+  armSpreadL: number;
+  armSpreadR: number;
+  /** ...and swung forward ahead of it (about x; - reaches forward), beating a little */
+  armForwardL: number;
+  armForwardR: number;
+  /** Open hands, finger curl 0 .. 1 */
+  curlL: number;
+  curlR: number;
+  /** Legs (about x; - swings a foot forward): trailing off the push, swung forward under it to land */
+  legL: number;
+  legR: number;
+  /** Skull up toward where it goes on the push, chin tucked over the top, and a wobble */
+  headPitch: number;
+  headTilt: number;
+}
+
+export function createFlyingSkeletonPose(): FlyingSkeletonPose {
+  return {
+    pop: 1,
+    pitch: 0,
+    roll: 0,
+    spin: 0,
+    armSpreadL: 0,
+    armSpreadR: 0,
+    armForwardL: 0,
+    armForwardR: 0,
+    curlL: 0,
+    curlR: 0,
+    legL: 0,
+    legR: 0,
+    headPitch: 0,
+    headTilt: 0,
+  };
+}
+
+/** Its pitch springing out of the Bone Wall (already leaning forward, the way it pops) and on the way down */
+export const FLYING_LAUNCH_PITCH = 0.34;
+export const FLYING_LAND_PITCH = 0.42;
+/** The forward vault's extra tuck over the top of the hop (added on a sine over the flight, 0 at both ends) */
+export const FLYING_VAULT_PITCH = 0.58;
+
+/**
+ * A Bone Wall's forward-launched mini skeleton `age` seconds after launch, `p` (0..1) of the way
+ * through its flight, with a per-launch `seed`. It springs out of the crumbling wall leaning forward,
+ * arms flung ahead and legs trailing off the push, vaults over tucked (pitch peaking at the apex, chin
+ * in, feet swinging forward under it), twisting a hair and unwinding, and comes down leaning into the
+ * landing facing its charge (`FLYING_LAND_PITCH`, where `clashLandingFrame` takes it). `calm` (Less
+ * Animation) keeps the same vault without beating arms, kicks or wobble. Fills and returns `out`.
+ */
+export function flyingSkeletonPose(
+  age: number,
+  p: number,
+  seed: number,
+  calm: boolean,
+  out: FlyingSkeletonPose,
+): FlyingSkeletonPose {
+  const a = Math.max(0, age);
+  const k = Math.max(0, Math.min(1, p));
+  // Pop: a quick overshoot out of the bones
+  const pk = Math.min(1, a / CLASH_POP_SEC);
+  const back = pk - 1;
+  out.pop = a >= CLASH_POP_SEC ? 1 : 0.55 + 0.45 * (1 + 2.4 * back * back * back + 1.4 * back * back);
+  // The vault: leaning forward off the push, tucked over the top, leaning into the landing
+  const level = smoothstep(0.1, 0.95, k);
+  const top = Math.sin(k * Math.PI);
+  out.pitch = FLYING_LAUNCH_PITCH + (FLYING_LAND_PITCH - FLYING_LAUNCH_PITCH) * level + FLYING_VAULT_PITCH * top;
+  // Arms reach out ahead on the push and open out for balance by the landing
+  const reach = -1.08 + 0.52 * level;
+  // Legs trail off the push, then swing forward under it to land
+  const legs = 0.48 * (1 - level) - 0.52 * top;
+  if (calm) {
+    out.roll = 0;
+    out.spin = 0;
+    out.armSpreadL = 1.2;
+    out.armSpreadR = 1.2;
+    out.armForwardL = reach;
+    out.armForwardR = reach;
+    out.curlL = 0.1;
+    out.curlR = 0.1;
+    out.legL = legs - 0.1;
+    out.legR = legs + 0.1;
+    out.headPitch = -0.2 * (1 - level) + 0.2 * top;
+    out.headTilt = 0;
+    return out;
+  }
+  // A small tumble and a twist that unwinds by the landing (it touches down facing its charge)
+  const twistSide = Math.sin(seed * 12.9898) >= 0 ? 1 : -1;
+  out.roll = Math.sin(a * 23 + seed) * 0.12 * (1 - k);
+  out.spin = twistSide * 0.35 * top;
+  // Arms out ahead, beating a little out of step
+  out.armSpreadL = 1.2 + Math.sin(a * 42 + seed) * 0.22;
+  out.armSpreadR = 1.2 + Math.sin(a * 42 + seed + 2.1) * 0.22;
+  out.armForwardL = reach + Math.sin(a * 31 + seed) * 0.25;
+  out.armForwardR = reach + Math.sin(a * 31 + seed + Math.PI) * 0.25;
+  out.curlL = 0.1 + 0.3 * Math.max(0, Math.sin(a * 37 + seed));
+  out.curlR = 0.1 + 0.3 * Math.max(0, Math.sin(a * 33 + seed * 1.7));
+  // A scissor kick over the trail-then-tuck
+  const kick = Math.sin(a * 36 + seed) * 0.35 * (1 - level);
+  out.legL = legs + kick - 0.1;
+  out.legR = legs - kick + 0.1;
+  out.headPitch = -0.2 * (1 - level) + 0.2 * top + Math.sin(a * 27 + seed) * 0.05;
+  out.headTilt = Math.sin(a * 19 + seed) * 0.15;
+  return out;
+}
+
+/** Full render-only frame for an airborne Bone Wall forward-launched skeleton */
+export interface BoneWallLaunchPose {
+  /** Flight progress 0 (just launched from wall) .. 1 (touchdown) */
+  p: number;
+  /** World ground position along the arc */
+  x: number;
+  z: number;
+  /** Parabolic height above the turf (world units) */
+  lift: number;
+  /** Yaw facing forward along the launch direction */
+  heading: number;
+  /** Joint pose along the forward vault */
+  pose: FlyingSkeletonPose;
+}
+
+export function createBoneWallLaunchPose(): BoneWallLaunchPose {
+  return { p: 0, x: 0, z: 0, lift: 0, heading: 0, pose: createFlyingSkeletonPose() };
+}
+
+/**
+ * Pure read-only arc & vault pose for a Bone Wall's forward-launched Skeleton (`SkeletonBallBounce`
+ * with `boneWall: true`). Reads `b` and never writes it; fills and returns `out`.
+ */
+export function boneWallLaunchPose(
+  b: Readonly<Pick<SkeletonBallBounce, 'ballId' | 'team' | 'fromX' | 'fromZ' | 'x' | 'z' | 'airSec' | 'airTimer'>>,
+  calm: boolean,
+  out: BoneWallLaunchPose = createBoneWallLaunchPose(),
+): BoneWallLaunchPose {
+  const p = b.airSec > 1e-9 ? Math.max(0, Math.min(1, 1 - b.airTimer / b.airSec)) : 1;
+  const elapsed = Math.max(0, b.airSec - b.airTimer);
+  const dx = b.x - b.fromX;
+  const dz = b.z - b.fromZ;
+  const arcDist = Math.hypot(dx, dz);
+  out.p = p;
+  out.x = b.fromX + dx * p;
+  out.z = b.fromZ + dz * p;
+  out.lift = bounceArcLift(p, arcDist);
+  out.heading = arcDist > 1e-6 ? Math.atan2(dx, dz) : b.team === 0 ? Math.PI : 0;
+  flyingSkeletonPose(elapsed, p, b.ballId * 1.7, calm, out.pose);
+  return out;
+}
 
 /**
  * One frame of a cracked-open ball's skeleton (a Soul Siphon's, or a Solar Wind's burn) popping out on the turf, layered on the

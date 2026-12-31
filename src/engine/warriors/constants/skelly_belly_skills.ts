@@ -140,8 +140,8 @@ export const SKULL_BOUNCE_LATERAL_SPREAD = 2.0;
  * SKELETON_MAX_HITS); a Bone Wall never lets it through (with its front slots all taken it waits there).
  */
 export const SKELETON_HP = 1;
-export const SKELETON_DAMAGE = 5;
-export const SKELETON_SWING_SEC = 1.0;
+export const SKELETON_DAMAGE = 3;
+export const SKELETON_SWING_SEC = 0.75;
 /**
  * Sword hits a skeleton lands before it crumbles (it dies the moment its last swing connects). On a 1st-life
  * skeleton (Q, W Bone Wall break/expiry, or Requiem-boosted shot) its Skull Marker bounces
@@ -150,8 +150,8 @@ export const SKELETON_SWING_SEC = 1.0;
  * SKELLY_BALL_SPEED, then burying where it lands); on its second life (`revived`) or a Requiem spawner
  * pop (`noSkull`), it is taken to heaven
  */
-export const SKELETON_MAX_HITS = 2;
-export const SKELETON_FIRST_SWING_SEC = 0.5;
+export const SKELETON_MAX_HITS = 3;
+export const SKELETON_FIRST_SWING_SEC = 0.25;
 export const SKELETON_SWING_ANIM_SEC = 0.32;
 export const SKELETON_SPEED = 4.0;
 export const SKELETON_RADIUS = 0.36;
@@ -193,22 +193,35 @@ export const SKELETON_LATCH_BREAK_DIST = 2.15;
  * BONE_WALL_SPAWN_SKELETONS Skeleton(s) on break or expiration. The old multi-HP Bone Wall is archived
  * in src/engine/skillBank.ts (OLD_BONE_WALL).
  */
-export const BONE_WALL_COOLDOWN_SEC = 5.0;
+export const BONE_WALL_COOLDOWN_SEC = 4.5;
 export const BONE_WALL_MAX_HITS = 1;
 /** Extra Bone Wall hits in a 2v2 (Auto or Classic); none in a 1v1 */
 export const BONE_WALL_HITS_BONUS = 0;
 /**
- * Skeletons a breaking or expiring Bone Wall spawns: W-credited regular 1st-life skeletons marching forward
- * like a Q one (its HP and SKELETON_MAX_HITS, counted toward the cap, latching the enemy fighter first),
- * dropping a Skull Marker when killed or crumbled (`noSkull: false`); touched by a Divine Aegis / Flick /
- * Sacred Sword / Quick Step, burnt by Solar Wind, or walking past the far baseline unlatched, they still go
- * to heaven as usual.
- * - Destroyed early by enemy damage before expiration: spawns BONE_WALL_BREAK_SPAWN_SKELETONS (1).
- * - Completes full duration and expires naturally: spawns BONE_WALL_EXPIRE_SPAWN_SKELETONS (2).
+ * Skeletons a breaking or expiring Bone Wall spawns: popped out and launched FORWARD
+ * BONE_WALL_POP_FORWARD_MIN..MAX (seeded) and laterally off-lane by BONE_WALL_POP_LATERAL_HOP
+ * (clamped inside the playable lane, flying at BONE_WALL_POP_SPEED). Tuned independently of Q
+ * Skeleton Ball's SKELLY_NON_BACKWALL_BOUNCE_MIN..MAX and SKELLY_DIRECT_HIT_LATERAL_HOP. While
+ * airborne they are invulnerable (GK Swords, Flick, Divine Aegis, Hellfire, Sunray, etc. cannot hit
+ * or send them to heaven until they hit the ground). On landing they become W-credited regular
+ * 1st-life skeletons marching forward like a Q one (its HP and SKELETON_MAX_HITS, counted toward the
+ * cap, latching the enemy fighter first), dropping a Skull Marker when killed or crumbled
+ * (`noSkull: false`); once landed, touched by a Divine Aegis / Flick / Sacred Sword / Quick Step,
+ * burnt by Solar Wind, or walking past the far baseline unlatched, they still go to heaven as usual.
+ * - Destroyed early by enemy damage before expiration: launches BONE_WALL_BREAK_SPAWN_SKELETONS (1).
+ * - Completes full duration and expires naturally: launches BONE_WALL_EXPIRE_SPAWN_SKELETONS (2),
+ *   fanning left and right by BONE_WALL_POP_LATERAL_HOP.
  */
 export const BONE_WALL_BREAK_SPAWN_SKELETONS = 1;
 export const BONE_WALL_EXPIRE_SPAWN_SKELETONS = 2;
 export const BONE_WALL_SPAWN_SKELETONS = BONE_WALL_EXPIRE_SPAWN_SKELETONS;
+/** Forward launch distance range (u) for broken/expiring Bone Wall skeleton pops (independent of Q bounces) */
+export const BONE_WALL_POP_FORWARD_MIN = 2.0;
+export const BONE_WALL_POP_FORWARD_MAX = 3.0;
+/** Lateral off-lane hop distance (u) for broken/expiring Bone Wall skeleton pops (independent of Q direct hits) */
+export const BONE_WALL_POP_LATERAL_HOP = 0.7;
+/** Airborne travel speed (u/s) for broken/expiring Bone Wall skeleton pops */
+export const BONE_WALL_POP_SPEED = 10;
 export const BONE_WALL_DURATION_SEC = 3.0;
 /**
  * It always rises on one fixed line across the court, wherever he stands: this far in front of where a
@@ -281,4 +294,4 @@ export const REQUIEM_SPEED_MULT = 1.0;
  * One countdown for all of them: it runs only while a spawner is there and Requiem is in effect, keeps
  * its progress across toggles, swaps and gaps, and never starts ready, so a swap never pops twice.
  */
-export const REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC = 1.0;
+export const REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC = 0.75;

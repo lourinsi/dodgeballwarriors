@@ -977,11 +977,16 @@ export type SkeletonBallBurstCause =
  * nothing can destroy it, and it holds no skeleton slot.
  * A Requiem-boosted shot of his side ending on a hit or a guard hops its Skeleton back the same way
  * (`requiem`: drawn as its spectral skeleton leaping off, never as a ball).
+ * A broken or expiring Bone Wall also launches its spawned W Skeleton(s) FORWARD
+ * (BONE_WALL_POP_FORWARD_MIN..MAX forward + BONE_WALL_POP_LATERAL_HOP off-lane, at BONE_WALL_POP_SPEED)
+ * through this same airborne bounce list (`boneWall: true`), keeping them invulnerable to GK Swords and
+ * all other hazards until they hit the ground.
  */
 export interface SkeletonBallBounce {
   /**
    * The ball's projectile id: its Skeleton is credited to it (Skeleton.sourceProjId, Q; E for `requiem`);
-   * 0 for none (a God's Hand's Requiem payout)
+   * 0 for none (a God's Hand's Requiem payout). For `boneWall` launches, a unique entity id for renderer tracking
+   * (its landed W Skeleton still carries `sourceProjId: 0`).
    */
   ballId: number;
   /**
@@ -990,6 +995,13 @@ export interface SkeletonBallBounce {
    * the renderer draws it as the shot's spectral skeleton leaping off
    */
   requiem?: boolean;
+  /**
+   * A broken or expiring W Bone Wall's forward-launched Skeleton (`destroyBoneWall`): flies forward
+   * BONE_WALL_POP_FORWARD_MIN..MAX and laterally off-lane by BONE_WALL_POP_LATERAL_HOP at
+   * BONE_WALL_POP_SPEED, invulnerable until touchdown, then lands as a regular 1st-life W Skeleton
+   * (`sourceSlot: 'w'`, `noSkull: false`).
+   */
+  boneWall?: boolean;
   /** Skelly Belly's side (the ball's skeletonTeam): the Skeleton's, even off a reflect that hit him */
   team: Team;
   /** 2v2 only: that Skelly Belly's fighter slot (unset in 1v1, where it is `team`) */

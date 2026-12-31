@@ -25,7 +25,7 @@ export const WINION_EYEBALL_HEAL = 0;
 export const WINION_EYEBALL_COOLDOWN_SEC = 3.0;
 export const WINION_EYEBALL_DAMAGE = 5;
 /** Slow on purpose: you watch it come out, lose it, then it pops back in right before it lands */
-export const WINION_EYEBALL_SPEED = 3.0;
+export const WINION_EYEBALL_SPEED = 2.0;
 export const WINION_EYEBALL_RADIUS = 0.15;
 /**
  * Stealth timeline (straight down the lane, ~10.3 units from the Winion to the enemy
@@ -33,7 +33,7 @@ export const WINION_EYEBALL_RADIUS = 0.15;
  * view once it is within REVEAL_DIST of the target's line (~1.0s before impact).
  */
 export const WINION_EYEBALL_STEALTH_SEC = 1.0;
-export const WINION_EYEBALL_REVEAL_DIST = 3.0;
+export const WINION_EYEBALL_REVEAL_DIST = 2.5;
 
 /** E Cursed Ritual Circle */
 export const WITCH_RITUAL_COOLDOWN_SEC = 7.0;
@@ -45,8 +45,8 @@ export const WITCH_RITUAL_CD_SPEED_MULT = 1 / WITCH_RITUAL_COOLDOWN_MULT;
 /** The first ritual tick: the drain comes this soon after stepping into the circle, every time (the cast counts as one) */
 export const WITCH_RITUAL_FIRST_TICK_SEC = 0.25;
 /** ...and then this often while inside */
-export const WITCH_RITUAL_DRAIN_SEC = 1.35;
-export const WITCH_RITUAL_DRAIN_HP = 2;
+export const WITCH_RITUAL_DRAIN_SEC = 1;
+export const WITCH_RITUAL_DRAIN_HP = 1;
 
 /**
  * The drain clock (seconds counted toward the next drain, which comes at WITCH_RITUAL_DRAIN_SEC) as someone steps

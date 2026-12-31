@@ -45,11 +45,11 @@ import {
 import { RequiemBoostFx } from './RequiemBoostFx';
 import { createRequiemGlow, requiemBoostPop, requiemSkeletonGlow, stepRequiemFade } from './requiemBoostVisuals';
 import {
+  boneWallLaunchPose,
   clashLandingFrame,
+  createBoneWallLaunchPose,
   createClashLandingFrame,
   createDropOffFrame,
-  // (projectile clashing disabled: its airborne flight, createFlyingSkeletonPose / flyingSkeletonPose,
-  // is commented out in skeletonBallVisuals)
   createRiderPose,
   createSkeletonLandingStart,
   dropOffFrame,
@@ -69,6 +69,12 @@ const SKULL_SLOT_COUNT = SKULL_MAX_PER_TEAM * OWNERS.length;
 const WALL_SLOT_COUNT = BONE_WALL_MAX_PER_TEAM * OWNERS.length;
 const ASCEND_POOL_SIZE = 10;
 const DEATH_POOL_SIZE = 10;
+/** Pooled airborne forward-launching Bone Wall skeletons (up to 2 per wall across teams) */
+const WALL_LAUNCH_POOL_SIZE = 8;
+/** Tumble pivot about the mini skeleton's middle while vaulting out of a Bone Wall */
+const WALL_LAUNCH_PIVOT = 0.44 * MINI_SCALE;
+const WALL_LAUNCH_INDICES = Array.from({ length: WALL_LAUNCH_POOL_SIZE }, (_, i) => i);
+const WALL_LAUNCH_TEAM_COLORS = [new Color(getTeamPalette(0).light), new Color(getTeamPalette(1).light)] as const;
 
 /** Pool index -> owning fighter slot and its team (fighter slot f owns pool block f) */
 function poolSlots(perOwner: number): { owner: FighterId; team: Team; slot: number }[] {
@@ -252,6 +258,40 @@ interface AscendRefs {
   starMats: (MeshBasicMaterial | null)[];
 }
 
+interface WallLaunchRefs extends MiniSkeletonJoints {
+  root: Group | null;
+  shadow: Mesh | null;
+  ring: Mesh | null;
+  ringMat: MeshBasicMaterial | null;
+  landingMarker: Mesh | null;
+  landingMat: MeshBasicMaterial | null;
+  aura: Mesh | null;
+  auraMat: MeshBasicMaterial | null;
+}
+
+function emptyWallLaunchRefs(): WallLaunchRefs {
+  return {
+    ...emptyMiniSkeletonJoints(),
+    root: null,
+    shadow: null,
+    ring: null,
+    ringMat: null,
+    landingMarker: null,
+    landingMat: null,
+    aura: null,
+    auraMat: null,
+  };
+}
+
+interface RecentWallLaunch {
+  team: Team;
+  x: number;
+  z: number;
+  heading: number;
+  seed: number;
+  ttl: number;
+}
+
 function emptySkelRefs(): MiniSkelRefs {
   return {
     ...emptyMiniSkeletonJoints(),
@@ -363,6 +403,12 @@ export function SkellyLayer({
   const landFrameRef = useRef(createClashLandingFrame());
   // const flyPoseRef = useRef(createFlyingSkeletonPose()); (projectile clashing disabled)
   const landStartRef = useRef(createSkeletonLandingStart());
+  const launchPoseRef = useRef(createBoneWallLaunchPose());
+  const wallLaunchRefs = useRef<WallLaunchRefs[]>(Array.from({ length: WALL_LAUNCH_POOL_SIZE }, emptyWallLaunchRefs));
+  /** Active Bone Wall launches seen last frame, used to detect touchdown and hand off to clashLandingFrame */
+  const prevWallLaunchesRef = useRef<Map<number, { team: Team; x: number; z: number; heading: number; seed: number }>>(new Map());
+  /** Recently landed Bone Wall launches waiting briefly to match their newly spawned W Skeleton */
+  const recentWallLandingsRef = useRef<RecentWallLaunch[]>([]);
   /** Skeleton Balls as SkeletonBallLayer draws them: where a burst Skeleton's rider was */
   const ballTracker = useMemo(() => skeletonBallTracker(simulation), [simulation]);
   const skullRefs = useRef<SkullRefs[]>(Array.from({ length: SKULL_SLOT_COUNT }, emptySkullRefs));
@@ -381,6 +427,7 @@ export function SkellyLayer({
   const wallLastPos = useRef<[number, number][]>(
     Array.from({ length: WALL_SLOT_COUNT }, (): [number, number] => [0, 0]),
   );
+  const wallLastTeam = useRef<Team[]>(new Array<Team>(WALL_SLOT_COUNT).fill(0));
 
   const deathSlotsRef = useRef<DeathBurstSlot[]>(
     Array.from({ length: DEATH_POOL_SIZE }, () => ({ active: false, x: 0, z: 0, age: 0 })),
@@ -462,10 +509,98 @@ export function SkellyLayer({
       skullReviveAge.current.fill(-1);
       wallWasActive.current.fill(false);
       wallCrumbleAge.current.fill(-1);
+      prevWallLaunchesRef.current.clear();
+      recentWallLandingsRef.current.length = 0;
       deathSlotsRef.current.forEach((burst) => (burst.active = false));
       ascendSlotsRef.current.forEach((soul) => (soul.active = false));
     }
     lastTickRef.current = state.tick;
+
+    // ---- 0. Airborne Bone Wall Forward-Launching Skeletons (invulnerable until touchdown) ----
+    const recentLandings = recentWallLandingsRef.current;
+    for (let i = recentLandings.length - 1; i >= 0; i--) {
+      recentLandings[i].ttl -= dt;
+      if (recentLandings[i].ttl <= 0) recentLandings.splice(i, 1);
+    }
+    const prevLaunches = prevWallLaunchesRef.current;
+    const seenLaunchIds = new Set<number>();
+    let launchCursor = 0;
+    for (const b of state.skellyBounces) {
+      if (!b.boneWall || b.fizzledAt !== undefined) continue;
+      seenLaunchIds.add(b.ballId);
+      const lp = boneWallLaunchPose(b, lessAnim, launchPoseRef.current);
+      prevLaunches.set(b.ballId, { team: b.team, x: b.x, z: b.z, heading: lp.heading, seed: b.ballId * 1.7 });
+      if (launchCursor >= WALL_LAUNCH_POOL_SIZE) continue;
+      const lr = wallLaunchRefs.current[launchCursor++];
+      if (!lr.root) continue;
+      lr.root.visible = true;
+      lr.root.position.set(lp.x, 0, lp.z);
+      if (lr.shadow) {
+        lr.shadow.visible = true;
+        lr.shadow.scale.setScalar(1 - Math.min(0.45, lp.lift * 0.3));
+      }
+      if (lr.ring && lr.ringMat) {
+        lr.ring.visible = true;
+        lr.ringMat.color.copy(WALL_LAUNCH_TEAM_COLORS[b.team]);
+        lr.ringMat.opacity = 0.35 + 0.4 * lp.p;
+      }
+      if (lr.landingMarker && lr.landingMat) {
+        // Faint target ring on the turf where this Bone Wall skeleton will touch down
+        lr.landingMarker.visible = lp.p < 0.98;
+        lr.landingMarker.position.set(b.x - lp.x, 0.022, b.z - lp.z);
+        lr.landingMarker.scale.setScalar(0.65 + 0.35 * lp.p);
+        lr.landingMat.color.copy(WALL_LAUNCH_TEAM_COLORS[b.team]);
+        lr.landingMat.opacity = 0.25 + 0.35 * lp.p;
+      }
+      if (lr.aura && lr.auraMat) {
+        // Subtle ivory invulnerable air shimmer around the vaulted skeleton
+        lr.aura.visible = !lessAnim;
+        lr.aura.position.set(0, lp.lift + 0.38 * MINI_SCALE, 0);
+        lr.aura.scale.setScalar(0.32 + 0.06 * Math.sin(t * 24 + b.ballId));
+        lr.auraMat.opacity = 0.26 * (1 - lp.p * 0.45);
+      }
+      const fp = lp.pose;
+      const sc = Math.max(0.01, fp.pop) * MINI_SCALE;
+      if (lr.body) {
+        const h = WALL_LAUNCH_PIVOT * (1 - Math.min(1, Math.max(0, (lp.p - 0.6) / 0.4)));
+        const cr = Math.cos(fp.roll);
+        lr.body.position.set(
+          h * Math.sin(fp.roll),
+          lp.lift + h - h * cr * Math.cos(fp.pitch),
+          -h * cr * Math.sin(fp.pitch),
+        );
+        lr.body.rotation.set(fp.pitch, lp.heading + fp.spin, fp.roll);
+        lr.body.scale.setScalar(sc);
+      }
+      if (lr.armL) lr.armL.rotation.set(fp.armForwardL, 0, -fp.armSpreadL);
+      if (lr.armR) lr.armR.rotation.set(fp.armForwardR, 0, fp.armSpreadR);
+      if (lr.legL) lr.legL.rotation.x = fp.legL;
+      if (lr.legR) lr.legR.rotation.x = fp.legR;
+      if (lr.head) lr.head.rotation.set(fp.headPitch, 0, fp.headTilt);
+      if (lr.sword) lr.sword.visible = false;
+      if (lr.fastEyes) lr.fastEyes.visible = false;
+      if (lr.ghostEyes) lr.ghostEyes.visible = false;
+      if (lr.speedLines) lr.speedLines.visible = false;
+      if (lr.fingersL) {
+        lr.fingersL.visible = true;
+        lr.fingersL.rotation.x = fp.curlL * 1.2;
+      }
+      if (lr.fingersR) {
+        lr.fingersR.visible = true;
+        lr.fingersR.rotation.x = fp.curlR * 1.2;
+      }
+    }
+    for (let k = launchCursor; k < WALL_LAUNCH_POOL_SIZE; k++) {
+      const lr = wallLaunchRefs.current[k];
+      if (lr.root) lr.root.visible = false;
+    }
+    for (const [id, prev] of prevLaunches) {
+      if (seenLaunchIds.has(id)) continue;
+      prevLaunches.delete(id);
+      if (state.status === 'playing') {
+        recentLandings.push({ ...prev, ttl: 0.12 });
+      }
+    }
 
     // ---- 1. Active Mini Skeletons ----
     for (let slot = 0; slot < SKEL_SLOT_COUNT; slot++) {
@@ -501,6 +636,23 @@ export function SkellyLayer({
           drop.heading = ball.heading;
           drop.stride = ball.stride;
           drop.seed = ball.id * 1.7;
+        } else if (skel.sourceSlot === 'w') {
+          // Touchdown out of a Bone Wall forward launch: squash-stretch onto the turf and draw sword
+          const landIdx = recentLandings.findIndex(
+            (rl) => rl.team === skel.ownerTeam && Math.hypot(rl.x - skel.x, rl.z - skel.z) < 0.65,
+          );
+          if (landIdx >= 0) {
+            const rl = recentLandings.splice(landIdx, 1)[0];
+            drop.age = 0;
+            drop.fromBall = true;
+            drop.clash = true;
+            drop.gapX = rl.x - skel.x;
+            drop.gapZ = rl.z - skel.z;
+            drop.lift = 0;
+            drop.heading = rl.heading;
+            drop.stride = 0;
+            drop.seed = rl.seed;
+          }
         }
       }
       const df = drop.age >= 0 && !drop.clash ? dropOffFrame(drop.age, drop.lift, dropFrameRef.current) : null;
@@ -999,6 +1151,7 @@ export function SkellyLayer({
       if (wall.active) {
         wallLastPos.current[slot][0] = wall.x;
         wallLastPos.current[slot][1] = wall.z;
+        wallLastTeam.current[slot] = wall.ownerTeam;
         wallCrumbleAge.current[slot] = -1;
       }
 
@@ -1014,14 +1167,16 @@ export function SkellyLayer({
       if (crumbling) {
         wallCrumbleAge.current[slot] += dt;
         const p = Math.min(1, wallCrumbleAge.current[slot] / WALL_CRUMBLE_SEC);
+        // Shards burst slightly forward toward the enemy as the wall launches its skeleton(s) forward
+        const forwardZ = wallLastTeam.current[slot] === 0 ? -1 : 1;
         for (let i = 0; i < WALL_CRUMBLE_SHARDS; i++) {
           const sh = r.shards[i];
           const mat = r.shardMats[i];
           if (!sh || !mat) continue;
           const side = (i - (WALL_CRUMBLE_SHARDS - 1) / 2) * 0.28;
-          const vz = (i % 2 === 0 ? 1 : -1) * (0.3 + (i % 3) * 0.16);
-          const yArc = Math.max(0.05, 0.45 + p * 0.9 - p * p * 2.1);
-          sh.position.set(side * (1 + p * 0.75), yArc, vz * p);
+          const vz = forwardZ * (0.65 + (i % 3) * 0.28) + (i % 2 === 0 ? 0.18 : -0.18);
+          const yArc = Math.max(0.05, 0.48 + p * 1.05 - p * p * 2.2);
+          sh.position.set(side * (1 + p * 0.85), yArc, vz * p);
           sh.rotation.set(p * 7 * (i % 2 ? 1 : -1), p * 5, i * 0.8 + p * 6);
           sh.scale.setScalar(Math.max(0.01, 1 - p * 0.55));
           mat.opacity = 1 - p * p;
@@ -1869,6 +2024,86 @@ export function SkellyLayer({
               </group>
             ))}
           </group>
+        </group>
+      ))}
+      {/* ---- 0. Pooled Airborne Bone Wall Forward-Launching Skeletons ---- */}
+      {WALL_LAUNCH_INDICES.map((li) => (
+        <group
+          key={`wall-launch-${li}`}
+          ref={(el) => {
+            wallLaunchRefs.current[li].root = el;
+          }}
+          visible={false}
+        >
+          <mesh
+            ref={(el) => {
+              wallLaunchRefs.current[li].shadow = el;
+            }}
+            position={[0, 0.02, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+          >
+            <circleGeometry args={[0.25, 20]} />
+            <meshBasicMaterial color="#0a121c" transparent opacity={0.34} depthWrite={false} />
+          </mesh>
+          <mesh
+            ref={(el) => {
+              wallLaunchRefs.current[li].ring = el;
+            }}
+            position={[0, 0.025, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+          >
+            <ringGeometry args={[0.25, 0.34, 24]} />
+            <meshBasicMaterial
+              ref={(el) => {
+                wallLaunchRefs.current[li].ringMat = el;
+              }}
+              color="#f8fafc"
+              transparent
+              opacity={0.5}
+              depthWrite={false}
+            />
+          </mesh>
+          <mesh
+            ref={(el) => {
+              wallLaunchRefs.current[li].landingMarker = el;
+            }}
+            position={[0, 0.022, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+          >
+            <ringGeometry args={[0.2, 0.29, 20]} />
+            <meshBasicMaterial
+              ref={(el) => {
+                wallLaunchRefs.current[li].landingMat = el;
+              }}
+              color="#f8fafc"
+              transparent
+              opacity={0.35}
+              depthWrite={false}
+            />
+          </mesh>
+          <mesh
+            ref={(el) => {
+              wallLaunchRefs.current[li].aura = el;
+            }}
+            visible={false}
+          >
+            <sphereGeometry args={[1, 14, 10]} />
+            <meshBasicMaterial
+              ref={(el) => {
+                wallLaunchRefs.current[li].auraMat = el;
+              }}
+              color="#f8fafc"
+              transparent
+              opacity={0.22}
+              depthWrite={false}
+              blending={AdditiveBlending}
+            />
+          </mesh>
+          <MiniSkeletonModel
+            onJoint={(joint, el) => {
+              storeMiniSkeletonJoint(wallLaunchRefs.current[li], joint, el);
+            }}
+          />
         </group>
       ))}
     </group>

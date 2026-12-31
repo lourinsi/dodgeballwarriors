@@ -80,7 +80,6 @@ import {
   BONE_WALL_HALF_WIDTH,
   BONE_WALL_MAX_HITS,
   REQUIEM_QW_UNLOCK_SEC,
-  SKELETON_SPEED,
   SKULL_MAX_PER_TEAM,
 } from '../warriors/constants/skelly_belly_skills';
 import {
@@ -107,6 +106,8 @@ import {
   RAGE_WINDOW_SEC,
   SUN_COUNTER_ORB_CURVE_RATE_MAX,
   SUNRAY_RAGE_MELT_DPS,
+  airborneBounceEscapeX,
+  airborneBounceSnipeX,
   ballArrivalSec,
   ballStopperDownFor,
   barrageRunDir,
@@ -120,6 +121,7 @@ import {
   clockRead,
   coveringBoneWall,
   crawlSpeedMultOf,
+  enemyAirborneSkeletons,
   enemyArmedCounterOrbs,
   enemyMudPuddle,
   enemyPeelingCounterOrbs,
@@ -554,22 +556,13 @@ export function captureWorld(
   out[W_ESUN_LAUNCH_ORIGIN] = orbOriginCode(peelRead.origin);
   out[W_ERAY_ANGLE] = ray ? Math.atan2(ray.dirX, Math.max(0.05, Math.abs(ray.dirZ))) : 0;
   out[W_ERAY_STEER] = enemy.sunrayTimer > 0 ? sunrayEffectiveSteerSpeed(state, enemy) : 0;
-  // Soonest airborne enemy Skeleton Ball bounce landing in front of us (with off-lane X & hunter read)
-  let bounceX = NONE_X;
-  let bounceTta = SKELETON_HORIZON_SEC;
-  let bounceHunter = 0;
-  for (const b of state.skellyBounces) {
-    if (b.team === team || b.fizzledAt !== undefined) continue;
-    const estTta = b.airTimer + Math.max(0, Math.abs(me.z - b.z) - me.radius - 0.54) / SKELETON_SPEED;
-    if (estTta < bounceTta) {
-      bounceTta = estTta;
-      bounceX = b.x + aimError;
-      bounceHunter = flag(b.hunter === true);
-    }
-  }
-  out[W_ESKELLY_BOUNCE_X] = bounceX;
-  out[W_ESKELLY_BOUNCE_TTA] = bounceTta;
-  out[W_ESKELLY_BOUNCE_HUNTER] = bounceHunter;
+  // Soonest airborne enemy skeleton launch (Bone Wall forward popout, Q bounce, or Requiem hop)
+  // landing in front of us (off-lane X, post-landing steered TTA including Requiem speed, & hunter flag)
+  const airborneBounces = enemyAirborneSkeletons(state, me);
+  const soonestBounce = airborneBounces[0] ?? null;
+  out[W_ESKELLY_BOUNCE_X] = soonestBounce ? soonestBounce.landX + aimError : NONE_X;
+  out[W_ESKELLY_BOUNCE_TTA] = soonestBounce ? soonestBounce.tta : SKELETON_HORIZON_SEC;
+  out[W_ESKELLY_BOUNCE_HUNTER] = flag(soonestBounce !== null && soonestBounce.hunter);
   const enemyBlocker = findActiveBlockerEntity(state, enemyTeam);
   const enemyReflector = findActiveReflectorEntity(state, enemyTeam);
   const enemyCancelerAny = findActiveCancelerThreat(state, enemyTeam, true);
@@ -1841,7 +1834,8 @@ export function buildObservation(
     !underHand
       ? skeletons.find((r) => !r.latched && r.tta < 0.7 && Math.abs(r.x - me.x) < 1.8) ?? null
       : null;
-  const hunterSnipe =
+  const airborneBounces = enemyAirborneSkeletons(state, me);
+  const canSnipeSkeletons =
     aegisBanishSkel === null &&
     world[W_PLAYSCLOCK] > 0 &&
     primary < 0 &&
@@ -1850,10 +1844,31 @@ export function buildObservation(
     !skellyHandsBusy(me) &&
     me.sunrayTimer <= 0 &&
     !me.sosChanneling &&
-    !(witchHoldsCircle && world[W_RITUALREAD] > 0)
-      ? hunterSnipeX(
-          skeletons,
-          me.x,
+    !(witchHoldsCircle && world[W_RITUALREAD] > 0);
+  const hunterSnipe = canSnipeSkeletons
+    ? hunterSnipeX(
+        skeletons,
+        me.x,
+        speed,
+        ballLanes,
+        classic ? me.qCooldown : me.attackTimer,
+        lo,
+        hi,
+      )
+    : null;
+  const groundEscapeX =
+    aegisBanishSkel !== null
+      ? clamp(aegisBanishSkel.x, lo, hi)
+      : hunterSnipe !== null
+        ? hunterSnipe
+        : skeletons.length > 0
+          ? skeletonEscapeX(skeletons, me.x, me.vx, speed, ballLanes, lo, hi)
+          : null;
+  const airborneSnipe =
+    groundEscapeX === null && canSnipeSkeletons
+      ? airborneBounceSnipeX(
+          airborneBounces,
+          me,
           speed,
           ballLanes,
           classic ? me.qCooldown : me.attackTimer,
@@ -1862,13 +1877,9 @@ export function buildObservation(
         )
       : null;
   const escapeX =
-    aegisBanishSkel !== null
-      ? clamp(aegisBanishSkel.x, lo, hi)
-      : hunterSnipe !== null
-        ? hunterSnipe
-        : skeletons.length > 0
-          ? skeletonEscapeX(skeletons, me.x, me.vx, speed, ballLanes, lo, hi)
-          : null;
+    groundEscapeX ??
+    airborneSnipe ??
+    (airborneBounces.length > 0 ? airborneBounceEscapeX(airborneBounces, me.x, speed, ballLanes, lo, hi) : null);
   put(flag(escapeX !== null));
   put(escapeX !== null ? rel(escapeX, me.x) : 0);
   put(escapeX !== null ? Math.sign(escapeX - me.x) : 0);
@@ -2418,6 +2429,11 @@ export function buildObservation(
     const onSword =
       world[W_ESWORDX] !== NONE_X && Math.abs(world[W_ESWORDX] - me.x) < world[W_ESWORDRAD] + me.radius + 0.35;
     const marching = skeletons.find((r) => !r.hunter);
+    const airborneThreat =
+      hasBounce &&
+      world[W_ESKELLY_BOUNCE_HUNTER] === 0 &&
+      world[W_ESKELLY_BOUNCE_TTA] < 0.85 &&
+      Math.abs(world[W_ESKELLY_BOUNCE_X] - me.x) < me.radius + 0.85;
     const rayXForUrgent = world[W_ERAYX] !== NONE_X ? world[W_ERAYX] : enemy.sunrayX;
     const sunrayFleeUrgent =
       world[W_ERAY] > 0 &&
@@ -2435,7 +2451,7 @@ export function buildObservation(
       onSword ||
       (inPatch && primary < 0) ||
       (inMud && primary < 0) ||
-      (escapeX !== null && marching !== undefined && (marching.latched || marching.tta < 0.5));
+      (escapeX !== null && ((marching !== undefined && (marching.latched || marching.tta < 0.5)) || airborneThreat));
   }
 
   if (i !== OBS_SIZE) throw new Error(`observation size ${i} != OBS_SIZE ${OBS_SIZE}`);

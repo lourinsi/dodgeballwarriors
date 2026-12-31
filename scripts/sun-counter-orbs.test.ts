@@ -58,6 +58,8 @@ import {
   BONE_WALL_DURATION_SEC,
   BONE_WALL_EXPIRE_SPAWN_SKELETONS,
   BONE_WALL_MAX_HITS,
+  BONE_WALL_POP_FORWARD_MIN,
+  BONE_WALL_POP_LATERAL_HOP,
   REQUIEM_SKELETON_SPEED_MULT,
   SKELETON_MAX_CHARGE_DEG,
   SKELETON_SOLAR_WIND_MIN_RADIUS,
@@ -1423,7 +1425,7 @@ export function verifySunCounterOrbs(): string {
       `Back-wall skull inward bounce ${inwardDist.toFixed(2)} unchanged in [4, 5]`,
     );
 
-    // 9c. Bone Wall early break -> 1 skeleton vs natural expiration -> 2 skeletons
+    // 9c. Bone Wall early break -> 1 forward-launched skeleton vs natural expiration -> 2 forward-launched skeletons
     for (const earlyBreak of [true, false]) {
       const wSim = new GameSimulation(['skelly_belly', 'cat'], { seed: 63 });
       wSim.reset(['skelly_belly', 'cat'], 'playing', 'classic');
@@ -1432,6 +1434,7 @@ export function verifySunCounterOrbs(): string {
       skW.x = 0;
       caW.x = 0;
       assert.equal(wSim.summonBoneWall(skW), true, 'Bone Wall summoned');
+      const wallZ = wSim.getState().boneWalls.find((w) => w.active)!.z;
       if (earlyBreak) {
         const shot = wSim.spawnStandardAttack(caW);
         shot.x = 0;
@@ -1444,11 +1447,28 @@ export function verifySunCounterOrbs(): string {
           wSim.stepWithInputs([IDLE, IDLE], dt);
         }
       }
+      // Launched forward invulnerably in skellyBounces before hitting the ground
+      const wallBounces = wSim.getState().skellyBounces.filter((b) => b.boneWall === true);
+      assert.equal(
+        wallBounces.length,
+        earlyBreak ? 1 : 2,
+        earlyBreak ? 'Early broken Bone Wall launches 1 airborne skeleton' : 'Expired Bone Wall launches 2 airborne skeletons',
+      );
+      for (const b of wallBounces) {
+        assert.ok(b.z < wallZ - BONE_WALL_POP_FORWARD_MIN + 1e-6, 'Bone Wall launches skeleton FORWARD toward enemy');
+        assert.ok(
+          Math.abs(Math.abs(b.x - b.fromX) - BONE_WALL_POP_LATERAL_HOP) < 1e-6,
+          'Bone Wall launch hops BONE_WALL_POP_LATERAL_HOP off-lane',
+        );
+      }
+      for (let i = 0; i < 40 && wSim.getState().skellyBounces.length > 0; i++) {
+        wSim.stepWithInputs([IDLE, IDLE], dt);
+      }
       const spawned = wSim.getState().skeletons.filter((s) => s.active && s.sourceSlot === 'w');
       assert.equal(
         spawned.length,
         earlyBreak ? 1 : 2,
-        earlyBreak ? 'Early broken Bone Wall spawns exactly 1 skeleton' : 'Naturally expired Bone Wall spawns exactly 2 skeletons',
+        earlyBreak ? 'Early broken Bone Wall spawns exactly 1 skeleton after touchdown' : 'Naturally expired Bone Wall spawns exactly 2 skeletons after touchdown',
       );
       for (const s of spawned) {
         assert.equal(s.noSkull, false, 'Bone Wall break/expiry skeleton drops a Skull Marker when dead');

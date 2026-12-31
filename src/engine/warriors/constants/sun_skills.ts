@@ -78,10 +78,10 @@ export const SUN_COUNTER_ORB_ORBIT_SPEED = 2.6;
  * W Solar Wind: armed like the Divine Aegis. The first enemy ball to enter the field sets it
  * off for SOLAR_WIND_DURATION_SEC; the cooldown starts when the wind dies down.
  */
-export const SOLAR_WIND_COOLDOWN_SEC = 4.0;
+export const SOLAR_WIND_COOLDOWN_SEC = 3.5;
 export const SOLAR_WIND_DURATION_SEC = 3.0;
 /** Field radius around Sun's center */
-export const SOLAR_WIND_RADIUS = 3.0;
+export const SOLAR_WIND_RADIUS = 2.75;
 /** Enemy balls inside the field fly at this share of their speed (85% slower) */
 export const SOLAR_WIND_SPEED_MULT = 0.15;
 /**
@@ -112,7 +112,7 @@ export const SOLAR_WIND_SHRINK_MULT = 0.85;
 export const SOLAR_WIND_BURN_SIZE = 0.25;
 
 /** E Sunray: a steerable beam; cooldown starts when Sunray ends (2.5s channel + 5.0s CD = 7.5s cycle) */
-export const SUNRAY_COOLDOWN_SEC = 5.0;
+export const SUNRAY_COOLDOWN_SEC = 4.5;
 export const SUNRAY_DURATION_SEC = 3.0;
 /** Earliest time (s) after casting Sunray that pressing E again can cancel it */
 export const SUNRAY_CANCEL_DELAY_SEC = 0.5;
@@ -131,8 +131,8 @@ export const SUNRAY_TICK_SEC = 0.25;
  */
 export const SUNRAY_TICK_DAMAGE = 3;
 export const SUNRAY_TICK_DAMAGE_INCREMENT = 1;
-export const SUNRAY_TICK_RAMP_STEP = 2;
-export const SUNRAY_STEER_SPEED = 5.5;
+export const SUNRAY_TICK_RAMP_STEP = 1;
+export const SUNRAY_STEER_SPEED = 6.0;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */
 export const SUNRAY_HALF_WIDTH = 0.65;
 /** How far in front of Sun's center the beam starts (his hands) */
@@ -148,7 +148,7 @@ export const BASE_SUNRAY_LENGTH = 12.0;
  * How much of the court's change in size the beam follows (0 = none, 1 = all of it): the court's
  * diagonal over the 1v1 court's, so at 0.5 a court 20% smaller trims the beam 10%.
  */
-export const SUNRAY_COURT_SCALE_FACTOR = 0.5;
+export const SUNRAY_COURT_SCALE_FACTOR = 0;
 /**
  * A blocked Sunray (Divine Aegis, Flick, Winion) is knocked just off the blocker - its lane
  * slides away until the beam clears their body by SUNRAY_BLOCK_CLEARANCE - in a quick

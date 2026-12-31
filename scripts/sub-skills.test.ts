@@ -253,7 +253,7 @@ function skellyKit(off: readonly SubSkillId[]): Numbers {
     assert.ok(sim.summonBoneWall(skelly));
     const wall = state.boneWalls.find((w) => w.active)!;
     if (end === 'broken') throwAt(foe, skelly).z = wall.z - 1.5;
-    run(end === 'broken' ? 1 : BONE_WALL_DURATION_SEC + 0.2, countSkeletons);
+    run(end === 'broken' ? 1 : BONE_WALL_DURATION_SEC + 0.6, countSkeletons);
     assert.equal(wall.active, false, end);
     n[`${end}WallSkeletons`] = seen.size;
     n[`${end}WallLetsThrough`] = HP - skelly.hp;

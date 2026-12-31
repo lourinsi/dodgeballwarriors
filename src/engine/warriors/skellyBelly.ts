@@ -8,6 +8,9 @@ import {
   BONE_WALL_EXPIRE_SPAWN_SKELETONS,
   BONE_WALL_HITS_BONUS,
   BONE_WALL_MAX_HITS,
+  BONE_WALL_POP_FORWARD_MAX,
+  BONE_WALL_POP_FORWARD_MIN,
+  BONE_WALL_POP_LATERAL_HOP,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_COOLDOWN_SEC,
   REQUIEM_QW_UNLOCK_SEC,
@@ -78,6 +81,39 @@ export function skellyDirectHitHopX(
 ): number {
   const side = fromX > 1e-6 ? -1 : fromX < -1e-6 ? 1 : ballId % 2 === 0 ? 1 : -1;
   const rawX = fromX + side * SKELLY_DIRECT_HIT_LATERAL_HOP;
+  return Math.min(bounds.maxX - SKELETON_RADIUS, Math.max(bounds.minX + SKELETON_RADIUS, rawX));
+}
+
+/**
+ * Off-lane landing X for a broken or expiring W Bone Wall's forward-launched Skeleton(s):
+ * - Single launch (early break, `count === 1`): hops `lateralHop` (default BONE_WALL_POP_LATERAL_HOP)
+ *   away from the nearer side wall (alternating by `wallId` parity at exact center x = 0).
+ * - Multi-launch (natural expiry, `count >= 2`): fans left and right (`-1`, `+1`, ...) by `lateralHop`
+ *   from the wall's lane.
+ * Tuned independently of Q Skeleton Ball's SKELLY_DIRECT_HIT_LATERAL_HOP. Always clamped inside
+ * `[bounds.minX + SKELETON_RADIUS, bounds.maxX - SKELETON_RADIUS]`.
+ */
+export function boneWallPopHopX(
+  fromX: number,
+  wallId: number,
+  index: number,
+  count: number,
+  bounds: Readonly<Pick<CourtGeometry, 'minX' | 'maxX'>>,
+  lateralHop: number = BONE_WALL_POP_LATERAL_HOP,
+): number {
+  const side =
+    count <= 1
+      ? fromX > 1e-6
+        ? -1
+        : fromX < -1e-6
+          ? 1
+          : wallId % 2 === 0
+            ? 1
+            : -1
+      : index % 2 === 0
+        ? -1
+        : 1;
+  const rawX = fromX + side * lateralHop;
   return Math.min(bounds.maxX - SKELETON_RADIUS, Math.max(bounds.minX + SKELETON_RADIUS, rawX));
 }
 
@@ -311,7 +347,7 @@ export const SKELLY_BELLY_WARRIOR: WarriorDefinition = {
     extraTags: ['summon'],
     shortLabel: 'WALL',
     icon: '🦴',
-    description: `Raises a ${BONE_WALL_MAX_HITS}-hit${BONE_WALL_HITS_BONUS > 0 ? ` (${BONE_WALL_MAX_HITS + BONE_WALL_HITS_BONUS} in 2v2)` : ''} row of femur bones for up to ${n(BONE_WALL_DURATION_SEC)}s, always on the same line, ${n(BONE_WALL_ALLY_BOAR_OFFSET)} in front of where a raging Boar of your team would hold (${n(Math.abs(boneWallLineZ(0)))} units short of the center, on your side), in your lane. Every strike or tick counts as 1 hit regardless of damage: any ordinary projectile is completely absorbed on hit, while a Sacred Sword, a raging boulder and Hellfire break through it and fly on smaller (the boulder at half damage too), Sunray ticks it, Tentacle Slap halts and sweeps at its face, and enemy skeletons latch on and hack at it. Destroyed early by enemy damage it releases ${BONE_WALL_BREAK_SPAWN_SKELETONS} regular Skeleton; completing its full duration it expires into ${BONE_WALL_EXPIRE_SPAWN_SKELETONS} regular Skeletons (both leave a Skull Marker when killed or crumbled). While Requiem plays it also pops a raised hunter Skeleton every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s (no Skull Marker). ${n(BONE_WALL_COOLDOWN_SEC)}s cooldown.`,
+    description: `Raises a ${BONE_WALL_MAX_HITS}-hit${BONE_WALL_HITS_BONUS > 0 ? ` (${BONE_WALL_MAX_HITS + BONE_WALL_HITS_BONUS} in 2v2)` : ''} row of femur bones for up to ${n(BONE_WALL_DURATION_SEC)}s, always on the same line, ${n(BONE_WALL_ALLY_BOAR_OFFSET)} in front of where a raging Boar of your team would hold (${n(Math.abs(boneWallLineZ(0)))} units short of the center, on your side), in your lane. Every strike or tick counts as 1 hit regardless of damage: any ordinary projectile is completely absorbed on hit, while a Sacred Sword, a raging boulder and Hellfire break through it and fly on smaller (the boulder at half damage too), Sunray ticks it, Tentacle Slap halts and sweeps at its face, and enemy skeletons latch on and hack at it. Destroyed early by enemy damage it launches ${BONE_WALL_BREAK_SPAWN_SKELETONS} regular Skeleton forward ${n(BONE_WALL_POP_FORWARD_MIN)}-${n(BONE_WALL_POP_FORWARD_MAX)} units and ${n(BONE_WALL_POP_LATERAL_HOP)} off-lane (invulnerable while airborne); completing its full duration it expires and launches ${BONE_WALL_EXPIRE_SPAWN_SKELETONS} regular Skeletons forward the same way (both leave a Skull Marker when killed or crumbled). While Requiem plays it also pops a raised hunter Skeleton every ${n(REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC)}s (no Skull Marker). ${n(BONE_WALL_COOLDOWN_SEC)}s cooldown.`,
     maxCooldown: BONE_WALL_COOLDOWN_SEC,
     onUse: summonBoneWall,
   },

@@ -32,7 +32,7 @@ export const DEMZO_GRAB_SEC = 0.25;
 export const DEMZO_DIGEST_SEC = 2.0;
 
 /** E Hellfire Firestorm: cooldown starts when the cast finishes (1.5s cast + 6.0s CD = 7.5s cycle) */
-export const HELLFIRE_COOLDOWN_SEC = 6.0;
+export const HELLFIRE_COOLDOWN_SEC = 6.5;
 /** Demzo spews the firestorm this long (no slow: he moves and casts Q / W freely) */
 export const HELLFIRE_CAST_SEC = 1.5;
 export const HELLFIRE_TICK_DAMAGE = 5;

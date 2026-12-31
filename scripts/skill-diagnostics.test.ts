@@ -171,10 +171,12 @@ function verifySkellyBelly(): string {
   const killAll = () => state.skeletons.forEach((s) => (s.active = false));
   assert.ok(sim.summonBoneWall(skelly));
   run(BONE_WALL_DURATION_SEC + 0.1);
+  until('expired wall skeletons landed', () => state.skellyBounces.length === 0);
   killAll();
   assert.ok(sim.summonBoneWall(skelly));
   const wall = state.boneWalls.find((w) => w.active)!;
   engine.hitBoneWall(wall, wall.maxHits);
+  until('broken wall skeleton landed', () => state.skellyBounces.length === 0);
   killAll();
 
   // Q 1: the ball hits, and the Skeleton it bursts into strikes until it crumbles into a skull

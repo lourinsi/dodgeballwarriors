@@ -18,9 +18,9 @@ export const FASTBOY_DASH_BALL_COOLDOWN_SEC = 1.0;
  * Unblockable attacks (God's Hand) never set it off and still hit, unless they land on the very tick he
  * blinks: nothing touches him then. The cooldown starts the moment it goes off.
  */
-export const QUICK_STEP_COOLDOWN_SEC = 4.0;
+export const QUICK_STEP_COOLDOWN_SEC = 3.5;
 /** W Quick Step cooldown during Active Speed of Sound (and cap on entering Active SOS, plus 2v2 ally borrowed Quick Step CD) */
-export const QUICK_STEP_SOS_COOLDOWN_SEC = 1.0;
+export const QUICK_STEP_SOS_COOLDOWN_SEC = 0.75;
 /** How far sideways the blink takes him (the other way when a side wall is in the way) */
 export const QUICK_STEP_DODGE_DIST = 2.0;
 /** The landing shockwave: how far from his landing spot it reaches */

@@ -146,6 +146,7 @@ import {
   SKELETON_LATCH_BREAK_DIST,
   SKELETON_LOCK_AHEAD_Z,
   SKELETON_MAX_CHARGE_DEG,
+  SKELETON_RADIUS,
   SKELETON_SPEED,
   SKELETON_TURN_RAD_PER_SEC,
   SKELLY_NON_BACKWALL_BOUNCE_MAX,
@@ -2704,10 +2705,12 @@ export function sunrayBlockerWillExpireBeforeBreak(
 
 /**
  * Situational score for popping an enemy 1-hit Bone Wall with cheap Q (> 0 = worth popping, <= 0 = leave
- * alone). Breaking a Bone Wall early spawns BONE_WALL_BREAK_SPAWN_SKELETONS (1) vs
- * BONE_WALL_EXPIRE_SPAWN_SKELETONS (2) on natural expiration — denying 1 skeleton — so this rewards
- * popping enemy Bone Walls early with cheap Q when safe (without wasting ultimates on it), while
- * avoiding futile pops too late for the ball to arrive or pops while overwhelmed by active skeletons.
+ * alone). Breaking a Bone Wall early launches BONE_WALL_BREAK_SPAWN_SKELETONS (1) invulnerable skeleton
+ * forward 2-3u + 0.7u off-lane vs BONE_WALL_EXPIRE_SPAWN_SKELETONS (2) fanning forward on natural
+ * expiration — denying 1 forward-launched skeleton — so this rewards popping enemy Bone Walls early with
+ * cheap Q when safe (without wasting ultimates or expecting piercing shots to kill the invulnerable
+ * airborne launch), while avoiding futile pops too late for the ball to arrive or pops while already
+ * overwhelmed by active + airborne enemy skeletons.
  */
 export function enemyBoneWallPopScore(
   state: Readonly<GameState>,
@@ -2741,7 +2744,7 @@ export function enemyBoneWallPopScore(
   if (requiemSpawner) score += 3.5;
   if (blocksUlt) score += 2.5;
   if (deniedSkels > 0) {
-    // Breaking early denies `deniedSkels` skeleton(s): reward popping early with cheap Q
+    // Breaking early denies `deniedSkels` forward-launched skeleton(s): reward popping early with cheap Q
     score += deniedSkels * (cheapQReady ? 2.6 : 1.8);
     if (remaining >= 1.0) score += 0.5 * deniedSkels;
   } else if (cheapQReady && (guardsEnemy || blocksUlt || requiemSpawner)) {
@@ -2754,10 +2757,14 @@ export function enemyBoneWallPopScore(
     score -= 3.5 + BONE_WALL_BREAK_SPAWN_SKELETONS * 0.5;
   }
 
-  // Overwhelmed by active enemy skeletons: avoid spawning an immediate extra skeleton on a non-critical wall
+  // Overwhelmed by active + airborne enemy skeletons: avoid launching another invulnerable forward-hopping
+  // skeleton straight toward us off a non-critical wall
   let activeEnemySkels = 0;
   for (const s of state.skeletons) {
     if (s.active && s.ownerTeam !== me.team) activeEnemySkels += 1;
+  }
+  for (const b of state.skellyBounces) {
+    if (b.team !== me.team && b.fizzledAt === undefined) activeEnemySkels += 1;
   }
   if (activeEnemySkels >= (deniedSkels > 0 ? 3 : 2) && !requiemSpawner && !blocksUlt) {
     score -= 2.4 + BONE_WALL_BREAK_SPAWN_SKELETONS * 0.8;
@@ -3000,6 +3007,186 @@ export const SKELETON_REACT_SEC = 1.0;
 
 /** A ball stopper (Flick, Aegis, Soul Siphon) goes up for a hunter this close (seconds) to latching on */
 export const HUNTER_STOP_SEC = 0.35;
+
+/**
+ * An airborne enemy skeleton bounce (`state.skellyBounces`: Bone Wall forward launch, Q Skeleton Ball
+ * knock-back, or Requiem payout). While `airTimer > 0` it is completely invulnerable (GK Swords, Flick,
+ * Aegis, and projectiles cannot hit or banish it), so enemies must neither waste defensive stoppers nor
+ * fire shots that arrive before touchdown — instead pre-positioning out of its predicted post-landing
+ * lane or timing a cheap Q shot to arrive right after it hits the ground.
+ */
+export interface AirborneSkeletonRead {
+  id: number;
+  landX: number;
+  landZ: number;
+  airTimer: number;
+  arrivalX: number;
+  tta: number;
+  half: number;
+  stay: number;
+  hunter: boolean;
+  boneWall: boolean;
+}
+
+/**
+ * Airborne enemy skeleton launches coming down toward `me`, soonest total arrival (`airTimer + marchSec`)
+ * first. Integrates the same 24-deg forward steering as `enemySkeletons` from the landing spot `(b.x, b.z)`
+ * and accounts for enemy Requiem speed boosts.
+ */
+export function enemyAirborneSkeletons(
+  state: Readonly<GameState>,
+  me: Readonly<FighterState>,
+): AirborneSkeletonRead[] {
+  if (state.skellyBounces.length === 0) return [];
+  const out: AirborneSkeletonRead[] = [];
+  const court = aiCourtOf(state);
+  const laneMax = court.playerMaxX;
+  const maxX = court.halfWidth - SKELETON_RADIUS;
+  const maxAngle = (SKELETON_MAX_CHARGE_DEG * Math.PI) / 180;
+  const fighters = matchFighters(state);
+  const reach = SKELETON_RADIUS + me.radius + SKELETON_ENGAGE_RANGE;
+
+  for (const b of state.skellyBounces) {
+    if (b.team === me.team || b.fizzledAt !== undefined) continue;
+    const airTimer = Math.max(0, b.airTimer);
+    const owner = fighters[b.ownerSlot ?? b.team];
+    const speed = SKELETON_SPEED * (owner && requiemInEffect(owner) ? REQUIEM_SKELETON_SPEED_MULT : 1);
+    const hunter = b.hunter === true;
+    const boneWall = b.boneWall === true;
+
+    if (hunter) {
+      const marchSec = Math.max(0, (Math.hypot(me.x - b.x, me.z - b.z) - reach) / speed);
+      const tta = airTimer + marchSec;
+      if (tta > SKELETON_HORIZON_SEC) continue;
+      out.push({
+        id: b.ballId,
+        landX: b.x,
+        landZ: b.z,
+        airTimer,
+        arrivalX: me.x,
+        tta,
+        half: reach,
+        stay: Infinity,
+        hunter: true,
+        boneWall,
+      });
+      continue;
+    }
+
+    const forward = b.team === 0 ? -1 : 1;
+    const aheadStart = (me.z - b.z) * forward;
+    if (aheadStart < -reach) continue;
+    const initDz = Math.max(1.5, aheadStart);
+    const initAngle = Math.max(-maxAngle, Math.min(maxAngle, Math.atan2(me.x - b.x, initDz)));
+    let simX = b.x;
+    let simZ = b.z;
+    let dirX = Math.sin(initAngle);
+    let dirZ = forward * Math.cos(initAngle);
+    let marchSec = 0;
+    const stepDt = 0.1;
+    const maxMarch = Math.max(0, SKELETON_HORIZON_SEC - airTimer);
+    for (let iter = 0; iter < 30 && marchSec < maxMarch - 1e-6; iter++) {
+      const remZ = (me.z - simZ) * forward - reach;
+      if (remZ <= 1e-4) break;
+      const curVz = Math.max(0.1, dirZ * forward * speed);
+      const dtStep = Math.min(stepDt, remZ / curVz, maxMarch - marchSec);
+      if (dtStep <= 1e-6) break;
+      const aheadZ = (me.z - simZ) * forward;
+      if (aheadZ > SKELETON_LOCK_AHEAD_Z) {
+        const desiredAngle = Math.max(-maxAngle, Math.min(maxAngle, Math.atan2(me.x - simX, aheadZ)));
+        const currentAngle = Math.atan2(dirX, dirZ * forward);
+        const maxTurn = SKELETON_TURN_RAD_PER_SEC * dtStep;
+        const delta = Math.max(-maxTurn, Math.min(maxTurn, desiredAngle - currentAngle));
+        const nextAngle = Math.max(-maxAngle, Math.min(maxAngle, currentAngle + delta));
+        dirX = Math.sin(nextAngle);
+        dirZ = forward * Math.cos(nextAngle);
+      }
+      simX = Math.max(-maxX, Math.min(maxX, simX + dirX * speed * dtStep));
+      simZ += dirZ * speed * dtStep;
+      marchSec += dtStep;
+    }
+    const tta = airTimer + marchSec;
+    if ((me.z - simZ) * forward - reach > 0.08 || tta > SKELETON_HORIZON_SEC) continue;
+    const arrivalX = Math.max(-laneMax, Math.min(laneMax, simX));
+    const endVz = Math.max(0.1, Math.abs(dirZ * speed));
+    out.push({
+      id: b.ballId,
+      landX: b.x,
+      landZ: b.z,
+      airTimer,
+      arrivalX,
+      tta,
+      half: reach,
+      stay: (2 * reach) / endVz,
+      hunter: false,
+      boneWall,
+    });
+  }
+  return out.sort((a, b) => a.tta - b.tta);
+}
+
+/**
+ * Timed post-touchdown snipe for an airborne enemy skeleton launch (Bone Wall forward popout or Q
+ * direct-hit hunter bounce): ONLY aligns to shoot when our Q shot will arrive *after* `airTimer`
+ * touchdown (`attackReadyIn + shotTravelSec >= airTimer + 0.02`), avoiding wasted shots while the
+ * popping skeleton is invulnerable in midair.
+ */
+export function airborneBounceSnipeX(
+  bounces: readonly AirborneSkeletonRead[],
+  me: Readonly<Pick<FighterState, 'x' | 'z'>>,
+  speed: number,
+  ballLanes: readonly TimedLane[],
+  attackReadyIn: number,
+  lo: number,
+  hi: number,
+): number | null {
+  if (attackReadyIn > 0.28 || bounces.length === 0) return null;
+  let best: AirborneSkeletonRead | null = null;
+  for (const b of bounces) {
+    if (!b.hunter && !b.boneWall) continue;
+    if (b.tta > 1.65) continue;
+    const shotTravelSec = Math.abs(me.z - b.landZ) / STANDARD_ATTACK_SPEED;
+    // Never waste a shot that would pass through the skeleton while it is still invulnerable in the air
+    if (attackReadyIn + shotTravelSec < b.airTimer + 0.02) continue;
+    if (!best || (b.hunter && !best.hunter) || (b.hunter === best.hunter && b.tta < best.tta)) {
+      best = b;
+    }
+  }
+  if (!best) return null;
+  const x = Math.max(lo, Math.min(hi, best.landX));
+  if (wayCrossesLanes(me.x, x, speed, ballLanes)) return null;
+  return x;
+}
+
+/**
+ * Pre-emptive sidestep out of the predicted landing/march lane of a non-hunter airborne enemy skeleton
+ * (such as a Bone Wall forward launch hopping 2-3u forward and 0.7u off-lane), keeping clear of incoming
+ * balls (`ballLanes`). Returns the x to move to, or null when no airborne launch threatens our lane.
+ */
+export function airborneBounceEscapeX(
+  bounces: readonly AirborneSkeletonRead[],
+  fromX: number,
+  speed: number,
+  ballLanes: readonly TimedLane[],
+  lo: number,
+  hi: number,
+): number | null {
+  const reactSec = SKELETON_REACT_SEC + 0.35;
+  const near = bounces.filter(
+    (b) => !b.hunter && b.tta < reactSec && Math.abs(b.arrivalX - fromX) < b.half + 0.2,
+  );
+  if (near.length === 0) return null;
+  const lanes: TimedLane[] = [...ballLanes];
+  const edges: number[] = [];
+  for (const b of bounces) {
+    if (b.hunter) continue;
+    const lane = timedLane(b.arrivalX - b.half - 0.15, b.arrivalX + b.half + 0.15, b.tta, b.stay, SKELETON_DAMAGE);
+    lanes.push(lane);
+    edges.push(lane.a - 0.02, lane.b + 0.02);
+  }
+  const spot = pickDodgeSpot(fromX, speed, lanes, edges, lo, hi);
+  return spot === null ? null : spot.x;
+}
 
 /**
  * High-skill counterplay vs Skelly Belly's approaching Hunters: when an unlatched hunter is closing in

@@ -8,6 +8,7 @@ import {
 } from './deathmatch.test';
 import { verifyNoAiStandoffs, verifyStandoffRules } from './ai-standoffs.test';
 import { verifySubSkillDefaults, verifySubSkillFlags } from './sub-skills.test';
+import { verifyBoneWallLaunchAndPopoutInvulnerability } from './bone-wall-launch.test';
 import { verifySunCounterOrbs } from './sun-counter-orbs.test';
 import { verifyInputAndFlow, verifyNetProtocol, verifyOnlineMatches } from './online.test';
 import { verifyAiRegressions, verifySimRegressions } from './regressions.test';
@@ -3436,6 +3437,7 @@ function verifyBoneWallLineInkBurn(): string {
     assert.equal(sim.getState().projectiles.includes(heavy), false, 'High-damage shot is completely absorbed (no pierce)');
     assert.equal(skelly.hp, skelly.maxHp, 'Skelly behind the 1-hit wall takes 0 damage');
     assert.equal(eventsOfType(events, 'bone_wall_break').length, 1, 'Normal wall break emitted');
+    stepIdle(sim, 40, () => sim.getState().skellyBounces.length === 0);
     assert.equal(
       liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w').length,
       BONE_WALL_BREAK_SPAWN_SKELETONS,
@@ -3490,6 +3492,7 @@ function verifyBoneWallLineInkBurn(): string {
     const brk = eventsOfType(events, 'bone_wall_break');
     assert.equal(brk.length, 1);
     assert.equal(brk[0].expired, false, 'A normal break');
+    stepIdle(sim, 40, () => sim.getState().skellyBounces.length === 0);
     assert.equal(
       liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w').length,
       BONE_WALL_BREAK_SPAWN_SKELETONS,
@@ -3579,6 +3582,7 @@ function verifyBoneWallLineInkBurn(): string {
     const brk = eventsOfType(events, 'bone_wall_break');
     assert.equal(brk.length, 1);
     assert.equal(brk[0].expired, false);
+    stepIdle(sim, 40, () => sim.getState().skellyBounces.length === 0);
     assert.equal(
       liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w').length,
       BONE_WALL_BREAK_SPAWN_SKELETONS,
@@ -4251,9 +4255,9 @@ function verifySkeletonBoneWallLatch(): string {
     assert.equal(brk.length, 1);
     assert.equal(brk[0].expired, false, 'A normal break');
     assert.equal(
-      liveSkeletons(sim, 1).filter((s) => s.sourceSlot === 'w').length,
+      sim.getState().skellyBounces.filter((b) => b.boneWall && b.team === 1).length,
       BONE_WALL_BREAK_SPAWN_SKELETONS,
-      'Early break spawns 1 Skeleton for its owner',
+      'Early break launches 1 Skeleton forward for its owner',
     );
     assert.equal(wall.inkStacks, 0, 'Its statuses cleared');
     assert.equal(skel.hitCount, 1);
@@ -5926,9 +5930,15 @@ function verifyBoneWallSkeletonsHeaven(): string {
     const brk = eventsOfType(events, 'bone_wall_break');
     assert.equal(brk.length, 1, `${how}: the wall comes down`);
     assert.equal(brk[0].expired, how === 'expire');
-    const skels = liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w');
     const expectedCount = how === 'expire' ? BONE_WALL_EXPIRE_SPAWN_SKELETONS : BONE_WALL_BREAK_SPAWN_SKELETONS;
-    assert.equal(skels.length, expectedCount, `${how}: spawns ${expectedCount} Skeleton(s)`);
+    assert.equal(
+      sim.getState().skellyBounces.filter((b) => b.boneWall && b.team === 0).length,
+      expectedCount,
+      `${how}: launches ${expectedCount} airborne Skeleton(s) forward`,
+    );
+    stepIdle(sim, 40, () => sim.getState().skellyBounces.length === 0);
+    const skels = liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w');
+    assert.equal(skels.length, expectedCount, `${how}: spawns ${expectedCount} Skeleton(s) after touchdown`);
     for (const s of skels) {
       assert.equal(s.noSkull, false, `${how}: drops skull when dead`);
       assert.equal(s.revived, false, `${how}: first life`);
@@ -6030,10 +6040,15 @@ function verifyBoneWallSkeletonsHeaven(): string {
     const own = teamWall(sim, 0);
     assert.ok(own);
     r3(sim).hitBoneWall(own, 999, false);
+    stepIdle(sim, 40, () => sim.getState().skellyBounces.length === 0);
     const spawned = liveSkeletons(sim, 0).filter((s) => s.sourceSlot === 'w');
     const [skel] = spawned;
     for (const extra of spawned.slice(1)) extra.active = false;
     assert.ok(skel && !skel.noSkull && !skel.revived && !skel.hunter, "His broken wall's regular skeleton");
+    skel.x = wall.x;
+    skel.z = wall.z + 2.2;
+    skel.dirX = 0;
+    skel.dirZ = -1;
     stepIdle(sim, 240, () => skel.latched);
     assert.equal(skel.latchTargetId, wall.id, "Latched on the enemy's Bone Wall");
     crumbleOut(sim, skel, 'crumbled on a Bone Wall');
@@ -6241,6 +6256,7 @@ function verifySkullCapMax6(): string {
       if (wave % 2 === 0) r3(sim).hitBoneWall(wall, 999, false);
       else wall.maxDuration = wall.age + dt / 2;
       privates(sim).spawnSkeleton(0, skelly.x, 0, 'q', false, 0, false);
+      for (let t = 0; t < 30 && sim.getState().skellyBounces.length > 0; t++) stepAndCheck();
       stepAndCheck();
       for (const s of liveSkeletons(sim, 0)) {
         const shot = sim.spawnStandardAttack(enemy);
@@ -11567,6 +11583,10 @@ export async function main(): Promise<number> {
     runTest(
       "Bone Wall W break / expiry skeletons are regular 1st-life (drop Skull Marker on death/crumble); Requiem pops stay noSkull hunters; snapshots",
       verifyBoneWallSkeletonsHeaven,
+    );
+    runTest(
+      'Bone Wall forward launch (independent pop constants), airborne invulnerability across ALL popouts (GK Sword / Flick / Aegis / Hellfire / Requiem), launch animation & enemy AI tactics',
+      verifyBoneWallLaunchAndPopoutInvulnerability,
     );
     runTest(
       `Skull cap hard invariant & oldest-first revive: never more than SKULL_MAX_PER_TEAM (${SKULL_MAX_PER_TEAM}) skulls on ground and Requiem revives soonest-expiring first`,

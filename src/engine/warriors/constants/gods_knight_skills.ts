@@ -5,7 +5,7 @@
  */
 
 /** Q Sacred Sword */
-export const GK_SWORD_COOLDOWN_SEC = 1.8;
+export const GK_SWORD_COOLDOWN_SEC = 2.0;
 /** Its first hit in flight deals this... */
 export const GK_SWORD_HIT_DAMAGE = 10;
 /** ...after that (and once planted) 3 damage, at most once per second of contact (3 dps) */
@@ -23,7 +23,7 @@ export const GK_SWORD_STICK_Z = 6.5;
  * ...and stays planted this long (2v2: under a Skelly Belly teammate's Requiem it pops his Skeletons
  * meanwhile, as his Bone Walls do, every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC: skelly_belly_skills.ts)
  */
-export const GK_SWORD_GROUND_SEC = 1.5;
+export const GK_SWORD_GROUND_SEC = 1.65;
 
 /** W Divine Aegis: the cooldown starts when the shield drops */
 export const GK_AEGIS_COOLDOWN_SEC = 5.0;
@@ -40,7 +40,7 @@ export const GK_AEGIS_ZONE_HALF_DEPTH = 0.3;
  * Active parry: the shield stays up until the first hit, then keeps parrying everything
  * for this long (from that first hit)...
  */
-export const GK_PARRY_SEC = 2.25;
+export const GK_PARRY_SEC = 2.5;
 /**
  * ...or until it has blocked this many hits, whichever comes first (the opening hit counts;
  * every parried ball / Hellfire column, blocked Tentacle Slap or Sunray block is one hit)
@@ -77,7 +77,7 @@ export const GODS_HAND_STUN_ENABLED = true;
  * times as fast (LAUNCH / that while it stays in effect: godsHandTiming.ts); RAISE, LINGER and the cooldown
  * never change.
  */
-export const GODS_HAND_RAISE_SEC = 0.35;
+export const GODS_HAND_RAISE_SEC = 0.30;
 export const GODS_HAND_LAUNCH_SEC = 0.25;
 export const GODS_HAND_TELEGRAPH_SEC = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC;
 /** How long the landed fist stays (visual), however fast it fell */

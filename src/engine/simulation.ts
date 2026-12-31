@@ -245,6 +245,9 @@ import {
   BONE_WALL_HALF_WIDTH,
   BONE_WALL_MAX_HITS,
   BONE_WALL_MAX_PER_TEAM,
+  BONE_WALL_POP_FORWARD_MAX,
+  BONE_WALL_POP_FORWARD_MIN,
+  BONE_WALL_POP_SPEED,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_COOLDOWN_SEC,
   REQUIEM_QW_UNLOCK_SEC,
@@ -371,6 +374,7 @@ import { fireVoltBall, hasQuickSteppedShot, quickStepDodgesShot, quickStepThreat
 import {
   boneWallFullHits,
   boneWallLineZ,
+  boneWallPopHopX,
   requiemInEffect,
   requiemPopSpot,
   isHunterSkeleton,
@@ -7578,6 +7582,13 @@ export class GameSimulation {
       }
       b.airTimer = 0;
       if (b.fizzledAt !== undefined) continue;
+      if (b.boneWall) {
+        const bounds = getCourtBounds(this.state);
+        const sx = clamp(b.x, bounds.minX + SKELETON_RADIUS, bounds.maxX - SKELETON_RADIUS);
+        const sz = clamp(b.z, bounds.p2BaselineZ, bounds.p1BaselineZ);
+        this.spawnSkeleton(b.ownerSlot ?? b.team, sx, sz, 'w', false, 0, false, false);
+        continue;
+      }
       this.spawnBallSkeleton(
         b.ownerSlot ?? b.team,
         b.x,
@@ -7859,18 +7870,62 @@ export class GameSimulation {
     }
     this.releaseSwordsStuckToWall(id);
     this.emit({ type: 'bone_wall_break', team: ownerTeam, x, z, expired });
-    // Destroyed early by enemy damage: spawn 1 skeleton; completes full duration (expired): spawn 2 skeletons.
-    // W Bone Wall break/expiry spawns are regular 1st-life skeletons (`noSkull: false`) that drop a Skull Marker when killed or crumbled.
-    const spread = 0.85;
+    // Destroyed early by enemy damage: launch 1 skeleton forward; completes full duration (expired): launch 2 skeletons forward.
+    // Each pops out invulnerably using its own Bone Wall launch constants (BONE_WALL_POP_FORWARD_MIN..MAX forward,
+    // BONE_WALL_POP_LATERAL_HOP off-lane, BONE_WALL_POP_SPEED), landing as a regular 1st-life W skeleton (`noSkull: false`)
+    // that drops a Skull Marker on death/crumble.
     const spawnCount: number = !this.isSubSkillEnabled(ownerSlot, 'skelly_bone_wall_skeletons')
       ? 0
       : expired
         ? BONE_WALL_EXPIRE_SPAWN_SKELETONS
         : BONE_WALL_BREAK_SPAWN_SKELETONS;
     for (let i = 0; i < spawnCount; i++) {
-      const offset = spawnCount === 2 ? (i === 0 ? -spread : spread) : 0;
-      this.spawnSkeleton(ownerSlot, x + offset, z, 'w', false, 0, false);
+      this.launchBoneWallSkeletonPop(ownerSlot, ownerTeam, id, x, z, i, spawnCount);
     }
+  }
+
+  /**
+   * Launches one W Skeleton forward out of a breaking or expiring Bone Wall at `(x, z)`:
+   * forward distance drawn from BONE_WALL_POP_FORWARD_MIN..MAX toward the enemy baseline, lateral
+   * off-lane hop BONE_WALL_POP_LATERAL_HOP via `boneWallPopHopX` (clamped inside the court), flying
+   * at BONE_WALL_POP_SPEED (all tuned independently of Q Skeleton Ball bounces).
+   * Stored in `state.skellyBounces` (`boneWall: true`) so it is completely invulnerable while airborne
+   * (GK Swords, Flick, Divine Aegis, Hellfire, Sunray, etc. cannot hit or banish it until touchdown).
+   */
+  private launchBoneWallSkeletonPop(
+    owner: FighterId,
+    team: Team,
+    wallId: number,
+    x: number,
+    z: number,
+    index: number,
+    count: number,
+  ): void {
+    if (this.state.status !== 'playing') return;
+    const bounds = getCourtBounds(this.state);
+    const fromX = clamp(x, bounds.minX + SKELETON_RADIUS, bounds.maxX - SKELETON_RADIUS);
+    const fromZ = clamp(z, bounds.p2BaselineZ, bounds.p1BaselineZ);
+    const forward = team === 0 ? -1 : 1;
+    const distance = this.skellyBounceDistance(BONE_WALL_POP_FORWARD_MIN, BONE_WALL_POP_FORWARD_MAX);
+    const landZ = clamp(fromZ + forward * distance, bounds.p2BaselineZ, bounds.p1BaselineZ);
+    const landX = boneWallPopHopX(fromX, wallId, index, count, bounds);
+    const airSec = Math.hypot(landX - fromX, landZ - fromZ) / BONE_WALL_POP_SPEED;
+    const bounce: SkeletonBallBounce = {
+      ballId: this.state.nextEntityId++,
+      boneWall: true,
+      team,
+      fromX,
+      fromZ,
+      x: landX,
+      z: landZ,
+      distance,
+      airSec,
+      airTimer: airSec,
+      cause: 'bone_wall',
+      sparedProjId: 0,
+    };
+    if (this.state.fighters.length > 2) bounce.ownerSlot = owner;
+    this.state.skellyBounces.push(bounce);
   }
 
   private updateBoneWalls(dt: number): void {
