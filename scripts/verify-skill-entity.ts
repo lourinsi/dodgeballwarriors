@@ -3424,22 +3424,30 @@ function verifyBoneWallLineInkBurn(): string {
     return { ...rig, wall };
   };
 
-  // 15a2. 1-hit Bone Wall: any non-exempt projectile (even high-damage 18-dmg Rage Mud)
-  //       removes 1 hit, breaks the wall and is completely absorbed; nothing reaches Skelly behind it.
+  // 15a2. 2-hit Bone Wall: ordinary projectiles (even high-damage 18-dmg plain shots) each remove 1 hit
+  //       and are completely absorbed (2 hits to break); nothing reaches Skelly behind it.
   {
     const { sim, skelly, enemy, wall } = wallRig('cat');
     skelly.x = 0;
     enemy.x = 0;
     assert.equal(wall.hitsLeft, BONE_WALL_MAX_HITS);
     assert.equal(wall.maxHits, BONE_WALL_MAX_HITS);
-    const heavy = sim.spawnStandardAttack(enemy);
-    heavy.vx = 0;
-    heavy.damage = 18;
-    const events = stepIdle(sim, 240, () => !wall.active && !sim.getState().projectiles.includes(heavy));
-    assert.equal(wall.active, false, '1-hit wall breaks on contact');
+    const heavy1 = sim.spawnStandardAttack(enemy);
+    heavy1.vx = 0;
+    heavy1.damage = 18;
+    stepIdle(sim, 240, () => !sim.getState().projectiles.includes(heavy1));
+    assert.equal(wall.active, true, '2-hit wall survives first plain hit');
+    assert.equal(wall.hitsLeft, BONE_WALL_MAX_HITS - 1, 'First hit removes 1 hit regardless of damage');
+    assert.equal(skelly.hp, skelly.maxHp, 'Skelly behind the wall takes 0 damage');
+
+    const heavy2 = sim.spawnStandardAttack(enemy);
+    heavy2.vx = 0;
+    heavy2.damage = 18;
+    const events = stepIdle(sim, 240, () => !wall.active && !sim.getState().projectiles.includes(heavy2));
+    assert.equal(wall.active, false, '2-hit wall breaks on 2nd plain hit');
     assert.equal(wall.hitsLeft, 0, 'Hits depleted');
-    assert.equal(sim.getState().projectiles.includes(heavy), false, 'High-damage shot is completely absorbed (no pierce)');
-    assert.equal(skelly.hp, skelly.maxHp, 'Skelly behind the 1-hit wall takes 0 damage');
+    assert.equal(sim.getState().projectiles.includes(heavy2), false, 'High-damage plain shot is completely absorbed (no pierce)');
+    assert.equal(skelly.hp, skelly.maxHp, 'Skelly behind the 2-hit wall takes 0 damage');
     assert.equal(eventsOfType(events, 'bone_wall_break').length, 1, 'Normal wall break emitted');
     stepIdle(sim, 40, () => sim.getState().skellyBounces.length === 0);
     assert.equal(
@@ -3447,7 +3455,7 @@ function verifyBoneWallLineInkBurn(): string {
       BONE_WALL_BREAK_SPAWN_SKELETONS,
       'Early break spawns 1 Skeleton',
     );
-    report.push('1-hit full absorb (no overkill pierce)');
+    report.push('2-hit full absorb (no overkill pierce)');
   }
 
   // 15b. Multi-hit test handle: every projectile (Ink glob or plain ball, any damage) removes exactly
@@ -3506,14 +3514,16 @@ function verifyBoneWallLineInkBurn(): string {
   }
   report.push('1 hit per strike regardless of dmg/Ink, lethal -> normal break, cleared');
 
-  // 15c. Hellfire: a column passing through ticks it (1 hit per tick), ignites it, and only once past does
-  //      it burn: 1 hit every HELLFIRE_WALL_TICK_SEC for HELLFIRE_WALL_BURN_SEC
-  const passThrough = (sim: Sim, wall: BoneWall) => {
+  // 15c. Hellfire: a column stuck against a standing wall creeps very slowly and ticks it (1 hit per tick)
+  //      until the wall breaks or the column extinguishes itself; igniting a surviving wall makes it burn on
+  //      after contact ends: 1 hit every HELLFIRE_WALL_TICK_SEC for HELLFIRE_WALL_BURN_SEC
+  const passThrough = (sim: Sim, wall: BoneWall, preUsedGuards = 0) => {
     const fire = hellfireColumn(sim, wall.x, wall.z - 2, 8);
+    if (preUsedGuards > 0) fire.winionsDestroyed = preUsedGuards;
     let contactEnd = -1;
     const events: SimEvent[] = [];
     let contactTicks = 0;
-    for (let i = 0; i < 180 && contactEnd < 0; i++) {
+    for (let i = 0; i < 240 && contactEnd < 0; i++) {
       const burnTimerBefore = wall.hellfireBurnTimer;
       sim.stepWithInputs([IDLE, IDLE], dt);
       const ev = sim.drainEvents();
@@ -3526,7 +3536,7 @@ function verifyBoneWallLineInkBurn(): string {
       }
     }
     assert.ok(contactTicks > 0, 'The column touched it');
-    assert.ok(contactEnd > 0, 'and passed');
+    assert.ok(contactEnd > 0, 'and contact ended');
     return { fire, events, contactEnd };
   };
   {
@@ -3535,9 +3545,9 @@ function verifyBoneWallLineInkBurn(): string {
     wall.maxHits = 10;
     const { fire, events, contactEnd } = passThrough(sim, wall);
     const passTicks = eventsOfType(events, 'bone_wall_hit').length;
-    assert.ok(passTicks >= 1, 'The pass dealt its own Hellfire tick(s)');
-    assert.ok(sim.getState().projectiles.includes(fire) && fire.z > wall.z, 'Normal pass-through: the column flies on');
-    assert.equal(wall.hellfireBurnTimer, HELLFIRE_WALL_BURN_SEC, 'Burning from the moment it is past');
+    assert.equal(passTicks, 3, 'Stuck against a 10-hit wall, Hellfire ticks 3 times before extinguishing itself');
+    assert.equal(sim.getState().projectiles.includes(fire), false, 'Extinguished on its 3rd guard tick');
+    assert.equal(wall.hellfireBurnTimer, HELLFIRE_WALL_BURN_SEC, 'Burning from the moment contact ends');
     const hitsAfterPass = wall.hitsLeft;
     const burnAt: number[] = [];
     stepIdle(sim, Math.round(HELLFIRE_WALL_BURN_SEC / dt) + 30, (ev) => {
@@ -3546,7 +3556,7 @@ function verifyBoneWallLineInkBurn(): string {
     assert.equal(burnAt.length, Math.round(HELLFIRE_WALL_BURN_SEC / HELLFIRE_WALL_TICK_SEC), 'One burn tick a second for 3s');
     assert.ok(
       Math.abs(burnAt[0] - contactEnd - (HELLFIRE_WALL_TICK_SEC / dt - 1)) <= 1,
-      `First tick ${burnAt[0] - contactEnd} ticks after it passed`,
+      `First tick ${burnAt[0] - contactEnd} ticks after contact ended`,
     );
     for (let i = 1; i < burnAt.length; i++) {
       assert.ok(Math.abs(burnAt[i] - burnAt[i - 1] - HELLFIRE_WALL_TICK_SEC / dt) <= 1, 'Ticks a second apart');
@@ -3575,12 +3585,14 @@ function verifyBoneWallLineInkBurn(): string {
     assert.equal(hitsBefore - wall.hitsLeft, wantTicks, 'Each burn tick removes 1 hit');
   }
   {
-    // Lethal burn: the normal break (its Skeleton), every status cleared
+    // Lethal burn on a 2-hit wall: a column with 2 guard hits already used ticks once (leaving 1 hit) and
+    // extinguishes itself; the ignited lingering burn finishes the wall cleanly
     const { sim, wall } = wallRig('cat');
     wall.hitsLeft = 2;
     wall.maxHits = 2;
-    passThrough(sim, wall);
-    assert.equal(wall.active, true, 'Survives the pass with 1 hit left');
+    passThrough(sim, wall, 2);
+    assert.equal(wall.active, true, 'Survives the 1-tick extinguished pass with 1 hit left');
+    assert.equal(wall.hitsLeft, 1, '1 hit remaining before burn');
     const events = stepIdle(sim, Math.round(HELLFIRE_WALL_BURN_SEC / dt) + 30, () => !wall.active);
     assert.equal(wall.active, false, 'The burn breaks it');
     const brk = eventsOfType(events, 'bone_wall_break');

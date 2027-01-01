@@ -933,7 +933,8 @@ function scriptedAiInputRaw(
     )
     .sort((a, b) => (ai.z - a.z) / a.vz - (ai.z - b.z) / b.vz);
   // Each Winion eats one ball: the first to reach it (the next one in that lane gets through).
-  // A Bone Wall (Skelly Belly) stops the first ball to touch it, however hard it hits, and breaks.
+  // A 2-hit Bone Wall absorbs 2 plain balls; shots worth 2 hits (Sacred Sword, raging boulder, Fused Orb)
+  // punch straight through worn down, and Hellfire ticks it twice while crawling slowly before pushing through.
   const guarded = winionGuarded(state, aiTeam, seenBalls);
   const wallReads = boneWallReads(state, aiTeam, seenBalls);
   for (const p of wallReads.guarded) guarded.add(p);
@@ -2150,7 +2151,7 @@ function scriptedAiInputRaw(
       case 'tentacle_slap': {
         // Tentacle Slap: its extending whip follows Hentopius's x for 0.85s, so cast once near
         // their predicted lane (wider on a pinned target) and steer onto them as it winds out.
-        // Avoid wasting E into a 1-hit Bone Wall when cheap Q is ready/imminent to pop it first.
+        // Avoid wasting E into a standing Bone Wall when cheap Q is ready/imminent to chip or break it first.
         if (!ready || mySlap !== null || opponentAirborne) break;
         const slapLeadX = opponent.x + opponent.vx * 0.22;
         const slapWindow = (opponentPinned ? 0.95 : 0.72) + targetHalf;

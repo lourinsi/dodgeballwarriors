@@ -185,6 +185,35 @@ export function isReflectImmune(ability: AbilityKey): boolean {
 }
 
 /**
+ * How many hits `proj` is worth against Skelly Belly's Bone Wall:
+ *  - Burnt / Fused Orb shrapnel: 0 (crumbles harmlessly without hitting the wall)
+ *  - Hellfire Firestorm: 1 per tick (ticks every HELLFIRE_TICK_SEC, crawling slowly while stuck)
+ *  - Guard-piercing / heavy shots (Boar's raging mud boulder, GK Sacred Sword, Sun's Fused Orb): 2
+ *    (punches straight through a 2-hit wall, reduced in size and—for non-immune shots—damage)
+ *  - Every other projectile: 1 (absorbed on impact)
+ */
+export function boneWallHitPower(
+  proj: Readonly<
+    Pick<
+      Projectile,
+      'visualType' | 'isSword' | 'burnShared' | 'isUltimate' | 'winionTough' | 'counterOrbOrigin' | 'isBurntShrapnel'
+    >
+  >,
+): number {
+  if (proj.isBurntShrapnel) return 0;
+  if (getAbilityId(proj) === 'hellfire') return 1;
+  if (
+    proj.isSword === true ||
+    proj.winionTough === true ||
+    proj.isUltimate === true ||
+    proj.counterOrbOrigin === 'fused'
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+/**
  * Centralized damage-reduction hook for projectiles hitting blocks/walls/guards.
  * Enforces `isDamageReductionImmune` at the entry point.
  * Returns true if damage was reduced, false if immune.

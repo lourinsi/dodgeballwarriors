@@ -41,6 +41,8 @@ export const HELLFIRE_TICK_SEC = 0.25;
 export const HELLFIRE_GUARD_ABSORB = 3;
 /** Size multiplier applied per surviving guard hit (width, depth, height) */
 export const HELLFIRE_GUARD_SHRINK_MULT = 0.9;
+/** Speed multiplier while a Hellfire column is stuck pushing against a standing enemy Bone Wall until it breaks or flames out */
+export const HELLFIRE_WALL_SLOW_MULT = 0.1;
 /**
  * Hellfire's one linger burn, the same however it was lit.
  * An enemy who gets out of Hellfire (walks or is thrown out, or it creeps past) keeps burning: this much

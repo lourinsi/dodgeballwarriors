@@ -30,6 +30,7 @@ import {
 import {
   applyProjectileDamageReduction,
   applyProjectileSizeReduction,
+  boneWallHitPower,
   computeReducedEntityDamage,
   getAbilityId,
   isDamageReductionImmune,
@@ -193,6 +194,7 @@ import {
   HELLFIRE_START_HALF_WIDTH,
   HELLFIRE_START_SPACING,
   HELLFIRE_WALL_BURN_SEC,
+  HELLFIRE_WALL_SLOW_MULT,
   HELLFIRE_WALL_TICK_SEC,
   DEMZO_DIGEST_SEC,
   SIPHON_BEAM_HEAL,
@@ -1928,7 +1930,14 @@ export class GameSimulation {
     const runs: Array<{ proj: Projectile; covers: Cover[] }> = [];
     for (const p of this.state.projectiles) {
       if (p.ownerTeam === team || p.vz === 0 || p.isStuckSword || p.stuckWallId !== undefined) continue;
-      if (p.isUltimate || p.winionTough || p.flickBounces || p.windBaseSpeed !== undefined || p.burnShared) continue;
+      if (
+        p.isUltimate ||
+        p.winionTough ||
+        (p.counterOrbOrigin === 'fused' && !p.fusedGuardPierced) ||
+        p.flickBounces ||
+        p.windBaseSpeed !== undefined ||
+        p.burnShared
+      ) continue;
       const ability = getAbilityId(p);
       if (ability === 'hellfire' || ability === 'gk_sword' || p.isSword) continue;
       const toCaster = (caster.z - p.z) / p.vz;
@@ -6741,9 +6750,14 @@ export class GameSimulation {
         // if (proj.homingPhase) this.steerHoming(proj, dt);
         // An enemy slow field it is flying through (a SkillEntity with `data.slowFieldMult` below 1;
         // the retired Fartboy cloud was one, none is live now) slows this step's travel only: its
-        // velocity is never touched, so it is back to full speed the step it leaves
-        const moveDt =
+        // velocity is never touched, so it is back to full speed the step it leaves. A Hellfire column
+        // stuck pushing against a standing enemy Bone Wall also creeps very slowly until the wall
+        // breaks or the column extinguishes itself.
+        let moveDt =
           dt * this.skillEntities.enemySlowFieldMultiplier(proj.ownerTeam, proj.x, proj.z, proj.radius, proj.halfWidth);
+        if (getAbilityId(proj) === 'hellfire' && this.hellfireStuckOnBoneWall(proj)) {
+          moveDt *= HELLFIRE_WALL_SLOW_MULT;
+        }
         // Sun fixed curveball slingshot: smoothly bend velocity inward across the initial curve window,
         // then lock the velocity vector straight for the closing stretch (no late-flight homing).
         let postHalfCurveAngle = 0;
@@ -6894,7 +6908,10 @@ export class GameSimulation {
 
       if (proj.isStealthEyeball) this.updateEyeballStealth(proj, target, dt);
 
-      // Bone Wall collision (hit-based BONE_WALL_MAX_HITS barrier; Hellfire, the GK Sword and a raging boulder break through)
+      // Bone Wall collision (hit-based BONE_WALL_MAX_HITS barrier; shots worth 2+ hits—Sacred Sword, raging boulder,
+      // Fused Orb—punch through a 2-hit wall reduced; Hellfire ticks 1 hit per HELLFIRE_TICK_SEC while creeping slowly)
+      const wallHitPower = boneWallHitPower(proj);
+      const isFusedOrb = proj.counterOrbOrigin === 'fused';
       const isBigShot = isSword || (!isHellfire && (proj.isUltimate === true || proj.winionTough === true));
       let blockingWall: BoneWall | null = null;
       let wallStopsProjectile = false;
@@ -6905,10 +6922,17 @@ export class GameSimulation {
           if (this.boneWallHitsPoint(bw, proj.x, proj.z, projHalfW, proj.radius)) {
             blockingWall = bw;
             if (isHellfire) {
-              wallStopsProjectile = false;
+              // Stuck pushing against the wall until the tick that breaks it (and only if Hellfire survives that tick)
+              wallStopsProjectile =
+                (proj.wallTickTimer ?? 0) > 1e-6 ||
+                bw.hitsLeft > 1 ||
+                (proj.winionsDestroyed ?? 0) + 1 >= HELLFIRE_GUARD_ABSORB;
             } else if (isBigShot) {
-              // Cuts through on the breaking hit, unless this is the guard that absorbs it (ULT_WINION_ABSORB)
-              wallStopsProjectile = bw.hitsLeft > 1 || (proj.winionsDestroyed ?? 0) + 1 >= ULT_WINION_ABSORB;
+              // Punches through on the breaking hit (worth 2 hits), unless hits remain or this is the guard that absorbs it (ULT_WINION_ABSORB)
+              wallStopsProjectile = bw.hitsLeft > wallHitPower || (proj.winionsDestroyed ?? 0) + 1 >= ULT_WINION_ABSORB;
+            } else if (isFusedOrb) {
+              // Punches through on its first guard when it breaks the wall (worth 2 hits); shatters on a 2nd guard or surviving wall
+              wallStopsProjectile = bw.hitsLeft > wallHitPower || proj.fusedGuardPierced === true;
             } else {
               // Hit-based Bone Wall: absorbs every non-exempt projectile regardless of damage
               wallStopsProjectile = true;
@@ -6947,9 +6971,10 @@ export class GameSimulation {
         }
         const hitZ = blockingWall.z - Math.sign(proj.vz || 1) * blockingWall.halfDepth;
         if (isHellfire) {
-          // DPS exemption: Hellfire is not absorbed; no damage reduction, shrinks each tick,
-          // and flames out after the 3rd tick (matching Hellfire vs. Winion logic). The contact
-          // ignites the wall: it burns on once the column has passed (updateBoneWallBurns)
+          // DPS exemption: Hellfire ticks once every HELLFIRE_TICK_SEC (1 hit/tick), creeping very slowly
+          // while stuck against a surviving wall until the wall breaks or Hellfire extinguishes itself on
+          // the HELLFIRE_GUARD_ABSORB-th guard hit (shrinking each tick, damage-reduction immune). The
+          // contact ignites the wall so it burns on if Hellfire extinguishes before breaking it.
           if (this.isSubSkillEnabled(ownerSlotOf(proj), 'demzo_firestorm_burn')) blockingWall.hellfireContactTick = this.state.tick;
           if ((proj.wallTickTimer ?? 0) <= 1e-6) {
             if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockingWall.id, 'hellfire_wall_tick')) {
@@ -6965,8 +6990,19 @@ export class GameSimulation {
               this.hitBoneWall(blockingWall, 1, false);
               // Centralized immunity hooks: Hellfire is damage-reduction immune, NOT size-reduction immune.
               applyProjectileDamageReduction(proj, 0.5);
+              const oldRadius = proj.radius;
               if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockingWall.id, 'shrink')) {
                 applyProjectileSizeReduction(proj, HELLFIRE_GUARD_SHRINK_MULT);
+              }
+              // Keep the flame's front edge pressed against a surviving wall so shrinking never pulls it out of contact
+              if (blockingWall.active && proj.radius < oldRadius) {
+                const dirZ = Math.sign(proj.vz || 1);
+                const wallFrontZ = blockingWall.z - dirZ * blockingWall.halfDepth;
+                const gap = (wallFrontZ - (proj.z + dirZ * proj.radius)) * dirZ;
+                if (gap > -0.02) {
+                  const shift = Math.min(oldRadius - proj.radius, gap + 0.02);
+                  if (shift > 0) proj.z += dirZ * shift;
+                }
               }
               proj.winionsDestroyed = (proj.winionsDestroyed ?? 0) + 1;
               proj.wallTickTimer = HELLFIRE_TICK_SEC;
@@ -6981,10 +7017,11 @@ export class GameSimulation {
             }
           }
         } else if (isBigShot) {
-          // The Sacred Sword or a raging boulder: 1 hit, and if it breaks the wall the shot flies straight on, worn down
-          // as by a Mr. Eyeball: smaller (ULT_WINION_SHRINK_MULT) and at half damage (never the sword's, which is immune).
-          // The wall counts as one of the ULT_WINION_ABSORB guards that absorb it. If the wall survives, the sword sticks and ticks 1 hit per
-          // GK_SWORD_TICK_SEC until detached, and a boulder is stopped.
+          // The Sacred Sword or a raging boulder: worth 2 hits on a Bone Wall. Breaking the wall, it punches
+          // straight through worn down as by a Mr. Eyeball: smaller (ULT_WINION_SHRINK_MULT) and at half damage
+          // (never the sword's, which is immune). The wall counts as one of the ULT_WINION_ABSORB guards that
+          // absorb it. If hits still remain on a >2-hit wall, the sword sticks and ticks 1 hit per GK_SWORD_TICK_SEC,
+          // and a boulder is stopped.
           if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockingWall.id, 'wall_hit')) {
             this.state.impacts.push({
               id: this.state.nextEntityId++,
@@ -6997,7 +7034,7 @@ export class GameSimulation {
             });
             applyProjectileDamageReduction(proj, 0.5);
             applyProjectileSizeReduction(proj, ULT_WINION_SHRINK_MULT);
-            this.hitBoneWall(blockingWall, 1);
+            this.hitBoneWall(blockingWall, wallHitPower);
             proj.winionsDestroyed = (proj.winionsDestroyed ?? 0) + 1;
             if (proj.winionsDestroyed >= ULT_WINION_ABSORB || (blockingWall.active && !isSword)) {
               // Absorbed on the bones: a boosted shot's Skeleton and a boulder's mud land at their face
@@ -7023,6 +7060,34 @@ export class GameSimulation {
             // Wall broke on impact: on it flies
             proj.boneWallPassedId = blockingWall.id;
           }
+        } else if (isFusedOrb) {
+          // Fused Orb: worth 2 hits on a Bone Wall. On its first guard it breaks a 2-hit wall and punches
+          // straight through with reduced size & damage (without shattering); on its second guard (or if a
+          // wall somehow survives) it is stopped and shatters forward into volcanic shrapnel chunks.
+          if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockingWall.id, 'wall_hit')) {
+            this.state.impacts.push({
+              id: this.state.nextEntityId++,
+              x: clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth),
+              y: PROJECTILE_SPAWN_Y,
+              z: hitZ,
+              team: proj.ownerTeam,
+              timer: IMPACT_EFFECT_DURATION_SEC,
+              maxTimer: IMPACT_EFFECT_DURATION_SEC,
+            });
+            this.hitBoneWall(blockingWall, wallHitPower);
+            if (!proj.fusedGuardPierced && !blockingWall.active) {
+              applyProjectileDamageReduction(proj, 0.5);
+              applyProjectileSizeReduction(proj, ULT_WINION_SHRINK_MULT);
+              proj.fusedGuardPierced = true;
+              proj.boneWallPassedId = blockingWall.id;
+            } else {
+              const frontZ = blockingWall.z - Math.sign(proj.vz || 1) * (blockingWall.halfDepth + SKELETON_RADIUS);
+              const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
+              this.endRequiemShot(proj, 'bone_wall', frontX, frontZ);
+              this.shatterBurntSolarOrb(proj, frontX, hitZ, 'blocker');
+              continue;
+            }
+          }
         } else {
           // Standard / non-exempt projectile vs hit-based Bone Wall:
           // Every hit removes 1 hit regardless of damage and the projectile is completely absorbed.
@@ -7036,26 +7101,20 @@ export class GameSimulation {
               timer: IMPACT_EFFECT_DURATION_SEC,
               maxTimer: IMPACT_EFFECT_DURATION_SEC,
             });
-            this.hitBoneWall(blockingWall, 1);
-            // An Ink glob splashes a surviving wall (cosmetic ink blobs if maxHits > 1)
+            this.hitBoneWall(blockingWall, wallHitPower);
+            // An Ink glob splashes a surviving wall (cosmetic ink blobs)
             if (proj.isInk && blockingWall.active) {
               blockingWall.inkStacks = Math.min(INK_MAX_STACKS, blockingWall.inkStacks + 1);
             }
-            // A Fused Orb breaks through its first guard (Bone Wall or Mr. Eyeball) and keeps flying without shattering
-            if (proj.counterOrbOrigin === 'fused' && !proj.fusedGuardPierced) {
-              proj.fusedGuardPierced = true;
-              proj.boneWallPassedId = blockingWall.id;
-            } else {
-              // Stopped by the bones: a Skeleton Ball is knocked back off their face, bursting open
-              // where it lands, and so is a Requiem-boosted shot's Skeleton
-              const frontZ = blockingWall.z - Math.sign(proj.vz || 1) * (blockingWall.halfDepth + SKELETON_RADIUS);
-              const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
-              if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, frontX, frontZ, 'bone_wall');
-              else this.endRequiemShot(proj, 'bone_wall', frontX, frontZ);
-              // A Burnt Solar Orb or a Fused Orb shatters forward off the Bone Wall into volcanic shrapnel chunks
-              if (this.isShatteringSolarOrb(proj)) this.shatterBurntSolarOrb(proj, frontX, hitZ, 'blocker');
-              continue;
-            }
+            // Stopped by the bones: a Skeleton Ball is knocked back off their face, bursting open
+            // where it lands, and so is a Requiem-boosted shot's Skeleton
+            const frontZ = blockingWall.z - Math.sign(proj.vz || 1) * (blockingWall.halfDepth + SKELETON_RADIUS);
+            const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
+            if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, frontX, frontZ, 'bone_wall');
+            else this.endRequiemShot(proj, 'bone_wall', frontX, frontZ);
+            // A Burnt Solar Orb shatters forward off the Bone Wall into volcanic shrapnel chunks
+            if (this.isShatteringSolarOrb(proj)) this.shatterBurntSolarOrb(proj, frontX, hitZ, 'blocker');
+            continue;
           }
         }
       }
@@ -8374,6 +8433,17 @@ export class GameSimulation {
   }
 
   /** Point-vs-C-shaped Bone Wall collision, using five curved femur segments. */
+  /** True when a Hellfire column is currently touching a standing enemy Bone Wall (creeps very slowly until the wall breaks or the column flames out). */
+  private hellfireStuckOnBoneWall(proj: Readonly<Projectile>): boolean {
+    const targetTeam: Team = proj.ownerTeam === 0 ? 1 : 0;
+    const projHalfW = proj.halfWidth ?? proj.radius;
+    for (const bw of this.state.boneWalls) {
+      if (!bw.active || bw.ownerTeam !== targetTeam || proj.boneWallPassedId === bw.id) continue;
+      if (this.boneWallHitsPoint(bw, proj.x, proj.z, projHalfW, proj.radius)) return true;
+    }
+    return false;
+  }
+
   private boneWallHitsPoint(
     wall: BoneWall,
     x: number,

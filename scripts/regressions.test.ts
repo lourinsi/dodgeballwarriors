@@ -477,13 +477,13 @@ export const SIM_REGRESSIONS: readonly Check[] = [
       assert.equal(eyeball.sword.damage, GK_SWORD_HIT_DAMAGE, 'At full damage');
 
       for (const breaks of [false, true]) {
-        const label = breaks ? 'Breaking the wall' : 'Stuck in the wall';
+        const label = breaks ? 'Breaking the 2-hit wall' : 'Stuck in a 3-hit wall';
         const { sim, state, foe, sword } = thrown('skelly_belly');
         sim.summonBoneWall(foe);
         const wall = state.boneWalls.find((w) => w.active);
         assert.ok(wall, 'A Bone Wall stands');
         wall.x = sword.x;
-        wall.hitsLeft = breaks ? 1 : 2;
+        wall.hitsLeft = breaks ? 2 : 3;
         const before = wall.hitsLeft;
         for (let k = 0; k < 120 && wall.active && wall.hitsLeft === before; k++) step(sim);
         assert.equal(sword.stuckWallId !== undefined, !breaks, label);
@@ -651,6 +651,163 @@ export const SIM_REGRESSIONS: readonly Check[] = [
             assert.equal(state.mudPuddles.length > 0, name === 'raging boulder', `${label}: mud where it was stopped`);
           }
         }
+      }
+    },
+  ],
+  [
+    '2-hit Bone Wall vs Hellfire (2 ticks, 2 shrinks, slow crawl until break or extinguish), Fused Orb (worth 2, reduced), and Sunray (2 ticks, no reduction)',
+    () => {
+      // 1. Fresh Hellfire vs 2-hit Bone Wall: crawls very slowly while stuck, ticks twice, shrinks twice (0.81x), then pushes through at full speed
+      {
+        const { sim, state, f } = rig(['skelly_belly', 'demzo']);
+        const [skelly, demzo] = f;
+        for (const fighter of f) fighter.attackTimer = 99;
+        skelly.x = 0;
+        demzo.x = 0;
+        assert.equal(sim.summonBoneWall(skelly), true);
+        const wall = state.boneWalls.find((w) => w.active)!;
+        assert.equal(wall.hitsLeft, 2, 'Fresh Bone Wall has 2 hits');
+        skelly.x = sim.getCourt().playerMaxX;
+        const fire = sim.spawnProjectile(demzo, {
+          spawnX: wall.x,
+          spawnZ: wall.z - 2.0,
+          vx: 0,
+          speed: 2.0,
+          radius: 1.26,
+          halfWidth: 0.45,
+          damage: 5,
+          damageType: 'burn',
+          visualType: 'demzo_hellfire',
+          burnShared: true,
+          isUltimate: true,
+          isSpecial: true,
+        });
+        const startRadius = fire.radius;
+        const startHalfW = fire.halfWidth!;
+        // Advance until first tick chips the wall to 1 hit
+        for (let i = 0; i < 60 && wall.hitsLeft === 2; i++) step(sim);
+        assert.equal(wall.hitsLeft, 1, 'Tick 1 chips wall 2 -> 1');
+        assert.equal(wall.active, true, 'Wall survives tick 1');
+        assert.equal(fire.winionsDestroyed, 1, 'Hellfire counted 1 guard hit');
+        close(fire.radius, startRadius * 0.9, 'Shrunk once on tick 1');
+        close(fire.halfWidth!, startHalfW * 0.9, 'Half-width shrunk once on tick 1');
+        assert.equal(fire.damage, 5, 'Hellfire damage never reduced');
+        // While stuck against the surviving wall, measure movement per tick (must crawl very slowly: ~0.1x)
+        const zBeforeCrawl = fire.z;
+        let crawlTicks = 0;
+        for (let i = 0; i < 30 && wall.active; i++) {
+          step(sim);
+          if (wall.active) crawlTicks++;
+        }
+        const zAfterBreak = fire.z;
+        assert.equal(wall.active, false, 'Tick 2 breaks the 2-hit wall');
+        assert.equal(state.projectiles.includes(fire), true, 'Fresh Hellfire survives and pushes through');
+        assert.equal(fire.winionsDestroyed, 2, 'Hellfire counted 2 guard hits');
+        close(fire.radius, startRadius * 0.81, 'Shrunk twice (0.81x) before pushing through');
+        close(fire.halfWidth!, startHalfW * 0.81, 'Half-width shrunk twice (0.81x)');
+        assert.ok(crawlTicks >= 10, `Stuck crawling for ~0.25s between ticks (${crawlTicks} ticks)`);
+        const avgCrawlSpeed = (zAfterBreak - zBeforeCrawl) / (crawlTicks * (1 / 60));
+        assert.ok(avgCrawlSpeed < 0.6, `Crawls very slowly against wall (${avgCrawlSpeed.toFixed(2)} u/s << 2.0 u/s)`);
+        // Resumes full speed once wall is broken (wait out the wall-break hitstop freeze first)
+        for (let i = 0; i < 6 && state.hitstopTimer > 0; i++) step(sim);
+        const zFree0 = fire.z;
+        step(sim);
+        close((fire.z - zFree0) * 60, 2.0, 'Resumes full 2.0 u/s speed after breaking wall');
+      }
+
+      // 2. Pre-weakened Hellfire (winionsDestroyed = 1) vs 2-hit Bone Wall: ticks twice, breaks wall AND extinguishes itself!
+      {
+        const { sim, state, f } = rig(['skelly_belly', 'demzo']);
+        const [skelly, demzo] = f;
+        for (const fighter of f) fighter.attackTimer = 99;
+        skelly.x = 0;
+        demzo.x = 0;
+        assert.equal(sim.summonBoneWall(skelly), true);
+        const wall = state.boneWalls.find((w) => w.active)!;
+        skelly.x = sim.getCourt().playerMaxX;
+        const fire = sim.spawnProjectile(demzo, {
+          spawnX: wall.x,
+          spawnZ: wall.z - 2.0,
+          vx: 0,
+          speed: 2.0,
+          radius: 1.26,
+          halfWidth: 0.45,
+          damage: 5,
+          damageType: 'burn',
+          visualType: 'demzo_hellfire',
+          burnShared: true,
+          isUltimate: true,
+          isSpecial: true,
+        });
+        fire.winionsDestroyed = 1;
+        // AI reads it as extinguished (guarded) and shotPastGuards returns null
+        assert.equal(boneWallGuarded(state, skelly.team, [fire]).has(fire), true, 'AI knows weakened Hellfire extinguishes on 2-hit wall');
+        assert.equal(shotPastGuards(state, skelly.team, fire), null, 'AI shotPastGuards returns null for extinguishing Hellfire');
+        for (let i = 0; i < 60 && state.projectiles.includes(fire); i++) step(sim);
+        assert.equal(wall.active, false, 'Breaks the 2-hit wall on tick 2');
+        assert.equal(state.projectiles.includes(fire), false, 'Extinguishes itself on the 3rd total guard hit');
+      }
+
+      // 3. Sun Fused Orb (worth 2) vs 2-hit Bone Wall: breaks wall and punches through at half size & half damage
+      {
+        const { sim, state, f } = rig(['skelly_belly', 'sun']);
+        const [skelly, sun] = f;
+        for (const fighter of f) fighter.attackTimer = 99;
+        skelly.x = 0;
+        sun.x = 0;
+        assert.equal(sim.summonBoneWall(skelly), true);
+        const wall = state.boneWalls.find((w) => w.active)!;
+        skelly.x = sim.getCourt().playerMaxX;
+        const fused = sim.spawnProjectile(sun, {
+          visualType: 'sun_orb_fused',
+          skillSlot: 'w',
+          damage: 18,
+          radius: 0.5625,
+          speed: 21,
+          vx: 0,
+          vz: 21,
+          spawnX: wall.x,
+          spawnZ: wall.z - 2.0,
+          isCounterOrb: true,
+          counterOrbOrigin: 'fused',
+        });
+        assert.equal(boneWallGuarded(state, skelly.team, [fused]).has(fused), false, 'AI knows fresh Fused Orb punches through 2-hit wall');
+        const predicted = shotPastGuards(state, skelly.team, fused);
+        assert.ok(predicted !== null, 'AI shotPastGuards sees Fused Orb through 2-hit wall');
+        close(predicted!.radius, fused.radius * ULT_WINION_SHRINK_MULT, 'AI predicts shrunk Fused Orb radius');
+        assert.equal(predicted!.damage, 9, 'AI predicts halved Fused Orb damage');
+        for (let i = 0; i < 40 && wall.active; i++) step(sim);
+        assert.equal(wall.active, false, 'Fused Orb breaks 2-hit Bone Wall');
+        assert.equal(state.projectiles.includes(fused), true, 'Fused Orb punches through without shattering');
+        assert.equal(fused.fusedGuardPierced, true, 'Marked guard-pierced');
+        close(fused.radius, 0.5625 * ULT_WINION_SHRINK_MULT, 'Fused Orb radius halved past Bone Wall');
+        assert.equal(fused.damage, 9, 'Fused Orb damage halved past Bone Wall');
+      }
+
+      // 4. Sunray vs 2-hit Bone Wall: takes 2 ticks (0.50s), no damage or size reduction
+      {
+        const { sim, state, f } = rig(['skelly_belly', 'sun']);
+        const [skelly, sun] = f;
+        for (const fighter of f) fighter.attackTimer = 99;
+        skelly.x = 0;
+        sun.x = 0;
+        assert.equal(sim.summonBoneWall(skelly), true);
+        const wall = state.boneWalls.find((w) => w.active)!;
+        const hp0 = skelly.hp;
+        sun.ultCooldown = 0;
+        step(sim, { 1: { ...IDLE, ult: true } });
+        assert.ok(sun.sunrayTimer > 0, 'Sunray firing');
+        // After 1 tick (0.25s = 15 frames): wall has 1 hit left, Skelly untouched
+        for (let i = 0; i < 16; i++) step(sim);
+        assert.equal(wall.active, true, '2-hit wall survives 1st Sunray tick');
+        assert.equal(wall.hitsLeft, 1, '1 hit left after tick 1');
+        assert.equal(skelly.hp, hp0, 'Skelly shielded during tick 1');
+        // After 2nd tick (+15 frames): wall breaks, Skelly still untouched until tick 3
+        for (let i = 0; i < 15; i++) step(sim);
+        assert.equal(wall.active, false, '2nd Sunray tick breaks the 2-hit wall');
+        // After 3rd tick (+16 frames): full unreduced base Sunray tick hits Skelly behind it
+        for (let i = 0; i < 16; i++) step(sim);
+        assert.equal(hp0 - skelly.hp, 3, 'Sunray deals full unreduced base damage (3) after breaking 2-hit wall');
       }
     },
   ],
@@ -1188,24 +1345,28 @@ export const AI_REGRESSIONS: readonly Check[] = [
     },
   ],
   [
-    'a Bone Wall takes one hit whatever the damage: the first Ink glob, not the second',
+    'a 2-hit Bone Wall takes two plain hits whatever the damage: the first two Ink globs, not the third',
     () => {
       const { sim, state, f } = rig(['skelly_belly', 'hentopius']);
       assert.equal(sim.summonBoneWall(f[0]), true);
       const wall = state.boneWalls.find((w) => w.active)!;
+      assert.equal(wall.hitsLeft, 2, '2-hit Bone Wall');
       const glob1 = sim.spawnInkGlob(f[1]);
       const glob2 = sim.spawnInkGlob(f[1]);
+      const glob3 = sim.spawnInkGlob(f[1]);
       Object.assign(glob1, { x: wall.x, z: wall.z - 1, vx: 0, vz: 8 });
       Object.assign(glob2, { x: wall.x, z: wall.z - 2, vx: 0, vz: 8 });
-      // 1-hit Bone Wall absorbs the first glob regardless of damage (> 1 HP); the second passes through
-      assert.equal(boneWallGuarded(state, 0, [glob1]).size, 1, '1-hit wall absorbs the first glob even when damage > hp');
-      const guardedBoth = boneWallGuarded(state, 0, [glob1, glob2]);
-      assert.equal(guardedBoth.has(glob1), true, 'First glob is absorbed');
-      assert.equal(guardedBoth.has(glob2), false, 'Second glob passes through after the wall breaks');
+      Object.assign(glob3, { x: wall.x, z: wall.z - 3, vx: 0, vz: 8 });
+      // 2-hit Bone Wall absorbs the first two globs regardless of damage; the third passes through
+      assert.equal(boneWallGuarded(state, 0, [glob1]).size, 1, '2-hit wall absorbs the first glob');
+      const guardedAll = boneWallGuarded(state, 0, [glob1, glob2, glob3]);
+      assert.equal(guardedAll.has(glob1), true, 'First glob is absorbed');
+      assert.equal(guardedAll.has(glob2), true, 'Second glob is absorbed and breaks the wall');
+      assert.equal(guardedAll.has(glob3), false, 'Third glob passes through after the wall breaks');
     },
   ],
   [
-    'the AI reads a one-hit Bone Wall as the engine plays it: first shot to touch the bones, their real edge',
+    'the AI reads a 2-hit Bone Wall as the engine plays it: first two shots to touch the bones, their real edge',
     () => {
       // Each shot: how far short of the wall it starts, how far to its side, how fast, and its damage
       type Shot = { back: number; side: number; speed: number; damage?: number };
@@ -1227,20 +1388,21 @@ export const AI_REGRESSIONS: readonly Check[] = [
         // Skelly well out of the way: whatever goes past his line got through
         skelly.x = wall.x > 0 ? -4 : 4;
         const through = new Set<number>();
-        for (let i = 0; i < 90; i++) {
+        for (let i = 0; i < 120; i++) {
           step(sim);
           for (const p of sim.getState().projectiles) if ((p.z - wall.z) * toward > 0.8) through.add(p.id);
         }
         balls.forEach((p, i) => assert.equal(guarded.has(p), !through.has(p.id), `${label}: shot ${i}`));
         return balls.map((p) => guarded.has(p));
       };
-      assert.deepEqual(play('one huge hit', [{ back: 2, side: 0, speed: 8, damage: 500 }]), [true]);
+      assert.deepEqual(play('two huge hits absorbed', [{ back: 2, side: 0, speed: 8, damage: 500 }, { back: 3.5, side: 0, speed: 8, damage: 500 }]), [true, true]);
       assert.deepEqual(
-        play('a slow shot at the bones, a fast one that would be at us first', [
-          { back: 1.6, side: 0, speed: 3 },
-          { back: 4.5, side: 0.4, speed: 12 },
+        play('two slow shots at the bones, a fast one that would be at us first', [
+          { back: 1.2, side: 0, speed: 3 },
+          { back: 1.8, side: 0, speed: 3 },
+          { back: 5.5, side: 0.4, speed: 12 },
         ]),
-        [true, false],
+        [true, true, false],
       );
       const { sim: other, f: two } = rig(['skelly_belly', 'hentopius']);
       const glob = other.spawnInkGlob(two[1]);
@@ -1249,16 +1411,17 @@ export const AI_REGRESSIONS: readonly Check[] = [
       const edge = (BONE_WALL_HALF_WIDTH * 1.18) / 1.25;
       assert.deepEqual(play('just past the edge', [{ back: 2, side: edge + r + 0.02, speed: 8 }]), [false]);
       assert.deepEqual(
-        play('a graze breaks it for the next one', [
-          { back: 2, side: edge + r - 0.02, speed: 8 },
-          { back: 4, side: 0, speed: 8 },
+        play('two grazes break it for the third one', [
+          { back: 1.8, side: edge + r - 0.02, speed: 8 },
+          { back: 2.8, side: edge + r - 0.02, speed: 8 },
+          { back: 4.2, side: 0, speed: 8 },
         ]),
-        [true, false],
+        [true, true, false],
       );
     },
   ],
   [
-    'a Bone Wall a Tentacle Slap is about to break is no cover from the shot behind it, and needs no ball to pop it',
+    'a 2-hit Bone Wall chipped by a Tentacle Slap stops one more glob, and a 1-hit wall a Tentacle Slap breaks needs no ball',
     () => {
       const { sim, state, f } = rig(['skelly_belly', 'hentopius']);
       const [skelly, hen] = f;
@@ -1266,35 +1429,75 @@ export const AI_REGRESSIONS: readonly Check[] = [
       const wall = state.boneWalls.find((w) => w.active)!;
       hen.x = wall.x;
       const toward = Math.sign(skelly.z - hen.z);
-      const glob = sim.spawnInkGlob(hen);
-      Object.assign(glob, { x: wall.x, z: wall.z - toward * 5, vx: 0, vz: toward * 8 });
+      const glob1 = sim.spawnInkGlob(hen);
+      const glob2 = sim.spawnInkGlob(hen);
+      Object.assign(glob1, { x: wall.x, z: wall.z - toward * 4.5, vx: 0, vz: toward * 8 });
+      Object.assign(glob2, { x: wall.x, z: wall.z - toward * 5.5, vx: 0, vz: toward * 8 });
       state.projectiles.length = 0;
-      assert.equal(bestEnemyBoneWallToPop(state, hen, skelly)?.id, wall.id, 'Worth a ball');
-      assert.equal(boneWallGuarded(state, 0, [glob]).has(glob), true, 'Cover while nothing else is on it');
+      assert.equal(bestEnemyBoneWallToPop(state, hen, skelly)?.id, wall.id, 'Worth popping');
+      assert.equal(boneWallGuarded(state, 0, [glob1, glob2]).size, 2, '2-hit wall covers both globs alone');
       hen.ultCooldown = 0;
       step(sim, { 1: { ...IDLE, ult: true } });
       assert.ok((state.skillEntities ?? []).some((e) => e.skillId === 'tentacle_slap'), 'Slap out');
-      assert.equal(boneWallGuarded(state, 0, [glob]).has(glob), false, 'The whip gets there first');
-      assert.equal(bestEnemyBoneWallToPop(state, hen, skelly), null, 'The whip pops it');
+      // On a 2-hit wall: Tentacle Slap takes 1 hit (2->1), glob1 takes 1 hit (1->0), glob2 passes through!
+      const guarded2 = boneWallGuarded(state, 0, [glob1, glob2]);
+      assert.equal(guarded2.has(glob1), true, 'Glob 1 finishes the chipped 2-hit wall');
+      assert.equal(guarded2.has(glob2), false, 'Glob 2 passes through after slap + glob1 break it');
+      // On a 1-hit wall: the whip alone breaks it, so even glob1 gets through and no ball is needed to pop it
+      wall.hitsLeft = 1;
+      assert.equal(boneWallGuarded(state, 0, [glob1]).has(glob1), false, 'The whip breaks a 1-hit wall first');
+      assert.equal(bestEnemyBoneWallToPop(state, hen, skelly), null, 'The whip pops the 1-hit wall');
     },
   ],
   [
-    'one ball on its way to a Bone Wall is enough, and a raging boulder behind it comes at full size',
+    'two balls on their way to a 2-hit Bone Wall are enough (one is not), and a raging boulder behind them comes at full size',
     () => {
       const { sim, state, f } = rig(['skelly_belly', 'boar']);
       const [skelly, boar] = f;
       assert.equal(sim.summonBoneWall(skelly), true);
       const wall = state.boneWalls.find((w) => w.active)!;
       const toward = Math.sign(skelly.z - boar.z);
-      assert.equal(bestEnemyBoneWallToPop(state, boar, skelly)?.id, wall.id, 'Worth a ball');
-      const rock = ballAt(sim, boar, skelly, 3, 8);
-      Object.assign(rock, { x: wall.x, z: wall.z - toward * 2 });
-      assert.equal(bestEnemyBoneWallToPop(state, boar, skelly), null, 'Already as good as broken');
-      const boulder: Projectile = { ...rock, id: rock.id + 1000, isUltimate: true, z: wall.z - toward * 4 };
-      assert.equal(shotPastGuards(state, 0, boulder)?.radius, boulder.radius * ULT_WINION_SHRINK_MULT, 'Alone: worn down');
-      const { broken } = boneWallReads(state, 0, [rock, boulder]);
-      assert.equal(broken.get(wall.id)?.by, rock);
-      assert.equal(shotPastGuards(state, 0, boulder, broken)?.radius, boulder.radius, 'Behind the rock: whole');
+      assert.equal(bestEnemyBoneWallToPop(state, boar, skelly)?.id, wall.id, 'Worth popping');
+      const rock1 = ballAt(sim, boar, skelly, 3, 8);
+      Object.assign(rock1, { x: wall.x, z: wall.z - toward * 1.5 });
+      assert.equal(bestEnemyBoneWallToPop(state, boar, skelly)?.id, wall.id, 'One plain ball only chips 2->1: still needs one more');
+      const rock2 = ballAt(sim, boar, skelly, 3, 8);
+      Object.assign(rock2, { x: wall.x, z: wall.z - toward * 2.5 });
+      assert.equal(bestEnemyBoneWallToPop(state, boar, skelly), null, 'Two balls in flight: already as good as broken');
+      const boulder: Projectile = { ...rock1, id: rock1.id + 1000, isUltimate: true, damage: 18, z: wall.z - toward * 4 };
+      const alone = shotPastGuards(state, 0, boulder);
+      assert.equal(alone?.radius, boulder.radius * ULT_WINION_SHRINK_MULT, 'Alone against 2-hit wall: punches through shrunk');
+      assert.equal(alone?.damage, 9, 'Alone against 2-hit wall: punches through at half damage');
+      const { broken } = boneWallReads(state, 0, [rock1, rock2, boulder]);
+      assert.equal(broken.get(wall.id)?.by, rock2);
+      const behind = shotPastGuards(state, 0, boulder, broken);
+      assert.equal(behind?.radius, boulder.radius, 'Behind the two rocks: whole');
+      assert.equal(behind?.damage, 18, 'Behind the two rocks: full damage');
+    },
+  ],
+  [
+    'AI refuses to waste 1-hit Q on a 2-hit Bone Wall about to expire before 2 shots can land, while 2-hit Q (GK Sword) still breaks it',
+    () => {
+      const { sim, state, f } = rig(['skelly_belly', 'demzo']);
+      const [skelly, demzo] = f;
+      assert.equal(sim.summonBoneWall(skelly), true);
+      const wall = state.boneWalls.find((w) => w.active)!;
+      // Only 0.9s left on a 2-hit wall: Demzo (1.0s Q CD) cannot land 2 hits before it expires
+      wall.age = wall.maxDuration - 0.9;
+      demzo.ultCooldown = 5;
+      assert.equal(bestEnemyBoneWallToPop(state, demzo, skelly), null, 'Demzo does not waste 1-hit Q on expiring 2-hit wall');
+      // Chipped to 1 hit: now 1 shot easily arrives in time (~0.4s)
+      wall.hitsLeft = 1;
+      assert.equal(bestEnemyBoneWallToPop(state, demzo, skelly)?.id, wall.id, 'Demzo finishes chipped 1-hit wall in time');
+
+      // GK Sacred Sword (worth 2 hits) breaks a fresh 2-hit wall in 1 shot even with 0.9s left
+      const gkRig = rig(['skelly_belly', 'gods_knight']);
+      assert.equal(gkRig.sim.summonBoneWall(gkRig.f[0]), true);
+      const gkWall = gkRig.state.boneWalls.find((w) => w.active)!;
+      gkWall.age = gkWall.maxDuration - 0.9;
+      gkRig.f[1].qCooldown = 0;
+      gkRig.f[1].attackTimer = 0;
+      assert.equal(bestEnemyBoneWallToPop(gkRig.state, gkRig.f[1], gkRig.f[0])?.id, gkWall.id, 'GK breaks 2-hit wall in 1 sword');
     },
   ],
   [

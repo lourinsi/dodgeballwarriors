@@ -7891,8 +7891,8 @@ export function verifyBoarMudPuddle(): string {
     f[1].x = wall.x > 0 ? PLAYER_MIN_X : PLAYER_MAX_X;
     boulder.damage *= share;
     if (share < 1) boulder.winionsDestroyed = 1;
-    const stops = wall.hitsLeft > 1 || share < 1;
-    const holds = wall.hitsLeft > 1;
+    const stops = wall.hitsLeft > 2 || share < 1;
+    const holds = wall.hitsLeft > 2;
     const face = wall.z + wall.halfDepth;
     stepUntil(sim, 240, () => !alive(sim, boulder));
     assert.equal(wall.active, holds, holds ? 'The bones held' : 'Smashed');

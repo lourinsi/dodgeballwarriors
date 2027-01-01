@@ -8,6 +8,7 @@ import {
   ARENA_HALF_WIDTH,
   DOUBLE_SHOT_DELAY_SEC,
   FIGHTER_RADIUS,
+  roundHalfUp,
   SIMULATION_STEP_SEC,
   STANDARD_ATTACK_SPEED,
   ULT_WINION_ABSORB,
@@ -85,18 +86,16 @@ import {
   CAT_YARN_PATCH_TICK_SEC,
 } from '../warriors/constants/cat_skills';
 import {
-  // Homing Ball retired (archived in skillBank.ts) (its AI read below is commented out with these):
-  // HOMING_MAX_STEER_SPEED,
-  // HOMING_SLOW_SPEED,
-  // HOMING_SPEED,
-  // HOMING_STEER_ACCEL,
-  // HOMING_WINDOW_SEC,
   SOS_CHANNEL_SPEED_MULT,
+  SOS_Q_INTERVAL_SEC,
   SOS_Q_SPEED,
 } from '../warriors/constants/fastboy_skills';
 import {
   HELLFIRE_END_HALF_WIDTH,
   HELLFIRE_GUARD_ABSORB,
+  HELLFIRE_GUARD_SHRINK_MULT,
+  HELLFIRE_TICK_SEC,
+  HELLFIRE_WALL_TICK_SEC,
   SIPHON_COOLDOWN_SEC,
 } from '../warriors/constants/demzo_skills';
 import { findSunrayGulpTarget } from '../warriors/demzo';
@@ -117,6 +116,7 @@ import {
   GODS_HAND_TELEGRAPH_SEC,
 } from '../warriors/constants/gods_knight_skills';
 import {
+  INK_BURST_DELAY_SEC,
   TENTACLE_BLOCKED_STUN_ENABLED,
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_SWEEP_HALF_WIDTH,
@@ -133,7 +133,7 @@ import {
   witchRitualContains,
   witchRitualRadius,
 } from '../warriors/constants/witch_skills';
-import { getAbilityId } from '../combatHooks';
+import { boneWallHitPower, getAbilityId, isDamageReductionImmune } from '../combatHooks';
 import {
   BONE_WALL_BREAK_SPAWN_SKELETONS,
   BONE_WALL_EXPIRE_SPAWN_SKELETONS,
@@ -146,14 +146,16 @@ import {
   SKELETON_LATCH_BREAK_DIST,
   SKELETON_LOCK_AHEAD_Z,
   SKELETON_MAX_CHARGE_DEG,
+  SKELETON_MAX_HITS,
   SKELETON_RADIUS,
   SKELETON_SPEED,
+  SKELETON_SWING_SEC,
   SKELETON_TURN_RAD_PER_SEC,
   SKELLY_NON_BACKWALL_BOUNCE_MAX,
   SKELLY_NON_BACKWALL_BOUNCE_MIN,
   SKULL_MAX_PER_TEAM,
 } from '../warriors/constants/skelly_belly_skills';
-import { rageArmorOf } from '../warriors/boar';
+import { isBoarRaging, rageArmorOf } from '../warriors/boar';
 import { getWarriorDefinition, getWarriorLoadout } from '../warriors/registry';
 import { isHunterSkeleton, requiemInEffect } from '../warriors/skellyBelly';
 import { STANDARD_LEAP_DURATION_SEC } from '../warriors/standardKit';
@@ -2002,7 +2004,14 @@ export function predictedBurntOrbSplash(
     }
 
     // Collect our Bone Walls and Winions along flight path (a Fused Orb breaks through its 1st guard before shattering)
-    const guardHits: Array<{ t: number; impactX: number; impactZ: number; wallId: number; winionId: number }> = [];
+    const guardHits: Array<{
+      t: number;
+      impactX: number;
+      impactZ: number;
+      wallId: number;
+      wallHitsLeft: number;
+      winionId: number;
+    }> = [];
     for (const bw of state.boneWalls) {
       if (!bw.active || bw.ownerTeam !== team || bw.hitsLeft <= 0) continue;
       const contactZ = bw.z - forward * (bw.halfDepth + orbR);
@@ -2016,6 +2025,7 @@ export function predictedBurntOrbSplash(
           impactX: Math.max(bw.x - bw.halfWidth, Math.min(bw.x + bw.halfWidth, pos.x)),
           impactZ: contactZ,
           wallId: bw.id,
+          wallHitsLeft: bw.hitsLeft,
           winionId: -1,
         });
       }
@@ -2029,19 +2039,28 @@ export function predictedBurntOrbSplash(
       if (tWin >= tBest || tOffset + tWin > WINION_LIFESPAN_SEC - w.age) continue;
       const pos = predictCurveballFlight(x0, z0, vx0, vz0, curveRate, curveRem, tWin, 1);
       if (Math.abs(pos.x - w.x) <= w.radius + orbR - 0.05) {
-        guardHits.push({ t: tWin, impactX: w.x, impactZ: w.z, wallId: -1, winionId: w.id });
+        guardHits.push({ t: tWin, impactX: w.x, impactZ: w.z, wallId: -1, wallHitsLeft: 0, winionId: w.id });
       }
     }
 
     guardHits.sort((a, b) => a.t - b.t);
-    const skipFirstGuard = origin === 'fused' && !fusedGuardPierced ? 1 : 0;
+    const orbPower = origin === 'fused' ? 2 : 1;
+    const firstGuard = guardHits[0];
+    const skipFirstGuard =
+      origin === 'fused' &&
+      !fusedGuardPierced &&
+      firstGuard !== undefined &&
+      (firstGuard.wallId < 0 || firstGuard.wallHitsLeft <= orbPower)
+        ? 1
+        : 0;
     const stopGuard = guardHits[skipFirstGuard];
     if (stopGuard && stopGuard.t < tBest) {
       tBest = stopGuard.t;
       surface = 'blocker';
       impactX = stopGuard.impactX;
       impactZ = stopGuard.impactZ;
-      consumedWallId = stopGuard.wallId;
+      // Only mark the Bone Wall consumed if this orb actually breaks it; a surviving 2-hit wall still blocks the shrapnel
+      consumedWallId = stopGuard.wallId >= 0 && stopGuard.wallHitsLeft <= orbPower ? stopGuard.wallId : -1;
       consumedWinionId = stopGuard.winionId;
     }
 
@@ -2329,9 +2348,11 @@ const wearsDown = (p: Readonly<Projectile>): boolean =>
   p.isSword === true || ((p.isUltimate === true || p.winionTough === true) && getAbilityId(p) !== 'hellfire');
 
 /**
- * An enemy big shot (wearsDown) as it comes out past our own guards in its way: the first Mr. Eyeball or Bone Wall it
- * breaks leaves it smaller, on the same line. Null: they stop it (the second does). Any other shot, or one with nothing
- * in its way, comes back as it is. A wall something else breaks first (`broken`, boneWallReads) is not in its way
+ * An enemy guard-piercing shot (Sacred Sword, raging boulder, Fused Orb, or Hellfire) as it comes out
+ * past our own guards in its way: each Mr. Eyeball or Bone Wall it punches through wears it down (shrunk,
+ * and halved damage for non-immune shots; Hellfire ticks and shrinks once per Bone Wall hit). Null: our
+ * guards stop or extinguish it. Any other shot, or one with nothing in its way, comes back as it is. A
+ * wall something else breaks before this shot arrives (`broken`, boneWallReads) is not in its way.
  */
 export function shotPastGuards(
   state: Readonly<GameState>,
@@ -2339,14 +2360,21 @@ export function shotPastGuards(
   thrown: Projectile,
   broken?: BoneWallReads['broken'],
 ): Projectile | null {
-  if (!wearsDown(thrown) || thrown.isStuckSword || thrown.stuckWallId !== undefined || thrown.vz === 0) return thrown;
+  const isHellfire = getAbilityId(thrown) === 'hellfire';
+  const isFused = thrown.counterOrbOrigin === 'fused';
+  if ((!wearsDown(thrown) && !isHellfire && !isFused) || thrown.isStuckSword || thrown.stuckWallId !== undefined || thrown.vz === 0) {
+    return thrown;
+  }
   const wallHalf = aiCourtOf(state).halfWidth;
   const meZ = state.fighters[team].z;
   const dirZ = Math.sign(thrown.vz);
+  const power = boneWallHitPower(thrown);
+  const dmgImmune = isDamageReductionImmune(thrown);
   let shot = thrown;
   /** Guards at or before this many seconds from now are behind it */
   let passed = -0.1;
   let guardsBroken = thrown.winionsDestroyed ?? 0;
+  let fusedPierced = thrown.fusedGuardPierced === true;
   const cut = new Set<number>();
   for (;;) {
     let at = Infinity;
@@ -2357,7 +2385,7 @@ export function shotPastGuards(
       // Touching it from `half` before its nearest to it until `half` after
       const level = (w.z - shot.z) / shot.vz;
       const beside = ballXAfter(shot, level, 1, wallHalf) - w.x;
-      const reach = w.radius + shot.radius;
+      const reach = w.radius + (shot.halfWidth ?? shot.radius);
       const speedSq = shot.vx * shot.vx + shot.vz * shot.vz;
       const nearest = level - (beside * shot.vx) / speedSq;
       const missBySq = (beside * shot.vz) ** 2 / speedSq;
@@ -2370,20 +2398,46 @@ export function shotPastGuards(
     }
     for (const bw of state.boneWalls) {
       if (!bw.active || bw.ownerTeam !== team || shot.boneWallPassedId === bw.id || cut.has(bw.id) || (meZ - bw.z) * dirZ <= 0) continue;
-      const breaks = broken?.get(bw.id);
-      if (breaks && breaks.by !== thrown) continue;
       const tIn = boneWallTouchIn(shot, bw, wallHalf);
       if (tIn === null || tIn < passed || tIn >= at || tIn > bw.maxDuration - bw.age) continue;
+      const breaks = broken?.get(bw.id);
+      if (breaks && breaks.by !== thrown && breaks.at <= tIn + 1e-6) continue;
       at = tIn;
       guard = null;
       wall = bw;
     }
     if (guard === null && wall === null) return shot;
     passed = at;
-    guardsBroken += 1;
-    if (guardsBroken >= ULT_WINION_ABSORB || (wall !== null && wall.hitsLeft > 1)) return null;
     cut.add((guard ?? wall)!.id);
-    shot = { ...shot, radius: shot.radius * ULT_WINION_SHRINK_MULT };
+    if (isHellfire) {
+      const ticks = wall !== null ? Math.min(wall.hitsLeft, Math.max(1, HELLFIRE_GUARD_ABSORB - guardsBroken)) : 1;
+      guardsBroken += ticks;
+      if (guardsBroken >= HELLFIRE_GUARD_ABSORB) return null;
+      const shrink = HELLFIRE_GUARD_SHRINK_MULT ** ticks;
+      shot = {
+        ...shot,
+        radius: shot.radius * shrink,
+        ...(shot.halfWidth !== undefined ? { halfWidth: shot.halfWidth * shrink } : {}),
+      };
+    } else if (isFused) {
+      if (fusedPierced || (wall !== null && wall.hitsLeft > power)) return null;
+      fusedPierced = true;
+      if (wall !== null) {
+        shot = {
+          ...shot,
+          radius: shot.radius * ULT_WINION_SHRINK_MULT,
+          damage: roundHalfUp(shot.damage * 0.5),
+        };
+      }
+    } else {
+      guardsBroken += 1;
+      if (guardsBroken >= ULT_WINION_ABSORB || (wall !== null && wall.hitsLeft > power)) return null;
+      shot = {
+        ...shot,
+        radius: shot.radius * ULT_WINION_SHRINK_MULT,
+        damage: dmgImmune ? shot.damage : roundHalfUp(shot.damage * 0.5),
+      };
+    }
   }
 }
 
@@ -2560,36 +2614,6 @@ function boneWallTouchIn(p: Readonly<Projectile>, wall: Readonly<BoneWall>, wall
   return tIn + ((tOut - tIn) * (Math.abs(offIn) - reach)) / Math.abs(offOut - offIn);
 }
 
-/**
- * Seconds until something other than a ball breaks `wall`: an enemy Tentacle Slap winding out down its lane, a Sunray
- * already burning it, or a Skeleton hacking at it. Infinity: nothing of the kind is on it
- */
-function boneWallBrokenIn(state: Readonly<GameState>, wall: Readonly<BoneWall>): number {
-  const fighters = matchFighters(state);
-  let at = Infinity;
-  for (const f of fighters) {
-    if (f.team === wall.ownerTeam || f.sunrayTimer <= 0 || f.sunrayWallId !== wall.id) continue;
-    const burnt = Math.max(f.sunraySlideTimer, f.sunrayTickTimer) + (wall.hitsLeft - 1) * SUNRAY_TICK_SEC;
-    if (burnt <= f.sunrayTimer) at = Math.min(at, burnt);
-  }
-  // (each of these takes one hit)
-  if (wall.hitsLeft > 1) return at;
-  for (const e of state.skillEntities ?? []) {
-    if (e.skillId !== 'tentacle_slap' || e.state !== 'extending' || e.data.thrustResolved) continue;
-    if (Number(e.data.blockedAt ?? -1) >= 0 || Number(e.data.wallPassedId ?? 0) === wall.id) continue;
-    if (fighters.find((f) => f.id === e.ownerId)?.team === wall.ownerTeam) continue;
-    const laneHalf = TENTACLE_SLAP_HALF_WIDTH * Number(e.data.sizeMult ?? 1);
-    if (Math.abs(wall.x - Number(e.data.laneX ?? e.position.x)) > laneHalf + wall.halfWidth) continue;
-    at = Math.min(at, Math.max(0, whipReachesWallIn(wall, e.position.z, Number(e.data.targetZ ?? 0), e.facing.z) - e.elapsed));
-  }
-  for (const skel of state.skeletons) {
-    if (skel.active && skel.latched && skel.ownerTeam !== wall.ownerTeam && skel.latchTargetId === wall.id) {
-      at = Math.min(at, Math.max(0, skel.swingTimer));
-    }
-  }
-  return at;
-}
-
 /** Seconds into its thrust a Tentacle Slap from `startZ` at a target on `targetZ` gets to `wall` (Infinity: never) */
 function whipReachesWallIn(wall: Readonly<BoneWall>, startZ: number, targetZ: number, facingZ: number): number {
   const dir = facingZ >= 0 ? 1 : -1;
@@ -2601,66 +2625,146 @@ function whipReachesWallIn(wall: Readonly<BoneWall>, startZ: number, targetZ: nu
 export interface BoneWallReads {
   /** The shots our walls stop before they reach us */
   guarded: Set<Projectile>;
-  /** The walls about to break, by id: in how many seconds, and on which shot (null: on a whip, a beam or a Skeleton) */
+  /** The walls about to break, by id: in how many seconds, and on which shot (null: on a whip, a beam, burn, or a Skeleton) */
   broken: Map<number, { at: number; by: Projectile | null }>;
+  /** Hits left on each active wall after all currently incoming shots and non-ball hits resolve */
+  remainingHits: Map<number, number>;
 }
 
 /**
- * What `team`'s Bone Walls will do about `balls`, played out in the order the shots get to the bones (not to us: a slow
- * ball ahead of a fast one can meet the wall first). A wall has hits, not HP (BONE_WALL_MAX_HITS, one): whatever a shot's
- * damage, it takes one and is stopped, and the next one finds no wall. Past it go: a Fused Orb, through its first guard;
- * a Sacred Sword or raging boulder, unless hits are left or it is the last guard it can take (ULT_WINION_ABSORB); and
- * Hellfire, which goes out on its HELLFIRE_GUARD_ABSORB-th guard tick. Shrapnel crumbles on the bones at no cost.
+ * What `team`'s Bone Walls will do about `balls`, played out chronologically alongside active non-ball
+ * wall hits (Sunray ticks, Hellfire wall burn ticks, extending Tentacle Slap, latched Skeleton swings).
+ * A Bone Wall has hits (BONE_WALL_MAX_HITS = 2), not HP:
+ * - Ordinary projectiles remove 1 hit and are absorbed (2 to break).
+ * - Heavy / guard-piercing shots worth 2 hits (Sacred Sword, raging boulder, Fused Orb) break a 2-hit
+ *   wall on contact and punch through worn down unless hits still remain or they hit their guard cap.
+ * - Hellfire ticks 1 hit every HELLFIRE_TICK_SEC while crawling against the wall (taking 2 ticks & 2
+ *   shrinks on a fresh 2-hit wall, extinguishing on its HELLFIRE_GUARD_ABSORB-th guard hit).
+ * - Sunray ticks 1 hit every SUNRAY_TICK_SEC (2 ticks on a fresh 2-hit wall, no damage/size reduction).
+ * - Shrapnel crumbles on the bones at 0 hit cost.
  */
 export function boneWallReads(state: Readonly<GameState>, team: Team, balls: readonly Projectile[]): BoneWallReads {
   const guarded = new Set<Projectile>();
   const broken: BoneWallReads['broken'] = new Map();
-  const touches: Array<{ p: Projectile; wall: BoneWall; at: number }> = [];
   const hitsLeft = new Map<number, number>();
+  type WallEvent =
+    | { kind: 'nonball'; wall: BoneWall; at: number }
+    | { kind: 'ball'; wall: BoneWall; at: number; p: Projectile };
+  const events: WallEvent[] = [];
   const wallHalf = aiCourtOf(state).halfWidth;
   const meZ = state.fighters[team].z;
+  const fighters = matchFighters(state);
+
   for (const wall of state.boneWalls) {
     if (!wall.active || wall.ownerTeam !== team || wall.hitsLeft <= 0) continue;
-    let stands = wall.maxDuration - wall.age;
-    const brokenIn = boneWallBrokenIn(state, wall);
-    if (brokenIn < stands) {
-      stands = brokenIn;
-      broken.set(wall.id, { at: brokenIn, by: null });
-    }
+    const stands = wall.maxDuration - wall.age;
     hitsLeft.set(wall.id, wall.hitsLeft);
+
+    // 1. Active enemy Sunray locked onto this wall (1 hit every SUNRAY_TICK_SEC)
+    for (const f of fighters) {
+      if (f.team === wall.ownerTeam || f.sunrayTimer <= 0 || f.sunrayWallId !== wall.id) continue;
+      const first = Math.max(f.sunraySlideTimer, f.sunrayTickTimer);
+      for (let k = 0; k < wall.hitsLeft; k++) {
+        const at = first + k * SUNRAY_TICK_SEC;
+        if (at <= f.sunrayTimer + 1e-6 && at < stands) events.push({ kind: 'nonball', wall, at });
+      }
+    }
+    // 2. Active Hellfire lingering burn on this wall (1 hit every HELLFIRE_WALL_TICK_SEC)
+    if (wall.hellfireBurnTimer > 0) {
+      const first = Math.max(0, wall.hellfireBurnTickTimer);
+      for (let k = 0; k < wall.hitsLeft; k++) {
+        const at = first + k * HELLFIRE_WALL_TICK_SEC;
+        if (at <= wall.hellfireBurnTimer + 1e-6 && at < stands) events.push({ kind: 'nonball', wall, at });
+      }
+    }
+    // 3. Extending enemy Tentacle Slap down this wall's lane (1 hit, halts on contact)
+    for (const e of state.skillEntities ?? []) {
+      if (e.skillId !== 'tentacle_slap' || e.state !== 'extending' || e.data.thrustResolved) continue;
+      if (Number(e.data.blockedAt ?? -1) >= 0 || Number(e.data.wallPassedId ?? 0) === wall.id) continue;
+      if (fighters.find((f) => f.id === e.ownerId)?.team === wall.ownerTeam) continue;
+      const laneHalf = TENTACLE_SLAP_HALF_WIDTH * Number(e.data.sizeMult ?? 1);
+      if (Math.abs(wall.x - Number(e.data.laneX ?? e.position.x)) > laneHalf + wall.halfWidth) continue;
+      const at = Math.max(0, whipReachesWallIn(wall, e.position.z, Number(e.data.targetZ ?? 0), e.facing.z) - e.elapsed);
+      if (at < stands) events.push({ kind: 'nonball', wall, at });
+    }
+    // 4. Latched enemy Skeletons hacking at this wall (1 hit per swing)
+    for (const skel of state.skeletons) {
+      if (!skel.active || !skel.latched || skel.ownerTeam === wall.ownerTeam || skel.latchTargetId !== wall.id) continue;
+      const swingsLeft = Math.max(1, SKELETON_MAX_HITS - skel.hitCount);
+      const first = Math.max(0, skel.swingTimer);
+      for (let k = 0; k < Math.min(swingsLeft, wall.hitsLeft); k++) {
+        const at = first + k * SKELETON_SWING_SEC;
+        if (at < stands) events.push({ kind: 'nonball', wall, at });
+      }
+    }
+    // 5. Incoming enemy projectiles
     for (const p of balls) {
       if (p.vz === 0 || p.isStuckSword || p.stuckWallId !== undefined || p.boneWallPassedId === wall.id) continue;
       if ((meZ - wall.z) * Math.sign(p.vz) <= 0) continue;
       const at = boneWallTouchIn(p, wall, wallHalf);
-      if (at !== null && at < stands) touches.push({ p, wall, at });
+      if (at === null || at >= stands) continue;
+      if (getAbilityId(p) === 'hellfire') {
+        const t0 = at <= 1e-6 ? Math.max(0, p.wallTickTimer ?? 0) : at;
+        const maxTicks = Math.min(wall.hitsLeft, HELLFIRE_GUARD_ABSORB);
+        for (let k = 0; k < maxTicks; k++) {
+          const tickAt = t0 + k * HELLFIRE_TICK_SEC;
+          if (tickAt < stands) events.push({ kind: 'ball', wall, at: tickAt, p });
+        }
+      } else {
+        events.push({ kind: 'ball', wall, at, p });
+      }
     }
   }
-  touches.sort((a, b) => a.at - b.at);
+
+  events.sort((a, b) => a.at - b.at || (a.kind === b.kind ? 0 : a.kind === 'nonball' ? -1 : 1));
   const guardsPassed = new Map<Projectile, number>();
-  for (const { p, wall, at } of touches) {
-    const left = hitsLeft.get(wall.id) ?? 0;
-    if (left <= 0 || guarded.has(p)) continue;
-    if (p.isBurntShrapnel) {
+
+  for (const ev of events) {
+    const left = hitsLeft.get(ev.wall.id) ?? 0;
+    if (left <= 0) continue;
+    if (ev.kind === 'nonball') {
+      const nextLeft = left - 1;
+      hitsLeft.set(ev.wall.id, nextLeft);
+      if (nextLeft <= 0) broken.set(ev.wall.id, { at: ev.at, by: null });
+      continue;
+    }
+    const { p, wall, at } = ev;
+    if (guarded.has(p)) continue;
+    const power = boneWallHitPower(p);
+    if (power === 0) {
       guarded.add(p);
       continue;
     }
     const passed = guardsPassed.get(p) ?? p.winionsDestroyed ?? 0;
-    let hits = 1;
     let stopped = true;
-    if (p.counterOrbOrigin === 'fused') {
-      stopped = p.fusedGuardPierced === true || passed > 0;
-    } else if (getAbilityId(p) === 'hellfire') {
-      hits = Math.min(left, Math.max(1, HELLFIRE_GUARD_ABSORB - passed));
-      stopped = passed + hits >= HELLFIRE_GUARD_ABSORB;
+    if (getAbilityId(p) === 'hellfire') {
+      const nextLeft = left - 1;
+      const nextPassed = passed + 1;
+      hitsLeft.set(wall.id, nextLeft);
+      guardsPassed.set(p, nextPassed);
+      if (nextLeft <= 0) broken.set(wall.id, { at, by: p });
+      stopped = nextPassed >= HELLFIRE_GUARD_ABSORB;
+    } else if (p.counterOrbOrigin === 'fused') {
+      const nextLeft = Math.max(0, left - power);
+      hitsLeft.set(wall.id, nextLeft);
+      guardsPassed.set(p, passed + 1);
+      if (nextLeft <= 0) broken.set(wall.id, { at, by: p });
+      stopped = left > power || p.fusedGuardPierced === true || passed > 0;
     } else if (wearsDown(p)) {
-      stopped = left > 1 || passed + 1 >= ULT_WINION_ABSORB;
+      const nextLeft = Math.max(0, left - power);
+      hitsLeft.set(wall.id, nextLeft);
+      guardsPassed.set(p, passed + 1);
+      if (nextLeft <= 0) broken.set(wall.id, { at, by: p });
+      stopped = left > power || passed + 1 >= ULT_WINION_ABSORB;
+    } else {
+      const nextLeft = Math.max(0, left - power);
+      hitsLeft.set(wall.id, nextLeft);
+      if (nextLeft <= 0) broken.set(wall.id, { at, by: p });
+      stopped = true;
     }
-    guardsPassed.set(p, passed + hits);
-    hitsLeft.set(wall.id, left - hits);
-    if (left - hits <= 0) broken.set(wall.id, { at, by: p });
     if (stopped) guarded.add(p);
   }
-  return { guarded, broken };
+  return { guarded, broken, remainingHits: hitsLeft };
 }
 
 /** Which of `balls` our own Bone Walls stop before they reach us (boneWallReads) */
@@ -2701,26 +2805,52 @@ export function sunrayBlockerWillExpireBeforeBreak(
 }
 
 /**
- * Situational score for popping an enemy 1-hit Bone Wall with cheap Q (> 0 = worth popping, <= 0 = leave
- * alone). Breaking a Bone Wall early launches BONE_WALL_BREAK_SPAWN_SKELETONS (1) invulnerable skeleton
- * forward 2-3u + 0.7u off-lane vs BONE_WALL_EXPIRE_SPAWN_SKELETONS (2) fanning forward on natural
- * expiration — denying 1 forward-launched skeleton — so this rewards popping enemy Bone Walls early with
- * cheap Q when safe (without wasting ultimates or expecting piercing shots to kill the invulnerable
- * airborne launch), while avoiding futile pops too late for the ball to arrive or pops while already
- * overwhelmed by active + airborne enemy skeletons.
+ * Situational score for popping an enemy Bone Wall (up to BONE_WALL_MAX_HITS = 2 hits) with Q (> 0 = worth
+ * popping, <= 0 = leave alone). Breaking a Bone Wall early launches BONE_WALL_BREAK_SPAWN_SKELETONS (1)
+ * invulnerable skeleton forward vs BONE_WALL_EXPIRE_SPAWN_SKELETONS (2) on natural expiration — denying 1
+ * forward-launched skeleton — so this rewards breaking enemy Bone Walls when `me` can actually finish all
+ * `hitsNeeded` hits before the wall expires (accounting for 2-hit Qs like Sacred Sword / raging mud,
+ * multi-hit bursts like Ink / Cat Q+W / Speed of Sound, and multi-cycle 1-hit Qs), while avoiding futile
+ * chips on a 2-hit wall about to expire or pops while already overwhelmed by enemy skeletons.
  */
 export function enemyBoneWallPopScore(
   state: Readonly<GameState>,
   me: Readonly<FighterState>,
   opponent: Readonly<FighterState>,
   wall: Readonly<BoneWall>,
+  hitsNeeded: number = wall.hitsLeft,
 ): number {
-  if (!wall.active || wall.hitsLeft <= 0 || wall.ownerTeam === me.team) return -Infinity;
+  if (!wall.active || wall.hitsLeft <= 0 || hitsNeeded <= 0 || wall.ownerTeam === me.team) return -Infinity;
   const remaining = Math.max(0, wall.maxDuration - wall.age);
-  const ballTravelSec = Math.abs(wall.z - me.z) / STANDARD_ATTACK_SPEED;
+  const myLoadout = loadoutOf(me);
+  const qPower = myLoadout.Q === 'sacred_sword' || (me.warriorId === 'boar' && isBoarRaging(me)) ? 2 : 1;
+  const shotsNeeded = Math.max(1, Math.ceil(hitsNeeded / qPower));
+  const shotSpeed =
+    myLoadout.Q === 'sacred_sword'
+      ? GK_SWORD_SPEED
+      : me.speedOfSoundTimer > 0
+        ? SOS_Q_SPEED
+        : STANDARD_ATTACK_SPEED;
+  const ballTravelSec = Math.abs(wall.z - me.z) / shotSpeed;
+  const qCd = Math.max(0, state.gameplayMode === 'classic' ? me.qCooldown : me.attackTimer);
+  let timeToBreak = qCd + ballTravelSec;
+  if (shotsNeeded > 1) {
+    if (myLoadout.Q === 'ink') {
+      const burstFollowup = me.inkBurstRemaining > 0 ? Math.max(0, me.inkBurstTimer) : qCd + INK_BURST_DELAY_SEC;
+      timeToBreak = burstFollowup + Math.max(0, shotsNeeded - 2) * INK_BURST_DELAY_SEC + ballTravelSec;
+    } else if (myLoadout.W === 'yarnball') {
+      const wCd = Math.max(0, me.wCooldown);
+      timeToBreak = Math.max(qCd, wCd) + Math.max(0, shotsNeeded - 2) * 0.5 + ballTravelSec;
+    } else if (me.speedOfSoundTimer > 0) {
+      timeToBreak = qCd + (shotsNeeded - 1) * SOS_Q_INTERVAL_SEC + ballTravelSec;
+    } else {
+      timeToBreak = qCd + (shotsNeeded - 1) * me.attackInterval + ballTravelSec;
+    }
+  }
+
   const deniedSkels = Math.max(0, BONE_WALL_EXPIRE_SPAWN_SKELETONS - BONE_WALL_BREAK_SPAWN_SKELETONS);
   const guardsEnemy = Math.abs(wall.x - opponent.x) <= wall.halfWidth + opponent.radius + 0.35;
-  const myUlt = loadoutOf(me).E;
+  const myUlt = myLoadout.E;
   const wallBlockedUlt =
     myUlt === 'tentacle_slap' || myUlt === 'sunray' || myUlt === 'hellfire_firestorm' || myUlt === 'rage';
   const blocksUlt =
@@ -2728,11 +2858,10 @@ export function enemyBoneWallPopScore(
     me.ultCooldown <= 1.25 &&
     (Math.abs(wall.x - opponent.x) <= wall.halfWidth + 0.85 || Math.abs(wall.x - me.x) <= wall.halfWidth + 0.45);
   const requiemSpawner = opponent.skellyRequiem && remaining > 0.4;
-  const qCd = state.gameplayMode === 'classic' ? me.qCooldown : me.attackTimer;
-  const cheapQReady = qCd <= 0.2 && me.attackInterval <= 1.25;
+  const cheapQReady = qCd <= 0.2 && (me.attackInterval <= 1.25 || qPower >= 2);
 
-  // Too close to natural expiration for a cheap Q to arrive before it expires anyway
-  if (remaining <= ballTravelSec + 0.05 && !blocksUlt) {
+  // Too close to natural expiration to land all remaining hits needed to break it
+  if (remaining <= timeToBreak + 0.05 && !blocksUlt) {
     return -2.0;
   }
 
@@ -2740,10 +2869,17 @@ export function enemyBoneWallPopScore(
   if (guardsEnemy) score += 3.0;
   if (requiemSpawner) score += 3.5;
   if (blocksUlt) score += 2.5;
+  if (hitsNeeded === 1 && wall.maxHits > 1) {
+    // Already chipped down to its final hit: easy finish
+    score += 1.0;
+  } else if (shotsNeeded >= 2 && !guardsEnemy && !blocksUlt && !requiemSpawner) {
+    // Spending 2+ cycles on a non-blocking distant wall is less attractive than a 1-hit pop
+    score -= (shotsNeeded - 1) * 0.9;
+  }
   if (deniedSkels > 0) {
-    // Breaking early denies `deniedSkels` forward-launched skeleton(s): reward popping early with cheap Q
+    // Breaking early denies `deniedSkels` forward-launched skeleton(s): reward popping early with Q
     score += deniedSkels * (cheapQReady ? 2.6 : 1.8);
-    if (remaining >= 1.0) score += 0.5 * deniedSkels;
+    if (remaining >= timeToBreak + 0.8) score += 0.5 * deniedSkels;
   } else if (cheapQReady && (guardsEnemy || blocksUlt || requiemSpawner)) {
     score += 0.6;
   }
@@ -2777,13 +2913,15 @@ export function bestEnemyBoneWallToPop(
 ): BoneWall | null {
   let best: BoneWall | null = null;
   let bestScore = 0;
-  let broken: BoneWallReads['broken'] | null = null;
+  let reads: BoneWallReads | null = null;
   for (const wall of state.boneWalls) {
     if (!wall.active || wall.ownerTeam === me.team) continue;
-    // One hit is all it takes: a shot, whip or beam of ours already on its way breaks it, no need for another
-    broken ??= boneWallReads(state, wall.ownerTeam, state.projectiles.filter((p) => p.ownerTeam === me.team)).broken;
-    if (broken.has(wall.id)) continue;
-    const score = enemyBoneWallPopScore(state, me, opponent, wall);
+    // Skip walls our in-flight shots, whip, beam, burn, or skeletons will already break; otherwise
+    // score using the remaining hits still needed after in-flight attacks land.
+    reads ??= boneWallReads(state, wall.ownerTeam, state.projectiles.filter((p) => p.ownerTeam === me.team));
+    if (reads.broken.has(wall.id)) continue;
+    const hitsNeeded = reads.remainingHits.get(wall.id) ?? wall.hitsLeft;
+    const score = enemyBoneWallPopScore(state, me, opponent, wall, hitsNeeded);
     if (score > bestScore) {
       bestScore = score;
       best = wall;

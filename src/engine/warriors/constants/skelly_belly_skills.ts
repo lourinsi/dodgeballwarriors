@@ -191,17 +191,20 @@ export const SKELETON_ENGAGE_RANGE = 0.18;
 export const SKELETON_LATCH_BREAK_DIST = 2.15;
 
 /**
- * W Bone Wall: a hit-based barrier (BONE_WALL_MAX_HITS = 1, no HP bar) lasting up to BONE_WALL_DURATION_SEC.
- * Every hit or tick removes 1 hit regardless of damage or Ink: any ordinary projectile breaks/chips the
- * wall by 1 hit and is completely absorbed; Hellfire ticks (1 hit/tick) and shrinks against it; a Sacred
- * Sword or a raging boulder deals 1 hit and, breaking it, flies on smaller, a boulder at half damage too (it counts as one of the
- * ULT_WINION_ABSORB guards that absorb them; if hits remain the sword sticks), Sunray deals 1 hit/tick,
- * Tentacle Slap deals 1 hit and halts at its face, and enemy skeletons deal 1 hit/swing. Spawns
- * BONE_WALL_SPAWN_SKELETONS Skeleton(s) on break or expiration. The old multi-HP Bone Wall is archived
+ * W Bone Wall: a hit-based barrier (BONE_WALL_MAX_HITS = 2, no HP bar) lasting up to BONE_WALL_DURATION_SEC.
+ * Ordinary projectiles, enemy skeleton swings, Tentacle Slap, Hellfire ticks and Sunray ticks each remove
+ * 1 hit regardless of damage or Ink: ordinary projectiles are completely absorbed (2 to break); heavy /
+ * guard-piercing shots worth 2 hits (a Sacred Sword, a raging boulder, a Fused Orb) break a 2-hit wall on
+ * contact and punch through worn down (shrunk, and non-immune shots at half damage — counted toward
+ * ULT_WINION_ABSORB / fusedGuardPierced; if hits remain a sword sticks); Hellfire ticks it twice (1 hit/tick),
+ * getting shrunk twice and creeping very slowly while stuck against the wall until the wall breaks or the
+ * column extinguishes itself; Sunray takes 2 ticks with no damage or size reduction; Tentacle Slap deals
+ * 1 hit and halts at its face; and enemy skeletons deal 1 hit/swing. Spawns BONE_WALL_BREAK_SPAWN_SKELETONS
+ * on early break or BONE_WALL_EXPIRE_SPAWN_SKELETONS on expiration. The old multi-HP Bone Wall is archived
  * in src/engine/skillBank.ts (OLD_BONE_WALL).
  */
-export const BONE_WALL_COOLDOWN_SEC = 4.5;
-export const BONE_WALL_MAX_HITS = 1;
+export const BONE_WALL_COOLDOWN_SEC = 6.0;
+export const BONE_WALL_MAX_HITS = 2;
 /** Extra Bone Wall hits in a 2v2 (Auto or Classic); none in a 1v1 */
 export const BONE_WALL_HITS_BONUS = 0;
 /**
@@ -229,7 +232,7 @@ export const BONE_WALL_POP_FORWARD_MAX = 3.0;
 export const BONE_WALL_POP_LATERAL_HOP = 0.7;
 /** Airborne travel speed (u/s) for broken/expiring Bone Wall skeleton pops */
 export const BONE_WALL_POP_SPEED = 10;
-export const BONE_WALL_DURATION_SEC = 3.0;
+export const BONE_WALL_DURATION_SEC = 3.5;
 /**
  * It always rises on one fixed line across the court, wherever he stands: this far in front of where a
  * raging Boar of his own team would hold its line (BOAR_RAGE_HOLD_Z from the center line, on his own

@@ -252,7 +252,9 @@ function skellyKit(off: readonly SubSkillId[]): Numbers {
     const { sim, a: skelly, state, run, throwAt, b: foe, seen, countSkeletons } = scene('skelly_belly', 'cat', off);
     assert.ok(sim.summonBoneWall(skelly));
     const wall = state.boneWalls.find((w) => w.active)!;
-    if (end === 'broken') throwAt(foe, skelly).z = wall.z - 1.5;
+    if (end === 'broken') {
+      for (let h = 0; h < wall.hitsLeft; h++) throwAt(foe, skelly).z = wall.z - 1.5 - h * 0.8;
+    }
     run(end === 'broken' ? 1 : BONE_WALL_DURATION_SEC + 0.6, countSkeletons);
     assert.equal(wall.active, false, end);
     n[`${end}WallSkeletons`] = seen.size;
@@ -263,7 +265,7 @@ function skellyKit(off: readonly SubSkillId[]): Numbers {
     const { sim, a: skelly, run, step, seen, countSkeletons } = scene('skelly_belly', 'cat', off);
     assert.ok(sim.summonBoneWall(skelly));
     step(E);
-    run(BONE_WALL_DURATION_SEC - 0.5, countSkeletons);
+    run(BONE_WALL_DURATION_SEC - 0.45, countSkeletons);
     n.wallPops = seen.size;
   }
   return n;
