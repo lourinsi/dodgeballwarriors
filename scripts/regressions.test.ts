@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial } from 'three';
-import { computeTeacherAiInput, computeTeacherLabel } from '../src/engine/ai';
+import { computeAiInput, computeTeacherAiInput, computeTeacherLabel } from '../src/engine/ai';
 import { computeSlotAiInput, teamAiView } from '../src/engine/ai/teamView';
 import {
   ballArrivalSec,
@@ -651,6 +651,75 @@ export const SIM_REGRESSIONS: readonly Check[] = [
             assert.equal(state.mudPuddles.length > 0, name === 'raging boulder', `${label}: mud where it was stopped`);
           }
         }
+      }
+    },
+  ],
+  [
+    'Tentacle Slap thrust (1 hit) + sweep (1 hit) breaks a 2-hit Bone Wall in one cast (while still halting short of Skelly), and an unblocked sweep crossing a wall deals 1 hit',
+    () => {
+      // 1. Direct slap into a fresh 2-hit Bone Wall: thrust chips 2->1, halted sweep finishes 1->0, Skelly takes 0 dmg
+      {
+        const { sim, state, f } = rig(['hentopius', 'skelly_belly']);
+        const [hen, skelly] = f;
+        for (const fighter of f) fighter.attackTimer = 99;
+        hen.x = 0;
+        skelly.x = 0;
+        hen.ultCooldown = 0;
+        assert.equal(sim.summonBoneWall(skelly), true);
+        const wall = state.boneWalls.find((w) => w.active)!;
+        assert.equal(wall.hitsLeft, 2);
+        const hp0 = skelly.hp;
+        step(sim, { 0: { ...IDLE, ult: true } });
+        const slap = sim.skillEntities.findActiveByOwnerAndSkill(0, 'tentacle_slap')!;
+        assert.ok(slap);
+        // Step until thrust halts on the wall -> wall dropped 2 -> 1
+        for (let i = 0; i < 60 && slap.state === 'extending'; i++) step(sim);
+        assert.equal(slap.state, 'sweeping', 'Halted thrust transitions to sweeping');
+        assert.equal(wall.hitsLeft, 1, 'Thrust alone deals 1 hit (2 -> 1)');
+        assert.equal(wall.active, true, 'Wall survives the thrust before the sweep lands');
+        // Continue sweeping -> sweep lands the 2nd hit and destroys the 2-hit Bone Wall
+        for (let i = 0; i < 40 && wall.active; i++) step(sim);
+        assert.equal(wall.active, false, 'Sweep deals the 2nd hit and breaks the 2-hit Bone Wall');
+        assert.equal(wall.hitsLeft, 0);
+        // Finish the slap: Skelly behind the wall takes 0 damage
+        for (let i = 0; i < 90 && sim.skillEntities.findActiveByOwnerAndSkill(0, 'tentacle_slap'); i++) step(sim);
+        assert.equal(skelly.hp, hp0, 'Skelly behind the wall still takes 0 damage from the halted slap');
+      }
+
+      // 2. Direct slap into a 3-hit wall leaves exactly 1 hit (1 thrust + 1 sweep = 2, never multi-hits in sweep)
+      {
+        const { sim, state, f } = rig(['hentopius', 'skelly_belly']);
+        const [hen, skelly] = f;
+        for (const fighter of f) fighter.attackTimer = 99;
+        hen.x = 0;
+        skelly.x = 0;
+        hen.ultCooldown = 0;
+        assert.equal(sim.summonBoneWall(skelly), true);
+        const wall = state.boneWalls.find((w) => w.active)!;
+        wall.hitsLeft = 3;
+        wall.maxHits = 3;
+        step(sim, { 0: { ...IDLE, ult: true } });
+        for (let i = 0; i < 150 && sim.skillEntities.findActiveByOwnerAndSkill(0, 'tentacle_slap'); i++) step(sim);
+        assert.equal(wall.active, true, '3-hit wall survives thrust + sweep');
+        assert.equal(wall.hitsLeft, 1, 'Exactly 2 hits taken (1 thrust + 1 sweep)');
+      }
+
+      // 3. Unblocked thrust beside a 2-hit Bone Wall whose sweep crosses the wall deals 1 hit (2 -> 1)
+      {
+        const { sim, state, f } = rig(['hentopius', 'skelly_belly']);
+        const [hen, skelly] = f;
+        for (const fighter of f) fighter.attackTimer = 99;
+        skelly.x = 0;
+        assert.equal(sim.summonBoneWall(skelly), true);
+        const wall = state.boneWalls.find((w) => w.active)!;
+        // Stand just clear of the wall's thrust lane (wall halfWidth 1.25 + thrust halfWidth 0.85 = 2.10),
+        // then sweep toward Skelly at x = 0 across the wall
+        hen.x = 2.35;
+        hen.ultCooldown = 0;
+        step(sim, { 0: { ...IDLE, ult: true } });
+        for (let i = 0; i < 150 && sim.skillEntities.findActiveByOwnerAndSkill(0, 'tentacle_slap'); i++) step(sim);
+        assert.equal(wall.active, true, 'Sweep alone only deals 1 hit to a 2-hit wall');
+        assert.equal(wall.hitsLeft, 1, 'Unblocked sweep crossing a Bone Wall removes 1 hit');
       }
     },
   ],
@@ -1421,32 +1490,104 @@ export const AI_REGRESSIONS: readonly Check[] = [
     },
   ],
   [
-    'a 2-hit Bone Wall chipped by a Tentacle Slap stops one more glob, and a 1-hit wall a Tentacle Slap breaks needs no ball',
+    'a 2-hit Bone Wall a Tentacle Slap is about to break (thrust + sweep = 2 hits) is no cover from shots behind it, and Hentopius AI uses Ink instead of wasting Tentacle Slap on a Bone Wall',
     () => {
-      const { sim, state, f } = rig(['skelly_belly', 'hentopius']);
-      const [skelly, hen] = f;
-      assert.equal(sim.summonBoneWall(skelly), true);
-      const wall = state.boneWalls.find((w) => w.active)!;
-      hen.x = wall.x;
-      const toward = Math.sign(skelly.z - hen.z);
-      const glob1 = sim.spawnInkGlob(hen);
-      const glob2 = sim.spawnInkGlob(hen);
-      Object.assign(glob1, { x: wall.x, z: wall.z - toward * 4.5, vx: 0, vz: toward * 8 });
-      Object.assign(glob2, { x: wall.x, z: wall.z - toward * 5.5, vx: 0, vz: toward * 8 });
-      state.projectiles.length = 0;
-      assert.equal(bestEnemyBoneWallToPop(state, hen, skelly)?.id, wall.id, 'Worth popping');
-      assert.equal(boneWallGuarded(state, 0, [glob1, glob2]).size, 2, '2-hit wall covers both globs alone');
-      hen.ultCooldown = 0;
-      step(sim, { 1: { ...IDLE, ult: true } });
-      assert.ok((state.skillEntities ?? []).some((e) => e.skillId === 'tentacle_slap'), 'Slap out');
-      // On a 2-hit wall: Tentacle Slap takes 1 hit (2->1), glob1 takes 1 hit (1->0), glob2 passes through!
-      const guarded2 = boneWallGuarded(state, 0, [glob1, glob2]);
-      assert.equal(guarded2.has(glob1), true, 'Glob 1 finishes the chipped 2-hit wall');
-      assert.equal(guarded2.has(glob2), false, 'Glob 2 passes through after slap + glob1 break it');
-      // On a 1-hit wall: the whip alone breaks it, so even glob1 gets through and no ball is needed to pop it
-      wall.hitsLeft = 1;
-      assert.equal(boneWallGuarded(state, 0, [glob1]).has(glob1), false, 'The whip breaks a 1-hit wall first');
-      assert.equal(bestEnemyBoneWallToPop(state, hen, skelly), null, 'The whip pops the 1-hit wall');
+      // 1. Once a Tentacle Slap is already cast into a 2-hit Bone Wall, thrust + sweep breaks it (2 hits),
+      //    so shots arriving behind it are NOT covered and no extra ball is needed to pop it
+      {
+        const { sim, state, f } = rig(['skelly_belly', 'hentopius']);
+        const [skelly, hen] = f;
+        assert.equal(sim.summonBoneWall(skelly), true);
+        const wall = state.boneWalls.find((w) => w.active)!;
+        hen.x = wall.x;
+        const toward = Math.sign(skelly.z - hen.z);
+        const glob1 = sim.spawnInkGlob(hen);
+        const glob2 = sim.spawnInkGlob(hen);
+        Object.assign(glob1, { x: wall.x, z: wall.z - toward * 4.5, vx: 0, vz: toward * 8 });
+        Object.assign(glob2, { x: wall.x, z: wall.z - toward * 5.5, vx: 0, vz: toward * 8 });
+        state.projectiles.length = 0;
+        assert.equal(bestEnemyBoneWallToPop(state, hen, skelly)?.id, wall.id, 'Worth popping with Ink');
+        assert.equal(boneWallGuarded(state, 0, [glob1, glob2]).size, 2, '2-hit wall covers both globs alone');
+        hen.ultCooldown = 0;
+        step(sim, { 1: { ...IDLE, ult: true } });
+        assert.ok((state.skillEntities ?? []).some((e) => e.skillId === 'tentacle_slap'), 'Slap out');
+        assert.equal(boneWallGuarded(state, 0, [glob1]).has(glob1), false, 'Thrust + sweep breaks the 2-hit wall before glob1');
+        assert.equal(bestEnemyBoneWallToPop(state, hen, skelly), null, 'Active slap already breaks the 2-hit wall');
+      }
+
+      // 2. Hentopius AI scales Bone Wall discipline across difficulty (Chill < Normal < Sweaty < Perfect=100%):
+      //    Perfect NEVER wastes Tentacle Slap on a regular Bone Wall (uses Ink Q instead, then slaps once
+      //    in-flight Ink globs will break the wall), and ONLY intentionally breaks a wall with E in rare
+      //    high-value spots when Ink is down (active Requiem wall-spawner or 2v2 teammate's blocked Sunray)
+      {
+        const { sim, state, f } = rig(['skelly_belly', 'hentopius']);
+        const [skelly, hen] = f;
+        for (let i = 0; i < 60; i++) step(sim);
+        skelly.x = 0;
+        hen.x = 0;
+        hen.ultCooldown = 0;
+        hen.qCooldown = 1.5;
+        hen.attackTimer = 1.5;
+        // Pick a decision window where even Chill's abilityRate roll passes on an open lane, so the
+        // 100-wall sweep below measures pure Bone Wall discipline across all four difficulties.
+        while (!computeAiInput(state, 1, 1 / 60, 'chill').ult) {
+          state.tick += 32;
+        }
+        assert.equal(sim.summonBoneWall(skelly), true);
+        const wall = state.boneWalls.find((w) => w.active)!;
+
+        // Across 100 distinct Bone Wall IDs, accidental wall-slaps scale monotonically down with difficulty
+        const counts = { chill: 0, normal: 0, sweaty: 0, perfect: 0 };
+        const origWallId = wall.id;
+        for (let wid = 100; wid < 200; wid++) {
+          wall.id = wid;
+          for (const diff of ['chill', 'normal', 'sweaty', 'perfect'] as const) {
+            if (computeAiInput(state, 1, 1 / 60, diff).ult) counts[diff] += 1;
+          }
+        }
+        wall.id = origWallId;
+        assert.equal(counts.perfect, 0, 'Perfect AI must NEVER accidentally waste Tentacle Slap into a regular Bone Wall');
+        assert.ok(counts.sweaty < counts.normal, `Sweaty (${counts.sweaty}) must slap walls less often than Normal (${counts.normal})`);
+        assert.ok(counts.normal < counts.chill, `Normal (${counts.normal}) must slap walls less often than Chill (${counts.chill})`);
+        assert.ok(counts.sweaty <= 20, `Sweaty should rarely slip up against Bone Walls (got ${counts.sweaty}/100)`);
+        assert.ok(counts.normal >= 20 && counts.normal <= 60, `Normal should partially hold E vs Bone Walls (got ${counts.normal}/100)`);
+        assert.ok(counts.chill >= 60, `Chill should frequently slap into Bone Walls (got ${counts.chill}/100)`);
+
+        // When Ink Q IS ready, Perfect Hentopius uses Ink Q (not Tentacle Slap!) to break through the Bone Wall
+        hen.qCooldown = 0;
+        hen.attackTimer = 0;
+        const inkTurn = computeAiInput(state, 1, 1 / 60, 'perfect');
+        assert.equal(inkTurn.q, true, 'Perfect Hentopius fires Ink Q to break through the Bone Wall');
+        assert.equal(inkTurn.ult, false, 'Perfect Hentopius holds Tentacle Slap until Ink breaks the Bone Wall');
+
+        // Rare optimal YES: Skelly is channeling Requiem behind a fresh Bone Wall AND Ink is on long cooldown ->
+        // Perfect chooses to smash the Requiem spawner wall with Tentacle Slap (thrust + sweep = 2 hits)
+        skelly.skellyRequiem = true;
+        hen.qCooldown = 2.0;
+        hen.attackTimer = 2.0;
+        assert.equal(
+          computeAiInput(state, 1, 1 / 60, 'perfect').ult,
+          true,
+          'Perfect Hentopius smashes an active Requiem Bone Wall with Tentacle Slap when Ink is on long cooldown',
+        );
+        // ...but if Ink IS ready during Requiem, Perfect still uses Ink Q instead of spending E!
+        hen.qCooldown = 0;
+        hen.attackTimer = 0;
+        const requiemInk = computeAiInput(state, 1, 1 / 60, 'perfect');
+        assert.equal(requiemInk.q, true, 'Perfect still prefers Ink Q over E to break a Requiem wall when Ink is ready');
+        assert.equal(requiemInk.ult, false, 'Perfect holds E during Requiem when Ink Q is ready');
+        skelly.skellyRequiem = false;
+
+        // Once 2 Ink globs are already in flight and will break the 2-hit Bone Wall before the whip arrives,
+        // the lane is clear and Hentopius can follow up with Tentacle Slap!
+        const toward = Math.sign(skelly.z - hen.z);
+        const g1 = sim.spawnInkGlob(hen);
+        const g2 = sim.spawnInkGlob(hen);
+        Object.assign(g1, { x: wall.x, z: wall.z - toward * 1.2, vx: 0, vz: toward * 15.5 });
+        Object.assign(g2, { x: wall.x, z: wall.z - toward * 2.2, vx: 0, vz: toward * 15.5 });
+        const followUp = computeAiInput(state, 1, 1 / 60, 'perfect');
+        assert.equal(followUp.ult, true, 'Perfect Hentopius casts Tentacle Slap once in-flight Ink globs will break the wall first');
+      }
     },
   ],
   [

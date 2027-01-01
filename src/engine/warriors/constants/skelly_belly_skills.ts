@@ -199,7 +199,8 @@ export const SKELETON_LATCH_BREAK_DIST = 2.15;
  * ULT_WINION_ABSORB / fusedGuardPierced; if hits remain a sword sticks); Hellfire ticks it twice (1 hit/tick),
  * getting shrunk twice and creeping very slowly while stuck against the wall until the wall breaks or the
  * column extinguishes itself; Sunray takes 2 ticks with no damage or size reduction; Tentacle Slap deals
- * 1 hit and halts at its face; and enemy skeletons deal 1 hit/swing. Spawns BONE_WALL_BREAK_SPAWN_SKELETONS
+ * 1 hit on thrust (halting at its face) and 1 hit on sweep (destroying a 2-hit wall in one cast); and
+ * enemy skeletons deal 1 hit/swing. Spawns BONE_WALL_BREAK_SPAWN_SKELETONS
  * on early break or BONE_WALL_EXPIRE_SPAWN_SKELETONS on expiration. The old multi-HP Bone Wall is archived
  * in src/engine/skillBank.ts (OLD_BONE_WALL).
  */
@@ -286,8 +287,8 @@ export const BONE_WALL_HALF_DEPTH = 0.34;
  * a Requiem ready: switching it on is never an instant revive, and flicking it never revives faster.
  */
 export const REQUIEM_COOLDOWN_SEC = 1.0;
-export const REQUIEM_REVIVE_INTERVAL_SEC = 0.75;
-export const REQUIEM_SKELETON_SPEED_MULT = 1.25;
+export const REQUIEM_REVIVE_INTERVAL_SEC = 0.65;
+export const REQUIEM_SKELETON_SPEED_MULT = 1.5;
 export const REQUIEM_QW_UNLOCK_SEC = 0.5;
 export const REQUIEM_SPEED_MULT = 1.0;
 /**
@@ -304,4 +305,4 @@ export const REQUIEM_SPEED_MULT = 1.0;
  * One countdown for all of them: it runs only while a spawner is there and Requiem is in effect, keeps
  * its progress across toggles, swaps and gaps, and never starts ready, so a swap never pops twice.
  */
-export const REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC = 0.75;
+export const REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC = 0.65;

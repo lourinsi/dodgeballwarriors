@@ -145,6 +145,7 @@ import {
   TENTACLE_SLAP_DAMAGE,
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_WHIP_APEX_SEC,
+  TENTACLE_BLOCK_RECOIL_SEC,
   TENTACLE_BLOCKED_STUN_SEC,
   TENTACLE_BLOCKED_STUN_ENABLED,
 } from './warriors/constants/hentopius_skills';
@@ -4722,6 +4723,40 @@ export class GameSimulation {
       const tipX = Number(entity.data.tipX ?? entity.position.x);
       const prevTipX = Number(entity.data.prevTipX ?? tipX);
       if (tipX === prevTipX) return;
+      // Sweep vs Bone Wall: deals 1 hit per Bone Wall crossed (once per wall via hitTargetIds).
+      // When the thrust was halted on a Bone Wall, the initial recoil sweeps right across that wall's
+      // face (contactReach) so thrust (1 hit) + sweep (1 hit) break a 2-hit wall in one cast while
+      // entity.hitbox itself stays knocked back short of any fighter behind the wall.
+      let sweepWallHitbox = entity.hitbox;
+      const contactReach = entity.data.contactReach;
+      if (
+        typeof contactReach === 'number' &&
+        entity.hitbox.kind === 'arc' &&
+        entity.elapsed - Number(entity.data.sweepStartAt ?? TENTACLE_WHIP_APEX_SEC) <= TENTACLE_BLOCK_RECOIL_SEC + 1e-6
+      ) {
+        const recoilEndZ = startZ + (endZ - startZ) * contactReach;
+        sweepWallHitbox = { ...entity.hitbox, endZ: recoilEndZ };
+      }
+      for (const bw of this.state.boneWalls) {
+        if (!bw.active || bw.ownerTeam !== enemyTeam) continue;
+        const key = `wall:${bw.id}`;
+        if (entity.hitTargetIds.has(key)) continue;
+        if (
+          hitboxHitsRect(
+            entity.position.x,
+            entity.position.z,
+            entity.angle,
+            sweepWallHitbox,
+            bw.x,
+            bw.z,
+            bw.halfWidth,
+            bw.halfDepth,
+          )
+        ) {
+          entity.hitTargetIds.add(key);
+          this.hitBoneWall(bw, 1);
+        }
+      }
       for (const skel of this.state.skeletons) {
         if (!skel.active || skel.ownerTeam !== enemyTeam) continue;
         if (

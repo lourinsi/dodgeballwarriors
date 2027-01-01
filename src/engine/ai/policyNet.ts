@@ -39,6 +39,7 @@ import {
   eyeballFollowed,
   findActiveCancelerThreat,
   huntersOut,
+  loadoutOf,
   ownBoneWall,
   playTimeLeft,
   requiemArmyAt,
@@ -47,6 +48,7 @@ import {
   revivableSkulls,
   soonestSkullExpiry,
   STEALTH_SENSE,
+  tentacleWallDecision,
   type StealthSense,
 } from './tactics';
 
@@ -405,6 +407,12 @@ export interface HumanModel {
   //  * after a sidestep. Unread, it is dodged like any ball, with a step, and mostly lands
   //  */
   // homingRead: number;
+  /**
+   * Chance (once per enemy Bone Wall) to hold Tentacle Slap and break the wall with Ink instead of
+   * slapping into it (Chill 0.20 · Normal 0.60 · Sweaty 0.92 · Perfect 1.00). At >= 0.9 also reads
+   * rare optimal wall-breaks (Requiem spawner / 2v2 ally ult blocked while Ink is on cooldown).
+   */
+  wallDiscipline: number;
   /** Stick noise: 0 = always the network's best guess (buttons get none: no random skill presses) */
   temperature: number;
   /** Chance a skill (E / W) gets pressed in a given ~0.5s window once the network wants it */
@@ -436,6 +444,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     handLateSec: 0.04,
     boltLateSec: 0.2,
     splashRead: 0.85,
+    wallDiscipline: 0.92,
     // homingRead: 0.7, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.1,
     pressRate: 1,
@@ -454,6 +463,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     handLateSec: 0.04,
     boltLateSec: 0.25,
     splashRead: 0.2,
+    wallDiscipline: 0.6,
     // homingRead: 0.4, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.35,
     pressRate: 0.75,
@@ -474,6 +484,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     handLateSec: 0.15,
     boltLateSec: 0.3,
     splashRead: 0,
+    wallDiscipline: 0.2,
     // homingRead: 0.15, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.8,
     pressRate: 0.35,
@@ -669,7 +680,9 @@ export function runPolicy(
   }
 
   // Think
-  buildObservation(state, team, world, mem.obs, mem.reads);
+  const wallDiscipline = model ? model.wallDiscipline : 1;
+  const readsWallBreak = model === null || model.wallDiscipline >= 0.9;
+  buildObservation(state, team, world, mem.obs, mem.reads, wallDiscipline, readsWallBreak);
   const logits = forwardNet(net, mem.obs, mem.logits, mem.hiddenOut);
 
   // Act. Noise is coherent over short windows (no 60Hz flicker) and keyed to the tick, so a
@@ -714,12 +727,25 @@ export function runPolicy(
     if (held || !skill || !model || model.pressRate >= 1) return true;
     return hash01(skillWindow, me.id, salt) < model.pressRate;
   };
-  const ult = skellyRequiemUlt(
+  const rawUlt = skellyRequiemUlt(
     state,
     team,
     press(OUT_ULT, me.ultWasDown, 37, !skellyPlannedPress(state, team, 'e')),
     mem.reads.requiemDrop,
   );
+  // Hentopius Bone Wall decision scaled across difficulty (Chill 20% · Normal 60% · Sweaty 92% · Perfect 100%):
+  // holds Tentacle Slap against standing Bone Walls so he breaks them with Ink instead, while Sweaty/Perfect
+  // still allow rare optimal wall-breaks (Requiem spawner or 2v2 teammate's blocked Sunray/Hellfire when Ink is down).
+  const foe = state.fighters[team === 0 ? 1 : 0];
+  const wallAtMe =
+    loadoutOf(me).E === 'tentacle_slap'
+      ? tentacleWallDecision(state, me, me.x, foe.z, wallDiscipline, readsWallBreak)
+      : null;
+  const wallAtLead =
+    loadoutOf(me).E === 'tentacle_slap'
+      ? tentacleWallDecision(state, me, foe.x + foe.vx * 0.22, foe.z, wallDiscipline, readsWallBreak)
+      : null;
+  const ult = rawUlt && ((wallAtMe?.blocked ?? false) || (wallAtLead?.blocked ?? false)) ? false : rawUlt;
   if (state.gameplayMode !== 'classic') {
     return { moveX, ult, taunt, q: false, w: false };
   }

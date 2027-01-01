@@ -188,6 +188,7 @@ import {
   strollOffset,
   sweepReachesIn,
   SWEEP_LEAP_SEC,
+  tentacleWallDecision,
   tentacleWouldBeStunnedByWall,
   type StealthSense,
   timedLane,
@@ -1729,16 +1730,27 @@ function scriptedAiInputRaw(
     } else if (aiLoadout.E === 'tentacle_slap' && mySlap !== null && !mySlap.thrustResolved && mySlap.blockedAt < 0) {
       // Tentacle Slap winding out: its lane follows us, so steer it onto them
       desiredX = opponent.x + opponent.vx * 0.12;
-    } else if (aiLoadout.E === 'tentacle_slap' && ai.ultCooldown <= 0.4 && mySlap === null) {
-      // Tentacle Slap coming up: get to the lane it is cast from
-      desiredX = hentopiusSlapX;
     } else if (
       aiLoadout.Q === 'ink' &&
-      (state.gameplayMode === 'classic' ? ai.qCooldown < 0.35 : ai.attackTimer < 0.45)
+      (ai.inkBurstRemaining > 0 || (state.gameplayMode === 'classic' ? ai.qCooldown < 0.35 : ai.attackTimer < 0.45))
     ) {
-      // Line up the 3-glob Ink burst (it hurts more with every stack)
-      const lead = opponent.vx * 0.16;
-      desiredX = opponent.x + lead + Math.sin(state.tick * 0.05) * 0.15;
+      // Line up the 3-glob Ink burst (breaks a 2-hit Bone Wall and sends the 3rd glob through onto Skelly,
+      // and hurts more with every stack). Stay on-lane while mid-burst so globs 2 and 3 finish the wall.
+      if (popWall !== null && wallBlocksTentacleLane(state, ai, opponent.x, opponent.z)) {
+        desiredX = popWall.x;
+      } else {
+        const lead = opponent.vx * 0.16;
+        desiredX = opponent.x + lead + Math.sin(state.tick * 0.05) * 0.15;
+      }
+    } else if (
+      aiLoadout.E === 'tentacle_slap' &&
+      ai.ultCooldown <= 0.4 &&
+      mySlap === null &&
+      !tentacleWallDecision(state, ai, hentopiusSlapX, opponent.z, 1 - tune.badTiming, tune.badTiming <= 0.1).blocked
+    ) {
+      // Tentacle Slap coming up and lane is clear of Bone Walls (or worth smashing, or lower difficulty slips):
+      // get to the lane it is cast from
+      desiredX = hentopiusSlapX;
     } else if (enemyRaging && warriorId !== 'boar') {
       if (meltsRage) {
         // Melt his shield: stand where our shots land on his (huge) body, a little off his center
@@ -1825,9 +1837,11 @@ function scriptedAiInputRaw(
     } else if (
       popWall !== null &&
       (((aiLoadout.E === 'tentacle_slap' || aiLoadout.E === 'sunray') && ai.ultCooldown <= 1.2) ||
+        (aiLoadout.Q === 'ink' &&
+          (ai.inkBurstRemaining > 0 || (state.gameplayMode === 'classic' ? ai.qCooldown : ai.attackTimer) <= 0.45)) ||
         (ai.attackInterval <= 1.25 && (state.gameplayMode === 'classic' ? ai.qCooldown : ai.attackTimer) <= 0.25))
     ) {
-      // Line up to pop an active enemy Bone Wall early with cheap Q (denies 1 skeleton: 1 vs 2)
+      // Line up to pop an active enemy Bone Wall early with Q (e.g. Ink's 3-glob burst or cheap Q)
       desiredX = popWall.x;
     } else if (opponentPinned) {
       // They can't step aside: stand in their lane, so every straight shot goes at them
@@ -2151,15 +2165,19 @@ function scriptedAiInputRaw(
       case 'tentacle_slap': {
         // Tentacle Slap: its extending whip follows Hentopius's x for 0.85s, so cast once near
         // their predicted lane (wider on a pinned target) and steer onto them as it winds out.
-        // Avoid wasting E into a standing Bone Wall when cheap Q is ready/imminent to chip or break it first.
+        // Difficulty-scaled Bone Wall discipline (Chill 20% · Normal 60% · Sweaty 92% · Perfect 100%):
+        // Perfect/Sweaty break walls with Ink instead (mostly NO on E), and only intentionally smash a
+        // wall with E (thrust + sweep = 2 hits) in rare high-value spots when Ink is down (Requiem spawner
+        // or 2v2 teammate's blocked Sunray/Hellfire).
         if (!ready || mySlap !== null || opponentAirborne) break;
         const slapLeadX = opponent.x + opponent.vx * 0.22;
         const slapWindow = (opponentPinned ? 0.95 : 0.72) + targetHalf;
         const wallStuns = tentacleWouldBeStunnedByWall(state, ai, ai.x, opponent.z);
+        const wallDiscipline = 1 - tune.badTiming;
+        const readsWallBreak = tune.badTiming <= 0.1;
         const wallBlocks =
-          tune.trackSkill >= 0.85 &&
-          wallBlocksTentacleLane(state, ai, ai.x, opponent.z) &&
-          (state.gameplayMode === 'classic' ? ai.qCooldown : ai.attackTimer) <= 0.6;
+          tentacleWallDecision(state, ai, ai.x, opponent.z, wallDiscipline, readsWallBreak).blocked ||
+          tentacleWallDecision(state, ai, slapLeadX, opponent.z, wallDiscipline, readsWallBreak).blocked;
         useUlt =
           Math.abs(ai.x - slapLeadX) < slapWindow &&
           !imminentHit &&

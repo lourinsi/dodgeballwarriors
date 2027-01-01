@@ -212,10 +212,10 @@ import {
   sunShoulderAlignX,
   sweptLane,
   sunrayDuelWait,
+  tentacleWallDecision,
   tentacleWouldBeStunnedByWall,
   timedLane,
   uncrawledSpeed,
-  wallBlocksTentacleLane,
   wallCoversRequiem,
   windBurnedSwords,
   windBurnsSword,
@@ -1117,6 +1117,8 @@ export function buildObservation(
   world: Float32Array,
   out: Float32Array = new Float32Array(OBS_SIZE),
   reads?: ObservationReads,
+  wallDiscipline = 1,
+  readsWallBreak = true,
 ): Float32Array {
   const me = state.fighters[team];
   const myHud = state.fightersHud[team];
@@ -1994,8 +1996,8 @@ export function buildObservation(
   const popWall = bestEnemyBoneWallToPop(state, me, foeFighter);
   const slapBlockedByWall =
     myLoadout.E === 'tentacle_slap' &&
-    wallBlocksTentacleLane(state, me, me.x, foeFighter.z) &&
-    (classic ? me.qCooldown : me.attackTimer) <= 0.6;
+    (tentacleWallDecision(state, me, me.x, foeFighter.z, wallDiscipline, readsWallBreak).blocked ||
+      tentacleWallDecision(state, me, ex + evx * 0.22, foeFighter.z, wallDiscipline, readsWallBreak).blocked);
   const slapInWindow =
     myLoadout.E === 'tentacle_slap' &&
     mySlap === null &&

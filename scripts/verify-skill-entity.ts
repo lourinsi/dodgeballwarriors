@@ -690,7 +690,8 @@ function verifyPass1LifecyclesAndEdgeCases(): string {
     }
     assert.equal(slap.data.halted, true, 'Bone Wall must halt the Tentacle Slap');
     assert.equal(slap.cancelled, false, 'A Bone Wall block is a halt (sweep), not a cancel');
-    assert.equal(wall.hitsLeft, Math.max(0, BONE_WALL_MAX_HITS - 1), 'The wall takes 1 hit from the thrust');
+    assert.equal(wall.hitsLeft, Math.max(0, BONE_WALL_MAX_HITS - 2), 'The wall takes 1 hit from thrust + 1 hit from sweep (2 total)');
+    assert.equal(wall.active, BONE_WALL_MAX_HITS > 2, 'Thrust + sweep destroys a 2-hit Bone Wall in one cast');
     assertKnockedBack(slap, sweep.endZ, 'Bone Wall');
     assert.equal(sawRetracting, true, 'Halted slap sweeps, then retracts');
     assert.equal(skelly.hp, skelly.maxHp, 'Neither the blocked thrust nor the knocked-back sweep reaches Skelly');

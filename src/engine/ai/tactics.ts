@@ -2677,15 +2677,25 @@ export function boneWallReads(state: Readonly<GameState>, team: Team, balls: rea
         if (at <= wall.hellfireBurnTimer + 1e-6 && at < stands) events.push({ kind: 'nonball', wall, at });
       }
     }
-    // 3. Extending enemy Tentacle Slap down this wall's lane (1 hit, halts on contact)
+    // 3. Extending enemy Tentacle Slap down this wall's lane (thrust = 1 hit, halted sweep = 1 hit -> 2 hits total),
+    //    or an active sweeping Tentacle Slap that hasn't hit this wall yet (1 hit)
     for (const e of state.skillEntities ?? []) {
-      if (e.skillId !== 'tentacle_slap' || e.state !== 'extending' || e.data.thrustResolved) continue;
-      if (Number(e.data.blockedAt ?? -1) >= 0 || Number(e.data.wallPassedId ?? 0) === wall.id) continue;
+      if (e.skillId !== 'tentacle_slap') continue;
       if (fighters.find((f) => f.id === e.ownerId)?.team === wall.ownerTeam) continue;
-      const laneHalf = TENTACLE_SLAP_HALF_WIDTH * Number(e.data.sizeMult ?? 1);
-      if (Math.abs(wall.x - Number(e.data.laneX ?? e.position.x)) > laneHalf + wall.halfWidth) continue;
-      const at = Math.max(0, whipReachesWallIn(wall, e.position.z, Number(e.data.targetZ ?? 0), e.facing.z) - e.elapsed);
-      if (at < stands) events.push({ kind: 'nonball', wall, at });
+      if (e.state === 'extending' && !e.data.thrustResolved) {
+        if (Number(e.data.blockedAt ?? -1) >= 0 || Number(e.data.wallPassedId ?? 0) === wall.id) continue;
+        const laneHalf = TENTACLE_SLAP_HALF_WIDTH * Number(e.data.sizeMult ?? 1);
+        if (Math.abs(wall.x - Number(e.data.laneX ?? e.position.x)) > laneHalf + wall.halfWidth) continue;
+        const at = Math.max(0, whipReachesWallIn(wall, e.position.z, Number(e.data.targetZ ?? 0), e.facing.z) - e.elapsed);
+        if (at < stands) {
+          events.push({ kind: 'nonball', wall, at });
+          if (at + SIMULATION_STEP_SEC < stands) events.push({ kind: 'nonball', wall, at: at + SIMULATION_STEP_SEC });
+        }
+      } else if (e.state === 'sweeping' && !e.hitTargetIds.includes(`wall:${wall.id}`)) {
+        if (Number(e.data.wallPassedId ?? 0) === wall.id) {
+          events.push({ kind: 'nonball', wall, at: 0 });
+        }
+      }
     }
     // 4. Latched enemy Skeletons hacking at this wall (1 hit per swing)
     for (const skel of state.skeletons) {
@@ -2858,7 +2868,8 @@ export function enemyBoneWallPopScore(
     me.ultCooldown <= 1.25 &&
     (Math.abs(wall.x - opponent.x) <= wall.halfWidth + 0.85 || Math.abs(wall.x - me.x) <= wall.halfWidth + 0.45);
   const requiemSpawner = opponent.skellyRequiem && remaining > 0.4;
-  const cheapQReady = qCd <= 0.2 && (me.attackInterval <= 1.25 || qPower >= 2);
+  const inkBurstReady = myLoadout.Q === 'ink' && (qCd <= 0.25 || me.inkBurstRemaining > 0);
+  const cheapQReady = inkBurstReady || (qCd <= 0.2 && (me.attackInterval <= 1.25 || qPower >= 2));
 
   // Too close to natural expiration to land all remaining hits needed to break it
   if (remaining <= timeToBreak + 0.05 && !blocksUlt) {
@@ -2930,22 +2941,148 @@ export function bestEnemyBoneWallToPop(
   return best;
 }
 
-/** True when a standing enemy Bone Wall sits directly in `laneX` and would halt a Tentacle Slap thrust. */
+/** Deterministic uniform `[0, 1)` roll keyed once per `(wallId, fighterId)` for per-wall AI discipline */
+function wallDecisionHash01(wallId: number, fighterId: number): number {
+  let h = (Math.imul(wallId ^ 0x9e3779b9, 2654435761) ^ Math.imul(fighterId + 173, 2246822519)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 2246822519) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 3266489917) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 0x100000000;
+}
+
+/**
+ * Nearest standing enemy Bone Wall sitting directly in `laneX` that would halt a Tentacle Slap thrust
+ * (ignoring walls that will expire or be broken by our own already-in-flight projectiles/attacks before
+ * the whip arrives), or null if the lane is clear.
+ */
+export function blockingTentacleBoneWall(
+  state: Readonly<GameState>,
+  hen: Readonly<FighterState>,
+  laneX: number,
+  targetZ: number,
+): BoneWall | null {
+  const dir = hen.facingZ;
+  const startZ = tentacleWhipStartZ(hen.z, dir);
+  let reads: BoneWallReads | null = null;
+  let nearest: BoneWall | null = null;
+  let nearestReach = Infinity;
+  for (const wall of state.boneWalls) {
+    if (!wall.active || wall.ownerTeam === hen.team || wall.hitsLeft <= 0) continue;
+    if (Math.abs(wall.x - laneX) > TENTACLE_SLAP_HALF_WIDTH + wall.halfWidth) continue;
+    const reachesIn = whipReachesWallIn(wall, startZ, targetZ, dir);
+    // (one that crumbles before the whip gets there is in nobody's way)
+    if (reachesIn >= wall.maxDuration - wall.age) continue;
+    // (one our own in-flight Ink globs / attacks are already about to break before the whip arrives is clear too)
+    reads ??= boneWallReads(state, wall.ownerTeam, state.projectiles.filter((p) => p.ownerTeam === hen.team));
+    const breaks = reads.broken.get(wall.id);
+    if (breaks && breaks.at <= reachesIn - 0.02) continue;
+    if (reachesIn < nearestReach) {
+      nearestReach = reachesIn;
+      nearest = wall;
+    }
+  }
+  return nearest;
+}
+
+/**
+ * True when a standing enemy Bone Wall sits directly in `laneX` and would halt a Tentacle Slap thrust
+ * (unless it will expire or our own already-in-flight projectiles/attacks will break it before the whip arrives).
+ */
 export function wallBlocksTentacleLane(
   state: Readonly<GameState>,
   hen: Readonly<FighterState>,
   laneX: number,
   targetZ: number,
 ): boolean {
+  return blockingTentacleBoneWall(state, hen, laneX, targetZ) !== null;
+}
+
+/**
+ * Whether deliberately spending Tentacle Slap (thrust 1 + sweep 1 = 2 hits, instant break in 1 cast)
+ * on a blocking Bone Wall is actually worth the 5s E cooldown.
+ *
+ * Mostly NO: Ink Q breaks 2-hit Bone Walls cleanly while saving Tentacle Slap for 16+ dmg kill pressure.
+ * Returns true only in rare high-value spots when Ink Q is on cooldown and cannot handle the wall in time:
+ *  1. An enemy Skelly Belly is actively channeling Requiem and this wall is churning out Requiem skeletons
+ *     every 0.75s (smashing it immediately shuts down the skeleton factory).
+ *  2. In 2v2, a live teammate's active Sunray is truncated by this wall, or a friendly Hellfire column is
+ *     actively stuck crawling against it (smashing the wall immediately unleashes their ultimate).
+ */
+export function tentacleSlapWorthBreakingWall(
+  state: Readonly<GameState>,
+  hen: Readonly<FighterState>,
+  wall: Readonly<BoneWall>,
+  targetZ: number,
+): boolean {
+  if (tentacleWouldBeStunnedByWall(state, hen, wall.x, targetZ)) return false;
   const dir = hen.facingZ;
-  const startZ = tentacleWhipStartZ(hen.z, dir);
-  for (const wall of state.boneWalls) {
-    if (!wall.active || wall.ownerTeam === hen.team || wall.hitsLeft <= 0) continue;
-    if (Math.abs(wall.x - laneX) > TENTACLE_SLAP_HALF_WIDTH + wall.halfWidth) continue;
-    // (one that crumbles before the whip gets there is in nobody's way)
-    if (whipReachesWallIn(wall, startZ, targetZ, dir) < wall.maxDuration - wall.age) return true;
+  const reachesIn = whipReachesWallIn(wall, tentacleWhipStartZ(hen.z, dir), targetZ, dir);
+  const remaining = wall.maxDuration - wall.age;
+  // Wall is about to expire on its own: never spend E on it
+  if (remaining <= reachesIn + 0.35) return false;
+  // If Ink Q is mid-burst, ready, or about to come off cooldown, always break the wall with Ink instead
+  const classic = state.gameplayMode === 'classic';
+  const inkReadyIn = hen.inkBurstRemaining > 0 ? hen.inkBurstTimer : classic ? hen.qCooldown : hen.attackTimer;
+  if (hen.inkBurstRemaining > 0 || inkReadyIn <= 0.9) return false;
+
+  const fighters = matchFighters(state);
+  // 1. Active Requiem spawner wall: stops rapid Requiem skeleton pops when Ink can't arrive in time
+  const enemyRequiem = fighters.some((f) => f.team === wall.ownerTeam && f.hp > 0 && f.skellyRequiem);
+  if (
+    enemyRequiem &&
+    remaining >= REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC * 1.15 &&
+    inkReadyIn >= Math.min(remaining, REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC * 1.35)
+  ) {
+    return true;
+  }
+
+  // 2. 2v2: a teammate's active Sunray or Hellfire is currently blocked/crawling against this exact wall
+  for (const ally of fighters) {
+    if (ally.team !== hen.team || ally.id === hen.id || ally.hp <= 0) continue;
+    if (ally.sunrayTimer > 0.45 && ally.sunrayWallId === wall.id) return true;
+  }
+  for (const p of state.projectiles) {
+    if (
+      p.ownerTeam === hen.team &&
+      p.burnShared === true &&
+      Math.abs(p.x - wall.x) <= (p.halfWidth ?? p.radius) + wall.halfWidth + 0.35 &&
+      Math.abs(p.z - wall.z) <= p.radius + wall.halfDepth + 0.35
+    ) {
+      return true;
+    }
   }
   return false;
+}
+
+export interface TentacleWallDecision {
+  /** True when the AI holds Tentacle Slap because the Bone Wall blocks the lane */
+  blocked: boolean;
+  /** True when the AI intentionally chooses to smash this Bone Wall with Tentacle Slap (thrust + sweep) */
+  shouldBreak: boolean;
+}
+
+/**
+ * Difficulty-scaled Tentacle Slap vs. Bone Wall decision shared by the scripted AI, observation, and policy net:
+ *  - `readsWallBreak` (Sweaty / Perfect): checks the rare high-value spots where smashing the wall with E
+ *    (thrust + sweep = 2 hits) is genuinely optimal (`tentacleSlapWorthBreakingWall`; mostly false).
+ *  - `wallDiscipline` (Chill 0.20 · Normal 0.60 · Sweaty 0.92 · Perfect 1.00): deterministic once-per-wall
+ *    chance to hold E and break the wall with Ink instead of wasting Tentacle Slap into it.
+ */
+export function tentacleWallDecision(
+  state: Readonly<GameState>,
+  hen: Readonly<FighterState>,
+  laneX: number,
+  targetZ: number,
+  wallDiscipline: number,
+  readsWallBreak: boolean,
+): TentacleWallDecision {
+  const wall = blockingTentacleBoneWall(state, hen, laneX, targetZ);
+  if (!wall) return { blocked: false, shouldBreak: false };
+  if (readsWallBreak && tentacleSlapWorthBreakingWall(state, hen, wall, targetZ)) {
+    return { blocked: false, shouldBreak: true };
+  }
+  if (wallDiscipline >= 1) return { blocked: true, shouldBreak: false };
+  if (wallDiscipline <= 0) return { blocked: false, shouldBreak: false };
+  return { blocked: wallDecisionHash01(wall.id, hen.id) < wallDiscipline, shouldBreak: false };
 }
 
 /** A planned Tentacle Slap will hit a multi-hit Bone Wall that survives the thrust and stun its Hentopius. */
