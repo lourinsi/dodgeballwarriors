@@ -54,7 +54,7 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
  * W Summon Winion: a free 1 HP stationary turret that stacks, expires, and fires stealth
  *   eyeballs (WINION_EYEBALL_HEAL is currently 0).
  * E Cursed Ritual Circle: a persistent 4s circle that speeds cooldowns and drains blood only
- *   while Witch stands inside it.
+ *   from warriors inside. Mr. Eyeball fires faster if either it or Witch is inside.
  */
 export const WITCH_WARRIOR: WarriorDefinition = {
   id: 'witch',
@@ -68,7 +68,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
   innate: {
     name: 'Mr. Eyeball Guard',
     description:
-      `Each Mr. Eyeball stands where it was summoned until the opponent kills it or it expires, so they stack up. Each one spits a stealth eyeball the moment it appears and another every ${n(WINION_EYEBALL_COOLDOWN_SEC)}s (every ${n(WINION_EYEBALL_COOLDOWN_SEC / WITCH_RITUAL_CD_SPEED_MULT)}s while Witch is inside her Cursed Ritual Circle).${(WINION_EYEBALL_HEAL as number) > 0 ? ` An eyeball hit heals Witch for ${n(WINION_EYEBALL_HEAL)} HP, up to max HP.` : ''} Each Winion absorbs the first basic attack that touches it.`,
+      `Each Mr. Eyeball stands where it was summoned until the opponent kills it or it expires, so they stack up. Each one spits a stealth eyeball the moment it appears and another every ${n(WINION_EYEBALL_COOLDOWN_SEC)}s (every ${n(WINION_EYEBALL_COOLDOWN_SEC / WITCH_RITUAL_CD_SPEED_MULT)}s while it or Witch is inside her Cursed Ritual Circle).${(WINION_EYEBALL_HEAL as number) > 0 ? ` An eyeball hit heals Witch for ${n(WINION_EYEBALL_HEAL)} HP, up to max HP.` : ''} Each Winion absorbs the first basic attack that touches it.`,
   },
   primary: {
     name: 'Hex Bolt',
@@ -91,7 +91,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     attackType: 'buff',
     shortLabel: 'RITUAL',
     icon: '🕯️',
-    description: `Place a glowing Cursed Ritual Circle under you for ${n(WITCH_RITUAL_DURATION_SEC)}s (${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starts on cast). It is ${n(2 * witchRitualRadius())} units wide on every court. While active, all attacks (including Mr. Eyeball eyeballs) angle toward the closest enemy warrior, and standing inside grants 50% CDR (${n(WITCH_RITUAL_CD_SPEED_MULT)}x cooldown speed) while draining ${n(WITCH_RITUAL_DRAIN_HP)} HP: ${n(WITCH_RITUAL_FIRST_TICK_SEC)}s after every step in, then every ${n(WITCH_RITUAL_DRAIN_SEC)}s (cannot drop below 1 HP). Leaving stops the drain and CDR boost but keeps the circle active, and stepping back in burns again. In 2v2 her teammate standing inside gets the same CDR and pays the same drain (never below 1 HP). Full movement speed; castable at any HP.`,
+    description: `Place a glowing Cursed Ritual Circle under you for ${n(WITCH_RITUAL_DURATION_SEC)}s (${n(WITCH_RITUAL_COOLDOWN_SEC)}s cooldown, starts on cast). It is ${n(2 * witchRitualRadius())} units wide on every court. While active, all attacks (including Mr. Eyeball eyeballs) angle toward the closest enemy warrior, and standing inside grants 50% CDR (${n(WITCH_RITUAL_CD_SPEED_MULT)}x cooldown speed) while draining ${n(WITCH_RITUAL_DRAIN_HP)} HP: ${n(WITCH_RITUAL_FIRST_TICK_SEC)}s after every step in, then every ${n(WITCH_RITUAL_DRAIN_SEC)}s (cannot drop below 1 HP). Allied Mr. Eyeballs fire ${n(WITCH_RITUAL_CD_SPEED_MULT)}x as fast if you or the individual Mr. Eyeball are inside. Leaving stops your drain and CDR boost but keeps the circle active, and stepping back in burns again. In 2v2 her teammate standing inside gets the same CDR and pays the same drain (never below 1 HP). Full movement speed; castable at any HP.`,
     maxCooldown: WITCH_RITUAL_COOLDOWN_SEC,
     kind: 'skill',
   },

@@ -372,7 +372,7 @@ export interface HumanModel {
   barrageRead: number;
   /**
    * Chance (per ~0.5s) the enemy Mr. Eyeballs' rhythm is followed: when each spits next (a
-   * fixed beat, doubled while Witch is inside her circle). Unread, an eyeball is a surprise each time
+   * beat doubled while Witch or the guard is in her circle). Unread, an eyeball is a surprise each time
    */
   beatRead: number;
   /** Chance (per ~4s) to play the clock: ahead, sit on a ready God's Hand that keeps a Sun out of his Sunray */

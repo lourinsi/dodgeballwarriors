@@ -545,7 +545,7 @@ export function installReportHooks(): void {
     return method;
   };
   const ritualBuffFrom = read('ritualBuffFrom');
-  const cooldownSpeedMult = read('witchCooldownSpeedMult');
+  const cooldownSpeedMult = read('effectiveCooldownSpeedMult');
   const hook = (name: string, wrap: (original: Method) => Method) => {
     const original = read(name);
     originals.push([name, original]);

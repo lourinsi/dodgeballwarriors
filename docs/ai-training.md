@@ -2,7 +2,7 @@
 
 `npm run train` builds the AI the game plays with: **one small neural network per warrior**. Each one learns to copy the same teacher, the scripted AI at its best. The difficulty (Chill, Normal, Sweaty) is added afterwards by a **human model** that is identical for every warrior. **Perfect** uses no human model: the networks play exactly as trained.
 
-The goal is a fair opponent and a fair balance benchmark. Every warrior is played equally well, with the same human limits. If a warrior still wins or loses a lot in `npm run sim`, that points at its kit, not at the AI.
+The teacher gives every warrior the same human limits. Imitation quality can vary by warrior, so both the network and the kit can affect win rates.
 
 [← Back to the main README](../README.md) · [AI simulation](ai-simulation.md) · [2v2 AI](ai-2v2.md)
 
@@ -16,6 +16,50 @@ npm run sim       # benchmark the result
 ```
 
 The game picks the new weights up on the next build or dev-server reload. When the file has no usable networks (never trained, or trained for an older observation), the game falls back to the scripted AI.
+
+### Keep the best network for each warrior
+
+Run these commands when you already have a complete weights file for the format.
+
+```sh
+npm run train:best
+npm run train:best:2v2
+```
+
+Both commands train normally and compare the final candidate with the file that was active at the start. Each warrior gets a separate decision. For example, Sun can keep his previous weights while Witch adopts hers. The original `train` and `train:2v2` commands still replace weights directly. Use those to initialize a missing file or change the network architecture.
+
+The comparison uses Perfect AI with both networks playing the same seeds, sides and matchups on the current engine. Only the warrior under evaluation changes. Opponents and 2v2 partners keep their previous networks throughout. The default is eight paired trials per opposing warrior per mode, or 128 pairs per warrior with the current roster. A full evaluation adds 2,304 matches. In 2v2, partners and second opponents rotate.
+
+Wins score one point, draws half, and losses zero. Promotion requires all three conditions.
+
+- The combined score improves by at least two percentage points.
+- Neither Standard nor Classic drops by more than five percentage points.
+- A one-sided paired sign test gives p ≤ 0.05. This counts how often a changed outcome favors the candidate. Tied results carry no evidence.
+
+These thresholds apply separately to each warrior. They cannot guarantee a better combined roster or better play on lower difficulties. Check the selected roster with `npm run sim` or `npm run skills:2v2`. Use fresh seeds periodically to avoid selecting for the same games repeatedly.
+
+```sh
+# Train and inspect decisions without changing active weights
+npm run train:best -- --dry-run --seed 17
+
+# Re-evaluate an archived candidate without training again
+npm run train:best -- --candidate .ai-checkpoints/1v1/RUN/candidate.json --eval-games 16 --seed 29
+
+# Train only these 2v2 networks and leave everyone else unchanged
+npm run train:best:2v2 -- --warriors sun,witch,cat --dry-run
+```
+
+Replace `RUN` with the directory printed by the trainer. Each run saves `previous.json`, `candidate.json`, `selected.json` and `report.json` under the Git-ignored `.ai-checkpoints/1v1/` or `.ai-checkpoints/2v2/`. The report contains each lineup, seed, score and decision. To roll back, copy that run's `previous.json` over the corresponding active weights file. The `--out` option sets both the incumbent file and the destination. Use a copy to experiment. The `--check-games` option controls the separate teacher comparison.
+
+### Repair networks that trail the teacher
+
+Use the repair command to target warriors whose AUTO or CLASSIC win rate falls more than 10 points below the teacher:
+
+```sh
+npm run train:repair -- --warriors sun,cat,gods_knight
+```
+
+It checks the active weights against the teacher, tests recent committed weight versions, and fine-tunes any remaining deficits. A candidate must reduce the largest teacher gap without a significant trade-off between modes, then pass a fresh-seed comparison before it is installed. Use `--dry-run` to inspect without installing, `--candidate <file>` to include an archived candidate, or `--history 0` to skip Git history. Each run saves its report and selections under `.ai-checkpoints/repair/`; `--check-games` controls both comparisons. Omit `--warriors` to check the full roster.
 
 ### When to retrain
 

@@ -836,14 +836,20 @@ export function verifyTeamWitchRitual(): string {
   const held = witchRitualEntryClock(clockIn);
   ally.x = cx + 3;
   assert.ok(!witchRitualContains(ally.x, ally.z, cx, cz));
+  assert.ok(witchRitualContains(witch.x, witch.z, cx, cz));
   ally.qCooldown = start;
+  ally.wCooldown = start;
   const hpOut = ally.hp;
   stepTicks(sim, 30);
   close(ally.qCooldown, start - 30 * DT, 'Outside her circle: the normal rate', 1e-6);
+  close(ally.wCooldown, start - 30 * DT, 'Witch inside cannot speed up a teammate outside', 1e-6);
   assert.equal(ally.hp, hpOut, 'and no drain');
   assert.equal(witch.witchAllyDrainTimer, held, 'His clock pauses outside');
   // Back in: the next drain is the first ritual tick, at most WITCH_RITUAL_FIRST_TICK_SEC away
   ally.x = cx + 0.5;
+  witch.x = cx + 3;
+  assert.ok(!witchRitualContains(witch.x, witch.z, cx, cz));
+  ally.qCooldown = ally.wCooldown = start;
   let clock = held;
   let expectTicks = 0;
   while (clock < WITCH_RITUAL_DRAIN_SEC - 1e-6) {
@@ -857,6 +863,9 @@ export function verifyTeamWitchRitual(): string {
     return ally.hp < hpBackIn;
   });
   assert.equal(backIn, expectTicks, 'Back in, he burns on the first ritual tick');
+  const reentryCooldown = start - backIn * DT / WITCH_RITUAL_COOLDOWN_MULT;
+  close(ally.qCooldown, reentryCooldown, 'Teammate inside keeps Q acceleration after Witch leaves', 1e-6);
+  close(ally.wCooldown, reentryCooldown, 'Teammate inside keeps W acceleration after Witch leaves', 1e-6);
   assert.ok(backIn * DT <= WITCH_RITUAL_FIRST_TICK_SEC / share + 1e-6, 'Never later than that');
   assert.equal(ally.hp, hpBackIn - WITCH_RITUAL_DRAIN_HP);
 
@@ -2101,6 +2110,20 @@ export function verifyTeamTactics(): string {
   assert.equal(move('normal').moveX, 0, 'Inside with HP to pay: he stays');
   boar.hp = Math.floor(boar.maxHp * RITUAL_LEAVE_HP_FRAC) - 1;
   assert.ok(move('normal').moveX > 0, 'Low on HP inside: out of it (its drain is his too)');
+
+  witch.witchRitualActive = false;
+  assert.ok(sim.summonWinion(witch));
+  const guard = sim.getState().winions.find((w) => w.active)!;
+  guard.x = witch.x + 2;
+  boar.x = witch.x + 1.5;
+  assert.equal(move('normal').moveX, 0, 'Classic keeps its firing lane');
+  const standard = { ...sim.getState(), gameplayMode: 'standard' as const };
+  const coverMove = (difficulty: 'normal' | 'chill') =>
+    teamTacticsInput(standard, teamAiView(standard, boar.id, difficulty), boar, cat, IDLE, difficulty);
+  assert.ok(coverMove('normal').moveX > 0, 'Between Rituals, take nearby cover when idle');
+  assert.equal(coverMove('chill'), IDLE);
+  guard.z = boar.z - boar.facingZ;
+  assert.equal(coverMove('normal').moveX, 0, 'A guard behind the warrior cannot block for him');
 
   // Stacked teammates spread apart (one beam or glob can't catch both)
   {

@@ -128,7 +128,7 @@ import {
 import {
   WINION_EYEBALL_COOLDOWN_SEC,
   WINION_LIFESPAN_SEC,
-  WITCH_RITUAL_CD_SPEED_MULT,
+  winionRitualSpeed,
   WITCH_RITUAL_DRAIN_SEC,
   witchRitualContains,
   witchRitualRadius,
@@ -2517,10 +2517,8 @@ export function stealthInView(p: Readonly<Projectile>, followed: boolean, sense:
 /**
  * Mr. Eyeball beat: seconds between spits at the current cooldown tick rate.
  */
-export function eyeballBeatSec(owner: Readonly<FighterState>): number {
-  const inside = owner.witchRitualActive &&
-    witchRitualContains(owner.x, owner.z, owner.witchRitualX, owner.witchRitualZ);
-  return WINION_EYEBALL_COOLDOWN_SEC / (inside ? WITCH_RITUAL_CD_SPEED_MULT : 1);
+export function eyeballBeatSec(fighters: readonly FighterState[], w: Readonly<Winion>): number {
+  return WINION_EYEBALL_COOLDOWN_SEC / winionRitualSpeed(fighters, w);
 }
 
 /**
@@ -2528,9 +2526,8 @@ export function eyeballBeatSec(owner: Readonly<FighterState>): number {
  * in cooldown seconds, run faster by the Ritual). Read off the Winion's rhythm: the eyeball
  * itself is aimed at the spot its target stands on at that moment.
  */
-export function nextSpitIn(w: Readonly<Winion>, owner: Readonly<FighterState>): number {
-  if (WINION_EYEBALL_COOLDOWN_SEC <= 0) return 0;
-  return (Math.max(0, w.attackTimer) * eyeballBeatSec(owner)) / WINION_EYEBALL_COOLDOWN_SEC;
+export function nextSpitIn(w: Readonly<Winion>, fighters: readonly FighterState[]): number {
+  return Math.max(0, w.attackTimer) / winionRitualSpeed(fighters, w);
 }
 
 // =====================================================================================

@@ -1,3 +1,4 @@
+import type { FighterState, Winion } from '../../types';
 import { PLAYER_MAX_X, PLAYER_MIN_X } from '../../constants';
 
 /** Q Hex Bolt */
@@ -23,9 +24,9 @@ export const WINION_MAX_PER_TEAM = 16;
 export const WINION_EYEBALL_HEAL = 0;
 /** Winion eyeball: the cooldown at its normal tick speed. */
 export const WINION_EYEBALL_COOLDOWN_SEC = 3.0;
-export const WINION_EYEBALL_DAMAGE = 5;
+export const WINION_EYEBALL_DAMAGE = 3;
 /** Slow on purpose: you watch it come out, lose it, then it pops back in right before it lands */
-export const WINION_EYEBALL_SPEED = 2.0;
+export const WINION_EYEBALL_SPEED = 4.0;
 export const WINION_EYEBALL_RADIUS = 0.15;
 /**
  * Stealth timeline (straight down the lane, ~10.3 units from the Winion to the enemy
@@ -33,7 +34,7 @@ export const WINION_EYEBALL_RADIUS = 0.15;
  * view once it is within REVEAL_DIST of the target's line (~1.0s before impact).
  */
 export const WINION_EYEBALL_STEALTH_SEC = 1.0;
-export const WINION_EYEBALL_REVEAL_DIST = 2.5;
+export const WINION_EYEBALL_REVEAL_DIST = 3.0;
 
 /** E Cursed Ritual Circle */
 export const WITCH_RITUAL_COOLDOWN_SEC = 7.0;
@@ -66,4 +67,17 @@ export function witchRitualRadius(): number {
 export function witchRitualContains(x: number, z: number, centerX: number, centerZ: number): boolean {
   const radius = witchRitualRadius();
   return Math.hypot(x - centerX, z - centerZ) <= radius + 1e-6;
+}
+
+/** A Witch inside her circle speeds up every allied Mr. Eyeball. Outside, only guards
+ * standing in the circle keep the bonus. Overlapping circles never stack. */
+export function winionRitualSpeed(fighters: readonly FighterState[], guard: Readonly<Winion>): number {
+  for (const witch of fighters) {
+    if (!witch.witchRitualActive || witch.hp <= 0 || witch.team !== guard.ownerTeam) continue;
+    const { witchRitualX: x, witchRitualZ: z } = witch;
+    if (witchRitualContains(witch.x, witch.z, x, z) || witchRitualContains(guard.x, guard.z, x, z)) {
+      return WITCH_RITUAL_CD_SPEED_MULT;
+    }
+  }
+  return 1;
 }

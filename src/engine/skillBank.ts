@@ -1,15 +1,15 @@
 /**
- * Skill Bank: retired skills, kept as reference data.
+ * Skill Bank: retired skills and prototypes, kept as reference data.
  *
  * Nothing in the game imports this file (scripts/verify-skill-entity.ts checks it), so it costs
  * nothing at runtime: no skill here is registered, ticked, drawn or heard, and the bundler drops it.
- * Each entry keeps the exact numbers the skill last shipped with, its kit text and flags, how it
+ * Each entry keeps the exact numbers from the archived version, its kit text and flags, how it
  * worked, and what to wire back to restore it.
  *
  * Pure data only: no imports, no functions, no side effects.
  */
 
-/** One retired skill, as it last shipped */
+/** One archived version of a skill */
 export interface BankedSkill {
   /** Canonical skill id (as the loadout / SkillEntity knew it) */
   readonly skillId: string;
@@ -20,7 +20,7 @@ export interface BankedSkill {
   readonly icon: string;
   /** What replaced it, and when */
   readonly retired: string;
-  /** WarriorDefinition slot fields it shipped with */
+  /** WarriorDefinition slot fields from that version */
   readonly definition: Readonly<{
     attackType: string;
     extraTags?: readonly string[];
@@ -35,9 +35,9 @@ export interface BankedSkill {
   readonly constants: Readonly<Record<string, number | boolean>>;
   /** Earlier values the constants had (newest last), for tuning history */
   readonly tuningHistory?: readonly string[];
-  /** The tooltip text it shipped with (numbers filled in) */
+  /** The tooltip text from that version (numbers filled in) */
   readonly description: string;
-  /** Character card blurb and innate line it shipped with */
+  /** Character card blurb and innate line from that version */
   readonly blurb: string;
   readonly innate: string;
   /** How it played, rule by rule */
@@ -291,5 +291,96 @@ export const OLD_BONE_WALL: BankedSkill = {
   ],
 };
 
-/** Every retired skill, oldest first */
-export const SKILL_BANK: readonly BankedSkill[] = [HOMING_BALL, FARTBOY, VIBRATE, OLD_BONE_WALL];
+/**
+ * Unreleased Witch W and E from the experiment after e1e8033. The live kit uses the same
+ * button names, so the bank gives these variants distinct names and IDs.
+ */
+const EYEBALL_GUARD =
+  'Each Mr. Eyeball stands where it was summoned until the opponent kills it or it expires, so they stack up. Each one spits a visible eyeball the moment it appears and another every 4s (every 1s while that Winion is inside an allied Ritual). Each Winion blocks one basic shot, even inside Ritual.';
+
+/** W gave each shot a limited amount of steering. A late sidestep could still dodge it. */
+export const HOMING_MR_EYEBALL: BankedSkill = {
+  skillId: 'homing_mr_eyeball',
+  warriorId: 'witch',
+  slot: 'W',
+  name: 'Homing Mr. Eyeball',
+  shortLabel: 'EYEBALL',
+  icon: '👁️',
+  retired: 'Unreleased Summon Mr. Eyeball variant. Restored the stealth version from e1e8033.',
+  definition: { attackType: 'summon' },
+  constants: {
+    WITCH_WINION_COOLDOWN_SEC: 5,
+    WINION_HP: 1,
+    WINION_RADIUS: 0.46,
+    WINION_FORWARD_OFFSET: 1.15,
+    WINION_LIFESPAN_SEC: 12,
+    WINION_MAX_PER_TEAM: 16,
+    WINION_EYEBALL_HEAL: 0,
+    WINION_EYEBALL_COOLDOWN_SEC: 4,
+    WINION_EYEBALL_DAMAGE: 5,
+    WINION_EYEBALL_SPEED: 3,
+    WINION_EYEBALL_RADIUS: 0.15,
+    WINION_EYEBALL_STEALTH: false,
+    WINION_EYEBALL_STEALTH_SEC: 1,
+    WINION_EYEBALL_REVEAL_DIST: 2.5,
+    WINION_EYEBALL_TURN_RAD_PER_SEC: 0.65,
+    WINION_EYEBALL_MAX_CURVE_DEG: 30,
+    WINION_EYEBALL_HOMING_STOP_DIST: 2,
+    WINION_SPACING: 0.98,
+  },
+  description:
+    "Summon a 1 HP Mr. Eyeball for free, even at 1 HP. Earlier Mr. Eyeballs stay, lining up side by side. Each cannot move and expires after 12s if nobody kills it. It fires a visible eyeball for 5 damage. Each eyeball is a slow homing missile: it launches straight, then bends toward the closest warrior for up to 30 degrees total. Dodge late: it flies straight for the last 2 units. It fires one final eyeball when destroyed or when its lifespan runs out. The first basic attack it blocks destroys it; a Skelly Belly skeleton that reaches it (with you out of its reach) latches on and hacks at it, while its eyeballs still kill skeletons. Hellfire and Sacred Sword are immune to damage reduction (Sacred Sword is also immune to size reduction); other tough shots halve damage and size on the 1st Mr. Eyeball and are stopped by a 2nd. Sunray stops at a Winion and destroys it on the next damage tick (God's Hand ignores Mr. Eyeballs). 5s cooldown.",
+  blurb: 'Free stationary guards fire visible homing shots and spit one last eyeball on death or expiry.',
+  innate: EYEBALL_GUARD,
+  mechanics: [
+    'W costs no HP. Guards stack, fire immediately and live for 12s. Inside Ritual, placement tries the front row center, left, then right at 0.98-unit intervals.',
+    'Each shot launches straight at constant speed. Every tick it turns toward the nearest living enemy warrior, ignoring summons. Both turn directions spend the same 30-degree allowance, even after switching targets.',
+    'Steering ends permanently when the allowance runs out, the target is lost or its Z line is within 2 units. The shot keeps its final heading. Reflection and Solar Wind cancel steering.',
+    'A kill or timeout releases exactly one final shot. Clearing guards when their owner is knocked out releases none. Ritual speeds the firing clock only, leaving HP and lifespan unchanged.',
+  ],
+  restore: [
+    'In witch.ts and simulation.ts, restore planEyeballCurve, the projectile eyeballTurnRemaining field and the final shot in Winion cleanup. Use Sun’s curve integrator and reset steering when recycling projectiles.',
+    'Update AI arrival predictions and visibility, the Witch projectile render pool, network protocol and regression tests together.',
+  ],
+};
+
+/** E checked every ally and summon separately. Witch could leave her guards firing at full speed. */
+export const SUMMON_RITUAL: BankedSkill = {
+  skillId: 'summon_ritual',
+  warriorId: 'witch',
+  slot: 'E',
+  name: 'Summon Ritual',
+  shortLabel: 'RITUAL',
+  icon: '🕯️',
+  retired: 'Unreleased Ritual variant. Restored the 2x cooldown and aimed attack version from e1e8033.',
+  definition: { attackType: 'buff' },
+  constants: {
+    WITCH_RITUAL_COOLDOWN_SEC: 7,
+    WITCH_RITUAL_DURATION_SEC: 4,
+    WITCH_RITUAL_CIRCLE_WIDTH_FRAC: 0.4,
+    WITCH_RITUAL_COOLDOWN_MULT: 0.25,
+    WITCH_RITUAL_CD_SPEED_MULT: 4,
+    WITCH_RITUAL_FIRST_TICK_SEC: 0.25,
+    WITCH_RITUAL_DRAIN_SEC: 1,
+    WITCH_RITUAL_DRAIN_HP: 2,
+  },
+  description:
+    'Place a glowing Cursed Ritual Circle under you for 4s (7s cooldown, starts on cast). It is 3.36 units wide on every court. Allied warriors inside gain 75% cooldown reduction on Q and W. Their cooldowns recover 4x as fast. Warriors lose 2 HP after 0.25s on entry, then every 1s (minimum 1 HP). Allied summons inside attack 4x as fast, even when Witch steps out. Allied skeletons cannot die inside. Mr. Eyeball stays at 1 HP and can be destroyed.',
+  blurb: '4s circle that speeds allied attacks and cooldowns at a blood cost to warriors inside.',
+  innate: EYEBALL_GUARD,
+  mechanics: [
+    'The circle stays at the cast point for 4s. Its diameter is 40% of the standard duel lane on every court. The 7s E cooldown starts on cast and ticks at normal speed.',
+    'Allied warriors inside recover Q and W four times as fast. Hex Bolt always fires straight. Each warrior pays 2 HP after 0.25s and every second thereafter, down to 1 HP.',
+    'Leaving stops the boost and drain. Re-entry schedules the next drain within 0.25s or preserves an earlier pending tick, so crossing the edge cannot postpone payment.',
+    'Each allied summon inside a living Witch’s circle attacks four times as fast regardless of where its owner stands. Skeletons cannot die inside. Mr. Eyeball still dies to one basic hit and fires every second while buffed.',
+  ],
+  restore: [
+    'Restore ritualBuffsSummon and openRitualSpot in witch_skills.ts. In simulation.ts check summon positions for spit and swing timers and skeleton protection. Remove Ritual auto-aim from Hex Bolt.',
+    'Share occupancy checks with CursedRitualLayer.tsx and AI. Predict the fire rate of each guard separately and let bots hold W when the front row is full.',
+  ],
+};
+
+/** Every archived version, oldest first */
+export const SKILL_BANK: readonly BankedSkill[] = [
+  HOMING_BALL, FARTBOY, VIBRATE, OLD_BONE_WALL, HOMING_MR_EYEBALL, SUMMON_RITUAL,
+];

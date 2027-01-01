@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { verifyCheckpoints } from './checkpoint.test';
+import { verifyRepairSelection } from './repair-ai.test';
 import {
   verifyDeathmatchAiAndDeterminism,
   verifyDeathmatchBoundsScaling,
@@ -132,7 +134,7 @@ import {
   VOLT_BALL_SPEED,
 } from '../src/engine/warriors/constants/fastboy_skills';
 import { getCourtBounds } from '../src/engine/deathmatch';
-import { FARTBOY, HOMING_BALL, OLD_BONE_WALL, SKILL_BANK, VIBRATE } from '../src/engine/skillBank';
+import { FARTBOY, HOMING_BALL, HOMING_MR_EYEBALL, OLD_BONE_WALL, SKILL_BANK, SUMMON_RITUAL, VIBRATE } from '../src/engine/skillBank';
 import { PLAYABLE_WARRIOR_IDS, getWarriorDefinition } from '../src/engine/warriors/registry';
 import {
   BONE_WALL_ALLY_BOAR_OFFSET,
@@ -10439,11 +10441,12 @@ function verifySkillBankArchive(): string {
   assert.deepEqual(importers, [], 'Nothing in src/ imports the Skill Bank');
   const bankSrc = readFileSync(resolve(srcRoot, 'engine/skillBank.ts'), 'utf8');
   assert.doesNotMatch(bankSrc, /^\s*import\s/m, 'The Skill Bank imports nothing: pure data');
-  assert.deepEqual(SKILL_BANK, [HOMING_BALL, FARTBOY, VIBRATE, OLD_BONE_WALL]);
+  assert.deepEqual(SKILL_BANK, [HOMING_BALL, FARTBOY, VIBRATE, OLD_BONE_WALL, HOMING_MR_EYEBALL, SUMMON_RITUAL]);
   assert.equal(new Set(SKILL_BANK.map((s) => s.skillId)).size, SKILL_BANK.length, 'Unique ids');
   for (const skill of SKILL_BANK) {
-    const live = getWarriorDefinition(skill.warriorId).secondary?.name;
-    assert.equal(skill.slot, 'W');
+    const warrior = getWarriorDefinition(skill.warriorId);
+    assert.equal(skill.slot, skill === SUMMON_RITUAL ? 'E' : 'W');
+    const live = skill.slot === 'E' ? warrior.ultimate?.name : warrior.secondary?.name;
     assert.notEqual(skill.name, live, `${skill.name} is retired, not live`);
     assert.ok(Object.keys(skill.constants).length > 0, `${skill.name} keeps its numbers`);
     for (const [name, value] of Object.entries(skill.constants)) {
@@ -11392,6 +11395,8 @@ export async function main(): Promise<number> {
   const hop = `${SKELLY_NON_BACKWALL_BOUNCE_MIN}-${SKELLY_NON_BACKWALL_BOUNCE_MAX}`;
   // const pop = `${SKELLY_BALL_CLASH_BOUNCE_MIN}-${SKELLY_BALL_CLASH_BOUNCE_MAX}`; (projectile clashing disabled)
   try {
+    runTest('AI checkpoints use balanced matches and keep inconclusive candidates out', verifyCheckpoints);
+    runTest('AI repairs require a lower teacher gap and fresh-seed confirmation', verifyRepairSelection);
     runTest('Zero warrior-name checks in SkillEntityManager & Pass 1 handlers', verifyZeroWarriorNameChecks);
     runTest('Core SkillEntity hitboxes, incremental IDs, immunities & TickHitGuard', verifyCoreModelAndHitGuards);
     runTest('Target-agnostic modifiers, locks, poses, movement & auto-teardown', verifyTargetAgnosticModifiersAndTeardown);

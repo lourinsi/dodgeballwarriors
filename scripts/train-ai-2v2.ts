@@ -27,6 +27,7 @@
  *   npm run train:2v2                 default settings
  *   npm run train:2v2 -- --help       every option
  */
+import { checkpointFlags, checkpointHelp, checkpointOptions, prepareCheckpoint, evaluateExisting, type CheckpointOptions } from './checkpoint';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -139,6 +140,7 @@ Usage: npm run train:2v2 -- [options]
       --max-ticks <n>     stop every match after n steps (default 0 = play them out; for quick tries)
   -s, --seed <n>          same seed = same training (default 1)
   -t, --threads <n>       CPU threads (default: cores - 1, here ${defaultThreads()})
+${checkpointHelp}
       --out <file>        where to write the weights (default ${DEFAULT_OUT})
   -h, --help              this help
 
@@ -156,10 +158,11 @@ function parseRoster(raw: string | undefined): string[] {
   return roster;
 }
 
-function parseOptions(argv: string[]): TeamTrainOptions | null {
+function parseOptions(argv: string[]): (TeamTrainOptions & { checkpoint: CheckpointOptions }) | null {
   const { values } = parseArgs({
     args: argv,
     options: {
+      ...checkpointFlags,
       rounds: { type: 'string', short: 'r' },
       games: { type: 'string', short: 'g' },
       epochs: { type: 'string', short: 'e' },
@@ -190,6 +193,7 @@ function parseOptions(argv: string[]): TeamTrainOptions | null {
     warriors: parseRoster(values.warriors),
     init,
     from: resolve(process.cwd(), values.from ?? DEFAULT_FROM),
+    checkpoint: checkpointOptions(values),
     out: resolve(process.cwd(), values.out ?? DEFAULT_OUT),
     maxTicks: parseWhole(values['max-ticks'], 0, '--max-ticks', 0),
   };
@@ -768,7 +772,7 @@ function progress(label: string): (done: number, total: number) => void {
 }
 
 export async function main(argv: string[]): Promise<number> {
-  let options: TeamTrainOptions | null;
+  let options: ReturnType<typeof parseOptions>;
   try {
     options = parseOptions(argv);
   } catch (err) {
@@ -781,6 +785,8 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   const opts = options;
+  const select = opts.checkpoint.best ? prepareCheckpoint(opts, true, opts.warriors) : null;
+  if (select && opts.checkpoint.candidate) return evaluateExisting(select, opts.checkpoint.candidate);
   const base = readWeights(opts.from);
   if (!base && opts.init !== 'random') {
     console.error(red(`Error: ${opts.from} has no usable 1v1 networks, or older ones (npm run train first, or --init random)`));
@@ -805,6 +811,7 @@ export async function main(argv: string[]): Promise<number> {
   );
   console.log();
 
+  let candidate: TrainedWeightsFile;
   const pool = opts.threads > 1 ? new TaskPool<TeamTask, TeamTaskResult>(opts.threads, new URL(import.meta.url), WORKER_FLAG, taskTransfer) : null;
   const started = performance.now();
   try {
@@ -819,8 +826,10 @@ export async function main(argv: string[]): Promise<number> {
     if (kept && kept.hidden === result.hidden) {
       for (const [id, blob] of Object.entries(kept.warriors)) if (!(id in file.warriors)) file.warriors[id] = blob;
     }
-    writeFileSync(opts.out, `${JSON.stringify(file, null, 2)}\n`, 'utf8');
-    console.log(`  ${green('✓')} Saved ${bold(opts.out)}`);
+    if (!select) {
+      writeFileSync(opts.out, `${JSON.stringify(file, null, 2)}\n`, 'utf8');
+      console.log(`  ${green('✓')} Saved ${bold(opts.out)}`);
+    }
 
     const pct = (value: number) => (Number.isNaN(value) ? '-' : `${Math.round(value * 100)}%`);
     const fid = (id: string, mode: GameplayMode) => {
@@ -874,8 +883,10 @@ export async function main(argv: string[]): Promise<number> {
     );
     console.log(dim(`  ${result.matches.toLocaleString('en-US')} matches in ${((performance.now() - started) / 1000).toFixed(1)}s. Compare the teams: npm run skills:2v2`));
     console.log();
-    return 0;
+    candidate = file;
   } finally {
     await pool?.close();
   }
+  if (select) await select(candidate);
+  return 0;
 }

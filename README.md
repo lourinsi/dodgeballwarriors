@@ -121,6 +121,7 @@ Where things live:
 | `npm run lint` | Lint with oxlint |
 | `npm run sim` | Play AI vs AI matches in the terminal and print balance stats: every warrior fights every other warrior 10 times on each difficulty of each mode. Add `--standard` or `--classic` for one game mode only, or `-- -n 100` for 100 games per matchup. `--2v2` plays a 2v2 round robin instead: every duo against every other duo, 5 games each. See **[AI simulation](docs/ai-simulation.md)**. |
 | `npm run train` | Retrain the AI: one network per warrior, each copying the scripted AI at its best (about 5 minutes). Run it after changing a mechanic or the scripted AI. See **[AI training](docs/ai-training.md)**. |
+| `npm run train:best` | Retrain and keep each warrior's new network only when paired matches verify an improvement. Add `--dry-run` to preview without replacing weights. See **[AI training](docs/ai-training.md)**. |
 | `npm run skills` | Score every skill: what it does per game (damage, hit rate, shots stopped, HP soaked or healed, stun) and how many points of win rate it is worth. See **[Measuring each skill](#measuring-each-skill)**. |
 | `npm run train:2v2` | Train the 2v2 AI: each warrior's network fine-tuned on 2v2 matches, written to its own file that only 2v2 matches read (a few minutes). See **[2v2 AI](docs/ai-2v2.md)**. |
 | `npm run skills:2v2` | The 2v2 balance and skill report: every duo against every other duo, with duo, warrior and skill tables per mode and difficulty. The full default run takes about 3 hours; `npm run skills:2v2 -- --no-ablation` (no POINTS) takes about 15 minutes. See **[2v2 AI](docs/ai-2v2.md)**. |
@@ -222,6 +223,8 @@ npm run train
 ```
 
 This writes `src/engine/ai/trainedWeights.json`, which the game loads on the next dev-server reload or build.
+
+To keep the current weights unless a new run proves stronger in paired matches, use `npm run train:best` instead. It makes a separate decision for each warrior; add `--dry-run` to preview the selections without installing them. This selects by match performance, while the table below measures how closely each network copies the teacher.
 
 **2. Check how well the networks copied the teacher.** The run ends with a table. Watch the last two columns, `AUTO` and `CLASSIC`: each shows the teacher's win rate, then the network's (`64% → 60%`). Close numbers mean a good copy. Yellow means more than 10 points off, red more than 20.
 

@@ -12,6 +12,8 @@ import { build } from 'vite';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = resolve(root, 'node_modules/.cache/train-ai', `run-${process.pid}`);
+const repair = process.argv[2] === '--repair';
+const entry = repair ? 'repair-ai' : 'train-ai';
 
 try {
   await build({
@@ -20,7 +22,7 @@ try {
     logLevel: 'error',
     publicDir: false,
     build: {
-      ssr: resolve(root, 'scripts/train-ai.ts'),
+      ssr: resolve(root, `scripts/${entry}.ts`),
       outDir,
       emptyOutDir: true,
       minify: false,
@@ -29,8 +31,8 @@ try {
       reportCompressedSize: false,
     },
   });
-  const { main } = await import(pathToFileURL(resolve(outDir, 'train-ai.js')).href);
-  process.exitCode = await main(process.argv.slice(2));
+  const { main } = await import(pathToFileURL(resolve(outDir, `${entry}.js`)).href);
+  process.exitCode = await main(process.argv.slice(repair ? 3 : 2));
 } finally {
   rmSync(outDir, { recursive: true, force: true });
 }

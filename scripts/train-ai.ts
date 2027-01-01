@@ -21,6 +21,7 @@
  *   npm run train                 default settings (a few minutes)
  *   npm run train -- --help       every option
  */
+import { checkpointFlags, checkpointHelp, checkpointOptions, prepareCheckpoint, evaluateExisting, type CheckpointOptions } from './checkpoint';
 import { writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
@@ -91,6 +92,7 @@ Usage: npm run train -- [options]
   -c, --check-games <n>   fidelity check games per matchup and mode (default 10; 0 = skip)
   -s, --seed <n>          same seed = same training (default 1)
   -t, --threads <n>       CPU threads (default: cores - 1, here ${defaultThreads()})
+${checkpointHelp}
       --out <file>        where to write the weights (default src/engine/ai/trainedWeights.json)
   -h, --help              this help
 
@@ -103,10 +105,11 @@ export function parseWhole(raw: string | undefined, fallback: number, label: str
   return value;
 }
 
-function parseOptions(argv: string[]): TrainOptions | null {
+function parseOptions(argv: string[]): (TrainOptions & { checkpoint: CheckpointOptions }) | null {
   const { values } = parseArgs({
     args: argv,
     options: {
+      ...checkpointFlags,
       hidden: { type: 'string' },
       rounds: { type: 'string', short: 'r' },
       games: { type: 'string', short: 'g' },
@@ -130,6 +133,7 @@ function parseOptions(argv: string[]): TrainOptions | null {
     checkGames: parseWhole(values['check-games'], 10, '--check-games', 0),
     seed: parseWhole(values.seed, 1, '--seed', 0),
     threads: parseWhole(values.threads, defaultThreads(), '--threads', 1),
+    checkpoint: checkpointOptions(values),
     out: resolve(process.cwd(), values.out ?? 'src/engine/ai/trainedWeights.json'),
   };
 }
@@ -215,7 +219,9 @@ function playMatch(
 // Data collection (worker side)
 // =====================================================================================
 
-interface CollectJob {
+export interface CollectJob {
+  /** Repair runs only need labels for the student slot. */
+  focus?: Team;
   warriors: [string, string];
   mode: GameplayMode;
   actors: [Actor, Actor];
@@ -317,7 +323,7 @@ function collect(jobs: CollectJob[], flatNets: FlatNets | null, stride: number):
         lastButtons[team] = buttons;
         const keep = changed ? 1 : buttons !== 0 ? HELD_KEEP : 1 / stride;
         const me = view.fighters[team];
-        if (!me.demzoGulpingSunray && (keep >= 1 || rng() < keep)) {
+        if ((job.focus === undefined || job.focus === team) && !me.demzoGulpingSunray && (keep >= 1 || rng() < keep)) {
           captureWorld(view, team, null, world);
           buildObservation(view, team, world, obs);
           let builder = builders.get(me.warriorId);
@@ -339,6 +345,7 @@ function collect(jobs: CollectJob[], flatNets: FlatNets | null, stride: number):
 // =====================================================================================
 
 export interface TrainJob {
+  learningRate?: number;
   warriorId: string;
   hidden: number;
   data: Samples;
@@ -438,7 +445,7 @@ export function train(job: TrainJob): { flat: Float32Array; metrics: TrainMetric
   for (let epoch = 0; epoch < job.epochs; epoch++) {
     shuffle();
     // Cosine decay from 2e-3 to 2e-4
-    const lr = 2e-3 * (0.1 + 0.9 * 0.5 * (1 + Math.cos((Math.PI * epoch) / job.epochs)));
+    const lr = (job.learningRate ?? 2e-3) * (0.1 + 0.9 * 0.5 * (1 + Math.cos((Math.PI * epoch) / job.epochs)));
     let epochLoss = 0;
     let epochWeight = 0;
     for (let start = 0; start < order.length; start += batch) {
@@ -568,7 +575,7 @@ export function train(job: TrainJob): { flat: Float32Array; metrics: TrainMetric
 // Fidelity check (worker side)
 // =====================================================================================
 
-interface CheckJob {
+export interface CheckJob {
   warriors: [string, string];
   mode: GameplayMode;
   /** The side whose warrior is being checked */
@@ -576,6 +583,26 @@ interface CheckJob {
   /** true: that side is played by its network (perfect perception), false: by the teacher */
   student: boolean;
   noiseShift: number;
+}
+
+/** Shared by training and repair so a reported deficit can be reproduced. */
+export function fidelityJobs(warriors: readonly string[], seed: number, games: number, includeTeacher = true): CheckJob[] {
+  const jobs: CheckJob[] = [];
+  for (const mode of MODES) {
+    for (const a of warriors) {
+      for (const b of PLAYABLE_WARRIOR_IDS) {
+        if (a === b) continue;
+        for (let game = 0; game < games; game++) {
+          const noiseShift = 1 + (hashString(`${seed}|check|${mode}|${a}|${b}|${game}`) % 1_000_000);
+          const focus: Team = game % 2 === 0 ? 0 : 1;
+          const pair: [string, string] = focus === 0 ? [a, b] : [b, a];
+          if (includeTeacher) jobs.push({ warriors: pair, mode, focus, student: false, noiseShift });
+          jobs.push({ warriors: pair, mode, focus, student: true, noiseShift });
+        }
+      }
+    }
+  }
+  return jobs;
 }
 
 interface CheckResult {
@@ -653,7 +680,7 @@ if (!isMainThread && (workerData as { trainAiWorker?: boolean } | null)?.trainAi
   });
 }
 
-class Pool {
+export class Pool {
   private readonly workers: Worker[] = [];
 
   constructor(threads: number) {
@@ -795,7 +822,7 @@ export function averageStick(metrics: ReadonlyMap<string, TrainMetrics>): string
 }
 
 export async function main(argv: string[]): Promise<number> {
-  let options: TrainOptions | null;
+  let options: ReturnType<typeof parseOptions>;
   try {
     options = parseOptions(argv);
   } catch (err) {
@@ -808,6 +835,8 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   const opts = options;
+  const select = opts.checkpoint.best ? prepareCheckpoint(opts, false, PLAYABLE_WARRIOR_IDS) : null;
+  if (select && opts.checkpoint.candidate) return evaluateExisting(select, opts.checkpoint.candidate);
   const warriors = [...PLAYABLE_WARRIOR_IDS];
 
   console.log();
@@ -824,6 +853,7 @@ export async function main(argv: string[]): Promise<number> {
   );
   console.log();
 
+  let candidate: TrainedWeightsFile;
   const pool = new Pool(opts.threads);
   const started = performance.now();
   try {
@@ -890,28 +920,16 @@ export async function main(argv: string[]): Promise<number> {
       steer: 'want',
       warriors: Object.fromEntries(warriors.map((id) => [id, encodeNet(finalNets[id])])),
     };
-    writeFileSync(opts.out, `${JSON.stringify(file, null, 2)}\n`, 'utf8');
-    console.log(`  ${green('✓')} Saved ${bold(opts.out)}`);
+    if (!select) {
+      writeFileSync(opts.out, `${JSON.stringify(file, null, 2)}\n`, 'utf8');
+      console.log(`  ${green('✓')} Saved ${bold(opts.out)}`);
+    }
 
     // Fidelity check: each network against the teacher, in the teacher's own games
     const fidelity = new Map<string, { teacher: number; student: number; games: number }>();
     if (opts.checkGames > 0) {
       const checkStart = performance.now();
-      const jobs: CheckJob[] = [];
-      for (const mode of MODES) {
-        for (const a of warriors) {
-          for (const b of warriors) {
-            if (a === b) continue;
-            for (let game = 0; game < opts.checkGames; game++) {
-              const noiseShift = 1 + (hashString(`${opts.seed}|check|${mode}|${a}|${b}|${game}`) % 1_000_000);
-              const focus: Team = game % 2 === 0 ? 0 : 1;
-              const pair: [string, string] = focus === 0 ? [a, b] : [b, a];
-              jobs.push({ warriors: pair, mode, focus, student: false, noiseShift });
-              jobs.push({ warriors: pair, mode, focus, student: true, noiseShift });
-            }
-          }
-        }
-      }
+      const jobs = fidelityJobs(warriors, opts.seed, opts.checkGames);
       const checkTasks: Task[] = chunked(jobs, opts.threads).map((chunk) => ({ kind: 'check', jobs: chunk, nets: finalNets }));
       const results = await pool.run(checkTasks, progress(`fidelity check: ${jobs.length} matches`));
       for (const r of results) {
@@ -979,8 +997,10 @@ export async function main(argv: string[]): Promise<number> {
     );
     console.log(dim(`  Done in ${seconds(started)}. Benchmark it: npm run sim`));
     console.log();
-    return 0;
+    candidate = file;
   } finally {
     await pool.close();
   }
+  if (select) await select(candidate);
+  return 0;
 }

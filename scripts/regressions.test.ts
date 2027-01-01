@@ -11,6 +11,7 @@ import {
   enemySkeletons,
   enemyYarnPatch,
   godsHandPlan,
+  nextSpitIn,
   playTimeLeft,
   REQUIEM_ARMY_SKULLS,
   ritualStillPays,
@@ -64,6 +65,7 @@ import {
 import { BONE_WALL_HALF_WIDTH, SKULL_MAX_PER_TEAM, SKULL_TRANSITION_SEC } from '../src/engine/warriors/constants/skelly_belly_skills';
 import { SOLAR_WIND_BURN_SIZE, SOLAR_WIND_RADIUS, SOLAR_WIND_SHRINK_MULT } from '../src/engine/warriors/constants/sun_skills';
 import {
+  WITCH_RITUAL_CD_SPEED_MULT,
   WITCH_RITUAL_DRAIN_HP,
   WITCH_RITUAL_DRAIN_SEC,
   WITCH_RITUAL_DURATION_SEC,
@@ -190,6 +192,41 @@ function ritualRig() {
 }
 
 export const SIM_REGRESSIONS: readonly Check[] = [
+  [
+    'Ritual doubles each allied Mr. Eyeball timer when Witch or that guard is inside, without stacking',
+    () => {
+      const { sim, state, f } = rig(['witch', 'witch']);
+      const [witch, enemy] = f;
+      witch.ultCooldown = 0;
+      assert.ok(sim.castWitchRitual(witch));
+      assert.ok(sim.summonWinion(witch) && sim.summonWinion(witch) && sim.summonWinion(enemy));
+      const guards = state.winions.filter((w) => w.active);
+      const [inside, outside, foe] = guards;
+      const center = witch.witchRitualX;
+      const edge = center + witchRitualRadius() + 0.5;
+      inside.x = foe.x = center;
+      outside.x = edge;
+      for (const w of guards) {
+        w.z = witch.witchRitualZ;
+        w.attackTimer = 1;
+      }
+      const check = (x: number, speeds: number[]) => {
+        witch.x = x;
+        const before = guards.map((w) => w.attackTimer);
+        step(sim);
+        guards.forEach((w, i) => {
+          close(w.attackTimer, before[i] - DT * speeds[i], 'Ritual firing clock');
+          close(nextSpitIn(w, f), w.attackTimer / speeds[i], 'AI prediction');
+        });
+      };
+      const boost = WITCH_RITUAL_CD_SPEED_MULT;
+      check(center, [boost, boost, 1]);
+      check(edge, [boost, 1, 1]);
+      check(center, [boost, boost, 1]);
+      witch.witchRitualActive = false;
+      check(center, [1, 1, 1]);
+    },
+  ],
   [
     'every step into the Ritual Circle burns on the first ritual tick, and hopping over its edge never puts one off',
     () => {

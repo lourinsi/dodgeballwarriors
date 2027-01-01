@@ -235,6 +235,7 @@ import {
   WITCH_RITUAL_DRAIN_HP,
   witchRitualEntryClock,
   witchRitualContains,
+  winionRitualSpeed,
   witchRitualRadius,
 } from './warriors/constants/witch_skills';
 import {
@@ -3489,11 +3490,6 @@ export class GameSimulation {
     return 1 / (this.witchCooldownMultiplier(fighter) * scopedCdr);
   }
 
-  /** Cooldowns tick twice as fast (1 / cooldownMultiplier) while Witch stands inside her Ritual Circle. */
-  private witchCooldownSpeedMult(fighter: FighterState): number {
-    return this.effectiveCooldownSpeedMult(fighter);
-  }
-
   /** ...and Q's: the same, unless her Ritual leaves Hex Bolt alone (ablation: witch_ritual_q_amp) */
   private qCooldownSpeedMult(fighter: FighterState): number {
     if (fighter.warriorId === 'witch' && !this.isSubSkillEnabled(fighter.id, 'witch_ritual_q_amp')) {
@@ -6435,14 +6431,15 @@ export class GameSimulation {
     return dx * dx + dz * dz <= r * r;
   }
 
-  /** Winions' spit clocks accelerate only while their Witch stands inside her Ritual Circle. */
+  /** Check each guard separately so crossing the edge preserves partial cooldown progress. */
   private updateWinions(dt: number): void {
     if (this.state.status !== 'playing') return;
     for (const winion of this.state.winions) {
       if (!winion.active) continue;
       winion.age += dt;
       winion.spitTimer = Math.max(0, winion.spitTimer - dt);
-      winion.attackTimer -= dt * this.witchCooldownSpeedMult(this.state.fighters[ownerSlotOf(winion)]);
+      const scopedCdr = Math.max(0.05, this.skillEntities.getCdrMultiplier('warrior', ownerSlotOf(winion)));
+      winion.attackTimer -= dt * winionRitualSpeed(this.state.fighters, winion) / scopedCdr;
       if (winion.age >= WINION_LIFESPAN_SEC) {
         this.killWinion(winion, true);
         continue;

@@ -87,7 +87,6 @@ import {
   CAT_YARN_PATCH_HALF_WIDTH,
   CAT_YARN_PATCH_LOB_DURATION_SEC,
 } from '../warriors/constants/cat_skills';
-import { ownerSlotOf } from '../teams';
 import {
   demzoEmberRadius,
   demzoHellfireDimensions,
@@ -358,7 +357,7 @@ const T_SHRAPNEL_REM = 22;
 /**
  * Per side's Winions: how many, then the nearest ones' x, then seconds until each spits its
  * next Mr. Eyeball (tactics.nextSpitIn), then that side's eyeball beat (tactics.eyeballBeatSec:
- * a fixed rate, twice as fast while the owner stands inside the Cursed Ritual Circle)
+ * the average firing rate across guards, including those boosted by Ritual)
  */
 const WIN_BLOCK = 2 + WINION_SLOTS * 2;
 const WIN_X = 1;
@@ -868,15 +867,17 @@ function fillWinions(
   scratchWinions.length = 0;
   for (const w of state.winions) if (w.active && w.ownerTeam === owner) scratchWinions.push(w);
   scratchWinions.sort((a, b) => Math.abs(a.x - nearX) - Math.abs(b.x - nearX));
-  // They spit at the beat of whoever summoned them (2v2: not always the one this side's view shows)
-  const witchOf = (w: Readonly<Winion>) => fighters[ownerSlotOf(w)] ?? state.fighters[owner];
-  const beat = eyeballBeatSec(scratchWinions.length > 0 ? witchOf(scratchWinions[0]) : state.fighters[owner]);
+  // One shared observation slot represents the combined firing rate, even for a mixed row.
+  let rate = 0;
+  for (const w of scratchWinions) rate += 1 / eyeballBeatSec(fighters, w);
+  const beat = rate > 0 ? scratchWinions.length / rate : WINION_EYEBALL_COOLDOWN_SEC;
   out[base] = scratchWinions.length;
   for (let i = 0; i < WINION_SLOTS; i++) {
     const w = i < scratchWinions.length ? scratchWinions[i] : null;
     out[base + WIN_X + i] = w ? w.x : NONE_X;
     // Unread (or no Winion): a full beat away, nothing to expect yet
-    out[base + WIN_SPIT + i] = w && readBeat ? nextSpitIn(w, witchOf(w)) : beat;
+    out[base + WIN_SPIT + i] = !w ? WINION_EYEBALL_COOLDOWN_SEC
+      : readBeat ? nextSpitIn(w, fighters) : eyeballBeatSec(fighters, w);
   }
   out[base + WIN_BEAT] = beat;
 }

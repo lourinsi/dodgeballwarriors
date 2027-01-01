@@ -379,6 +379,21 @@ export function teamSpotX(
       // (Already walking off, and faster: his own move stands)
       return baseMoveX * away > Math.abs(steerTo(self.x, x)) ? null : { x, hold: false };
     }
+    // Standard auto-attacks continue from cover. In Classic, leave lane selection to the duel AI.
+    if (state.gameplayMode === 'standard' && ally.warriorId === 'witch' && !ally.witchRitualActive && baseMoveX === 0) {
+      let cover: number | null = null;
+      let distance = 1;
+      for (const guard of state.winions) {
+        if (!guard.active || guard.ownerTeam !== self.team || (guard.z - self.z) * self.facingZ <= 0) continue;
+        if ((guard.x - ally.x) * away < TEAM_SPREAD) continue;
+        const dx = Math.abs(guard.x - self.x);
+        if (dx < distance) {
+          distance = dx;
+          cover = guard.x;
+        }
+      }
+      if (cover !== null) return { x: cover, hold: false };
+    }
     if (Math.abs(gap) < TEAM_SPREAD + TEAM_SPREAD_HOLD && baseMoveX * away < 0) return { x: self.x, hold: true };
     return null;
   }

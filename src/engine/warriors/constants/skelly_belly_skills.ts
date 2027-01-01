@@ -276,7 +276,7 @@ export const BONE_WALL_HALF_DEPTH = 0.34;
  * a Requiem ready: switching it on is never an instant revive, and flicking it never revives faster.
  */
 export const REQUIEM_COOLDOWN_SEC = 1.0;
-export const REQUIEM_REVIVE_INTERVAL_SEC = 0.5;
+export const REQUIEM_REVIVE_INTERVAL_SEC = 0.75;
 export const REQUIEM_SKELETON_SPEED_MULT = 1.25;
 export const REQUIEM_QW_UNLOCK_SEC = 0.5;
 export const REQUIEM_SPEED_MULT = 1.0;
@@ -294,4 +294,4 @@ export const REQUIEM_SPEED_MULT = 1.0;
  * One countdown for all of them: it runs only while a spawner is there and Requiem is in effect, keeps
  * its progress across toggles, swaps and gaps, and never starts ready, so a swap never pops twice.
  */
-export const REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC = 0.75;
+export const REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC = 1.0;
