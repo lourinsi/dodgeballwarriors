@@ -3371,11 +3371,13 @@ export function revivableSkulls(state: Readonly<GameState>, team: Team): number 
 /**
  * A Bone Wall of ours pays for a Requiem started now, with safe spacing: it can still take a hit,
  * stands long enough for REQUIEM_WALL_PAYOFF_POPS of its pops (the first comes
- * REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC after the call), and he stands in its lane (`x`), behind it
- * for the crawl
+ * REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC after the call), he stands in its lane (`x`), behind it
+ * for the crawl, and REQUIEM_WALL_MIN_SKULLS skulls lie ready to raise (`revivable`, revivableSkulls):
+ * the wall alone never pays, whatever that is tuned to
  */
-export function wallPaysRequiem(wall: Readonly<BoneWall> | null, x: number): boolean {
+export function wallPaysRequiem(wall: Readonly<BoneWall> | null, x: number, revivable: number): boolean {
   return (
+    revivable >= Math.max(1, REQUIEM_WALL_MIN_SKULLS) &&
     wall !== null &&
     wall.active &&
     wall.hitsLeft > 0 &&
@@ -3451,7 +3453,7 @@ export function requiemArmyReady(
 
 /**
  * A Requiem worth starting now: a Bone Wall of his pays for it (wallPaysRequiem: it pops Skeletons
- * while it plays and guards him) with REQUIEM_WALL_MIN_SKULLS ready to raise; or, with no such wall,
+ * while it plays and guards him, with REQUIEM_WALL_MIN_SKULLS ready to raise); or, with no such wall,
  * the army of skulls is ready (REQUIEM_PAYOFF_SKULLS at the very least) and either enough buried skulls
  * are already ready to reach the army target (revivable >= min(army, SKULL_MAX_PER_TEAM), so extra
  * skulls don't overflow the cap) or the clock running out / a skull about to time out calls it now.
@@ -3468,7 +3470,7 @@ export function requiemWorthStarting(
   x = wall?.x ?? 0,
   revivable = skulls,
 ): boolean {
-  if (wallPaysRequiem(wall, x) && revivable >= REQUIEM_WALL_MIN_SKULLS) return true;
+  if (wallPaysRequiem(wall, x, revivable)) return true;
   if (!requiemArmyReady(skulls, hunters, timeRemaining, army, soonestExpiry, revivable)) return false;
   if (revivable >= Math.min(army, SKULL_MAX_PER_TEAM)) return true;
   return requiemLate(skulls, timeRemaining) || requiemExpiring(skulls, soonestExpiry);
@@ -3494,7 +3496,7 @@ export function requiemWallFirst(
   return (
     !wDisabled &&
     wCooldown <= 0 &&
-    !wallPaysRequiem(wall, x) &&
+    !wallPaysRequiem(wall, x, revivable) &&
     requiemArmyReady(skulls, hunters, timeRemaining, army, soonestExpiry, revivable)
   );
 }

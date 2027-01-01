@@ -25,6 +25,8 @@ import { isWarriorId } from '../engine/warriors/registry';
  * peers would wait a full WITCH_RITUAL_DRAIN_SEC);
  * 34: a Flicked Hellfire column flies home live, burning whoever threw it (projectiles dropped flickedHellfire);
  * 35: W Bone Wall break/expiry spawns are now regular 1st-life skeletons (`noSkull: false`) that drop a Skull Marker when killed or crumbled (Requiem spawner pops stay 2nd-life `noSkull: true` hunters), and skull cap overflow evicts the oldest / soonest-expiring skull;
+ * 38: a Skelly Belly starts the match with SKELLY_START_SKULLS Skull Markers buried on his Bone Wall's line (same
+ * shape, but older peers would start him with none);
  * 37: Ritual speeds up allied Mr. Eyeballs when either the caster or the guard is inside.
  * 36: W Bone Wall break/expiry launches its spawned skeleton(s) forward using dedicated BONE_WALL_POP_FORWARD_MIN..MAX, BONE_WALL_POP_LATERAL_HOP & BONE_WALL_POP_SPEED constants via `SkeletonBallBounce.boneWall` (invulnerable while airborne);
  * 30: 2-warrior mechanics & balance pass — Skelly Belly Direct-Hit Hunter (direct enemy fighter Q
@@ -79,7 +81,7 @@ import { isWarriorId } from '../engine/warriors/registry';
  * Skelly Belly's Requiem speeding up his side's shots; 10: fighters swapped vibrateArmed / vibrateTimer
  * for quickStepArmed and projectiles gained quickStepped, Fastboy's W Quick Step; 9 was his W Vibrate)
  */
-export const NET_PROTOCOL_VERSION = 37;
+export const NET_PROTOCOL_VERSION = 38;
 
 // ------------------------------------------------------------------ timing
 

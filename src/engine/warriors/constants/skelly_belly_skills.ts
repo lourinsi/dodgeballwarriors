@@ -33,9 +33,16 @@ export const SKELETON_MAX_PER_TEAM = 20;
  * skull (closest to its lifespan timer) flies to heaven to make room
  */
 export const SKULL_MAX_PER_TEAM = 10;
+/**
+ * E Requiem's head start: this many Skull Markers of his lie on the field as a match starts, buried and
+ * ready to raise at once, spread evenly across the court on his Bone Wall's line (skellyStartSkullSpots in
+ * skellyBelly.ts). Ordinary skulls from then on: the full SKULL_LIFESPAN_SEC from the match's first moment,
+ * counted in SKULL_MAX_PER_TEAM. They belong to Requiem: with E switched off there are none.
+ */
+export const SKELLY_START_SKULLS = 3;
 /** Skull lifecycle: 0.5s burying transition (blocks revive & Hellfire burn), then SKULL_BURN_SEC of continuous Hellfire burn to Cremated */
 export const SKULL_TRANSITION_SEC = 0.5;
-export const SKULL_BURN_SEC = 0.8;
+export const SKULL_BURN_SEC = 0.75;
 export const SKULL_RADIUS = 0.25;
 /**
  * A Skull Marker stays revivable this long once its burying transition ends; unrevived by then it is
@@ -294,4 +301,4 @@ export const REQUIEM_SPEED_MULT = 1.0;
  * One countdown for all of them: it runs only while a spawner is there and Requiem is in effect, keeps
  * its progress across toggles, swaps and gaps, and never starts ready, so a swap never pops twice.
  */
-export const REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC = 1.0;
+export const REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC = 0.75;

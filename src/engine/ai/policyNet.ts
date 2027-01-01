@@ -522,12 +522,14 @@ function skellyPlannedPress(state: Readonly<GameState>, team: Team, slot: 'w' | 
  * off, a fresh press (the toggle flips once per press: holding never flips it back, and its
  * REQUIEM_COOLDOWN_SEC keeps it from flicking straight back on). Before that it is never
  * cancelled, except to drop the crawl for a hit or a fist (`drop`): that is a reaction, so it keeps
- * the difficulty's late look and hesitation (the network's own press). Other warriors and a
- * Requiem that is not playing: the network's press as it is.
+ * the difficulty's late look and hesitation (the network's own press). While it is not playing, the
+ * network's press as it is, but never with no skull ready to raise (tactics.wallPaysRequiem: a wall alone
+ * never pays), which a late look can miss. Other warriors: the network's press as it is.
  */
 function skellyRequiemUlt(state: Readonly<GameState>, team: Team, ult: boolean, drop: boolean): boolean {
   const me = state.fighters[team];
-  if (me.warriorId !== 'skelly_belly' || !me.skellyRequiem) return ult;
+  if (me.warriorId !== 'skelly_belly') return ult;
+  if (!me.skellyRequiem) return ult && revivableSkulls(state, team) > 0;
   const hud = state.fightersHud[team];
   if (!requiemWorthKeeping(hud.skullCount, ownBoneWall(state, team, me.x) !== null || me.skellyRequiemSpawner !== null)) {
     return !me.ultWasDown;

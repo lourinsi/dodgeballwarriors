@@ -1118,7 +1118,10 @@ export interface Skeleton {
   sparedProjId: number;
 }
 
-/** Persistent skull marker left on the court where an allied Skeleton died for the first time */
+/**
+ * Persistent skull marker left on the court where an allied Skeleton died for the first time, or one of the
+ * SKELLY_START_SKULLS a Skelly Belly's Requiem starts the match with (already buried, never in the air)
+ */
 export interface SkullMarker {
   /** Monotonic id (used to replace oldest if the per-team pool is ever full) */
   id: number;

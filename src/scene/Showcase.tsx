@@ -116,7 +116,8 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       const skeleton = e.sim.getState().skeletons[team * SKELETON_MAX_PER_TEAM];
       skeleton.active = false;
       const skull = e.sim.getState().skulls[team * SKULL_MAX_PER_TEAM];
-      skull.active = false;
+      // (every one: a match starts with SKELLY_START_SKULLS on the court, and the turntable has no court)
+      for (const marker of e.sim.getState().skulls) marker.active = false;
       if (e.id === 'boar') {
         f.hideState = pose === 'hide' ? HIDE_CYCLE[Math.floor(t / HIDE_STEP_SEC) % HIDE_CYCLE.length] : 'off';
       }

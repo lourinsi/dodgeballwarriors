@@ -381,6 +381,7 @@ import {
   isHunterSkeleton,
   skellyDirectHitHopX,
   skellyRequiemStateOf,
+  skellyStartSkullSpots,
   skullBounceLandingX,
 } from './warriors/skellyBelly';
 import { COURT_1V1, spawnXForSlot, type CourtGeometry } from './court';
@@ -741,6 +742,9 @@ function createSkullMarker(team: Team): SkullMarker {
     launchZ: 0,
   };
 }
+
+/** Age of a skull already buried as the match starts: long enough that it is drawn settled, its pop-in over */
+const START_SKULL_AGE_SEC = SKULL_TRANSITION_SEC + 1;
 
 function createSkullPool(fighterCount = 2): SkullMarker[] {
   return createPool(SKULL_MAX_PER_TEAM, fighterCount, createSkullMarker);
@@ -1267,6 +1271,14 @@ export class GameSimulation {
     if (!set) return;
     if (enabled) set.delete(slot);
     else set.add(slot);
+    // Requiem's head start comes and goes with it, up to the first combat tick (every reset turns all skills on)
+    if (slot === 'e' && this.state?.tick === 0) {
+      this.state.nextEntityId = this.plantStartSkulls(
+        this.state.fighters[fighterId],
+        this.state.skulls,
+        this.state.nextEntityId,
+      );
+    }
     if (this.state) this.syncHudSummary();
   }
 
@@ -1337,6 +1349,8 @@ export class GameSimulation {
     const skeletons = createSkeletonPool(count);
     const skulls = createSkullPool(count);
     const boneWalls = createBoneWallPool(count);
+    let nextEntityId = 1;
+    for (const fighter of fighters) nextEntityId = this.plantStartSkulls(fighter, skulls, nextEntityId);
     const fighterHooks: FighterHookSummary[] = fighters.map((_, slot) =>
       this.skillEntities.buildFighterHookSummary(slot),
     );
@@ -1348,7 +1362,7 @@ export class GameSimulation {
       timeRemaining: MATCH_DURATION_SEC,
       status: 'playing',
       winner: null,
-      nextEntityId: 1,
+      nextEntityId,
       nextSkillEntityId: this.skillEntities.getNextEntityId(),
       rngState: this.rngSeed,
       ...this.mapFields(),
@@ -1374,6 +1388,28 @@ export class GameSimulation {
       deathmatchShrinkProgress: this.deathmatchShrinkProgress,
       courtBounds: this.court,
     };
+  }
+
+  /**
+   * Requiem's head start, before the match's first tick: `fighter`'s slots of the `skulls` pool are cleared
+   * and, for a Skelly Belly with his E switched on, SKELLY_START_SKULLS of them lie buried on his Bone Wall's
+   * line (skellyStartSkullSpots), revivable from the first moment with their whole lifespan ahead. No
+   * drop, no flight, no event and no random number. Ids run on from `nextEntityId`; returns the next free one.
+   */
+  private plantStartSkulls(fighter: Readonly<FighterState>, skulls: SkullMarker[], nextEntityId: number): number {
+    const planted = fighter.warriorId === 'skelly_belly' && this.isSkillEnabled(fighter, 'e');
+    const spots = planted ? skellyStartSkullSpots(fighter.team, this.court) : [];
+    for (let k = 0; k < SKULL_MAX_PER_TEAM; k++) {
+      const skull = Object.assign(skulls[fighter.id * SKULL_MAX_PER_TEAM + k], createSkullMarker(fighter.team));
+      if (k >= spots.length) continue;
+      skull.id = nextEntityId++;
+      skull.active = true;
+      skull.x = skull.launchX = spots[k].x;
+      skull.z = skull.launchZ = spots[k].z;
+      skull.age = START_SKULL_AGE_SEC;
+      skull.lifeTimer = SKULL_LIFESPAN_SEC;
+    }
+    return nextEntityId;
   }
 
   /** The arena pick, and the arena it resolves to from the match's starting RNG state (maps.ts resolveMapId) */
@@ -7976,7 +8012,7 @@ export class GameSimulation {
    * that blocks revive and blocks Hellfire burn start). At most SKULL_MAX_PER_TEAM lie on the field per
    * team: one more and the oldest skull (closest to its lifespan timer; tie-break by lowest id) flies to
    * heaven to make room. Every drop in a match comes through bounceSkullMarker, which sends it flying
-   * there first.
+   * there first (the ones a match starts with are no drop: plantStartSkulls).
    */
   private spawnSkullMarker(
     owner: FighterId,

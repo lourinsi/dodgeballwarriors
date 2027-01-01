@@ -483,6 +483,8 @@ export interface DiagTally {
   /** Skull Markers dropped, and those of them out of a ball shattering on a back wall */
   skulls: number;
   backWallSkulls: number;
+  /** Skull Markers Requiem starts the match with (SKELLY_START_SKULLS): no drop, so never in the two above */
+  startSkulls: number;
   /** Bone Walls broken by enemy hits / that ran out of time */
   wallsBroken: number;
   wallsExpired: number;
@@ -538,6 +540,7 @@ const emptyDiag = (): DiagTally => ({
   onHitSkeletons: 0,
   skulls: 0,
   backWallSkulls: 0,
+  startSkulls: 0,
   wallsBroken: 0,
   wallsExpired: 0,
   wallSkeletons: 0,
@@ -1216,6 +1219,8 @@ export function startRecording(sim: GameSimulation): MatchRecording {
     // Iron Hide is on from the start
     if (fighter.hideState === 'up') recorder.diag[team].hideGranted += fighter.hideArmor;
   }
+  // Requiem's head start lies on the court before anything is dropped
+  for (const skull of start.skulls) if (skull.active) recorder.diag[skull.ownerTeam].startSkulls += 1;
   return {
     afterStep() {
       for (const event of sim.drainEvents()) recordEvent(event, warriors);
@@ -1690,8 +1695,9 @@ export const DIAG_TABLES: readonly DiagTable[] = [
       skelly.game('WSK-SPN/G', 'Skeletons the Bone Walls left behind', (n) => n.diag.wallSkeletons),
       skelly.percent('WSK-HIT%', '...share of them that struck the opponent', (n) => n.diag.wallSkeletonsHit, (n) => n.diag.wallSkeletons),
       skelly.game('WSK-DMG/G', '...their damage', (n) => n.diag.wallSkeletonDamage),
-      skelly.game('SKULL/G', 'every Skull Marker dropped (shattered balls and fallen Q Skeletons)', (n) => n.diag.skulls),
-      skelly.game('ESK-REV/G', 'skulls Requiem revived into Skeletons', (n) => n.diag.revivedSkeletons),
+      skelly.game('SKULL/G', 'every Skull Marker dropped (shattered balls and fallen Skeletons; not ST-SKL/G)', (n) => n.diag.skulls),
+      skelly.game('ST-SKL/G', "Requiem's head start: Skull Markers buried on his Bone Wall's line as the match starts", (n) => n.diag.startSkulls),
+      skelly.game('ESK-REV/G', 'skulls Requiem revived into Skeletons (dropped or ST-SKL/G ones)', (n) => n.diag.revivedSkeletons),
       skelly.percent('ESK-HIT%', '...share of them that struck the opponent', (n) => n.diag.revivedSkeletonsHit, (n) => n.diag.revivedSkeletons),
       skelly.game('ESK-DMG/G', '...their damage', (n) => n.diag.revivedSkeletonDamage),
       skelly.game('POP-SPN/G', 'Skeletons Requiem popped out of his standing Bone Wall (no skull used)', (n) => n.diag.poppedSkeletons),

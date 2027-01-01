@@ -3,7 +3,7 @@
  * Headless verification runner for the Pass 1 SkillEntity architecture refactor.
  * Bundles scripts/verify-skill-entity.ts + src/engine with Vite SSR and executes all assertions.
  * Then it rebuilds the Requiem and Boar parry suites with their constants overridden (runConstantOverrides),
- * and runs the arenas and the skill report's diagnostics (npm run skills) in bundles of their own.
+ * and runs the arenas, Requiem's head start and the skill report's diagnostics (npm run skills) in bundles of their own.
  */
 import { rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -51,8 +51,14 @@ const CONSTANT_OVERRIDES = [
   { file: 'engine/warriors/constants/skelly_belly_skills.ts', constants: { REQUIEM_SKELETON_SPEED_MULT: 2 }, suites: [['verifyRequiemMultScaling', 2]] },
 ];
 
-/** The engine suites press E on a match's first tick, so their builds start with every ultimate ready */
-const readyUltimates = () => overrideConstants('engine/constants.ts', { START_ULT_COOLDOWN_SEC: 0 });
+/**
+ * The engine suites press E on a match's first tick and count the skulls that fall on an empty court, so their
+ * builds start with every ultimate ready and without Requiem's head start (scripts/start-skulls.test.ts checks that)
+ */
+const bareStart = () => [
+  overrideConstants('engine/constants.ts', { START_ULT_COOLDOWN_SEC: 0 }),
+  overrideConstants('engine/warriors/constants/skelly_belly_skills.ts', { SKELLY_START_SKULLS: 0 }),
+];
 
 /** For one build, rewrites `export const NAME = <number>;` in one `file` under src (it fails if a name is not there) */
 function overrideConstants(file, constants) {
@@ -101,7 +107,7 @@ async function runConstantOverrides() {
       .map(([name, value]) => `${name} = ${value}`)
       .join(', ');
     try {
-      await ssrBuild('scripts/verify-team-play.ts', dir, [readyUltimates(), overrideConstants(file, constants)]);
+      await ssrBuild('scripts/verify-team-play.ts', dir, [...bareStart(), overrideConstants(file, constants)]);
       const suite = await import(pathToFileURL(resolve(dir, 'verify-team-play.js')).href);
       for (const [name, expected] of suites) {
         try {
@@ -131,6 +137,18 @@ async function runMapSuites() {
   }
 }
 
+/** Requiem's head start (scripts/start-skulls.test.ts), on the real numbers. Returns 0 if every suite passed */
+async function runHeadStartSuites() {
+  const dir = resolve(cacheDir, `start-skulls-${process.pid}`);
+  try {
+    await ssrBuild('scripts/start-skulls.test.ts', dir);
+    const { main } = await import(pathToFileURL(resolve(dir, 'start-skulls.test.js')).href);
+    return main();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * The DIAGNOSTICS tables of npm run skills (scripts/skill-diagnostics.test.ts), in a bundle of their own: the
  * report hooks the engine's methods, which no other suite should play on. Returns 0 if every suite passed
@@ -147,7 +165,7 @@ async function runSkillReportSuites() {
 }
 
 try {
-  await ssrBuild('scripts/verify-skill-entity.ts', outDir, [readyUltimates()]);
+  await ssrBuild('scripts/verify-skill-entity.ts', outDir, bareStart());
   const { main } = await import(pathToFileURL(resolve(outDir, 'verify-skill-entity.js')).href);
   process.exitCode = await main();
 } finally {
@@ -156,4 +174,5 @@ try {
 // (these run even when a suite above failed, so these constants are checked either way)
 if ((await runConstantOverrides()) !== 0) process.exitCode = 1;
 if ((await runMapSuites()) !== 0) process.exitCode = 1;
+if ((await runHeadStartSuites()) !== 0) process.exitCode = 1;
 if ((await runSkillReportSuites()) !== 0) process.exitCode = 1;

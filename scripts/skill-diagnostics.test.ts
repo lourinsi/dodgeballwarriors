@@ -20,6 +20,7 @@ import {
   SKELETON_DAMAGE,
   SKELETON_MAX_HITS,
   SKELLY_BALL_DAMAGE,
+  SKELLY_START_SKULLS,
 } from '../src/engine/warriors/constants/skelly_belly_skills';
 import {
   SOLAR_WIND_BURN_SIZE,
@@ -164,6 +165,8 @@ function verifyRecordingChangesNothing(): string {
 function verifySkellyBelly(): string {
   const { sim, a: skelly, b: foe, engine, run, until, step, finish } = scene('skelly_belly', 'cat');
   const state = sim.getState();
+  // (Requiem's head start has a scene of its own: verifyHeadStartCredit)
+  state.skulls.forEach((s) => (s.active = false));
   const quiet = () => !state.skeletons.some((s) => s.active) && state.skellyBounces.length === 0 && state.projectiles.length === 0;
 
   // W 1 runs out, W 2 is broken: their Skeletons are killed at once, before they strike (run before
@@ -244,6 +247,47 @@ function verifySkellyBelly(): string {
     ['50%', '100%', '67%', '25%', `${expectedSkulls.toFixed(1)}`],
   );
   return `ball ${diag.ballDamage} + Skeleton ${diag.ballSkeletonDamage}, walls 2 broken / 1 expired, ${expectedSkulls} skulls revived, ${diag.poppedSkeletons} popped`;
+}
+
+/** Requiem's head start is E's alone: never a back-wall skull of Q's, nor a skull W's Skeletons left */
+function verifyHeadStartCredit(): string {
+  const { sim, a: skelly, b: foe, engine, until, step, finish } = scene('skelly_belly', 'cat');
+  const state = sim.getState();
+  const quiet = () => !state.skeletons.some((s) => s.active) && state.skellyBounces.length === 0 && state.projectiles.length === 0;
+  assert.equal(state.skulls.filter((s) => s.active).length, SKELLY_START_SKULLS);
+  // E at once: every start skull rises and strikes
+  skelly.ultCooldown = 0;
+  step(E);
+  until('the start skulls are all up', () => !state.skulls.some((s) => s.active));
+  until('...and gone', quiet);
+  step(E);
+  const requiemDamage = 5000 - foe.hp;
+  assert.ok(requiemDamage > 0, 'they struck');
+  // Then one skull of Q's (a ball shattering on the back wall) and one of W's (its Skeleton killed)
+  skelly.x = -3;
+  foe.x = 3;
+  sim.spawnSkeletonBall(skelly);
+  until('the ball shatters', quiet);
+  assert.ok(sim.summonBoneWall(skelly));
+  const wall = state.boneWalls.find((w) => w.active)!;
+  foe.x = skelly.x;
+  engine.hitBoneWall(wall, wall.maxHits);
+  const beforeWall = foe.hp;
+  until('its Skeletons are gone', quiet);
+
+  const n = finish();
+  const { diag, slots } = n;
+  const wallSkulls = BONE_WALL_BREAK_SPAWN_SKELETONS;
+  assert.equal(diag.startSkulls, SKELLY_START_SKULLS, 'counted once, on their own');
+  assert.deepEqual([diag.backWallSkulls, diag.skulls], [1, 1 + wallSkulls], 'only what Q and W dropped');
+  assert.deepEqual([diag.revivedSkeletons, diag.revivedSkeletonDamage], [SKELLY_START_SKULLS, requiemDamage]);
+  assert.deepEqual([diag.ballSkeletons, diag.wallSkeletons, diag.poppedSkeletons], [0, wallSkulls, 0]);
+  assert.deepEqual([slots.q.damage, slots.w.damage, slots.e.damage], [0, beforeWall - foe.hp, requiemDamage], 'their damage is E\'s');
+  assert.deepEqual(
+    ['BW-SKL/G', 'SKULL/G', 'ST-SKL/G', 'ESK-REV/G'].map((name) => value('skelly_belly', name, n)),
+    [1, 1 + wallSkulls, SKELLY_START_SKULLS, SKELLY_START_SKULLS],
+  );
+  return `${SKELLY_START_SKULLS} start skulls, ${requiemDamage} damage, all E's; BW-SKL/G 1, W ${wallSkulls}`;
 }
 
 function verifyDemzo(): string {
@@ -685,13 +729,18 @@ function verifyAddsUp(): string {
         return n;
       }),
     );
-  for (const { diag, slots } of rowsOf('skelly_belly')) {
+  for (const n of rowsOf('skelly_belly')) {
+    const { diag, slots } = n;
     near(diag.ballDamage + diag.ballSkeletonDamage, slots.q.damage, 'Skelly Q');
     near(diag.wallSkeletonDamage, slots.w.damage, 'Skelly W');
     near(diag.revivedSkeletonDamage + diag.poppedSkeletonDamage, slots.e.damage, 'Skelly E');
     assert.ok(diag.ballHits <= slots.q.shotsHit && slots.q.shotsHit <= diag.ballHits + diag.ballSkeletonsHit, 'Skelly Q hits');
     assert.ok(diag.onHitSkeletons <= diag.ballHits && diag.onHitSkeletons <= diag.ballSkeletons);
-    assert.ok(diag.revivedSkeletons <= diag.skulls && diag.backWallSkulls <= diag.skulls, 'the Requiem funnel only narrows');
+    assert.equal(diag.startSkulls, SKELLY_START_SKULLS * n.games, 'the head start, every match');
+    assert.ok(
+      diag.revivedSkeletons <= diag.skulls + diag.startSkulls && diag.backWallSkulls <= diag.skulls,
+      'the Requiem funnel only narrows',
+    );
     assert.ok(diag.wallsBroken + diag.wallsExpired <= slots.w.casts);
   }
   for (const { diag, slots } of rowsOf('demzo')) {
@@ -756,7 +805,7 @@ function verifyEoffReplays(): string {
 function verifyColumnsAndHelp(): string {
   const expected: Record<string, string> = {
     'SKELLY BELLY DIAGNOSTICS':
-      'BALL-HIT% BALL-DMG/G QSK-SPN/G QSK-HIT% QSK-DMG/G BW-SKL/G OH-SKL/G BW-BRK% WSK-SPN/G WSK-HIT% WSK-DMG/G SKULL/G ESK-REV/G ESK-HIT% ESK-DMG/G POP-SPN/G POP-DMG/G',
+      'BALL-HIT% BALL-DMG/G QSK-SPN/G QSK-HIT% QSK-DMG/G BW-SKL/G OH-SKL/G BW-BRK% WSK-SPN/G WSK-HIT% WSK-DMG/G SKULL/G ST-SKL/G ESK-REV/G ESK-HIT% ESK-DMG/G POP-SPN/G POP-DMG/G',
     'DEMZO DIAGNOSTICS': 'AVG-STK END-STK Q-HIT% Q-DMG/G FS-H/C FS-MULT% DMG-TKN/G',
     "GOD'S KNIGHT DIAGNOSTICS": 'SWD-FHT% SWD-EOFF% SWD-TKS/H SWD-OBJ/G AEG-REF/G AEG-HIT% AEG-DMG/G',
     'WITCH DIAGNOSTICS': 'RIT-UP% Q-NRM/G Q-RIT/G W-NRM/G W-RIT/G HP-COST/G',
@@ -832,6 +881,7 @@ function verifySubSkillReport(): string {
 const SUITES: readonly (readonly [string, () => string])[] = [
   ['Recording a match never changes it (hooked = plain engine)', verifyRecordingChangesNothing],
   ['Skelly Belly: ball vs its Skeleton, back wall vs on-hit, Bone Wall broken vs expired, revives vs pops', verifySkellyBelly],
+  ["Skelly Belly: Requiem's start skulls are E's, never Q's back-wall skulls or W's", verifyHeadStartCredit],
   ['Demzo: stacks per cast and at the end, Firestorm ticks per cast, damage taken', verifyDemzo],
   ["God's Knight: Sacred Sword on fighters with and without God's Hand, ticks, objects", verifyGodsKnight],
   ['Divine Aegis and Flick: shots sent back, and those that hit', verifyReflects],

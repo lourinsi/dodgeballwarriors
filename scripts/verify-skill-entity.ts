@@ -83,8 +83,10 @@ import {
   REQUIEM_ARMY_SKULLS,
   REQUIEM_LOW_HP_ARMY,
   REQUIEM_WALL_MIN_SKULLS,
+  requiemWallFirst,
   requiemWorthKeeping,
   requiemWorthStarting,
+  wallPaysRequiem,
   sunrayBlockerWillExpireBeforeBreak,
 } from '../src/engine/ai/tactics';
 import { BOAR_RAGE_HOLD_Z } from '../src/engine/warriors/constants/boar_skills';
@@ -4083,6 +4085,17 @@ function verifyRequiemAiPayoff(): string {
   // A wall of his in his lane with pops left pays once enough skulls lie ready beside it, never with one too few
   // (one still burying counts for nothing); out of its lane, about to fall or broken, not
   const few = REQUIEM_WALL_MIN_SKULLS;
+  // Never with nothing to raise, however fresh the wall: it goes down on its first hit, the hands stay tied
+  assert.equal(wallPaysRequiem(wall(), 0, 0), false, 'A fresh wall, 0 skulls: it does not pay');
+  assert.equal(requiemWorthStarting(0, false, 100, wall(), 8, Infinity, 0, 0), false, 'A fresh wall, 0 skulls: no Requiem');
+  assert.equal(requiemWorthStarting(0, true, 3, wall(), 1, Infinity, 0, 0), false, 'Hunters out, at the buzzer: still none');
+  assert.equal(requiemWallFirst(0, false, 100, null, 0, 8, Infinity, 0, 0), false, 'Nor a wall raised to call it behind');
+  assert.ok(few >= 1, 'So at least one skull');
+  for (let n = few; n <= SKULL_MAX_PER_TEAM; n++) {
+    assert.equal(wallPaysRequiem(wall(), 0, n), true, `A fresh wall, ${n} ready: it pays`);
+    assert.equal(requiemWorthStarting(n, false, 100, wall(), 8, Infinity, 0, n), true, `A fresh wall, ${n} ready: Requiem`);
+  }
+  assert.equal(wallPaysRequiem(null, 0, few), false, 'No wall: nothing to pay');
   assert.equal(requiemWorthStarting(few, false, 100, wall(), 8, Infinity, 0, few), true, 'A fresh wall and a ready skull pay');
   assert.equal(requiemWorthStarting(few - 1, false, 100, wall(), 8, Infinity, 0, few - 1), false, 'A fresh wall alone does not');
   assert.equal(requiemWorthStarting(few, false, 100, wall(), 8, Infinity, 0, few - 1), false, 'Nor with the skull still burying');
@@ -4129,6 +4142,37 @@ function verifyRequiemAiPayoff(): string {
     skelly.ultCooldown = 0;
     const input = computeHeuristicAiInput(sim.getState(), 0, SIMULATION_STEP_SEC, 'sweaty');
     assert.equal(input.ult, false, 'No Requiem for one expiring skull');
+  }
+  // ...nor does a fresh wall with nothing to raise, at any level, scripted or trained; a buried skull beside it does
+  for (const difficulty of ['chill', 'normal', 'sweaty', 'perfect'] as const) {
+    for (const ai of [computeHeuristicAiInput, computeAiInput]) {
+      for (const ready of [0, REQUIEM_WALL_MIN_SKULLS]) {
+        const { sim, skelly } = skellyRig('cat');
+        for (let k = 0; k < ready; k++) r3(sim).spawnSkullMarker(0, k, 2);
+        stepIdle(sim, Math.round(SKULL_TRANSITION_SEC / SIMULATION_STEP_SEC) + 2);
+        skelly.ultCooldown = 0;
+        skelly.wCooldown = 0;
+        assert.ok(sim.summonBoneWall(skelly));
+        let pressed = false;
+        for (let i = 0; i < 60 && !pressed; i++) {
+          pressed = ai(sim.getState(), 0, SIMULATION_STEP_SEC, difficulty).ult;
+          stepIdle(sim, 1);
+        }
+        assert.equal(pressed, ready > 0, `${ai.name} ${difficulty}: a fresh wall and ${ready} skull(s)`);
+      }
+    }
+  }
+  // ...not even for a network that wants E whatever it sees; with no skull down, or one still burying, it stays off
+  const eager = netFromFlat(new Float32Array(policyParameterCount(OBS_SIZE, POLICY_HIDDEN, POLICY_OUTPUTS)), OBS_SIZE, POLICY_HIDDEN, POLICY_OUTPUTS, true);
+  eager.b2[OUT_ULT] = 10;
+  for (const skull of ['none', 'burying', 'buried'] as const) {
+    const { sim, skelly } = skellyRig('cat');
+    if (skull !== 'none') r3(sim).spawnSkullMarker(0, 1, 2);
+    if (skull === 'buried') stepIdle(sim, Math.round(SKULL_TRANSITION_SEC / SIMULATION_STEP_SEC) + 2);
+    skelly.ultCooldown = 0;
+    skelly.wCooldown = 0;
+    assert.ok(sim.summonBoneWall(skelly));
+    assert.equal(runPolicy(sim.getState(), 0, eager, null).ult, skull === 'buried', `An eager network, a fresh wall, skull: ${skull}`);
   }
   return 'payoff: 3+ ready skulls or a wall in lane; 1-2 expiring never; off when no skull or wall is left (his skeletons alone never keep it on)';
 }
