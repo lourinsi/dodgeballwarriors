@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three';
 import {
@@ -9,17 +9,25 @@ import {
   GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
   GODS_HAND_THROW_SEC,
-  PLAYER_MAX_X,
-} from '../engine/constants';
+} from '../engine/warriors/constants/gods_knight_skills';
 import type { GameSimulation } from '../engine/simulation';
+import { godsHandProgressAge } from '../engine/skills/godsHandTiming';
+import { teamOfSlot } from '../engine/teams';
+import type { FighterState } from '../engine/types';
+import { gameSettings } from '../game/settings';
+import { GodsHandRequiemFx } from './GodsHandRequiemFx';
+import { drawGodsHandRequiem, emptyGodsHandRequiemFxRefs, storeGodsHandRequiemPart } from './godsHandRequiemFxDraw';
+import { GODS_HAND_BEAM_HEIGHT, godsHandRequiemBoosted } from './godsHandRequiemVisuals';
+import { RequiemFadeBook } from './requiemBoostVisuals';
 
 const GOLD = '#f2c14e';
 const GOLD_EMISSIVE = '#c98a00';
-const TEAMS = [0, 1] as const;
+const SLOTS = [0, 1, 2, 3] as const;
 /** Height the slam fist drops from */
 const SLAM_START_Y = 7.5;
 /** Where the edge punch winds up, just outside the court wall */
-const PUNCH_START_X = PLAYER_MAX_X + 1.7;
+/** The edge punch winds up this far outside the fighters' lane (past the side wall) */
+const PUNCH_START_PAST_LANE = 1.7;
 
 function easeInCubic(p: number): number {
   return p * p * p;
@@ -89,135 +97,206 @@ function GauntletFist() {
 }
 
 /**
- * God's Knight E. Per team: a golden warning rune on the enemy baseline that builds while
- * GK raises his arms (the fist charges up in the sky), then a giant gauntlet that is launched: it slams down (center) or jabs a
- * 2-unit zone at the court edge (edge). An edge hit shoves the target into the
- * far wall; an edge miss just whiffs in place and pulls back.
- * Driven entirely by FighterState in useFrame (zero React re-renders).
+ * Renders `gods_hand` SkillEntity instances directly from `state.skillEntities`
+ * (`position`, `hitbox`, `state`, `elapsed`, `data.edge`, `data.hit`, and the fall's
+ * `data.lead` / `data.pace` / `data.requiemPaid` for Requiem's look) with zero
+ * warrior-specific boolean polling.
  */
+/**
+ * The enemy a God's Hand works on: the only one in a 1v1; in a 2v2 the enemy of its caster nearest
+ * the hand (the one it is punching or throwing), a downed one only when nobody is left standing
+ */
+function handTarget(fighters: readonly FighterState[], ownerId: number, x: number, z: number): FighterState {
+  const ownerTeam = teamOfSlot(ownerId);
+  if (fighters.length <= 2) return fighters[ownerTeam === 0 ? 1 : 0];
+  let best = fighters[ownerTeam === 0 ? 1 : 0];
+  let bestD2 = Infinity;
+  const standing = fighters.some((f) => f.team !== ownerTeam && f.hp > 0);
+  for (const f of fighters) {
+    if (f.team === ownerTeam || (standing && f.hp <= 0)) continue;
+    const d2 = (f.x - x) * (f.x - x) + (f.z - z) * (f.z - z);
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = f;
+    }
+  }
+  return best;
+}
+
 export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
   const rootRefs = useRef<(Group | null)[]>([]);
   const slamRuneRefs = useRef<(Group | null)[]>([]);
   const edgeRuneRefs = useRef<(Group | null)[]>([]);
-  const runeMatRefs = useRef<(MeshBasicMaterial | null)[][]>([[], []]);
+  const runeMatRefs = useRef<(MeshBasicMaterial | null)[][]>(SLOTS.map(() => []));
   const fistRefs = useRef<(Group | null)[]>([]);
   const beamRefs = useRef<(Mesh | null)[]>([]);
   const beamMatRefs = useRef<(MeshBasicMaterial | null)[]>([]);
+  const requiemFxRefs = useRef(SLOTS.map(() => emptyGodsHandRequiemFxRefs()));
+  const requiemFades = useMemo(() => new RequiemFadeBook(), []);
+  const renderClock = useRef(0);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     const state = simulation.getState();
-    for (const team of TEAMS) {
-      const root = rootRefs.current[team];
+    const punchStartX = simulation.getCourt().playerMaxX + PUNCH_START_PAST_LANE;
+    const lessAnim = gameSettings.getSnapshot().lessAnimation;
+    const frameDt = Math.min(delta, 0.05);
+    renderClock.current += frameDt;
+    requiemFades.begin();
+    let slotIdx = 0;
+    for (const entity of state.skillEntities) {
+      if (entity.skillId !== 'gods_hand' || entity.state === 'expired') continue;
+      if (slotIdx >= SLOTS.length) break;
+      const slot = slotIdx++;
+      const root = rootRefs.current[slot];
       if (!root) continue;
-      const gk = state.fighters[team];
-      if (!gk.gkHandActive) {
-        root.visible = false;
-        continue;
-      }
       root.visible = true;
-      const target = state.fighters[team === 0 ? 1 : 0];
-      const age = gk.gkHandAge;
-      // Phase 1: GK raises his arms (fist charges). Phase 2: the hand is launched.
+
+      const target = handTarget(state.fighters, entity.ownerId, entity.position.x, entity.position.z);
+      // The sim's own clock of how far along it is: a fall a Skelly Belly teammate's Requiem hurries
+      // drops as fast as it lands (godsHandTiming.ts), everything else as ever
+      const age = godsHandProgressAge(entity.elapsed, entity.data);
+      const handX = entity.position.x;
+      const handZ = entity.position.z;
+      const rawEdge = Number(entity.data.edge ?? 0);
+      const edge: -1 | 0 | 1 =
+        rawEdge < 0
+          ? -1
+          : rawEdge > 0
+            ? 1
+            : entity.hitbox.kind === 'rect'
+              ? handX < 0
+                ? -1
+                : 1
+              : 0;
+      const hit = Boolean(entity.data.hit);
+      const slamRadiusScale =
+        entity.hitbox.kind === 'circle' ? entity.hitbox.radius / GODS_HAND_RADIUS : 1;
+      const edgeWidthScale =
+        entity.hitbox.kind === 'rect' ? entity.hitbox.halfWidth / GODS_HAND_PUNCH_HALF_WIDTH : 1;
+
       const raise = Math.min(1, age / GODS_HAND_RAISE_SEC);
       const launch = Math.max(0, Math.min(1, (age - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
       const tele = Math.min(1, age / GODS_HAND_TELEGRAPH_SEC);
       const after = Math.max(0, age - GODS_HAND_TELEGRAPH_SEC);
       const fade = 1 - Math.min(1, after / GODS_HAND_LINGER_SEC);
-      const edge = gk.gkHandEdge;
 
       // ---- Warning rune ----
-      const slamRune = slamRuneRefs.current[team];
-      const edgeRune = edgeRuneRefs.current[team];
+      const slamRune = slamRuneRefs.current[slot];
+      const edgeRune = edgeRuneRefs.current[slot];
       if (slamRune) {
         slamRune.visible = edge === 0;
-        slamRune.position.set(gk.gkHandX, 0.035, gk.gkHandZ);
+        slamRune.position.set(handX, 0.035, handZ);
         slamRune.rotation.y = age * 2.4;
-        slamRune.scale.setScalar(0.35 + 0.65 * easeOutCubic(raise));
+        slamRune.scale.setScalar((0.35 + 0.65 * easeOutCubic(raise)) * slamRadiusScale);
       }
       if (edgeRune) {
         edgeRune.visible = edge !== 0;
-        edgeRune.position.set(gk.gkHandX, 0.035, gk.gkHandZ);
-        // Chevrons point the way the fist will shove
-        edgeRune.scale.set(edge < 0 ? 1 : -1, 1, 1);
+        edgeRune.position.set(handX, 0.035, handZ);
+        edgeRune.scale.set((edge < 0 ? 1 : -1) * edgeWidthScale, 1, 1);
       }
-      // Pulse speeds up as the launch nears
       const pulse = 0.55 + Math.sin(age * (14 + tele * 30)) * 0.25;
-      for (const mat of runeMatRefs.current[team]) {
+      for (const mat of runeMatRefs.current[slot]) {
         if (mat) mat.opacity = (after > 0 ? fade * 0.6 : pulse) * 0.9;
       }
 
       // ---- Light beam for the vertical slam ----
-      const beam = beamRefs.current[team];
-      const beamMat = beamMatRefs.current[team];
+      const beam = beamRefs.current[slot];
+      const beamMat = beamMatRefs.current[slot];
       if (beam && beamMat) {
         beam.visible = edge === 0;
-        beam.position.set(gk.gkHandX, 4, gk.gkHandZ);
+        beam.position.set(handX, GODS_HAND_BEAM_HEIGHT / 2, handZ);
+        beam.scale.set(slamRadiusScale, 1, slamRadiusScale);
         beamMat.opacity = after > 0 ? 0.3 * fade : 0.08 + raise * 0.12 + launch * 0.2;
       }
 
       // ---- The fist ----
-      const fist = fistRefs.current[team];
-      if (!fist) continue;
+      let fistX = handX;
+      let fistY: number;
       if (edge === 0) {
-        // Charges up in the sky while GK raises his arms, then is launched: drops accelerating, knuckles down
         const hover = SLAM_START_Y + Math.sin(age * 9) * 0.12 * (1 - launch);
-        const y =
+        fistY =
           after > 0
             ? 0.62 + after * after * 6
             : launch > 0
               ? SLAM_START_Y - (SLAM_START_Y - 0.62) * easeInCubic(launch)
               : hover;
-        fist.position.set(gk.gkHandX, y, gk.gkHandZ);
-        fist.rotation.set(Math.PI / 2, launch > 0 ? 0 : age * 3.2, 0);
-        const squash = after > 0 && after < 0.12 ? 1 - Math.sin((after / 0.12) * Math.PI) * 0.18 : 1;
-        const grow = 0.3 + 0.7 * easeOutCubic(raise);
-        fist.scale.set(1.75 * grow, 1.75 * grow, 1.75 * grow * squash);
       } else {
-        // Winds up just outside the wall, then a short jab into its 2-unit edge zone
-        const windX = edge * PUNCH_START_X;
-        const jabX = gk.gkHandX;
-        let x: number;
+        const windX = edge * punchStartX;
+        const jabX = handX;
         if (after <= 0) {
-          // Charges just outside the wall (drawing back) while GK raises his arms, then jabs in
           const cocked = windX + edge * 0.5 * easeOutCubic(raise);
-          x = cocked + (jabX - cocked) * easeInCubic(launch);
-        } else if (gk.gkHandHit) {
-          // Hit: ride behind the target as it's hurled into the far wall, then pull away
+          fistX = cocked + (jabX - cocked) * easeInCubic(launch);
+        } else if (hit) {
           const pull = Math.max(0, after - GODS_HAND_THROW_SEC);
-          x = target.x + edge * (0.9 + pull * 6);
+          fistX = target.x + edge * (0.9 + pull * 6);
         } else {
-          // Whiff: no cross-court sweep - just recoil back out of the court
-          x = jabX + edge * after * 4.5;
+          fistX = jabX + edge * after * 4.5;
         }
-        fist.position.set(x, 0.95 + (after <= 0 ? Math.sin(age * 9) * 0.06 * (1 - launch) : 0), gk.gkHandZ);
-        fist.rotation.set(0, (-edge * Math.PI) / 2, 0);
-        fist.scale.setScalar(after <= 0 ? 1.6 * (0.3 + 0.7 * easeOutCubic(raise)) : 1.6);
+        fistY = 0.95 + (after <= 0 ? Math.sin(age * 9) * 0.06 * (1 - launch) : 0);
       }
-      fist.visible = fade > 0.02;
+      const fist = fistRefs.current[slot];
+      if (fist) {
+        fist.position.set(fistX, fistY, handZ);
+        if (edge === 0) {
+          fist.rotation.set(Math.PI / 2, launch > 0 ? 0 : age * 3.2, 0);
+          const squash = after > 0 && after < 0.12 ? 1 - Math.sin((after / 0.12) * Math.PI) * 0.18 : 1;
+          const grow = (0.3 + 0.7 * easeOutCubic(raise)) * slamRadiusScale;
+          fist.scale.set(1.75 * grow, 1.75 * grow, 1.75 * grow * squash);
+        } else {
+          fist.rotation.set(0, (-edge * Math.PI) / 2, 0);
+          fist.scale.setScalar((after <= 0 ? 1.6 * (0.3 + 0.7 * easeOutCubic(raise)) : 1.6) * edgeWidthScale);
+        }
+        fist.visible = fade > 0.02;
+      }
+
+      // ---- Requiem's spectral look (2v2: a Skelly Belly of its side has Requiem ON): ghost skulls in and
+      // round the beam, riding the fist down, wisps trailing it, rings on the turf. On top of the gold,
+      // never in its place, on the same clock as the fist; fading in and out like every boosted thing ----
+      drawGodsHandRequiem(requiemFxRefs.current[slot], handX, handZ, {
+        level: requiemFades.level(entity.id, godsHandRequiemBoosted(entity), frameDt),
+        slam: edge === 0,
+        raise,
+        launch,
+        after,
+        fade,
+        fistX: fistX - handX,
+        fistY,
+        reach: edge === 0 ? GODS_HAND_RADIUS * slamRadiusScale : GODS_HAND_PUNCH_HALF_WIDTH * edgeWidthScale,
+        edge,
+        t: renderClock.current,
+        phase: entity.id * 1.7,
+        lessAnim,
+      });
+    }
+    requiemFades.end();
+
+    for (let s = slotIdx; s < SLOTS.length; s++) {
+      const root = rootRefs.current[s];
+      if (root) root.visible = false;
     }
   });
 
   return (
     <group name="gods-hand">
-      {TEAMS.map((team) => (
+      {SLOTS.map((slot) => (
         <group
-          key={team}
+          key={slot}
           ref={(el) => {
-            rootRefs.current[team] = el;
+            rootRefs.current[slot] = el;
           }}
           visible={false}
         >
           {/* Circular slam rune */}
           <group
             ref={(el) => {
-              slamRuneRefs.current[team] = el;
+              slamRuneRefs.current[slot] = el;
             }}
           >
             <mesh rotation={[-Math.PI / 2, 0, 0]}>
               <ringGeometry args={[GODS_HAND_RADIUS * 0.86, GODS_HAND_RADIUS, 48]} />
               <meshBasicMaterial
                 ref={(el) => {
-                  runeMatRefs.current[team][0] = el;
+                  runeMatRefs.current[slot][0] = el;
                 }}
                 color="#ffd54a"
                 transparent
@@ -228,7 +307,7 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
               <ringGeometry args={[GODS_HAND_RADIUS * 0.5, GODS_HAND_RADIUS * 0.57, 6]} />
               <meshBasicMaterial
                 ref={(el) => {
-                  runeMatRefs.current[team][1] = el;
+                  runeMatRefs.current[slot][1] = el;
                 }}
                 color="#fff3b0"
                 transparent
@@ -240,7 +319,7 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
                 <planeGeometry args={[0.16, GODS_HAND_RADIUS * 1.5]} />
                 <meshBasicMaterial
                   ref={(el) => {
-                    runeMatRefs.current[team][2 + k] = el;
+                    runeMatRefs.current[slot][2 + k] = el;
                   }}
                   color="#ffe066"
                   transparent
@@ -253,14 +332,14 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
           {/* Edge punch rune: the 2-unit strike zone + chevrons showing the throw direction */}
           <group
             ref={(el) => {
-              edgeRuneRefs.current[team] = el;
+              edgeRuneRefs.current[slot] = el;
             }}
           >
             <mesh rotation={[-Math.PI / 2, 0, 0]}>
               <planeGeometry args={[GODS_HAND_PUNCH_HALF_WIDTH * 2, 1.1]} />
               <meshBasicMaterial
                 ref={(el) => {
-                  runeMatRefs.current[team][4] = el;
+                  runeMatRefs.current[slot][4] = el;
                 }}
                 color="#ffd54a"
                 transparent
@@ -274,7 +353,7 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
                     <planeGeometry args={[0.46, 0.1]} />
                     <meshBasicMaterial
                       ref={(el) => {
-                        runeMatRefs.current[team][5 + k * 2 + (s === 1 ? 0 : 1)] = el;
+                        runeMatRefs.current[slot][5 + k * 2 + (s === 1 ? 0 : 1)] = el;
                       }}
                       color="#fff7d6"
                       transparent
@@ -288,13 +367,13 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
 
           <mesh
             ref={(el) => {
-              beamRefs.current[team] = el;
+              beamRefs.current[slot] = el;
             }}
           >
-            <cylinderGeometry args={[GODS_HAND_RADIUS * 0.85, GODS_HAND_RADIUS, 8, 24, 1, true]} />
+            <cylinderGeometry args={[GODS_HAND_RADIUS * 0.85, GODS_HAND_RADIUS, GODS_HAND_BEAM_HEIGHT, 24, 1, true]} />
             <meshBasicMaterial
               ref={(el) => {
-                beamMatRefs.current[team] = el;
+                beamMatRefs.current[slot] = el;
               }}
               color="#ffe9a0"
               transparent
@@ -306,11 +385,17 @@ export function GodsHandLayer({ simulation }: { simulation: GameSimulation }) {
 
           <group
             ref={(el) => {
-              fistRefs.current[team] = el;
+              fistRefs.current[slot] = el;
             }}
           >
             <GauntletFist />
           </group>
+
+          <GodsHandRequiemFx
+            onPart={(part, el, index) => {
+              storeGodsHandRequiemPart(requiemFxRefs.current[slot], part, el, index);
+            }}
+          />
         </group>
       ))}
     </group>

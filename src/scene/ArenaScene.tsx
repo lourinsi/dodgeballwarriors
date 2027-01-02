@@ -1,4 +1,7 @@
+import { memo, useRef, useSyncExternalStore } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
+import type { DirectionalLight } from 'three';
+import { courtForFormat } from '../engine/court';
 import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import {
@@ -8,21 +11,42 @@ import {
   type TauntBubbleProjectHandler,
 } from './BattleEntities';
 import { CameraRig } from './CameraRig';
-import { Court } from './Court';
+import { cameraView, turnAboutCourt } from './cameraView';
+import { ActiveMapProvider, MapArena as Court } from './maps/MapArena';
+import { useActiveMap } from './maps/useActiveMap';
 import { SelectStage } from './SelectStage';
 import { VfxLayer } from './VfxLayer';
 
-function ArenaLighting({ localTeam }: { localTeam: Team }) {
-  const mirrorZ = localTeam === 0 ? 1 : -1;
+/** Key light and rim light positions behind Blue's half; they turn with the camera (cameraView) */
+const KEY_LIGHT: readonly [number, number, number] = [13, 24, 11];
+const RIM_LIGHT: readonly [number, number, number] = [-12, 11, -14];
+
+/** The arena's own light (maps.ts), set up the same way in every one of them */
+function ArenaLighting() {
+  const { ambient, key, rim } = useActiveMap().theme.lighting;
+  const keyRef = useRef<DirectionalLight>(null);
+  const rimRef = useRef<DirectionalLight>(null);
+
+  useFrame(() => {
+    for (const [light, base] of [
+      [keyRef.current, KEY_LIGHT],
+      [rimRef.current, RIM_LIGHT],
+    ] as const) {
+      if (!light) continue;
+      const [x, z] = turnAboutCourt(base[0], base[2], cameraView.azimuth);
+      light.position.set(x, base[1], z);
+    }
+  });
 
   return (
     <>
-      <hemisphereLight args={['#fff6e5', '#3b4d7a', 0.95]} />
+      <hemisphereLight color={ambient.sky} groundColor={ambient.ground} intensity={ambient.intensity} />
 
       <directionalLight
-        position={[13 * mirrorZ, 24, 11 * mirrorZ]}
-        color="#fff2d6"
-        intensity={2.15}
+        ref={keyRef}
+        position={[...KEY_LIGHT]}
+        color={key.color}
+        intensity={key.intensity}
         castShadow
         shadow-mapSize={[1024, 1024]}
         shadow-camera-left={-10.5}
@@ -36,12 +60,19 @@ function ArenaLighting({ localTeam }: { localTeam: Team }) {
       />
 
       <directionalLight
-        position={[-12 * mirrorZ, 11, -14 * mirrorZ]}
-        color="#8bb8ff"
-        intensity={0.55}
+        ref={rimRef}
+        position={[...RIM_LIGHT]}
+        color={rim.color}
+        intensity={rim.intensity}
       />
     </>
   );
+}
+
+/** The court of the current match: built at 1.0x for the match format and smoothly scaled during Deathmatch shrink */
+function MatchCourt({ session }: { session: GameSession }) {
+  const court = useSyncExternalStore(session.subscribeRoster, session.getMatchCourt);
+  return <Court court={courtForFormat(court.format)} session={session} />;
 }
 
 function SimulationTicker({ session }: { session: GameSession }) {
@@ -59,7 +90,10 @@ export interface ArenaSceneProps {
   onProjectOverhead?: OverheadPlateProjectHandler;
 }
 
-export function ArenaScene({
+const CANVAS_DPR: [number, number] = [1, 2];
+const CANVAS_GL = { antialias: true, powerPreference: 'high-performance' as const };
+
+export const ArenaScene = memo(function ArenaScene({
   session,
   localTeam = 0,
   onProjectTaunt,
@@ -69,17 +103,16 @@ export function ArenaScene({
   return (
     <Canvas
       shadows="percentage"
-      dpr={[1, 2]}
-      gl={{ antialias: true, powerPreference: 'high-performance' }}
+      dpr={CANVAS_DPR}
+      gl={CANVAS_GL}
       className="block h-full w-full"
     >
-      <color attach="background" args={['#1d4338']} />
-      <fog attach="fog" args={['#1d4338', 34, 76]} />
-
       <SimulationTicker session={session} />
       <CameraRig session={session} localTeam={localTeam} />
-      <ArenaLighting localTeam={localTeam} />
-      <Court />
+      <ActiveMapProvider session={session}>
+        <ArenaLighting />
+        <MatchCourt session={session} />
+      </ActiveMapProvider>
       <BattleEntities
         session={session}
         onProjectTaunt={onProjectTaunt}
@@ -87,7 +120,7 @@ export function ArenaScene({
         onProjectOverhead={onProjectOverhead}
       />
       <VfxLayer session={session} />
-      <SelectStage session={session} localTeam={localTeam} />
+      <SelectStage session={session} />
     </Canvas>
   );
-}
+});

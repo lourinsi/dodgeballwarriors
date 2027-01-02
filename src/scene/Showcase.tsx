@@ -2,21 +2,36 @@ import { useMemo, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { GameSimulation } from '../engine/simulation';
-import type { Team } from '../engine/types';
+import { createEmptyFighterHookSummary } from '../engine/skillEntity';
+import type { SkillEntitySnapshot, Team } from '../engine/types';
 import { WARRIOR_ROSTER } from '../engine/warriors/registry';
 import { STANDARD_LEAP_DURATION_SEC, STANDARD_TAUNT_DURATION_SEC } from '../engine/warriors/standardKit';
+import { P1_BASELINE_Z, P2_BASELINE_Z, THROW_ANIM_DURATION_SEC } from '../engine/constants';
+import { BOAR_RAGE_SHIELD } from '../engine/warriors/constants/boar_skills';
+import { TENTACLE_SLAP_HALF_WIDTH, TENTACLE_WHIP_SEC } from '../engine/warriors/constants/hentopius_skills';
+import { createFlickCrescentHitbox, FLICK_TUNING } from '../engine/skills/pass1Skills';
+import { SOS_CHANNEL_MAX_SEC } from '../engine/warriors/constants/fastboy_skills';
+import { GK_PARRY_SWING_SEC, GODS_HAND_LINGER_SEC, GODS_HAND_RADIUS, GODS_HAND_TELEGRAPH_SEC } from '../engine/warriors/constants/gods_knight_skills';
 import {
-  BOAR_RAGE_SHIELD,
-  GODS_HAND_CAST_SEC,
-  SOS_CHANNEL_MAX_SEC,
-  TENTACLE_WHIP_SEC,
-  THROW_ANIM_DURATION_SEC,
   WINION_FORWARD_OFFSET,
   WINION_MAX_PER_TEAM,
   WITCH_RITUAL_DRAIN_SEC,
-} from '../engine/constants';
+  witchRitualEntryClock,
+  WITCH_RITUAL_DURATION_SEC,
+} from '../engine/warriors/constants/witch_skills';
+import {
+  BONE_WALL_HALF_DEPTH,
+  BONE_WALL_HALF_WIDTH,
+  BONE_WALL_MAX_HITS,
+  BONE_WALL_MAX_PER_TEAM,
+  SKELETON_MAX_PER_TEAM,
+  SKULL_MAX_PER_TEAM,
+} from '../engine/warriors/constants/skelly_belly_skills';
+import { boneWallLineZ } from '../engine/warriors/skellyBelly';
 import { WarriorRig } from './warriors/WarriorRig';
+import { SkillEntityLayer } from './SkillEntityLayer';
 import { WinionLayer } from './WinionLayer';
+import { SkellyLayer } from './SkellyLayer';
 
 const POSES = ['idle', 'run', 'throw', 'leap', 'taunt', 'hit', 'ko', 'hide', 'skill'] as const;
 /** 'skill' pose: first half of each cycle shows the W effect, second half the E effect */
@@ -39,7 +54,11 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
     for (const e of entries) {
-      const f = e.sim.getState().fighters[team];
+      const state = e.sim.getState();
+      const f = state.fighters[team];
+      state.skillEntities.length = 0;
+      state.fighterHooks[team] = createEmptyFighterHookSummary();
+      const facingAngle = Math.atan2(0, f.facingZ);
       f.x = e.x;
       f.z = 0;
       f.hp = pose === 'ko' ? 0 : f.maxHp;
@@ -53,7 +72,12 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.hitFlashTimer = 0;
       f.sunWindArmed = false;
       f.sunWindTimer = 0;
+      f.quickStepArmed = false;
       f.sunrayTimer = 0;
+      f.sunrayWallId = 0;
+      f.sunrayWallDistance = 0;
+      f.sunrayWinionId = 0;
+      f.sunrayWinionDistance = 0;
       f.sunrayEndTimer = 0;
       f.sunrayEndCaptionTimer = 0;
       f.speedOfSoundTimer = 0;
@@ -65,28 +89,35 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       f.demzoGrabTimer = 0;
       f.demzoGulpingSunray = false;
       f.demzoGulpTime = 0;
-      f.gkShieldUp = false;
-      f.gkCastTimer = 0;
-      f.gkHandActive = false;
       f.demzoHellfireCastTimer = 0;
-      f.tentacleWhipTimer = 0;
-      f.tentacleWhipBlockedAt = -1;
-      f.tentacleFlickArmed = false;
-      f.gkParryTimer = 0;
-      f.tentacleFlickTimer = 0;
       f.sosCrampTimer = 0;
       f.hideBreakSlowTimer = 0;
       f.statuses.slowed = 0;
-      f.witchChanneling = false;
-      f.witchBrewActive = false;
-      f.witchLowBlood = false;
+      f.statuses.stunned = 0;
+      f.inHellfire = false;
+      f.hellfireBurnTimer = 0;
+      f.hellfireBurnTickTimer = 0;
+      f.hellfireBurnOwnerTeam = team;
+      f.witchRitualActive = false;
+      f.witchRitualTime = 0;
+      f.witchTickTimer = 0;
       f.boarRageTimer = 0;
       f.boarDashingMid = false;
       f.boarDashingHome = false;
       f.boarRageShield = 0;
       f.boarSwellTimer = 0;
+      f.skellyRequiem = false;
+      f.skellyRequiemTime = 0;
+      f.skellyHandsLockTimer = 0;
       const winion = e.sim.getState().winions[team * WINION_MAX_PER_TEAM];
       winion.active = false;
+      const boneWall = e.sim.getState().boneWalls[team * BONE_WALL_MAX_PER_TEAM];
+      boneWall.active = false;
+      const skeleton = e.sim.getState().skeletons[team * SKELETON_MAX_PER_TEAM];
+      skeleton.active = false;
+      const skull = e.sim.getState().skulls[team * SKULL_MAX_PER_TEAM];
+      // (every one: a match starts with SKELLY_START_SKULLS on the court, and the turntable has no court)
+      for (const marker of e.sim.getState().skulls) marker.active = false;
       if (e.id === 'boar') {
         f.hideState = pose === 'hide' ? HIDE_CYCLE[Math.floor(t / HIDE_STEP_SEC) % HIDE_CYCLE.length] : 'off';
       }
@@ -97,8 +128,44 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
       if (pose === 'throw') {
         f.throwAnimTimer = Math.max(0, THROW_ANIM_DURATION_SEC - (t % 0.8));
         if (e.id === 'hentopius') {
-          f.tentacleWhipDuration = TENTACLE_WHIP_SEC;
-          f.tentacleWhipTimer = Math.max(0, TENTACLE_WHIP_SEC - (t % (TENTACLE_WHIP_SEC + 0.7)));
+          const whipElapsed = t % (TENTACLE_WHIP_SEC + 0.7);
+          if (whipElapsed < TENTACLE_WHIP_SEC) {
+            const slapSnap: SkillEntitySnapshot = {
+              id: 1,
+              skillId: 'tentacle_slap',
+              ownerId: team,
+              slot: 'E',
+              position: { x: f.x, y: f.y, z: f.z + f.facingZ * 0.38 },
+              velocity: { x: 0, y: 0, z: 0 },
+              facing: { x: 0, z: f.facingZ },
+              angle: facingAngle,
+              hitbox: {
+                kind: 'ray',
+                startX: f.x,
+                startZ: f.z + f.facingZ * 0.38,
+                endX: f.x,
+                endZ: f.z + f.facingZ * 2.2,
+                halfWidth: TENTACLE_SLAP_HALF_WIDTH,
+              },
+              anchor: { mode: 'offsetFromOwner', offsetDistance: 0.38, followFacing: true },
+              tags: ['extending'],
+              state: 'extending',
+              elapsed: whipElapsed,
+              duration: TENTACLE_WHIP_SEC,
+              cancelled: false,
+              links: { linkedEntityId: null },
+              hitTargetIds: [],
+              data: {
+                laneX: f.x,
+                tipX: f.x,
+                targetZ: f.z + f.facingZ * 2.2,
+                blockedAt: -1,
+                sizeMult: 1,
+              },
+            };
+            state.skillEntities.push(slapSnap);
+            state.fighterHooks[team].pose = 'cast';
+          }
         }
       } else if (pose === 'leap') {
         const phase = t % 1.4;
@@ -119,15 +186,63 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
           f.sunWindArmed = true;
           f.sunWindTimer = since > 0.6 ? Math.max(0.05, 2 - (since - 0.6)) : 0;
           f.wCooldown = 5 - since;
-          f.gkShieldUp = true;
-          // Aegis: waits a beat, then shows the active parry window
-          f.gkParryTimer = since > 0.6 ? Math.max(0.05, 2 - (since - 0.6)) : 0;
+          // Quick Step: armed (surging electricity) the whole beat
+          f.quickStepArmed = true;
+          if (e.id === 'gods_knight') {
+            const parryAge = since - 0.6;
+            const parrySide = Math.floor(t / SKILL_CYCLE_SEC) % 2 ? 1 : -1;
+            const swingTimer =
+              parryAge > 0 && parryAge < GK_PARRY_SWING_SEC ? GK_PARRY_SWING_SEC - parryAge : 0;
+            const aegisSnap: SkillEntitySnapshot = {
+              id: 1,
+              skillId: 'divine_aegis',
+              ownerId: team,
+              slot: 'W',
+              position: { x: f.x, y: f.y, z: f.z },
+              velocity: { x: 0, y: 0, z: 0 },
+              facing: { x: 0, z: f.facingZ },
+              angle: facingAngle,
+              hitbox: { kind: 'circle', radius: f.radius },
+              anchor: { mode: 'offsetFromOwner', offsetDistance: 0, followFacing: true },
+              tags: ['blocker'],
+              state: 'active',
+              elapsed: since,
+              duration: Infinity,
+              cancelled: false,
+              links: { linkedEntityId: null },
+              hitTargetIds: [],
+              data: {
+                parryTimer: since > 0.6 ? Math.max(0.05, 2 - (since - 0.6)) : 0,
+                parryHits: since > 0.6 ? 1 : 0,
+                swingTimer,
+                swingDirX: parrySide * Math.sin(0.7),
+                swingDirZ: f.facingZ * Math.cos(0.7),
+              },
+            };
+            state.skillEntities.push(aegisSnap);
+            state.fighterHooks[team].pose = 'block';
+          }
           // Witch: Winion pops up in front of her and spits on a loop (dies into smoke at the switch)
           winion.active = true;
           winion.x = e.x;
           winion.z = f.facingZ * WINION_FORWARD_OFFSET;
           winion.age = since;
           winion.spitTimer = since % 0.8 < 0.35 ? 0.35 - (since % 0.8) : 0;
+          // Bone Wall: as far in front of him as it rises in a match, where he stands on his baseline
+          // and it on its line (boneWallLineZ); left out of the close single-warrior view, whose camera
+          // sits in front of that spot
+          if (e.id === 'skelly_belly' && entries.length > 1) {
+            boneWall.active = true;
+            boneWall.x = e.x;
+            boneWall.z = f.z + boneWallLineZ(team) - (team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z);
+            boneWall.halfWidth = BONE_WALL_HALF_WIDTH;
+            boneWall.halfDepth = BONE_WALL_HALF_DEPTH;
+            boneWall.maxHits = BONE_WALL_MAX_HITS;
+            boneWall.hitsLeft = BONE_WALL_MAX_HITS;
+            boneWall.wallBroken = false;
+            boneWall.hitFlashTimer = 0;
+            boneWall.age = since;
+          }
           // Demzo: grab (0.25s) toward a ball out front, then digest
           if (since < 0.25) {
             f.demzoGrabTimer = 0.25 - since;
@@ -139,23 +254,113 @@ function PoseDriver({ entries, team, pose }: { entries: ShowcaseEntry[]; team: T
         } else {
           // God's Hand: raise the arms, then launch (stretched to span the whole cast)
           const castAge = since * 1.4;
-          f.gkHandActive = true;
-          f.gkHandAge = castAge;
-          f.gkCastTimer = Math.max(0, GODS_HAND_CAST_SEC - castAge);
+          if (e.id === 'gods_knight') {
+            const handSnap: SkillEntitySnapshot = {
+              id: 1,
+              skillId: 'gods_hand',
+              ownerId: team,
+              slot: 'E',
+              position: { x: f.x, y: 0, z: f.z + f.facingZ * 2.2 },
+              velocity: { x: 0, y: 0, z: 0 },
+              facing: { x: 0, z: f.facingZ },
+              angle: facingAngle,
+              hitbox: { kind: 'circle', radius: GODS_HAND_RADIUS },
+              anchor: { mode: 'detached' },
+              tags: ['canceler', 'unblockable', 'undodgeable'],
+              state: castAge < GODS_HAND_TELEGRAPH_SEC ? 'startup' : 'fading',
+              elapsed: castAge,
+              duration: GODS_HAND_TELEGRAPH_SEC + GODS_HAND_LINGER_SEC,
+              cancelled: false,
+              links: { linkedEntityId: null },
+              hitTargetIds: [],
+              data: { edge: 0, resolved: castAge >= GODS_HAND_TELEGRAPH_SEC, hit: false },
+            };
+            state.skillEntities.push(handSnap);
+          }
           // Demzo spews fire for the 1s cast; Hentopius holds his parry wheel
           f.demzoHellfireCastTimer = Math.max(0, 1 - since);
-          // Flick armed: the parry wheel whirls the whole time, snapping a flick every 0.7s
-          const flickCycle = since % 0.7;
-          f.tentacleFlickArmed = true;
-          f.tentacleFlickDir = Math.floor(since / 0.7) % 2 ? 1 : -1;
-          f.tentacleFlickTimer = flickCycle < 0.34 ? 0.34 - flickCycle : 0;
+          if (e.id === 'hentopius') {
+            // Flick loop: armed (the tentacle wheel whirls around him), then the live C-curve sweep,
+            // then its ink smear, then a beat of rest
+            const armedSec = 0.9;
+            const cycleLen = armedSec + FLICK_TUNING.activeSec + FLICK_TUNING.inkSmearSec + 0.15;
+            const loopAt = since % cycleLen;
+            const flickCycle = loopAt - armedSec;
+            if (flickCycle < 0) {
+              state.skillEntities.push({
+                id: 2,
+                skillId: 'flick_armed',
+                ownerId: team,
+                slot: 'W',
+                position: { x: f.x, y: f.y, z: f.z },
+                velocity: { x: 0, y: 0, z: 0 },
+                facing: { x: 0, z: f.facingZ },
+                angle: facingAngle,
+                hitbox: { kind: 'circle', radius: 0 },
+                anchor: { mode: 'attachedToOwner', followFacing: true },
+                tags: [],
+                state: 'active',
+                elapsed: loopAt,
+                duration: Infinity,
+                cancelled: false,
+                links: { linkedEntityId: null },
+                hitTargetIds: [],
+                data: {},
+              });
+            } else if (flickCycle < FLICK_TUNING.activeSec + FLICK_TUNING.inkSmearSec) {
+              const live = flickCycle <= FLICK_TUNING.activeSec;
+              if (live) state.fighterHooks[team].pose = 'block';
+              const offset = FLICK_TUNING.offsetDistance;
+              const flickSnap: SkillEntitySnapshot = {
+                id: 1,
+                skillId: 'flick',
+                ownerId: team,
+                slot: 'W',
+                position: { x: f.x, y: f.y, z: f.z + f.facingZ * offset },
+                velocity: { x: 0, y: 0, z: 0 },
+                facing: { x: 0, z: f.facingZ },
+                angle: facingAngle,
+                hitbox: createFlickCrescentHitbox(),
+                anchor: { mode: 'offsetFromOwner', offsetDistance: offset, followFacing: true },
+                tags: live ? ['reflector'] : [],
+                state: live ? 'active' : 'fading',
+                elapsed: flickCycle,
+                duration: FLICK_TUNING.activeSec + FLICK_TUNING.inkSmearSec,
+                cancelled: false,
+                links: { linkedEntityId: null },
+                hitTargetIds: [],
+                data: { flickDir: 1 },
+              };
+              state.skillEntities.push(flickSnap);
+            }
+          }
           f.sunrayTimer = half - since;
           f.sunrayX = e.x + Math.sin(t * 2.2) * 3;
           f.ultCooldown = f.ultMaxCooldown - since;
           // Witch Ritual: runes, float, hand-seal, pulsing on each drain tick
-          f.witchChanneling = true;
-          f.witchTickTimer = since % WITCH_RITUAL_DRAIN_SEC;
-          f.witchBrewActive = true;
+          f.witchRitualActive = true;
+          f.witchRitualX = f.x;
+          f.witchRitualZ = f.z;
+          f.witchRitualTime = WITCH_RITUAL_DURATION_SEC;
+          f.witchTickTimer = (since + witchRitualEntryClock()) % WITCH_RITUAL_DRAIN_SEC;
+          if (e.id === 'skelly_belly') {
+            f.skellyRequiem = true;
+            f.skellyRequiemTime = since;
+            skull.active = since < 0.45;
+            skull.x = e.x - 0.55;
+            skull.z = f.facingZ * 0.7;
+            skull.age = since;
+            skull.state = 'skull';
+            skull.transitionTimer = 0;
+            skull.burnTimer = 0;
+            skeleton.active = since >= 0.45;
+            skeleton.x = e.x - 0.55 + (since - 0.45) * 0.35;
+            skeleton.z = f.facingZ * (0.7 + (since - 0.45) * 1.1);
+            skeleton.dirX = 0.25;
+            skeleton.dirZ = f.facingZ;
+            skeleton.age = Math.max(0, since - 0.45);
+            skeleton.revived = true;
+          }
           // Boar Rage: the shield drains 20 -> 0 across the pose (no dash on the turntable)
           f.boarRageTimer = Math.max(0.01, half - since);
           f.boarRageShield = BOAR_RAGE_SHIELD * Math.max(0, 1 - since / half);
@@ -239,9 +444,19 @@ export function Showcase() {
           <WarriorRig key={`${e.id}-${team}`} warriorId={e.id} simulation={e.sim} team={team} />
         ))}
         {entries
+          .filter((e) => e.id === 'gods_knight' || e.id === 'hentopius')
+          .map((e) => (
+            <SkillEntityLayer key={`skill-entity-${e.id}-${team}`} simulation={e.sim} />
+          ))}
+        {entries
           .filter((e) => e.id === 'witch')
           .map((e) => (
-            <WinionLayer key={`winion-${team}`} simulation={e.sim} teams={[team]} />
+            <WinionLayer key={`winion-${team}`} simulation={e.sim} owners={[team]} />
+          ))}
+        {entries
+          .filter((e) => e.id === 'skelly_belly')
+          .map((e) => (
+            <SkellyLayer key={`skelly-${team}`} simulation={e.sim} owners={[team]} />
           ))}
         <OrbitControls target={[0, single ? 0.8 : 0.9, 0]} enableDamping makeDefault />
       </Canvas>

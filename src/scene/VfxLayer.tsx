@@ -1,10 +1,18 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Color, type Mesh, type MeshStandardMaterial } from 'three';
 import { getTeamPalette } from '../engine/constants';
 import type { Team } from '../engine/types';
+import { BOAR_MUD_PUDDLE_RADIUS } from '../engine/warriors/constants/boar_skills';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
+import { DeathmatchQuakeVfx } from './DeathmatchQuakeVfx';
+import { InkSplatterVfx } from './InkSplatterVfx';
+import { clearInkHits, inkSplatterBurstMetrics } from './inkVisuals';
+import { matchRestarted } from './matchRestart';
+import { QuickStepBlinks } from './QuickStepBlinks';
+import { QuickStepWaves } from './QuickStepWaves';
+import { REQUIEM_BOOST_COLOR, REQUIEM_BOOST_HOT_COLOR } from './requiemBoostVisuals';
 
 const RING_POOL_SIZE = 18;
 const SPARK_POOL_SIZE = 64;
@@ -78,6 +86,7 @@ export function VfxLayer({ session }: { session: GameSession }) {
   const ringCursorRef = useRef(0);
   const sparkCursorRef = useRef(0);
   const puffCursorRef = useRef(0);
+  const lastTickRef = useRef(0);
 
   const ringsRef = useRef<RingSlot[]>(
     Array.from({ length: RING_POOL_SIZE }, () => ({
@@ -220,6 +229,19 @@ export function VfxLayer({ session }: { session: GameSession }) {
 
     return session.subscribeEvents((events) => {
       const lessAnim = gameSettings.getSnapshot().lessAnimation;
+      let matchEnds = false;
+      for (let i = 0; i < events.length; i++) {
+        if (events[i].type === 'ko') {
+          matchEnds = true;
+          break;
+        }
+      }
+      let heavenBursts = 0;
+      let zapBursts = 0;
+      let boneBreakBursts = 0;
+      let skelDeathBursts = 0;
+      let winionDeathBursts = 0;
+      const maxHeavenBursts = matchEnds ? 2 : 3;
 
       for (const ev of events) {
         switch (ev.type) {
@@ -276,10 +298,78 @@ export function VfxLayer({ session }: { session: GameSession }) {
             break;
           }
 
+          case 'yarn_lob': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.45, 1.8, 0.28, '#fde047');
+            if (!lessAnim) spawnSparks(ev.x, 0.55, ev.z, 6, 0.45, 1.1, 1.6, 0.08, 0.42, ['#fef08a', '#facc15', '#eab308']);
+            break;
+          }
+
+          case 'mud_puddle': {
+            // The boulder bursts into its Mud Puddle (MudPuddleLayer draws the puddle and the broken mud)
+            spawnRing('dust', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.35, BOAR_MUD_PUDDLE_RADIUS, 0.22, '#ffd2a8');
+            spawnRing('hit', ev.x, 0.6, ev.z, 0.3, 1.1, 0.16, '#ffe6c9');
+            if (!lessAnim) spawnDustPuffs(ev.x, ev.z, 5, 2.2);
+            break;
+          }
+
+          case 'burnt_orb_shatter': {
+            if (ev.fused) {
+              // Fused Orb: a white-gold burst through a wider molten ring, more and faster splinters
+              spawnRing('hit', ev.x, 0.62, ev.z, 0.24, 1.6, 0.2, '#fff3c4');
+              spawnRing('hit', ev.x, 0.6, ev.z, 0.3, 1.25, 0.26, '#ff8a1f');
+              spawnRing('dust', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.22, 1.05, 0.2, '#24131f');
+              if (!lessAnim) {
+                spawnSparks(ev.x, 0.62, ev.z, 15, 2.2, 5.0, 2.6, 0.09, 0.38, ['#ffffff', '#ffdf85', '#ff8a1f', '#24131f']);
+                spawnDustPuffs(ev.x + ev.dirX * 0.2, ev.z + ev.dirZ * 0.2, 4, 1.8);
+              }
+              break;
+            }
+            // Burnt Solar Orb cracks apart on impact into molten volcanic shards (NO floor puddle)
+            spawnRing('hit', ev.x, 0.62, ev.z, 0.24, 1.25, 0.18, '#ff7a1a');
+            spawnRing('dust', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.22, 0.95, 0.2, '#4a3832');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.62, ev.z, 10, 1.8, 4.2, 2.4, 0.08, 0.34, ['#ffb347', '#ff5a14', '#dc2626', '#2b1814']);
+              spawnDustPuffs(ev.x + ev.dirX * 0.2, ev.z + ev.dirZ * 0.2, 4, 1.8);
+            }
+            break;
+          }
+
+          case 'yarn_patch': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.016, ev.z, 0.45, 2.2, 0.34, '#facc15');
+            spawnRing('dust', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.35, 1.6, 0.28, '#f59e0b');
+            if (!lessAnim) spawnSparks(ev.x, 0.35, ev.z, 10, 0.8, 1.8, 2.1, 0.09, 0.5, ['#fef08a', '#facc15', '#eab308', '#f59e0b']);
+            break;
+          }
+
           case 'dodge': {
+            // Quick Step's blink is drawn off its own 'quick_step' event (and QuickStepBlinks)
+            if (ev.by === 'quick_step') break;
             // Golden + cyan halo flash around the airborne fighter's floor shadow
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.005, ev.z, 0.65, 2.15, 0.34, '#fde047');
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 1.7, 0.26, '#38bdf8');
+            break;
+          }
+
+          case 'quick_step': {
+            // Quick Step: a blue-white scorch where he vanished, a white-gold flash where he lands
+            // (the lightning streak between and his afterimage are QuickStepBlinks', the shockwave rolling
+            // out from there QuickStepWaves': no other ring on the floor to mistake for its reach)
+            spawnRing('dodge', ev.fromX, FLOOR_RING_Y + 0.01, ev.z, 0.45, 1.6, 0.3, '#7dd3fc');
+            spawnRing('hit', ev.toX, HIT_FLASH_Y, ev.z, 0.3, 1.5, 0.22, '#ffffff');
+            if (!lessAnim) {
+              spawnSparks(ev.fromX, HIT_FLASH_Y, ev.z, 6, 1.2, 2.6, 0.6, 0.07, 0.3, ['#ffffff', '#bae6fd']);
+              spawnSparks(ev.toX, HIT_FLASH_Y, ev.z, 9, 2.0, 4.0, 1.2, 0.08, 0.3, ['#ffffff', '#fde047', '#bae6fd']);
+            }
+            break;
+          }
+
+          case 'quick_step_zap': {
+            // His landing shockwave fried a skeleton: a pop of white-blue where it stood (QuickStepWaves
+            // draws the arcs)
+            if (zapBursts >= 3) break;
+            zapBursts++;
+            spawnRing('hit', ev.x, 0.55, ev.z, 0.2, 1.15, 0.2, '#bae6fd');
+            if (!lessAnim) spawnSparks(ev.x, 0.5, ev.z, 8, 1.6, 3.4, 2.6, 0.08, 0.32, ['#ffffff', '#7dd3fc', '#fde047']);
             break;
           }
 
@@ -302,20 +392,41 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'skill': {
-            if (ev.skillId === 'solar_wind') {
+            if (ev.skillId === 'quick_step') {
+              // Quick Step armed: a faint blue-white crackle settles around Fastboy
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.45, 1.5, 0.3, '#bae6fd');
+            } else if (ev.skillId === 'solar_wind') {
               // Solar Wind armed: a soft golden swirl settles around Sun
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.5, 1.9, 0.36, '#ffe9a3');
               if (!lessAnim) {
                 spawnSparks(ev.x, 0.9, ev.z, 8, 1.6, 2.8, 2.2, 0.1, 0.4, ['#fff7cc', '#ffe066', '#ffffff']);
               }
             } else if (ev.skillId === 'witch_ritual') {
-              // Ritual circle flares as Witch starts her Ritual
+              // The Cursed Ritual Circle flares into place.
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.8, 0.4, '#4ade80');
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.015, ev.z, 0.3, 1.4, 0.34, '#a855f7');
               if (!lessAnim) spawnSparks(ev.x, 0.7, ev.z, 8, 0.8, 1.8, 2.6, 0.1, 0.5, ['#86efac', '#c084fc', '#f0abfc']);
+            } else if (ev.skillId === 'flick_armed') {
+              // Flick armed: a coiled cyan ink ring settles around Hentopius
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.3, 0.3, '#22d3ee');
+              if (!lessAnim) spawnSparks(ev.x, 0.8, ev.z, 5, 1.0, 2.0, 2.2, 0.08, 0.32, ['#67e8f9', '#1e293b']);
+            } else if (ev.skillId === 'soul_siphon_armed') {
+              // Soul Siphon armed: a hungry rose ring licks out around Demzo
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.4, 0.3, '#fb7185');
+              if (!lessAnim) spawnSparks(ev.x, 0.8, ev.z, 5, 1.0, 2.0, 2.2, 0.08, 0.32, ['#fda4af', '#4c0519']);
             } else if (ev.skillId === 'divine_aegis') {
               spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.4, 1.6, 0.3, '#ffd54a');
               if (!lessAnim) spawnSparks(ev.x, 0.9, ev.z, 6, 1.4, 2.6, 2.4, 0.1, 0.36, ['#ffe066', '#ffffff']);
+            } else if (ev.skillId === 'skelly_requiem') {
+              // Aura farming starts: a violet & gold shockwave and sparks blown upward
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.45, 2.1, 0.42, '#a855f7');
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.015, ev.z, 0.3, 1.5, 0.34, '#fbbf24');
+              if (!lessAnim) {
+                spawnSparks(ev.x, 0.85, ev.z, 12, 0.7, 1.8, 4.2, 0.1, 0.55, ['#fde68a', '#c084fc', '#fbbf24', '#7c3aed']);
+              }
+            } else if (ev.skillId === 'skelly_requiem_empty') {
+              // ...for nobody: a sad little grey puff
+              if (!lessAnim) spawnSparks(ev.x, 1.55, ev.z, 5, 0.2, 0.6, 0.4, 0.09, 0.7, ['#94a3b8', '#cbd5e1', '#64748b']);
             }
             break;
           }
@@ -330,10 +441,8 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'ink_stack': {
-            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.25, 1.2, 0.22, '#a855f7');
-            if (!lessAnim) {
-              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 8, 1.8, 3.6, 2.6, 0.13, 0.42, ['#2a0f3d', '#581c87', '#a855f7']);
-            }
+            const metrics = inkSplatterBurstMetrics(ev.stacks, lessAnim);
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.22, metrics.flashEndScale, 0.18, '#d946ef');
             break;
           }
 
@@ -421,7 +530,7 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'witch_heal': {
-            // Green-violet motes rise off Witch with each +1 HP
+            // Green-violet motes rise off Witch when a Winion eyeball heals her.
             spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.3, 1.0, 0.34, ev.team === 0 ? '#4ade80' : '#c084fc');
             if (!lessAnim) spawnSparks(ev.x, 0.8, ev.z, 4, 0.35, 0.9, 2.8, 0.08, 0.55, ['#86efac', '#c084fc', '#bbf7d0']);
             break;
@@ -457,6 +566,8 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'winion_death': {
+            if (winionDeathBursts >= 3) break;
+            winionDeathBursts++;
             // Took the hit for Witch: poof (the purple smoke column is drawn by WinionLayer)
             spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.25, 1.4, 0.24, '#a855f7');
             if (!lessAnim) spawnSparks(ev.x, 0.7, ev.z, 10, 1.6, 3.4, 3.2, 0.12, 0.4, ['#4c1d95', '#a855f7', '#f97316', '#1c1917']);
@@ -477,11 +588,12 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'tentacle_deflect': {
-            // Splashy parry flash: cyan for a batted projectile, gold-cyan for a shoved Sunray
-            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.35, 1.9, 0.26, '#22d3ee');
-            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 1.3, 0.2, ev.kind === 'sunray' ? '#ffd23f' : '#ffffff');
+            // Splashy inky purple/magenta flash at the exact contact point on Flick's C
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.35, 1.9, 0.26, '#d946ef');
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.2, 1.3, 0.2, ev.kind === 'sunray' ? '#ffd23f' : '#f5d0fe');
             if (!lessAnim) {
-              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 14, 3.0, 6.0, 3.6, 0.13, 0.42, ['#22d3ee', '#5ccf6a', '#a5f3fc', '#ffffff']);
+              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 14, 3.0, 6.0, 3.6, 0.13, 0.42, ['#d946ef', '#9333ea', '#f0abfc', '#ffffff']);
+              if (ev.segment) spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 5, 1.2, 2.6, 2.2, 0.08, 0.5, ['#3b0764', '#581c87', '#1e0533']);
             }
             break;
           }
@@ -526,7 +638,127 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'stun': {
-            spawnRing('hit', ev.x, 1.6, ev.z, 0.2, 1.0, 0.22, '#c4b5fd');
+            if (ev.stunned) {
+              spawnRing('hit', ev.x, 1.6, ev.z, 0.2, 1.35, 0.28, '#fde047');
+              spawnRing('hit', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.35, 1.4, 0.26, '#e879f9');
+              if (!lessAnim) {
+                spawnSparks(ev.x, 1.5, ev.z, 10, 1.6, 3.8, 3.2, 0.14, 0.34, ['#fde047', '#facc15', '#f0abfc', '#ffffff']);
+              }
+            } else {
+              spawnRing('hit', ev.x, 1.6, ev.z, 0.2, 1.0, 0.22, '#c4b5fd');
+            }
+            break;
+          }
+
+          case 'skelly_ball_land': {
+            if (ev.requiem) {
+              // A Requiem-boosted shot's spectral skeleton taking solid form where it lands: a teal flash,
+              // ivory bone glints and a little dust (no ball to burst)
+              spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.25, 1.3, 0.3, REQUIEM_BOOST_COLOR);
+              spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.2, 1.0, 0.26, '#faf4e6');
+              if (!lessAnim) {
+                spawnSparks(ev.x, 0.35, ev.z, 7, 1.0, 2.6, 3.0, 0.1, 0.38, ['#faf4e6', REQUIEM_BOOST_HOT_COLOR, REQUIEM_BOOST_COLOR]);
+                spawnDustPuffs(ev.x, ev.z, 4, 1.6);
+              }
+              break;
+            }
+            // Skeleton Ball bursts open where its knock-back lands (on the spot in a Soul Siphon, and where
+            // a Solar Wind burns it up, right after that burn's embers): golden flash + ivory bone shards + dust puffs
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.3, 1.55, 0.32, '#fde047');
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.25, 1.25, 0.3, '#faf4e6');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.35, ev.z, 9, 1.4, 3.2, 3.6, 0.12, 0.42, ['#faf4e6', '#fde047', '#dfd1b5']);
+              spawnDustPuffs(ev.x, ev.z, 6, 2.0);
+            }
+            break;
+          }
+
+          case 'requiem_shot_end': {
+            // A shot Requiem was speeding up ended: its spectral skeleton breaks free in a teal flash and
+            // a few rising wisps (a Skull Marker bounces in off a wall; a Skeleton hops back off a hit)
+            const skull = ev.outcome === 'skull';
+            spawnRing('hit', ev.x, HIT_FLASH_Y * 0.7, ev.z, 0.2, skull ? 0.9 : 1.15, 0.2, REQUIEM_BOOST_HOT_COLOR);
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.6, ev.z, skull ? 5 : 7, 0.4, 1.4, 2.6, 0.08, 0.45, [REQUIEM_BOOST_COLOR, REQUIEM_BOOST_HOT_COLOR]);
+            }
+            break;
+          }
+
+          case 'skelly_ball_shatter': {
+            // Skeleton Ball smashed on a back or side wall: a dull crack of bone splinters, no golden burst (no Skeleton)
+            spawnRing('hit', ev.x, HIT_FLASH_Y * 0.8, ev.z, 0.25, 1.2, 0.2, '#e7dcc4');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.6, ev.z, 12, 2.0, 4.4, 4.0, 0.1, 0.36, ['#faf4e6', '#dfd1b5', '#a8906f']);
+              spawnDustPuffs(ev.x, ev.z, 4, 1.6);
+            }
+            break;
+          }
+
+          case 'bone_wall_up': {
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.45, 2.05, 0.32, '#f3ead7');
+            if (!lessAnim) {
+              spawnDustPuffs(ev.x, ev.z, 7, 2.5);
+              spawnSparks(ev.x, 0.4, ev.z, 8, 1.2, 2.8, 3.2, 0.11, 0.38, ['#faf4e6', '#a8906f', '#fde68a']);
+            }
+            break;
+          }
+
+          case 'bone_wall_hit': {
+            spawnRing('hit', ev.x, HIT_FLASH_Y * 0.85, ev.z, 0.3, 1.65, 0.24, '#fef3c7');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.8, ev.z, 11, 2.2, 4.8, 3.8, 0.13, 0.42, ['#faf4e6', '#dfd1b5', '#fbbf24']);
+              spawnDustPuffs(ev.x, ev.z, 4, 1.8);
+            }
+            break;
+          }
+
+          case 'bone_wall_break': {
+            if (boneBreakBursts >= 2) break;
+            boneBreakBursts++;
+            spawnRing('hit', ev.x, HIT_FLASH_Y * 0.8, ev.z, 0.35, 1.9, 0.28, '#fde68a');
+            spawnRing('dust', ev.x, FLOOR_RING_Y, ev.z, 0.4, 1.8, 0.34, '#e5d8be');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.7, ev.z, 14, 2.4, 5.2, 4.2, 0.14, 0.48, ['#faf4e6', '#dfd1b5', '#a8906f', '#fde047']);
+              spawnDustPuffs(ev.x, ev.z, 6, 2.4);
+            }
+            break;
+          }
+
+          case 'skeleton_death': {
+            if (skelDeathBursts >= 3) break;
+            skelDeathBursts++;
+            spawnRing('dust', ev.x, FLOOR_RING_Y + 0.01, ev.z, 0.2, 0.95, 0.34, '#a8906f');
+            if (!lessAnim) {
+              spawnDustPuffs(ev.x, ev.z, 5, 1.55);
+              spawnSparks(ev.x, 0.4, ev.z, 5, 1.0, 2.3, 2.4, 0.09, 0.34, ['#faf4e6', '#a8906f', '#dfd1b5']);
+            }
+            break;
+          }
+
+          case 'skull_cremated': {
+            spawnRing('hit', ev.x, 0.35, ev.z, 0.18, 1.15, 0.28, '#f97316');
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.22, 1.25, 0.38, '#dc2626');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.35, ev.z, 9, 0.8, 2.2, 3.4, 0.09, 0.5, ['#dc2626', '#f97316', '#fb923c', '#3f3a36']);
+            }
+            break;
+          }
+
+          case 'requiem_revive': {
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.25, 1.45, 0.36, '#c084fc');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.5, ev.z, 9, 0.9, 2.2, 3.4, 0.11, 0.45, ['#e879f9', '#c084fc', '#fde047']);
+            }
+            break;
+          }
+
+          case 'heaven_ascension': {
+            if (heavenBursts >= maxHeavenBursts) break;
+            heavenBursts++;
+            spawnRing('dodge', ev.x, FLOOR_RING_Y + 0.012, ev.z, 0.28, 1.35, 0.45, '#fef08a');
+            if (!lessAnim) {
+              spawnSparks(ev.x, 0.75, ev.z, 8, 0.5, 1.4, 3.6, 0.1, 0.6, ['#fef9c3', '#fde047', '#ffffff']);
+            }
             break;
           }
 
@@ -562,6 +794,27 @@ export function VfxLayer({ session }: { session: GameSession }) {
   useFrame(({ camera }, delta) => {
     const dt = Math.min(delta, 0.05);
     const lessAnim = gameSettings.getSnapshot().lessAnimation;
+    const tick = session.simulation.getState().tick;
+    const restarted = matchRestarted(lastTickRef.current, tick) || (tick === 0 && lastTickRef.current > 0);
+    lastTickRef.current = tick;
+    if (restarted) {
+      for (let i = 0; i < RING_POOL_SIZE; i++) {
+        ringsRef.current[i].active = false;
+        const m = ringMeshRefs.current[i];
+        if (m) m.visible = false;
+      }
+      for (let i = 0; i < SPARK_POOL_SIZE; i++) {
+        sparksRef.current[i].active = false;
+        const m = sparkMeshRefs.current[i];
+        if (m) m.visible = false;
+      }
+      for (let i = 0; i < PUFF_POOL_SIZE; i++) {
+        puffsRef.current[i].active = false;
+        const m = puffMeshRefs.current[i];
+        if (m) m.visible = false;
+      }
+      clearInkHits(session.simulation);
+    }
 
     // 1. Expanding impact flashes (billboarded) and floor rings
     for (let i = 0; i < RING_POOL_SIZE; i++) {
@@ -675,8 +928,16 @@ export function VfxLayer({ session }: { session: GameSession }) {
     }
   });
 
+  const roster = useSyncExternalStore(session.subscribeRoster, session.getMatchRoster);
+  const hasFastboy = roster.includes('fastboy');
+  const hasHentopius = roster.includes('hentopius');
+
   return (
     <group name="pooled-vfx-layer">
+      <DeathmatchQuakeVfx session={session} />
+      {hasFastboy && <QuickStepBlinks session={session} />}
+      {hasHentopius && <InkSplatterVfx session={session} />}
+      <QuickStepWaves session={session} />
       {Array.from({ length: RING_POOL_SIZE }).map((_, idx) => (
         <mesh
           key={`vfx-ring-${idx}`}

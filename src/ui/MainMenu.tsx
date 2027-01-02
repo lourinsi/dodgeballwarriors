@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { soundManager } from '../audio/soundManager';
 import type { GameSession } from '../game/session';
 import { GAME_VERSION } from '../game/version';
@@ -6,6 +6,7 @@ import type { OnlineSession } from '../net/onlineSession';
 import { GameplayModeToggle, SettingsButton, blurOnClick } from './controls';
 import { PvpCrest, SoloCrest } from './ModeCrests';
 import { TitleLogo } from './TitleLogo';
+import { useBackHandler } from './useBackHandler';
 
 type ModeBranch = 'solo' | 'pvp';
 
@@ -23,18 +24,12 @@ export function MainMenu({ session, online }: { session: GameSession; online: On
   const { onlineCount } = useSyncExternalStore(online.subscribe, online.getView);
   const [branch, setBranch] = useState<ModeBranch | null>(null);
 
-  useEffect(() => {
-    if (!branch) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setBranch(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [branch]);
+  useBackHandler(branch !== null, () => setBranch(null));
 
   const startOffline = (mode: 'solo' | 'aivai' | 'local2p') => {
     soundManager.playUiClick();
     session.input.setMatchMode(mode);
+    session.input.alignSlotControllersToMode(mode);
     setBranch(null);
     session.goToSelect();
   };
@@ -75,7 +70,7 @@ export function MainMenu({ session, online }: { session: GameSession; online: On
         </div>
         {/* <ControlModeToggle session={session} showLabel={false} /> */}
         <GameplayModeToggle session={session} />
-        <SettingsButton size="md" />
+        <SettingsButton size="md" session={session} />
       </div>
 
       {/* Title logo */}

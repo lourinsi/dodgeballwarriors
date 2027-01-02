@@ -18,8 +18,10 @@ export class PredictionHistory {
     this.count = 0;
   }
 
+  /** Samples come in time order: one stamped before the newest (clock jitter) counts as taken with it */
   public record(timeMs: number, x: number): void {
-    this.times[this.head] = timeMs;
+    const newest = this.count > 0 ? this.times[(this.head - 1 + CAPACITY) % CAPACITY] : timeMs;
+    this.times[this.head] = Math.max(timeMs, newest);
     this.xs[this.head] = x;
     this.head = (this.head + 1) % CAPACITY;
     if (this.count < CAPACITY) this.count += 1;

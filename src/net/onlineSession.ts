@@ -13,11 +13,14 @@ import { isMatchPhase, type GameSession, type MatchNetLink, type WarriorRoster }
 import { NET_CONFIG } from './config';
 import { PredictionHistory } from './prediction';
 import {
+  CONTROL_RESEND_MS,
   DISCONNECT_TIMEOUT_MS,
+  HEARTBEAT_GAP_MS,
   INPUT_KEEPALIVE_MS,
   INPUT_MIN_INTERVAL_MS,
   JOIN_RETRY_MS,
   JOIN_TIMEOUT_MS,
+  KEYFRAME_REQUEST_MS,
   NET_PROTOCOL_VERSION,
   ONLINE_PRESENCE_TOPIC,
   PING_INTERVAL_MS,
@@ -37,6 +40,7 @@ import {
   isValidRoomCode,
   normalizeRoomCode,
   roomTopic,
+  type ControlKind,
   type JoinRejectReason,
   type LeaveReason,
   type NetMessage,
@@ -154,19 +158,6 @@ function isGameplayMode(value: unknown): value is GameplayMode {
   return value === 'standard' || value === 'classic';
 }
 
-function isPlausibleSnapshot(s: NetMatchSnapshot): boolean {
-  return (
-    Array.isArray(s.fighters) &&
-    s.fighters.length === 2 &&
-    isWarriorId(s.fighters[0]?.warriorId) &&
-    isWarriorId(s.fighters[1]?.warriorId) &&
-    Array.isArray(s.projectiles) &&
-    Array.isArray(s.winions) &&
-    Array.isArray(s.impacts) &&
-    Array.isArray(s.lastInputs)
-  );
-}
-
 /**
  * Live 1v1 online multiplayer over Supabase Realtime (Broadcast + Presence):
  * Quick Match and private room codes, synchronized Warrior Select, host-authoritative
@@ -188,12 +179,17 @@ export class OnlineSession implements MatchNetLink {
   private roomChannel: NetChannel | null = null;
   private lobbyChannel: NetChannel | null = null;
   private presenceChannel: NetChannel | null = null;
-  private presenceDisposed = false;
+  /** Bumped whenever the global presence starts or stops: a join still under way for an older one closes itself */
+  private presenceGen = 0;
+  /** The app wants to be counted online (it comes back after the browser restores a frozen page) */
+  private presenceWanted = false;
   private opponentId: string | null = null;
   /** Host: accepting a join request (private room open / Quick Match handshake) */
   private hostOpen = false;
   /** Quick Match host: only this peer may join */
   private expectedGuest: string | null = null;
+  /** Quick Match guest: only this peer's accept counts */
+  private expectedHost: string | null = null;
   private joinWaiter: ((result: 'accepted' | JoinRejectReason) => void) | null = null;
   private guestWaiter: (() => void) | null = null;
   private qmJoinedAt = 0;
@@ -204,6 +200,8 @@ export class OnlineSession implements MatchNetLink {
 
   // ---- match
   private matchNo = 0;
+  /** Host: the last screen change the guest has not acknowledged yet (sent again until it does) */
+  private pendingControl: { kind: ControlKind; matchNo: number; message: NetMessage; sentAt: number } | null = null;
 
   // ---- host
   private readonly remoteInput: PlayerInput = createEmptyPlayerInput();
@@ -216,12 +214,15 @@ export class OnlineSession implements MatchNetLink {
   private snapshotClock = 0;
   private endedClock = 0;
   private lastHostPhase: MatchPhase | null = null;
+  /** The guest asked for a full snapshot: the next frame carries it, even after the stream wound down */
+  private keyframeAsked = false;
 
   // ---- guest
   private readonly decoder = new SnapshotDecoder();
   private pendingSnapshot: NetMatchSnapshot | null = null;
   private pendingEvents: SimEvent[] = [];
   private lastSnapshotAt = 0;
+  private keyframeAskedAt = 0;
   private inputSeq = 0;
   private lastSentInput: PlayerInput | null = null;
   private lastInputSentAt = 0;
@@ -233,6 +234,7 @@ export class OnlineSession implements MatchNetLink {
 
   // ---- link health
   private heartbeatTimer: number | null = null;
+  private lastHeartbeatAt = 0;
   private lastPingAt = 0;
   private lastHeardAt = 0;
   private rttMs: number | null = null;
@@ -241,15 +243,43 @@ export class OnlineSession implements MatchNetLink {
 
   constructor(session: GameSession) {
     this.session = session;
-    session.subscribeRoster(this.onRosterChange);
-    if (typeof window !== 'undefined') {
-      // Closing / reloading the tab tells the rival right away
-      window.addEventListener('pagehide', () => {
-        this.teardown();
-        this.stopGlobalPresence();
-      });
-      document.addEventListener('visibilitychange', this.onVisibilityChange);
-    }
+  }
+
+  /** Follows the roster and the page's life while the app is up; returns the undo, which also leaves any room */
+  public attach(): () => void {
+    const unsubscribeRoster = this.session.subscribeRoster(this.onRosterChange);
+    window.addEventListener('pagehide', this.onPageHide);
+    window.addEventListener('pageshow', this.onPageShow);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    return () => {
+      unsubscribeRoster();
+      window.removeEventListener('pagehide', this.onPageHide);
+      window.removeEventListener('pageshow', this.onPageShow);
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+      if (this.view.status !== 'idle') this.closeRoom();
+    };
+  }
+
+  /** Closing / reloading the tab tells the rival right away */
+  private readonly onPageHide = (): void => {
+    this.teardown();
+    this.closeGlobalPresence();
+  };
+
+  /** The browser brought the frozen page back: its room is gone (onPageHide left it), its presence returns */
+  private readonly onPageShow = (event: PageTransitionEvent): void => {
+    if (!event.persisted) return;
+    if (this.view.status !== 'idle') this.closeRoom('Disconnected while the page was in the background');
+    if (this.presenceWanted) void this.joinGlobalPresence();
+  };
+
+  /** Drops the room and, from Warrior Select or a match, falls back to the lobby */
+  private closeRoom(error: string | null = null): void {
+    this.teardown();
+    this.resetView({ error });
+    if (!this.session.isOnline()) return;
+    this.session.exitOnline();
+    this.session.goToLobby();
   }
 
   // ================================================================ store
@@ -283,25 +313,27 @@ export class OnlineSession implements MatchNetLink {
 
   /** Connects to the lightweight global presence channel to track total players online */
   public startGlobalPresence(): () => void {
-    this.presenceDisposed = false;
+    this.presenceWanted = true;
     void this.joinGlobalPresence();
-    return () => this.stopGlobalPresence();
+    return () => {
+      this.presenceWanted = false;
+      this.closeGlobalPresence();
+    };
   }
 
   private async joinGlobalPresence(): Promise<void> {
-    if (this.presenceChannel || this.presenceDisposed) return;
+    this.closeGlobalPresence();
+    const gen = this.presenceGen;
     try {
       const transport = await getTransport();
-      if (this.presenceDisposed || this.presenceChannel) return;
+      if (gen !== this.presenceGen) return;
       const channel = await transport.join(ONLINE_PRESENCE_TOPIC, this.peerId, {
         onMessage: () => {},
         onPresence: (peers) => {
-          if (!this.presenceDisposed) {
-            this.update({ onlineCount: Math.max(1, peers.length) });
-          }
+          if (gen === this.presenceGen) this.update({ onlineCount: Math.max(1, peers.length) });
         },
       });
-      if (this.presenceDisposed) {
+      if (gen !== this.presenceGen) {
         channel.close();
         return;
       }
@@ -312,8 +344,8 @@ export class OnlineSession implements MatchNetLink {
     }
   }
 
-  private stopGlobalPresence(): void {
-    this.presenceDisposed = true;
+  private closeGlobalPresence(): void {
+    this.presenceGen += 1;
     this.presenceChannel?.close();
     this.presenceChannel = null;
   }
@@ -456,7 +488,7 @@ export class OnlineSession implements MatchNetLink {
     if (!this.isLive() || this.view.role !== 'host' || this.view.combatMode === mode) return;
     if (this.session.getFlow().phase !== 'select') return;
     this.session.input.setGameplayMode(mode, false);
-    this.update({ combatMode: mode, localReady: false });
+    this.update({ combatMode: mode, localReady: false, opponentReady: false });
     this.sendSelectUpdate();
   };
 
@@ -466,11 +498,10 @@ export class OnlineSession implements MatchNetLink {
     const ready = !this.view.localRematch;
     if (ready && this.view.localReturnSelect) {
       this.update({ localRematch: true, localReturnSelect: false });
-      this.send({ type: 'select_vote', from: this.peerId, ready: false });
     } else {
       this.update({ localRematch: ready });
     }
-    this.send({ type: 'rematch_vote', from: this.peerId, ready });
+    this.sendVotes();
     this.maybeRematch();
   };
 
@@ -480,13 +511,20 @@ export class OnlineSession implements MatchNetLink {
     const ready = !this.view.localReturnSelect;
     if (ready && this.view.localRematch) {
       this.update({ localReturnSelect: true, localRematch: false });
-      this.send({ type: 'rematch_vote', from: this.peerId, ready: false });
     } else {
       this.update({ localReturnSelect: ready });
     }
-    this.send({ type: 'select_vote', from: this.peerId, ready });
+    this.sendVotes();
     this.maybeReturnToSelect();
   };
+
+  /** Both post-match votes as they stand, the withdrawn one first (at most one is on) */
+  private sendVotes(): void {
+    const { localRematch, localReturnSelect } = this.view;
+    const rematch: NetMessage = { type: 'rematch_vote', from: this.peerId, matchNo: this.matchNo, ready: localRematch };
+    const select: NetMessage = { type: 'select_vote', from: this.peerId, matchNo: this.matchNo, ready: localReturnSelect };
+    for (const vote of localRematch ? [select, rematch] : [rematch, select]) this.send(vote);
+  }
 
   // ================================================================ MatchNetLink
 
@@ -528,15 +566,19 @@ export class OnlineSession implements MatchNetLink {
 
     const phaseChanged = phase !== this.lastHostPhase;
     this.lastHostPhase = phase;
+    // A new phase, or a guest that lost a frame: a full snapshot at once
+    const full = phaseChanged || this.keyframeAsked;
+    this.keyframeAsked = false;
     if (phase === 'ended') {
       this.endedClock = phaseChanged ? 0 : this.endedClock + deltaSec;
-      if (!phaseChanged && this.endedClock > SNAPSHOT_ENDED_SEC) return;
+      if (!full && this.endedClock > SNAPSHOT_ENDED_SEC) return;
     }
     const interval = 1 / (phase === 'ended' ? SNAPSHOT_ENDED_HZ : SNAPSHOT_HZ);
     this.snapshotClock += deltaSec;
-    if (!phaseChanged && this.snapshotClock < interval) return;
+    if (!full && this.snapshotClock < interval) return;
     // Keep the cadence steady (carry the remainder) without bursting after a hitch
-    this.snapshotClock = phaseChanged ? 0 : Math.min(this.snapshotClock - interval, interval);
+    this.snapshotClock = full ? 0 : Math.min(this.snapshotClock - interval, interval);
+    if (full) this.encoder.forceKeyframe();
     this.send({
       type: 'snapshot',
       from: this.peerId,
@@ -579,7 +621,7 @@ export class OnlineSession implements MatchNetLink {
     if (!(changed && sinceLast >= INPUT_MIN_INTERVAL_MS) && sinceLast < INPUT_KEEPALIVE_MS) return;
 
     this.inputSeq += 1;
-    this.send({ type: 'input', from: this.peerId, seq: this.inputSeq, input: wire });
+    this.send({ type: 'input', from: this.peerId, matchNo: this.matchNo, seq: this.inputSeq, input: wire });
     this.lastSentInput = wire;
     this.lastInputSentAt = now;
     this.edgeUlt = false;
@@ -599,8 +641,8 @@ export class OnlineSession implements MatchNetLink {
     return this.history.sampleAt(performance.now() - lagMs);
   }
 
-  public recordPredictedX(x: number): void {
-    this.history.record(performance.now(), x);
+  public recordPredictedX(x: number, agoSec: number): void {
+    this.history.record(performance.now() - agoSec * 1000, x);
   }
 
   public shiftPredictedX(dx: number): void {
@@ -648,11 +690,13 @@ export class OnlineSession implements MatchNetLink {
     this.opponentId = null;
     this.hostOpen = false;
     this.expectedGuest = null;
+    this.expectedHost = null;
     this.qmHandshaking = false;
     this.opponentSeenInPresence = false;
     this.presenceMissingSince = null;
     this.lastSentWarrior = null;
     this.matchNo = 0;
+    this.pendingControl = null;
     this.rttMs = null;
     this.resetMatchStreams();
     this.session.setNetLink(null);
@@ -665,6 +709,8 @@ export class OnlineSession implements MatchNetLink {
     this.snapshotClock = 0;
     this.endedClock = 0;
     this.lastHostPhase = null;
+    this.keyframeAsked = false;
+    this.keyframeAskedAt = 0;
     this.pendingSnapshot = null;
     this.pendingEvents = [];
     this.lastSnapshotAt = performance.now();
@@ -676,6 +722,7 @@ export class OnlineSession implements MatchNetLink {
     this.latchQ = false;
     this.latchW = false;
     this.remoteTaunt = null;
+    this.inputSeq = 0;
     this.lastSentInput = null;
     this.lastInputSentAt = 0;
     this.edgeUlt = false;
@@ -752,6 +799,7 @@ export class OnlineSession implements MatchNetLink {
         channel.track(this.presence('host'));
         connected = await this.waitForGuest(gen, QUICKMATCH_HANDSHAKE_MS);
       } else {
+        this.expectedHost = partnerId;
         connected = (await this.requestJoin(gen, channel, QUICKMATCH_HANDSHAKE_MS)) === 'accepted';
       }
     } catch {
@@ -770,6 +818,7 @@ export class OnlineSession implements MatchNetLink {
     this.roomChannel = null;
     this.hostOpen = false;
     this.expectedGuest = null;
+    this.expectedHost = null;
     this.qmHandshaking = false;
     this.qmJoinedAt = Date.now();
     this.lobbyChannel?.track(this.presence('searching'));
@@ -826,10 +875,12 @@ export class OnlineSession implements MatchNetLink {
     this.opponentId = opponentId;
     this.hostOpen = false;
     this.expectedGuest = null;
+    this.expectedHost = null;
     this.opponentSeenInPresence = false;
     this.presenceMissingSince = null;
     this.lastHeardAt = performance.now();
     this.matchNo = 0;
+    this.pendingControl = null;
     this.resetMatchStreams();
     if (role === 'guest') this.roomChannel?.track(this.presence('guest'));
 
@@ -867,7 +918,9 @@ export class OnlineSession implements MatchNetLink {
       return;
     }
     if (message.type === 'join_accept' || message.type === 'join_reject') {
-      if (message.to !== this.peerId || this.view.status === 'connected') return;
+      // Only an answer to a join request still open, and in Quick Match only the paired host's
+      if (message.to !== this.peerId || this.view.status === 'connected' || !this.joinWaiter) return;
+      if (this.expectedHost !== null && message.from !== this.expectedHost) return;
       if (message.type === 'join_accept') {
         this.onConnected('guest', message.from);
         this.joinWaiter?.('accepted');
@@ -884,6 +937,7 @@ export class OnlineSession implements MatchNetLink {
 
     switch (message.type) {
       case 'select_update':
+        if (message.matchNo !== this.matchNo) return;
         this.onSelectUpdate(message.warriorId, message.ready, message.combatMode);
         break;
       case 'match_start':
@@ -891,16 +945,31 @@ export class OnlineSession implements MatchNetLink {
         if (!isWarriorId(message.hostWarrior) || !isWarriorId(message.guestWarrior) || !isGameplayMode(message.combatMode)) {
           return;
         }
-        this.applyMatchStart(message.matchNo, [message.hostWarrior, message.guestWarrior], message.combatMode);
+        if (!Number.isSafeInteger(message.matchNo)) return;
+        // One already started is only the host still waiting for the ack
+        if (message.matchNo > this.matchNo) {
+          this.applyMatchStart(message.matchNo, [message.hostWarrior, message.guestWarrior], message.combatMode);
+        }
+        this.send({ type: 'ack', from: this.peerId, kind: 'match_start', matchNo: message.matchNo });
+        break;
+      case 'ack':
+        if (this.pendingControl?.kind === message.kind && this.pendingControl.matchNo === message.matchNo) {
+          this.pendingControl = null;
+        }
         break;
       case 'input':
-        if (this.view.role !== 'host' || typeof message.seq !== 'number' || message.seq <= this.remoteInputSeq) return;
+        if (this.view.role !== 'host' || message.matchNo !== this.matchNo) return;
+        if (!Number.isSafeInteger(message.seq) || message.seq <= this.remoteInputSeq) return;
         this.onRemoteInput(message.seq, sanitizeInput(message.input));
+        break;
+      case 'keyframe_request':
+        if (this.view.role === 'host' && message.matchNo === this.matchNo) this.keyframeAsked = true;
         break;
       case 'snapshot': {
         if (this.view.role !== 'guest' || message.matchNo !== this.matchNo || !message.snapshot) return;
         const snapshot = this.decoder.decode(message.snapshot);
-        if (!snapshot || !isPlausibleSnapshot(snapshot)) return;
+        if (this.decoder.needsKeyframe) this.requestKeyframe();
+        if (!snapshot) return;
         this.pendingSnapshot = snapshot;
         this.lastSnapshotAt = performance.now();
         if (this.view.stalled) this.update({ stalled: false });
@@ -914,26 +983,31 @@ export class OnlineSession implements MatchNetLink {
         }
         break;
       case 'ping':
-        this.send({ type: 'pong', from: this.peerId, t: message.t });
+        if (Number.isFinite(message.t)) this.send({ type: 'pong', from: this.peerId, t: message.t });
         break;
       case 'pong': {
+        if (!Number.isFinite(message.t)) return;
         const sample = performance.now() - message.t;
-        if (!Number.isFinite(sample) || sample < 0 || sample > 10_000) return;
+        if (sample < 0 || sample > 10_000) return;
         this.rttMs = this.rttMs === null ? sample : this.rttMs * 0.7 + sample * 0.3;
         this.update({ pingMs: Math.round(this.rttMs) });
         break;
       }
       case 'rematch_vote':
+        if (message.matchNo !== this.matchNo) return;
         this.update({ opponentRematch: message.ready === true });
         this.maybeRematch();
         break;
       case 'select_vote':
+        if (message.matchNo !== this.matchNo) return;
         this.update({ opponentReturnSelect: message.ready === true });
         this.maybeReturnToSelect();
         break;
       case 'return_select':
         if (this.view.role !== 'guest') return;
-        this.applyReturnToSelect();
+        // As for match_start: once back in Warrior Select, only the ack goes out again
+        if (message.matchNo === this.matchNo && isMatchPhase(this.session.getFlow().phase)) this.applyReturnToSelect();
+        this.send({ type: 'ack', from: this.peerId, kind: 'return_select', matchNo: message.matchNo });
         break;
       case 'leave':
         this.markOpponentLeft(message.reason === 'forfeit' ? 'forfeit' : 'left');
@@ -982,9 +1056,11 @@ export class OnlineSession implements MatchNetLink {
 
   private onSelectUpdate(warriorId: string, ready: boolean, combatMode: GameplayMode): void {
     if (!isWarriorId(warriorId)) return;
+    // A guest's Ready only counts for the mode the room is in: one from before the host switched it is stale
+    const agreed = this.view.role !== 'host' || combatMode === this.view.combatMode;
     const patch: { -readonly [K in keyof OnlineView]?: OnlineView[K] } = {
       opponentWarrior: warriorId,
-      opponentReady: ready === true,
+      opponentReady: ready === true && agreed,
     };
     if (this.session.getFlow().phase === 'select') {
       const roster: [string, string] = [...this.session.getRoster()];
@@ -1012,6 +1088,7 @@ export class OnlineSession implements MatchNetLink {
     this.send({
       type: 'select_update',
       from: this.peerId,
+      matchNo: this.matchNo,
       warriorId,
       ready: this.view.localReady,
       combatMode: this.view.combatMode,
@@ -1049,8 +1126,22 @@ export class OnlineSession implements MatchNetLink {
     if (this.view.role !== 'host' || !this.isLive()) return;
     if (!this.view.localReturnSelect || !this.view.opponentReturnSelect) return;
     if (this.session.getFlow().phase !== 'ended') return;
-    this.send({ type: 'return_select', from: this.peerId });
+    this.sendControl('return_select', this.matchNo, { type: 'return_select', from: this.peerId, matchNo: this.matchNo });
     this.applyReturnToSelect();
+  }
+
+  /** Host: a screen change the guest must not miss (onHeartbeat sends it again until the ack) */
+  private sendControl(kind: ControlKind, matchNo: number, message: NetMessage): void {
+    this.pendingControl = { kind, matchNo, message, sentAt: performance.now() };
+    this.send(message);
+  }
+
+  /** Guest: asks for a full snapshot, at most every KEYFRAME_REQUEST_MS */
+  private requestKeyframe(): void {
+    const now = performance.now();
+    if (now - this.keyframeAskedAt < KEYFRAME_REQUEST_MS) return;
+    this.keyframeAskedAt = now;
+    this.send({ type: 'keyframe_request', from: this.peerId, matchNo: this.matchNo });
   }
 
   private applyReturnToSelect(): void {
@@ -1071,7 +1162,7 @@ export class OnlineSession implements MatchNetLink {
   private hostStartMatch(roster: WarriorRoster): void {
     const matchNo = this.matchNo + 1;
     const combatMode = this.view.combatMode;
-    this.send({
+    this.sendControl('match_start', matchNo, {
       type: 'match_start',
       from: this.peerId,
       matchNo,
@@ -1115,6 +1206,9 @@ export class OnlineSession implements MatchNetLink {
     this.stopHeartbeat();
     this.roomChannel?.close();
     this.roomChannel = null;
+    this.pendingControl = null;
+    // Nothing is left to pause: the menu overlay makes way for the disconnect dialog
+    this.session.setPaused(false);
     this.update({ opponentLeft: reason, localReady: false, opponentReady: false, stalled: false });
   }
 
@@ -1126,6 +1220,7 @@ export class OnlineSession implements MatchNetLink {
   private startHeartbeat(): void {
     this.stopHeartbeat();
     this.lastPingAt = performance.now();
+    this.lastHeartbeatAt = this.lastPingAt;
     this.heartbeatTimer = window.setInterval(this.onHeartbeat, HEARTBEAT_TICK_MS);
   }
 
@@ -1139,7 +1234,17 @@ export class OnlineSession implements MatchNetLink {
   private readonly onHeartbeat = (): void => {
     if (!this.isLive()) return;
     const now = performance.now();
-    if (now - this.lastPingAt >= PING_INTERVAL_MS) this.sendPing();
+    // The timer itself was asleep (hidden tab, laptop lid): what the rival sent meanwhile is still on its way
+    if (now - this.lastHeartbeatAt > HEARTBEAT_GAP_MS) this.refreshLinkClocks();
+    this.lastHeartbeatAt = now;
+    if (now - this.lastPingAt >= PING_INTERVAL_MS) {
+      this.sendPing();
+      this.resendState();
+    }
+    if (this.pendingControl && now - this.pendingControl.sentAt >= CONTROL_RESEND_MS) {
+      this.pendingControl.sentAt = now;
+      this.send(this.pendingControl.message);
+    }
     if (now - this.lastHeardAt > DISCONNECT_TIMEOUT_MS) {
       this.markOpponentLeft('timeout');
       return;
@@ -1157,13 +1262,30 @@ export class OnlineSession implements MatchNetLink {
       const phase = this.session.getFlow().phase;
       const stalled = (phase === 'countdown' || phase === 'playing') && now - this.lastSnapshotAt > UNSTABLE_LINK_MS;
       if (stalled !== this.view.stalled) this.update({ stalled });
+      // Nothing at all for a while: the last frames (the final KO included) may be the lost ones
+      if (stalled) this.requestKeyframe();
     }
   };
+
+  /** Picks, Ready and votes go out again with every ping: whichever message got lost, both sides agree soon */
+  private resendState(): void {
+    const { phase } = this.session.getFlow();
+    if (phase === 'select') this.sendSelectUpdate();
+    else if (phase === 'ended') this.sendVotes();
+  }
+
+  /** Back from sleep: silence counts from now on (for the rival, the snapshots and the presence list alike) */
+  private refreshLinkClocks(): void {
+    const now = performance.now();
+    this.lastHeardAt = now;
+    this.lastSnapshotAt = now;
+    if (this.presenceMissingSince !== null) this.presenceMissingSince = now;
+  }
 
   /** Back from a hidden tab: give the rival a fresh grace period and drop stale events */
   private readonly onVisibilityChange = (): void => {
     if (document.hidden) return;
-    this.lastHeardAt = performance.now();
+    this.refreshLinkClocks();
     this.pendingEvents = [];
   };
 }

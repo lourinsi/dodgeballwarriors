@@ -15,9 +15,15 @@ export function CountdownCallout({ session }: { session: GameSession }) {
       const el = elRef.current;
       if (!el) return;
       for (const ev of events) {
-        if (ev.type !== 'countdown') continue;
-        el.textContent = ev.count > 0 ? String(ev.count) : 'FIGHT!';
-        el.dataset.beat = ev.count > 0 ? 'number' : 'fight';
+        if (ev.type === 'countdown') {
+          el.textContent = ev.count > 0 ? String(ev.count) : 'FIGHT!';
+          el.dataset.beat = ev.count > 0 ? 'number' : 'fight';
+        } else if (ev.type === 'deathmatch_start') {
+          el.textContent = 'DEATHMATCH!';
+          el.dataset.beat = 'deathmatch';
+        } else {
+          continue;
+        }
         el.dataset.calm = gameSettings.getSnapshot().lessAnimation ? '1' : '0';
         el.classList.remove('is-playing');
         void el.offsetWidth;

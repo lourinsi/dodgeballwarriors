@@ -22,6 +22,7 @@ export type SoundCueId =
   | 'block'
   | 'hide_on'
   | 'hide_off'
+  | 'mud_puddle'
   | 'boar_hurt'
   | 'boar_taunt'
   | 'boar_poop'
@@ -35,10 +36,15 @@ export type SoundCueId =
   | 'ink_spit'
   | 'ink_splat'
   | 'tentacle_launch'
+  | 'tentacle_flick'
   | 'fastboy_hurt'
   | 'fastboy_taunt'
   | 'sonic_boom'
-  | 'homing_launch'
+  | 'fastboy_fast'
+  // | 'homing_launch' (Homing Ball retired (archived in skillBank.ts))
+  | 'quick_step_arm'
+  | 'quick_step'
+  | 'quick_step_zap'
   | 'stun'
   | 'demzo_hurt'
   | 'demzo_taunt'
@@ -50,7 +56,7 @@ export type SoundCueId =
   | 'gk_taunt'
   | 'gk_sword_throw'
   | 'gk_sword_stuck'
-  | 'gk_aegis_up'
+  | 'gk_parry_voice'
   | 'shield_deflect'
   | 'gods_hand_call'
   | 'gods_hand_warning'
@@ -68,6 +74,20 @@ export type SoundCueId =
   | 'witch_regen_voice'
   | 'witch_heal_tick'
   | 'witch_regen_stop'
+  | 'skelly_hurt'
+  | 'skelly_taunt'
+  | 'skelly_ball_throw'
+  | 'skelly_ball_land'
+  | 'bone_wall_up'
+  | 'bone_wall_hit'
+  | 'bone_wall_break'
+  | 'skeleton_death'
+  | 'requiem_start'
+  | 'requiem_revive'
+  | 'requiem_end'
+  | 'requiem_empty'
+  | 'heaven_ascension'
+  | 'deathmatch_quake'
   | 'bgm_battle';
 
 export interface SoundCueConfig {
@@ -79,15 +99,18 @@ export interface SoundCueConfig {
   /** Random playbackRate jitter around 1.0 (e.g. 0.04 => 0.96..1.04) */
   readonly pitchJitter?: number;
   readonly loop?: boolean;
+  /** Any clip may come up again right after itself (otherwise two clips would simply take turns) */
+  readonly allowRepeats?: boolean;
   /**
    * Spam guard: never replays within this many seconds of its last play for the same player
-   * (bursts of balls, stacks of Mr. Eyeballs and the like play one sound, not a wall of them)
+   * (bursts of balls, stacks of Mr. Eyeballs and the like play one sound, not a wall of them).
+   * Ignored while the cue is in IMPORTANT_SFX.
    */
   readonly minGapSec?: number;
   /**
    * Routine barks (a voice line on a skill used over and over): plays only this share of the
    * times it comes up. Voice lines also never talk over the same character's last one (see
-   * VOICE_GAP_SEC in the sound manager).
+   * VOICE_GAP_SEC in the sound manager). Ignored while the cue is in IMPORTANT_SFX.
    */
   readonly chance?: number;
 }
@@ -167,6 +190,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.65,
     pitchJitter: 0.03,
+    minGapSec: 0.15,
   },
 
   jump_land: {
@@ -176,6 +200,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     ],
     volume: 0.55,
     pitchJitter: 0.03,
+    minGapSec: 0.15,
   },
 
   ko: {
@@ -304,6 +329,16 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     minGapSec: 0.5,
   },
 
+  /** A raging Mud Throw splashes into a Mud Puddle: one of the two squelches at random */
+  mud_puddle: {
+    id: 'mud_puddle',
+    bus: 'sfx',
+    clips: ['/sfx/Boar_Flummery.wav', '/sfx/Boar_Flummery1.wav'],
+    volume: 0.85,
+    pitchJitter: 0.04,
+    allowRepeats: true,
+  },
+
   boar_hurt: {
     id: 'boar_hurt',
     bus: 'voice',
@@ -424,7 +459,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
   ink_splat: {
     id: 'ink_splat',
     bus: 'sfx',
-    clips: ['/sfx/Hentopius_Flicked.wav'],
+    clips: ['/sfx/Hentopius_Squirt.wav'],
     volume: 0.75,
     pitchJitter: 0.06,
     minGapSec: 0.2,
@@ -435,6 +470,15 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'sfx',
     clips: ['/sfx/Hentopius_TentacleLaunch.wav'],
     volume: 0.85,
+  },
+
+  /** Hentopius's Flick bats an attack away */
+  tentacle_flick: {
+    id: 'tentacle_flick',
+    bus: 'sfx',
+    clips: ['/sfx/Hentopius_Flicked.wav'],
+    volume: 0.9,
+    pitchJitter: 0.04,
   },
 
   fastboy_hurt: {
@@ -467,17 +511,55 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     volume: 0.85,
   },
 
-  /** Homing Ball launch */
-  homing_launch: {
-    id: 'homing_launch',
+  /** ...and his shout as the charge completes */
+  fastboy_fast: {
+    id: 'fastboy_fast',
+    bus: 'voice',
+    clips: ['/sfx/FastboyVoice Fast!.wav'],
+    volume: 0.9,
+  },
+
+  // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted, so it can be restored):
+  // /** Homing Ball launch */
+  // homing_launch: {
+  //   id: 'homing_launch',
+  //   bus: 'sfx',
+  //   clips: ['/sfx/FastBoy_BallBoost.wav'],
+  //   volume: 0.7,
+  //   pitchJitter: 0.03,
+  //   minGapSec: 0.5,
+  // },
+
+  /** Quick Step armed: he winds up, lightning crackling, waiting for an attack */
+  quick_step_arm: {
+    id: 'quick_step_arm',
     bus: 'sfx',
-    clips: ['/sfx/FastBoy_BallBoost.wav'],
-    volume: 0.7,
+    clips: ['/sfx/FastBoy_DodgePreparation.wav'],
+    volume: 0.6,
     pitchJitter: 0.03,
     minGapSec: 0.5,
   },
 
-  /** Fastboy Homing Ball / God's Hand stun */
+  /** Quick Step set off: the lightning blink out of the first attack's way */
+  quick_step: {
+    id: 'quick_step',
+    bus: 'sfx',
+    clips: ['/sfx/FastBoy_Dodging.wav'],
+    volume: 0.8,
+    pitchJitter: 0.04,
+    minGapSec: 0.5,
+  },
+
+  /** Its landing shockwave fries a skeleton: a short electric snap (synthesized), one for a whole bunch */
+  quick_step_zap: {
+    id: 'quick_step_zap',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.7,
+    minGapSec: 0.08,
+  },
+
+  /** God's Hand stun (Fastboy's retired Homing Ball used it too) */
   stun: {
     id: 'stun',
     bus: 'sfx',
@@ -526,6 +608,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/Demon_Eat.wav'],
     volume: 0.85,
     pitchJitter: 0.04,
+    minGapSec: 0.15,
   },
 
   /** Hellfire Firestorm ignition */
@@ -587,13 +670,13 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     minGapSec: 0.4,
   },
 
-  /** Divine Aegis raised */
-  gk_aegis_up: {
-    id: 'gk_aegis_up',
+  /** Sometimes said when his Divine Aegis parries something (the parry's own sound always plays) */
+  gk_parry_voice: {
+    id: 'gk_parry_voice',
     bus: 'voice',
     clips: ['/sfx/God\'sKnightVoice Blocked.wav'],
-    volume: 0.7,
-    chance: 0.5,
+    volume: 0.8,
+    chance: 0.4,
     minGapSec: 5,
   },
 
@@ -630,6 +713,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     bus: 'sfx',
     clips: ['/sfx/God\'sKnight_Fist.wav'],
     volume: 1,
+    minGapSec: 0.15,
   },
 
   wall_slam: {
@@ -638,6 +722,7 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     clips: ['/sfx/God\'sKnight_Fist.wav'],
     volume: 0.8,
     pitchJitter: 0.12,
+    minGapSec: 0.15,
   },
 
   witch_hurt: {
@@ -751,6 +836,137 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     minGapSec: 3,
   },
 
+  /*
+   * Skelly Belly has no recorded clips yet: every cue below is synthesized procedurally by
+   * the sound manager (bone clicks, femur cracks, a dark faux choir, bass pulses and a harp chime).
+   * `volume` scales the synth.
+   */
+
+  /** Bony "oof" */
+  skelly_hurt: {
+    id: 'skelly_hurt',
+    bus: 'voice',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 0.6,
+  },
+
+  /** "Nyeh-heh-heh" plus a rattle */
+  skelly_taunt: {
+    id: 'skelly_taunt',
+    bus: 'voice',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 6,
+  },
+
+  /** Skeleton Ball lobbed: a handful of bones rattling in the air */
+  skelly_ball_throw: {
+    id: 'skelly_ball_throw',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.85,
+    minGapSec: 0.3,
+  },
+
+  /** The ball lands past midcourt and cracks open; a mini skeleton hops out */
+  skelly_ball_land: {
+    id: 'skelly_ball_land',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.8,
+    minGapSec: 0.3,
+  },
+
+  /** Femurs clatter up into a wall */
+  bone_wall_up: {
+    id: 'bone_wall_up',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 0.5,
+  },
+
+  /** Crunchy bone crack when the wall soaks a hit */
+  bone_wall_hit: {
+    id: 'bone_wall_hit',
+    bus: 'sfx',
+    clips: [],
+    volume: 1,
+    minGapSec: 0.08,
+  },
+
+  /** The wall falls apart (a skeleton climbs out of the pile) */
+  bone_wall_break: {
+    id: 'bone_wall_break',
+    bus: 'sfx',
+    clips: [],
+    volume: 1,
+    minGapSec: 0.2,
+  },
+
+  /** A mini skeleton is knocked into a pile of bones */
+  skeleton_death: {
+    id: 'skeleton_death',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.75,
+    minGapSec: 0.12,
+  },
+
+  /** Requiem on: a sub boom and a low, dramatic dark-choir aura hum swelling up */
+  requiem_start: {
+    id: 'requiem_start',
+    bus: 'sfx',
+    clips: [],
+    volume: 1,
+    minGapSec: 1,
+  },
+
+  /** A skull rises: a bassy pulse, bones snapping together, a short choir stab */
+  requiem_revive: {
+    id: 'requiem_revive',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.85,
+    minGapSec: 0.3,
+  },
+
+  /** Requiem off: the choir sighs down and the aura blows out */
+  requiem_end: {
+    id: 'requiem_end',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 0.5,
+  },
+
+  /** Requiem on with nobody to raise or command: record scratch, a deflating "pfffft", an awkward "dink" */
+  requiem_empty: {
+    id: 'requiem_empty',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 1.5,
+  },
+
+  /** Taken to Heaven: sparkly harp chime */
+  heaven_ascension: {
+    id: 'heaven_ascension',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.85,
+    minGapSec: 0.25,
+  },
+
+  deathmatch_quake: {
+    id: 'deathmatch_quake',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 2.0,
+  },
+
   bgm_battle: {
     id: 'bgm_battle',
     bus: 'bgm',
@@ -764,68 +980,67 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
   },
 };
 
-export const PRELOAD_COMBAT_CUE_IDS: readonly SoundCueId[] = [
-  'throw',
-  'hit',
-  'dodge',
-  'jump_start',
-  'jump_land',
-  'ko',
-  'countdown_tick',
-  'countdown_go',
-  'ui_click',
-  'cat_taunt',
-  'cat_hurt',
-  'cat_jump',
-  'block',
+/**
+ * Important sound effects: moments the player must always hear (skills going off, parries, blocks).
+ * They play no matter how crowded it gets: no minGapSec, chance, voice gap or per-batch cap. Everything
+ * not listed here (grunts, taunts, chatter, throws, heal and burn ticks) is thinned out as usual.
+ * Their clips are loaded ahead of time, so even the first one of a session is heard.
+ */
+export const IMPORTANT_SFX: ReadonlySet<SoundCueId> = new Set<SoundCueId>([
+  // Parries and blocks
+  'shield_deflect', // Divine Aegis / Boar's Rage parry
+  'tentacle_flick',
+  'block', // Iron Hide / Rage shield soaks a hit
   'hide_on',
   'hide_off',
-  'boar_hurt',
-  'boar_taunt',
-  'boar_poop',
-  'sun_hurt',
-  'sun_taunt',
-  'solar_wind_arm',
-  'sun_ray',
-  'solar_wind',
-  'hentopius_hurt',
-  'hentopius_taunt',
-  'ink_spit',
-  'ink_splat',
-  'tentacle_launch',
-  'fastboy_hurt',
-  'fastboy_taunt',
-  'sonic_boom',
-  'homing_launch',
-  'stun',
-  'demzo_hurt',
-  'demzo_taunt',
-  'demzo_ember',
-  'soul_eat',
-  'hellfire',
-  'burn_tick',
-  'gk_hurt',
-  'gk_taunt',
-  'gk_sword_throw',
-  'gk_sword_stuck',
-  'gk_aegis_up',
-  'shield_deflect',
+  'bone_wall_up',
+  'bone_wall_hit',
+  'bone_wall_break',
+  'winion_death', // a Mr. Eyeball takes a ball for the Witch
+
+  // God's Hand
   'gods_hand_call',
   'gods_hand_warning',
   'gods_hand_impact',
   'wall_slam',
-  'witch_hurt',
-  'witch_taunt',
-  'winion_summon',
-  'winion_summon_voice',
-  'winion_eyeball',
-  'winion_death',
-  'winion_death_voice',
-  'winion_expire',
+  'stun',
+
+  // Other skills going off
+  'sun_ray',
+  'solar_wind_arm',
+  'solar_wind',
+  'tentacle_launch',
+  'mud_puddle',
+  'sonic_boom',
+  'fastboy_fast',
+  'quick_step_arm',
+  'quick_step',
+  'soul_eat',
+  'hellfire',
   'witch_regen_start',
-  'witch_regen_voice',
-  'witch_heal_tick',
   'witch_regen_stop',
+  'requiem_start',
+  'requiem_end',
+  'requiem_empty',
+  'deathmatch_quake',
+]);
+
+/**
+ * Core shared cues preloaded on first user interaction, all at once. The WARRIOR_INTRO and
+ * IMPORTANT_SFX clips follow one by one; the other warrior-specific voice/skill clips load lazily on first trigger, to avoid a ~100-WAV
+ * fetch/decode storm.
+ */
+export const PRELOAD_COMBAT_CUE_IDS: readonly SoundCueId[] = [
+  'throw',
+  'hit',
+  'dodge',
+  'block',
+  'ko',
+  'countdown_tick',
+  'countdown_go',
+  'ui_click',
+  'wall_slam',
+  'stun',
 ];
 
 /** Per-warrior voice lines (hurt grunt + taunt) */
@@ -838,18 +1053,37 @@ export const WARRIOR_VOICE: Readonly<Record<string, { hurt: SoundCueId; taunt: S
   demzo: { hurt: 'demzo_hurt', taunt: 'demzo_taunt' },
   gods_knight: { hurt: 'gk_hurt', taunt: 'gk_taunt' },
   witch: { hurt: 'witch_hurt', taunt: 'witch_taunt' },
+  skelly_belly: { hurt: 'skelly_hurt', taunt: 'skelly_taunt' },
+};
+
+/**
+ * The line a warrior introduces themselves with when clicked in the warrior pick. One without a
+ * recording (Skelly Belly) gives their taunt instead.
+ */
+export const WARRIOR_INTRO: Readonly<Record<string, string>> = {
+  cat: '/sfx/CatVoice Intro.wav',
+  boar: '/sfx/BoarVoice Intro.wav',
+  sun: '/sfx/SunVoice Intro.wav',
+  hentopius: '/sfx/HentopiusVoice Intro.wav',
+  fastboy: '/sfx/FastboyVoice Intro.wav',
+  demzo: '/sfx/DemonVoice Intro.wav',
+  gods_knight: '/sfx/God\'sKnightVoice Intro.wav',
+  witch: '/sfx/WitchVoice Intro.wav',
 };
 
 /** Throw cue by projectile visual (skills sound different from the basic toss) */
 export const THROW_CUE_BY_VISUAL: Readonly<Record<string, SoundCueId>> = {
   hentopius_ink: 'ink_spit',
-  fastboy_homing: 'homing_launch',
+  // fastboy_homing: 'homing_launch', (Homing Ball retired, archived in skillBank.ts)
   demzo_ember: 'demzo_ember',
   gk_sword: 'gk_sword_throw',
   winion_eyeball: 'winion_eyeball',
+  cat_hairball: 'cat_yarn',
   cat_yarn: 'cat_yarn',
   fastboy_bolt: 'fastboy_bolt',
+  fastboy_volt: 'fastboy_bolt',
   witch_hex: 'witch_hex',
+  skelly_ball: 'skelly_ball_throw',
 };
 
 /**
@@ -863,8 +1097,5 @@ export const WARRIOR_CUE_CLIPS: Readonly<
   fastboy: {
     dodge: ['/sfx/FastBoy_Dodges1.wav', '/sfx/FastBoy_Dodges2.wav', '/sfx/FastBoy_Dodges3.wav'],
     jump_start: ['/sfx/FastBoy_DodgeIncrease.wav', '/sfx/FastBoy_BallBoost.wav'],
-  },
-  hentopius: {
-    hit: ['/sfx/Hentopius_Flicked.wav'],
   },
 };

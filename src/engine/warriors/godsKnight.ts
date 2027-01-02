@@ -1,31 +1,37 @@
+import { FIGHTER_MOVE_SPEED } from '../constants';
 import {
   GK_AEGIS_COOLDOWN_SEC,
   GK_PARRY_MAX_HITS,
   GK_PARRY_SEC,
   GK_SWORD_COOLDOWN_SEC,
+  GK_SWORD_GROUND_SEC,
   GK_SWORD_RADIUS,
   GK_SWORD_HIT_DAMAGE,
   GK_SWORD_SPEED,
   GK_SWORD_TICK_DAMAGE,
   GODS_HAND_COOLDOWN_SEC,
+  GODS_HAND_DAMAGE,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_RAISE_SEC,
-  SLOW_SPEED_MULT,
-} from '../constants';
+  GODS_HAND_STUN_ENABLED,
+  GODS_HAND_STUN_SEC,
+  GODS_HAND_TELEGRAPH_SEC,
+  GODS_HAND_WALL_DAMAGE,
+} from './constants/gods_knight_skills';
 import type { GameSimulation } from '../simulation';
-import type { FighterState, WarriorDefinition } from '../types';
+import type { ArmedSkillHooks, FighterState, WarriorDefinition } from '../types';
 
 /**
- * Q is locked only while God's Hand is being cast. Divine Aegis does not block it, and
- * swords already out (flying or planted) do not either: several can be on the court at once.
+ * God's Knight's Sacred Sword (Q) can be cast freely even while God's Hand or Divine Aegis is active.
+ * Only a generic external castLock (never God's Hand) blocks it; several swords can be out at once.
  */
-function canThrowSword(fighter: FighterState): boolean {
-  return fighter.gkCastTimer <= 0;
+function canThrowSword(fighter: FighterState, sim: GameSimulation): boolean {
+  return !sim.hasCastLock(fighter.id);
 }
 
-/** Q: Sacred Sword - pierces (10 dmg on its first hit, then 5 dmg / 1s contact), then plants at the far baseline for 2.5s */
+/** Q: Sacred Sword - pierces (10 dmg on its first hit, then 3 dmg / 1s contact), then plants at the far baseline */
 function throwSword(fighter: FighterState, sim: GameSimulation): void {
-  if (!canThrowSword(fighter)) return;
+  if (!canThrowSword(fighter, sim)) return;
   sim.spawnProjectile(fighter, {
     visualType: 'gk_sword',
     speed: GK_SWORD_SPEED,
@@ -33,57 +39,80 @@ function throwSword(fighter: FighterState, sim: GameSimulation): void {
     damage: GK_SWORD_HIT_DAMAGE,
     pierce: true,
     isSword: true,
-    // Mr. Eyeballs: the 1st one it kills halves it, the 2nd stops it
+    remainingPlants: 1,
+    // Mr. Eyeballs: cuts through the 1st at full damage but smaller (ULT_WINION_SHRINK_MULT), stopped by the 2nd
     winionTough: true,
   });
 }
 
 /**
- * W: Divine Aegis - raise the shield. It stays up (and W holds its cooldown) until the
- * first hit; that starts a 2s active parry (broken early by its 3rd blocked hit) in which every ball is launched diagonally
- * across the court (bouncing off the side walls). The shield drops when the window ends
- * and the cooldown starts then (both run in the sim).
+ * W: Divine Aegis - raise the shield as an `offsetFromOwner` SkillEntity (`blocker` tag). It stays up
+ * (and W holds its cooldown) until the first hit; that starts a 2s active parry (broken early by its
+ * 3rd blocked hit) in which every ball is launched diagonally across the court.
  */
 function raiseAegis(fighter: FighterState, sim: GameSimulation): boolean {
-  if (fighter.gkShieldUp || fighter.gkCastTimer > 0) return false;
-  fighter.gkShieldUp = true;
-  fighter.gkParryHits = 0;
-  sim.emitEvent({
-    type: 'skill',
-    team: fighter.team,
-    warriorId: fighter.warriorId,
-    skillId: 'divine_aegis',
-    x: fighter.x,
-    z: fighter.z,
-  });
-  // Cooldown starts when the shield deflects, not now
+  if (
+    sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'divine_aegis') ||
+    sim.hasCastLock(fighter.id)
+  ) {
+    return false;
+  }
+  sim.spawnDivineAegis(fighter);
+  // Cooldown starts when the shield drops, not now
   return false;
 }
 
-/** E: God's Hand - no slow: raise both arms, then launch the hand; the fist strikes the enemy baseline at his x */
+/** The Divine Aegis while it is still waiting for its first hit (a parry in progress has fired) */
+function waitingAegis(fighter: Readonly<FighterState>, sim: GameSimulation) {
+  const aegis = sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'divine_aegis');
+  if (!aegis || aegis.state !== 'active') return undefined;
+  if (Number(aegis.data.parryHits ?? 0) > 0 || Number(aegis.data.parryTimer ?? 0) > 0) return undefined;
+  return aegis;
+}
+
+/** Divine Aegis's arm toggle hooks: lowering a shield that never parried costs no cooldown */
+const DIVINE_AEGIS_ARMED: ArmedSkillHooks = {
+  isArmed: (fighter, sim) => waitingAegis(fighter, sim) !== undefined,
+  disarm: (fighter, sim, reason) => {
+    const aegis = waitingAegis(fighter, sim);
+    if (aegis) sim.skillEntities.cancelEntity(aegis.id, reason, sim);
+  },
+};
+
+/**
+ * E: God's Hand - spawns a `detached` SkillEntity (`canceler` tag) on the closest living enemy, locked where
+ * he stands right now. One hand at a time: the next waits until this one has landed.
+ */
 function castGodsHand(fighter: FighterState, sim: GameSimulation): boolean {
-  if (fighter.gkCastTimer > 0 || fighter.jumpTimer > 0) return false;
+  if (
+    sim.hasCastLock(fighter.id) ||
+    fighter.jumpTimer > 0 ||
+    sim.skillEntities.findActiveByOwnerAndSkill(fighter.id, 'gods_hand') !== undefined
+  ) {
+    return false;
+  }
   sim.startGodsHand(fighter);
   return true;
 }
 
 /**
- * God's Knight - the holy paladin.
- *  Q Sacred Sword (2.5s): piercing sword (10 dmg first hit, then 5 dps) that plants at the far baseline (2.5s hazard, 5 dps).
+ * God's Knight - the holy paladin. (Cooldowns and damage: gods_knight_skills.ts.)
+ *  Q Sacred Sword (2.0s): piercing sword (10 dmg first hit, then 3 dps) that plants at the far baseline (2.0s hazard, 3 dps).
  *                          Several swords can be out at once (no waiting for the last one).
- *  W Divine Aegis (5.0s): shield up until the first hit, then a 2s / 3-hit active parry: every ball
- *                          is launched diagonally (away from his side) and bounces off the walls.
+ *  W Divine Aegis: shield up until the first hit, then a 2s / 3-hit active parry: every projectile
+ *                          (including Hellfire columns) is launched diagonally (away from his side) and bounces off the walls.
  *                          Independent of Q (he keeps throwing behind it); the cooldown
  *                          starts when it drops.
- *  E God's Hand   (4.3s after cast): fist strikes the enemy baseline at your x. Center = slam
- *                          (10 + 2s 85% slow); near an edge = a 2-unit punch at that edge
- *                          that hurls a target into the far wall (+5), or whiffs.
+ *  E God's Hand   (cooldown from the cast): locks onto the closest enemy's spot as it is cast and strikes it 0.6s
+ *                          later, never following him, while you stay free to move and cast Q / W. Center = slam
+ *                          (damage + 1.5s true stun); an enemy near an edge = a 2-unit punch at that edge that hurls
+ *                          him into the far wall (+5 + stun), or whiffs.
  */
 export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
   id: 'gods_knight',
   name: "God's Knight",
   maxHp: 100,
-  baseMoveSpeed: 7.6,
+  baseMoveSpeed: FIGHTER_MOVE_SPEED,
   attackInterval: GK_SWORD_COOLDOWN_SEC,
   projectileVisual: 'gk_sword',
   taunts: ['For glory!', 'Kneel!', 'By divine right!', 'Deus vult!'],
@@ -98,7 +127,7 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     extraTags: ['dps'],
     shortLabel: 'Sword',
     description:
-      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. It plants at the far baseline as a 2.5s hazard (${GK_SWORD_TICK_DAMAGE} dps). It cuts through one Mr. Eyeball (halving its damage and size) and is stopped by a second. Several swords can be out at once, and you keep throwing with the shield up. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
+      `Piercing sword: ${GK_SWORD_HIT_DAMAGE} dmg on its first hit, then ${GK_SWORD_TICK_DAMAGE} dps while in contact. Blocks and walls never reduce its damage, but each one it hits halves its size, and a Solar Wind shrinks it until it burns up. Sends alive Skeletons straight to heaven. Plants at the far baseline as a ${GK_SWORD_GROUND_SEC}s hazard. Cuts straight through one Mr. Eyeball or Bone Wall and is stopped by a second. ${GK_SWORD_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: throwSword,
   canPrimary: canThrowSword,
@@ -107,8 +136,9 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'AEGIS',
     icon: '🛡️',
-    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry (it breaks early once it has blocked ${GK_PARRY_MAX_HITS} hits, the first one included): every ball or Hellfire column that reaches you is launched diagonally across the court, away from the side you stand on, and bounces off the side walls. It also blocks a Sunray (knocking the beam just off you) and a Tentacle Slap. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
+    description: `Raise a golden shield that waits for the first hit. That hit starts a ${GK_PARRY_SEC}s active parry (it breaks early once it has blocked ${GK_PARRY_MAX_HITS} hits, the first one included): projectiles and Hellfire Firestorm columns are parried diagonally across the court, away from the side you stand on, flipping ownership and bouncing off the side walls (touching Hellfire still sets you burning). The shield also blocks a Tentacle Slap. Blocking a Sunray (stopping the beam at your shield) and banishing Skelly Belly skeletons when they reach you both activate the parry without counting toward the ${GK_PARRY_MAX_HITS}-hit parry limit. You can keep throwing swords while it is up. ${GK_AEGIS_COOLDOWN_SEC}s cooldown once it drops.`,
     maxCooldown: GK_AEGIS_COOLDOWN_SEC,
+    armed: DIVINE_AEGIS_ARMED,
     onUse: raiseAegis,
   },
   ultimate: {
@@ -117,9 +147,8 @@ export const GODS_KNIGHT_WARRIOR: WarriorDefinition = {
     shortLabel: 'HAND',
     icon: '✊',
     description:
-      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the enemy baseline at your x. You keep moving at full speed while you cast. Center = slam (10 dmg + 2s ${Math.round((1 - SLOW_SPEED_MULT) * 100)}% slow). Near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (10 + 5 wall slam + 2s slow), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown once the cast finishes.`,
+      `Raise both arms (${GODS_HAND_RAISE_SEC}s), then launch the hand (${GODS_HAND_LAUNCH_SEC}s): a giant fist strikes the spot where the closest enemy stood when you cast. It locks on at once and never follows them, so they have ${Math.round(GODS_HAND_TELEGRAPH_SEC * 100) / 100}s to step out. You keep moving at full speed and can freely cast Sacred Sword (Q) and Divine Aegis (W) while it resolves. If it lands on a fighter, it cannot be blocked or dodged, even by a leap, and brings Cat back to the ground. Center = slam (${GODS_HAND_DAMAGE} dmg + ${GODS_HAND_STUN_SEC}s ${GODS_HAND_STUN_ENABLED ? 'true stun (locks movement and abilities)' : 'stun'}). If they stood near an edge = a 2-unit-wide punch at that edge: a hit throws them into the far wall (${GODS_HAND_DAMAGE} + ${GODS_HAND_WALL_DAMAGE} wall slam, plus the same stun), a miss whiffs. ${GODS_HAND_COOLDOWN_SEC}s cooldown, from the moment you cast.`,
     maxCooldown: GODS_HAND_COOLDOWN_SEC,
-    cooldownOnEnd: true,
     kind: 'skill',
   },
   onAutoAttackCycle: throwSword,

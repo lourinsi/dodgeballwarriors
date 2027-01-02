@@ -1,10 +1,11 @@
 import { useCallback, useRef } from 'react';
 import { AdditiveBlending, type Group, type Mesh, type MeshBasicMaterial } from 'three';
-import { SOS_CHANNEL_MAX_SEC, getTeamPalette } from '../../engine/constants';
-import type { GameSimulation } from '../../engine/simulation';
-import type { Team } from '../../engine/types';
+import { getTeamPalette } from '../../engine/constants';
+import { gameSettings } from '../../game/settings';
+import { SOS_CHANNEL_MAX_SEC } from '../../engine/warriors/constants/fastboy_skills';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
+import { QuickStepAuraFx, type QuickStepAuraHandle } from './QuickStepAuraFx';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Chain, Cloth, Cylinder, KoEye, SquintEye, Torus, Wrap } from './rigParts';
 
 const YELLOW = '#ffe11a';
@@ -21,7 +22,7 @@ const FASTBOY_ULT: UltSignalStyle = { glow: '#22d3ee', tint: '#a5f3fc', tintMix:
 
 /** Energetic wedge-shaped speedster: googly eyes, goggles, big green sneakers, streamlined scarf */
 
-export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function FastBoyRig({ simulation, team, slot = team }: RigProps) {
   const refs = useRigRefs();
   const ultParts = useUltParts();
   const palette = getTeamPalette(team);
@@ -39,6 +40,7 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
   const crampAmtRef = useRef(0);
   const sweatRefs = useRef<(Mesh | null)[]>([]);
   const sweatGroupRef = useRef<Group>(null);
+  const stepAuraHandleRef = useRef<QuickStepAuraHandle | null>(null);
 
   const animate = useCallback((ctx: RigAnimContext) => {
     const f = ctx.fighter;
@@ -97,6 +99,16 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
       }
     }
 
+    // ---- W Quick Step armed: electricity surging round him (shared QuickStepAuraFx) ----
+    const armedNow = f.quickStepArmed && !ctx.isKo;
+    stepAuraHandleRef.current?.step(
+      ctx.t,
+      ctx.dt,
+      armedNow ? 1 : 0,
+      true,
+      gameSettings.getSnapshot().lessAnimation,
+    );
+
     // ---- Speed of Sound: electric streaks, afterimages, aura ----
     const amtTarget = sonic ? 1 : charging ? 0.3 + charge * 0.7 : 0;
     sonicAmtRef.current += (amtTarget - sonicAmtRef.current) * Math.min(1, ctx.dt * 10);
@@ -149,7 +161,7 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
   }, []);
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={FASTBOY_ULT} ultParts={ultParts}>
+    <WarriorShell simulation={simulation} team={team} slot={slot} refs={refs} animate={animate} ultSignal={FASTBOY_ULT} ultParts={ultParts}>
       {/* ---- Speed of Sound FX (hidden until supersonic) ---- */}
       <group ref={sonicRef} visible={false}>
         {Array.from({ length: STREAKS }).map((_, i) => (
@@ -201,6 +213,9 @@ export function FastBoyRig({ simulation, team }: { simulation: GameSimulation; t
           <meshBasicMaterial color="#fde047" transparent opacity={0.8} blending={AdditiveBlending} depthWrite={false} side={2} />
         </mesh>
       </group>
+
+      {/* ---- W Quick Step armed FX (hidden unless armed) ---- */}
+      <QuickStepAuraFx handleRef={stepAuraHandleRef} />
 
       {/* Cramp sweat drops (hidden unless cramped) */}
       <group ref={sweatGroupRef} visible={false}>

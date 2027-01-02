@@ -1,0 +1,1149 @@
+
+> dodgeball-warriors@0.0.0 skills:2v2
+> node scripts/report-2v2.mjs
+
+
+  DODGEBALL WARRIORS · 2v2 BALANCE & SKILL REPORT
+  36 duos, 630 lineups × 2 games on Auto + Classic × chill, normal, sweaty, perfect = 10,080 matches + 120,960 replays with one skill switched off
+  9 warriors · scripted AI + team play · seed 1 · 15 threads
+
+  ✓ 131,040 matches in 2676.7s on 15 threads
+
+  ════════════════════════════════════════════════════════════════════════════
+  AUTO · CHILL · 2v2 REPORT  1,260 matches
+  ════════════════════════════════════════════════════════════════════════════
+
+  DUOS  (36)
+  DUO                          WIN%  ±  GAMES  HP LEFT  TIME  SYNERGY
+  ───────────────────────────  ────  ─  ─────  ───────  ────  ───────
+  Boar + Witch                  89%  4     70      48%   13s      +23
+  Cat + Boar                    74%  5     70      35%   17s      +16
+  Boar + God's Knight           71%  5     70      35%   19s       +7
+  Cat + God's Knight            71%  5     70      31%   18s      +15
+  Fastboy + Boar                70%  5     70      31%   18s      +15
+  God's Knight + Witch          70%  5     70      39%   15s       +7
+  Hentopius + Witch             70%  5     70      29%   13s      +12
+  Hentopius + God's Knight      69%  6     70      31%   18s      +12
+  Cat + Witch                   66%  6     70      28%   14s       +8
+  Demzo + God's Knight          63%  6     70      28%   19s      +11
+  Hentopius + Boar              61%  6     70      28%   16s       +3
+  Witch + Skelly Belly          61%  6     70      20%   14s      +13
+  Fastboy + God's Knight        60%  6     70      24%   19s       +7
+  Boar + Demzo                  57%  6     70      23%   17s       +3
+  Boar + Skelly Belly           54%  6     70      20%   17s       +5
+  Fastboy + Witch               54%  6     70      21%   13s       +0
+  Demzo + Witch                 53%  6     70      16%   15s       -0
+  Hentopius + Demzo             51%  6     70      17%   16s       +5
+  Sun + Boar                    51%  6     70      17%   20s       -0
+  Sun + God's Knight            51%  6     70      23%   20s       +2
+  Sun + Witch                   51%  6     70      20%   14s       +1
+  Cat + Hentopius               47%  6     70      12%   16s       -4
+  Cat + Sun                     44%  6     70      13%   19s       +0
+  God's Knight + Skelly Belly   44%  6     70      13%   20s       -3
+  Hentopius + Fastboy           44%  6     70      15%   15s       -3
+  Cat + Fastboy                 41%  6     70      14%   16s       -6
+  Cat + Demzo                   39%  6     70      12%   17s       -8
+  Fastboy + Demzo               36%  6     70       9%   17s       -7
+  Hentopius + Skelly Belly      36%  6     70       9%   15s       -6
+  Sun + Hentopius               30%  5     70       9%   16s      -14
+  Sun + Demzo                   29%  5     70       7%   18s      -11
+  Sun + Fastboy                 29%  5     70       9%   16s      -12
+  Cat + Skelly Belly            21%  5     70       7%   16s      -20
+  Fastboy + Skelly Belly        17%  5     70       3%   15s      -21
+  Sun + Skelly Belly            13%  4     70       4%   16s      -22
+  Demzo + Skelly Belly          10%  4     70       3%   15s      -27
+
+  WARRIORS  (every duo a warrior played in, each side it played)
+  WARRIOR       WIN%  ±  DMG/G  KO/G  SURVIVE%  GAMES
+  ────────────  ────  ─  ─────  ────  ────────  ─────
+  Boar           66%  2   96.1  0.70       52%    560
+  Witch          64%  2  106.1  0.87       61%    560
+  God's Knight   63%  2   68.3  0.46       58%    560
+  Hentopius      51%  2   76.6  0.56       40%    560
+  Cat            51%  2   82.7  0.64       46%    560
+  Fastboy        44%  2   90.8  0.66       40%    560
+  Demzo          42%  2   81.6  0.53       32%    560
+  Sun            37%  2   70.2  0.41       28%    560
+  Skelly Belly   32%  2   55.5  0.34       25%    560
+
+  BASIC ATTACKS (Q)
+  WARRIOR       SKILL          POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ─────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Witch         Hex Bolt          +58  2         64% → 7%    18.0   98.8      5.5   39%       ·       ·     ·   0.70            ·            ·
+  Boar          Mud Throw         +55  2        66% → 11%     9.3   35.9      3.9   27%       ·       ·     ·   0.20            ·            ·
+  Hentopius     Ink               +38  2        51% → 13%    14.5   38.3      2.6   40%       ·       ·     ·   0.53            ·            ·
+  Fastboy       Dash Ball         +38  2         44% → 6%    10.6   34.0      3.2   24%       ·       ·     ·   0.19            ·            ·
+  Demzo         Ember Toss        +29  2        42% → 13%    14.0   46.6      3.3   25%       ·       ·     ·   0.24            ·            ·
+  Cat           Hairball          +28  2        51% → 22%    15.4   39.0      2.5   19%       ·       ·     ·   0.17            ·            ·
+  God's Knight  Sacred Sword      +25  2        63% → 38%     9.1   29.7      3.3   39%       ·       ·     ·   0.19            ·            ·
+  Skelly Belly  Skeleton Ball     +20  2        32% → 12%     7.7   27.9      3.6   27%       ·       ·     ·   0.02            ·            ·
+  Sun           Solar Orb         +19  2        37% → 18%    10.6   32.8      3.1   24%       ·       ·     ·   0.09            ·            ·
+
+  DEFENSES & UTILITY (W)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Cat           Yarnball               +29  2        51% → 22%    14.9   40.2      2.7   20%       ·       ·     ·   0.19            ·            ·
+  Boar          Iron Hide              +21  2        66% → 45%     2.4      ·        ·     ·       ·       ·  48.4      ·            ·            ·
+  Witch         Summon Mr. Eyeball     +21  2        64% → 44%     5.8    7.2      1.2   18%       ·     4.6     ·   0.06            ·            ·
+  God's Knight  Divine Aegis           +19  2        63% → 43%     2.4    4.8      2.0     ·       ·     5.1     ·   0.03            ·            ·
+  Hentopius     Flick                  +17  2        51% → 34%     2.6   13.8      5.3     ·       ·     2.6     ·   0.07            ·            ·
+  Fastboy       Quick Step             +15  2        44% → 29%     2.7   12.6      4.6   53%       ·     2.7     ·   0.10            ·            ·
+  Skelly Belly  Bone Wall              +14  2        32% → 18%     2.3    1.4      0.6   10%       ·     4.4     ·   0.03            ·            ·
+  Sun           Solar Wind             +11  2        37% → 27%     2.5      ·        ·     ·       ·     3.1     ·      ·            ·            ·
+  Demzo         Soul Siphon             +8  2        42% → 34%     2.3      ·        ·     ·       ·     2.3  13.4      ·            ·            ·
+
+  ULTIMATES (E)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  God's Knight  God's Hand             +45  2        63% → 17%     2.5   33.7     13.5   81%     5.8       ·     ·   0.79            ·            ·
+  Witch         Ritual                 +38  2        64% → 27%     2.2      ·        ·     ·       ·       ·  -9.7      ·          4.0          4.5
+  Boar          Rage                   +33  3        66% → 33%     1.9   60.2     31.9   65%     1.3     2.1  30.5   0.44            ·            ·
+  Demzo         Hellfire Firestorm     +20  2        42% → 22%     1.8   35.0     19.0   29%       ·     0.2     ·   0.86            ·            ·
+  Cat           Cat Leap               +17  2        51% → 33%     3.3    3.5      1.1   38%     2.1     1.6   3.8   0.28            ·            ·
+  Fastboy       Speed of Sound         +16  2        44% → 28%     1.6   44.2     27.6   66%       ·     0.3     ·   0.89            ·            ·
+  Sun           Sunray                 +13  2        37% → 25%     1.9   37.4     19.2   78%       ·       ·     ·   0.54            ·            ·
+  Hentopius     Tentacle Slap          +11  2        51% → 40%     1.9   24.6     13.2   66%    <0.1       ·     ·   0.40            ·            ·
+  Skelly Belly  Requiem                 +7  2        32% → 25%     2.3   26.1     11.2   64%       ·       ·     ·   0.54            ·            ·
+
+  ════════════════════════════════════════════════════════════════════════════
+  AUTO · NORMAL · 2v2 REPORT  1,260 matches
+  ════════════════════════════════════════════════════════════════════════════
+
+  DUOS  (36)
+  DUO                          WIN%  ±  GAMES  HP LEFT  TIME  SYNERGY
+  ───────────────────────────  ────  ─  ─────  ───────  ────  ───────
+  Boar + Witch                  90%  4     70      51%   20s      +23
+  God's Knight + Witch          84%  4     70      46%   22s      +20
+  Hentopius + Boar              80%  5     70      38%   27s      +20
+  Hentopius + Witch             74%  5     70      35%   22s      +15
+  Boar + God's Knight           70%  5     70      40%   27s       +5
+  Hentopius + God's Knight      66%  6     70      35%   30s       +8
+  Cat + God's Knight            63%  6     70      30%   31s      +11
+  Boar + Skelly Belly           61%  6     70      28%   25s       +8
+  Fastboy + Boar                61%  6     70      29%   28s       +7
+  Sun + Boar                    61%  6     70      30%   27s       +8
+  Sun + Witch                   61%  6     70      26%   23s       +9
+  Demzo + Witch                 59%  6     70      24%   23s       +5
+  God's Knight + Skelly Belly   59%  6     70      28%   26s       +8
+  Boar + Demzo                  57%  6     70      30%   28s       +3
+  Cat + Boar                    57%  6     70      29%   32s       +3
+  Sun + God's Knight            56%  6     70      25%   27s       +5
+  Witch + Skelly Belly          56%  6     70      22%   22s       +3
+  Demzo + God's Knight          54%  6     70      26%   28s       +3
+  Fastboy + Witch               54%  6     70      20%   24s       +1
+  Cat + Hentopius               50%  6     70      23%   32s       +3
+  Cat + Witch                   49%  6     70      22%   25s       -5
+  Fastboy + God's Knight        49%  6     70      21%   28s       -3
+  Hentopius + Demzo             43%  6     70      13%   29s       -4
+  Hentopius + Fastboy           43%  6     70      17%   25s       -4
+  Fastboy + Demzo               41%  6     70      17%   27s       +1
+  Sun + Hentopius               37%  6     70      11%   30s       -9
+  Cat + Skelly Belly            36%  6     70      11%   27s       -4
+  Hentopius + Skelly Belly      34%  6     70      13%   24s      -12
+  Sun + Demzo                   33%  6     70      10%   31s       -8
+  Cat + Demzo                   29%  5     70      13%   29s      -12
+  Cat + Fastboy                 26%  5     70       9%   28s      -15
+  Fastboy + Skelly Belly        26%  5     70       9%   23s      -14
+  Sun + Skelly Belly            26%  5     70       9%   25s      -13
+  Sun + Fastboy                 24%  5     70       8%   27s      -16
+  Cat + Sun                     19%  5     70       9%   30s      -22
+  Demzo + Skelly Belly          13%  4     70       4%   26s      -27
+
+  WARRIORS  (every duo a warrior played in, each side it played)
+  WARRIOR       WIN%  ±  DMG/G  KO/G  SURVIVE%  GAMES
+  ────────────  ────  ─  ─────  ────  ────────  ─────
+  Boar           67%  2   98.5  0.76       57%    560
+  Witch          66%  2  111.4  0.96       64%    560
+  God's Knight   63%  2   69.0  0.49       59%    560
+  Hentopius      53%  2   68.6  0.46       48%    560
+  Demzo          41%  2   78.5  0.43       37%    560
+  Cat            41%  2   55.3  0.35       42%    560
+  Fastboy        41%  2   83.3  0.50       38%    560
+  Sun            40%  2   68.2  0.42       34%    560
+  Skelly Belly   39%  2   67.5  0.47       35%    560
+
+  BASIC ATTACKS (Q)
+  WARRIOR       SKILL          POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ─────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Witch         Hex Bolt          +61  2         66% → 5%    29.3  103.0      3.5   26%       ·       ·     ·   1.14            ·            ·
+  Boar          Mud Throw         +57  2        67% → 11%    14.5   15.9      1.1    9%       ·       ·     ·   0.05            ·            ·
+  Hentopius     Ink               +39  2        53% → 14%    25.8   22.2      0.9   15%       ·       ·     ·   0.24            ·            ·
+  Fastboy       Dash Ball         +36  2         41% → 5%    16.5   12.8      0.8    7%       ·       ·     ·   0.05            ·            ·
+  God's Knight  Sacred Sword      +24  2        63% → 39%    13.3   26.3      2.0   31%       ·       ·     ·   0.20            ·            ·
+  Skelly Belly  Skeleton Ball     +20  2        39% → 18%    10.7   12.0      1.1   10%       ·       ·     ·   0.02            ·            ·
+  Cat           Hairball          +19  2        41% → 22%    27.9   21.6      0.8    7%       ·       ·     ·   0.08            ·            ·
+  Demzo         Ember Toss        +16  2        41% → 25%    25.0   20.9      0.8    8%       ·       ·     ·   0.07            ·            ·
+  Sun           Solar Orb         +16  2        40% → 24%    16.5   11.7      0.7    7%       ·       ·     ·   0.03            ·            ·
+
+  DEFENSES & UTILITY (W)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Skelly Belly  Bone Wall              +28  2        39% → 11%     3.3    1.9      0.6    9%       ·     6.4     ·   0.03            ·            ·
+  Hentopius     Flick                  +25  2        53% → 29%     4.5   14.4      3.2     ·       ·     4.5     ·   0.11            ·            ·
+  God's Knight  Divine Aegis           +24  2        63% → 38%     3.6    5.8      1.6     ·       ·     7.9     ·   0.07            ·            ·
+  Witch         Summon Mr. Eyeball     +24  2        66% → 42%     9.6    8.4      0.9   12%       ·     6.8     ·   0.09            ·            ·
+  Boar          Iron Hide              +23  2        67% → 44%     3.3      ·        ·     ·       ·       ·  60.8      ·            ·            ·
+  Cat           Yarnball               +21  2        41% → 20%    27.3   22.7      0.8    7%       ·       ·     ·   0.11            ·            ·
+  Fastboy       Quick Step             +13  2        41% → 28%     3.8   11.5      3.0   39%       ·     3.8     ·   0.11            ·            ·
+  Demzo         Soul Siphon            +13  2        41% → 28%     3.5      ·        ·     ·       ·     3.5  19.8      ·            ·            ·
+  Sun           Solar Wind             +13  2        40% → 27%     3.6      ·        ·     ·       ·     4.4     ·      ·            ·            ·
+
+  ULTIMATES (E)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G   HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ─────  ─────  ───────────  ───────────
+  Witch         Ritual                 +57  2         66% → 9%     3.2      ·        ·     ·       ·       ·  -15.4      ·          6.6          7.0
+  Boar          Rage                   +47  2        67% → 20%     2.6   82.7     31.2   61%     2.5     2.7   39.8   0.56            ·            ·
+  God's Knight  God's Hand             +44  2        63% → 19%     3.4   37.0     11.0   70%     6.4       ·      ·   0.73            ·            ·
+  Sun           Sunray                 +28  2        40% → 11%     2.7   56.5     20.7   74%       ·       ·      ·   0.82            ·            ·
+  Demzo         Hellfire Firestorm     +28  2        41% → 13%     3.7   57.6     15.8   29%       ·     0.3      ·   1.77            ·            ·
+  Fastboy       Speed of Sound         +26  2        41% → 15%     2.6   59.1     22.5   52%       ·     0.6      ·   1.30            ·            ·
+  Cat           Cat Leap               +24  2        41% → 17%     6.0   11.0      1.8   51%     6.0     2.2    5.8   0.75            ·            ·
+  Skelly Belly  Requiem                +23  2        39% → 16%     3.6   53.6     14.9   70%       ·       ·      ·   1.42            ·            ·
+  Hentopius     Tentacle Slap          +18  2        53% → 36%     3.3   32.0      9.6   63%    <0.1       ·      ·   0.64            ·            ·
+
+  ════════════════════════════════════════════════════════════════════════════
+  AUTO · SWEATY · 2v2 REPORT  1,260 matches
+  ════════════════════════════════════════════════════════════════════════════
+
+  DUOS  (36)
+  DUO                          WIN%  ±  GAMES  HP LEFT  TIME  SYNERGY
+  ───────────────────────────  ────  ─  ─────  ───────  ────  ───────
+  Boar + Witch                  80%  5     70      40%   32s      +17
+  Hentopius + Witch             74%  5     70      27%   34s      +18
+  Witch + Skelly Belly          74%  5     70      36%   25s      +18
+  Boar + Demzo                  73%  5     70      40%   36s      +15
+  Sun + Boar                    69%  6     70      39%   31s      +11
+  Sun + Witch                   67%  6     70      28%   30s       +9
+  Boar + Skelly Belly           64%  6     70      34%   32s       +8
+  Sun + Demzo                   62%  6     70      31%   35s      +10
+  Hentopius + Boar              61%  6     70      27%   35s       +5
+  Demzo + Witch                 60%  6     70      23%   32s       +2
+  Fastboy + Boar                59%  6     70      28%   39s       +7
+  Cat + Boar                    56%  6     70      30%   40s       +6
+  Fastboy + Witch               54%  6     70      17%   34s       +2
+  Sun + Hentopius               54%  6     70      22%   35s       +3
+  Sun + Skelly Belly            53%  6     70      20%   28s       +2
+  God's Knight + Skelly Belly   51%  6     70      22%   35s       +5
+  God's Knight + Witch          51%  6     70      23%   37s       -2
+  Demzo + God's Knight          49%  6     70      21%   43s       +2
+  Fastboy + Demzo               49%  6     70      20%   33s       +2
+  Hentopius + Demzo             49%  6     70      22%   39s       -2
+  Hentopius + Fastboy           47%  6     70      19%   36s       +2
+  Sun + God's Knight            45%  6     70      25%   38s       -3
+  Boar + God's Knight           44%  6     70      25%   40s       -9
+  Cat + Skelly Belly            43%  6     70      19%   33s       -0
+  Cat + Witch                   43%  6     70      17%   36s       -7
+  Demzo + Skelly Belly          41%  6     70      16%   34s       -9
+  Cat + Sun                     40%  6     70      19%   34s       -5
+  Hentopius + God's Knight      39%  6     70      18%   41s       -8
+  Fastboy + God's Knight        37%  6     70      14%   41s       -5
+  Hentopius + Skelly Belly      36%  6     70      13%   35s      -13
+  Cat + Demzo                   35%  6     70      12%   39s      -10
+  Cat + Hentopius               33%  6     70      15%   40s      -10
+  Fastboy + Skelly Belly        31%  6     70      11%   32s      -14
+  Sun + Fastboy                 31%  6     70      13%   34s      -15
+  Cat + God's Knight            28%  5     70      16%   45s      -12
+  Cat + Fastboy                 17%  5     70       8%   38s      -22
+
+  WARRIORS  (every duo a warrior played in, each side it played)
+  WARRIOR       WIN%  ±  DMG/G  KO/G  SURVIVE%  GAMES
+  ────────────  ────  ─  ─────  ────  ────────  ─────
+  Boar           63%  2   98.6  0.72       56%    560
+  Witch          63%  2  100.0  0.76       62%    560
+  Sun            53%  2   87.1  0.69       49%    560
+  Demzo          52%  2   88.9  0.53       49%    560
+  Skelly Belly   49%  2   88.3  0.63       46%    560
+  Hentopius      49%  2   68.3  0.43       44%    560
+  God's Knight   43%  2   55.8  0.31       45%    560
+  Fastboy        41%  2   65.8  0.35       39%    560
+  Cat            37%  2   46.4  0.24       44%    560
+
+  BASIC ATTACKS (Q)
+  WARRIOR       SKILL          POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ─────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Witch         Hex Bolt          +59  2         63% → 4%    42.4   91.1      2.1   17%       ·       ·     ·   0.93            ·            ·
+  Boar          Mud Throw         +55  2         63% → 8%    20.0    8.9      0.4    4%       ·       ·     ·   0.02            ·            ·
+  Fastboy       Dash Ball         +35  2         41% → 6%    22.8    7.0      0.3    3%       ·       ·     ·   0.02            ·            ·
+  Hentopius     Ink               +34  2        49% → 15%    34.3   19.3      0.6   11%       ·       ·     ·   0.19            ·            ·
+  Skelly Belly  Skeleton Ball     +28  2        49% → 22%    13.2    8.5      0.6    6%       ·       ·     ·   0.01            ·            ·
+  God's Knight  Sacred Sword      +21  3        43% → 22%    19.1   28.1      1.5   28%       ·       ·     ·   0.28            ·            ·
+  Demzo         Ember Toss        +21  3        52% → 31%    33.2   10.7      0.3    3%       ·       ·     ·   0.02            ·            ·
+  Cat           Hairball          +15  2        37% → 22%    37.3   13.8      0.4    3%       ·       ·     ·   0.03            ·            ·
+  Sun           Solar Orb         +14  3        53% → 39%    21.8    5.6      0.3    3%       ·       ·     ·   0.01            ·            ·
+
+  DEFENSES & UTILITY (W)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Skelly Belly  Bone Wall              +41  2         49% → 9%     4.1    3.0      0.7   11%       ·     7.6     ·   0.08            ·            ·
+  Witch         Summon Mr. Eyeball     +29  3        63% → 34%    13.9    9.0      0.6    8%       ·     9.4     ·   0.08            ·            ·
+  God's Knight  Divine Aegis           +25  2        43% → 18%     5.2    9.5      1.8     ·       ·    12.5     ·   0.16            ·            ·
+  Boar          Iron Hide              +22  3        63% → 41%     3.8      ·        ·     ·       ·       ·  67.6      ·            ·            ·
+  Hentopius     Flick                  +22  2        49% → 28%     6.0   13.3      2.2     ·       ·     6.2     ·   0.08            ·            ·
+  Demzo         Soul Siphon            +17  2        52% → 35%     4.4      ·        ·     ·       ·     4.4  26.2      ·            ·            ·
+  Cat           Yarnball               +16  2        37% → 21%    36.8   13.6      0.4    4%       ·       ·     ·   0.03            ·            ·
+  Fastboy       Quick Step             +15  2        41% → 25%     4.6   11.2      2.4   31%       ·     4.6     ·   0.13            ·            ·
+  Sun           Solar Wind             +11  2        53% → 42%     4.6      ·        ·     ·       ·     5.6     ·      ·            ·            ·
+
+  ULTIMATES (E)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G   HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ─────  ─────  ───────────  ───────────
+  Witch         Ritual                 +55  2         63% → 8%     4.4      ·        ·     ·       ·       ·  -22.1      ·          8.9          9.2
+  Sun           Sunray                 +46  2         53% → 6%     3.2   81.5     25.2   72%       ·       ·      ·   0.76            ·            ·
+  Boar          Rage                   +45  2        63% → 18%     3.1   89.7     28.6   46%     4.0     2.8   39.0   0.76            ·            ·
+  Demzo         Hellfire Firestorm     +42  2        52% → 10%     4.6   78.2     16.9   30%       ·     0.5      ·   2.49            ·            ·
+  Skelly Belly  Requiem                +35  2        49% → 14%     4.6   76.8     16.6   73%       ·       ·      ·   2.04            ·            ·
+  Fastboy       Speed of Sound         +32  2         41% → 9%     3.4   47.6     13.8   33%       ·     0.7      ·   0.65            ·            ·
+  Cat           Cat Leap               +26  2        37% → 11%     7.8   19.0      2.4   56%    10.2     2.2    6.4   1.16            ·            ·
+  God's Knight  God's Hand             +21  2        43% → 22%     4.0   18.3      4.6   30%     3.4       ·      ·   0.30            ·            ·
+  Hentopius     Tentacle Slap          +18  2        49% → 31%     4.5   35.8      8.0   60%    <0.1       ·      ·   0.78            ·            ·
+
+  ════════════════════════════════════════════════════════════════════════════
+  AUTO · PERFECT · 2v2 REPORT  1,260 matches
+  ════════════════════════════════════════════════════════════════════════════
+
+  DUOS  (36)
+  DUO                          WIN%  ±  GAMES  HP LEFT  TIME  SYNERGY
+  ───────────────────────────  ────  ─  ─────  ───────  ────  ───────
+  Hentopius + Demzo             73%  5     70      35%   41s      +17
+  Sun + Boar                    69%  6     70      39%   35s      +14
+  Sun + Demzo                   68%  6     70      36%   40s       +8
+  Boar + Skelly Belly           67%  6     70      35%   34s      +14
+  Fastboy + Demzo               67%  6     70      34%   36s      +15
+  Sun + Skelly Belly            66%  6     70      32%   29s       +8
+  Cat + Skelly Belly            64%  6     70      35%   34s      +12
+  Cat + Sun                     63%  6     70      32%   39s       +9
+  Boar + Demzo                  61%  6     70      32%   44s       +6
+  Demzo + Witch                 61%  6     70      24%   40s       +9
+  Sun + Hentopius               60%  6     70      31%   37s       +4
+  Sun + Witch                   60%  6     70      25%   37s       +7
+  God's Knight + Skelly Belly   59%  6     70      29%   39s      +13
+  Cat + Demzo                   56%  6     70      31%   44s       +1
+  Hentopius + Skelly Belly      56%  6     70      25%   38s       +2
+  Cat + Boar                    55%  6     70      31%   47s       +5
+  Cat + Hentopius               54%  6     70      27%   45s       +4
+  Demzo + Skelly Belly          54%  6     70      23%   38s       -4
+  Hentopius + Witch             54%  6     70      21%   42s       +6
+  Witch + Skelly Belly          50%  6     70      21%   36s       -1
+  Sun + God's Knight            49%  6     70      30%   42s       +2
+  Cat + Fastboy                 44%  6     70      20%   46s       -2
+  Sun + Fastboy                 44%  6     70      20%   41s       -7
+  Demzo + God's Knight          43%  6     70      21%   50s       -5
+  Fastboy + Boar                43%  6     70      20%   48s       -4
+  Hentopius + Boar              43%  6     70      20%   43s       -8
+  Boar + Witch                  40%  6     70      17%   46s       -8
+  Hentopius + Fastboy           40%  6     70      22%   39s       -7
+  Fastboy + Witch               39%  6     70      14%   42s       -6
+  Cat + Witch                   35%  6     70      13%   46s      -12
+  Fastboy + Skelly Belly        34%  6     70      15%   35s      -15
+  Fastboy + God's Knight        33%  6     70      16%   49s       -6
+  Hentopius + God's Knight      30%  5     70      13%   48s      -13
+  Boar + God's Knight           24%  5     70      17%   48s      -18
+  God's Knight + Witch          23%  5     70       9%   47s      -17
+  Cat + God's Knight            19%  5     70      17%   52s      -23
+
+  WARRIORS  (every duo a warrior played in, each side it played)
+  WARRIOR       WIN%  ±  DMG/G  KO/G  SURVIVE%  GAMES
+  ────────────  ────  ─  ─────  ────  ────────  ─────
+  Demzo          60%  2  104.5  0.66       60%    560
+  Sun            60%  2  101.3  0.89       55%    560
+  Skelly Belly   56%  2  103.0  0.76       54%    560
+  Hentopius      51%  2   74.5  0.44       51%    560
+  Boar           50%  2   76.2  0.46       44%    560
+  Cat            49%  2   52.8  0.33       61%    560
+  Witch          45%  2   64.5  0.35       50%    560
+  Fastboy        43%  2   59.7  0.34       46%    560
+  God's Knight   35%  2   40.6  0.13       44%    560
+
+  BASIC ATTACKS (Q)
+  WARRIOR       SKILL          POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ─────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Boar          Mud Throw         +41  2         50% → 9%    24.7    8.5      0.3    3%       ·       ·     ·   0.01            ·            ·
+  Witch         Hex Bolt          +40  2         45% → 6%    54.4   53.6      1.0   10%       ·       ·     ·   0.33            ·            ·
+  Hentopius     Ink               +36  2        51% → 15%    39.0   22.6      0.6   11%       ·       ·     ·   0.17            ·            ·
+  Fastboy       Dash Ball         +35  2         43% → 8%    27.3    6.0      0.2    3%       ·       ·     ·   0.01            ·            ·
+  Skelly Belly  Skeleton Ball     +28  2        56% → 28%    14.2    7.8      0.6    5%       ·       ·     ·   0.01            ·            ·
+  Cat           Hairball          +20  2        49% → 29%    43.7   15.5      0.4    3%       ·       ·     ·   0.03            ·            ·
+  God's Knight  Sacred Sword      +20  2        35% → 15%    22.1   29.1      1.3   28%       ·       ·     ·   0.28            ·            ·
+  Demzo         Ember Toss        +19  3        60% → 42%    38.4   10.7      0.3    3%       ·       ·     ·   0.02            ·            ·
+  Sun           Solar Orb         +18  3        60% → 42%    24.5    6.5      0.3    3%       ·       ·     ·  <0.01            ·            ·
+
+  DEFENSES & UTILITY (W)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Skelly Belly  Bone Wall              +48  2         56% → 9%     4.5    3.1      0.7   11%       ·     8.3     ·   0.07            ·            ·
+  Witch         Summon Mr. Eyeball     +29  2        45% → 17%    17.8   11.0      0.6    8%       ·    13.5     ·   0.09            ·            ·
+  God's Knight  Divine Aegis           +23  2        35% → 12%     6.0    7.7      1.3     ·       ·    14.8     ·   0.11            ·            ·
+  Cat           Yarnball               +22  2        49% → 27%    43.2   14.9      0.3    4%       ·       ·     ·   0.02            ·            ·
+  Boar          Iron Hide              +21  2        50% → 29%     4.4      ·        ·     ·       ·       ·  77.5      ·            ·            ·
+  Hentopius     Flick                  +20  2        51% → 31%     6.9   10.8      1.6     ·       ·     7.1     ·   0.06            ·            ·
+  Demzo         Soul Siphon            +16  2        60% → 44%     4.9      ·        ·     ·       ·     4.9  29.1      ·            ·            ·
+  Sun           Solar Wind             +12  3        60% → 48%     5.2      ·        ·     ·       ·     6.3     ·      ·            ·            ·
+  Fastboy       Quick Step             +10  2        43% → 33%     5.2    7.5      1.5   23%       ·     5.2     ·   0.03            ·            ·
+
+  ULTIMATES (E)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G   HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ─────  ─────  ───────────  ───────────
+  Sun           Sunray                 +54  2         60% → 6%     3.5   94.8     27.1   74%       ·       ·      ·   0.76            ·            ·
+  Demzo         Hellfire Firestorm     +48  2        60% → 13%     5.2   93.8     18.1   33%       ·     0.4      ·   3.14            ·            ·
+  Skelly Belly  Requiem                +41  2        56% → 15%     5.0   92.1     18.3   76%       ·       ·      ·   2.41            ·            ·
+  Cat           Cat Leap               +38  2        49% → 10%     8.7   22.5      2.6   58%    12.3     1.9    6.3   1.47            ·            ·
+  Fastboy       Speed of Sound         +34  2         43% → 9%     4.0   46.2     11.4   28%       ·     0.8      ·   0.36            ·            ·
+  Witch         Ritual                 +30  2        45% → 15%     5.5      ·        ·     ·       ·       ·  -26.9      ·         10.3         10.9
+  Boar          Rage                   +20  3        50% → 30%     3.6   67.7     18.8   29%     4.3     3.2   46.8   0.53            ·            ·
+  Hentopius     Tentacle Slap          +17  3        51% → 34%     5.2   41.1      7.9   58%    <0.1       ·      ·   0.85            ·            ·
+  God's Knight  God's Hand              +8  2        35% → 27%     4.4    3.7      0.9    7%     0.9       ·      ·      ·            ·            ·
+
+  ════════════════════════════════════════════════════════════════════════════
+  AUTO · ALL DIFFICULTIES · 2v2 REPORT  chill, normal, sweaty, perfect · 5,040 matches
+  ════════════════════════════════════════════════════════════════════════════
+
+  DUOS  (36)
+  DUO                          WIN%  ±  GAMES  HP LEFT  TIME  SYNERGY
+  ───────────────────────────  ────  ─  ─────  ───────  ────  ───────
+  Boar + Witch                  75%  3    280      39%   28s      +14
+  Hentopius + Witch             68%  3    280      28%   28s      +13
+  Sun + Boar                    63%  3    280      31%   28s       +8
+  Boar + Demzo                  62%  3    280      31%   31s       +7
+  Boar + Skelly Belly           62%  3    280      29%   27s       +9
+  Hentopius + Boar              61%  3    280      28%   30s       +5
+  Cat + Boar                    61%  3    280      31%   34s       +8
+  Witch + Skelly Belly          60%  3    280      25%   24s       +8
+  Sun + Witch                   60%  3    280      25%   26s       +7
+  Demzo + Witch                 58%  3    280      22%   27s       +4
+  Fastboy + Boar                58%  3    280      27%   33s       +6
+  God's Knight + Witch          57%  3    280      29%   30s       +2
+  Hentopius + Demzo             54%  3    280      22%   31s       +4
+  God's Knight + Skelly Belly   53%  3    280      23%   30s       +6
+  Boar + God's Knight           53%  3    280      29%   33s       -4
+  Demzo + God's Knight          52%  3    280      24%   35s       +2
+  Hentopius + God's Knight      51%  3    280      24%   34s       -0
+  Fastboy + Witch               50%  3    280      18%   28s       -0
+  Sun + God's Knight            50%  3    280      26%   32s       +1
+  Fastboy + Demzo               48%  3    280      20%   28s       +3
+  Cat + Witch                   48%  3    280      20%   30s       -4
+  Sun + Demzo                   48%  3    280      21%   31s       -0
+  Cat + Hentopius               46%  3    280      19%   33s       -2
+  Cat + God's Knight            45%  3    280      23%   36s       -2
+  Sun + Hentopius               45%  3    280      18%   29s       -4
+  Fastboy + God's Knight        45%  3    280      19%   34s       -2
+  Hentopius + Fastboy           44%  3    280      18%   29s       -3
+  Cat + Sun                     41%  3    280      18%   31s       -4
+  Cat + Skelly Belly            41%  3    280      18%   27s       -3
+  Hentopius + Skelly Belly      40%  3    280      15%   28s       -7
+  Cat + Demzo                   39%  3    280      17%   32s       -7
+  Sun + Skelly Belly            39%  3    280      16%   24s       -6
+  Cat + Fastboy                 32%  3    280      13%   32s      -11
+  Sun + Fastboy                 32%  3    280      12%   29s      -13
+  Demzo + Skelly Belly          30%  3    280      12%   28s      -17
+  Fastboy + Skelly Belly        27%  3    280      10%   26s      -16
+
+  WARRIORS  (every duo a warrior played in, each side it played)
+  WARRIOR       WIN%  ±  DMG/G  KO/G  SURVIVE%  GAMES
+  ────────────  ────  ─  ─────  ────  ────────  ─────
+  Boar           62%  1   92.4  0.66       52%  2,240
+  Witch          60%  1   95.5  0.74       59%  2,240
+  Hentopius      51%  1   72.0  0.47       46%  2,240
+  God's Knight   51%  1   58.4  0.35       52%  2,240
+  Demzo          49%  1   88.4  0.54       44%  2,240
+  Sun            47%  1   81.7  0.60       41%  2,240
+  Cat            44%  1   59.3  0.39       48%  2,240
+  Skelly Belly   44%  1   78.6  0.55       40%  2,240
+  Fastboy        42%  1   74.9  0.46       41%  2,240
+
+  BASIC ATTACKS (Q)
+  WARRIOR       SKILL          POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ─────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Witch         Hex Bolt          +54  1         60% → 5%    36.1   86.6      2.4   19%       ·       ·     ·   0.77            ·            ·
+  Boar          Mud Throw         +52  1        62% → 10%    17.1   17.3      1.0    8%       ·       ·     ·   0.07            ·            ·
+  Hentopius     Ink               +37  1        51% → 14%    28.4   25.6      0.9   15%       ·       ·     ·   0.29            ·            ·
+  Fastboy       Dash Ball         +36  1         42% → 6%    19.3   14.9      0.8    7%       ·       ·     ·   0.07            ·            ·
+  Skelly Belly  Skeleton Ball     +24  1        44% → 20%    11.4   14.1      1.2   10%       ·       ·     ·   0.01            ·            ·
+  God's Knight  Sacred Sword      +22  1        51% → 28%    15.9   28.3      1.8   31%       ·       ·     ·   0.23            ·            ·
+  Demzo         Ember Toss        +21  1        49% → 28%    27.7   22.2      0.8    7%       ·       ·     ·   0.09            ·            ·
+  Cat           Hairball          +21  1        44% → 24%    31.0   22.5      0.7    6%       ·       ·     ·   0.08            ·            ·
+  Sun           Solar Orb         +17  1        47% → 31%    18.4   14.1      0.8    7%       ·       ·     ·   0.03            ·            ·
+
+  DEFENSES & UTILITY (W)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Skelly Belly  Bone Wall              +33  1        44% → 12%     3.6    2.4      0.7   11%       ·     6.7     ·   0.05            ·            ·
+  Witch         Summon Mr. Eyeball     +26  1        60% → 34%    11.8    8.9      0.8   10%       ·     8.6     ·   0.08            ·            ·
+  God's Knight  Divine Aegis           +23  1        51% → 28%     4.3    7.0      1.6     ·       ·    10.1     ·   0.09            ·            ·
+  Boar          Iron Hide              +22  1        62% → 40%     3.5      ·        ·     ·       ·       ·  63.6      ·            ·            ·
+  Cat           Yarnball               +22  1        44% → 22%    30.6   22.8      0.7    6%       ·       ·     ·   0.09            ·            ·
+  Hentopius     Flick                  +21  1        51% → 30%     5.0   13.1      2.6     ·       ·     5.1     ·   0.08            ·            ·
+  Demzo         Soul Siphon            +13  1        49% → 35%     3.8      ·        ·     ·       ·     3.8  22.1      ·            ·            ·
+  Fastboy       Quick Step             +13  1        42% → 29%     4.1   10.7      2.6   34%       ·     4.1     ·   0.09            ·            ·
+  Sun           Solar Wind             +12  1        47% → 36%     4.0      ·        ·     ·       ·     4.9     ·      ·            ·            ·
+
+  ULTIMATES (E)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G   HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ─────  ─────  ───────────  ───────────
+  Witch         Ritual                 +45  1        60% → 15%     3.8      ·        ·     ·       ·       ·  -18.5      ·          7.5          7.9
+  Boar          Rage                   +36  1        62% → 25%     2.8   75.1     26.7   46%     3.0     2.7   39.0   0.57            ·            ·
+  Sun           Sunray                 +35  1        47% → 12%     2.9   67.5     23.7   74%       ·       ·      ·   0.72            ·            ·
+  Demzo         Hellfire Firestorm     +34  1        49% → 15%     3.8   66.1     17.3   31%       ·     0.3      ·   2.06            ·            ·
+  God's Knight  God's Hand             +29  1        51% → 21%     3.6   23.2      6.5   41%     4.1       ·      ·   0.46            ·            ·
+  Fastboy       Speed of Sound         +27  1        42% → 15%     2.9   49.3     16.8   39%       ·     0.6      ·   0.80            ·            ·
+  Skelly Belly  Requiem                +27  1        44% → 18%     3.9   62.2     15.9   72%       ·       ·      ·   1.60            ·            ·
+  Cat           Cat Leap               +26  1        44% → 18%     6.5   14.0      2.2   53%     7.6     2.0    5.6   0.91            ·            ·
+  Hentopius     Tentacle Slap          +16  1        51% → 35%     3.7   33.3      9.0   61%    <0.1       ·      ·   0.66            ·            ·
+
+  DUO WIN% BY DIFFICULTY  (best overall first)
+  DUO                          CHILL  NORMAL  SWEATY  PERFECT  ALL
+  ───────────────────────────  ─────  ──────  ──────  ───────  ───
+  Boar + Witch                   89%     90%     80%      40%  75%
+  Hentopius + Witch              70%     74%     74%      54%  68%
+  Sun + Boar                     51%     61%     69%      69%  63%
+  Boar + Demzo                   57%     57%     73%      61%  62%
+  Boar + Skelly Belly            54%     61%     64%      67%  62%
+  Hentopius + Boar               61%     80%     61%      43%  61%
+  Cat + Boar                     74%     57%     56%      55%  61%
+  Witch + Skelly Belly           61%     56%     74%      50%  60%
+  Sun + Witch                    51%     61%     67%      60%  60%
+  Demzo + Witch                  53%     59%     60%      61%  58%
+  Fastboy + Boar                 70%     61%     59%      43%  58%
+  God's Knight + Witch           70%     84%     51%      23%  57%
+  Hentopius + Demzo              51%     43%     49%      73%  54%
+  God's Knight + Skelly Belly    44%     59%     51%      59%  53%
+  Boar + God's Knight            71%     70%     44%      24%  53%
+  Demzo + God's Knight           63%     54%     49%      43%  52%
+  Hentopius + God's Knight       69%     66%     39%      30%  51%
+  Fastboy + Witch                54%     54%     54%      39%  50%
+  Sun + God's Knight             51%     56%     45%      49%  50%
+  Fastboy + Demzo                36%     41%     49%      67%  48%
+  Cat + Witch                    66%     49%     43%      35%  48%
+  Sun + Demzo                    29%     33%     62%      68%  48%
+  Cat + Hentopius                47%     50%     33%      54%  46%
+  Cat + God's Knight             71%     63%     28%      19%  45%
+  Sun + Hentopius                30%     37%     54%      60%  45%
+  Fastboy + God's Knight         60%     49%     37%      33%  45%
+  Hentopius + Fastboy            44%     43%     47%      40%  44%
+  Cat + Sun                      44%     19%     40%      63%  41%
+  Cat + Skelly Belly             21%     36%     43%      64%  41%
+  Hentopius + Skelly Belly       36%     34%     36%      56%  40%
+  Cat + Demzo                    39%     29%     35%      56%  39%
+  Sun + Skelly Belly             13%     26%     53%      66%  39%
+  Cat + Fastboy                  41%     26%     17%      44%  32%
+  Sun + Fastboy                  29%     24%     31%      44%  32%
+  Demzo + Skelly Belly           10%     13%     41%      54%  30%
+  Fastboy + Skelly Belly         17%     26%     31%      34%  27%
+
+  POINTS BY DIFFICULTY  (every skill, most valuable first)
+  SKILL                             CHILL  NORMAL  SWEATY  PERFECT  ALL
+  ────────────────────────────────  ─────  ──────  ──────  ───────  ───
+  Witch · Hex Bolt (Q)                +58     +61     +59      +40  +54
+  Boar · Mud Throw (Q)                +55     +57     +55      +41  +52
+  Witch · Ritual (E)                  +38     +57     +55      +30  +45
+  Hentopius · Ink (Q)                 +38     +39     +34      +36  +37
+  Boar · Rage (E)                     +33     +47     +45      +20  +36
+  Fastboy · Dash Ball (Q)             +38     +36     +35      +35  +36
+  Sun · Sunray (E)                    +13     +28     +46      +54  +35
+  Demzo · Hellfire Firestorm (E)      +20     +28     +42      +48  +34
+  Skelly Belly · Bone Wall (W)        +14     +28     +41      +48  +33
+  God's Knight · God's Hand (E)       +45     +44     +21       +8  +29
+  Fastboy · Speed of Sound (E)        +16     +26     +32      +34  +27
+  Skelly Belly · Requiem (E)           +7     +23     +35      +41  +27
+  Cat · Cat Leap (E)                  +17     +24     +26      +38  +26
+  Witch · Summon Mr. Eyeball (W)      +21     +24     +29      +29  +26
+  Skelly Belly · Skeleton Ball (Q)    +20     +20     +28      +28  +24
+  God's Knight · Divine Aegis (W)     +19     +24     +25      +23  +23
+  God's Knight · Sacred Sword (Q)     +25     +24     +21      +20  +22
+  Boar · Iron Hide (W)                +21     +23     +22      +21  +22
+  Cat · Yarnball (W)                  +29     +21     +16      +22  +22
+  Demzo · Ember Toss (Q)              +29     +16     +21      +19  +21
+  Hentopius · Flick (W)               +17     +25     +22      +20  +21
+  Cat · Hairball (Q)                  +28     +19     +15      +20  +21
+  Sun · Solar Orb (Q)                 +19     +16     +14      +18  +17
+  Hentopius · Tentacle Slap (E)       +11     +18     +18      +17  +16
+  Demzo · Soul Siphon (W)              +8     +13     +17      +16  +13
+  Fastboy · Quick Step (W)            +15     +13     +15      +10  +13
+  Sun · Solar Wind (W)                +11     +13     +11      +12  +12
+
+  BLKS/G BY DIFFICULTY  (enemy shots or beams stopped per game, most first)
+  SKILL                            CHILL  NORMAL  SWEATY  PERFECT   ALL
+  ───────────────────────────────  ─────  ──────  ──────  ───────  ────
+  God's Knight · Divine Aegis (W)    5.1     7.9    12.5     14.8  10.1
+  Witch · Summon Mr. Eyeball (W)     4.6     6.8     9.4     13.5   8.6
+  Skelly Belly · Bone Wall (W)       4.4     6.4     7.6      8.3   6.7
+  Hentopius · Flick (W)              2.6     4.5     6.2      7.1   5.1
+  Sun · Solar Wind (W)               3.1     4.4     5.6      6.3   4.9
+  Fastboy · Quick Step (W)           2.7     3.8     4.6      5.2   4.1
+  Demzo · Soul Siphon (W)            2.3     3.5     4.4      4.9   3.8
+  Boar · Rage (E)                    2.1     2.7     2.8      3.2   2.7
+  Cat · Cat Leap (E)                 1.6     2.2     2.2      1.9   2.0
+  Fastboy · Speed of Sound (E)       0.3     0.6     0.7      0.8   0.6
+  Demzo · Hellfire Firestorm (E)     0.2     0.3     0.5      0.4   0.3
+
+  ════════════════════════════════════════════════════════════════════════════
+  CLASSIC · CHILL · 2v2 REPORT  1,260 matches
+  ════════════════════════════════════════════════════════════════════════════
+
+  DUOS  (36)
+  DUO                          WIN%  ±  GAMES  HP LEFT  TIME  SYNERGY
+  ───────────────────────────  ────  ─  ─────  ───────  ────  ───────
+  Boar + Witch                  81%  5     70      38%   15s      +19
+  Hentopius + Witch             80%  5     70      30%   14s      +16
+  God's Knight + Witch          77%  5     70      39%   16s      +15
+  Hentopius + God's Knight      77%  5     70      37%   19s      +16
+  Hentopius + Boar              76%  5     70      37%   16s      +15
+  Cat + Witch                   74%  5     70      30%   18s      +16
+  Cat + God's Knight            73%  5     70      35%   22s      +17
+  Cat + Hentopius               69%  6     70      29%   18s      +11
+  Boar + Demzo                  67%  6     70      30%   20s      +15
+  Boar + God's Knight           57%  6     70      30%   21s       -2
+  Hentopius + Demzo             57%  6     70      16%   18s       +3
+  Cat + Boar                    56%  6     70      27%   21s       -0
+  Demzo + Witch                 54%  6     70      16%   15s       -1
+  Fastboy + Boar                54%  6     70      22%   19s       +6
+  Witch + Skelly Belly          54%  6     70      22%   15s       +5
+  Fastboy + Witch               53%  6     70      18%   15s       +1
+  Sun + God's Knight            53%  6     70      26%   21s       +6
+  Hentopius + Fastboy           50%  6     70      16%   16s       -0
+  Demzo + God's Knight          49%  6     70      21%   20s       -3
+  Sun + Hentopius               49%  6     70      16%   17s       +0
+  Fastboy + God's Knight        47%  6     70      16%   21s       -1
+  Sun + Witch                   47%  6     70      16%   16s       -3
+  Boar + Skelly Belly           46%  6     70      20%   18s       -1
+  Cat + Demzo                   46%  6     70      16%   20s       -3
+  Cat + Skelly Belly            46%  6     70      18%   18s       +3
+  Hentopius + Skelly Belly      43%  6     70      13%   17s       -6
+  Sun + Boar                    41%  6     70      16%   20s       -6
+  Fastboy + Demzo               39%  6     70       9%   17s       -3
+  God's Knight + Skelly Belly   39%  6     70      15%   21s       -8
+  Sun + Demzo                   33%  6     70       8%   20s       -7
+  Cat + Sun                     27%  5     70       8%   20s      -16
+  Cat + Fastboy                 24%  5     70       6%   22s      -20
+  Fastboy + Skelly Belly        19%  5     70       5%   16s      -17
+  Demzo + Skelly Belly          17%  5     70       6%   17s      -23
+  Sun + Fastboy                 16%  4     70       4%   17s      -20
+  Sun + Skelly Belly            11%  4     70       3%   17s      -23
+
+  WARRIORS  (every duo a warrior played in, each side it played)
+  WARRIOR       WIN%  ±  DMG/G  KO/G  SURVIVE%  GAMES
+  ────────────  ────  ─  ─────  ────  ────────  ─────
+  Witch          65%  2  109.4  0.84       59%    560
+  Hentopius      63%  2   87.5  0.69       52%    560
+  Boar           60%  2   86.1  0.60       48%    560
+  God's Knight   59%  2   69.3  0.48       56%    560
+  Cat            52%  2   80.5  0.72       48%    560
+  Demzo          45%  2   82.0  0.50       34%    560
+  Fastboy        38%  2   83.5  0.49       34%    560
+  Sun            35%  2   69.3  0.43       28%    560
+  Skelly Belly   34%  2   55.1  0.38       29%    560
+
+  BASIC ATTACKS (Q)
+  WARRIOR       SKILL          POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ─────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Witch         Hex Bolt          +58  2         65% → 7%    16.8  100.6      6.0   43%       ·       ·     ·   0.70            ·            ·
+  Hentopius     Ink               +52  2        63% → 11%    14.2   43.0      3.0   46%       ·       ·     ·   0.63            ·            ·
+  Boar          Mud Throw         +49  2        60% → 11%     6.4   30.7      4.8   33%       ·       ·     ·   0.23            ·            ·
+  Fastboy       Dash Ball         +33  2         38% → 4%     7.2   31.6      4.4   34%       ·       ·     ·   0.17            ·            ·
+  God's Knight  Sacred Sword      +28  2        59% → 31%     8.0   31.8      4.0   46%       ·       ·     ·   0.16            ·            ·
+  Demzo         Ember Toss        +28  2        45% → 18%     9.6   43.0      4.5   34%       ·       ·     ·   0.27            ·            ·
+  Skelly Belly  Skeleton Ball     +23  2        34% → 12%     6.4   28.0      4.3   33%       ·       ·     ·   0.01            ·            ·
+  Cat           Hairball          +20  2        52% → 32%    12.3   34.0      2.8   22%       ·       ·     ·   0.14            ·            ·
+  Sun           Solar Orb         +13  2        35% → 21%     8.2   32.4      3.9   29%       ·       ·     ·   0.16            ·            ·
+
+  DEFENSES & UTILITY (W)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Hentopius     Flick                  +28  2        63% → 35%     2.8   14.9      5.4     ·       ·     2.7     ·   0.09            ·            ·
+  Witch         Summon Mr. Eyeball     +25  2        65% → 40%     6.2    8.8      1.4   21%       ·     4.9     ·   0.09            ·            ·
+  Cat           Yarnball               +22  3        52% → 30%    11.9   42.9      3.6   27%       ·       ·     ·   0.20            ·            ·
+  Boar          Iron Hide              +22  2        60% → 38%     2.6      ·        ·     ·       ·       ·  51.5      ·            ·            ·
+  Fastboy       Quick Step             +18  2        38% → 19%     2.9   12.7      4.4   49%       ·     2.9     ·   0.12            ·            ·
+  God's Knight  Divine Aegis           +17  2        59% → 42%     2.3    3.6      1.6     ·       ·     4.8     ·   0.02            ·            ·
+  Skelly Belly  Bone Wall              +16  2        34% → 18%     2.5    1.3      0.5    8%       ·     4.9     ·   0.03            ·            ·
+  Sun           Solar Wind             +12  2        35% → 23%     2.6      ·        ·     ·       ·     3.2     ·      ·            ·            ·
+  Demzo         Soul Siphon            +11  2        45% → 34%     2.2      ·        ·     ·       ·     2.2  13.3      ·            ·            ·
+
+  ULTIMATES (E)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G   HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ─────  ─────  ───────────  ───────────
+  Witch         Ritual                 +44  2        65% → 21%     2.4      ·        ·     ·       ·       ·  -10.6      ·          2.9          4.2
+  God's Knight  God's Hand             +40  2        59% → 19%     2.8   34.0     12.1   73%     5.7       ·      ·   0.78            ·            ·
+  Cat           Cat Leap               +31  2        52% → 20%     4.0    3.6      0.9   33%     2.0     1.4    3.2   0.26            ·            ·
+  Demzo         Hellfire Firestorm     +30  2        45% → 15%     2.1   39.0     18.8   27%       ·     0.2      ·   1.14            ·            ·
+  Boar          Rage                   +25  2        60% → 35%     2.1   55.4     27.0   60%     1.3     1.8   34.3   0.36            ·            ·
+  Hentopius     Tentacle Slap          +21  2        63% → 42%     2.2   29.6     13.6   67%    <0.1       ·      ·   0.46            ·            ·
+  Fastboy       Speed of Sound         +15  2        38% → 22%     1.7   39.3     23.4   63%       ·     0.3      ·   1.08            ·            ·
+  Sun           Sunray                 +14  2        35% → 21%     2.1   36.8     17.5   83%       ·       ·      ·   0.54            ·            ·
+  Skelly Belly  Requiem                +13  2        34% → 22%     2.5   25.9     10.2   58%       ·       ·      ·   0.55            ·            ·
+
+  ════════════════════════════════════════════════════════════════════════════
+  CLASSIC · NORMAL · 2v2 REPORT  1,260 matches
+  ════════════════════════════════════════════════════════════════════════════
+
+  DUOS  (36)
+  DUO                          WIN%  ±  GAMES  HP LEFT  TIME  SYNERGY
+  ───────────────────────────  ────  ─  ─────  ───────  ────  ───────
+  Hentopius + Witch             83%  5     70      34%   25s      +20
+  God's Knight + Witch          79%  5     70      40%   24s      +16
+  Boar + Witch                  79%  5     70      42%   23s      +15
+  Hentopius + Boar              74%  5     70      40%   30s      +14
+  Hentopius + God's Knight      71%  5     70      37%   32s      +12
+  Boar + God's Knight           70%  5     70      45%   28s       +9
+  Demzo + God's Knight          64%  6     70      30%   34s       +9
+  Demzo + Witch                 64%  6     70      29%   26s       +6
+  Hentopius + Demzo             64%  6     70      28%   30s      +10
+  Witch + Skelly Belly          64%  6     70      24%   22s      +13
+  Boar + Demzo                  61%  6     70      36%   29s       +6
+  Sun + Boar                    60%  6     70      28%   30s      +12
+  Fastboy + God's Knight        59%  6     70      24%   34s       +8
+  Cat + Hentopius               57%  6     70      20%   36s       +7
+  Sun + Witch                   57%  6     70      20%   26s       +6
+  Fastboy + Boar                56%  6     70      26%   32s       +5
+  Cat + God's Knight            54%  6     70      25%   38s       +3
+  Cat + Witch                   54%  6     70      23%   29s       +0
+  Hentopius + Fastboy           51%  6     70      16%   28s       +2
+  Fastboy + Witch               50%  6     70      20%   26s       -4
+  Boar + Skelly Belly           47%  6     70      24%   29s       -2
+  God's Knight + Skelly Belly   44%  6     70      22%   30s       -4
+  Sun + God's Knight            44%  6     70      22%   32s       -4
+  Cat + Boar                    43%  6     70      22%   37s       -8
+  Fastboy + Demzo               41%  6     70      15%   31s       -4
+  Cat + Demzo                   39%  6     70      17%   38s       -7
+  Cat + Skelly Belly            37%  6     70      16%   32s       -2
+  Sun + Hentopius               34%  6     70       9%   31s      -13
+  Hentopius + Skelly Belly      31%  6     70      10%   28s      -16
+  Sun + Demzo                   31%  6     70      13%   32s      -11
+  Cat + Fastboy                 29%  5     70      12%   33s      -12
+  Demzo + Skelly Belly          29%  5     70      10%   28s      -14
+  Fastboy + Skelly Belly        21%  5     70       8%   26s      -17
+  Sun + Fastboy                 19%  5     70       5%   30s      -19
+  Sun + Skelly Belly            19%  5     70       6%   25s      -17
+  Cat + Sun                     17%  5     70       5%   33s      -21
+
+  WARRIORS  (every duo a warrior played in, each side it played)
+  WARRIOR       WIN%  ±  DMG/G  KO/G  SURVIVE%  GAMES
+  ────────────  ────  ─  ─────  ────  ────────  ─────
+  Witch          66%  2  107.0  0.87       62%    560
+  Boar           61%  2   91.1  0.68       52%    560
+  God's Knight   61%  2   73.2  0.50       59%    560
+  Hentopius      58%  2   77.9  0.60       53%    560
+  Demzo          49%  2   85.0  0.49       44%    560
+  Cat            41%  2   54.0  0.41       43%    560
+  Fastboy        41%  2   82.1  0.49       38%    560
+  Skelly Belly   37%  2   65.8  0.44       32%    560
+  Sun            35%  2   65.2  0.42       29%    560
+
+  BASIC ATTACKS (Q)
+  WARRIOR       SKILL          POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ─────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Witch         Hex Bolt          +60  2         66% → 6%    26.9   97.0      3.6   26%       ·       ·     ·   0.97            ·            ·
+  Boar          Mud Throw         +51  2        61% → 11%     9.2   13.6      1.5   13%       ·       ·     ·   0.05            ·            ·
+  Hentopius     Ink               +43  2        58% → 15%    22.5   25.5      1.1   20%       ·       ·     ·   0.29            ·            ·
+  Fastboy       Dash Ball         +35  2         41% → 6%    10.8   13.7      1.3   12%       ·       ·     ·   0.04            ·            ·
+  God's Knight  Sacred Sword      +22  2        61% → 39%    13.5   28.2      2.1   33%       ·       ·     ·   0.23            ·            ·
+  Demzo         Ember Toss        +18  2        49% → 31%    14.6   20.8      1.4   13%       ·       ·     ·   0.10            ·            ·
+  Skelly Belly  Skeleton Ball     +18  2        37% → 19%     8.3   12.2      1.5   12%       ·       ·     ·   0.02            ·            ·
+  Cat           Hairball          +14  2        41% → 27%    20.0   18.0      0.9    9%       ·       ·     ·   0.05            ·            ·
+  Sun           Solar Orb         +13  2        35% → 22%    11.3   12.4      1.1   10%       ·       ·     ·   0.03            ·            ·
+
+  DEFENSES & UTILITY (W)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Witch         Summon Mr. Eyeball     +28  2        66% → 38%    10.4   10.0      1.0   12%       ·     7.5     ·   0.10            ·            ·
+  God's Knight  Divine Aegis           +26  2        61% → 35%     3.7    6.4      1.7     ·       ·     7.8     ·   0.08            ·            ·
+  Skelly Belly  Bone Wall              +25  2        37% → 11%     3.9    3.1      0.8   12%       ·     7.7     ·   0.07            ·            ·
+  Hentopius     Flick                  +23  2        58% → 35%     4.9   15.0      3.1     ·       ·     5.0     ·   0.11            ·            ·
+  Boar          Iron Hide              +23  2        61% → 38%     3.4      ·        ·     ·       ·       ·  62.4      ·            ·            ·
+  Cat           Yarnball               +15  2        41% → 26%    18.8   25.9      1.4   11%       ·       ·     ·   0.07            ·            ·
+  Fastboy       Quick Step             +14  2        41% → 27%     4.2   12.5      3.0   35%       ·     4.2     ·   0.15            ·            ·
+  Demzo         Soul Siphon            +14  2        49% → 35%     3.5      ·        ·     ·       ·     3.5  20.4      ·            ·            ·
+  Sun           Solar Wind              +7  2        35% → 28%     3.9      ·        ·     ·       ·     4.4     ·      ·            ·            ·
+
+  ULTIMATES (E)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G   HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ─────  ─────  ───────────  ───────────
+  Witch         Ritual                 +54  2        66% → 13%     3.5      ·        ·     ·       ·       ·  -16.7      ·          4.5          6.5
+  God's Knight  God's Hand             +40  2        61% → 21%     3.9   38.7     10.0   63%     6.8       ·      ·   0.77            ·            ·
+  Demzo         Hellfire Firestorm     +39  2        49% → 11%     4.0   64.2     16.0   30%       ·     0.2      ·   1.98            ·            ·
+  Boar          Rage                   +33  2        61% → 28%     2.8   77.5     28.1   54%     2.6     2.4   41.8   0.45            ·            ·
+  Cat           Cat Leap               +31  2        41% → 11%     7.2   10.2      1.4   46%     5.7     1.9    5.6   0.73            ·            ·
+  Fastboy       Speed of Sound         +28  2        41% → 13%     3.1   55.9     18.3   51%       ·     0.5      ·   1.27            ·            ·
+  Sun           Sunray                 +25  2        35% → 10%     3.1   52.8     17.2   73%       ·       ·      ·   0.73            ·            ·
+  Skelly Belly  Requiem                +21  2        37% → 16%     4.0   50.5     12.8   66%       ·       ·      ·   1.20            ·            ·
+  Hentopius     Tentacle Slap          +20  2        58% → 38%     3.9   37.4      9.5   62%    <0.1       ·      ·   0.74            ·            ·
+
+  ════════════════════════════════════════════════════════════════════════════
+  CLASSIC · SWEATY · 2v2 REPORT  1,260 matches
+  ════════════════════════════════════════════════════════════════════════════
+
+  DUOS  (36)
+  DUO                          WIN%  ±  GAMES  HP LEFT  TIME  SYNERGY
+  ───────────────────────────  ────  ─  ─────  ───────  ────  ───────
+  Boar + Witch                  83%  5     70      39%   33s      +21
+  Witch + Skelly Belly          77%  5     70      43%   22s      +25
+  Boar + Demzo                  70%  5     70      40%   39s      +11
+  Hentopius + Boar              69%  6     70      34%   38s      +10
+  God's Knight + Witch          64%  6     70      24%   41s       +9
+  Sun + Boar                    64%  6     70      37%   33s       +8
+  Boar + Skelly Belly           63%  6     70      38%   34s       +9
+  Demzo + Witch                 63%  6     70      28%   35s       +6
+  Hentopius + Demzo             63%  6     70      29%   39s       +9
+  Sun + Hentopius               61%  6     70      29%   31s      +10
+  Boar + God's Knight           60%  6     70      36%   40s       +3
+  Cat + Hentopius               60%  6     70      30%   43s      +14
+  Sun + Demzo                   60%  6     70      30%   36s       +8
+  Sun + God's Knight            59%  6     70      30%   41s       +9
+  Sun + Witch                   59%  6     70      30%   29s       +4
+  Fastboy + Demzo               56%  6     70      22%   39s      +11
+  Demzo + God's Knight          54%  6     70      27%   45s       +1
+  Cat + Boar                    51%  6     70      29%   42s       -0
+  Hentopius + Witch             51%  6     70      21%   35s       -5
+  Hentopius + God's Knight      51%  6     70      23%   42s       -1
+  Fastboy + Boar                49%  6     70      23%   39s       -1
+  Cat + Witch                   44%  6     70      14%   42s       -5
+  God's Knight + Skelly Belly   44%  6     70      17%   40s       -3
+  Cat + Skelly Belly            43%  6     70      21%   36s       +1
+  Cat + Demzo                   40%  6     70      17%   43s       -7
+  Fastboy + God's Knight        39%  6     70      15%   46s       -4
+  Fastboy + Witch               37%  6     70      13%   39s      -11
+  Sun + Skelly Belly            37%  6     70      20%   32s      -10
+  Hentopius + Fastboy           36%  6     70      14%   39s       -9
+  Hentopius + Skelly Belly      36%  6     70      13%   34s      -13
+  Cat + God's Knight            31%  6     70      18%   47s      -13
+  Demzo + Skelly Belly          29%  5     70      13%   36s      -21
+  Cat + Sun                     27%  5     70      15%   39s      -17
+  Sun + Fastboy                 27%  5     70      12%   35s      -15
+  Fastboy + Skelly Belly        24%  5     70      11%   37s      -16
+  Cat + Fastboy                 20%  5     70       8%   41s      -18
+
+  WARRIORS  (every duo a warrior played in, each side it played)
+  WARRIOR       WIN%  ±  DMG/G  KO/G  SURVIVE%  GAMES
+  ────────────  ────  ─  ─────  ────  ────────  ─────
+  Boar           64%  2   94.8  0.70       56%    560
+  Witch          60%  2   93.3  0.69       60%    560
+  Demzo          54%  2   92.0  0.58       50%    560
+  Hentopius      53%  2   76.8  0.49       50%    560
+  God's Knight   50%  2   55.3  0.32       51%    560
+  Sun            49%  2   86.4  0.68       47%    560
+  Skelly Belly   44%  2   79.6  0.56       44%    560
+  Cat            40%  2   42.5  0.26       48%    560
+  Fastboy        36%  2   60.7  0.29       37%    560
+
+  BASIC ATTACKS (Q)
+  WARRIOR       SKILL          POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ─────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Boar          Mud Throw         +56  2         64% → 7%    12.2    5.9      0.5    6%       ·       ·     ·   0.01            ·            ·
+  Witch         Hex Bolt          +55  2         60% → 5%    37.2   83.1      2.2   18%       ·       ·     ·   0.87            ·            ·
+  Hentopius     Ink               +38  2        53% → 15%    29.6   22.0      0.7   14%       ·       ·     ·   0.23            ·            ·
+  Fastboy       Dash Ball         +29  2         36% → 7%    14.8    5.8      0.4    5%       ·       ·     ·  <0.01            ·            ·
+  God's Knight  Sacred Sword      +26  2        50% → 25%    17.5   27.5      1.6   30%       ·       ·     ·   0.30            ·            ·
+  Skelly Belly  Skeleton Ball     +24  2        44% → 20%    10.4    8.3      0.8    7%       ·       ·     ·   0.01            ·            ·
+  Demzo         Ember Toss        +17  3        54% → 38%    18.8    8.9      0.5    5%       ·       ·     ·   0.03            ·            ·
+  Cat           Hairball          +14  2        40% → 26%    25.3    9.4      0.4    4%       ·       ·     ·   0.01            ·            ·
+  Sun           Solar Orb         +11  2        49% → 38%    13.1    4.5      0.3    4%       ·       ·     ·   0.01            ·            ·
+
+  DEFENSES & UTILITY (W)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Skelly Belly  Bone Wall              +35  2         44% → 9%     4.8    3.5      0.7   11%       ·     9.2     ·   0.07            ·            ·
+  Witch         Summon Mr. Eyeball     +28  2        60% → 32%    14.5   10.1      0.7    8%       ·    10.1     ·   0.08            ·            ·
+  God's Knight  Divine Aegis           +27  2        50% → 23%     5.2    8.2      1.6     ·       ·    12.0     ·   0.12            ·            ·
+  Boar          Iron Hide              +25  2        64% → 38%     3.7      ·        ·     ·       ·       ·  66.5      ·            ·            ·
+  Hentopius     Flick                  +20  3        53% → 33%     6.2   12.9      2.1     ·       ·     6.5     ·   0.07            ·            ·
+  Demzo         Soul Siphon            +18  2        54% → 37%     3.9      ·        ·     ·       ·     3.9  23.6      ·            ·            ·
+  Cat           Yarnball               +15  2        40% → 25%    23.6   15.7      0.7    6%       ·       ·     ·   0.02            ·            ·
+  Fastboy       Quick Step             +13  2        36% → 23%     5.2   10.6      2.0   28%       ·     5.2     ·   0.12            ·            ·
+  Sun           Solar Wind             +11  2        49% → 38%     4.6      ·        ·     ·       ·     5.7     ·      ·            ·            ·
+
+  ULTIMATES (E)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G   HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ─────  ─────  ───────────  ───────────
+  Witch         Ritual                 +48  2        60% → 12%     4.7      ·        ·     ·       ·       ·  -23.1      ·          5.7          8.6
+  Demzo         Hellfire Firestorm     +45  2         54% → 9%     4.9   83.1     16.9   31%       ·     0.3      ·   2.68            ·            ·
+  Boar          Rage                   +44  2        64% → 20%     3.2   88.9     27.5   43%     4.2     2.8   40.6   0.78            ·            ·
+  Sun           Sunray                 +42  2         49% → 8%     3.4   81.9     24.0   71%       ·       ·      ·   0.70            ·            ·
+  Cat           Cat Leap               +34  2         40% → 6%     9.0   17.4      1.9   51%     9.6     1.9    5.9   1.14            ·            ·
+  Skelly Belly  Requiem                +33  2        44% → 11%     4.9   67.8     13.7   67%       ·       ·      ·   1.71            ·            ·
+  God's Knight  God's Hand             +26  2        50% → 24%     4.4   19.6      4.4   29%     3.6       ·      ·   0.34            ·            ·
+  Fastboy       Speed of Sound         +26  2        36% → 10%     3.9   44.3     11.3   32%       ·     0.8      ·   0.82            ·            ·
+  Hentopius     Tentacle Slap          +19  3        53% → 34%     4.9   41.9      8.5   62%    <0.1       ·      ·   0.89            ·            ·
+
+  ════════════════════════════════════════════════════════════════════════════
+  CLASSIC · PERFECT · 2v2 REPORT  1,260 matches
+  ════════════════════════════════════════════════════════════════════════════
+
+  DUOS  (36)
+  DUO                          WIN%  ±  GAMES  HP LEFT  TIME  SYNERGY
+  ───────────────────────────  ────  ─  ─────  ───────  ────  ───────
+  Boar + Demzo                  80%  5     70      42%   46s      +22
+  Sun + Boar                    80%  5     70      46%   35s      +23
+  Sun + Demzo                   79%  5     70      42%   40s      +16
+  Hentopius + Demzo             74%  5     70      41%   40s      +14
+  Sun + Hentopius               70%  5     70      34%   36s      +11
+  Sun + Skelly Belly            69%  6     70      32%   34s      +11
+  Fastboy + Demzo               67%  6     70      33%   39s      +16
+  Boar + Skelly Belly           63%  6     70      34%   38s      +10
+  Sun + God's Knight            60%  6     70      37%   45s       +9
+  Witch + Skelly Belly          59%  6     70      30%   32s      +10
+  Demzo + God's Knight          57%  6     70      30%   50s       +5
+  Cat + Skelly Belly            56%  6     70      33%   37s       +8
+  Demzo + Witch                 56%  6     70      24%   43s       +3
+  Hentopius + Skelly Belly      56%  6     70      26%   40s       +1
+  Sun + Witch                   55%  6     70      23%   35s       +3
+  Cat + Hentopius               54%  6     70      31%   45s       +5
+  Hentopius + Boar              53%  6     70      26%   45s       -1
+  Cat + Demzo                   51%  6     70      29%   48s       -2
+  Hentopius + Witch             48%  6     70      19%   47s       -1
+  Demzo + Skelly Belly          47%  6     70      25%   43s      -12
+  Hentopius + Fastboy           47%  6     70      22%   43s       +0
+  Cat + Sun                     46%  6     70      26%   43s       -6
+  God's Knight + Skelly Belly   46%  6     70      23%   48s       -1
+  Cat + Boar                    44%  6     70      27%   46s       -3
+  Hentopius + God's Knight      43%  6     70      22%   51s       -5
+  Boar + Witch                  39%  6     70      18%   47s       -9
+  Cat + God's Knight            39%  6     70      23%   54s       -2
+  Sun + Fastboy                 39%  6     70      20%   37s      -12
+  Fastboy + Boar                37%  6     70      21%   49s       -8
+  Fastboy + Skelly Belly        36%  6     70      17%   39s      -11
+  Fastboy + Witch               34%  6     70      14%   45s       -6
+  Fastboy + God's Knight        29%  5     70      18%   51s      -11
+  Cat + Witch                   25%  5     70      13%   50s      -17
+  God's Knight + Witch          24%  5     70      11%   52s      -17
+  Cat + Fastboy                 21%  5     70      14%   47s      -19
+  Boar + God's Knight           19%  5     70      14%   49s      -27
+
+  WARRIORS  (every duo a warrior played in, each side it played)
+  WARRIOR       WIN%  ±  DMG/G  KO/G  SURVIVE%  GAMES
+  ────────────  ────  ─  ─────  ────  ────────  ─────
+  Demzo          64%  2  106.9  0.72       63%    560
+  Sun            62%  2  100.8  0.84       58%    560
+  Hentopius      56%  2   80.2  0.56       55%    560
+  Skelly Belly   54%  2   98.8  0.71       55%    560
+  Boar           52%  2   72.3  0.44       46%    560
+  Witch          42%  2   55.8  0.25       49%    560
+  Cat            42%  2   47.3  0.24       57%    560
+  God's Knight   39%  2   42.2  0.19       52%    560
+  Fastboy        39%  2   51.8  0.23       46%    560
+
+  BASIC ATTACKS (Q)
+  WARRIOR       SKILL          POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ─────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Boar          Mud Throw         +42  2        52% → 10%    14.9    5.8      0.4    5%       ·       ·     ·   0.01            ·            ·
+  Hentopius     Ink               +38  2        56% → 18%    34.1   23.9      0.7   13%       ·       ·     ·   0.19            ·            ·
+  Witch         Hex Bolt          +37  2         42% → 5%    47.6   45.0      0.9   10%       ·       ·     ·   0.25            ·            ·
+  Fastboy       Dash Ball         +30  2         39% → 9%    16.9    5.6      0.3    4%       ·       ·     ·   0.01            ·            ·
+  Skelly Belly  Skeleton Ball     +27  2        54% → 27%    11.9    8.5      0.7    7%       ·       ·     ·   0.02            ·            ·
+  God's Knight  Sacred Sword      +25  2        39% → 14%    20.8   29.9      1.4   30%       ·       ·     ·   0.34            ·            ·
+  Sun           Solar Orb         +16  3        62% → 46%    15.5    5.9      0.4    4%       ·       ·     ·   0.01            ·            ·
+  Demzo         Ember Toss        +16  3        64% → 48%    21.8    8.8      0.4    5%       ·       ·     ·   0.03            ·            ·
+  Cat           Hairball          +12  2        42% → 30%    29.0    9.8      0.3    4%       ·       ·     ·  <0.01            ·            ·
+
+  DEFENSES & UTILITY (W)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Skelly Belly  Bone Wall              +45  2         54% → 9%     5.5    3.9      0.7   11%       ·    10.5     ·   0.12            ·            ·
+  Witch         Summon Mr. Eyeball     +26  2        42% → 17%    18.4   10.7      0.6    8%       ·    14.1     ·   0.08            ·            ·
+  God's Knight  Divine Aegis           +25  2        39% → 15%     6.1    8.2      1.3     ·       ·    14.6     ·   0.15            ·            ·
+  Boar          Iron Hide              +25  2        52% → 27%     4.3      ·        ·     ·       ·       ·  75.1      ·            ·            ·
+  Demzo         Soul Siphon            +22  2        64% → 42%     4.1      ·        ·     ·       ·     4.1  25.1      ·            ·            ·
+  Hentopius     Flick                  +17  3        56% → 39%     7.0    9.8      1.4     ·       ·     7.3     ·   0.05            ·            ·
+  Fastboy       Quick Step             +14  2        39% → 25%     5.2    6.8      1.3   22%       ·     5.2     ·   0.02            ·            ·
+  Sun           Solar Wind             +13  2        62% → 50%     5.2      ·        ·     ·       ·     6.6     ·      ·            ·            ·
+  Cat           Yarnball               +11  2        42% → 31%    27.0   16.6      0.6    6%       ·       ·     ·   0.01            ·            ·
+
+  ULTIMATES (E)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G   HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ─────  ─────  ───────────  ───────────
+  Sun           Sunray                 +55  2         62% → 7%     3.6   94.9     26.1   73%       ·       ·      ·   0.72            ·            ·
+  Demzo         Hellfire Firestorm     +51  2        64% → 13%     5.5   98.1     17.7   33%       ·     0.3      ·   3.18            ·            ·
+  Skelly Belly  Requiem                +42  2        54% → 12%     5.7   86.3     15.0   69%       ·       ·      ·   2.19            ·            ·
+  Cat           Cat Leap               +36  2         42% → 6%     9.8   20.9      2.1   54%    11.5     1.8    6.4   1.34            ·            ·
+  Witch         Ritual                 +28  2        42% → 14%     5.8      ·        ·     ·       ·       ·  -28.3      ·          7.8         10.9
+  Fastboy       Speed of Sound         +27  2        39% → 12%     4.3   39.4      9.2   28%       ·     0.8      ·   0.30            ·            ·
+  Boar          Rage                   +19  3        52% → 33%     3.6   66.5     18.4   27%     4.3     3.2   46.2   0.54            ·            ·
+  Hentopius     Tentacle Slap          +16  2        56% → 39%     5.6   46.6      8.4   60%    <0.1       ·      ·   0.98            ·            ·
+  God's Knight  God's Hand             +11  2        39% → 29%     4.8    4.1      0.9    7%     0.9       ·      ·  <0.01            ·            ·
+
+  ════════════════════════════════════════════════════════════════════════════
+  CLASSIC · ALL DIFFICULTIES · 2v2 REPORT  chill, normal, sweaty, perfect · 5,040 matches
+  ════════════════════════════════════════════════════════════════════════════
+
+  DUOS  (36)
+  DUO                          WIN%  ±  GAMES  HP LEFT  TIME  SYNERGY
+  ───────────────────────────  ────  ─  ─────  ───────  ────  ───────
+  Boar + Witch                  70%  3    280      34%   29s      +12
+  Boar + Demzo                  70%  3    280      37%   33s      +14
+  Hentopius + Boar              68%  3    280      34%   32s      +10
+  Hentopius + Witch             66%  3    280      26%   30s       +8
+  Hentopius + Demzo             64%  3    280      28%   32s       +9
+  Witch + Skelly Belly          64%  3    280      30%   23s      +13
+  Sun + Boar                    61%  3    280      32%   29s       +9
+  God's Knight + Witch          61%  3    280      29%   34s       +6
+  Hentopius + God's Knight      61%  3    280      30%   36s       +6
+  Cat + Hentopius               60%  3    280      28%   35s       +9
+  Demzo + Witch                 59%  3    280      24%   30s       +3
+  Demzo + God's Knight          56%  3    280      27%   37s       +3
+  Boar + Skelly Belly           55%  3    280      29%   30s       +4
+  Sun + Witch                   54%  3    280      22%   27s       +3
+  Sun + God's Knight            54%  3    280      29%   35s       +5
+  Sun + Hentopius               54%  3    280      22%   29s       +2
+  Boar + God's Knight           51%  3    280      31%   35s       -4
+  Sun + Demzo                   51%  3    280      23%   32s       +2
+  Fastboy + Demzo               51%  3    280      20%   32s       +5
+  Cat + Witch                   49%  3    280      20%   35s       -2
+  Cat + God's Knight            49%  3    280      25%   40s       +1
+  Fastboy + Boar                49%  3    280      23%   35s       +0
+  Cat + Boar                    49%  3    280      26%   37s       -3
+  Hentopius + Fastboy           46%  3    280      17%   31s       -2
+  Cat + Skelly Belly            45%  3    280      22%   31s       +2
+  Cat + Demzo                   44%  3    280      20%   37s       -4
+  Fastboy + Witch               44%  3    280      16%   31s       -5
+  Fastboy + God's Knight        43%  3    280      18%   38s       -2
+  God's Knight + Skelly Belly   43%  3    280      19%   35s       -4
+  Hentopius + Skelly Belly      41%  3    280      16%   30s       -8
+  Sun + Skelly Belly            34%  3    280      15%   27s      -10
+  Demzo + Skelly Belly          30%  3    280      13%   31s      -17
+  Cat + Sun                     29%  3    280      14%   34s      -15
+  Fastboy + Skelly Belly        25%  3    280      10%   29s      -15
+  Sun + Fastboy                 25%  3    280      10%   30s      -17
+  Cat + Fastboy                 24%  3    280      10%   36s      -17
+
+  WARRIORS  (every duo a warrior played in, each side it played)
+  WARRIOR       WIN%  ±  DMG/G  KO/G  SURVIVE%  GAMES
+  ────────────  ────  ─  ─────  ────  ────────  ─────
+  Boar           59%  1   86.1  0.60       50%  2,240
+  Witch          58%  1   91.4  0.66       57%  2,240
+  Hentopius      57%  1   80.6  0.58       53%  2,240
+  Demzo          53%  1   91.5  0.57       48%  2,240
+  God's Knight   52%  1   60.0  0.37       55%  2,240
+  Sun            45%  1   80.4  0.59       40%  2,240
+  Cat            44%  1   56.1  0.41       49%  2,240
+  Skelly Belly   42%  1   74.8  0.52       40%  2,240
+  Fastboy        38%  1   69.5  0.38       39%  2,240
+
+  BASIC ATTACKS (Q)
+  WARRIOR       SKILL          POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ─────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Witch         Hex Bolt          +53  1         58% → 6%    32.2   81.4      2.5   20%       ·       ·     ·   0.70            ·            ·
+  Boar          Mud Throw         +49  1        59% → 10%    10.7   14.0      1.3   11%       ·       ·     ·   0.07            ·            ·
+  Hentopius     Ink               +43  1        57% → 15%    25.1   28.6      1.1   19%       ·       ·     ·   0.33            ·            ·
+  Fastboy       Dash Ball         +32  1         38% → 6%    12.4   14.2      1.1   10%       ·       ·     ·   0.06            ·            ·
+  God's Knight  Sacred Sword      +25  1        52% → 27%    15.0   29.3      2.0   33%       ·       ·     ·   0.25            ·            ·
+  Skelly Belly  Skeleton Ball     +23  1        42% → 19%     9.3   14.2      1.5   13%       ·       ·     ·   0.01            ·            ·
+  Demzo         Ember Toss        +19  1        53% → 34%    16.2   20.4      1.3   11%       ·       ·     ·   0.11            ·            ·
+  Cat           Hairball          +15  1        44% → 29%    21.6   17.8      0.8    8%       ·       ·     ·   0.05            ·            ·
+  Sun           Solar Orb         +13  1        45% → 32%    12.0   13.8      1.1   10%       ·       ·     ·   0.05            ·            ·
+
+  DEFENSES & UTILITY (W)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G  HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ────  ─────  ───────────  ───────────
+  Skelly Belly  Bone Wall              +30  1        42% → 12%     4.2    3.0      0.7   11%       ·     8.1     ·   0.07            ·            ·
+  Witch         Summon Mr. Eyeball     +27  1        58% → 32%    12.4    9.9      0.8   10%       ·     9.2     ·   0.09            ·            ·
+  Boar          Iron Hide              +24  1        59% → 35%     3.5      ·        ·     ·       ·       ·  63.9      ·            ·            ·
+  God's Knight  Divine Aegis           +24  1        52% → 29%     4.3    6.6      1.5     ·       ·     9.8     ·   0.09            ·            ·
+  Hentopius     Flick                  +22  1        57% → 35%     5.2   13.2      2.5     ·       ·     5.4     ·   0.08            ·            ·
+  Demzo         Soul Siphon            +16  1        53% → 37%     3.4      ·        ·     ·       ·     3.4  20.6      ·            ·            ·
+  Cat           Yarnball               +16  1        44% → 28%    20.3   25.3      1.2   10%       ·       ·     ·   0.08            ·            ·
+  Fastboy       Quick Step             +15  1        38% → 24%     4.4   10.6      2.4   31%       ·     4.4     ·   0.10            ·            ·
+  Sun           Solar Wind             +11  1        45% → 34%     4.1      ·        ·     ·       ·     5.0     ·      ·            ·            ·
+
+  ULTIMATES (E)
+  WARRIOR       SKILL               POINTS  ±  WIN%  ALL → OFF  USES/G  DMG/G  DMG/USE  HIT%  CC S/G  BLKS/G   HP/G  DBL/G  ALLY BUFF/G  ALLY COST/G
+  ────────────  ──────────────────  ──────  ─  ───────────────  ──────  ─────  ───────  ────  ──────  ──────  ─────  ─────  ───────────  ───────────
+  Witch         Ritual                 +43  1        58% → 15%     4.1      ·        ·     ·       ·       ·  -19.7      ·          5.2          7.6
+  Demzo         Hellfire Firestorm     +41  1        53% → 12%     4.1   71.1     17.2   31%       ·     0.3      ·   2.25            ·            ·
+  Sun           Sunray                 +34  1        45% → 11%     3.1   66.6     21.8   74%       ·       ·      ·   0.67            ·            ·
+  Cat           Cat Leap               +33  1        44% → 11%     7.5   13.0      1.7   48%     7.2     1.8    5.3   0.87            ·            ·
+  Boar          Rage                   +30  1        59% → 29%     2.9   72.1     24.7   42%     3.1     2.6   40.7   0.53            ·            ·
+  God's Knight  God's Hand             +29  1        52% → 23%     4.0   24.1      6.1   38%     4.3       ·      ·   0.47            ·            ·
+  Skelly Belly  Requiem                +27  1        42% → 15%     4.3   57.6     13.4   66%       ·       ·      ·   1.41            ·            ·
+  Fastboy       Speed of Sound         +24  1        38% → 14%     3.2   44.7     13.8   39%       ·     0.6      ·   0.87            ·            ·
+  Hentopius     Tentacle Slap          +19  1        57% → 38%     4.2   38.8      9.4   62%    <0.1       ·      ·   0.77            ·            ·
+
+  DUO WIN% BY DIFFICULTY  (best overall first)
+  DUO                          CHILL  NORMAL  SWEATY  PERFECT  ALL
+  ───────────────────────────  ─────  ──────  ──────  ───────  ───
+  Boar + Witch                   81%     79%     83%      39%  70%
+  Boar + Demzo                   67%     61%     70%      80%  70%
+  Hentopius + Boar               76%     74%     69%      53%  68%
+  Hentopius + Witch              80%     83%     51%      48%  66%
+  Hentopius + Demzo              57%     64%     63%      74%  64%
+  Witch + Skelly Belly           54%     64%     77%      59%  64%
+  Sun + Boar                     41%     60%     64%      80%  61%
+  God's Knight + Witch           77%     79%     64%      24%  61%
+  Hentopius + God's Knight       77%     71%     51%      43%  61%
+  Cat + Hentopius                69%     57%     60%      54%  60%
+  Demzo + Witch                  54%     64%     63%      56%  59%
+  Demzo + God's Knight           49%     64%     54%      57%  56%
+  Boar + Skelly Belly            46%     47%     63%      63%  55%
+  Sun + Witch                    47%     57%     59%      55%  54%
+  Sun + God's Knight             53%     44%     59%      60%  54%
+  Sun + Hentopius                49%     34%     61%      70%  54%
+  Boar + God's Knight            57%     70%     60%      19%  51%
+  Sun + Demzo                    33%     31%     60%      79%  51%
+  Fastboy + Demzo                39%     41%     56%      67%  51%
+  Cat + Witch                    74%     54%     44%      25%  49%
+  Cat + God's Knight             73%     54%     31%      39%  49%
+  Fastboy + Boar                 54%     56%     49%      37%  49%
+  Cat + Boar                     56%     43%     51%      44%  49%
+  Hentopius + Fastboy            50%     51%     36%      47%  46%
+  Cat + Skelly Belly             46%     37%     43%      56%  45%
+  Cat + Demzo                    46%     39%     40%      51%  44%
+  Fastboy + Witch                53%     50%     37%      34%  44%
+  Fastboy + God's Knight         47%     59%     39%      29%  43%
+  God's Knight + Skelly Belly    39%     44%     44%      46%  43%
+  Hentopius + Skelly Belly       43%     31%     36%      56%  41%
+  Sun + Skelly Belly             11%     19%     37%      69%  34%
+  Demzo + Skelly Belly           17%     29%     29%      47%  30%
+  Cat + Sun                      27%     17%     27%      46%  29%
+  Fastboy + Skelly Belly         19%     21%     24%      36%  25%
+  Sun + Fastboy                  16%     19%     27%      39%  25%
+  Cat + Fastboy                  24%     29%     20%      21%  24%
+
+  POINTS BY DIFFICULTY  (every skill, most valuable first)
+  SKILL                             CHILL  NORMAL  SWEATY  PERFECT  ALL
+  ────────────────────────────────  ─────  ──────  ──────  ───────  ───
+  Witch · Hex Bolt (Q)                +58     +60     +55      +37  +53
+  Boar · Mud Throw (Q)                +49     +51     +56      +42  +49
+  Witch · Ritual (E)                  +44     +54     +48      +28  +43
+  Hentopius · Ink (Q)                 +52     +43     +38      +38  +43
+  Demzo · Hellfire Firestorm (E)      +30     +39     +45      +51  +41
+  Sun · Sunray (E)                    +14     +25     +42      +55  +34
+  Cat · Cat Leap (E)                  +31     +31     +34      +36  +33
+  Fastboy · Dash Ball (Q)             +33     +35     +29      +30  +32
+  Boar · Rage (E)                     +25     +33     +44      +19  +30
+  Skelly Belly · Bone Wall (W)        +16     +25     +35      +45  +30
+  God's Knight · God's Hand (E)       +40     +40     +26      +11  +29
+  Skelly Belly · Requiem (E)          +13     +21     +33      +42  +27
+  Witch · Summon Mr. Eyeball (W)      +25     +28     +28      +26  +27
+  God's Knight · Sacred Sword (Q)     +28     +22     +26      +25  +25
+  Fastboy · Speed of Sound (E)        +15     +28     +26      +27  +24
+  Boar · Iron Hide (W)                +22     +23     +25      +25  +24
+  God's Knight · Divine Aegis (W)     +17     +26     +27      +25  +24
+  Skelly Belly · Skeleton Ball (Q)    +23     +18     +24      +27  +23
+  Hentopius · Flick (W)               +28     +23     +20      +17  +22
+  Demzo · Ember Toss (Q)              +28     +18     +17      +16  +19
+  Hentopius · Tentacle Slap (E)       +21     +20     +19      +16  +19
+  Demzo · Soul Siphon (W)             +11     +14     +18      +22  +16
+  Cat · Yarnball (W)                  +22     +15     +15      +11  +16
+  Cat · Hairball (Q)                  +20     +14     +14      +12  +15
+  Fastboy · Quick Step (W)            +18     +14     +13      +14  +15
+  Sun · Solar Orb (Q)                 +13     +13     +11      +16  +13
+  Sun · Solar Wind (W)                +12      +7     +11      +13  +11
+
+  BLKS/G BY DIFFICULTY  (enemy shots or beams stopped per game, most first)
+  SKILL                            CHILL  NORMAL  SWEATY  PERFECT  ALL
+  ───────────────────────────────  ─────  ──────  ──────  ───────  ───
+  God's Knight · Divine Aegis (W)    4.8     7.8    12.0     14.6  9.8
+  Witch · Summon Mr. Eyeball (W)     4.9     7.5    10.1     14.1  9.2
+  Skelly Belly · Bone Wall (W)       4.9     7.7     9.2     10.5  8.1
+  Hentopius · Flick (W)              2.7     5.0     6.5      7.3  5.4
+  Sun · Solar Wind (W)               3.2     4.4     5.7      6.6  5.0
+  Fastboy · Quick Step (W)           2.9     4.2     5.2      5.2  4.4
+  Demzo · Soul Siphon (W)            2.2     3.5     3.9      4.1  3.4
+  Boar · Rage (E)                    1.8     2.4     2.8      3.2  2.6
+  Cat · Cat Leap (E)                 1.4     1.9     1.9      1.8  1.8
+  Fastboy · Speed of Sound (E)       0.3     0.5     0.8      0.8  0.6
+  Demzo · Hellfire Firestorm (E)     0.2     0.2     0.3      0.3  0.3
+
+  POINTS = win rate with every skill minus with this one switched off (that fighter only; same matches replayed).
+  ± = one standard error: a gap smaller than about twice it can be noise (add games with -n).
+  Per game (/G) numbers come from the unchanged matches. SYNERGY = duo WIN% minus the mean of its two warriors' WIN%.
+  npm run skills:2v2 -- --help explains each column.
+  Simulated 131,040 matches in 2676.7s.
+

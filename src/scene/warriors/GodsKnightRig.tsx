@@ -1,16 +1,16 @@
 import { useCallback, useRef } from 'react';
-import type { Group, Mesh, MeshBasicMaterial } from 'three';
+import type { Group, Mesh } from 'three';
+import { getTeamPalette } from '../../engine/constants';
 import {
-  GODS_HAND_CAST_SEC,
+  GK_PARRY_SWING_SEC,
   GODS_HAND_LAUNCH_SEC,
   GODS_HAND_RAISE_SEC,
   GODS_HAND_TELEGRAPH_SEC,
-  getTeamPalette,
-} from '../../engine/constants';
-import type { GameSimulation } from '../../engine/simulation';
-import type { Team } from '../../engine/types';
+} from '../../engine/warriors/constants/gods_knight_skills';
+import { godsHandProgressAge } from '../../engine/skills/godsHandTiming';
+import type { SkillEntitySnapshot } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import { Blob, Box, Capsule, Chain, Cloth, Cylinder, Torus } from './rigParts';
 
 const SILVER = '#d7dde8';
@@ -19,11 +19,17 @@ const GOLD = '#f2c14e';
 const GOLD_DARK = '#c98a00';
 const AEGIS_FACE = '#1f2440';
 
+/** Max yaw turn of the left brace arm during a parry swing (rad) */
+const AEGIS_SWING_MAX_YAW = 1.3;
+
+/** How long his raised arms take to come back down once God's Hand has landed (look only: he is never held) */
+const GK_HAND_RECOVER_SEC = 0.25;
+
 const gold = { color: GOLD, metalness: 0.75, roughness: 0.25, emissive: GOLD_DARK, emissiveIntensity: 0.18 } as const;
 const silver = { color: SILVER, metalness: 0.55, roughness: 0.22 } as const;
 
 /** Divine Aegis: dark round shield with a golden sunburst cross and rim */
-function AegisShield() {
+export function AegisShield() {
   return (
     <group>
       <Cylinder radiusTop={0.42} height={0.06} radialSegments={28} rotation={[Math.PI / 2, 0, 0]} color={AEGIS_FACE} roughness={0.4} castShadow />
@@ -48,16 +54,14 @@ const GODS_KNIGHT_ULT: UltSignalStyle = { glow: '#ffd54a', tint: '#ffe9a0', tint
  * and kneels into a prayer channel (hands raised, halo blazing) for God's Hand.
  */
 
-export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function GodsKnightRig({ simulation, team, slot = team }: RigProps) {
   const refs = useRigRefs();
   const ultParts = useUltParts();
   const palette = getTeamPalette(team);
   const capeRef = useRef<(Group | null)[]>([]);
   const visorGlowRef = useRef<Group>(null);
-  const aegisRef = useRef<Group>(null);
   const aegisScaleRef = useRef(0);
-  const aegisGlowRef = useRef<Mesh>(null);
-  const aegisGlowMatRef = useRef<MeshBasicMaterial>(null);
+  const castBlendRef = useRef(0);
   const bucklerRef = useRef<Group>(null);
   const haloRef = useRef<Group>(null);
   const handGlowRefs = useRef<(Mesh | null)[]>([]);
@@ -65,7 +69,8 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
 
   const animate = useCallback(
     (ctx: RigAnimContext) => {
-      const { t, dt, fighter, isKo, speedNorm, airborne } = ctx;
+      const { t, dt, state, fighter, isKo, speedNorm, airborne, throwPunch } = ctx;
+      const isStunned = fighter.statuses.stunned > 0 && !isKo;
 
       // Cape billows with speed
       capeRef.current.forEach((seg, i) => {
@@ -73,71 +78,118 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
       });
       if (visorGlowRef.current) visorGlowRef.current.visible = !isKo;
 
-      // ---- Divine Aegis: big shield raised forward while it is up ----
-      const shieldUp = fighter.gkShieldUp && !isKo;
-      aegisScaleRef.current += ((shieldUp ? 1 : 0) - aegisScaleRef.current) * Math.min(1, dt * 14);
-      const k = aegisScaleRef.current;
-      if (aegisRef.current) {
-        aegisRef.current.visible = k > 0.03;
-        aegisRef.current.scale.setScalar(k);
-        aegisRef.current.position.y = 0.72 + Math.sin(t * 3) * 0.015;
-      }
-      if (aegisGlowRef.current && aegisGlowMatRef.current) {
-        // Active parry window: the glow blazes and throbs fast until the shield drops
-        const parrying = shieldUp && fighter.gkParryTimer > 0 ? 1 : 0;
-        aegisGlowMatRef.current.opacity = (0.18 + Math.sin(t * 6) * 0.06 + parrying * (0.4 + Math.sin(t * 24) * 0.12)) * k;
-        aegisGlowRef.current.scale.setScalar(1 + Math.sin(t * 6) * 0.04 + parrying * (0.22 + Math.sin(t * 24) * 0.05));
-      }
-      if (bucklerRef.current) bucklerRef.current.visible = k < 0.5;
-      const armL = refs.armL.current;
-      if (armL && k > 0.03) {
-        // Brace the shield arm forward
-        armL.rotation.set(-1.25 * k, 0.35 * k, -0.25 + 0.1 * (1 - k));
+      // Inspect owned SkillEntities & caster hooks (world Divine Aegis & God's Hand visuals run independently)
+      const hooks = state.fighterHooks[fighter.id];
+      let aegisEntity: SkillEntitySnapshot | null = null;
+      let handEntity: SkillEntitySnapshot | null = null;
+      for (const e of state.skillEntities) {
+        if (e.ownerId !== fighter.id || e.state === 'expired') continue;
+        if (e.skillId === 'divine_aegis') aegisEntity = e;
+        else if (e.skillId === 'gods_hand') handEntity = e;
       }
 
-      // ---- God's Hand: 1) both arms rise slowly overhead, halo swelling; 2) the hand is launched ----
-      const casting = fighter.gkCastTimer > 0 && !isKo;
-      // Seconds into the cast (the sim keeps this on the fighter; fully raised if unknown)
-      const castAge = fighter.gkHandActive ? fighter.gkHandAge : GODS_HAND_CAST_SEC - fighter.gkCastTimer;
+      const swingLeft = isKo || isStunned || !aegisEntity ? 0 : Number(aegisEntity.data.swingTimer ?? 0);
+      let swing = 0;
+      let swingYaw = 0;
+      if (aegisEntity && swingLeft > 0) {
+        const p = 1 - swingLeft / GK_PARRY_SWING_SEC;
+        const back = Math.min(1, Math.max(0, (p - 0.45) / 0.55));
+        swing = p < 0.3 ? 1 - (1 - p / 0.3) ** 3 : 1 - back * back * (3 - 2 * back);
+        const flip = fighter.team === 0 ? -1 : 1;
+        const sdx = Number(aegisEntity.data.swingDirX ?? 0);
+        const sdz = Number(aegisEntity.data.swingDirZ ?? fighter.facingZ);
+        const yaw = Math.atan2(sdx * flip, sdz * flip);
+        swingYaw = Math.max(-AEGIS_SWING_MAX_YAW, Math.min(AEGIS_SWING_MAX_YAW, yaw)) * swing;
+      }
+
+      const blocking = (hooks.pose === 'block' || aegisEntity !== null) && !isKo && !isStunned;
+      const shieldShown = blocking || swing > 0;
+      aegisScaleRef.current += ((shieldShown ? 1 : 0) - aegisScaleRef.current) * Math.min(1, dt * 14);
+      const k = aegisScaleRef.current;
+      if (bucklerRef.current) bucklerRef.current.visible = k < 0.5;
+      const armL = refs.armL.current;
+      if (armL && k > 0.03 && !isStunned) {
+        armL.rotation.set(-1.25 * k - 0.2 * swing, 0.35 * k + swingYaw * 0.85, -0.25 + 0.1 * (1 - k));
+      }
+
+      // ---- Non-blocking God's Hand cast flourish: driven directly by the detached `gods_hand` entity ----
+      // Yields smoothly per-limb to Sacred Sword throws (Q) and Divine Aegis blocks/parries (W) so GK
+      // cleanly transitions into Q/W animations while the ground rune and giant fist resolve uninterrupted.
+      // On the hand's own clock (its progress age), so his arms rise and come down with the fist, also when
+      // a teammate's Requiem hurries its fall. Once it has landed they lower over GK_HAND_RECOVER_SEC.
+      const castSpan = GODS_HAND_TELEGRAPH_SEC + GK_HAND_RECOVER_SEC;
+      const castAge = handEntity ? godsHandProgressAge(handEntity.elapsed, handEntity.data) : castSpan;
+      const castActive = handEntity !== null && !isKo && !isStunned && castAge < castSpan;
+      castBlendRef.current += ((castActive ? 1 : 0) - castBlendRef.current) * Math.min(1, dt * 16);
+      if (!castActive && castBlendRef.current < 0.005) castBlendRef.current = 0;
+      const cb = isKo || isStunned ? 0 : castBlendRef.current;
+
       const raiseP = Math.min(1, castAge / GODS_HAND_RAISE_SEC);
       const launchP = Math.max(0, Math.min(1, (castAge - GODS_HAND_RAISE_SEC) / GODS_HAND_LAUNCH_SEC));
-      const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / 0.25));
+      const recoverP = Math.max(0, Math.min(1, (castAge - GODS_HAND_TELEGRAPH_SEC) / GK_HAND_RECOVER_SEC));
+
+      const throwing = fighter.throwAnimTimer > 0.02 || throwPunch > 0.02;
+      const throwFade = throwing ? Math.max(0, 1 - throwPunch * 2.2) : 1;
+      const castL = cb * (1 - k) * (fighter.throwHand === -1 ? throwFade : 1);
+      const castR = cb * (fighter.throwHand === 1 ? throwFade : 1);
+
       if (haloRef.current) {
-        haloRef.current.visible = casting;
-        if (casting) {
+        haloRef.current.visible = cb > 0.02;
+        if (haloRef.current.visible) {
           haloRef.current.rotation.z = t * (3 + raiseP * 5);
-          haloRef.current.scale.setScalar((0.55 + raiseP * 0.75) * (1 + Math.sin(t * 18) * 0.06) * (1 - recoverP * 0.4));
+          haloRef.current.scale.setScalar((0.55 + raiseP * 0.75) * (1 + Math.sin(t * 18) * 0.06) * (1 - recoverP * 0.4) * cb);
         }
       }
-      for (const glow of handGlowRefs.current) {
+      const glowWeights = [castL, castR] as const;
+      for (let g = 0; g < handGlowRefs.current.length; g++) {
+        const glow = handGlowRefs.current[g];
         if (!glow) continue;
-        glow.visible = casting && recoverP < 1;
-        if (glow.visible) glow.scale.setScalar((0.3 + raiseP * 0.9) * (1 + Math.sin(t * 24) * 0.12) * (1 - recoverP));
+        const w = glowWeights[g] ?? 0;
+        glow.visible = w > 0.12 && recoverP < 1;
+        if (glow.visible) {
+          glow.scale.setScalar((0.3 + raiseP * 0.9) * (1 + Math.sin(t * 24) * 0.12) * (1 - recoverP) * w);
+        }
       }
-      if (casting) {
-        // Raise: arms sweep up to a high V over the head (ease-out, a little tremble as they charge).
-        // Launch: they snap forward and down, throwing the hand. Recover: relax.
+      if (cb > 0.01) {
         const easeOut = 1 - (1 - raiseP) ** 3;
         const thrust = launchP * launchP;
         const raiseX = -2.95 * easeOut;
         const armX = (raiseX + thrust * 1.75) * (1 - recoverP);
         const tremble = Math.sin(t * 38) * 0.035 * raiseP * (1 - launchP);
-        for (const [ref, side] of [[refs.armL, -1], [refs.armR, 1]] as const) {
+        const limbs: readonly [typeof refs.armL, -1 | 1, number][] = [
+          [refs.armL, -1, castL],
+          [refs.armR, 1, castR],
+        ];
+        for (const [ref, side, weight] of limbs) {
           const a = ref.current;
-          // Wide V overhead so the raised arms read clearly beside the helm, closing as they throw
-          if (a) a.rotation.set(armX + tremble, 0, side * (0.25 + 0.75 * easeOut * (1 - launchP)));
+          if (!a || weight <= 0.01) continue;
+          const targetX = armX + tremble;
+          const targetZ = side * (0.25 + 0.75 * easeOut * (1 - launchP));
+          a.rotation.set(
+            a.rotation.x + (targetX - a.rotation.x) * weight,
+            a.rotation.y * (1 - weight),
+            a.rotation.z + (targetZ - a.rotation.z) * weight,
+          );
         }
-        if (refs.head.current) refs.head.current.rotation.x = -0.45 * easeOut * (1 - launchP) + 0.2 * thrust * (1 - recoverP);
-        if (refs.footL.current) refs.footL.current.rotation.x = -0.5 * easeOut;
+        const headWeight = cb * (1 - k * 0.45) * (throwing ? 0.35 : 1);
+        if (refs.head.current && headWeight > 0.01) {
+          const headTargetX = -0.45 * easeOut * (1 - launchP) + 0.2 * thrust * (1 - recoverP);
+          refs.head.current.rotation.x += (headTargetX - refs.head.current.rotation.x) * headWeight;
+        }
+        const footWeight = cb * (1 - k * 0.6) * (1 - speedNorm * 0.65);
+        if (refs.footL.current && footWeight > 0.01) {
+          refs.footL.current.rotation.x += (-0.5 * easeOut - refs.footL.current.rotation.x) * footWeight;
+        }
       }
-      if (refs.heldBall.current && (casting || shieldUp)) refs.heldBall.current.visible = false;
+      // Keep Sacred Sword visible in right hand whenever GK can throw (hide only when right arm is high in prayer)
+      if (refs.heldBall.current && castR > 0.65 && !throwing) refs.heldBall.current.visible = false;
       if (backSwordRef.current) backSwordRef.current.visible = true;
     },
     [refs],
   );
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} animate={animate} ultSignal={GODS_KNIGHT_ULT} ultParts={ultParts}>
+    <WarriorShell simulation={simulation} team={team} slot={slot} refs={refs} animate={animate} ultSignal={GODS_KNIGHT_ULT} ultParts={ultParts}>
       {/* ===================== LEGS ===================== */}
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.14, 0.32, 0]}>
@@ -184,15 +236,6 @@ export function GodsKnightRig({ simulation, team }: { simulation: GameSimulation
       {/* Spare sword on the back */}
       <group ref={backSwordRef} position={[0.12, 0.66, -0.26]} rotation={[0.1, 0, 0.55]} scale={0.7}>
         <ProjectileCore visualType="gk_sword" team={team} />
-      </group>
-
-      {/* ===================== DIVINE AEGIS (raised forward) ===================== */}
-      <group ref={aegisRef} position={[-0.05, 0.72, 0.5]} visible={false}>
-        <AegisShield />
-        <mesh ref={aegisGlowRef} position={[0, 0, 0.02]}>
-          <circleGeometry args={[0.62, 32]} />
-          <meshBasicMaterial ref={aegisGlowMatRef} color="#ffe066" transparent opacity={0.2} depthWrite={false} />
-        </mesh>
       </group>
 
       {/* ===================== ARMS ===================== */}

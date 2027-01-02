@@ -63,8 +63,10 @@ export function OpponentDisconnectedModal({ online, phase }: { online: OnlineSes
       >
         <span aria-hidden="true" className="text-3xl">{opponentLeft === 'forfeit' ? '🏳️' : '🔌'}</span>
         <h2 className="text-2xl font-black italic tracking-tight text-rose-200">{title}</h2>
-        {midMatch && opponentLeft !== 'timeout' && (
-          <p className="-mt-1 text-xs font-black text-amber-300">🏆 You win by forfeit!</p>
+        {midMatch && (
+          <p className={`-mt-1 text-xs font-black ${opponentLeft === 'forfeit' ? 'text-amber-300' : 'text-slate-300'}`}>
+            {opponentLeft === 'forfeit' ? '🏆 You win by forfeit!' : 'The match ends here, without a winner.'}
+          </p>
         )}
         <div className="flex w-full flex-col gap-2 pt-1">
           <button type="button" onClick={blurOnClick(online.leaveToLobby)} className="menu-btn menu-btn-primary">

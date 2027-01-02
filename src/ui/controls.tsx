@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { soundManager } from '../audio/soundManager';
+import type { GameplayMode } from '../engine/types';
 import type { GameSession } from '../game/session';
 import {
   gameSettings,
   type BooleanSettingKey,
   type GameSettings,
 } from '../game/settings';
+import { TIPS_LEVEL_OPTIONS, type TipsLevel } from '../game/tipsLevel';
+import { useBackHandler } from './useBackHandler';
 
 /** Drops focus (so Space/QWER keep driving the game) and plays the UI click */
 export function blurOnClick(handler: () => void) {
@@ -31,18 +34,50 @@ const SETTINGS_ROWS: readonly {
 const HAPTICS_SUPPORTED =
   typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
 
+const noopSettingsSubscribe = (): (() => void) => () => {};
+
+/** Where the settings open: under their button, or beside it, centred on it (a button half way down the screen) */
+type SettingsPlacement = 'below' | 'beside';
+
 function SettingsPopover({
   settings,
+  session,
+  placement,
   onClose,
 }: {
   settings: GameSettings;
+  session?: GameSession;
+  placement: SettingsPlacement;
   onClose: () => void;
 }) {
+  const flow = useSyncExternalStore(session ? session.subscribeFlow : noopSettingsSubscribe, () => (session ? session.getFlow() : null));
+  const inLiveMatch = flow !== null && (flow.phase === 'countdown' || flow.phase === 'playing');
+  const activeMatchMode = session ? session.simulation.getState().gameplayMode : settings.gameplayMode;
+  const isOnline = session ? session.isOnline() : false;
+  const modePendingNextMatch = inLiveMatch && !isOnline && settings.gameplayMode !== activeMatchMode;
+  const deathmatch = useSyncExternalStore(
+    session ? session.input.subscribe : noopSettingsSubscribe,
+    () => (session ? session.input.getConfig().deathmatch : false),
+  );
+
+  const currentTipsOption =
+    TIPS_LEVEL_OPTIONS.find((opt) => opt.level === settings.tipsLevel) ?? TIPS_LEVEL_OPTIONS[1];
+
+  const handleSelectMode = (mode: GameplayMode) => {
+    gameSettings.setGameplayMode(mode);
+  };
+
+  const handleSelectTipsLevel = (level: TipsLevel) => {
+    gameSettings.setTipsLevel(level);
+  };
+
   return (
     <div
       role="dialog"
       aria-label="Settings"
-      className="settings-pop-in pointer-events-auto absolute right-0 top-full z-30 mt-1.5 w-56 rounded-2xl border border-white/15 bg-slate-950/82 p-2 shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-xl"
+      className={`settings-pop-in pointer-events-auto absolute z-30 max-h-[88dvh] w-64 overflow-y-auto rounded-2xl border border-white/15 bg-slate-950/88 p-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-xl ${
+        placement === 'beside' ? 'right-full top-1/2 mr-1.5 -translate-y-1/2' : 'right-0 top-full mt-1.5'
+      }`}
     >
       <div className="mb-1 flex items-center justify-between px-1.5 pt-0.5">
         <span className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-300/80">
@@ -105,12 +140,156 @@ function SettingsPopover({
           );
         })}
       </ul>
+
+      {/* Game Mode selector (Auto / Classic) */}
+      <div className="mt-2 border-t border-white/10 px-1.5 pt-2">
+        <div className="mb-1.5 flex items-center justify-between">
+          <span className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-300/85">
+            🎮 Game Mode
+          </span>
+          <span className="text-[9px] font-bold text-slate-400">
+            {settings.gameplayMode === 'standard' ? 'Auto-attack + Ult' : 'Manual Q / W / E'}
+          </span>
+        </div>
+        <div role="radiogroup" aria-label="Game Mode" className="grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            role="radio"
+            tabIndex={-1}
+            aria-checked={settings.gameplayMode === 'standard'}
+            onClick={blurOnClick(() => handleSelectMode('standard'))}
+            className={`rounded-lg border px-2 py-1.5 text-[11px] font-black transition active:scale-[0.97] ${
+              settings.gameplayMode === 'standard'
+                ? 'border-sky-300/70 bg-sky-500/30 text-sky-100 shadow-[0_0_10px_rgba(56,189,248,0.3)]'
+                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            Auto (Std)
+          </button>
+          <button
+            type="button"
+            role="radio"
+            tabIndex={-1}
+            aria-checked={settings.gameplayMode === 'classic'}
+            onClick={blurOnClick(() => handleSelectMode('classic'))}
+            className={`rounded-lg border px-2 py-1.5 text-[11px] font-black transition active:scale-[0.97] ${
+              settings.gameplayMode === 'classic'
+                ? 'border-orange-300/70 bg-orange-500/30 text-orange-100 shadow-[0_0_10px_rgba(251,146,60,0.3)]'
+                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            Classic
+          </button>
+        </div>
+        {modePendingNextMatch && (
+          <p className="mt-1 text-[9px] font-bold leading-snug text-amber-300/90">
+            Takes effect on next match / restart.
+          </p>
+        )}
+        {isOnline && (
+          <p className="mt-1 text-[9px] font-semibold leading-snug text-slate-400">
+            Saved for offline. The host sets the room&apos;s mode in Warrior Select.
+          </p>
+        )}
+      </div>
+
+      {/* Arena Size / Deathmatch selector (offline) */}
+      {session && !isOnline && (
+        <div className="mt-2 border-t border-white/10 px-1.5 pt-2">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-300/85">
+              💀 Arena Mode
+            </span>
+            <span className="text-[9px] font-bold text-slate-400">
+              {deathmatch ? '60s + 30s Shrink' : '60s Standard'}
+            </span>
+          </div>
+          <div role="radiogroup" aria-label="Arena Mode" className="grid grid-cols-2 gap-1">
+            <button
+              type="button"
+              role="radio"
+              tabIndex={-1}
+              disabled={inLiveMatch}
+              aria-checked={!deathmatch}
+              onClick={blurOnClick(() => session.setDeathmatch(false))}
+              className={`rounded-lg border px-2 py-1.5 text-[11px] font-black transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 ${
+                !deathmatch
+                  ? 'border-sky-300/70 bg-sky-500/30 text-sky-100 shadow-[0_0_10px_rgba(56,189,248,0.3)]'
+                  : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              Standard
+            </button>
+            <button
+              type="button"
+              role="radio"
+              tabIndex={-1}
+              disabled={inLiveMatch}
+              aria-checked={deathmatch}
+              onClick={blurOnClick(() => session.setDeathmatch(true))}
+              className={`rounded-lg border px-2 py-1.5 text-[11px] font-black transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 ${
+                deathmatch
+                  ? 'border-rose-300/70 bg-rose-500/35 text-rose-100 shadow-[0_0_10px_rgba(244,63,94,0.35)]'
+                  : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              Deathmatch
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Tips Level selector (Level 1 / 2 / 3) */}
+      <div className="mt-2 border-t border-white/10 px-1.5 pt-2">
+        <div className="mb-1.5 flex items-center justify-between">
+          <span className="text-[10px] font-black uppercase tracking-[0.14em] text-slate-300/85">
+            💬 Tips Level
+          </span>
+          <span className="text-[9px] font-bold text-slate-400">
+            {currentTipsOption.label.replace(/^Level \d — /, '')}
+          </span>
+        </div>
+        <div role="radiogroup" aria-label="Tips Level" className="grid grid-cols-3 gap-1">
+          {TIPS_LEVEL_OPTIONS.map((opt) => {
+            const active = settings.tipsLevel === opt.level;
+            return (
+              <button
+                key={opt.level}
+                type="button"
+                role="radio"
+                tabIndex={-1}
+                aria-checked={active}
+                title={opt.description}
+                onClick={blurOnClick(() => handleSelectTipsLevel(opt.level))}
+                className={`rounded-lg border px-1.5 py-1.5 text-[11px] font-black transition active:scale-[0.97] ${
+                  active
+                    ? 'border-emerald-300/70 bg-emerald-500/30 text-emerald-100 shadow-[0_0_10px_rgba(16,185,129,0.3)]'
+                    : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                {opt.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-1 text-[9px] font-semibold leading-snug text-slate-300/80">
+          {currentTipsOption.description}
+        </p>
+      </div>
     </div>
   );
 }
 
-/** ⚙️ button + translucent popover (BGM / SFX / Voices / Less Animation / Haptics) */
-export function SettingsButton({ size = 'sm' }: { size?: 'sm' | 'md' }) {
+/** ⚙️ button + translucent popover (Audio / Less Animation / Haptics / Game Mode / Tips Level) */
+export function SettingsButton({
+  size = 'sm',
+  session,
+  placement = 'below',
+}: {
+  size?: 'sm' | 'md';
+  session?: GameSession;
+  placement?: SettingsPlacement;
+}) {
   const settings = useSyncExternalStore(gameSettings.subscribe, gameSettings.getSnapshot);
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -122,20 +301,10 @@ export function SettingsButton({ size = 'sm' }: { size?: 'sm' | 'md' }) {
       if (anchor && event.target instanceof Node && anchor.contains(event.target)) return;
       setOpen(false);
     };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopImmediatePropagation();
-        setOpen(false);
-      }
-    };
     window.addEventListener('pointerdown', closeOnOutsidePointer);
-    // Capture phase so Escape closes settings before it toggles pause
-    window.addEventListener('keydown', closeOnEscape, true);
-    return () => {
-      window.removeEventListener('pointerdown', closeOnOutsidePointer);
-      window.removeEventListener('keydown', closeOnEscape, true);
-    };
+    return () => window.removeEventListener('pointerdown', closeOnOutsidePointer);
   }, [open]);
+  useBackHandler(open, () => setOpen(false));
 
   const dim = size === 'md' ? 'h-10 w-10 text-lg' : 'h-9 w-9 text-base';
   return (
@@ -161,7 +330,7 @@ export function SettingsButton({ size = 'sm' }: { size?: 'sm' | 'md' }) {
           ⚙️
         </span>
       </button>
-      {open && <SettingsPopover settings={settings} onClose={() => setOpen(false)} />}
+      {open && <SettingsPopover settings={settings} session={session} placement={placement} onClose={() => setOpen(false)} />}
     </div>
   );
 }

@@ -1,4 +1,23 @@
 import type { AttackType } from '../engine/types';
+import { BOAR_MUD_PUDDLE_SLOW_MULT, BOAR_RAGE_SIZE_MULT, IRON_HIDE_UP_MOVE_MULT } from '../engine/warriors/constants/boar_skills';
+import { CAT_LEAP_DODGE_HEAL } from '../engine/warriors/constants/cat_skills';
+import { GK_PARRY_MAX_HITS, GODS_HAND_STUN_SEC } from '../engine/warriors/constants/gods_knight_skills';
+import { FLICK_SIZE_MULT, INK_BURST_COUNT, INK_MAX_SLOW, INK_MAX_STACKS, INK_SLOW_PER_STACK } from '../engine/warriors/constants/hentopius_skills';
+import {
+  BONE_WALL_MAX_HITS,
+  BONE_WALL_SPAWN_SKELETONS,
+  REQUIEM_SKELETON_SPEED_MULT,
+  REQUIEM_SPEED_MULT,
+  SKELETON_MAX_HITS,
+} from '../engine/warriors/constants/skelly_belly_skills';
+import {
+  WINION_EYEBALL_HEAL,
+  WITCH_RITUAL_CD_SPEED_MULT,
+  WITCH_RITUAL_DRAIN_HP,
+  WITCH_RITUAL_DRAIN_SEC,
+  WITCH_RITUAL_FIRST_TICK_SEC,
+  WITCH_RITUAL_DURATION_SEC,
+} from '../engine/warriors/constants/witch_skills';
 import { PLAYABLE_WARRIOR_IDS } from '../engine/warriors/registry';
 
 /** One-line role chip on Warrior Select */
@@ -17,8 +36,15 @@ export interface WarriorMeta {
   qIcon: string;
   color: string;
   tagline: string;
-  speedLabel: 'Slow' | 'Medium' | 'Fast' | 'Very Fast';
+  /**
+   * How mobile the warrior plays, from the kit: leaps and speed bursts push it up; self-slows,
+   * roots and growing bigger push it down. Not the base speed: every warrior runs at
+   * FIGHTER_MOVE_SPEED.
+   */
+  speedLabel: 'Very Slow' | 'Slow' | 'Medium' | 'Fast' | 'Very Fast';
   role: WarriorRole;
+  /** Optional second role chip (Skelly Belly is a Summoner and a Defender) */
+  secondaryRole?: WarriorRole;
   /** Short Warrior Select card text per slot (the full rules live in the kit descriptions) */
   blurbs: { q: string; w: string; e: string };
 }
@@ -29,6 +55,13 @@ const ROLE_BRAWLER: WarriorRole = { icon: '👊', label: 'Brawler' };
 const ROLE_ZONER: WarriorRole = { icon: '🔥', label: 'Zoner' };
 const ROLE_SKIRMISH: WarriorRole = { icon: '💨', label: 'Skirmisher' };
 const ROLE_SUMMONER: WarriorRole = { icon: '🔮', label: 'Summoner' };
+const ROLE_BONE_SUMMONER: WarriorRole = { icon: '💀', label: 'Summoner' };
+const ROLE_DEFENDER: WarriorRole = { icon: '🛡️', label: 'Defender' };
+
+/** Speed chip glyph on Warrior Select (the very slow get a turtle) */
+export function speedIcon(label: WarriorMeta['speedLabel']): string {
+  return label === 'Very Slow' ? '🐢' : '⚡';
+}
 
 export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
   cat: {
@@ -39,9 +72,9 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     speedLabel: 'Fast',
     role: ROLE_BRAWLER,
     blurbs: {
-      q: 'Hurls a hairball straight at your face.',
-      w: 'Flicks a yarn ball. Double trouble.',
-      e: 'Leaps sky-high. Mid-air throws never miss.',
+      q: 'Hairball straight down her lane. Gross, but honest.',
+      w: 'Yarnball right behind the Hairball. One-two, meow-meow.',
+      e: `Leaps over attacks (except God's Hand), +${CAT_LEAP_DODGE_HEAL} HP per attack dodged, and lobs a Yarnball that tangles your feet.`,
     },
   },
   demzo: {
@@ -49,12 +82,12 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🔥',
     color: '#ef4444',
     tagline: 'Soul-eating hellfire imp',
-    speedLabel: 'Medium',
+    speedLabel: 'Slow',
     role: ROLE_ZONER,
     blurbs: {
       q: 'Flicks a red-hot coal at your face. Rude.',
       w: 'Eats your balls to heal & grow. Slurps lasers too.',
-      e: 'Breathes out 3 levels of hell.',
+      e: 'Breathes 3 levels of hell.',
     },
   },
   hentopius: {
@@ -62,25 +95,25 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🖋️',
     color: '#22c55e',
     tagline: 'Ink-stacking tentacle brawler',
-    speedLabel: 'Fast',
+    speedLabel: 'Medium',
     role: ROLE_CONTROL,
     blurbs: {
-      q: 'Three gross ink globs. Stains never wash out.',
-      w: 'Tentacle reflexes. Return to sender.',
-      e: 'Giant tentacle slaps, then sweeps for seconds.',
+      q: `${INK_BURST_COUNT} big U-shaped ink splashes. Every stain (max ${INK_MAX_STACKS}): +1 dmg to every hit, and ${Math.round(INK_SLOW_PER_STACK * 100)}% slower legs (max ${Math.round(INK_MAX_SLOW * 100)}%).`,
+      w: (FLICK_SIZE_MULT as number) > 1 ? 'Flicks the next hit back bigger & faster.' : 'Flicks the next hit right back faster.',
+      e: 'Giant tentacle slaps down the lane, then sweeps sideways.',
     },
   },
   boar: {
     emoji: '🐗',
     qIcon: '🟤',
     color: '#b45309',
-    tagline: 'Poop-slinging iron-hide tank',
+    tagline: 'Mud-slinging iron-hide tank',
     speedLabel: 'Slow',
     role: ROLE_TANK,
     blurbs: {
       q: 'Lobs a "mud" boulder. Don\'t ask.',
-      w: 'Crusty mud armor. Heavy, smelly, effective.',
-      e: 'Snorts, charges mid, and refuses to leave.',
+      w: (IRON_HIDE_UP_MOVE_MULT as number) < 1 ? 'Crusty mud armor soaks hits. Heavy, smelly, slow.' : 'Crusty mud armor soaks hits before your HP.',
+      e: `Swells ${BOAR_RAGE_SIZE_MULT}x, camps mid with a shield. Bats back shots as he charges; his mud leaves ${Math.round((1 - BOAR_MUD_PUDDLE_SLOW_MULT) * 100)}% slow puddles.`,
     },
   },
   sun: {
@@ -88,11 +121,11 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     qIcon: '🔆',
     color: '#facc15',
     tagline: 'Wind-warded solar beam caster',
-    speedLabel: 'Medium',
+    speedLabel: 'Slow',
     role: ROLE_ZONER,
     blurbs: {
       q: 'Throws a tiny sun. Hot to the touch.',
-      w: 'Hot air rises. So do your throws.',
+      w: 'Hot air slows, bends & shrinks your throws. Some just melt.',
       e: 'Lasers the whole court. Wiggle to steer.',
     },
   },
@@ -100,13 +133,13 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     emoji: '⚡',
     qIcon: '💨',
     color: '#22d3ee',
-    tagline: 'Supersonic homing speedster',
+    tagline: 'Supersonic, untouchable speedster',
     speedLabel: 'Very Fast',
     role: ROLE_SKIRMISH,
     blurbs: {
       q: 'Thrown faster than you can blink.',
-      w: 'Dawdles to midcourt, then remembers where you live.',
-      e: 'Wind up, go supersonic. Leg cramps sold separately.',
+      w: 'Arms and waits. The instant a hit reaches him, he blinks aside in a flash of lightning and fires back.',
+      e: 'Hold to wind up, go supersonic, spam balls. Leg cramps included.',
     },
   },
   gods_knight: {
@@ -117,22 +150,38 @@ export const WARRIOR_META: Readonly<Record<string, WarriorMeta>> = {
     speedLabel: 'Medium',
     role: ROLE_CONTROL,
     blurbs: {
-      q: 'Throws a holy sword. Don\'t step on it.',
-      w: 'Golden shield swats everything right back.',
-      e: 'Calls upstairs. A giant fist answers.',
+      q: 'Throws a holy sword that sticks around. Don\'t step on it.',
+      w: `Golden shield parries up to ${GK_PARRY_MAX_HITS} hits (even Hellfire) right back. Rude.`,
+      e: `Calls upstairs. A giant fist drops where the closest enemy stood: ${GODS_HAND_STUN_SEC}s stun if they still do.`,
     },
   },
   witch: {
     emoji: '🧙',
     qIcon: '🔮',
     color: '#8b5cf6',
-    tagline: 'Hexes, healing & a loyal Mr. Eyeball',
+    tagline: (WINION_EYEBALL_HEAL as number) > 0 ? 'Hexes, lifesteal & a loyal Mr. Eyeball' : 'Hexes, cursed rituals & loyal Mr. Eyeballs',
     speedLabel: 'Medium',
     role: ROLE_SUMMONER,
     blurbs: {
       q: 'Straight-up arcane zap. Zero nonsense.',
-      w: 'Summons a sneaky eyeball buddy to spit & block.',
-      e: 'Spooky trance. Casts way too fast.',
+      w: (WINION_EYEBALL_HEAL as number) > 0
+        ? `Free Mr. Eyeballs; their hits heal her for ${WINION_EYEBALL_HEAL} HP.`
+        : 'Free Mr. Eyeballs that tank basic hits and spit stealth eyeballs.',
+      e: `${WITCH_RITUAL_DURATION_SEC}s circle: ${WITCH_RITUAL_CD_SPEED_MULT}x cooldowns and ${WITCH_RITUAL_DRAIN_HP} HP drain ${WITCH_RITUAL_FIRST_TICK_SEC}s after stepping in, then every ${WITCH_RITUAL_DRAIN_SEC}s.`,
+    },
+  },
+  skelly_belly: {
+    emoji: '💀',
+    qIcon: '☠️',
+    color: '#e7dcc0',
+    tagline: 'Bone-bellied pirate summoner',
+    speedLabel: 'Medium',
+    role: ROLE_BONE_SUMMONER,
+    secondaryRole: ROLE_DEFENDER,
+    blurbs: {
+      q: `Rolls a bone ball down his lane. A tiny swordsman hops out, swings ${SKELETON_MAX_HITS}x at your ankles, then crumbles.`,
+      w: `A ${BONE_WALL_MAX_HITS}-hit fence of femurs that absorbs any shot. When it breaks or expires, ${(BONE_WALL_SPAWN_SKELETONS as number) === 1 ? 'a skeleton pops out' : `${BONE_WALL_SPAWN_SKELETONS} skeletons pop out`}.`,
+      e: `Aura farming at ${Math.round(REQUIEM_SPEED_MULT * 100)}% speed. Skulls rise and allied skeletons & shots move ${REQUIEM_SKELETON_SPEED_MULT}x as fast. Hands busy: no Q or W.`,
     },
   },
 };

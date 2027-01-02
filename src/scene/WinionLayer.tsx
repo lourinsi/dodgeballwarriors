@@ -1,16 +1,25 @@
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { Group, Mesh, MeshBasicMaterial } from 'three';
-import { getTeamPalette, WINION_MAX_PER_TEAM } from '../engine/constants';
+import { getTeamPalette } from '../engine/constants';
+import { matchRestarted } from './matchRestart';
+import { WINION_MAX_PER_TEAM } from '../engine/warriors/constants/witch_skills';
 import type { GameSimulation } from '../engine/simulation';
-import type { Team } from '../engine/types';
+import { teamOfSlot } from '../engine/teams';
+import type { FighterId } from '../engine/types';
 import { gameSettings } from '../game/settings';
 
-const TEAMS = [0, 1] as const;
-/** One pre-allocated figurine per sim pool slot (team t owns a contiguous block) */
-const SLOT_COUNT = WINION_MAX_PER_TEAM * 2;
-const SLOTS = TEAMS.flatMap((team) =>
-  Array.from({ length: WINION_MAX_PER_TEAM }, (_, k) => ({ team, slot: team * WINION_MAX_PER_TEAM + k })),
+/** Fighter slots that can own Winions (a 1v1 has 0 and 1; a 2v2 adds 2 and 3) */
+const OWNERS: readonly FighterId[] = [0, 1, 2, 3];
+const DUEL_OWNERS: readonly FighterId[] = [0, 1];
+/** One pre-allocated figurine per sim pool slot (fighter slot f owns a contiguous block) */
+const SLOT_COUNT = WINION_MAX_PER_TEAM * OWNERS.length;
+const SLOTS = OWNERS.flatMap((owner) =>
+  Array.from({ length: WINION_MAX_PER_TEAM }, (_, k) => ({
+    owner,
+    team: teamOfSlot(owner),
+    slot: owner * WINION_MAX_PER_TEAM + k,
+  })),
 );
 const SMOKE_COUNT = 9;
 const DEATH_SEC = 0.7;
@@ -68,11 +77,11 @@ function emptyRefs(): WinionVisualRefs {
  */
 export function WinionLayer({
   simulation,
-  teams = TEAMS,
+  owners = DUEL_OWNERS,
 }: {
   simulation: GameSimulation;
-  /** Only the Witch teams need figurines (each team's slots are a fair few meshes) */
-  teams?: readonly Team[];
+  /** Only the Witches' fighter slots need figurines (each one's pool block is a fair few meshes) */
+  owners?: readonly FighterId[];
 }) {
   // Mutable per-slot handles, filled by ref callbacks and driven in useFrame
   const slotsRef = useRef<WinionVisualRefs[]>(Array.from({ length: SLOT_COUNT }, emptyRefs));
@@ -81,6 +90,7 @@ export function WinionLayer({
   const deathAge = useRef<number[]>(new Array<number>(SLOT_COUNT).fill(-1));
   const lastPos = useRef<[number, number][]>(Array.from({ length: SLOT_COUNT }, (): [number, number] => [0, 0]));
   const clock = useRef(0);
+  const lastTick = useRef(0);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -88,6 +98,12 @@ export function WinionLayer({
     const t = clock.current;
     const state = simulation.getState();
     const lessAnim = gameSettings.getSnapshot().lessAnimation;
+    // A rematch clears the court: last match's Winions did not just die
+    if (matchRestarted(lastTick.current, state.tick)) {
+      wasActive.current.fill(false);
+      deathAge.current.fill(-1);
+    }
+    lastTick.current = state.tick;
 
     for (let slot = 0; slot < SLOT_COUNT; slot++) {
       const r = slotsRef.current[slot];
@@ -157,7 +173,7 @@ export function WinionLayer({
 
   return (
     <group name="winions">
-      {SLOTS.filter((s) => teams.includes(s.team)).map(({ team, slot }) => {
+      {SLOTS.filter((s) => owners.includes(s.owner)).map(({ team, slot }) => {
         const palette = getTeamPalette(team);
         // Faces the opponent: team 0 looks toward -Z
         const yaw = team === 0 ? Math.PI : 0;
@@ -194,10 +210,10 @@ export function WinionLayer({
               rotation={[0, yaw, 0]}
               scale={WINION_SCALE}
             >
-              {/* Potion bottle base with a team-colored label */}
-              <mesh position={[0, 0.16, 0]} castShadow>
+              {/* Potion bottle base with a team-colored label (no transmission: avoids full-scene transmission pass) */}
+              <mesh position={[0, 0.16, 0]}>
                 <sphereGeometry args={[0.2, 20, 16]} />
-                <meshPhysicalMaterial color="#a5f3fc" roughness={0.05} transmission={0.4} transparent opacity={0.55} clearcoat={1} />
+                <meshPhysicalMaterial color="#a5f3fc" roughness={0.05} transparent opacity={0.55} clearcoat={1} />
               </mesh>
               <mesh position={[0, 0.12, 0]}>
                 <sphereGeometry args={[0.17, 16, 12, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55]} />
@@ -234,7 +250,7 @@ export function WinionLayer({
                 }}
                 position={[0, 0.72, 0]}
               >
-                <mesh castShadow scale={[1, 0.95, 0.92]}>
+                <mesh scale={[1, 0.95, 0.92]}>
                   <sphereGeometry args={[0.22, 26, 20]} />
                   <meshStandardMaterial color={SKIN} roughness={0.55} />
                 </mesh>

@@ -1,11 +1,10 @@
 import { useCallback, useRef } from 'react';
 import { AdditiveBlending, DoubleSide, type Group, type Mesh, type MeshBasicMaterial, type MeshStandardMaterial } from 'three';
-import { BOAR_RAGE_SHIELD, getTeamPalette } from '../../engine/constants';
-import { boarSizeMult } from '../../engine/warriors/boar';
-import type { GameSimulation } from '../../engine/simulation';
-import type { HideState, Team } from '../../engine/types';
+import { getTeamPalette } from '../../engine/constants';
+import { boarSizeMult, rageArmorOf } from '../../engine/warriors/boar';
+import type { HideState } from '../../engine/types';
 import { ProjectileCore } from '../projectileVisuals';
-import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type UltSignalStyle } from './rigKit';
+import { WarriorShell, ultPart, useRigRefs, useUltParts, type RigAnimContext, type RigProps, type UltSignalStyle } from './rigKit';
 import { Blob, Capsule, Chain, Cloth, Cone, Cylinder, KoEye, SquintEye, Torus, Wrap } from './rigParts';
 
 const FUR = '#a8703f';
@@ -51,7 +50,7 @@ const BOAR_ULT: UltSignalStyle = { glow: '#ff8a1f', tint: '#ffb347', tintMix: 0.
 
 /** Chunky armored boar-bear: green horns, purple snout, tusks, iron pauldrons & gauntlets */
 
-export function BoarRig({ simulation, team }: { simulation: GameSimulation; team: Team }) {
+export function BoarRig({ simulation, team, slot = team }: RigProps) {
   const refs = useRigRefs();
   const ultParts = useUltParts();
   const cloth = getTeamPalette(team).primary;
@@ -93,7 +92,7 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
       const raging = !ctx.isKo && (fighter.boarRageTimer > 0 || fighter.boarDashingMid || fighter.boarDashingHome);
       const dashing = fighter.boarDashingMid || fighter.boarDashingHome;
       rageAmt.current += ((raging ? 1 : 0) - rageAmt.current) * Math.min(1, ctx.dt * 8);
-      const shieldTarget = raging ? fighter.boarRageShield / BOAR_RAGE_SHIELD : 0;
+      const shieldTarget = raging ? fighter.boarRageShield / rageArmorOf(fighter) : 0;
       shieldAmt.current += (shieldTarget - shieldAmt.current) * Math.min(1, ctx.dt * 10);
       const r = rageAmt.current;
       const sh = shieldAmt.current;
@@ -301,7 +300,7 @@ export function BoarRig({ simulation, team }: { simulation: GameSimulation; team
   );
 
   return (
-    <WarriorShell simulation={simulation} team={team} refs={refs} shadowRadius={0.62} animate={animate} ultSignal={BOAR_ULT} ultParts={ultParts}>
+    <WarriorShell simulation={simulation} team={team} slot={slot} refs={refs} shadowRadius={0.62} animate={animate} ultSignal={BOAR_ULT} ultParts={ultParts}>
       <group ref={growRef}>
       {([-1, 1] as const).map((side) => (
         <group key={side} ref={side === -1 ? refs.footL : refs.footR} position={[side * 0.17, 0.32, 0]}>

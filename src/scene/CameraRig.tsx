@@ -2,17 +2,21 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { PerspectiveCamera } from '@react-three/drei';
 import { Vector3, type PerspectiveCamera as PerspectiveCameraImpl } from 'three';
+import { DEATHMATCH_CAMERA_ZOOM, deathmatchShrinkEase } from '../engine/deathmatch';
 import type { Team } from '../engine/types';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
-import { STAGE_CAM_DISTANCE, STAGE_CAM_HEIGHT, STAGE_LOOK_Y, STAGE_Z } from './turntable';
+import { cameraView, turnAboutCourt, viewAzimuthFor } from './cameraView';
+import { STAGE_Z, stageFrame } from './turntable';
 
 const REFERENCE_PORTRAIT_ASPECT = 9 / 16;
 const HORIZONTAL_TELEPHOTO_FOV_DEG = 34;
 
-/** Tabletop combat framing (before localTeam mirroring) */
+/** Tabletop combat framing (behind Blue's half, before turning to the local team) */
 const TABLE_HEIGHT = 21;
 const TABLE_DISTANCE = 15.5;
+/** A 2v2's wider court: the tabletop camera pulls back this much more so both side walls stay in view */
+const TEAM_TABLE_PULLBACK = 1.08;
 
 export interface CameraRigProps {
   session: GameSession;
@@ -22,7 +26,7 @@ export interface CameraRigProps {
 /**
  * Persistent camera director for every screen:
  * - menu: slow cinematic orbit above the sunlit court
- * - select: versus shot of both warriors on their pedestals
+ * - select: versus shot of the warriors on their pedestals, always from Blue's side
  * - countdown / playing / ended: Clash-style tabletop view with trauma shake
  *   and a gentle KO zoom
  * Glides between framings inside useFrame (zero React re-renders).
@@ -37,6 +41,11 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
   /** Decaying world-Z positional kick along the impacting ball's travel direction */
   const kickZRef = useRef(0);
   const koZoomBlendRef = useRef(0);
+  /** Deathmatch earthquake phase tracking for synced multi-frequency shake + lock-in aftershock */
+  const dmPrevProgressRef = useRef(0);
+  const dmWasActiveRef = useRef(false);
+  const dmSettleAgeRef = useRef(-1);
+  const dmQuakeClockRef = useRef(0);
 
   const camPosRef = useRef(new Vector3());
   const lookRef = useRef(new Vector3());
@@ -44,6 +53,8 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
   const targetLookRef = useRef(new Vector3());
   const initializedRef = useRef(false);
   const orbitAngleRef = useRef(0);
+  /** The view's turn about the court (see cameraView), gliding with the framing */
+  const azimuthRef = useRef(0);
 
   useEffect(() => {
     const addShake = (intensity: number, dirX?: number) => {
@@ -82,6 +93,8 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
           addShake(0.12);
         } else if (ev.type === 'solar_wind') {
           addShake(0.05);
+        } else if (ev.type === 'quick_step') {
+          addShake(0.05);
         } else if (ev.type === 'speed_of_sound') {
           addShake(0.08);
         } else if (ev.type === 'hit') {
@@ -99,6 +112,8 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
           addShake(0.06);
         } else if (ev.type === 'ko') {
           addShake(0.55);
+        } else if (ev.type === 'deathmatch_start') {
+          addShake(0.22);
         }
       }
     });
@@ -125,8 +140,31 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
       kickZRef.current = 0;
     }
 
+    const dmActive = session.simulation.isDeathmatchActive();
+    const dmProgress = session.simulation.getDeathmatchShrinkProgress();
+    if (!dmActive || dmProgress < dmPrevProgressRef.current - 1e-4) {
+      dmPrevProgressRef.current = 0;
+      dmWasActiveRef.current = false;
+      dmSettleAgeRef.current = -1;
+      dmQuakeClockRef.current = 0;
+    }
+    if (dmActive && dmWasActiveRef.current && dmPrevProgressRef.current < 1 && dmProgress >= 1) {
+      dmSettleAgeRef.current = 0;
+      if (!lessAnim) {
+        shakeTraumaRef.current = Math.min(0.85, shakeTraumaRef.current + 0.36);
+      }
+    }
+    if (dmSettleAgeRef.current >= 0 && dmSettleAgeRef.current < 1.0) {
+      dmSettleAgeRef.current += delta;
+    }
+    dmWasActiveRef.current = dmActive;
+    dmPrevProgressRef.current = dmProgress;
+
     const { phase } = session.getFlow();
-    const mirrorZ = localTeam === 0 ? 1 : -1;
+    // Framings are built behind Blue's half (+Z) and then turned to the view's azimuth: Warrior
+    // Select always stays on Blue's side (Blue left, Red right, whoever plays which side); the menu
+    // and the match sit behind the local team, so starting a match as Red swings round the court.
+    const targetAzimuth = viewAzimuthFor(phase, localTeam);
     const targetPos = targetPosRef.current;
     const targetLook = targetLookRef.current;
     let glideRate = 2.4;
@@ -134,22 +172,28 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
     if (phase === 'menu' || phase === 'lobby') {
       orbitAngleRef.current += delta * (lessAnim ? 0.04 : 0.11);
       const a = orbitAngleRef.current;
-      targetPos.set(Math.sin(a) * 12.5, 8.2, Math.cos(a) * 12.5 * mirrorZ);
+      targetPos.set(Math.sin(a) * 12.5, 8.2, Math.cos(a) * 12.5);
       targetLook.set(0, 0.4, 0);
       glideRate = 1.6;
     } else if (phase === 'select') {
-      // Versus shot: both pedestals side by side, seen from behind the local half
-      targetPos.set(0, STAGE_CAM_HEIGHT, (STAGE_Z + STAGE_CAM_DISTANCE) * mirrorZ);
-      targetLook.set(0, STAGE_LOOK_Y, STAGE_Z * mirrorZ);
+      // Versus shot: the pedestals side by side (a 2v2's four warriors from further back)
+      const frame = stageFrame(session.simulation.getState().fighters.length);
+      targetPos.set(0, frame.height, STAGE_Z + frame.distance);
+      targetLook.set(0, frame.lookY, STAGE_Z);
       glideRate = 2.8;
     } else {
       const koBlendTarget = !lessAnim && phase === 'ended' ? 1 : 0;
       koZoomBlendRef.current += (koBlendTarget - koZoomBlendRef.current) * Math.min(1, delta * 3.5);
-      const zoom = 1 - koZoomBlendRef.current * 0.085;
-      targetPos.set(0, TABLE_HEIGHT * zoom, TABLE_DISTANCE * mirrorZ * zoom);
-      // Shift look target toward the local side (+mirrorZ) so the court sits higher on screen,
+      const dmZoom =
+        1 + (DEATHMATCH_CAMERA_ZOOM - 1) * deathmatchShrinkEase(session.simulation.getDeathmatchShrinkProgress());
+      const zoom =
+        (1 - koZoomBlendRef.current * 0.085) *
+        (session.simulation.isTeamMatch() ? TEAM_TABLE_PULLBACK : 1) *
+        dmZoom;
+      targetPos.set(0, TABLE_HEIGHT * zoom, TABLE_DISTANCE * zoom);
+      // Shift look target toward the local side so the court sits higher on screen,
       // clearing the bottom HUD and skill buttons on mobile portrait viewports.
-      targetLook.set(0, 0, 0.95 * mirrorZ * (1 - koZoomBlendRef.current * 0.65));
+      targetLook.set(0, 0, 0.95 * (1 - koZoomBlendRef.current * 0.65));
       glideRate = 2.6;
     }
     if (phase !== 'ended') {
@@ -161,12 +205,19 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
     if (!initializedRef.current) {
       camPos.copy(targetPos);
       look.copy(targetLook);
+      azimuthRef.current = targetAzimuth;
       initializedRef.current = true;
     } else {
       const k = 1 - Math.exp(-delta * glideRate);
       camPos.lerp(targetPos, k);
       look.lerp(targetLook, k);
+      azimuthRef.current += (targetAzimuth - azimuthRef.current) * k;
+      if (Math.abs(targetAzimuth - azimuthRef.current) < 1e-4) azimuthRef.current = targetAzimuth;
     }
+    const azimuth = azimuthRef.current;
+    cameraView.azimuth = azimuth;
+    const [camX, camZ] = turnAboutCourt(camPos.x, camPos.z, azimuth);
+    const [lookX, lookZ] = turnAboutCourt(look.x, look.z, azimuth);
 
     // Trauma shake + directional kick on top of the glide
     let offsetX = 0;
@@ -186,8 +237,40 @@ export function CameraRig({ session, localTeam }: CameraRigProps) {
       if (Math.abs(kickZRef.current) < 0.002) kickZRef.current = 0;
     }
 
-    cam.position.set(camPos.x + offsetX, camPos.y + offsetY, camPos.z + offsetZ);
-    cam.lookAt(look.x + offsetX * 0.35, look.y, look.z);
+    // Deathmatch earthquake: three-beat multi-frequency rumble (zero offset when calm or settled)
+    let quakeX = 0;
+    let quakeY = 0;
+    let quakeZ = 0;
+    if (dmActive && !lessAnim && (phase === 'playing' || phase === 'ended')) {
+      dmQuakeClockRef.current += delta;
+      const qt = dmQuakeClockRef.current;
+      const preQuakeEnd = 0.14;
+      if (dmProgress > 0 && dmProgress <= preQuakeEnd) {
+        const amp = 0.08 * (dmProgress / preQuakeEnd);
+        quakeX = Math.sin(qt * 19) * amp;
+        quakeY = Math.cos(qt * 23) * amp * 0.7;
+        quakeZ = Math.sin(qt * 17 + 0.8) * amp * 0.65;
+      } else if (dmProgress > preQuakeEnd && dmProgress < 1) {
+        const norm = (dmProgress - preQuakeEnd) / (1 - preQuakeEnd);
+        const env = (1 - norm * 0.55) * Math.min(1, norm * 4.5);
+        quakeX = (Math.sin(qt * 19) * 0.45 + Math.sin(qt * 37 + 0.6) * 0.35 + Math.sin(qt * 53) * 0.2) * 0.38 * env;
+        quakeY = (Math.cos(qt * 23) * 0.4 + Math.sin(qt * 41 + 1.1) * 0.35 + Math.cos(qt * 53) * 0.25) * 0.26 * env;
+        quakeZ = (Math.sin(qt * 21 + 1.4) * 0.5 + Math.cos(qt * 37) * 0.3 + Math.sin(qt * 51) * 0.2) * 0.24 * env;
+      } else if (dmProgress >= 1 && dmSettleAgeRef.current >= 0 && dmSettleAgeRef.current < 0.55) {
+        const s = dmSettleAgeRef.current;
+        const damp = Math.exp(-s * 7.5);
+        quakeX = Math.sin(s * 39) * 0.18 * damp;
+        quakeY = -0.24 * damp * Math.cos(s * 24);
+        quakeZ = Math.cos(s * 35) * 0.14 * damp;
+      }
+    }
+
+    offsetX += quakeX;
+    offsetY += quakeY;
+    offsetZ += quakeZ;
+
+    cam.position.set(camX + offsetX, camPos.y + offsetY, camZ + offsetZ);
+    cam.lookAt(lookX + offsetX * 0.35, look.y + quakeY * 0.25, lookZ);
   });
 
   return (

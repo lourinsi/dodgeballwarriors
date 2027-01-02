@@ -26,6 +26,8 @@ class LocalChannel implements NetChannel {
   private readonly others = new Map<string, { meta: PresenceMeta; seen: number }>();
   private self: PresenceMeta | null = null;
   private readonly heartbeatTimer: number;
+  /** Delayed deliveries still to come: dropped when the channel closes */
+  private readonly timers = new Set<number>();
   private closed = false;
   private readonly peerId: string;
   private readonly handlers: NetChannelHandlers;
@@ -38,13 +40,21 @@ class LocalChannel implements NetChannel {
     this.bc = new BroadcastChannel(`dbw-local:${topic}`);
     this.bc.onmessage = (event: MessageEvent<Envelope>) => {
       const envelope = event.data;
-      if (this.lagMs > 0) window.setTimeout(() => this.receive(envelope), this.lagMs);
+      if (this.lagMs > 0) this.later(() => this.receive(envelope), this.lagMs);
       else this.receive(envelope);
     };
     this.heartbeatTimer = window.setInterval(this.heartbeat, PRESENCE_HEARTBEAT_MS);
     this.post({ k: 'query' });
     // Like a real presence channel: an initial sync once the others have answered
-    window.setTimeout(() => this.emitPresence(), 80 + this.lagMs * 2);
+    this.later(() => this.emitPresence(), 80 + this.lagMs * 2);
+  }
+
+  private later(run: () => void, ms: number): void {
+    const timer = window.setTimeout(() => {
+      this.timers.delete(timer);
+      run();
+    }, ms);
+    this.timers.add(timer);
   }
 
   public send(message: NetMessage): void {
@@ -70,6 +80,8 @@ class LocalChannel implements NetChannel {
     if (this.self) this.post({ k: 'presence', key: this.peerId, meta: null });
     this.closed = true;
     window.clearInterval(this.heartbeatTimer);
+    for (const timer of this.timers) window.clearTimeout(timer);
+    this.timers.clear();
     this.bc.close();
   }
 
