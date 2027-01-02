@@ -6,17 +6,20 @@
  */
 import {
   ARENA_HALF_WIDTH,
+  CLASSIC_THROW_LOCKOUT,
   DOUBLE_SHOT_DELAY_SEC,
   FIGHTER_RADIUS,
   roundHalfUp,
   SIMULATION_STEP_SEC,
+  STANDARD_ATTACK_DAMAGE,
   STANDARD_ATTACK_SPEED,
   ULT_WINION_ABSORB,
   ULT_WINION_SHRINK_MULT,
 } from '../constants';
 import { COURT_1V1, aiCourtOf, type CourtGeometry } from '../court';
 import { DEATHMATCH_OVERTIME_DURATION_SEC } from '../deathmatch';
-import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
+import { currentMoveSpeed } from '../movement';
+import { ritualCooldownGainPerSec } from '../teamBuffs';
 import { godsHandImpactAge, godsHandImpactIn, godsHandStrike } from '../skills/godsHandTiming';
 import { FLICK_ARMED_SKILL_ID } from '../skills/pass1Skills';
 import type {
@@ -36,8 +39,11 @@ import type {
 } from '../types';
 import {
   BOAR_MUD_PUDDLE_RADIUS,
+  BOAR_RAGE_DASH_SPEED,
   BOAR_RAGE_HOLD_Z,
   BOAR_RAGE_SIZE_MULT,
+  BOAR_MUD_COOLDOWN_SEC,
+  BOAR_RAGE_MUD_DAMAGE_BONUS,
 } from '../warriors/constants/boar_skills';
 import {
   SOLAR_WIND_BURN_SIZE,
@@ -84,21 +90,44 @@ import {
   CAT_YARN_PATCH_DURATION_SEC,
   CAT_YARN_PATCH_HALF_WIDTH,
   CAT_YARN_PATCH_TICK_SEC,
+  CAT_HAIRBALL_COOLDOWN_SEC,
+  CAT_YARNBALL_COOLDOWN_SEC,
 } from '../warriors/constants/cat_skills';
 import {
   SOS_CHANNEL_SPEED_MULT,
+  SOS_Q_DAMAGE,
   SOS_Q_INTERVAL_SEC,
   SOS_Q_SPEED,
+  FASTBOY_DASH_BALL_COOLDOWN_SEC,
 } from '../warriors/constants/fastboy_skills';
 import {
+  DEMZO_DIGEST_SEC,
+  DEMZO_GRAB_SEC,
   HELLFIRE_END_HALF_WIDTH,
+  HELLFIRE_END_SPACING,
+  HELLFIRE_LINGER_BURN_SEC,
+  SIPHON_HEAL,
+  SIPHON_MAX_STACKS,
+  SIPHON_RANGE,
   HELLFIRE_GUARD_ABSORB,
   HELLFIRE_GUARD_SHRINK_MULT,
   HELLFIRE_TICK_SEC,
   HELLFIRE_WALL_TICK_SEC,
   SIPHON_COOLDOWN_SEC,
+  HELLFIRE_TICK_DAMAGE,
+  HELLFIRE_LINGER_TICK_DAMAGE,
+  HELLFIRE_LINGER_TICK_SEC,
 } from '../warriors/constants/demzo_skills';
-import { findSunrayGulpTarget } from '../warriors/demzo';
+import {
+  canSiphonRegularMeal,
+  demzoHellfireDimensions,
+  findSiphonMeal,
+  findSunrayGulpTarget,
+  hellfireCenterX,
+  isHellfireProjectile,
+  siphonRangeFor,
+  siphonYarnCat,
+} from '../warriors/demzo';
 import {
   GK_DEFLECT_SPEED_MULT,
   GK_PARRY_BASE_DEG,
@@ -113,10 +142,13 @@ import {
   GODS_HAND_PUNCH_HALF_WIDTH,
   GODS_HAND_RADIUS,
   GODS_HAND_RAISE_SEC,
-  GODS_HAND_TELEGRAPH_SEC,
+  GODS_HAND_STUN_ENABLED,
+  GODS_HAND_STUN_SEC,
 } from '../warriors/constants/gods_knight_skills';
 import {
+  INK_BURST_COUNT,
   INK_BURST_DELAY_SEC,
+  INK_GLOB_SPEED,
   TENTACLE_BLOCKED_STUN_ENABLED,
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_SWEEP_HALF_WIDTH,
@@ -129,13 +161,19 @@ import {
   WINION_EYEBALL_COOLDOWN_SEC,
   WINION_LIFESPAN_SEC,
   winionRitualSpeed,
+  WITCH_RITUAL_COOLDOWN_MULT,
+  WITCH_RITUAL_DRAIN_HP,
   WITCH_RITUAL_DRAIN_SEC,
   witchRitualContains,
   witchRitualRadius,
+  WITCH_HEX_COOLDOWN_SEC,
+  WITCH_HEX_DAMAGE,
+  WITCH_HEX_SPEED,
 } from '../warriors/constants/witch_skills';
-import { boneWallHitPower, getAbilityId, isDamageReductionImmune } from '../combatHooks';
+import { boneWallHitPower, getAbilityId, inkAmplified, isDamageReductionImmune } from '../combatHooks';
 import {
   BONE_WALL_BREAK_SPAWN_SKELETONS,
+  SKELLY_BALL_SPEED,
   BONE_WALL_EXPIRE_SPAWN_SKELETONS,
   REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC,
   REQUIEM_REVIVE_INTERVAL_SEC,
@@ -155,7 +193,7 @@ import {
   SKELLY_NON_BACKWALL_BOUNCE_MIN,
   SKULL_MAX_PER_TEAM,
 } from '../warriors/constants/skelly_belly_skills';
-import { isBoarRaging, rageArmorOf } from '../warriors/boar';
+import { isBoarRaging, rageArmorOf, standZOf } from '../warriors/boar';
 import { getWarriorDefinition, getWarriorLoadout } from '../warriors/registry';
 import { isHunterSkeleton, requiemInEffect } from '../warriors/skellyBelly';
 import { STANDARD_LEAP_DURATION_SEC } from '../warriors/standardKit';
@@ -590,13 +628,16 @@ export function isPinned(
   ignoreCastLock = false,
 ): boolean {
   if (foe.statuses.stunned > 0) return true;
-  if (state.fightersHud[foe.team].boarRaging) return false;
-  const hooks = state.fighterHooks?.[foe.team];
+  // Full 2v2 states use slot ids. A duel view reindexes both arrays by team.
+  const slot = state.fighters.length > 2 ? foe.id : foe.team;
+  if (state.fightersHud[slot]?.boarRaging) return false;
+  const hooks = state.fighterHooks?.[slot];
+  // A missed cast must not leak through the speed check as a zero-speed target.
+  const seenHooks = ignoreCastLock && hooks?.moveLock ? { ...hooks, moveLock: false } : hooks;
   return (
     foe.sunrayTimer > 0 ||
-    (!ignoreCastLock && Boolean(hooks?.moveLock)) ||
     foe.demzoGulpingSunray ||
-    currentMoveSpeed(foe, hooks) < getWarriorDefinition(foe.warriorId).baseMoveSpeed * 0.45
+    currentMoveSpeed(foe, seenHooks) < getWarriorDefinition(foe.warriorId).baseMoveSpeed * 0.45
   );
 }
 
@@ -642,7 +683,7 @@ export function timedLane(
   b: number,
   timeToArrival: number,
   staySec: number,
-  cost = 15,
+  cost = STANDARD_ATTACK_DAMAGE,
   tick = 0,
 ): TimedLane {
   return { a, b, from: Math.max(0, timeToArrival - 0.06), to: timeToArrival + staySec, cost, tick };
@@ -977,29 +1018,33 @@ export function mudPuddleExitX(
   return wayOut(p.a - 0.2, p.b + 0.2, fromX, lo, hi, lanes) ?? x;
 }
 
-/** A ritual tick is worth its HP while it buys at least this much more time on faster cooldowns */
-const RITUAL_TICK_WORTH_SEC = 1.0;
+/** Spend a point of HP for at least one extra second of cooldown progress. */
+const RITUAL_GAIN_PER_SEC = ritualCooldownGainPerSec(WITCH_RITUAL_COOLDOWN_MULT);
 /** Stepping out ahead of a ritual tick starts this much before the walk to the edge would have to */
 const RITUAL_STEP_OUT_LEAD_SEC = 0.15;
 
 /**
  * Whether being in `owner`'s Cursed Ritual Circle still pays for `self`, read off its drain clock (`clock`: hers, or
  * her teammate's). Every step in burns within WITCH_RITUAL_FIRST_TICK_SEC, so outside it is worth going (back) in only
- * for RITUAL_TICK_WORTH_SEC of circle, or for so little that it is gone before it burns. Inside, what is paid for is
+ * when the gain pays for a tick, or for so little that it is gone before it burns. Inside, what is paid for is
  * used up, then out just ahead of a tick the circle would hardly outlast.
  */
-export function ritualStillPays(self: Readonly<FighterState>, owner: Readonly<FighterState>, clock: number): boolean {
+export function ritualStillPays(
+  self: Readonly<FighterState>, owner: Readonly<FighterState>, clock: number,
+  moveSpeed = currentMoveSpeed(self),
+): boolean {
+  if (RITUAL_GAIN_PER_SEC <= 0) return false;
   const left = owner.witchRitualTime;
   const tickIn = Math.max(0, WITCH_RITUAL_DRAIN_SEC - clock);
   const radius = witchRitualRadius();
   const dz = self.z - owner.witchRitualZ;
   const half = Math.sqrt(Math.max(0, radius * radius - dz * dz));
-  const edgeIn = Math.abs(Math.abs(self.x - owner.witchRitualX) - half) / Math.max(0.5, currentMoveSpeed(self));
+  const edgeIn = Math.abs(Math.abs(self.x - owner.witchRitualX) - half) / Math.max(0.5, moveSpeed);
   if (witchRitualContains(self.x, self.z, owner.witchRitualX, owner.witchRitualZ)) {
-    return tickIn > edgeIn + RITUAL_STEP_OUT_LEAD_SEC || left <= tickIn || left - tickIn >= RITUAL_TICK_WORTH_SEC;
+    return tickIn > edgeIn + RITUAL_STEP_OUT_LEAD_SEC || left <= tickIn || (left - tickIn) * RITUAL_GAIN_PER_SEC >= WITCH_RITUAL_DRAIN_HP;
   }
   const stay = left - edgeIn;
-  return stay > 0 && (stay <= tickIn || stay >= RITUAL_TICK_WORTH_SEC);
+  return stay > 0 && (stay <= tickIn || stay * RITUAL_GAIN_PER_SEC >= WITCH_RITUAL_DRAIN_HP);
 }
 
 /**
@@ -1020,10 +1065,11 @@ export function witchShouldHoldCircle(
   unGuardedRage: boolean,
   foeSunray = false,
   readsDrain = true,
+  moveSpeed?: number,
 ): boolean {
-  if (me.warriorId !== 'witch' || !me.witchRitualActive) return false;
+  if (!me.witchRitualActive || loadoutOf(me).E !== 'ritual') return false;
   if (foeBarrage || unGuardedRage || foeSunray) return false;
-  if (readsDrain && !ritualStillPays(me, me, me.witchTickTimer)) return false;
+  if (readsDrain && !ritualStillPays(me, me, me.witchTickTimer, moveSpeed)) return false;
   if (desperate) return me.hp > 16;
   return me.hp > WITCH_RITUAL_SAFE_HP;
 }
@@ -1108,8 +1154,8 @@ const HAND_WAITS_FOR_BEAM_SEC = 3;
  * How long `foe` can't take a step from now on: stunned, rooted in a Sunray he can't cancel yet, gulping one, or
  * under a move lock (counted as the whole tell)
  */
-function heldFor(foe: Readonly<FighterState>, hooks: Readonly<FighterHookSummary> | undefined): number {
-  if (foe.demzoGulpingSunray || hooks?.moveLock) return GODS_HAND_TELEGRAPH_SEC;
+function heldFor(foe: Readonly<FighterState>, hooks: Readonly<FighterHookSummary> | undefined, tell: number): number {
+  if (foe.demzoGulpingSunray || hooks?.moveLock) return tell;
   const beamed = SUNRAY_DURATION_SEC - foe.sunrayTimer;
   const beam = foe.sunrayTimer > 0 ? Math.min(foe.sunrayTimer, Math.max(0, SUNRAY_CANCEL_DELAY_SEC - beamed)) : 0;
   return Math.max(foe.statuses.stunned, beam);
@@ -1137,7 +1183,7 @@ export function godsHandPlan(state: Readonly<GameState>, team: Team, playsClock 
   const court = aiCourtOf(state);
   const strike = godsHandStrike(foe.x, court);
   const reach = (strike.edge === 0 ? GODS_HAND_RADIUS : GODS_HAND_PUNCH_HALF_WIDTH) + foe.radius;
-  const held = heldFor(foe, hooks);
+  const held = heldFor(foe, hooks, tell);
   const speed = Math.max(0.5, held > 0 ? foe.moveSpeed : currentMoveSpeed(foe, hooks));
 
   let slack = -tell;
@@ -1367,7 +1413,7 @@ export function plantedSwordReach(sword: Readonly<Projectile>, body: Readonly<Fi
 }
 
 /** What a God's Hand on us costs, in HP as the balls' hits count: its damage, and its long true stun on top */
-const HAND_HIT_COST = GODS_HAND_DAMAGE + SLOW_HIT_COST;
+const HAND_HIT_COST = GODS_HAND_DAMAGE + (GODS_HAND_STUN_ENABLED && GODS_HAND_STUN_SEC > 0 ? SLOW_HIT_COST : 0);
 
 /** Balls landing up to this long after the fist still count when picking the side to run to (s) */
 export const HAND_DODGE_BALLS_SEC = 0.3;
@@ -1467,6 +1513,7 @@ export function slapEscapeSpot(
   dodgeMargin: number,
   lo: number,
   hi: number,
+  moveSpeed = currentMoveSpeed(me),
 ): number | null {
   const lane = slap.laneX;
   const laneHalf = slap.halfWidth + me.radius + 0.25 + dodgeMargin * 0.3;
@@ -1475,7 +1522,7 @@ export function slapEscapeSpot(
   // The sweep will come our way: it reaches TENTACLE_SWEEP_LENGTH either side of the lane
   const inSweep = Math.abs(me.x - lane) < TENTACLE_SWEEP_LENGTH + sweepReach;
   const inCourt = (x: number) => x >= lo + 0.2 && x <= hi - 0.2;
-  const speed = Math.max(0.5, currentMoveSpeed(me));
+  const speed = Math.max(0.5, moveSpeed);
   const { sweep } = slap;
   if (sweep) {
     if (sweepReachesIn(me.x, me.radius, slap, sweep, hi) === Infinity) return null;
@@ -2814,8 +2861,52 @@ export function sunrayBlockerWillExpireBeforeBreak(
   return blockers > 0;
 }
 
+/** Requiem affects travel speed for the entire side, including during the release animation. */
+function teamShotMultiplier(state: Readonly<GameState>, team: Team): number {
+  return matchFighters(state).some(f => f.team === team && requiemInEffect(f)) ? REQUIEM_SKELETON_SPEED_MULT : 1;
+}
+
+/** Straight-line speed before deflections. Read the equipped Q and any active team boost. */
+export function primaryShotSpeed(me: Readonly<FighterState>, state?: Readonly<GameState>): number {
+  let speed = STANDARD_ATTACK_SPEED;
+  switch (loadoutOf(me).Q) {
+    case 'sacred_sword': speed = GK_SWORD_SPEED; break;
+    case 'ink': speed = INK_GLOB_SPEED; break;
+    case 'skeleton_ball': speed = SKELLY_BALL_SPEED; break;
+    case 'hex_bolt': speed = WITCH_HEX_SPEED; break;
+    case 'dash_ball': if (me.speedOfSoundTimer > 0) speed = SOS_Q_SPEED; break;
+  }
+  return state ? speed * teamShotMultiplier(state, me.team) : speed;
+}
+
+/** Earliest release of shot n if we keep firing. Ink may already be partway through a burst. */
+export function wallShotDelay(me: Readonly<FighterState>, classic: boolean, shots: number): number {
+  const kit = loadoutOf(me);
+  let q = Math.max(0, classic ? me.qCooldown : me.attackTimer);
+  let free = classic ? me.throwLockout : 0;
+  if (kit.Q === 'ink') {
+    if (shots <= me.inkBurstRemaining) return me.inkBurstTimer + (shots - 1) * INK_BURST_DELAY_SEC;
+    const index = shots - me.inkBurstRemaining - 1;
+    const burst = Math.max(1, INK_BURST_COUNT);
+    return Math.max(q, free) + Math.floor(index / burst) * me.attackInterval + (index % burst) * INK_BURST_DELAY_SEC;
+  }
+  if (kit.W === 'yarnball') {
+    // Q and W can both fire again before a long cooldown on the other runs out.
+    let w = Math.max(0, me.wCooldown);
+    let at = 0;
+    for (let i = 0; i < shots; i++) {
+      at = Math.max(free, Math.min(q, w));
+      if (q <= w) q = at + me.attackInterval;
+      else w = at + CAT_YARNBALL_COOLDOWN_SEC;
+      free = classic ? at + CLASSIC_THROW_LOCKOUT : 0;
+    }
+    return at;
+  }
+  return Math.max(free, q) + (shots - 1) * me.attackInterval;
+}
+
 /**
- * Situational score for popping an enemy Bone Wall (up to BONE_WALL_MAX_HITS = 2 hits) with Q (> 0 = worth
+ * Situational score for popping an enemy Bone Wall with Q (> 0 = worth
  * popping, <= 0 = leave alone). Breaking a Bone Wall early launches BONE_WALL_BREAK_SPAWN_SKELETONS (1)
  * invulnerable skeleton forward vs BONE_WALL_EXPIRE_SPAWN_SKELETONS (2) on natural expiration — denying 1
  * forward-launched skeleton — so this rewards breaking enemy Bone Walls when `me` can actually finish all
@@ -2833,30 +2924,12 @@ export function enemyBoneWallPopScore(
   if (!wall.active || wall.hitsLeft <= 0 || hitsNeeded <= 0 || wall.ownerTeam === me.team) return -Infinity;
   const remaining = Math.max(0, wall.maxDuration - wall.age);
   const myLoadout = loadoutOf(me);
-  const qPower = myLoadout.Q === 'sacred_sword' || (me.warriorId === 'boar' && isBoarRaging(me)) ? 2 : 1;
+  const qPower = myLoadout.Q === 'sacred_sword' || (myLoadout.Q === 'mud_throw' && isBoarRaging(me)) ? 2 : 1;
   const shotsNeeded = Math.max(1, Math.ceil(hitsNeeded / qPower));
-  const shotSpeed =
-    myLoadout.Q === 'sacred_sword'
-      ? GK_SWORD_SPEED
-      : me.speedOfSoundTimer > 0
-        ? SOS_Q_SPEED
-        : STANDARD_ATTACK_SPEED;
-  const ballTravelSec = Math.abs(wall.z - me.z) / shotSpeed;
-  const qCd = Math.max(0, state.gameplayMode === 'classic' ? me.qCooldown : me.attackTimer);
-  let timeToBreak = qCd + ballTravelSec;
-  if (shotsNeeded > 1) {
-    if (myLoadout.Q === 'ink') {
-      const burstFollowup = me.inkBurstRemaining > 0 ? Math.max(0, me.inkBurstTimer) : qCd + INK_BURST_DELAY_SEC;
-      timeToBreak = burstFollowup + Math.max(0, shotsNeeded - 2) * INK_BURST_DELAY_SEC + ballTravelSec;
-    } else if (myLoadout.W === 'yarnball') {
-      const wCd = Math.max(0, me.wCooldown);
-      timeToBreak = Math.max(qCd, wCd) + Math.max(0, shotsNeeded - 2) * 0.5 + ballTravelSec;
-    } else if (me.speedOfSoundTimer > 0) {
-      timeToBreak = qCd + (shotsNeeded - 1) * SOS_Q_INTERVAL_SEC + ballTravelSec;
-    } else {
-      timeToBreak = qCd + (shotsNeeded - 1) * me.attackInterval + ballTravelSec;
-    }
-  }
+  const classic = state.gameplayMode === 'classic';
+  const qCd = Math.max(0, classic ? me.qCooldown : me.attackTimer);
+  const ballTravelSec = Math.abs(wall.z - me.z) / primaryShotSpeed(me, state);
+  const timeToBreak = wallShotDelay(me, classic, shotsNeeded) + ballTravelSec;
 
   const deniedSkels = Math.max(0, BONE_WALL_EXPIRE_SPAWN_SKELETONS - BONE_WALL_BREAK_SPAWN_SKELETONS);
   const guardsEnemy = Math.abs(wall.x - opponent.x) <= wall.halfWidth + opponent.radius + 0.35;
@@ -3405,19 +3478,21 @@ export function enemyAirborneSkeletons(
  */
 export function airborneBounceSnipeX(
   bounces: readonly AirborneSkeletonRead[],
-  me: Readonly<Pick<FighterState, 'x' | 'z'>>,
+  me: Readonly<FighterState>,
   speed: number,
   ballLanes: readonly TimedLane[],
   attackReadyIn: number,
   lo: number,
   hi: number,
+  state?: Readonly<GameState>,
 ): number | null {
   if (attackReadyIn > 0.28 || bounces.length === 0) return null;
+  const shotSpeed = primaryShotSpeed(me, state);
   let best: AirborneSkeletonRead | null = null;
   for (const b of bounces) {
     if (!b.hunter && !b.boneWall) continue;
     if (b.tta > 1.65) continue;
-    const shotTravelSec = Math.abs(me.z - b.landZ) / STANDARD_ATTACK_SPEED;
+    const shotTravelSec = Math.abs(me.z - b.landZ) / shotSpeed;
     // Never waste a shot that would pass through the skeleton while it is still invulnerable in the air
     if (attackReadyIn + shotTravelSec < b.airTimer + 0.02) continue;
     if (!best || (b.hunter && !best.hunter) || (b.hunter === best.hunter && b.tta < best.tta)) {
@@ -3826,9 +3901,14 @@ export const RAGE_WINDOW_SEC = 2.0;
  * supersonic Speed of Sound barrage, which outruns the boulders and shreds the Rage shield).
  */
 export function rageWindowOpen(state: Readonly<GameState>, foe: Readonly<FighterState>): boolean {
-  if (foe.speedOfSoundTimer > 0) return false;
-  if (foe.sunWindArmed && (foe.sunWindTimer <= 0 || foe.sunWindTimer >= 1.1)) return false;
-  return isPinned(state, foe) || ballStopperDownFor(foe, state) >= RAGE_WINDOW_SEC;
+  return rageWindowRead(isPinned(state, foe), ballStopperDownFor(foe, state), foe.speedOfSoundTimer,
+    foe.sunWindArmed, foe.sunWindTimer);
+}
+
+/** The observation passes perceived timers so lower difficulties can still miss a barrage. */
+export function rageWindowRead(pinned: boolean, stopperDown: number, barrage: number, windArmed: boolean, windLeft: number): boolean {
+  if (barrage > 0 || (windArmed && (windLeft <= 0 || windLeft >= 1.1))) return false;
+  return pinned || stopperDown >= RAGE_WINDOW_SEC;
 }
 
 /**
@@ -3846,10 +3926,13 @@ export function rootPunishIn(state: Readonly<GameState>, foe: Readonly<FighterSt
   if (eSkillId === 'gods_hand') {
     return hasFighterCastLock(state, foe.team) || findActiveCancelerThreat(state, foe.team) !== null
       ? 0
-      : inTime(GODS_HAND_TELEGRAPH_SEC);
+      : inTime(GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC / teamShotMultiplier(state, foe.team));
   }
   return Infinity;
 }
+
+/** Fixed seconds scale for the trained root-punish input. */
+export const ROOT_PUNISH_SCALE_SEC = 3;
 
 /**
  * How far ahead `foe`'s root punish (rootPunishIn) keeps a Sun out of his Sunray. A Rage: the whole beam. God's
@@ -3858,8 +3941,76 @@ export function rootPunishIn(state: Readonly<GameState>, foe: Readonly<FighterSt
  * rooted, he takes it for certain. God's Knight, whom his own cast doesn't root, moves first (godsHandPlan). When he
  * won't, because he is ahead, a Sun saves his beam for the last moment: one no fist can answer in time (rootPunishIn).
  */
-export function rootPunishHorizon(foe: Readonly<FighterState>): number {
+export function rootPunishHorizon(me: Readonly<FighterState>, foe: Readonly<FighterState>): number {
+  // Non-beam policies learned a generic danger flag with these windows. Changing
+  // Sun's channel must not move that feature in e.g. Knight vs Boar.
+  if (loadoutOf(me).E !== 'sunray') {
+    return loadoutOf(foe).E === 'gods_hand' ? 0.5 : ROOT_PUNISH_SCALE_SEC;
+  }
   return loadoutOf(foe).E === 'gods_hand' ? SUNRAY_CANCEL_DELAY_SEC : SUNRAY_DURATION_SEC;
+}
+
+/** The center and width used by Demzo's cast, including the court edge clamp. */
+export function hellfireAim(x: number, stacks: number, courtHalfWidth: number) {
+  const width = demzoHellfireDimensions(stacks).endHalfWidth;
+  const center = hellfireCenterX(x, courtHalfWidth, width);
+  const half = Math.min(width, courtHalfWidth - 0.05);
+  return { center, half };
+}
+
+/** Allow some room for the enemy to move before the fan reaches the far baseline. */
+export function hellfireCovers(
+  aim: ReturnType<typeof hellfireAim>, targetX: number, radius: number, steeringError = 0,
+): boolean {
+  const offset = Math.abs(targetX - aim.center);
+  return Math.min(offset, Math.abs(offset - HELLFIRE_END_SPACING)) < aim.half + radius * 0.5 - steeringError;
+}
+
+// Classic pre-arms a little before contact. Auto uses the trigger's actual reach.
+export const SIPHON_CLASSIC_RAY_ARM_RANGE = SIPHON_RANGE + 1.2;
+export const SIPHON_RESERVE_SEC = DEMZO_DIGEST_SEC + SIPHON_COOLDOWN_SEC + 1;
+export const SIPHON_GRAB_RISK_SEC = DEMZO_GRAB_SEC + 0.25;
+
+export function anticipatedSiphonMeal(state: Readonly<GameState>, me: Readonly<FighterState>) {
+  const classic = state.gameplayMode === 'classic';
+  const range = classic ? SIPHON_RANGE + 1.4 : siphonRangeFor(false);
+  if (!canSiphonRegularMeal(me, classic)) {
+    return findSiphonMeal(me, state.projectiles.filter(isHellfireProjectile), [], range);
+  }
+  const yarn = siphonYarnCat(me, enemiesInMatch(state, me.team));
+  return findSiphonMeal(me, state.projectiles, state.skeletons, range, yarn);
+}
+
+/** Shared by the teacher and the delayed observation. Only pass threats the AI has perceived. */
+export function wantsSiphonProjectile(me: Readonly<FighterState>, read: {
+  offset: number;
+  half: number;
+  primary: boolean;
+  big: boolean;
+  hellfire: boolean;
+  reserve: boolean;
+  grabSafe: boolean;
+  dodgeFails: boolean;
+}): boolean {
+  const { offset, half, primary, big, hellfire, reserve, grabSafe, dodgeFails } = read;
+  const low = me.hp < me.maxHp * 0.35;
+  const wouldHit = offset < me.radius + half + 0.15;
+  const growing = me.siphonStacks < SIPHON_MAX_STACKS * 0.4;
+  const inReach = wouldHit || (growing && offset < me.radius + half + 0.45);
+  if (hellfire) {
+    // Extinguishing a column still applies the non-stacking burn. Only complete ticks land.
+    const ticks = Math.floor((HELLFIRE_LINGER_BURN_SEC + 1e-6) / HELLFIRE_LINGER_TICK_SEC);
+    const burnCost = inkAmplified(HELLFIRE_LINGER_TICK_DAMAGE, me.inkStacks) * ticks;
+    const heal = Math.min(SIPHON_HEAL, Math.max(0, me.maxHp - me.hp));
+    const gain = me.hellfireBurnTimer > 0 ? heal > 0 : heal > burnCost;
+    const trapped = (primary && dodgeFails) || me.inHellfire;
+    return (wouldHit && trapped && (!reserve || low)) ||
+      (wouldHit && low && !reserve) || (!reserve && grabSafe && inReach && gain);
+  }
+  if (me.hp >= me.maxHp) return false;
+  return (primary && wouldHit && (reserve ? dodgeFails && low : dodgeFails || low)) ||
+    (!reserve && primary && grabSafe && inReach && (growing || me.hp <= me.maxHp * 0.85)) ||
+    (!reserve && big && offset < me.radius + half + 0.6);
 }
 
 /**
@@ -3883,21 +4034,75 @@ export const SIPHON_BEAM_WAIT_SEC = SUNRAY_CANCEL_DELAY_SEC + SUNRAY_TICK_SEC;
 export const SIPHON_BEAM_DROP_SEC = 0.15;
 
 /** One side of two Sunrays burning each other: when its beam KOs `hp` (Infinity: it ends first), and what it deals */
-function sunrayBurn(hp: number, stacks: number, nextTick: number, left: number): { koIn: number; damage: number } {
+function sunrayBurn(target: Readonly<FighterState>, nextTick: number, left: number): { koIn: number; damage: number } {
   let damage = 0;
-  for (let t = nextTick, s = stacks; t <= left + 1e-6; t += SUNRAY_TICK_SEC, s++) {
-    damage += sunrayTickDamage(s);
-    if (damage >= hp) return { koIn: t, damage };
+  for (let t = nextTick; t <= left + 1e-6; t += SUNRAY_TICK_SEC) {
+    damage += inkAmplified(sunrayTickDamage(), target.inkStacks);
+    if (damage >= target.hp) return { koIn: t, damage };
   }
   return { koIn: Infinity, damage };
 }
 
-/**
- * Sunray's average DPS over its first four landed ticks on one target (used for raging Boar shield
- * melt estimates in both ai.ts and observation.ts, staying in sync with sunrayTickDamage).
+/** Shield damage per second for a continuous beam on a raging Boar. */
+export const SUNRAY_RAGE_MELT_DPS = sunrayTickDamage() / SUNRAY_TICK_SEC;
+
+/** Decide per incoming hit so that a cheap shot cannot mask a lethal one behind it.
+ * Keep a beam that can finish in the next three ticks, unless the incoming hit is lethal
+ * or Sun is low. A charging orb can delay only an optional dodge.
  */
-export const SUNRAY_RAGE_MELT_DPS =
-  (sunrayTickDamage(0) + sunrayTickDamage(1) + sunrayTickDamage(2) + sunrayTickDamage(3)) / (4 * SUNRAY_TICK_SEC);
+export function sunShouldDodgeHit(
+  sun: Readonly<FighterState>, classic: boolean, damagingTarget: boolean,
+  foeHp: number, foeInk: number, damage: number, burns: boolean,
+): boolean {
+  const hit = inkAmplified(damage, sun.inkStacks);
+  if (sun.hp < sun.maxHp * 0.3 || hit >= sun.hp) return true;
+  const ticks = Math.max(0, 1 + Math.floor((sun.sunrayTimer - sun.sunrayTickTimer + 1e-6) / SUNRAY_TICK_SEC));
+  const finish = Math.min(3, ticks) * inkAmplified(sunrayTickDamage(), foeInk);
+  if ((hit >= 10 || burns) && (!damagingTarget || foeHp > finish)) return true;
+  return !damagingTarget && !sunShouldHoldForOrb(sun, classic);
+}
+
+/** The two armor layers absorb separate hits. A hit breaking Hide never spills into Rage.
+ * Contact rates below are aim estimates. Only direct Hellfire ticks touch armor.
+ */
+export function rageBreakSec(me: Readonly<FighterState>, boar: Readonly<FighterState>): number {
+  const hide = boar.hideState === 'up' ? boar.hideArmor : 0;
+  const shield = boar.boarRageShield;
+  const time = (damage: number, interval: number, contact = 1) => {
+    const hit = inkAmplified(damage, boar.inkStacks);
+    if (hit <= 0 || interval <= 0) return Infinity;
+    return (Math.ceil(hide / hit) + Math.ceil(shield / hit)) * interval / contact;
+  };
+  const kit = loadoutOf(me);
+  if (kit.E === 'sunray') return time(sunrayTickDamage(), SUNRAY_TICK_SEC);
+  if (kit.E === 'hellfire_firestorm') return time(HELLFIRE_TICK_DAMAGE, HELLFIRE_TICK_SEC, 0.6);
+  if (kit.W === 'divine_aegis') return time(STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS, BOAR_MUD_COOLDOWN_SEC, 8 / 9);
+  if (kit.Q === 'dash_ball') {
+    return me.speedOfSoundTimer > 0
+      ? time(SOS_Q_DAMAGE, SOS_Q_INTERVAL_SEC, 0.8)
+      : time(STANDARD_ATTACK_DAMAGE, FASTBOY_DASH_BALL_COOLDOWN_SEC, 0.8);
+  }
+  if (kit.Q === 'hex_bolt') return time(WITCH_HEX_DAMAGE, WITCH_HEX_COOLDOWN_SEC, 0.8);
+  if (kit.Q === 'hairball') {
+    const rate = 1 / CAT_HAIRBALL_COOLDOWN_SEC + (kit.W === 'yarnball' ? 1 / CAT_YARNBALL_COOLDOWN_SEC : 0);
+    return time(STANDARD_ATTACK_DAMAGE, 1 / rate, 0.4);
+  }
+  return Infinity;
+}
+
+/** Remaining immune dash time and return to the baseline, or Iron Hide's forward stance. */
+export function boarRageTimes(boar: Readonly<FighterState>, p1BaselineZ: number) {
+  const holdZ = (boar.team === 0 ? 1 : -1) * BOAR_RAGE_HOLD_Z;
+  const homeZ = standZOf(boar, p1BaselineZ);
+  const untilHolding = boar.boarDashingMid ? Math.abs(boar.z - holdZ) / BOAR_RAGE_DASH_SPEED : 0;
+  const untilHome = boar.boarDashingHome
+    ? Math.abs(boar.z - homeZ) / BOAR_RAGE_DASH_SPEED
+    : boar.boarRageTimer + Math.abs(holdZ - homeZ) / BOAR_RAGE_DASH_SPEED;
+  return { untilHolding, untilHome };
+}
+
+export const RAGE_MELT_MARGIN_SEC = 0.5;
+export const SUN_RAGE_BEAM_MARGIN_SEC = 0.8;
 
 /** Hold a soft Sunray cancel up to this long (s) when the next orbiting counter-orb is about to finish charging */
 export const SUN_ORB_HOLD_WINDOW_SEC = 0.2;
@@ -3916,11 +4121,7 @@ export function sunShouldHoldForOrb(sun: Readonly<FighterState>, classic: boolea
 
 /** Effective horizontal steering speed (u/s) of `sun`'s Sunray, reading SUNRAY_STEER_SPEED dynamically. */
 export function sunrayEffectiveSteerSpeed(state: Readonly<GameState>, sun: Readonly<FighterState>): number {
-  const fighters = matchFighters(state);
-  const requiemBoost = fighters.some(
-    (f) => f.team === sun.team && f.warriorId === 'skelly_belly' && requiemInEffect(f),
-  );
-  return SUNRAY_STEER_SPEED * (requiemBoost ? REQUIEM_SKELETON_SPEED_MULT : 1);
+  return SUNRAY_STEER_SPEED * teamShotMultiplier(state, sun.team);
 }
 
 /**
@@ -4022,7 +4223,7 @@ export function enemySunrayLane(
     b: center + half,
     from: 0,
     to: foe.sunrayTimer,
-    cost: sunrayTickDamage(me.sunrayStacks) + me.inkStacks,
+    cost: sunrayTickDamage() + me.inkStacks,
     tick: SUNRAY_TICK_SEC,
   };
 }
@@ -4229,19 +4430,17 @@ export const SUN_COUNTER_ORB_CURVE_RATE_MAX =
 
 /**
  * Sun against Sun, both rooted in each other's Sunray (ours running, or cast now; `foeLeft`: seconds theirs still
- * has): does ours win the race? Every tick burns harder than the last, so from even HP whoever started first does.
- * The other would only stand there until he drops: he is better off stepping out of the beam.
+ * has): compare time to KO, then total damage if both survive.
  */
 export function winsSunrayRace(me: Readonly<FighterState>, foe: Readonly<FighterState>, foeLeft: number): boolean {
   const beaming = me.sunrayTimer > 0;
   const ours = sunrayBurn(
-    foe.hp,
-    foe.sunrayStacks,
+    foe,
     beaming ? me.sunrayTickTimer : SUNRAY_TICK_SEC,
     beaming ? me.sunrayTimer : SUNRAY_DURATION_SEC,
   );
   const theirTick = Math.max(0, Math.min(SUNRAY_TICK_SEC, foe.sunrayTickTimer));
-  const theirs = sunrayBurn(me.hp, me.sunrayStacks, theirTick, foeLeft);
+  const theirs = sunrayBurn(me, theirTick, foeLeft);
   if (ours.koIn !== Infinity || theirs.koIn !== Infinity) return ours.koIn < theirs.koIn - 1e-6;
   return ours.damage > theirs.damage;
 }
@@ -4279,19 +4478,24 @@ export function fireOnRageLine(state: Readonly<GameState>, team: Team, bodyRadiu
  * How fast a warrior's own crawl skill (Speed of Sound charge, Requiem) lets it move:
  * share of full speed
  */
-export function crawlSpeedMultOf(warriorId: string): number {
-  if (warriorId === 'fastboy') return SOS_CHANNEL_SPEED_MULT;
-  if (warriorId === 'skelly_belly') return REQUIEM_SPEED_MULT;
-  return 1;
-}
-
-/** Speed without our own crawl (a Speed of Sound charge): what dropping it gives back */
-export function uncrawledSpeed(me: Readonly<FighterState>): number {
-  return currentMoveSpeed(me) / selfCastSpeedMult(me);
+export function crawlSpeedMultOf(me: Readonly<FighterState>): number {
+  switch (loadoutOf(me).E) {
+    case 'speed_of_sound': return SOS_CHANNEL_SPEED_MULT;
+    case 'requiem': return REQUIEM_SPEED_MULT;
+    default: return 1;
+  }
 }
 
 /** Leave this much slack when dropping a crawl just in time to step out of a ball */
 export const CRAWL_DROP_SLACK_SEC = 0.2;
+
+/** Deliberate opening pauses, independent of the equipped skill's own cooldown. */
+export const BASIC_DELAY_TICKS = Math.round(0.4 / SIMULATION_STEP_SEC);
+export const ULT_DELAY_TICKS = Math.round((2 / 3) / SIMULATION_STEP_SEC);
+
+/** The Classic aim and pressure rhythm the observation mirrors from the teacher. */
+export const TEACHER_AIM_TOLERANCE = 1.6;
+export const TEACHER_PRESSURE_TICKS = 40;
 
 /** The opening of a match: ultimates that need no aim go out at once */
 export const OPENING_SEC = 1.5;

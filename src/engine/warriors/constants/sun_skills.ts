@@ -111,9 +111,9 @@ export const SOLAR_WIND_SHRINK_MULT = 0.85;
  */
 export const SOLAR_WIND_BURN_SIZE = 0.275;
 
-/** E Sunray: a steerable beam; cooldown starts when Sunray ends (2.5s channel + 5.0s CD = 7.5s cycle) */
-export const SUNRAY_COOLDOWN_SEC = 4.5;
-export const SUNRAY_DURATION_SEC = 3.0;
+/** E Sunray starts its full cooldown on cast. This is the recovery after a full channel. */
+export const SUNRAY_COOLDOWN_SEC = 6.0;
+export const SUNRAY_DURATION_SEC = 3.5;
 /** Earliest time (s) after casting Sunray that pressing E again can cancel it */
 export const SUNRAY_CANCEL_DELAY_SEC = 0.5;
 /** Cosmetic: how long the beam takes to shrink back into Sun's mouth when Sunray ends */
@@ -121,16 +121,9 @@ export const SUNRAY_END_ANIM_SEC = 0.28;
 /** Cosmetic: how long Sun's overhead label ("THE SUN SETS" etc.) stays up after Sunray ends */
 export const SUNRAY_END_CAPTION_SEC = 1.5;
 export const SUNRAY_TICK_SEC = 0.25;
-/**
- * Per-target ramp (sunrayTickDamage): base damage on the first SUNRAY_TICK_RAMP_STEP ticks that
- * land on a target, then +SUNRAY_TICK_DAMAGE_INCREMENT every SUNRAY_TICK_RAMP_STEP landed ticks
- * on that same target (3, 3, 4, 4, 5, 5... with base 3, increment 1, step 2; each enemy fighter,
- * each Mr. Eyeball, each Bone Wall tracks its own stack). Ticks into empty court pause progression;
- * every stack clears when the cast ends (or is cancelled or cut), when its target dies, breaks or
- * expires, and on a KO.
- */
-export const SUNRAY_TICK_DAMAGE = 3;
-export const SUNRAY_TICK_DAMAGE_INCREMENT = 1;
+/** Fixed damage per landed tick. The archived ramp is disabled. */
+export const SUNRAY_TICK_DAMAGE = 5;
+export const SUNRAY_TICK_DAMAGE_INCREMENT = 0;
 export const SUNRAY_TICK_RAMP_STEP = 2;
 export const SUNRAY_STEER_SPEED = 6.0;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */

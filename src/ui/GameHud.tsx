@@ -519,7 +519,7 @@ function ultStateText(f: FighterHud): string | null {
   }
   if (f.sosChanneling) return `${Math.round(f.sosCharge * 100)}%`;
   if (f.ultLeap) return 'AIRBORNE';
-  if (f.sunrayActive) return 'BEAM';
+  if (f.sunrayActive) return f.sunrayCanCancel ? 'CANCEL' : 'BEAM';
   if (f.tentacleOut) return 'SLAP!';
   if (f.hellfireCasting) return 'FIRE!';
   if (f.speedOfSoundActive) return 'SONIC';
@@ -551,6 +551,11 @@ function UltButton({
   const ratio = cooling && fighter.ultMaxCooldown > 0 ? Math.min(1, fighter.ultCooldown / fighter.ultMaxCooldown) : 0;
   const requiem = fighter.skellyRequiem;
   const channel = fighter.witchRitualActive || requiem;
+  const statusLabel = fighter.sunrayCanCancel ? ' active, tap to cancel'
+    : active ? ' active'
+    : ready ? ' ready'
+    : cooling ? ` ${formatCooldown(fighter.ultCooldown)}`
+    : '';
 
   return (
     <div className="flex flex-col items-center gap-0.5">
@@ -558,7 +563,7 @@ function UltButton({
         type="button"
         tabIndex={-1}
         disabled={!interactive}
-        aria-label={`Space/E: ${fighter.ultName}${ready ? ' ready' : cooling ? ` ${formatCooldown(fighter.ultCooldown)}` : ''}`}
+        aria-label={`Space/E: ${fighter.ultName}${statusLabel}`}
         {...holdPress}
         className={`ult-e-frame relative flex h-[92px] w-[92px] touch-none items-center justify-center rounded-full p-[5px] transition-transform duration-75 select-none ${
           interactive ? 'pointer-events-auto' : 'pointer-events-none'

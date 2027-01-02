@@ -213,6 +213,18 @@ export function verifyDeathmatchBoundsScaling(): string {
     'Interpolated court width matches progress',
   );
 
+  // An X-only throw must follow the moving baseline, including its final tick.
+  const thrown = sim.getFighterById(0);
+  sim.applyMovement(thrown.id, {
+    kind: 'curve', sourceEntityId: -1, persistAfterSourceExpiry: true,
+    fromX: thrown.x, targetX: 1, duration: 2 * DT,
+  });
+  for (let t = 0; t < 2; t++) {
+    sim.stepWithInputs([IDLE, IDLE], DT);
+    close(thrown.z, sim.getCourt().p1BaselineZ, 'Throw stays on the shrinking baseline');
+  }
+  close(thrown.x, 1, 'Throw still reaches the target X');
+
   // Finish shrinking and verify exact 0.8x bounds
   const remainShrinkTicks = Math.ceil((DEATHMATCH_SHRINK_DURATION_SEC * 0.5) / DT) + 2;
   for (let t = 0; t < remainShrinkTicks; t++) {
@@ -778,9 +790,9 @@ function sunrayTickAtReach(format: '1v1' | '2v2', deathmatch: boolean, offset: n
   stepSun(sim, { ...IDLE, ult: true });
   assert.ok(sun.sunrayTimer > 0, `${label}: Sunray cast`);
   assert.equal(sun.sunrayLength, length, `${label}: the cast locks in the court's length`);
-  sun.sunrayX = court.playerMaxX * 0.4;
-
+  // Aim toward the far corner so both probes fit even with a full-length beam in overtime.
   const startZ = sun.z + sun.facingZ * SUNRAY_MUZZLE_OFFSET;
+  sun.sunrayX = sun.x + (court.playerMaxX - sun.x) * (court.p2BaselineZ - startZ) / (court.minZ - startZ);
   const dx = sun.sunrayX - sun.x;
   const dz = sun.facingZ * Math.abs(court.p1BaselineZ) - startZ;
   const lane = Math.hypot(dx, dz);
@@ -835,9 +847,13 @@ export function verifySunrayCourtScaling(): string {
   }
   assert.equal(measured['1v1'], BASE_SUNRAY_LENGTH, '1v1: exactly the base length');
   close(measured['1v1 DM'], BASE_SUNRAY_LENGTH * (1 - 0.2 * SUNRAY_COURT_SCALE_FACTOR), '1v1 Deathmatch: 0.8x on both sides, dampened');
-  assert.ok(measured['2v2'] > measured['1v1'], '2v2: a little longer');
-  assert.ok(measured['2v2'] < BASE_SUNRAY_LENGTH * (COURT_2V2.width / COURT_1V1.width), '2v2: by less than the court widens');
-  assert.ok(measured['2v2 DM'] > measured['1v1 DM'] && measured['2v2 DM'] < measured['1v1'], '2v2 Deathmatch: between the two');
+  if (SUNRAY_COURT_SCALE_FACTOR === 0) {
+    for (const length of Object.values(measured)) assert.equal(length, BASE_SUNRAY_LENGTH, 'Fixed reach on every court');
+  } else {
+    assert.ok(measured['2v2'] > measured['1v1'], '2v2: a little longer');
+    assert.ok(measured['2v2'] < BASE_SUNRAY_LENGTH * (COURT_2V2.width / COURT_1V1.width), '2v2: by less than the court widens');
+    assert.ok(measured['2v2 DM'] > measured['1v1 DM'] && measured['2v2 DM'] < measured['1v1'], '2v2 Deathmatch: between the two');
+  }
 
   for (const format of ['1v1', '2v2'] as const) {
     for (const deathmatch of [false, true]) {
@@ -847,7 +863,7 @@ export function verifySunrayCourtScaling(): string {
     }
   }
 
-  // A cast as regulation runs out: the court closes in around it, its length stays; the next one is shorter
+  // A cast as regulation runs out: the court closes in around it, its length stays; the next one uses the current court
   const sim = new GameSimulation(['sun', 'cat'], { deathmatch: true });
   sim.reset(['sun', 'cat'], 'playing', 'classic', true);
   const sun = sim.getFighterById(0);

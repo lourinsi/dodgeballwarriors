@@ -54,6 +54,8 @@ export function isSlowed(
 export function currentMoveSpeed(
   fighter: Readonly<FighterState>,
   hooks?: Readonly<FighterHookSummary>,
+  // Planning a cast or release changes this factor before the minimum speed is applied.
+  castMultiplier = selfCastSpeedMult(fighter),
 ): number {
   if (fighter.demzoGulpingSunray || fighter.statuses.stunned > 0 || hooks?.moveLock) return 0;
   const debuffed = !ignoresSlows(fighter);
@@ -66,7 +68,7 @@ export function currentMoveSpeed(
     (debuffed && fighter.hideBreakSlowTimer > 0 ? IRON_HIDE_BREAK_SLOW_MULT : 1) *
     (debuffed && fighter.yarnTangled ? CAT_YARN_PATCH_SLOW_MULT : 1) *
     (debuffed && fighter.inMudPuddle ? BOAR_MUD_PUDDLE_SLOW_MULT : 1) *
-    selfCastSpeedMult(fighter);
+    castMultiplier;
   const floor = getWarriorDefinition(fighter.warriorId).baseMoveSpeed * MIN_MOVE_SPEED_MULT;
   return Math.max(slowed, floor);
 }

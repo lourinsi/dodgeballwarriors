@@ -28,6 +28,7 @@ export interface BankedSkill {
     repeatWhileHeld?: boolean;
     castWhileChanneling?: boolean;
     cooldownOnEnd?: boolean;
+    toggle?: boolean;
   }>;
   /** SkillEntity tags (Pass 1 registry), if it was a SkillEntity */
   readonly skillEntityTags?: readonly string[];
@@ -380,7 +381,54 @@ export const SUMMON_RITUAL: BankedSkill = {
   ],
 };
 
+/** Sun E before fixed damage and a cast-start cooldown. */
+export const RAMPING_SUNRAY: BankedSkill = {
+  skillId: 'ramping_sunray',
+  warriorId: 'sun',
+  slot: 'E',
+  name: 'Ramping Sunray',
+  shortLabel: 'RAY',
+  icon: '☀️',
+  retired: 'Replaced by fixed-damage Sunray on 2027-01-01.',
+  definition: { attackType: 'channeling', extraTags: ['dps'], toggle: true, cooldownOnEnd: true },
+  constants: {
+    SUN_COUNTER_ORB_MAX: 4,
+    SUNRAY_COOLDOWN_SEC: 7.0,
+    SUNRAY_DURATION_SEC: 3.0,
+    SUNRAY_CANCEL_DELAY_SEC: 0.5,
+    SUNRAY_END_ANIM_SEC: 0.28,
+    SUNRAY_END_CAPTION_SEC: 1.5,
+    SUNRAY_TICK_SEC: 0.25,
+    SUNRAY_TICK_DAMAGE: 3,
+    SUNRAY_TICK_DAMAGE_INCREMENT: 1,
+    SUNRAY_TICK_RAMP_STEP: 2,
+    SUNRAY_STEER_SPEED: 6.0,
+    SUNRAY_HALF_WIDTH: 0.65,
+    SUNRAY_MUZZLE_OFFSET: 0.42,
+    BASE_SUNRAY_LENGTH: 12.0,
+    SUNRAY_COURT_SCALE_FACTOR: 0,
+    SUNRAY_PUSH_LOCK_SEC: 0.35,
+    SUNRAY_BLOCK_SLIDE_SEC: 0.14,
+    SUNRAY_BLOCK_CLEARANCE: 1.0,
+  },
+  description:
+    "Root yourself and fire a beam for 3s that ticks every 0.25s: 3 dmg on the first 2 ticks on a target, then +1 every 2 landed ticks on that same target (3, 3, 4, 4, 5, 5...; each enemy fighter, Mr. Eyeball and Bone Wall ramps on its own; misses pause progression, and every ramp resets when the beam ends). While channeling, Solar Orb's cooldown charges orbiting counter-orbs (up to 4 total) that arm when Sunray ends. Move to steer it. Bone Walls stop the beam and take its ramping DPS until broken. Press again after 0.5s to cancel early (disabled once tethered by Demzo's Soul Siphon). The beam is a little shorter than the court diagonal, so from mid-court it cannot reach the far left or right edge: hide there. 7s cooldown once the beam ends.",
+  blurb: 'Lasers the whole court. Wiggle to steer.',
+  innate:
+    'Auto-throws a straight Solar Orb every 1s. Solar Wind arms whenever it is ready; the first enemy ball to come within 3 units sets it off.',
+  mechanics: [
+    'Sunray rooted Sun for up to 3s. Each target counted its landed ticks separately. Misses left those counts unchanged.',
+    'Before incrementing sunrayStacks, sunrayTickDamage(stacks) returned SUNRAY_TICK_DAMAGE + Math.floor(Math.max(0, stacks) / SUNRAY_TICK_RAMP_STEP) * SUNRAY_TICK_DAMAGE_INCREMENT.',
+    'Bone Walls tracked ticks but lost one hit per tick. Ink added damage to fighters separately. Counts cleared on target removal, beam end or KO.',
+    "E could cancel after 0.5s unless Demzo had grabbed the beam. Ending, cancelling or interrupting the beam started the 7s cooldown, so an early exit shortened the 10s cycle.",
+  ],
+  restore: [
+    'Restore these E constants in sun_skills.ts and the formula in sunray.ts. Pass fighter or Winion sunrayStacks into sunrayTickDamage in simulation.ts and use those counts for AI damage estimates in tactics.ts.',
+    'In sun.ts set maxCooldown to SUNRAY_COOLDOWN_SEC and cooldownOnEnd to true. In simulation.ts restore fighter.ultCooldown = fighter.ultMaxCooldown in endSunray. See 61759fa for the implementation, with the local 7s cooldown preserved here.',
+  ],
+};
+
 /** Every archived version, oldest first */
 export const SKILL_BANK: readonly BankedSkill[] = [
-  HOMING_BALL, FARTBOY, VIBRATE, OLD_BONE_WALL, HOMING_MR_EYEBALL, SUMMON_RITUAL,
+  HOMING_BALL, FARTBOY, VIBRATE, OLD_BONE_WALL, HOMING_MR_EYEBALL, SUMMON_RITUAL, RAMPING_SUNRAY,
 ];

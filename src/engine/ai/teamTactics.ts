@@ -4,7 +4,7 @@ import { currentMoveSpeed, selfCastSpeedMult } from '../movement';
 import { opponentOf, ownerSlotOf, teammateOf } from '../teams';
 import type { AiDifficulty, FighterState, GameState, PlayerInput, Team } from '../types';
 import { CAT_YARN_PATCH_DEPTH, CAT_YARN_PATCH_HALF_WIDTH } from '../warriors/constants/cat_skills';
-import { HELLFIRE_END_HALF_WIDTH, HELLFIRE_END_SPACING } from '../warriors/constants/demzo_skills';
+import { HELLFIRE_END_SPACING } from '../warriors/constants/demzo_skills';
 import { INK_GLOB_HALF_WIDTH } from '../warriors/constants/hentopius_skills';
 import { SUNRAY_HALF_WIDTH } from '../warriors/constants/sun_skills';
 import { sunReleaseShoulderSpot } from '../warriors/sun';
@@ -14,15 +14,17 @@ import {
   witchRitualEntryClock,
   witchRitualRadius,
 } from '../warriors/constants/witch_skills';
-import { getWarriorDefinition } from '../warriors/registry';
 import { fighterSunrayBeam, sunrayHitsBody } from '../warriors/sunray';
 import {
   ballXAfter,
   enemyMudPuddle,
   enemyYarnPatch,
   eyeballKnown,
+  hellfireAim,
+  hellfireCovers,
   findActiveCancelerThreat,
   findActiveExtendingSweepEntity,
+  isPinned,
   loadoutOf,
   ritualStillPays,
   STEALTH_SENSE,
@@ -145,19 +147,6 @@ export function threatOnSelf(state: Readonly<GameState>, self: Readonly<FighterS
   return 0;
 }
 
-/** `enemy` can barely step aside (stunned, a beam, a move lock, a gulp, a crawl), read on the match's own slots */
-function pinnedInMatch(state: Readonly<GameState>, enemy: Readonly<FighterState>): boolean {
-  if (enemy.statuses.stunned > 0) return true;
-  if (state.fightersHud[enemy.id]?.boarRaging) return false;
-  const hooks = state.fighterHooks?.[enemy.id];
-  return (
-    enemy.sunrayTimer > 0 ||
-    Boolean(hooks?.moveLock) ||
-    enemy.demzoGulpingSunray ||
-    currentMoveSpeed(enemy, hooks) < getWarriorDefinition(enemy.warriorId).baseMoveSpeed * 0.45
-  );
-}
-
 /**
  * How good a pick `enemy` is for `self` (lower is better): the distance to them, minus the focus
  * pulls (TEAM_TUNING.focus) toward a nearly KO'd one and a pinned one. With focus 0 it is the plain
@@ -174,7 +163,7 @@ export function teamFoeScore(
   if (focus <= 0) return dist;
   const pull =
     FOCUS_LOW_HP_PULL * (1 - Math.max(0, enemy.hp) / Math.max(1, enemy.maxHp)) +
-    (pinnedInMatch(state, enemy) ? FOCUS_PINNED_PULL : 0);
+    (isPinned(state, enemy) ? FOCUS_PINNED_PULL : 0);
   return dist - focus * pull;
 }
 
@@ -275,7 +264,9 @@ export function ritualSpotX(state: Readonly<GameState>, self: Readonly<FighterSt
   const side = self.x >= witch.x ? 1 : -1;
   const running = runningCooldownSec(state, self);
   const canPay = self.hp >= self.maxHp * RITUAL_MIN_HP_FRAC && self.hp > WITCH_RITUAL_DRAIN_HP * 4;
-  const pays = !mindsTick || ritualStillPays(self, witch, witch.witchAllyDrainTimer ?? witchRitualEntryClock());
+  const pays = !mindsTick || ritualStillPays(
+    self, witch, witch.witchAllyDrainTimer ?? witchRitualEntryClock(), currentMoveSpeed(self, state.fighterHooks?.[self.id]),
+  );
   if (inside && (self.hp < self.maxHp * RITUAL_LEAVE_HP_FRAC || running < RITUAL_MIN_COOLDOWN_SEC / 3 || !pays)) {
     return onCourt(state, witch.witchRitualX + side * (half + 0.35), witch.witchRitualX - side * (half + 0.35));
   }
@@ -318,15 +309,13 @@ export function clusterSpotX(state: Readonly<GameState>, self: Readonly<FighterS
   if (loadout.E === 'hellfire_firestorm' && self.ultCooldown <= 0.5 && self.demzoHellfireCastTimer <= 0) {
     // Lined up the way his cast rule wants it, on whichever of the two he plays, and still so STEER_REST off the
     // spot: on any other one he would stand there with it ready and never fire
-    const covered = (e: Readonly<FighterState>, at: number) =>
-      [-1, 0, 1].some(
-        (k) => Math.abs(e.x - (at + k * HELLFIRE_END_SPACING)) < HELLFIRE_END_HALF_WIDTH + e.radius * 0.5 - STEER_REST,
-      );
+    const court = aiCourtOf(state);
     let best: number | null = null;
     for (const anchor of [a.x, b.x]) {
       for (const k of [-1, 0, 1]) {
-        const at = anchor - k * HELLFIRE_END_SPACING;
-        if (!covered(a, at) || !covered(b, at)) continue;
+        const aim = hellfireAim(anchor - k * HELLFIRE_END_SPACING, self.siphonStacks, court.halfWidth);
+        const at = aim.center;
+        if (!hellfireCovers(aim, a.x, a.radius, STEER_REST) || !hellfireCovers(aim, b.x, b.radius, STEER_REST)) continue;
         if (best === null || Math.abs(at - self.x) < Math.abs(best - self.x)) best = at;
       }
     }

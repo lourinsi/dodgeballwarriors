@@ -102,6 +102,12 @@ export function demzoEmberRadius(stacks: number): number {
   return STANDARD_ATTACK_RADIUS * siphonAttackSizeScale(stacks);
 }
 
+/** Keep the entire fan on the active court, including the wider outer columns after Siphon. */
+export function hellfireCenterX(x: number, courtHalfWidth: number, endHalfWidth: number): number {
+  const margin = Math.max(0, courtHalfWidth - HELLFIRE_END_SPACING - endHalfWidth);
+  return Math.max(-margin, Math.min(margin, x));
+}
+
 /** Scaled Hellfire Firestorm (E) column dimensions for `stacks` Soul Siphon stacks (0.90x base * (1 + 0.03 * stacks)) */
 export function demzoHellfireDimensions(stacks: number): {
   halfDepth: number;
@@ -245,6 +251,11 @@ export function findSiphonTarget(
     }
   }
   return resolveClosestEnemy(fighter, candidates)?.proj ?? null;
+}
+
+/** Beam and Hellfire grabs are exempt from the ordinary meal HP gate. */
+export function canSiphonRegularMeal(fighter: Readonly<FighterState>, classic: boolean): boolean {
+  return fighter.hp < fighter.maxHp && (classic || fighter.hp <= SIPHON_STANDARD_MAX_HP);
 }
 
 /** Soul Siphon on Skelly Belly's skeletons: the nearest enemy skeleton within `range` on his half */
@@ -400,10 +411,9 @@ function soulSiphonTrigger(fighter: FighterState, sim: GameSimulation): boolean 
   // Standard mode only auto-eats regular balls at/below SIPHON_STANDARD_MAX_HP, and regular
   // projectile siphon keeps waiting at full HP; an enemy Hellfire column can always be siphoned
   // (like Sunray) so a full-HP Demzo can still extinguish an incoming column without taking direct ticks first
-  const fullHp = fighter.hp >= fighter.maxHp || (!sim.isClassicMode() && fighter.hp > SIPHON_STANDARD_MAX_HP);
   const threats = sim.reactiveThreatsFor(fighter);
   let target: SiphonMeal | null;
-  if (fullHp) {
+  if (!canSiphonRegularMeal(fighter, sim.isClassicMode())) {
     const hellfireOnly = threats.filter((p) => p.ownerTeam !== fighter.team && isHellfireProjectile(p));
     target = hellfireOnly.length > 0 ? findSiphonMeal(fighter, hellfireOnly, [], range, undefined) : null;
   } else {
@@ -489,9 +499,7 @@ function hellfire(fighter: FighterState, sim: GameSimulation): boolean {
   const bounds = getCourtBounds(sim.getState());
   const halfDepth = Math.min(dims.halfDepth, bounds.halfLength - 0.1);
   const startHalfWidth = Math.min(dims.startHalfWidth, bounds.halfWidth - 0.05);
-  // The fan is centered on Demzo but kept far enough in that it still fits inside active court bounds
-  const spreadMargin = Math.max(0, bounds.halfWidth - HELLFIRE_END_SPACING - dims.endHalfWidth);
-  const centerX = Math.max(-spreadMargin, Math.min(spreadMargin, fighter.x));
+  const centerX = hellfireCenterX(fighter.x, bounds.halfWidth, dims.endHalfWidth);
   const rawSpawnZ = fighter.z + fighter.facingZ * HELLFIRE_START_OFFSET;
   const spawnZ = Math.max(bounds.minZ + halfDepth, Math.min(bounds.maxZ - halfDepth, rawSpawnZ));
   for (const lane of [0, -1, 1]) {

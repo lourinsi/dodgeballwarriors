@@ -32,8 +32,6 @@ import {
   SUNRAY_COOLDOWN_SEC,
   SUNRAY_DURATION_SEC,
   SUNRAY_TICK_DAMAGE,
-  SUNRAY_TICK_DAMAGE_INCREMENT,
-  SUNRAY_TICK_RAMP_STEP,
   SUNRAY_TICK_SEC,
 } from './constants/sun_skills';
 import { FIGHTER_MOVE_SPEED, STANDARD_ATTACK_DAMAGE, STANDARD_ATTACK_SPEED } from '../constants';
@@ -340,7 +338,9 @@ const SOLAR_WIND_ARMED: ArmedSkillHooks = {
   },
 };
 
-/** E: Sunray - rooted beam (cooldown starts when it ends; cancellable after 1.0s), steered with move input */
+const SUNRAY_CYCLE_SEC = SUNRAY_DURATION_SEC + SUNRAY_COOLDOWN_SEC;
+
+/** E roots Sun and lets movement input steer the beam. */
 function castSunray(fighter: FighterState, sim: GameSimulation): boolean {
   if (fighter.sunrayTimer > 0 || fighter.jumpTimer > 0) return false;
   fighter.sunrayTimer = SUNRAY_DURATION_SEC;
@@ -398,10 +398,10 @@ export const SUN_WARRIOR: WarriorDefinition = {
     extraTags: ['dps'],
     shortLabel: 'RAY',
     icon: '☀️',
-    description: `Root yourself and fire a beam for ${SUNRAY_DURATION_SEC}s that ticks every ${SUNRAY_TICK_SEC}s: ${SUNRAY_TICK_DAMAGE} dmg on the first ${SUNRAY_TICK_RAMP_STEP} ticks on a target, then +${SUNRAY_TICK_DAMAGE_INCREMENT} every ${SUNRAY_TICK_RAMP_STEP} landed ticks on that same target (3, 3, 4, 4, 5, 5...; each enemy fighter, Mr. Eyeball and Bone Wall ramps on its own; misses pause progression, and every ramp resets when the beam ends). While channeling, Solar Orb's cooldown charges orbiting counter-orbs (up to ${SUN_COUNTER_ORB_MAX} total) that arm when Sunray ends. Move to steer it. Bone Walls stop the beam and take its ramping DPS until broken. Press again after ${SUNRAY_CANCEL_DELAY_SEC}s to cancel early (disabled once tethered by Demzo's Soul Siphon). The beam is a little shorter than the court diagonal, so from mid-court it cannot reach the far left or right edge: hide there. ${SUNRAY_COOLDOWN_SEC}s cooldown once the beam ends.`,
-    maxCooldown: SUNRAY_COOLDOWN_SEC,
+    description: `Root yourself and fire a beam for ${SUNRAY_DURATION_SEC}s. It deals ${SUNRAY_TICK_DAMAGE} damage every ${SUNRAY_TICK_SEC}s. Move to steer. Bone Walls stop the beam and lose one hit per tick. While channeling, Solar Orb charges orbiting counter-orbs (up to ${SUN_COUNTER_ORB_MAX} total) that arm when Sunray ends. Press E again after ${SUNRAY_CANCEL_DELAY_SEC}s to escape early unless Demzo has grabbed the beam with Soul Siphon. The ${SUNRAY_CYCLE_SEC}s cooldown starts on cast and keeps running if you cancel.`,
+    maxCooldown: SUNRAY_CYCLE_SEC,
     toggle: true,
-    cooldownOnEnd: true,
+    cooldownOnEnd: false,
     kind: 'skill',
   },
   onAutoAttackCycle: fireSolarOrb,

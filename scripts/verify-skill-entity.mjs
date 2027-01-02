@@ -21,7 +21,36 @@ const outDir = resolve(cacheDir, `run-${process.pid}`);
  * Boar's Rage parry and the Divine Aegis's have a set of numbers each: with either set changed alone,
  * both suites still pass (each suite reads its own), so tuning one never moves the other.
  */
+const knightBoarInputs = [];
 const CONSTANT_OVERRIDES = [
+  {
+    file: 'engine/warriors/constants/witch_skills.ts',
+    constants: { WITCH_RITUAL_COOLDOWN_MULT: 0.75, WITCH_RITUAL_DRAIN_HP: 2 },
+    suites: [['verifyAiReads']],
+  },
+  {
+    file: 'engine/warriors/constants/hentopius_skills.ts',
+    constants: { INK_GLOB_SPEED: 19, INK_BURST_DELAY_SEC: 0.2 },
+    suites: [['verifyAiReads']],
+  },
+  {
+    file: 'engine/warriors/constants/demzo_skills.ts',
+    constants: { HELLFIRE_LINGER_TICK_DAMAGE: 4, HELLFIRE_TICK_SEC: 0.2, SIPHON_ATTACK_SIZE_PER_STACK: 0.02 },
+    suites: [['verifyAiReads']],
+  },
+  {
+    file: 'engine/warriors/constants/boar_skills.ts',
+    constants: { BOAR_IRON_HIDE_ARMOR_BONUS: 8, BOAR_RAGE_ARMOR_BONUS: 5 },
+    suites: [['verifyAiReads']],
+  },
+  ...[
+    { duration: 3, cancel: 0.5, damage: 5, tick: 0.25, dps: 20 },
+    { duration: 4.25, cancel: 0.8, damage: 7, tick: 0.2, dps: 35 },
+  ].map(({ duration, cancel, damage, tick, dps }) => ({
+    file: 'engine/warriors/constants/sun_skills.ts',
+    constants: { SUNRAY_DURATION_SEC: duration, SUNRAY_CANCEL_DELAY_SEC: cancel, SUNRAY_TICK_DAMAGE: damage, SUNRAY_TICK_SEC: tick },
+    suites: [['verifyAiTuning', { duration, cancel, dps, baseline: knightBoarInputs }]],
+  })),
   // (a step longer than his half: he stops at the center line, and still at the Rage line while raging)
   { file: 'engine/warriors/constants/boar_skills.ts', constants: { BOAR_IRON_HIDE_STEP_FORWARD: 9 }, suites: [['verifyIronHideStep']] },
   {

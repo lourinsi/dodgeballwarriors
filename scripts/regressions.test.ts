@@ -63,7 +63,7 @@ import {
   TENTACLE_WHIP_APEX_SEC,
 } from '../src/engine/warriors/constants/hentopius_skills';
 import { BONE_WALL_HALF_WIDTH, SKULL_MAX_PER_TEAM, SKULL_TRANSITION_SEC } from '../src/engine/warriors/constants/skelly_belly_skills';
-import { SOLAR_WIND_BURN_SIZE, SOLAR_WIND_RADIUS, SOLAR_WIND_SHRINK_MULT } from '../src/engine/warriors/constants/sun_skills';
+import { SOLAR_WIND_BURN_SIZE, SOLAR_WIND_RADIUS, SOLAR_WIND_SHRINK_MULT, SUNRAY_TICK_DAMAGE } from '../src/engine/warriors/constants/sun_skills';
 import {
   WITCH_RITUAL_CD_SPEED_MULT,
   WITCH_RITUAL_DRAIN_HP,
@@ -876,7 +876,7 @@ export const SIM_REGRESSIONS: readonly Check[] = [
         assert.equal(wall.active, false, '2nd Sunray tick breaks the 2-hit wall');
         // After 3rd tick (+16 frames): full unreduced base Sunray tick hits Skelly behind it
         for (let i = 0; i < 16; i++) step(sim);
-        assert.equal(hp0 - skelly.hp, 3, 'Sunray deals full unreduced base damage (3) after breaking 2-hit wall');
+        assert.equal(hp0 - skelly.hp, SUNRAY_TICK_DAMAGE, 'Sunray deals full damage after breaking the 2-hit wall');
       }
     },
   ],

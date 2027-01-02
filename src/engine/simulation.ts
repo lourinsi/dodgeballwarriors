@@ -31,6 +31,7 @@ import {
   applyProjectileDamageReduction,
   applyProjectileSizeReduction,
   boneWallHitPower,
+  inkAmplified,
   computeReducedEntityDamage,
   getAbilityId,
   isDamageReductionImmune,
@@ -114,8 +115,6 @@ import {
   SOLAR_WIND_SHRINK_SEC,
   SOLAR_WIND_SPEED_MULT,
   SOLAR_WIND_TURN_DEG_PER_SEC,
-  SUNRAY_CANCEL_DELAY_SEC,
-  SUNRAY_DURATION_SEC,
   SUNRAY_END_ANIM_SEC,
   SUNRAY_END_CAPTION_SEC,
   SUNRAY_PUSH_LOCK_SEC,
@@ -353,7 +352,7 @@ import {
   getWarriorDefinition,
   isWarriorId,
 } from './warriors/registry';
-import { fighterSunrayBeam, sunrayHitsBody, sunrayLaneBeam, sunrayTickDamage, type SunrayBeam } from './warriors/sunray';
+import { canCancelSunray, fighterSunrayBeam, sunrayHitsBody, sunrayLaneBeam, sunrayTickDamage, type SunrayBeam } from './warriors/sunray';
 import {
   computeDemzoMouth,
   DEMZO_MOUTH_LOCAL_Y,
@@ -899,10 +898,7 @@ function buildFighterHud(
     sunOrbsArmed: fighter.sunOrbCount > 0 && fighter.sunrayTimer <= 0,
     quickStepArmed: fighter.quickStepArmed,
     sunrayActive: fighter.sunrayTimer > 0,
-    sunrayCanCancel:
-      fighter.sunrayTimer > 0 &&
-      !gulpsSunrayOf(opponent, fighter) &&
-      SUNRAY_DURATION_SEC - fighter.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6,
+    sunrayCanCancel: canCancelSunray(fighter, allFighters ?? [opponent], hooks.cancelLock),
     sunrayX: fighter.sunrayX,
     inkStacks: fighter.inkStacks,
     inkSlowHeld: isCatLeaping(fighter) ? fighter.inkStacks : fighter.inkSlowHeld,
@@ -1100,15 +1096,6 @@ function stackSlowMult(fighter: Readonly<FighterState>): number {
     (isBoarRaging(fighter) ? 1 : 1 - Math.min(POOP_MAX_SLOW, POOP_SLOW_PER_STACK * fighter.poopStacks)) *
     (1 - Math.min(INK_MAX_SLOW, INK_SLOW_PER_STACK * Math.max(0, fighter.inkStacks - fighter.inkSlowHeld)))
   );
-}
-
-/**
- * Ink amplifies every damaging hit on the fighter carrying it: +1 damage per stack, from any enemy
- * source (balls, Tentacle Slap, flicked / parried balls, burns, God's Hand, summons, hazards...), in
- * a 1v1 and a 2v2 alike (GameSimulation.inkedHitDamage). HP costs a fighter pays itself never go through here.
- */
-function inkAmplified(target: FighterState, damage: number): number {
-  return damage > 0 && target.inkStacks > 0 ? damage + target.inkStacks : damage;
 }
 
 /** Options for a new GameSimulation */
@@ -3379,14 +3366,7 @@ export class GameSimulation {
         this.tryUseUltimate(fighter);
       }
     } else {
-      if (
-        input.ult &&
-        !fighter.ultWasDown &&
-        !stunned &&
-        !cancelLocked &&
-        !this.sunrayGulpedBy(fighter) &&
-        SUNRAY_DURATION_SEC - fighter.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6
-      ) {
+      if (input.ult && !fighter.ultWasDown && canCancelSunray(fighter, this.state.fighters, cancelLocked)) {
         this.endSunray(fighter, true);
       }
       const wEnabled = this.isSkillEnabled(fighter, 'w');
@@ -3430,7 +3410,7 @@ export class GameSimulation {
   private emitKo(winner: Team | 'draw', lastDown?: FighterState): void {
     const loser =
       lastDown ?? (winner === 'draw' ? null : this.state.fighters[winner === 0 ? 1 : 0]);
-    // The round is over: nothing stays armed (a KO'd owner's especially), no Sunray ramp is left on
+    // The round is over: nothing stays armed (a KO'd owner's especially), no Sunray hit count is left on
     // anything, no Skeleton Ball still bouncing back lands into a Skeleton, and no shockwave stays frozen
     // half rolled out
     for (const fighter of this.state.fighters) {
@@ -4114,10 +4094,7 @@ export class GameSimulation {
     }
   }
 
-  /**
-   * Sunray over (natural finish, manual cancel, or interrupt): clears the beam and every per-target
-   * ramp it left (clearSunrayStacks), plays shrink-to-mouth anim + caption, and starts cooldown
-   */
+  /** Finish or cancel the channel. Its cooldown has been running since the cast. */
   private endSunray(fighter: FighterState, cancelled = false): void {
     if (fighter.sunrayTimer <= 0 && this.pendingSunrayTicks[fighter.id] <= 0) return;
     const gulper = this.sunrayGulpedBy(fighter);
@@ -4136,7 +4113,6 @@ export class GameSimulation {
     fighter.sunrayEndTimer = SUNRAY_END_ANIM_SEC;
     fighter.sunrayEndCaptionTimer = SUNRAY_END_CAPTION_SEC;
     fighter.sunrayEndCount += 1;
-    fighter.ultCooldown = fighter.ultMaxCooldown;
     this.emit({
       type: 'sunray_end',
       team: fighter.team,
@@ -5499,13 +5475,7 @@ export class GameSimulation {
     return null;
   }
 
-  /**
-   * One Sunray damage tick down the beam lane (or gulp heal + stack tick while grabbed by Demzo). Its
-   * damage ramps per target, never with the beam's own age: whatever it lands on (the guarding Winion
-   * or Bone Wall, else the enemy fighter) takes sunrayTickDamage of that target's own `sunrayStacks`
-   * (base on its first tick of the cast), and only that target gains a stack. A tick that lands on
-   * nothing (empty court, sliding off a blocker, deflected, dodged, gulped) ramps nothing.
-   */
+  /** A flat beam tick, or a heal and Soul stack for Demzo. Keep hit counts for snapshots. */
   private sunrayTick(sun: FighterState): void {
     const gulper = this.sunrayGulpedBy(sun);
     if (gulper) {
@@ -5539,7 +5509,7 @@ export class GameSimulation {
       );
       if (winion) {
         // A Winion takes the tick like any target (WINION_HP 1: its first, base tick kills it)
-        const damage = harms ? sunrayTickDamage(winion.sunrayStacks) : 0;
+        const damage = harms ? sunrayTickDamage() : 0;
         winion.sunrayStacks += 1;
         winion.hp = Math.max(0, winion.hp - damage);
         if (winion.hp <= 0) this.killWinion(winion);
@@ -5563,8 +5533,7 @@ export class GameSimulation {
       sun.sunrayWallDistance = 0;
     }
     if (this.state.fighters.length > 2) {
-      // 2v2: the beam is one hitbox over the court; every enemy fighter it covers takes the tick on
-      // their own ramp
+      // In 2v2 the beam hits every enemy fighter it covers.
       for (const target of this.enemiesOf(sun.team)) {
         this.sunrayTickFighter(sun, target);
         if (this.state.status !== 'playing') return;
@@ -5590,16 +5559,13 @@ export class GameSimulation {
       this.healCatLeapDodge(target, `sunray:${sun.id}:${sun.sunrayEndCount + 1}`);
       return;
     }
-    // The fighter's own ramp, counted before the hit (a KO it deals clears every stack)
-    const damage = this.isSubSkillEnabled(sun.id, 'sun_sunray_beam_dmg') ? sunrayTickDamage(target.sunrayStacks) : 0;
+    // Count before dealing damage so a KO clears the final hit too.
+    const damage = this.isSubSkillEnabled(sun.id, 'sun_sunray_beam_dmg') ? sunrayTickDamage() : 0;
     target.sunrayStacks += 1;
     this.dealDamage(sun, target, damage, 'lingering', target.x, target.z, true);
   }
 
-  /**
-   * Sunray's per-target ramps end with the cast: every stack `sun`'s beam left (on the enemy fighter,
-   * and on the enemy Winions and Bone Walls) is cleared
-   */
+  /** Clear the landed tick counts when the cast ends. */
   private clearSunrayStacks(sun: FighterState): void {
     const foeTeam = sun.team === 0 ? 1 : 0;
     for (const foe of this.state.fighters) if (foe.team === foeTeam) foe.sunrayStacks = 0;
@@ -5853,7 +5819,7 @@ export class GameSimulation {
    * side, and HP costs (the Ritual drain...) never come through here.
    */
   private inkedHitDamage(attacker: Readonly<FighterState>, target: FighterState, damage: number): number {
-    return attacker.team === target.team ? damage : inkAmplified(target, damage);
+    return attacker.team === target.team ? damage : inkAmplified(damage, target.inkStacks);
   }
 
   /**
@@ -6492,7 +6458,7 @@ export class GameSimulation {
     return [x0, z0];
   }
 
-  /** The Winion sacrifices its 1 HP (any Sunray ramp on it goes with it) */
+  /** The Winion sacrifices its 1 HP (any Sunray hit count on it goes with it) */
   private killWinion(winion: Winion, expired = false): void {
     winion.hp = 0;
     winion.active = false;
@@ -7939,7 +7905,7 @@ export class GameSimulation {
 
   /**
    * A Bone Wall's attached statuses back to clean (rising, breaking, expiring): no Ink, no Hellfire
-   * burn or ignition, no Sunray ramp
+   * burn or ignition, no Sunray hit count
    */
   private clearBoneWallStatus(wall: BoneWall): void {
     wall.hellfireBurnTimer = 0;

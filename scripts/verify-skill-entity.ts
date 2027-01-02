@@ -11,7 +11,7 @@ import {
 import { verifyNoAiStandoffs, verifyStandoffRules } from './ai-standoffs.test';
 import { verifySubSkillDefaults, verifySubSkillFlags } from './sub-skills.test';
 import { verifyBoneWallLaunchAndPopoutInvulnerability } from './bone-wall-launch.test';
-import { verifySunCounterOrbs } from './sun-counter-orbs.test';
+import { verifySunCounterOrbs, verifySunrayCancelAi } from './sun-counter-orbs.test';
 import { verifyInputAndFlow, verifyNetProtocol, verifyOnlineMatches } from './online.test';
 import { verifyAiRegressions, verifySimRegressions } from './regressions.test';
 import {
@@ -70,6 +70,7 @@ import {
   PLAYER_MAX_X,
   PLAYER_MIN_X,
   SIMULATION_STEP_SEC,
+  START_ULT_COOLDOWN_SEC,
 } from '../src/engine/constants';
 import {
   HELLFIRE_TICK_DAMAGE,
@@ -136,7 +137,7 @@ import {
   VOLT_BALL_SPEED,
 } from '../src/engine/warriors/constants/fastboy_skills';
 import { getCourtBounds } from '../src/engine/deathmatch';
-import { FARTBOY, HOMING_BALL, HOMING_MR_EYEBALL, OLD_BONE_WALL, SKILL_BANK, SUMMON_RITUAL, VIBRATE } from '../src/engine/skillBank';
+import { FARTBOY, HOMING_BALL, HOMING_MR_EYEBALL, OLD_BONE_WALL, RAMPING_SUNRAY, SKILL_BANK, SUMMON_RITUAL, VIBRATE } from '../src/engine/skillBank';
 import { PLAYABLE_WARRIOR_IDS, getWarriorDefinition } from '../src/engine/warriors/registry';
 import {
   BONE_WALL_ALLY_BOAR_OFFSET,
@@ -186,7 +187,7 @@ import {
   SUNRAY_DURATION_SEC,
   SUNRAY_TICK_DAMAGE,
   SUNRAY_TICK_DAMAGE_INCREMENT,
-  SUNRAY_TICK_RAMP_STEP,
+  SUNRAY_COOLDOWN_SEC,
   SUNRAY_TICK_SEC,
 } from '../src/engine/warriors/constants/sun_skills';
 import { WINION_LIFESPAN_SEC } from '../src/engine/warriors/constants/witch_skills';
@@ -228,6 +229,7 @@ import {
   verifyTeamRoundRobinSim,
   verifyTeamSharedBuffAudit,
   verifyTeamSharedHitboxes,
+  verifyAiReads,
   verifyTeamTactics,
   verifyTeamWitchRitual,
 } from './verify-team-play';
@@ -3945,7 +3947,7 @@ function verifySkeletonMrEyeballLatch(): string {
   // 18a. Survives the contact and latches on (center slot, first-swing windup), the Witch untouched
   for (const slot of ['q', 'w'] as const) {
     const { sim, enemy: witch, eye } = eyeRig();
-    eye.hp = 2 * SKELETON_DAMAGE + 1;
+    eye.hp = SKELETON_MAX_HITS * SKELETON_DAMAGE + 1;
     const skel = privates(sim).spawnSkeleton(0, eye.x, eye.z + 3, slot, false, 0);
     const before = stepIdle(sim, 120, () => skel.latched);
     assert.equal(skel.active, true, `${slot}: survives reaching it`);
@@ -3963,13 +3965,15 @@ function verifySkeletonMrEyeballLatch(): string {
       return !skel.active;
     });
     assert.equal(swings.length, SKELETON_MAX_HITS, `${slot}: ${SKELETON_MAX_HITS} swings landed`);
-    assert.ok(Math.abs(swings[1] - swings[0] - SKELETON_SWING_SEC / dt) <= 1, `${slot}: a swing every ${SKELETON_SWING_SEC}s`);
+    for (let i = 1; i < swings.length; i++) {
+      assert.ok(Math.abs(swings[i] - swings[i - 1] - SKELETON_SWING_SEC / dt) <= 1, 'Swing cadence follows SKELETON_SWING_SEC');
+    }
     assert.equal(hp0 - eye.hp, SKELETON_MAX_HITS * SKELETON_DAMAGE, `${slot}: ${SKELETON_DAMAGE} a swing`);
     assert.equal(eye.active, true, `${slot}: the tough Mr. Eyeball outlasts it`);
     assert.equal(skel.active, false, `${slot}: crumbled on its last hit`);
     assert.equal(witch.hp, witchHp, `${slot}: the Witch untouched`);
   }
-  report.push('q/w latch on Mr. Eyeball, 2 swings @1s, 5 dmg each');
+  report.push(`q/w latch on Mr. Eyeball, ${SKELETON_MAX_HITS} swings @${SKELETON_SWING_SEC}s, ${SKELETON_DAMAGE} dmg each`);
 
   // 18b. It kills it: lets go with the hit kept, marches on, latches on the Witch, crumbles on her
   {
@@ -3994,8 +3998,8 @@ function verifySkeletonMrEyeballLatch(): string {
     assert.equal(skel.latchTargetId, 0);
     assert.equal(skel.hitCount, 1);
     stepIdle(sim, 120, () => !skel.active);
-    assert.ok(witch.hp < hp, 'Its last hit on her');
-    assert.equal(skel.active, false, 'Crumbled after its 2nd hit in all');
+    assert.equal(hp - witch.hp, (SKELETON_MAX_HITS - 1) * SKELETON_DAMAGE, 'Only its remaining swings hit Witch');
+    assert.equal(skel.active, false, 'Crumbled at the hit cap');
   }
   report.push('kill -> let go (hit kept) -> re-latch on Witch');
 
@@ -7285,8 +7289,8 @@ function verifySideWallShatter(): string {
 
 // =====================================================================================
 // Round 9: a Soul Siphon cracks the Skeleton Ball open (its Skeleton popping out on the turf; the
-// round's clash flight is disabled with projectile clashing), Sunray ramps
-// per target, and every bounce arc peaks in proportion to the ground it covers
+// round's clash flight is disabled with projectile clashing), Sunray deals
+// fixed damage, and every bounce arc peaks in proportion to the ground it covers
 // =====================================================================================
 
 /**
@@ -8412,26 +8416,16 @@ function verifySkeletonBallSiphonVisuals(): string {
 //   return report.join('; ');
 // }
 
-/**
- * 29. Sunray ramps per target, never with the beam's own age: whatever a tick lands on (the enemy
- *     warrior, a Mr. Eyeball, a Bone Wall) takes SUNRAY_TICK_DAMAGE on its first tick of the cast and
- *     +SUNRAY_TICK_DAMAGE_INCREMENT for each tick that same target has already taken, and only that
- *     target ramps (its `sunrayStacks`): sweeping empty court ramps nothing, a warrior's ramp never
- *     carries onto a Winion or Bone Wall that steps in front (each starts at base), nor theirs onto him,
- *     two walls or two Winions ramp apart, and Ink still adds to every tick. A cast's ticks
- *     (SUNRAY_DURATION_SEC / SUNRAY_TICK_SEC) still cap it. Every ramp clears when its target dies,
- *     breaks or expires, when the cast ends, is cancelled or interrupted, on a KO and on a reset;
- *     snapshots carry it (an older one: none, NET_PROTOCOL_VERSION 8); same seed bit-identical (fresh,
- *     reset, snapshot). The AI's wall-break estimate counts up from the wall's own stacks.
- */
-function verifySunrayPerTargetRamp(): string {
+/** 29. Flat beam damage, defensive cancels and landed-tick counts in snapshots. */
+function verifySunrayTicksAndCooldown(): string {
   const dt = SIMULATION_STEP_SEC;
   const report: string[] = [];
   const TICKS = Math.round(SUNRAY_DURATION_SEC / SUNRAY_TICK_SEC);
   /** A target's stacks read fresh (never narrowed by an earlier assert) */
   const stacksOf = (target: { readonly sunrayStacks: number }): number => target.sunrayStacks;
-  const ramp = (n: number, from = 0) => Array.from({ length: n }, (_, k) => SUNRAY_TICK_DAMAGE + Math.floor((from + k) / SUNRAY_TICK_RAMP_STEP) * SUNRAY_TICK_DAMAGE_INCREMENT);
-  assert.deepEqual([0, 1, 2, 3, 4, 5].map(sunrayTickDamage), [3, 3, 4, 4, 5, 5], 'One shared softened ramp');
+  const flatTicks = (n: number) => Array<number>(n).fill(5);
+  assert.equal(SUNRAY_TICK_DAMAGE_INCREMENT, 0);
+  assert.deepEqual(Array.from({ length: TICKS }, (_, k) => sunrayTickDamage(k)), flatTicks(TICKS));
   /** Sun (team 0, on his baseline at x = sunX) vs `foe` (team 1, x = foeX), seeded, Classic (nothing thrown); the foe made tough */
   const sunRig = (foe: string, sunX = 0, foeX = 0, seed = 7) => {
     const sim = new GameSimulation(['sun', foe], { seed });
@@ -8503,7 +8497,7 @@ function verifySunrayPerTargetRamp(): string {
     }
     assert.fail('The cast never ended');
   };
-  /** A Mr. Eyeball of hers standing in Sun's lane, made sturdy (a test handle: its base tick would kill it) so its own ramp shows */
+  /** A Mr. Eyeball of hers standing in Sun's lane, made sturdy (a test handle: its base tick would kill it) to measure repeated ticks */
   const sturdyEye = (sim: Sim, witch: Fighter, x?: number): Winion => {
     assert.equal(sim.summonWinion(witch), true);
     const eyes = sim.getState().winions.filter((w) => w.active && w.ownerTeam === 1);
@@ -8524,31 +8518,62 @@ function verifySunrayPerTargetRamp(): string {
     wall.hitsLeft = Math.max(4, wall.hitsLeft);
     wall.maxHits = Math.max(4, wall.maxHits);
     wall.maxDuration = 99;
-    assert.equal(wall.sunrayStacks, 0, 'A fresh wall: no ramp');
+    assert.equal(wall.sunrayStacks, 0, 'A fresh wall: no hits');
     sim.drainEvents();
     return wall;
   };
 
-  // 29a. Empty court never ramps it: four ticks on nothing, then the first one on her deals base, and
-  //      from there +1 a tick on her to the end of the cast, where her ramp clears
+  // Compare the entire cooldown trace at 60 Hz, including the frames when the channel ends.
+  const cycle = SUNRAY_DURATION_SEC + SUNRAY_COOLDOWN_SEC;
+  const cycleFrames = Math.round(cycle / dt);
+  const cancelFrame = Math.round(SUNRAY_CANCEL_DELAY_SEC / dt);
+  for (const path of ['natural', 'cancel', 'interrupt', 'gulp']) {
+    const { sim, sun, enemy } = sunRig(path === 'gulp' ? 'demzo' : 'cat');
+    sim.stepWithInputs([CAST_E, IDLE], dt);
+    assert.equal(sun.ultMaxCooldown, cycle);
+    assert.equal(sun.ultCooldown, cycle);
+    const hud = () => sim.getState().fightersHud[0];
+    assert.ok(hud().ultActive && hud().sunrayActive && !hud().sunrayCanCancel && !hud().ultReady);
+    if (path === 'gulp') sim.startSunrayGulp(enemy, sun, enemy.x, enemy.z);
+    for (let frame = 1; frame <= cycleFrames; frame++) {
+      const toggle = path === 'cancel' || path === 'gulp';
+      if (frame === cancelFrame) {
+        assert.equal(hud().sunrayCanCancel, path !== 'gulp', path);
+        if (path === 'interrupt') sim.interruptChannelsAndStartupEntities(sun);
+      }
+      const press = toggle && (frame === 2 || frame === cancelFrame);
+      sim.stepWithInputs([press ? CAST_E : IDLE, IDLE], dt);
+      assert.ok(Math.abs(sun.ultCooldown - (cycle - frame * dt)) < 1e-6, path + ' cooldown at frame ' + frame);
+      assert.equal(hud().ultCooldown, sun.ultCooldown);
+      if (frame === 2) assert.ok(hud().ultActive && !hud().sunrayCanCancel, 'Early press ignored');
+      if (frame === cancelFrame) assert.equal(hud().ultActive, path === 'natural' || path === 'gulp', path);
+      if (frame < cycleFrames) assert.ok(sun.ultCooldown > 0 && !hud().ultReady);
+    }
+    assert.equal(sun.ultCooldown, 0);
+    assert.ok(hud().ultReady && !hud().ultActive && !enemy.demzoGulpingSunray);
+    sim.stepWithInputs([CAST_E, IDLE], dt);
+    assert.equal(sun.ultCooldown, cycle, path + ' can recast');
+  }
+  report.push(cycle + 's from cast through finish, cancel, interrupt or gulp');
+
+  // 29a. Four misses, then a steady series of hits.
   {
     const { sim, sun, enemy } = sunRig('cat', -3, 3.5);
     fire(sim, sun);
     for (let k = 1; k <= 4; k++) {
       const t = nextTick(sim, sun);
       assert.equal(t.foe, 0, `Empty tick ${k}: lands on nothing`);
-      assert.equal(enemy.sunrayStacks, 0, `Empty tick ${k}: ramps nothing`);
+      assert.equal(enemy.sunrayStacks, 0, `Empty tick ${k}: no hit`);
     }
     enemy.x = sun.sunrayX;
     const logs = toEnd(sim, sun);
     const dealt = logs.map((t) => t.foe);
-    assert.equal(dealt[0], SUNRAY_TICK_DAMAGE, `Her first tick, the cast's 5th: base ${SUNRAY_TICK_DAMAGE} (not ${SUNRAY_TICK_DAMAGE + 4 * SUNRAY_TICK_DAMAGE_INCREMENT})`);
-    assert.deepEqual(dealt, ramp(TICKS - 4), 'Then +1 a tick on her');
+    assert.deepEqual(dealt, flatTicks(TICKS - 4), 'Flat damage after four misses');
     assert.equal(enemy.sunrayStacks, 0, 'Cleared with the cast');
-    report.push(`empty court: 4 ticks ramp nothing, then ${dealt.join(',')}`);
+    report.push(`empty court: 4 misses, then ${dealt.join(',')}`);
   }
 
-  // 29b. The same warrior from the first tick: the exact ramp, step by step, to the cast's own cap
+  // 29b. The same warrior from the first tick: flat damage throughout
   {
     const { sim, sun, enemy } = sunRig('cat');
     fire(sim, sun);
@@ -8559,30 +8584,29 @@ function verifySunrayPerTargetRamp(): string {
       if (t.ended) break;
       assert.equal(enemy.sunrayStacks, dealt.length, 'One stack a tick on her');
     }
-    assert.deepEqual(dealt, ramp(TICKS), `${TICKS} ticks: ${ramp(TICKS).join(',')}`);
-    assert.equal(Math.max(...dealt), sunrayTickDamage(TICKS - 1), 'Capped by the cast itself');
+    assert.deepEqual(dealt, flatTicks(TICKS), `${TICKS} ticks: ${flatTicks(TICKS).join(',')}`);
+    assert.equal(dealt.reduce((sum, damage) => sum + damage, 0), TICKS * 5, 'Full beam damage');
     assert.equal(enemy.sunrayStacks, 0, 'Cleared with the cast');
     report.push(`same warrior: ${dealt.join(',')}`);
   }
 
-  // 29c. Warrior first: a Mr. Eyeball stepping in front starts at base and ramps on its own while hers
-  //      holds; gone (its ramp with it) she carries on from her own; an ordinary one dies to its base tick
+  // 29c. A guard intercepts hits. Damage stays flat on both targets.
   {
     const { sim, sun, enemy: witch } = sunRig('witch');
     fire(sim, sun);
     const onHer = [0, 1, 2].map(() => nextTick(sim, sun).foe);
-    assert.deepEqual(onHer, ramp(3), 'Her first three');
+    assert.deepEqual(onHer, flatTicks(3), 'Her first three');
     const eye = sturdyEye(sim, witch);
     const onEye = [0, 1, 2].map(() => nextTick(sim, sun, [], [eye]));
-    assert.deepEqual(onEye.map((t) => t.winions[0]), ramp(3), "The Mr. Eyeball's own ramp, from base (never her +3)");
+    assert.deepEqual(onEye.map((t) => t.winions[0]), flatTicks(3), "The Mr. Eyeball's flat ticks");
     assert.ok(onEye.every((t) => t.foe === 0), 'Nothing reaches her behind it');
-    assert.equal(witch.sunrayStacks, 3, 'Her ramp holds');
+    assert.equal(witch.sunrayStacks, 3, 'Her hit count holds');
     assert.equal(eye.sunrayStacks, 3, 'Its own three');
     eye.hp = 1;
     const kill = nextTick(sim, sun, [], [eye]);
     assert.ok(!eye.active && kill.events.some((e) => e.type === 'winion_death'), 'Its next tick kills it');
-    assert.equal(eye.sunrayStacks, 0, 'Its ramp gone with it');
-    assert.equal(nextTick(sim, sun).foe, ramp(1, 3)[0], "She carries on from her own three (+3, never the Mr. Eyeball's)");
+    assert.equal(eye.sunrayStacks, 0, 'Its hit count gone with it');
+    assert.equal(nextTick(sim, sun).foe, SUNRAY_TICK_DAMAGE, 'Same damage when the beam returns');
     assert.equal(sim.summonWinion(witch), true);
     const fresh = sim.getState().winions.filter((w) => w.active && w.ownerTeam === 1).reduce((n, w) => (w.id > n.id ? w : n));
     fresh.attackTimer = 999;
@@ -8590,17 +8614,16 @@ function verifySunrayPerTargetRamp(): string {
     const one = nextTick(sim, sun, [], [fresh]);
     assert.ok(!fresh.active && one.winions[0] > 0 && one.foe === 0, 'An ordinary Mr. Eyeball dies to its first, base tick');
     assert.equal(witch.sunrayStacks, 4, 'Hers untouched by it');
-    report.push(`warrior ${onHer.join(',')} -> eye ${onEye.map((t) => t.winions[0]).join(',')} -> her ${ramp(1, 3)[0]}`);
+    report.push(`warrior ${onHer.join(',')} -> eye ${onEye.map((t) => t.winions[0]).join(',')} -> her ${SUNRAY_TICK_DAMAGE}`);
   }
 
-  // 29d. ...and the other way: a Mr. Eyeball or a Bone Wall taking the first ticks never pre-ramps the
-  //      warrior behind it (base when it first reaches her); the wall's ramp takes its Ink on top
+  // 29d. Start on a guard, then hit the fighter behind it.
   {
     const { sim, sun, enemy: witch } = sunRig('witch');
     const eye = sturdyEye(sim, witch);
     fire(sim, sun);
     const onEye = [0, 1, 2, 3].map(() => nextTick(sim, sun, [], [eye]).winions[0]);
-    assert.deepEqual(onEye, ramp(4), "The Mr. Eyeball's ramp");
+    assert.deepEqual(onEye, flatTicks(4), "Flat damage on Mr. Eyeball");
     assert.equal(witch.sunrayStacks, 0, 'None on her behind it');
     eye.hp = 1;
     nextTick(sim, sun, [], [eye]);
@@ -8629,17 +8652,17 @@ function verifySunrayPerTargetRamp(): string {
     report.push(`wall ${onWall.length} hits (break) -> him ${SUNRAY_TICK_DAMAGE}`);
   }
 
-  // 29e. Warrior first, then his Bone Wall raised in front: wall takes 1 hit/tick, his ramp holds
+  // 29e. Warrior first, then his Bone Wall raised in front: wall takes 1 hit/tick, his hit count holds
   {
     const { sim, sun, enemy: skelly } = sunRig('skelly_belly');
     fire(sim, sun);
-    assert.deepEqual([0, 1, 2].map(() => nextTick(sim, sun).foe), ramp(3), 'His first three');
+    assert.deepEqual([0, 1, 2].map(() => nextTick(sim, sun).foe), flatTicks(3), 'His first three');
     const wall = wallIn(sim, skelly, 0);
     const onWall = [0, 1].map(() => nextTick(sim, sun, [wall]).walls[0]);
     assert.deepEqual(onWall, [1, 1], 'The wall takes 1 hit per tick');
     assert.equal(wall.sunrayStacks, 2, 'Two beam ticks on the wall');
     assert.equal(skelly.sunrayStacks, 3, 'His holds');
-    report.push(`him ${ramp(3).join(',')} -> wall ${onWall.join(',')}`);
+    report.push(`him ${flatTicks(3).join(',')} -> wall ${onWall.join(',')}`);
   }
 
   // 29f. Two Bone Walls, two Mr. Eyeballs: each tracks ticks on its own, picking up where it left off
@@ -8678,32 +8701,31 @@ function verifySunrayPerTargetRamp(): string {
     };
     aim(sun, laneA);
     fire(sim, sun);
-    assert.deepEqual([tick(laneA), tick(laneA)], ramp(2), 'Mr. Eyeball A: base, +1');
-    assert.deepEqual([tick(laneB), tick(laneB)], ramp(2), 'Mr. Eyeball B: its own, from base');
-    assert.equal(tick(laneA), ramp(1, 2)[0], 'A again: on from its own two');
+    assert.deepEqual([tick(laneA), tick(laneA)], flatTicks(2), 'Mr. Eyeball A: two flat hits');
+    assert.deepEqual([tick(laneB), tick(laneB)], flatTicks(2), 'Mr. Eyeball B: two flat hits');
+    assert.equal(tick(laneA), SUNRAY_TICK_DAMAGE, 'A again: on from its own two');
     report.push('2 eyes: apart');
   }
 
-  // 29g. Ink on the warrior too: every tick of her ramp +1 a stack
+  // 29g. Ink on the warrior too: each Ink stack adds one damage to each tick
   {
     const { sim, sun, enemy } = sunRig('cat');
     enemy.inkStacks = 2;
     fire(sim, sun);
     const dealt = [0, 1, 2].map(() => nextTick(sim, sun).foe);
-    assert.deepEqual(dealt, ramp(3).map((d) => d + 2), 'Her ramp + her 2 Ink');
+    assert.deepEqual(dealt, flatTicks(3).map((d) => d + 2), 'Flat tick plus 2 Ink');
   }
 
-  // 29h. Every ramp clears: a cancel (the next cast starts at base), an interrupt, a Mr. Eyeball's or a
-  //      wall's expiry, a KO and a reset
+  // 29h. Clear landed tick counts when the cast ends or a target disappears.
   {
     const { sim, sun, enemy } = sunRig('cat');
     fire(sim, sun);
     while (SUNRAY_DURATION_SEC - sun.sunrayTimer < SUNRAY_CANCEL_DELAY_SEC + 1e-6) nextTick(sim, sun);
-    assert.ok(enemy.sunrayStacks >= 2, 'Ramped on her');
+    assert.ok(enemy.sunrayStacks >= 2, 'At least two hits');
     sim.stepWithInputs([CAST_E, IDLE], dt);
     const end = sim.drainEvents().find((e) => e.type === 'sunray_end');
     assert.ok(end && end.type === 'sunray_end' && end.cancelled, 'Cancelled');
-    assert.equal(enemy.sunrayStacks, 0, 'Cancel: her ramp cleared');
+    assert.equal(enemy.sunrayStacks, 0, 'Cancel: her hit count cleared');
     sun.ultCooldown = 0;
     sim.stepWithInputs([IDLE, IDLE], dt);
     fire(sim, sun);
@@ -8718,7 +8740,7 @@ function verifySunrayPerTargetRamp(): string {
     assert.equal(wall.sunrayStacks, 2);
     sim.interruptChannelsAndStartupEntities(sun);
     assert.equal(sun.sunrayTimer, 0, 'Interrupted');
-    assert.equal(wall.sunrayStacks, 0, "Interrupt: the wall's ramp cleared");
+    assert.equal(wall.sunrayStacks, 0, "Interrupt: the wall's hit count cleared");
   }
   {
     const { sim, sun, enemy: skelly } = sunRig('skelly_belly');
@@ -8729,7 +8751,7 @@ function verifySunrayPerTargetRamp(): string {
     wall.maxDuration = wall.age + dt / 2;
     const ev = stepIdle(sim, 2);
     assert.ok(!wall.active && ev.some((e) => e.type === 'bone_wall_break' && e.expired), 'The wall expired');
-    assert.equal(wall.sunrayStacks, 0, 'Expiry: its ramp cleared');
+    assert.equal(wall.sunrayStacks, 0, 'Expiry: its hit count cleared');
   }
   {
     const { sim, sun, enemy: witch } = sunRig('witch');
@@ -8740,7 +8762,7 @@ function verifySunrayPerTargetRamp(): string {
     eye.age = WINION_LIFESPAN_SEC - dt / 2;
     const ev = stepIdle(sim, 2);
     assert.ok(!eye.active && ev.some((e) => e.type === 'winion_death' && e.expired), 'The Mr. Eyeball expired');
-    assert.equal(eye.sunrayStacks, 0, 'Expiry: its ramp cleared');
+    assert.equal(eye.sunrayStacks, 0, 'Expiry: its hit count cleared');
   }
   {
     const { sim, sun, enemy: witch } = sunRig('witch', 0, 0);
@@ -8756,7 +8778,7 @@ function verifySunrayPerTargetRamp(): string {
     witch.hp = sunrayTickDamage(1);
     const t = nextTick(sim, sun);
     assert.ok(t.events.some((e) => e.type === 'ko'), 'Her 2nd tick KOs her');
-    assert.ok(stacksOf(witch) === 0 && stacksOf(eye) === 0, "KO: every ramp cleared (hers and the Mr. Eyeball's)");
+    assert.ok(stacksOf(witch) === 0 && stacksOf(eye) === 0, "KO: every hit count cleared (hers and the Mr. Eyeball's)");
   }
   {
     const { sim, sun, enemy } = sunRig('cat');
@@ -8766,6 +8788,7 @@ function verifySunrayPerTargetRamp(): string {
     assert.equal(enemy.sunrayStacks, 2);
     sim.reset(['sun', 'cat'], 'playing', 'classic');
     const s = sim.getState();
+    assert.equal(s.fighters[0].ultCooldown, START_ULT_COOLDOWN_SEC);
     assert.ok(
       s.fighters.every((f) => f.sunrayStacks === 0) && s.winions.every((w) => w.sunrayStacks === 0) && s.boneWalls.every((w) => w.sunrayStacks === 0),
       'Reset: none anywhere',
@@ -8773,8 +8796,7 @@ function verifySunrayPerTargetRamp(): string {
   }
   report.push('cleared: cast end / cancel / interrupt / death / break / expiry / KO / reset');
 
-  // 29i. Snapshots carry every ramp (copied, never aliased); an older one without them starts none;
-  //      the guest's next ticks are the host's. The protocol moved to 8.
+  // 29i. Snapshots carry hit counts. Older snapshots default to zero.
   assert.ok(NET_PROTOCOL_VERSION >= 8, 'NET_PROTOCOL_VERSION 8 or later (8: the snapshot gained sunrayStacks)');
   {
     const host = sunRig('witch', 0, 0, 81);
@@ -8785,7 +8807,7 @@ function verifySunrayPerTargetRamp(): string {
     nextTick(host.sim, host.sun, [], [eye]);
     aim(host.sun, 0);
     nextTick(host.sim, host.sun);
-    assert.ok(eye.sunrayStacks === 2 && host.enemy.sunrayStacks === 1, 'Ramps on both');
+    assert.ok(eye.sunrayStacks === 2 && host.enemy.sunrayStacks === 1, 'Hits on both');
     const snap = host.sim.exportSnapshot();
     assert.equal(snap.fighters[1].sunrayStacks, 1, "Her stacks in the snapshot");
     assert.equal(snap.winions.find((w) => w.id === eye.id)?.sunrayStacks, 2, "The Mr. Eyeball's too");
@@ -8799,9 +8821,9 @@ function verifySunrayPerTargetRamp(): string {
     const hostRest = toEnd(host.sim, host.sun, [], [eye]).map((t) => [t.foe, t.winions[0]]);
     const guestRest = toEnd(guest, gSun, [], [gEye]).map((t) => [t.foe, t.winions[0]]);
     assert.deepEqual(guestRest, hostRest, "The guest's ticks are the host's");
-    assert.deepEqual(hostRest.map((t) => t[0]), ramp(hostRest.length, 1), 'Her ramp carried on from 1 through the snapshot');
+    assert.deepEqual(hostRest.map((t) => t[0]), flatTicks(hostRest.length), 'Flat damage after snapshot restore');
     assert.equal(guest.getState().rngState, host.sim.getState().rngState, 'The RNG in step');
-    // An older snapshot (before the field): no ramp anywhere, the next tick on her is base
+    // An older snapshot (before the field): no hit count anywhere, the next tick on her is base
     const old = sunRig('cat', 0, 0, 82);
     fire(old.sim, old.sun);
     nextTick(old.sim, old.sun);
@@ -8813,12 +8835,12 @@ function verifySunrayPerTargetRamp(): string {
     const older = new GameSimulation(['sun', 'cat'], { seed: 83 });
     older.reset(['sun', 'cat'], 'playing', 'classic');
     older.applySnapshot(legacy);
-    assert.equal(older.getFighterById(1).sunrayStacks, 0, 'An older snapshot: no ramp');
+    assert.equal(older.getFighterById(1).sunrayStacks, 0, 'An older snapshot: no hit count');
     assert.equal(nextTick(older, older.getFighterById(0)).foe, SUNRAY_TICK_DAMAGE, 'Its next tick on her: base');
   }
   report.push('snapshots carry it (older: none), protocol 8');
 
-  // 29j. Same seed, bit-identical: AI matches with Sunrays ramping on warriors, Mr. Eyeballs and Bone
+  // 29j. Same seed, bit-identical: AI matches with Sunrays hitting warriors, Mr. Eyeballs and Bone
   //      Walls, fresh and after a reset
   {
     const playAi = (sim: Sim, pair: [string, string]) => {
@@ -8852,8 +8874,8 @@ function verifySunrayPerTargetRamp(): string {
       onGuard = Math.max(onGuard, a.onGuard);
       frames += a.hashes.length;
     }
-    assert.ok(onFoe >= 2, `Sunray ramped on a warrior in the AI matches (up to ${onFoe} stacks)`);
-    report.push(`${frames} AI frames bit-identical fresh/reset (ramps up to ${onFoe} on a warrior, ${onGuard} on a guard)`);
+    assert.ok(onFoe >= 2, `Sunray hit a warrior in the AI matches (up to ${onFoe} stacks)`);
+    report.push(`${frames} AI frames bit-identical fresh/reset (hit counts up to ${onFoe} on a warrior, ${onGuard} on a guard)`);
   }
 
   // 29k. The AI's estimate of a wall breaking under the beam counts by hitsLeft (1 tick per hit)
@@ -10121,7 +10143,7 @@ function verifyQuickStepSosTransitionsAndCramp(): string {
   assert.ok(QUICK_STEP_SOS_COOLDOWN_SEC > 0 && QUICK_STEP_SOS_COOLDOWN_SEC < QUICK_STEP_COOLDOWN_SEC, 'Quick Step comes back sooner during Active SOS');
   assert.ok(VOLT_BALL_SOS_DAMAGE > 0 && VOLT_BALL_SOS_DAMAGE < VOLT_BALL_DAMAGE, '...for a weaker Volt Ball');
 
-  // 7a. Channel persistence + base 5 dmg Volt Ball + 4.0s CD during SOS channel, then 3.5s -> 1.0s clamp on Active SOS entry
+  // 7a. Channel blink uses base tuning until active SOS clamps the remaining cooldown.
   {
     const { sim, fastboy, enemy } = qsRig('witch', 'classic', 0);
     fastboy.ultCooldown = 0;
@@ -10152,29 +10174,32 @@ function verifyQuickStepSosTransitionsAndCramp(): string {
     assert.equal(quickSteps(blinkEvents, 0).length, 1);
     assert.equal(ball.quickStepped, true, 'Ball dodged during channel');
     assert.equal(sim.getState().quickStepWaves.length, 1, 'Landing shockwave spawned during channel');
-    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_COOLDOWN_SEC) < 1e-9, 'Channel blink applies base 4.0s CD');
+    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_COOLDOWN_SEC) < 1e-9, 'Channel blink applies the configured base CD');
     const channelVolts = voltBalls(sim, 0);
     assert.equal(channelVolts.length, 1, 'Volt Ball spawned during channel');
     assert.equal(channelVolts[0].damage, VOLT_BALL_DAMAGE, 'Channel Volt Ball spawns with base 5 dmg');
     const channelVolt = channelVolts[0];
 
+    let cooldownFrames = 0;
     for (let i = 0; i < 30; i++) {
+      if (sim.getState().hitstopTimer <= 0) cooldownFrames++;
       sim.stepWithInputs([CAST_E, IDLE], QS_STEP);
     }
     assert.equal(fastboy.sosChanneling, true, 'Still channelling past min duration');
     assert.ok(fastboy.sosCharge >= SOS_MIN_CHANNEL_SEC, 'Past SOS_MIN_CHANNEL_SEC');
-    assert.ok(fastboy.wCooldown > 3.2 && fastboy.wCooldown < 3.7, `Remaining CD is ~3.5s (${fastboy.wCooldown.toFixed(2)}s)`);
+    const elapsed = QUICK_STEP_COOLDOWN_SEC - fastboy.wCooldown;
+    assert.ok(Math.abs(elapsed - cooldownFrames * QS_STEP) < 1e-9, 'Channel blink counts down outside hitstop');
 
     sim.stepWithInputs([IDLE, IDLE], QS_STEP);
     assert.equal(fastboy.sosChanneling, false, 'Channel ended');
     assert.ok(fastboy.speedOfSoundTimer > 0, 'Active SOS started');
-    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_SOS_COOLDOWN_SEC) < 1e-9, `Clamped from ~3.5s down to exactly 1.0s (got ${fastboy.wCooldown})`);
-    assert.equal(sim.getState().fightersHud[0].wMaxCooldown, QUICK_STEP_SOS_COOLDOWN_SEC, 'HUD wMaxCooldown reflects 1.0s during Active SOS');
+    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_SOS_COOLDOWN_SEC) < 1e-9, `Clamped to the active Speed of Sound cooldown (got ${fastboy.wCooldown})`);
+    assert.equal(sim.getState().fightersHud[0].wMaxCooldown, QUICK_STEP_SOS_COOLDOWN_SEC, 'HUD wMaxCooldown reflects active SOS');
     assert.equal(channelVolt.damage, VOLT_BALL_DAMAGE, 'In-flight channel Volt Ball keeps 5 dmg');
-    report.push('channel persistence + 3.5s->1.0s clamp + in-flight 5-dmg kept');
+    report.push('channel persistence + SOS cooldown clamp + in-flight damage kept');
   }
 
-  // 7b. Entering Active SOS with <= 1.0s left (0.4s and 0.0s) leaves remaining CD untouched
+  // 7b. Entering active SOS leaves a shorter cooldown untouched.
   {
     for (const startCd of [0.4, 0]) {
       const { sim, fastboy } = qsRig('witch', 'classic', 0);
@@ -10189,10 +10214,10 @@ function verifyQuickStepSosTransitionsAndCramp(): string {
       const expected = Math.max(0, startCd - QS_STEP);
       assert.ok(Math.abs(fastboy.wCooldown - expected) < 1e-6, `CD ${startCd}s left untouched (got ${fastboy.wCooldown}, expected ${expected})`);
     }
-    report.push('<=1.0s CD untouched (0.4s, 0s)');
+    report.push('shorter cooldowns untouched');
   }
 
-  // 7c. Active SOS: 1.0s CD & 2-dmg Volt Ball (captured on spawn even if SOS ends in flight); post-cramp reverts to 4.0s & 5 dmg
+  // 7c. Volt Ball retains its damage through SOS expiry. The next blink uses base tuning.
   {
     const { sim, fastboy, enemy } = qsRig('witch', 'classic', 0);
     fastboy.speedOfSoundTimer = 2.0;
@@ -10200,8 +10225,8 @@ function verifyQuickStepSosTransitionsAndCramp(): string {
     armQuickStep(sim, fastboy);
     ballAt(sim, enemy, fastboy, 1.0);
     const blink = stepToBlink(sim, fastboy, 60);
-    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_SOS_COOLDOWN_SEC) < 1e-9, 'Active-SOS blink applies 1.0s CD');
-    assert.equal(sim.getState().fightersHud[0].wMaxCooldown, QUICK_STEP_SOS_COOLDOWN_SEC, 'HUD shows 1.0s max CD');
+    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_SOS_COOLDOWN_SEC) < 1e-9, 'Active-SOS blink applies SOS cooldown');
+    assert.equal(sim.getState().fightersHud[0].wMaxCooldown, QUICK_STEP_SOS_COOLDOWN_SEC, 'HUD shows SOS cooldown');
     const sosVolts = voltBalls(sim, 0).filter((p) => !blink.idsBefore.has(p.id));
     assert.equal(sosVolts.length, 1, 'One Volt Ball spawned during Active SOS');
     const sosVolt = sosVolts[0];
@@ -10215,16 +10240,16 @@ function verifyQuickStepSosTransitionsAndCramp(): string {
 
     stepUntil(sim, Math.ceil((SOS_CRAMP_SEC + 0.5) / QS_STEP), () => fastboy.sosCrampTimer <= 0);
     assert.equal(fastboy.sosCrampTimer, 0);
-    assert.equal(fastboy.wCooldown, 0, 'Underlying 1.0s CD already finished during the 2.0s cramp');
+    assert.equal(fastboy.wCooldown, 0, 'Underlying cooldown finished during cramp');
     armQuickStep(sim, fastboy);
     ballAt(sim, enemy, fastboy, 1.0);
     const postBlink = stepToBlink(sim, fastboy, 60);
-    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_COOLDOWN_SEC) < 1e-9, 'Post-cramp blink reverts to base 4.0s CD');
-    assert.equal(sim.getState().fightersHud[0].wMaxCooldown, QUICK_STEP_COOLDOWN_SEC, 'HUD reverts to 4.0s max CD');
+    assert.ok(Math.abs(fastboy.wCooldown - QUICK_STEP_COOLDOWN_SEC) < 1e-9, 'Post-cramp blink reverts to base cooldown');
+    assert.equal(sim.getState().fightersHud[0].wMaxCooldown, QUICK_STEP_COOLDOWN_SEC, 'HUD reverts to base cooldown');
     const postVolts = voltBalls(sim, 0).filter((p) => !postBlink.idsBefore.has(p.id));
     assert.equal(postVolts.length, 1);
     assert.equal(postVolts[0].damage, VOLT_BALL_DAMAGE, 'Post-cramp Volt Ball reverts to base 5 dmg');
-    report.push('Active SOS 1.0s CD & 2-dmg Volt Ball; post-cramp 4.0s & 5-dmg');
+    report.push('SOS and post-cramp cooldowns and Volt Ball damage');
   }
 
   // 7d. Cramp lockout (Classic & Standard): blocks manual/auto arm & auto-dodge while underlying CD keeps ticking down
@@ -10485,11 +10510,7 @@ function verifyQuickStepDeterminismAndCleanup(): string {
   return `${pairs.length * 2} AI matchups (${frames} frames, ${blinks} blinks both ways, a Volt Ball each) bit-identical; armed & post-blink snapshots replayed 300 ticks; KO / time-up / reset clean`;
 }
 
-/**
- * The Skill Bank: Fastboy's retired Ws (Homing Ball, Fartboy, Vibrate) archived as pure data that
- * nothing in the game imports (zero runtime cost), each with its numbers, flags, text and restore
- * notes; Vibrate exactly as it last shipped.
- */
+/** Retired skill versions keep their tuning and restoration notes outside the live game. */
 function verifySkillBankArchive(): string {
   const srcRoot = resolve(process.cwd(), 'src');
   const importsBank = /(?:from\s*|import\s*\(\s*|require\s*\(\s*)['"][^'"]*skillBank(?:\.ts)?['"]/;
@@ -10498,11 +10519,11 @@ function verifySkillBankArchive(): string {
   assert.deepEqual(importers, [], 'Nothing in src/ imports the Skill Bank');
   const bankSrc = readFileSync(resolve(srcRoot, 'engine/skillBank.ts'), 'utf8');
   assert.doesNotMatch(bankSrc, /^\s*import\s/m, 'The Skill Bank imports nothing: pure data');
-  assert.deepEqual(SKILL_BANK, [HOMING_BALL, FARTBOY, VIBRATE, OLD_BONE_WALL, HOMING_MR_EYEBALL, SUMMON_RITUAL]);
+  assert.deepEqual(SKILL_BANK, [HOMING_BALL, FARTBOY, VIBRATE, OLD_BONE_WALL, HOMING_MR_EYEBALL, SUMMON_RITUAL, RAMPING_SUNRAY]);
   assert.equal(new Set(SKILL_BANK.map((s) => s.skillId)).size, SKILL_BANK.length, 'Unique ids');
   for (const skill of SKILL_BANK) {
     const warrior = getWarriorDefinition(skill.warriorId);
-    assert.equal(skill.slot, skill === SUMMON_RITUAL ? 'E' : 'W');
+    assert.equal(skill.slot, skill === SUMMON_RITUAL || skill === RAMPING_SUNRAY ? 'E' : 'W');
     const live = skill.slot === 'E' ? warrior.ultimate?.name : warrior.secondary?.name;
     assert.notEqual(skill.name, live, `${skill.name} is retired, not live`);
     assert.ok(Object.keys(skill.constants).length > 0, `${skill.name} keeps its numbers`);
@@ -10511,6 +10532,12 @@ function verifySkillBankArchive(): string {
     }
     assert.ok(skill.description && skill.blurb && skill.mechanics.length > 0 && skill.restore.length > 0, `${skill.name} keeps its text and restore notes`);
   }
+  assert.equal(RAMPING_SUNRAY.definition.cooldownOnEnd, true);
+  assert.equal(RAMPING_SUNRAY.definition.toggle, true);
+  assert.equal(RAMPING_SUNRAY.constants.SUNRAY_COOLDOWN_SEC, 7);
+  assert.equal(RAMPING_SUNRAY.constants.SUNRAY_TICK_DAMAGE, 3);
+  assert.equal(RAMPING_SUNRAY.constants.SUNRAY_TICK_DAMAGE_INCREMENT, 1);
+  assert.equal(RAMPING_SUNRAY.constants.SUNRAY_TICK_RAMP_STEP, 2);
   assert.equal(OLD_BONE_WALL.name, 'Old Bone Wall');
   assert.equal(OLD_BONE_WALL.warriorId, 'skelly_belly');
   assert.equal(OLD_BONE_WALL.constants.BONE_WALL_MAX_HP, 15, 'Old Bone Wall keeps its last-shipped HP');
@@ -11464,6 +11491,10 @@ export async function main(): Promise<number> {
     runTest("God's Hand AI: everyone reads it from the cast and gets out from under it (teacher and networks), on the side no ball comes down; God's Knight casts at a held enemy from anywhere, never into a raging Boar's armor", verifyGodsHandAi);
     runTest('Flick rework: armed trigger, 0.25s window, back-to-sender returns, no wall bounce, no re-reflection', verifyFlickRework);
     runTest('Armed W: Solar Wind waits for its trigger (the model Flick follows)', verifyArmedSolarWind);
+    runTest('Skill Bank keeps retired versions as pure data outside the game', verifySkillBankArchive);
+    runTest('Sunray flat damage, cast-start cooldown, cancel, guards, cleanup and snapshots', verifySunrayTicksAndCooldown);
+    runTest('AI decisions track active skills and team state', verifyAiReads);
+    runTest('Sunray AI only cancels defensively while E cools down', verifySunrayCancelAi);
     runTest('Arm toggle: 0.2s per-slot toggle cooldown, instant firing, armed Soul Siphon, clean resets', verifyArmToggle);
     runTest('AI: timed Speed of Sound at Sweaty & Perfect (Auto & Classic)', verifyTimedSpeedOfSound);
     runTest(
@@ -11492,7 +11523,6 @@ export async function main(): Promise<number> {
       `2v2 Fastboy Active-SOS ally borrowed Quick Step: reactive-only ${QUICK_STEP_SOS_COOLDOWN_SEC}s CD (Classic W preserved), ${VOLT_BALL_SOS_DAMAGE}-dmg Volt Ball, interrupt guards, no shockwave/cramp, immediate cleanup on cramp/cancel/KO, 1.0x & 0.8x DM bounds, replays`,
       verifyTeamFastboySosAllySynergy,
     );
-    runTest('Skill Bank: Homing Ball, Fartboy, Vibrate & Old Bone Wall archived as pure data, imported by nothing in src/', verifySkillBankArchive);
     runTest('2v2 court: 1.2x the 1v1 width (walls and lane), two evenly spaced spawns a side, 1v1 court untouched', verifyTeamCourt);
     runTest('2v2 teammates: no collision (stack and walk through each other), zero friendly fire (ball, Winion, Ink, Hellfire, Sunray)', verifyTeamPassThroughNoFriendlyFire);
     runTest('2v2 shared hitboxes: one Ink glob / Hellfire column / Sunray beam over both enemies hits each of them independently', verifyTeamSharedHitboxes);
@@ -11661,10 +11691,6 @@ export async function main(): Promise<number> {
     runTest(
       'Skeleton Ball Siphon / Solar Wind visuals: cracked open at the Siphon point, or shrunk and smouldering until it burns open where it burned, its full-size Skeleton on the turf (clashLandingFrame, no rider drop); other stops intact (unseen hit too); reset / KO / time-up clean; read-only (AI replays bit-identical)',
       verifySkeletonBallSiphonVisuals,
-    );
-    runTest(
-      'Sunray per-target ramp: empty court never ramps, base on each target\'s first tick then +1 a tick on it, warrior / Mr. Eyeball / Bone Wall isolated both ways, 2 walls / 2 eyes apart, Ink, cleared on end / cancel / interrupt / death / break / expiry / KO / reset, snapshots (protocol 8), replays',
-      verifySunrayPerTargetRamp,
     );
     runTest(
       'Sun orbiting counter-orbs: Auto & Classic Sunray charging (cap 4, CD preserved), non-blocking orbit, Solar Wind priority / direct damage triggers, 0.30s ICD, 0.15s peel-off -> 1.25x snap, 0.8x Deathmatch clamp, 2v2 fallback, cleanup & snapshots',

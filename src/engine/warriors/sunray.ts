@@ -1,25 +1,30 @@
 import { ARENA_HALF_LENGTH, ARENA_HALF_WIDTH, P1_BASELINE_Z } from '../constants';
+import { gulpsSunrayOf } from '../teams';
 import type { CourtGeometry } from '../court';
 import { sunrayLengthForCourt } from '../deathmatch';
 import {
+  SUNRAY_CANCEL_DELAY_SEC,
+  SUNRAY_DURATION_SEC,
   SUNRAY_HALF_WIDTH,
   SUNRAY_MUZZLE_OFFSET,
   SUNRAY_TICK_DAMAGE,
-  SUNRAY_TICK_DAMAGE_INCREMENT,
-  SUNRAY_TICK_RAMP_STEP,
 } from './constants/sun_skills';
 import type { FighterState } from '../types';
 
-/**
- * One Sunray tick's damage on a target carrying `stacks` of its per-target ramp (the ticks it has
- * already taken from this cast): `3 + Math.floor(stacks / 2)` -> `3, 3, 4, 4, 5, 5...` with base 3,
- * increment 1, step 2. Every target (each enemy fighter, each Winion, each Bone Wall) counts its
- * own; the beam's own age never adds anything. No hard cap: a cast's own ticks
- * (SUNRAY_DURATION_SEC / SUNRAY_TICK_SEC) naturally bound any target's stacks, and every stack is
- * cleared when the cast ends. Shared by the sim and the AI.
- */
-export function sunrayTickDamage(stacks: number): number {
-  return SUNRAY_TICK_DAMAGE + Math.floor(Math.max(0, stacks) / SUNRAY_TICK_RAMP_STEP) * SUNRAY_TICK_DAMAGE_INCREMENT;
+/** Base damage is independent of the landed tick count kept in snapshots. */
+export function sunrayTickDamage(_landedTicks?: number): number {
+  return SUNRAY_TICK_DAMAGE;
+}
+
+/** A fresh E press can release this beam. A Demzo may be gulping a different Sun in 2v2. */
+export function canCancelSunray(
+  sun: Readonly<FighterState>,
+  fighters: readonly Readonly<FighterState>[],
+  cancelLocked = false,
+): boolean {
+  return sun.sunrayTimer > 0 && sun.hp > 0 && sun.statuses.stunned <= 0 && !cancelLocked &&
+    SUNRAY_DURATION_SEC - sun.sunrayTimer >= SUNRAY_CANCEL_DELAY_SEC - 1e-6 &&
+    !fighters.some(f => f.team !== sun.team && gulpsSunrayOf(f, sun));
 }
 
 /** What a beam reads off the court */

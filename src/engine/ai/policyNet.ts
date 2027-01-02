@@ -22,6 +22,7 @@ import {
   type Projectile,
   type Team,
 } from '../types';
+import { SIMULATION_STEP_SEC } from '../constants';
 import { aiCourtOf } from '../court';
 import { PLAYABLE_WARRIOR_IDS } from '../warriors/registry';
 import {
@@ -570,7 +571,7 @@ function hash01(a: number, b: number, c: number): number {
 class AgentMemory {
   readonly frames: Float32Array[] = Array.from({ length: MAX_REACTION_TICKS + 1 }, () => new Float32Array(WORLD_SIZE));
   readonly obs = new Float32Array(OBS_SIZE);
-  readonly reads: ObservationReads = { requiemDrop: false, urgent: false };
+  readonly reads: ObservationReads = { requiemDrop: false, sunrayCancel: false, urgent: false };
   readonly logits = new Float32Array(POLICY_OUTPUTS);
   hiddenOut = new Float32Array(POLICY_HIDDEN);
   head = 0;
@@ -611,7 +612,7 @@ function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel
   const foeHandAge = foeCanceler ? foeCanceler.age : 0;
   const spawnKey = (id: number) => {
     const proj = state.projectiles.find((p) => p.id === id);
-    return proj ? Math.round(state.tick - proj.age * 60) : 0;
+    return proj ? Math.round(state.tick - proj.age / SIMULATION_STEP_SEC) : 0;
   };
   return {
     aimError: (hash01(glance, salt, 131) - 0.5) * 2 * model.aimError,
@@ -629,7 +630,7 @@ function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel
     // Once per cast (keyed to the tick it started): noticed or not, and from how far into the tell
     handSeen:
       foeHandAge >= model.handLateSec &&
-      hash01(state.tick - Math.round(foeHandAge * 60), salt, 223) < model.handRead,
+      hash01(state.tick - Math.round(foeHandAge / SIMULATION_STEP_SEC), salt, 223) < model.handRead,
     boltLateSec: model.boltLateSec,
     expectsSplash: (parentId) => hash01(parentId, spawnKey(parentId), 241 + salt) < model.splashRead,
     // (Homing Ball retired (archived in skillBank.ts)) homingRead: (proj) => hash01(proj.id, spawnKey(proj.id), 227 + team) < model.homingRead,
@@ -714,16 +715,17 @@ export function runPolicy(
   }
   let moveX = den > 0 ? num / den : MOVE_BINS[pick];
   // (Sun's own Sunray is steered straight: he is rooted, the stick moves the beam)
-  if (net.steersByWant && me.sunrayTimer <= 0) moveX = easeStick(moveX, me.vx, currentMoveSpeed(me), mem.reads.urgent);
+  if (net.steersByWant && me.sunrayTimer <= 0) moveX = easeStick(moveX, me.vx, currentMoveSpeed(me, state.fighterHooks?.[team]), mem.reads.urgent);
   else if (Math.abs(moveX) < 0.05) moveX = 0;
 
-  // Buttons: pressed and held only while the network wants them, never at random (a random
-  // skill press costs a precision kit far more than a press-when-ready one). Difficulty only
-  // makes a skill (E / W) come later: hesitation, on top of seeing the world late (never on
-  // Skelly Belly's planned Bone Wall / Requiem presses: skellyPlannedPress).
+  // Difficulty adds hesitation to E and W after perception delay, except for
+  // Skelly Belly's planned Bone Wall and Requiem presses.
   const skillWindow = Math.floor(state.tick / 30);
   const press = (out: number, held: boolean, salt: number, skill: boolean): boolean => {
-    if (logits[out] <= 0) return false;
+    // Older networks learned to press E during Sunray with zero cooldown.
+    // Use the defensive cancel read during the beam and keep the same hesitation.
+    const wanted = out === OUT_ULT && me.sunrayTimer > 0 ? mem.reads.sunrayCancel : logits[out] > 0;
+    if (!wanted) return false;
     if (held || !skill || !model || model.pressRate >= 1) return true;
     return hash01(skillWindow, me.id, salt) < model.pressRate;
   };

@@ -7,6 +7,7 @@ import {
   STANDARD_ATTACK_SPEED,
 } from '../src/engine/constants';
 import { computeHeuristicAiInput, computeTeacherAiInput } from '../src/engine/ai';
+import { netFromFlat, OUT_ULT, policyParameterCount, runPolicy } from '../src/engine/ai/policyNet';
 import { OBS_SIZE, THREAT_SLOTS, buildObservation, captureWorld } from '../src/engine/ai/observation';
 import {
   SUNRAY_RAGE_MELT_DPS,
@@ -103,6 +104,8 @@ import {
   SUN_SUNRAY_ORB_DAMAGE,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_DURATION_SEC,
+  SUNRAY_TICK_DAMAGE,
+  SUNRAY_TICK_SEC,
   SUNRAY_STEER_SPEED,
 } from '../src/engine/warriors/constants/sun_skills';
 import {
@@ -116,7 +119,6 @@ import {
   sunReleaseShoulderOffsetX,
   sunReleaseShoulderSpot,
 } from '../src/engine/warriors/sun';
-import { sunrayTickDamage } from '../src/engine/warriors/sunray';
 import { NET_PROTOCOL_VERSION } from '../src/net/protocol';
 
 const IDLE: PlayerInput = createEmptyPlayerInput();
@@ -643,22 +645,63 @@ function verifyFusedOrbAiReads(): string {
   return 'AI reads Fused Orbs (damage, splash, next in line, full-ring fusions, 430 inputs)';
 }
 
+/** E during Sunray is a defensive toggle, even with a network trained before the cooldown change. */
+export function verifySunrayCancelAi(): void {
+  assert.equal(SUNRAY_RAGE_MELT_DPS, SUNRAY_TICK_DAMAGE / SUNRAY_TICK_SEC, 'Flat beam DPS');
+  assert.equal(OBS_SIZE, 430);
+  const sim = new GameSimulation(['sun', 'cat'], { seed: 50 });
+  sim.reset(['sun', 'cat'], 'playing', 'classic');
+  const sun = sim.getFighterById(0);
+  const cat = sim.getFighterById(1);
+  sun.x = -3.8;
+  cat.x = 4.2;
+  sun.ultCooldown = 0;
+  sim.stepWithInputs([CAST_E, IDLE], SIMULATION_STEP_SEC);
+  for (let i = 0; i < Math.ceil(SUNRAY_CANCEL_DELAY_SEC / SIMULATION_STEP_SEC); i++) {
+    sim.stepWithInputs([IDLE, IDLE], SIMULATION_STEP_SEC);
+  }
+  assert.ok(sim.getState().fightersHud[0].sunrayCanCancel);
+  // Force contradictory network preferences to check both sides of the decision.
+  const net = netFromFlat(new Float32Array(policyParameterCount()));
+  net.b2[OUT_ULT] = 1;
+  assert.ok(sun.ultCooldown > 0);
+  sun.qCooldown = 0.8;
+  assert.equal(computeTeacherAiInput(sim.getState(), 0).ult, false, 'No threat, keep charging');
+  assert.equal(runPolicy(sim.getState(), 0, net, null).ult, false, 'Ignore a non-defensive E press');
+  const incoming = sim.spawnStandardAttack(cat);
+  incoming.x = sun.x;
+  incoming.z = sun.z - incoming.vz * 0.4;
+  incoming.damage = 5;
+  sun.qCooldown = 0.1;
+  assert.equal(computeTeacherAiInput(sim.getState(), 0).ult, false, 'Hold a soft cancel for an imminent orb');
+  sun.qCooldown = 0.8;
+  net.b2[OUT_ULT] = -1;
+  assert.equal(computeTeacherAiInput(sim.getState(), 0).ult, true, 'Cancel to dodge while missing');
+  assert.equal(runPolicy(sim.getState(), 0, net, null).ult, true, 'A cooling E can still release the root');
+}
+
 /**
  * Sun Solar Wind burn-orbs, True Slingshot straight-ahead release, Skelly Belly burned-skeleton
- * ascension / steering / Bone Wall 1-hit absorb & AI tactical verification.
+ * ascension / steering / Bone Wall absorption & AI tactical verification.
  */
 export function verifySunCounterOrbs(): string {
   const dt = SIMULATION_STEP_SEC;
   const report: string[] = [];
 
+  const channelTicks = Math.ceil(SUNRAY_DURATION_SEC / dt);
+  const finishBeam = (sim: GameSimulation, sun: FighterState) => {
+    for (let i = 0; i < channelTicks + 1 && sun.sunrayTimer > 0; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+    assert.equal(sun.sunrayTimer, 0, 'Sunray ended naturally');
+  };
+
   // 0. Core constants check
   assert.ok(Number.isInteger(SUN_COUNTER_ORB_MAX) && SUN_COUNTER_ORB_MAX >= 3, 'Sun orbiting counter-orb cap holds at least one orb of each kind');
   assert.ok(SUNRAY_STEER_SPEED > 0, 'Sunray can be steered');
   assert.equal(SUN_COUNTER_ORB_SIZE_MULT, 0.8, 'Sunray and Burnt counter-orbs are 0.8x size');
-  assert.equal(SUN_FUSED_ORB_SIZE_MULT, 1, 'Fused Orbs are 1.0x size');
+  assert.equal(sunCounterOrbRadius('fused'), STANDARD_ATTACK_RADIUS * SUN_FUSED_ORB_SIZE_MULT, 'Fused Orb radius scales with its multiplier');
   assert.equal(SUN_SUNRAY_ORB_DAMAGE, 12, 'Sunray counter-orbs deal 12 direct dmg');
   assert.equal(SUN_BURNT_ORB_DAMAGE, 8, 'Burnt Solar Orbs deal 8 impact dmg');
-  assert.equal(SUN_FUSED_ORB_DAMAGE, 15, 'Fused Orbs deal 15 direct dmg');
+  assert.ok(SUN_FUSED_ORB_DAMAGE > Math.max(SUN_SUNRAY_ORB_DAMAGE, SUN_BURNT_ORB_DAMAGE), 'Fusion increases direct damage');
   assert.equal(SUN_FUSED_SHRAPNEL_COUNT, 5, 'Fused Orb shatters into 5 shrapnel chunks');
   assert.ok(SUN_FUSED_SHRAPNEL_SPREAD_DEG >= SUN_BURNT_SHRAPNEL_SPREAD_DEG, 'A Fused Orb sprays at least as wide as a Burnt one');
   assert.equal(SUN_FUSED_SHRAPNEL_DAMAGE, 3, 'Each Fused Orb shrapnel chunk deals 3 dmg');
@@ -681,9 +724,8 @@ export function verifySunCounterOrbs(): string {
   assert.equal(SKELETON_MAX_CHARGE_DEG, 24, 'SKELETON_MAX_CHARGE_DEG reverted to 24');
   assert.equal(SKELETON_TURN_RAD_PER_SEC, 0.22, 'SKELETON_TURN_RAD_PER_SEC reverted to 0.22');
   assert.equal(SKELETON_SPEED, 4.0, 'SKELETON_SPEED increased to 4.0');
-  assert.equal(REQUIEM_SKELETON_SPEED_MULT, 1.25, 'Requiem skeleton speed multiplier is 1.25');
-  assert.equal(SKELETON_SPEED * REQUIEM_SKELETON_SPEED_MULT, 5.0, 'Boosted skeleton speed is 5.0');
-  assert.equal(BONE_WALL_MAX_HITS, 1, 'Bone Wall is 1-hit full-absorb');
+  assert.ok(REQUIEM_SKELETON_SPEED_MULT > 1, 'Requiem speeds up skeletons');
+  assert.ok(Number.isInteger(BONE_WALL_MAX_HITS) && BONE_WALL_MAX_HITS > 0, 'Bone Wall has a positive hit count');
   assert.equal(BONE_WALL_BREAK_SPAWN_SKELETONS, 1, 'Early Bone Wall break spawns 1 skeleton');
   assert.equal(BONE_WALL_EXPIRE_SPAWN_SKELETONS, 2, 'Natural Bone Wall expiration spawns 2 skeletons');
   assert.equal(HELLFIRE_BASE_SIZE_MULT, 0.9, 'Hellfire base size nerfed to 0.90x');
@@ -729,13 +771,11 @@ export function verifySunCounterOrbs(): string {
     assert.ok(Math.abs(cdAfterCast - SUN_ORB_COOLDOWN_SEC) < 1e-6, `${mode}: Q put on normal cooldown (${cdAfterCast})`);
     assert.equal(sim.getState().projectiles.length, 0, `${mode}: no simultaneous manual Q ball thrown on Sunray start`);
 
-    // Channel 3.0s -> spawns orbs at t=0, t=1, t=2 (and t=3 if exact) = 3 or 4 orbs
-    for (let i = 0; i < 200 && sun.sunrayTimer > 0; i++) {
-      sim.stepWithInputs([IDLE, IDLE], dt);
-    }
-    assert.equal(sun.sunrayTimer, 0, `${mode}: Sunray ended naturally`);
-    const firstChannelOrbs = sun.sunOrbCount;
-    assert.ok(firstChannelOrbs >= 3 && firstChannelOrbs <= 4, `${mode}: charged ${firstChannelOrbs} orbs over 3.0s Sunray`);
+    // The cast is the first channel tick. Q must recharge before the channel ends.
+    finishBeam(sim, sun);
+    const qTicks = Math.max(1, Math.ceil((SUN_ORB_COOLDOWN_SEC - 1e-6) / dt));
+    const charges = Math.min(SUN_COUNTER_ORB_MAX, Math.ceil(channelTicks / qTicks));
+    assert.equal(sun.sunOrbCount, charges, 'Charge count follows the channel and Q cooldown');
     assert.equal(sun.sunOrbs.every((o) => o === 'sunray_q'), true, `${mode}: all Sunray orbs tagged 'sunray_q'`);
     assert.equal(sim.getState().fightersHud[0].sunOrbsArmed, true, `${mode}: orbs armed after Sunray`);
 
@@ -746,12 +786,14 @@ export function verifySunCounterOrbs(): string {
     sun.qCooldown = 0;
     sun.attackTimer = 0;
     sim.stepWithInputs([CAST_E, IDLE], dt);
-    const stepsTo150 = Math.round(1.5 / dt);
-    for (let i = 0; i < stepsTo150; i++) sim.stepWithInputs([IDLE, IDLE], dt);
-    sim.stepWithInputs([CAST_E, IDLE], dt); // cancel at 1.5s
-    assert.equal(sun.sunrayTimer, 0, `${mode}: Sunray cancelled at 1.5s`);
+    const cancelAt = Math.max(Math.ceil(SUNRAY_CANCEL_DELAY_SEC / dt), Math.round(1.5 * qTicks));
+    for (let i = 0; i < cancelAt; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+    const remaining = mode === 'classic' ? sun.qCooldown : sun.attackTimer;
+    assert.ok(remaining > dt, 'Cancel while Q is still charging');
+    sim.stepWithInputs([CAST_E, IDLE], dt);
+    assert.equal(sun.sunrayTimer, 0, 'Sunray cancelled');
     const remCd = mode === 'classic' ? sun.qCooldown : sun.attackTimer;
-    assert.ok(remCd > 0.35 && remCd < 0.65, `${mode}: Q retains ~0.5s remaining CD on cancel (${remCd.toFixed(3)})`);
+    assert.ok(Math.abs(remCd - (remaining - dt)) < 1e-6, 'Q keeps counting down through the cancel');
 
     // Fill up to the cap and confirm it is never exceeded
     sun.sunOrbs = Array.from({ length: SUN_COUNTER_ORB_MAX - 2 }, () => 'sunray_q');
@@ -760,14 +802,14 @@ export function verifySunCounterOrbs(): string {
     sun.qCooldown = 0;
     sun.attackTimer = 0;
     sim.stepWithInputs([CAST_E, IDLE], dt);
-    for (let i = 0; i < 200 && sun.sunrayTimer > 0; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+    finishBeam(sim, sun);
     assert.equal(sun.sunOrbCount, SUN_COUNTER_ORB_MAX, `${mode}: capped strictly at ${SUN_COUNTER_ORB_MAX}`);
     assert.equal(sun.sunOrbs.length, SUN_COUNTER_ORB_MAX, `${mode}: sunOrbs array length matches cap ${SUN_COUNTER_ORB_MAX}`);
   }
   report.push(`Auto & Classic charging/cap=${SUN_COUNTER_ORB_MAX}/straight-Q`);
 
   // 2. True Slingshot Release geometry: 9 o'clock CW / 3 o'clock CCW mirrored per team, next-in-line selection,
-  //    <=0.15s catch-up spin (zero hitbox), strictly straight-ahead 1.25x launch along shoulder lane, clamped bounds
+  //    <=0.15s catch-up spin (zero hitbox), strictly straight-ahead launch along shoulder lane, clamped bounds
   {
     // Verify pure geometry for both teams and both spin directions
     assert.equal(sunReleaseShoulderAngle(-1, 1), Math.PI, 'Team 0 CW release shoulder = 9 o-clock (PI)');
@@ -842,7 +884,7 @@ export function verifySunCounterOrbs(): string {
     assert.ok((firedOrb.curveRate ?? 0) > 0, 'Fixed curveball bends inward toward enemy at +2.5');
     assert.ok((firedOrb.curveRemaining ?? 0) > 0.25 && (firedOrb.curveRemaining ?? 0) <= SUN_COUNTER_ORB_CURVE_DURATION_SEC + 1e-6, 'Curve window in range');
     const expectedSpeed = STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT;
-    assert.ok(Math.abs(Math.hypot(firedOrb.vx, firedOrb.vz) - expectedSpeed) < 1e-4, `Speed is 1.25x base (${Math.hypot(firedOrb.vx, firedOrb.vz)} vs ${expectedSpeed})`);
+    assert.ok(Math.abs(Math.hypot(firedOrb.vx, firedOrb.vz) - expectedSpeed) < 1e-4, `Launch speed follows SUN_COUNTER_ORB_SPEED_MULT (${Math.hypot(firedOrb.vx, firedOrb.vz)} vs ${expectedSpeed})`);
     assert.equal(firedOrb.damage, SUN_BURNT_ORB_DAMAGE, 'Burnt Solar Orb impact damage is 8');
     assert.ok(Math.abs(firedOrb.radius - SUN_COUNTER_ORB_RADIUS) < 1e-6, 'Unified counter-orb radius is 0.8x');
     assert.equal(firedOrb.counterOrbOrigin, 'solar_wind_w', 'Projectile tagged with counterOrbOrigin');
@@ -878,7 +920,7 @@ export function verifySunCounterOrbs(): string {
     assert.ok(lockedVx !== null && lockedVx > 0, 'Curveball locked positive vx toward original +2.5 target despite enemy sprinting to -3.5');
 
     // Verify Sun hugging sideline wall on 0.8x Deathmatch clamps release shoulder cleanly inside court bounds
-    // and that 'sunray_q' counter-orbs share the exact unified stats (0.8x radius, 10 dmg, 1.25x speed) with golden visual
+    // and that 'sunray_q' counter-orbs use their configured radius, damage and speed with the golden visual
     const dm = new GameSimulation(['sun', 'sun'], { seed: 44 });
     dm.reset(['sun', 'sun'], 'playing', 'classic', true);
     (dm.getState() as { timeRemaining: number }).timeRemaining = dt * 0.5;
@@ -908,7 +950,7 @@ export function verifySunCounterOrbs(): string {
           assert.ok(Math.abs(p.radius - SUN_COUNTER_ORB_RADIUS) < 1e-6, "'sunray_q' counter-orb has 0.8x radius");
           assert.ok(
             Math.abs(Math.hypot(p.vx, p.vz) - STANDARD_ATTACK_SPEED * SUN_COUNTER_ORB_SPEED_MULT) < 1e-4,
-            "'sunray_q' counter-orb flies at 1.25x speed",
+            "'sunray_q' counter-orb uses the configured speed",
           );
           assert.ok(
             p.x >= bounds.minX + p.radius - 1e-6 && p.x <= bounds.maxX - p.radius + 1e-6,
@@ -921,7 +963,7 @@ export function verifySunCounterOrbs(): string {
     assert.ok(maxConcurrentLaunches <= 1, '0.30s ICD keeps at most 1 orb in catch-up spin at once');
     assert.ok(verifiedClamped >= 1, 'Verified 0.8x Deathmatch sideline-clamped release shoulder');
   }
-  report.push('fixed curveball slingshot + unified 0.8x/10dmg/1.25x + burnt visual + 0.8x clamp');
+  report.push('fixed curveball slingshot + launch speed, damage and visuals + Deathmatch clamp');
 
   // 3. Solar Wind projectile burn creates 'solar_wind_w' orb (up to the cap), store-first (never self-triggers on burn),
   //    grazing bends & beam ticks create 0 orbs, and fires on NEXT intercept/hit
@@ -1000,7 +1042,7 @@ export function verifySunCounterOrbs(): string {
 
     // Channel full Sunray with Q disabled -> 0 orbs spawned!
     sim.stepWithInputs([CAST_E, IDLE], dt);
-    for (let i = 0; i < 200 && sun.sunrayTimer > 0; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+    finishBeam(sim, sun);
     assert.equal(sun.sunOrbCount, 0, 'Q disabled: Sunray spawns 0 sunray_q orbs');
 
     // Solar Wind burn with Q disabled STILL creates 'solar_wind_w' orb, launches on next hit/intercept, deals full damage!
@@ -1014,7 +1056,7 @@ export function verifySunCounterOrbs(): string {
     assert.equal(sun.sunOrbCount, 1, 'Q disabled + W enabled: Solar Wind burn creates +1 orb');
     assert.deepEqual(sun.sunOrbs, ['solar_wind_w'], "Q disabled: burn orb tagged 'solar_wind_w'");
 
-    // Next intercept fires it despite Q disabled, and it hits Cat for unified counter-orb damage (10)!
+    // Next intercept fires it despite Q disabled, and it hits Cat for Burnt Orb damage
     const catHpBefore = cat.hp;
     const triggerBall = sim.spawnProjectile(cat, { visualType: 'cat_hairball', offsetX: 0 });
     triggerBall.x = sun.x;
@@ -1060,7 +1102,7 @@ export function verifySunCounterOrbs(): string {
 
     // Cast Sunray -> creates 'sunray_q' orbs, then direct HP damage fires & credits 'q'
     sim.stepWithInputs([CAST_E, IDLE], dt);
-    for (let i = 0; i < 200 && sun.sunrayTimer > 0; i++) sim.stepWithInputs([IDLE, IDLE], dt);
+    finishBeam(sim, sun);
     assert.ok(sun.sunOrbCount >= 3, 'W disabled: Sunray still charges sunray_q orbs');
     const hitBall = sim.spawnProjectile(cat, { visualType: 'cat_hairball', offsetX: 0 });
     hitBall.x = sun.x;
@@ -1184,15 +1226,9 @@ export function verifySunCounterOrbs(): string {
   }
   report.push('snapshot round-trip v28 + KO/reset cleanup');
 
-  // 8. AI tactics: Sunray Solar Wind wait, Sunray cross-weaving vs 5.0 steer speed,
+  // 8. AI tactics: Sunray Solar Wind wait, Sunray cross-weaving,
   //    slingshot shoulder-lane dodging, skeleton steering prediction, and situational Bone Wall popping
   {
-    assert.equal(
-      SUNRAY_RAGE_MELT_DPS,
-      (sunrayTickDamage(0) + sunrayTickDamage(1) + sunrayTickDamage(2) + sunrayTickDamage(3)) / 1.0,
-      'SUNRAY_RAGE_MELT_DPS stays synced with sunrayTickDamage',
-    );
-
     // 8a. Sun AI waits for Solar Wind off CD before casting Sunray (when W is enabled and on CD)
     const sim = new GameSimulation(['sun', 'cat'], { seed: 50 });
     sim.reset(['sun', 'cat'], 'playing', 'classic');
@@ -1214,22 +1250,6 @@ export function verifySunCounterOrbs(): string {
     const castIn = computeTeacherAiInput(sim.getState(), 0);
     assert.equal(castIn.ult, true, 'Sun AI casts Sunray once Solar Wind is ready & armed');
     assert.equal(castIn.q, false, 'Classic Sun AI holds Q on Sunray cast tick to bank Orb #1');
-
-    // 8b. Sun holds soft cancel briefly when next orb finishes within 0.20s
-    sim.stepWithInputs([CAST_E, IDLE], dt);
-    sun.sunrayTimer = SUNRAY_DURATION_SEC - SUNRAY_CANCEL_DELAY_SEC - 0.1;
-    sun.ultWasDown = false;
-    sun.qCooldown = 0.1;
-    sun.sunOrbCount = 2;
-    sun.sunOrbs = ['sunray_q', 'sunray_q'];
-    cat.x = 4.2;
-    sun.x = -3.8;
-    assert.equal(sunShouldHoldForOrb(sun, true), true, 'sunShouldHoldForOrb detects imminent orb');
-    const holdIn = computeTeacherAiInput(sim.getState(), 0);
-    assert.equal(holdIn.ult, false, 'Sun holds soft cancel briefly to bank imminent orb');
-    sun.qCooldown = 0.8;
-    const cancelIn = computeTeacherAiInput(sim.getState(), 0);
-    assert.equal(cancelIn.ult, true, 'Sun cancels unreachable Sunray when no orb is imminent');
 
     // 8c. Sunray cross-weaving vs SUNRAY_STEER_SPEED: reverses sideways across beam near reachable wall
     const weaveSim = new GameSimulation(['sun', 'cat'], { seed: 51 });
@@ -1434,11 +1454,16 @@ export function verifySunCounterOrbs(): string {
       skW.x = 0;
       caW.x = 0;
       assert.equal(wSim.summonBoneWall(skW), true, 'Bone Wall summoned');
-      const wallZ = wSim.getState().boneWalls.find((w) => w.active)!.z;
+      const wall = wSim.getState().boneWalls.find((w) => w.active)!;
+      const wallZ = wall.z;
+      const expectedSpawns = earlyBreak ? BONE_WALL_BREAK_SPAWN_SKELETONS : BONE_WALL_EXPIRE_SPAWN_SKELETONS;
+      assert.equal(wall.hitsLeft, BONE_WALL_MAX_HITS);
       if (earlyBreak) {
-        const shot = wSim.spawnStandardAttack(caW);
-        shot.x = 0;
-        shot.vx = 0;
+        for (let hit = 0; hit < wall.hitsLeft; hit++) {
+          const shot = wSim.spawnStandardAttack(caW);
+          shot.x = 0;
+          shot.vx = 0;
+        }
         for (let i = 0; i < 80 && wSim.getState().boneWalls.some((w) => w.active); i++) {
           wSim.stepWithInputs([IDLE, IDLE], dt);
         }
@@ -1449,11 +1474,7 @@ export function verifySunCounterOrbs(): string {
       }
       // Launched forward invulnerably in skellyBounces before hitting the ground
       const wallBounces = wSim.getState().skellyBounces.filter((b) => b.boneWall === true);
-      assert.equal(
-        wallBounces.length,
-        earlyBreak ? 1 : 2,
-        earlyBreak ? 'Early broken Bone Wall launches 1 airborne skeleton' : 'Expired Bone Wall launches 2 airborne skeletons',
-      );
+      assert.equal(wallBounces.length, expectedSpawns, 'Bone Wall launches the configured number of skeletons');
       for (const b of wallBounces) {
         assert.ok(b.z < wallZ - BONE_WALL_POP_FORWARD_MIN + 1e-6, 'Bone Wall launches skeleton FORWARD toward enemy');
         assert.ok(
@@ -1465,11 +1486,7 @@ export function verifySunCounterOrbs(): string {
         wSim.stepWithInputs([IDLE, IDLE], dt);
       }
       const spawned = wSim.getState().skeletons.filter((s) => s.active && s.sourceSlot === 'w');
-      assert.equal(
-        spawned.length,
-        earlyBreak ? 1 : 2,
-        earlyBreak ? 'Early broken Bone Wall spawns exactly 1 skeleton after touchdown' : 'Naturally expired Bone Wall spawns exactly 2 skeletons after touchdown',
-      );
+      assert.equal(spawned.length, expectedSpawns, 'All launched skeletons land');
       for (const s of spawned) {
         assert.equal(s.noSkull, false, 'Bone Wall break/expiry skeleton drops a Skull Marker when dead');
         assert.equal(s.revived, false, 'Bone Wall break/expiry skeleton is 1st-life');

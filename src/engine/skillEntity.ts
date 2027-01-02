@@ -1143,18 +1143,18 @@ export class SkillEntityManager {
       const p = disp.duration <= 1e-6 ? 1 : clamp(disp.elapsed / disp.duration, 0, 1);
       const k = disp.easing === 'easeOutQuad' ? 1 - (1 - p) * (1 - p) : p;
       const court = sim.getCourt();
-      fighter.x = clamp(disp.fromX + (disp.targetX - disp.fromX) * k, court.playerMinX, court.playerMaxX);
-      fighter.z = disp.fromZ + (disp.targetZ - disp.fromZ) * k;
+      // A curve can outlive the baseline it started on during Deathmatch shrink.
+      const finished = disp.elapsed >= disp.duration - 1e-6;
+      const x = finished ? disp.targetX : disp.fromX + (disp.targetX - disp.fromX) * k;
+      const z = finished ? disp.targetZ : disp.fromZ + (disp.targetZ - disp.fromZ) * k;
+      fighter.x = clamp(x, court.playerMinX, court.playerMaxX);
+      fighter.z = clamp(z, court.p2BaselineZ, court.p1BaselineZ);
       fighter.vx = 0;
-      if (disp.elapsed < disp.duration - 1e-6) {
+      if (!finished) {
         if (write !== i) this.displacements[write] = disp;
         write++;
-      } else {
-        fighter.x = clamp(disp.targetX, court.playerMinX, court.playerMaxX);
-        fighter.z = disp.targetZ;
-        if (disp.tag === 'gods_hand_wall_slam') {
-          sim.onDisplacementWallSlam(fighter);
-        }
+      } else if (disp.tag === 'gods_hand_wall_slam') {
+        sim.onDisplacementWallSlam(fighter);
       }
     }
     // A wall slam above can end the match, which clears this list mid-loop: only ever shrink it (growing leaves a hole)

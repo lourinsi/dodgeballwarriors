@@ -14,11 +14,19 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { computeAiInput, computeTeacherAiInput } from '../src/engine/ai';
 import { getTrainedNet, getTrainedTeamNet, netForState, setTrainedTeamWeights } from '../src/engine/ai/policyNet';
-import { findActiveCancelerThreat, type CancelerThreatRead } from '../src/engine/ai/tactics';
-import { RITUAL_LEAVE_HP_FRAC, RITUAL_MIN_COOLDOWN_SEC, TEAM_SPREAD, teamTacticsInput } from '../src/engine/ai/teamTactics';
+import {
+  buildObservation, captureWorld, OBS_HIDE_ARMOR, OBS_RAGE_SHIELD, OBS_RAGE_WINDOW, OBS_SIPHON_WANT, OBS_SUNRAY_CANCELABLE,
+} from '../src/engine/ai/observation';
+import {
+  anticipatedSiphonMeal, findActiveCancelerThreat, hellfireAim, hellfireCovers, isPinned, primaryShotSpeed,
+  rageBreakSec, SUNRAY_RAGE_MELT_DPS, rageWindowOpen, ritualStillPays, rootPunishHorizon, wallShotDelay, type CancelerThreatRead,
+} from '../src/engine/ai/tactics';
+import { clusterSpotX, RITUAL_LEAVE_HP_FRAC, RITUAL_MIN_COOLDOWN_SEC, TEAM_SPREAD, teamTacticsInput } from '../src/engine/ai/teamTactics';
 import { computeSlotAiInput, duelView, teamAiView } from '../src/engine/ai/teamView';
 import {
   ARENA_HALF_LENGTH,
+  CLASSIC_THROW_LOCKOUT,
+  MIN_MOVE_SPEED_MULT,
   ARENA_HALF_WIDTH,
   ARENA_WIDTH,
   FIGHTER_MOVE_SPEED,
@@ -117,9 +125,10 @@ import {
   HELLFIRE_TICK_DAMAGE,
   HELLFIRE_TICK_SEC,
   SIPHON_HEAL,
+  SIPHON_MAX_STACKS,
   SIPHON_RANGE,
 } from '../src/engine/warriors/constants/demzo_skills';
-import { FLICK_MAX_BOUNCES, INK_BASE_DAMAGE, INK_MAX_SLOW, INK_SLOW_PER_STACK, TENTACLE_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/hentopius_skills';
+import { INK_BURST_COUNT, INK_BURST_DELAY_SEC, INK_GLOB_SPEED, FLICK_MAX_BOUNCES, INK_BASE_DAMAGE, INK_MAX_SLOW, INK_SLOW_PER_STACK, TENTACLE_DEFLECT_SPEED_MULT } from '../src/engine/warriors/constants/hentopius_skills';
 import {
   SOLAR_WIND_BURN_SIZE,
   SOLAR_WIND_RADIUS,
@@ -190,7 +199,7 @@ import {
 import { fireVoltBall, quickStepThreats } from '../src/engine/warriors/fastboy';
 import { DEFAULT_WARRIOR_ID, getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warriors/registry';
 import { requiemInEffect } from '../src/engine/warriors/skellyBelly';
-import { fighterSunrayBeam, sunrayTickDamage } from '../src/engine/warriors/sunray';
+import { canCancelSunray, fighterSunrayBeam, sunrayTickDamage } from '../src/engine/warriors/sunray';
 import { GameInputController, duelLocalTeamOf, duelModeOf, type DuelControllers } from '../src/game/input';
 import { GameSession } from '../src/game/session';
 import { shouldShowCombatEvent, shouldShowOverheadTip } from '../src/game/tipsLevel';
@@ -643,14 +652,14 @@ export function verifyTeamPassThroughNoFriendlyFire(): string {
     stepTicks(sim, 90);
     assert.ok(foe.hp < foe.maxHp, 'The enemy in the beam burns');
     assert.equal(mate.hp, mate.maxHp, 'The teammate in the same beam does not');
-    assert.equal(mate.sunrayStacks, 0, 'No ramp on him');
+    assert.equal(mate.sunrayStacks, 0, 'No beam hits on him');
   }
   return `stacked teammates never pushed; crossing teammates walk as if alone (passed through at step ${crossTick}); ally ball / Winion / Ink / Hellfire (${burnedOver} steps over him) / Sunray: 0 friendly damage, enemy controls land`;
 }
 
 /**
  * Shared hitboxes: one wide hit over both living enemies hits each of them on its own (same tick,
- * full damage, own Ink stack / Sunray ramp): an Ink glob, the Hellfire Firestorm's center column and
+ * full damage, individual Ink stacks and Sunray hits): an Ink glob, the Hellfire Firestorm's center column and
  * a Sunray beam.
  */
 export function verifyTeamSharedHitboxes(): string {
@@ -726,7 +735,7 @@ export function verifyTeamSharedHitboxes(): string {
     fireReport = `Hellfire center column -${HELLFIRE_TICK_DAMAGE} each @tick ${t1}`;
   }
 
-  // Sunray: one beam over two enemies, each on its own ramp
+  // Sunray: one beam over two enemies, both taking flat damage
   let rayReport = '';
   {
     const { sim, f } = teamRig(['sun', 'cat', 'gods_knight', 'witch']);
@@ -741,7 +750,7 @@ export function verifyTeamSharedHitboxes(): string {
     const [t1, t2] = firstHurt(sim, [e1, e2], 120);
     assert.equal(t1, t2, 'The beam ticks on both on the same tick');
     for (const e of [e1, e2]) {
-      assert.equal(e.maxHp - e.hp, sunrayTickDamage(0), `${e.warriorId} takes the base tick (own ramp)`);
+      assert.equal(e.maxHp - e.hp, sunrayTickDamage(0), `${e.warriorId} takes the flat tick`);
       assert.equal(e.sunrayStacks, 1, `${e.warriorId} gains its own stack`);
     }
     rayReport = `Sunray -${sunrayTickDamage(0)} each @tick ${t1}`;
@@ -2469,7 +2478,7 @@ export function verifyTeamInkAmp(): string {
     sources.push(`Firestorm (${ticks.length} ticks, +${deep} each on ${deep} stacks)`);
   }
   {
-    // His teammate's Sunray: one beam over two enemies, one of them on 5 stacks; each ramps on its own
+    // His teammate's Sunray: one beam over two enemies, one of them on 5 Ink stacks
     const { sim: s, f: g } = teamRig(['sun', 'cat', 'hentopius', 'witch']);
     const [sunA, catB, henA, witchB] = g;
     sunA.x = 0;
@@ -2482,7 +2491,7 @@ export function verifyTeamInkAmp(): string {
     assert.ok(sunA.sunrayTimer > 0, 'E casts the Sunray');
     const ticks = pairedTicks(s, catB, witchB, 3, 240);
     ticks.forEach(([inked, clean], i) => {
-      assert.equal(clean, sunrayTickDamage(i), `Sunray tick ${i + 1} on the clean enemy: its own ramp`);
+      assert.equal(clean, sunrayTickDamage(i), `Sunray tick ${i + 1} on the clean enemy stays flat`);
       assert.equal(inked, clean + deep, `and +${deep} on the ${deep}-stack one`);
     });
     sources.push(`Sunray (${ticks.length} ticks, +${deep} each)`);
@@ -6755,27 +6764,28 @@ export function verifyRequiemUniversalSpawner(): string {
     const pops = popsOver(sim, skelly, popDue(2));
     assert.equal(pops.length, 2, 'Universal 1-spawner cap: only 2 pops across 2 intervals with Bone Wall + Sacred Sword both up');
     assertPopsFrom(pops, 'sword', sword.id, 'Closest spawner (planted Sacred Sword) wins over Bone Wall');
-    // Deterministic tie-break: put Bone Wall at exact same z as sword -> kind priority (bone_wall before sword) wins deterministically
-    wall.z = P2_BASELINE_Z;
-    stepTicks(sim, 1);
+    // A pop can leave the simulation in hitstop. Requiem rebinds on the next live tick.
+    wall.z = sim.getCourt().p2BaselineZ;
+    liveTick(sim);
     assert.equal(skelly.skellyRequiemSpawner, 'bone_wall', 'Deterministic tie-break: equal distance picks bone_wall over sword');
-    // Two Bone Walls at identical z -> lowest entity id wins deterministically
-    wall.z = 1.0;
+    assert.equal(skelly.skellyRequiemSpawnerId, wall.id);
+    // Give the second wall the lower id so keeping the previous binding would fail.
     const wall2 = sim.getState().boneWalls.find((bw) => !bw.active && bw.ownerTeam === skelly.team)!;
     wall2.active = true;
     wall2.wallBroken = false;
-    wall2.id = wall.id + 50;
+    wall2.id = wall.id + 1;
+    wall.id = wall2.id + 1;
     wall2.ownerSlot = skelly.id;
     wall2.x = 2.0;
-    wall2.z = P2_BASELINE_Z;
+    wall2.z = wall.z;
     wall2.halfWidth = BONE_WALL_HALF_WIDTH;
     wall2.halfDepth = BONE_WALL_HALF_DEPTH;
     wall2.hitsLeft = BONE_WALL_MAX_HITS;
     wall2.maxHits = BONE_WALL_MAX_HITS;
     wall2.maxDuration = 999;
-    wall.z = P2_BASELINE_Z;
-    stepTicks(sim, 1);
-    assert.equal(skelly.skellyRequiemSpawnerId, wall.id, 'Deterministic tie-break: equal kind & z picks lowest entity id');
+    liveTick(sim);
+    assert.equal(skelly.skellyRequiemSpawner, 'bone_wall');
+    assert.equal(skelly.skellyRequiemSpawnerId, wall2.id, 'Deterministic tie-break: equal kind & z picks lowest entity id');
     report.push('1-spawner cap across Bone Wall + Sword + deterministic tie-break');
   }
 
@@ -10056,4 +10066,176 @@ export function verifyTeamFastboySosAllySynergy(): string {
   void VOLT_BALL_DAMAGE;
   void VOLT_BALL_SOS_DAMAGE;
   return report.join('; ');
+}
+
+/** Exercise the actual teacher and observation slots, also in the alternate-constants builds. */
+export function verifyAiReads(): string {
+  const observe = (state: Parameters<typeof captureWorld>[0]) => {
+    const obs = buildObservation(state, 0, captureWorld(state, 0, null));
+    assert.equal(obs.length, 430);
+    assert.ok(obs.every(Number.isFinite));
+    return obs;
+  };
+  {
+    const { sim, f: [boar, fast] } = teamRig(['boar', 'fastboy', 'cat', 'witch']);
+    const view = duelView(sim.getState(), boar, fast, []);
+    boar.hideArmor = IRON_HIDE_ARMOR + BOAR_IRON_HIDE_ARMOR_BONUS;
+    boar.boarRageShield = BOAR_RAGE_SHIELD + BOAR_RAGE_ARMOR_BONUS;
+    const full = observe(view);
+    const demzo = new GameSimulation(['demzo', 'boar']).getFighterById(0);
+    boar.hideState = 'up';
+    boar.hideArmor = 1;
+    boar.boarRageShield = HELLFIRE_TICK_DAMAGE + 1;
+    close(rageBreakSec(demzo, boar), 3 * HELLFIRE_TICK_SEC / 0.6, 'Hide overkill and afterburn cannot break Rage');
+    boar.inkStacks = 1;
+    close(rageBreakSec(demzo, boar), 2 * HELLFIRE_TICK_SEC / 0.6, 'Ink adds damage per hit');
+    boar.hideState = 'off';
+    close(rageBreakSec(demzo, boar), HELLFIRE_TICK_SEC / 0.6, 'Stowed Hide absorbs nothing');
+    assert.equal(full[OBS_HIDE_ARMOR], 1, 'Full 2v2 Iron Hide');
+    assert.equal(full[OBS_RAGE_SHIELD], 1, 'Full 2v2 Rage shield');
+    assert.ok(rageWindowOpen(view, fast));
+    fast.speedOfSoundTimer = SOS_CHANNEL_MAX_SEC;
+    assert.ok(!rageWindowOpen(view, fast), 'Do not Rage into Speed of Sound');
+    const barrage = observe(view);
+    assert.equal(full[OBS_RAGE_WINDOW], 1);
+    assert.equal(barrage[OBS_RAGE_WINDOW], 0, 'The observation also closes the window');
+  }
+  {
+    const { sim, f: [sun, cat, , demzo] } = teamRig(['sun', 'cat', 'witch', 'demzo']);
+    sun.sunrayTimer = SUNRAY_DURATION_SEC / 2;
+    sun.hp = 1;
+    sun.x = cat.x = 0;
+    demzo.x = 4;
+    demzo.demzoGulpingSunray = true;
+    demzo.demzoGulpSunSlot = sun.id;
+    ballAt(sim, cat, sun.x, sun, 2);
+    const view = duelView(sim.getState(), sun, cat, []);
+    assert.equal(observe(view)[OBS_SUNRAY_CANCELABLE], 0, 'Off-target Demzo has this beam');
+    assert.equal(computeTeacherAiInput(view, 0).ult, false);
+    assert.equal(sim.getSnapshot().fightersHud[sun.id].sunrayCanCancel, false);
+    demzo.demzoGulpingSunray = false;
+    assert.equal(observe(view)[OBS_SUNRAY_CANCELABLE], 1);
+    assert.equal(computeTeacherAiInput(view, 0).ult, true);
+    sun.hp = sun.maxHp;
+    sun.qCooldown = 0.1;
+    const first = view.projectiles[0];
+    first.damage = 1;
+    const next = ballAt(sim, cat, sun.x, sun, 3);
+    next.damage = sun.hp;
+    const volley = duelView(sim.getState(), sun, cat, []);
+    const reads = { requiemDrop: false, sunrayCancel: false, urgent: false };
+    buildObservation(volley, 0, captureWorld(volley, 0, null), undefined, reads);
+    assert.ok(reads.sunrayCancel && computeTeacherAiInput(volley, 0).ult, 'First light hit cannot hide a lethal follow-up');
+    assert.ok(!canCancelSunray(sun, sim.getState().fighters, true), 'Cancel lock');
+  }
+  {
+    const { sim, f: [ink, cat, skelly] } = teamRig(['hentopius', 'cat', 'skelly_belly', 'witch']);
+    ink.qCooldown = ink.throwLockout = 0;
+    assert.equal(primaryShotSpeed(ink, sim.getState()), INK_GLOB_SPEED);
+    skelly.skellyRequiem = true;
+    assert.equal(primaryShotSpeed(ink, sim.getState()), INK_GLOB_SPEED * REQUIEM_SKELETON_SPEED_MULT);
+    assert.equal(primaryShotSpeed(cat, sim.getState()), STANDARD_ATTACK_SPEED, 'No enemy boost');
+    assert.equal(wallShotDelay(ink, true, INK_BURST_COUNT + 1), ink.attackInterval);
+    ink.inkBurstRemaining = 1;
+    ink.inkBurstTimer = INK_BURST_DELAY_SEC / 2;
+    ink.qCooldown = ink.attackInterval;
+    assert.equal(wallShotDelay(ink, true, 1), ink.inkBurstTimer);
+    assert.equal(wallShotDelay(ink, true, 2), ink.qCooldown, 'Last glob cannot pay for another shot');
+    cat.attackTimer = cat.qCooldown = cat.wCooldown = cat.throwLockout = 0;
+    assert.equal(wallShotDelay(cat, true, 2), CLASSIC_THROW_LOCKOUT);
+    assert.equal(wallShotDelay(cat, false, 2), 0);
+  }
+  {
+    const { sim, f: [demzo, a, , b] } = teamRig(['demzo', 'cat', 'witch', 'sun']);
+    const halfWidth = sim.getCourt().halfWidth;
+    demzo.ultCooldown = 0;
+    demzo.siphonStacks = SIPHON_MAX_STACKS;
+    demzo.x = sim.getCourt().playerMaxX;
+    const aim = hellfireAim(demzo.x, demzo.siphonStacks, halfWidth);
+    a.x = aim.center;
+    b.x = aim.center + HELLFIRE_END_SPACING;
+    assert.ok(hellfireCovers(aim, b.x, b.radius));
+    const spot = clusterSpotX(sim.getState(), demzo);
+    assert.ok(spot !== null && spot <= aim.center, 'Cluster aim must fit inside court');
+    stepTicks(sim, 1, { 0: CAST_E });
+    const column = sim.getState().projectiles.find(p => p.spreadLane === 0);
+    assert.ok(column);
+    close(column.x, aim.center, 'Predicted center matches the fired column');
+  }
+  {
+    const { sim, f: [cat, , , witch] } = teamRig(['cat', 'boar', 'fastboy', 'witch']);
+    const full = sim.getState();
+    full.fighterHooks[witch.id] = { ...full.fighterHooks[witch.id], moveLock: true };
+    const view = duelView(full, cat, witch, []);
+    for (const state of [full, view]) {
+      assert.ok(isPinned(state, witch), 'Read the lock on slot 3 in either view');
+      assert.ok(!isPinned(state, witch, true), 'An unseen lock must not leak through movement speed');
+    }
+    witch.witchRitualX = witch.x;
+    witch.witchRitualZ = witch.z;
+    witch.witchRitualTime = 1.5;
+    const due = WITCH_RITUAL_DRAIN_SEC;
+    const gained = witch.witchRitualTime * ritualCooldownGainPerSec(WITCH_RITUAL_COOLDOWN_MULT);
+    assert.equal(ritualStillPays(witch, witch, due), gained >= WITCH_RITUAL_DRAIN_HP, 'Compare cooldown gain to actual drain');
+  }
+  {
+    const sim = new GameSimulation(['demzo', 'demzo']);
+    sim.reset(['demzo', 'demzo'], 'playing', 'classic');
+    stepTicks(sim, 30);
+    const me = sim.getFighterById(0);
+    const foe = sim.getFighterById(1);
+    me.wCooldown = 0;
+    const ball = ballAt(sim, foe, me.x, me, 0.5);
+    assert.equal(anticipatedSiphonMeal(sim.getState(), me), null, 'No ordinary meal at full HP');
+    const column = ballAt(sim, foe, me.x, me, 1, HELLFIRE_SPEED);
+    column.isSpecial = column.burnShared = true;
+    column.halfWidth = HELLFIRE_END_HALF_WIDTH;
+    column.radius = HELLFIRE_HALF_DEPTH;
+    column.damage = HELLFIRE_TICK_DAMAGE;
+    me.inHellfire = true;
+    assert.equal(anticipatedSiphonMeal(sim.getState(), me)?.proj, column);
+    const fire = sim.getSnapshot(); // Recompute the HUD gate after injecting the column.
+    assert.equal(computeTeacherAiInput(fire, 0).w, true);
+    assert.equal(observe(fire)[OBS_SIPHON_WANT], 1, 'Siphon wants the column even at full HP');
+    me.hp -= SIPHON_HEAL;
+    assert.equal(anticipatedSiphonMeal(sim.getState(), me)?.proj, column, 'Already inside the column');
+    column.z -= HELLFIRE_HALF_DEPTH;
+    assert.equal(anticipatedSiphonMeal(sim.getState(), me)?.proj, ball);
+  }
+  {
+    const sim = new GameSimulation(['fastboy', 'witch']);
+    const fast = sim.getFighterById(0);
+    const hooks = { ...sim.getState().fighterHooks[0], speedMultiplier: 0.5 };
+    close(currentMoveSpeed(fast, hooks, 1), fast.moveSpeed * 0.5, 'Release keeps the external slow');
+    close(currentMoveSpeed(fast, hooks, 0), fast.moveSpeed * MIN_MOVE_SPEED_MULT, 'Apply the speed floor once');
+    assert.equal(currentMoveSpeed(fast, { ...hooks, moveLock: true }, 1), 0);
+  }
+  return 'armor, Rage windows, beam ownership, projectile timing, Hellfire, Siphon, Ritual and movement';
+}
+
+/** Run against two different beam tunings. Compare every input in both directions of the unrelated duel. */
+export function verifyAiTuning(expected: { duration: number; cancel: number; dps: number; baseline: number[][] }) {
+  const sim = new GameSimulation(['gods_knight', 'boar'], { seed: 1 });
+  sim.reset(['gods_knight', 'boar'], 'playing', 'classic');
+  const knight = sim.getFighterById(0);
+  const boar = sim.getFighterById(1);
+  knight.ultCooldown = 0.65;
+  boar.ultCooldown = 3.25;
+  assert.equal(rootPunishHorizon(knight, boar), 3);
+  assert.equal(rootPunishHorizon(boar, knight), 0.5);
+  const state = sim.getState();
+  const inputs = ([0, 1] as const).map(team => {
+    const vector = buildObservation(state, team, captureWorld(state, team, null));
+    assert.equal(vector.length, 430);
+    assert.ok(vector.every(Number.isFinite));
+    return Array.from(vector);
+  });
+  if (expected.baseline.length) assert.deepEqual(inputs, expected.baseline);
+  else expected.baseline.push(...inputs);
+
+  const sun = new GameSimulation(['sun', 'boar']).getFighterById(0);
+  assert.equal(rootPunishHorizon(sun, boar), expected.duration);
+  assert.equal(rootPunishHorizon(sun, knight), expected.cancel);
+  assert.equal(SUNRAY_RAGE_MELT_DPS, expected.dps);
+  return 'Sun follows tuning, Knight and Boar inputs unchanged';
 }

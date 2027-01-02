@@ -360,12 +360,7 @@ export interface FighterCoreState {
   inkStacks: number;
   /** Boar's Rage: how many Ink stacks it holds the slow of off (those he had as he pressed it; not their damage) */
   inkSlowHeld: number;
-  /**
-   * Sunray's per-target ramp on this fighter: the enemy Sun's ticks that have landed on it in the
-   * current cast. Its next tick there deals sunrayTickDamage(sunrayStacks) (3, 3, 4, 4, 5, 5...),
-   * then adds one. 0 until that beam ticks on it (sweeping anything else, or empty court, never
-   * ramps it); cleared when that cast ends, cancelled or cut, and on a KO
-   */
+  /** Enemy Sunray ticks landed on this fighter during the cast. Used for snapshots, independent of damage. */
   sunrayStacks: number;
   /** Hentopius Q Ink: follow-up globs of the burst still queued, and time to the next */
   inkBurstRemaining: number;
@@ -1196,11 +1191,7 @@ export interface BoneWall {
   hellfireContactTick: number;
   /** Hentopius Ink splashed on it: +1 dmg per stack on every damaging hit (cleared when it falls) */
   inkStacks: number;
-  /**
-   * Sunray's per-target ramp on this wall: the enemy Sun's ticks it has taken in the current cast (as
-   * FighterState.sunrayStacks, its own count; Ink still adds on top). Cleared when the cast ends and
-   * whenever the wall rises, breaks or expires
-   */
+  /** Enemy Sunray ticks landed on this wall during the cast. Used for snapshots, independent of damage. */
   sunrayStacks: number;
 }
 
@@ -1222,11 +1213,7 @@ export interface Winion {
   age: number;
   /** Counts down after each spit (cosmetic: recoil) */
   spitTimer: number;
-  /**
-   * Sunray's per-target ramp on this Winion: the enemy Sun's ticks it has taken in the current cast
-   * (as FighterState.sunrayStacks, its own count). Cleared when the cast ends and when it is
-   * summoned or dies
-   */
+  /** Enemy Sunray ticks landed on this Winion during the cast. Used for snapshots, independent of damage. */
   sunrayStacks: number;
 }
 

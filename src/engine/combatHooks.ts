@@ -13,6 +13,11 @@
 import { roundHalfUp } from './constants';
 import type { Projectile, Team } from './types';
 
+/** Every damaging enemy hit gains one damage per Ink stack. Zero-damage effects stay harmless. */
+export function inkAmplified(damage: number, inkStacks: number): number {
+  return damage > 0 && inkStacks > 0 ? damage + inkStacks : damage;
+}
+
 export interface PositionedTeamEntity {
   readonly x: number;
   readonly z: number;
