@@ -1229,6 +1229,7 @@ export interface ImpactEffectState {
   team: Team;
   timer: number;
   maxTimer: number;
+  isInk?: boolean;
 }
 
 export interface WarriorDefinition {
@@ -1428,7 +1429,9 @@ export type SimEvent =
    */
   | { type: 'wind_burn'; team: Team; x: number; z: number; size: number; kind: 'projectile' | 'tentacle' }
   /** Hentopius ink glob landed: `stacks` = target's new ink stack count */
-  | { type: 'ink_stack'; target: Team; x: number; z: number; stacks: number }
+  | { type: 'ink_stack'; target: Team; targetSlot?: FighterId; x: number; z: number; stacks: number }
+  /** Cosmetic ink burst when an ink glob strikes a Bone Wall or non-fighter guard */
+  | { type: 'ink_splat'; x: number; z: number; stacks: number; targetKind: 'wall' | 'other' }
   | { type: 'sunray_start'; team: Team; x: number; z: number }
   /** Sun's Sunray ended (naturally, cancelled early, or interrupted) */
   | { type: 'sunray_end'; team: Team; x: number; z: number; cancelled: boolean }

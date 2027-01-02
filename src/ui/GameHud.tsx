@@ -148,7 +148,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
   if (fighter.sunOrbCount > 0) items.push(fighter.sunOrbsArmed
     ? <Badge key="sun-orbs" className="bg-yellow-300/95 text-amber-950 ring-1 ring-amber-50/90" title="Armed Solar Orbs (from Sunray & Solar Wind burns): slingshot straight ahead from Sun's release shoulder at 1.25x speed on the next intercept or hit">☀️×{fighter.sunOrbCount}</Badge>
     : <Badge key="sun-orbs" className="bg-amber-300/80 text-amber-950" title="Orbiting Solar Orbs (triggers paused during Sunray)">☀️×{fighter.sunOrbCount}</Badge>);
-  if (fighter.quickStepArmed) items.push(<Badge key="step" className="bg-yellow-300/90 text-yellow-950 ring-1 ring-sky-200/80" title={`Quick Step armed: the instant a dodgeable attack reaches him he blinks ${QUICK_STEP_DODGE_DIST} units left or right out of its way (no damage, knockback, slow or stun), sends every Skeleton on him to heaven, zaps every enemy Skeleton within ${QUICK_STEP_SHOCKWAVE_RADIUS} units of where he lands with a lightning shockwave and fires a free ${QUICK_STEP_SHOT_NAME} (${VOLT_BALL_DAMAGE} dmg; ${VOLT_BALL_SOS_DAMAGE} dmg during Speed of Sound). Unblockable attacks (God's Hand) still hit. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink (${QUICK_STEP_SOS_COOLDOWN_SEC}s during Speed of Sound)`}>🌩️ ARMED</Badge>);
+  if (fighter.quickStepArmed) items.push(<Badge key="step" className="bg-yellow-300/90 text-yellow-950 ring-1 ring-sky-200/80" title={`Quick Step armed: the instant a dodgeable attack reaches him he blinks ${QUICK_STEP_DODGE_DIST} units left or right out of its way (no damage, knockback, slow or stun), sends every Skeleton on him to heaven, zaps every enemy Skeleton within ${QUICK_STEP_SHOCKWAVE_RADIUS} units of where he lands with a lightning shockwave and fires a free ${QUICK_STEP_SHOT_NAME} (${VOLT_BALL_DAMAGE} dmg; ${VOLT_BALL_SOS_DAMAGE} dmg during Speed of Sound). Grounded/planted abilities (Mud Puddles, grounded Tangled Yarn Patches, planted Sacred Swords) and unblockable attacks (God's Hand) do not set it off and still hit. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink (${QUICK_STEP_SOS_COOLDOWN_SEC}s during Speed of Sound)`}>🌩️ ARMED</Badge>);
   if (fighter.sosAllyQuickStepActive) {
     items.push(
       <Badge
@@ -158,7 +158,7 @@ function StatusBadges({ fighter, align }: { fighter: FighterHud; align: 'start' 
             ? 'bg-cyan-300/95 text-slate-950 ring-1 ring-yellow-300/90'
             : 'bg-cyan-800/85 text-cyan-100 ring-1 ring-cyan-300/60'
         }
-        title={`Quick Step Buff (from Fastboy's Speed of Sound): Auto-blinks ${QUICK_STEP_DODGE_DIST} units away from incoming dodgeable attacks every ${QUICK_STEP_SOS_COOLDOWN_SEC}s and fires a ${VOLT_BALL_SOS_DAMAGE}-dmg ${QUICK_STEP_SHOT_NAME}. Your W skill stays untouched — no shockwave or cramp.`}
+        title={`Quick Step Buff (from Fastboy's Speed of Sound): Auto-blinks ${QUICK_STEP_DODGE_DIST} units away from incoming dodgeable attacks every ${QUICK_STEP_SOS_COOLDOWN_SEC}s and fires a ${VOLT_BALL_SOS_DAMAGE}-dmg ${QUICK_STEP_SHOT_NAME}. Grounded/planted abilities (Mud Puddles, grounded Tangled Yarn Patches, planted Sacred Swords) do not set it off. Your W skill stays untouched — no shockwave or cramp.`}
       >
         {fighter.sosAllyQuickStepCooldown <= 0.01 ? '⚡ STEP READY' : `⚡ STEP ${fighter.sosAllyQuickStepCooldown.toFixed(1)}s`}
       </Badge>,
@@ -698,7 +698,7 @@ function SkillCluster({
               ? 'border-yellow-300/85 bg-cyan-950/90 text-cyan-100 shadow-[0_0_12px_rgba(56,189,248,0.55)]'
               : 'border-sky-400/50 bg-slate-950/85 text-sky-200'
           }`}
-          title={`Quick Step Buff from Fastboy's Speed of Sound: auto-blinks ${QUICK_STEP_DODGE_DIST} units out of incoming dodgeable attacks every ${QUICK_STEP_SOS_COOLDOWN_SEC}s and fires a ${VOLT_BALL_SOS_DAMAGE}-dmg ${QUICK_STEP_SHOT_NAME}. Your own W stays yours (no shockwave or cramp).`}
+          title={`Quick Step Buff from Fastboy's Speed of Sound: auto-blinks ${QUICK_STEP_DODGE_DIST} units out of incoming dodgeable attacks every ${QUICK_STEP_SOS_COOLDOWN_SEC}s and fires a ${VOLT_BALL_SOS_DAMAGE}-dmg ${QUICK_STEP_SHOT_NAME}. Grounded/planted abilities (Mud Puddles, grounded Tangled Yarn Patches, planted Sacred Swords) do not set it off. Your own W stays yours (no shockwave or cramp).`}
         >
           <span aria-hidden="true">⚡</span>
           <span>

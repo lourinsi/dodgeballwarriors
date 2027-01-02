@@ -7,9 +7,16 @@ import {
   type Group,
   type Mesh,
   type MeshBasicMaterial,
+  type MeshPhysicalMaterial,
   type MeshStandardMaterial,
 } from 'three';
 import { getTeamPalette } from '../engine/constants';
+import {
+  boneWallInkBaseMetrics,
+  boneWallInkStainMetrics,
+  inkStackFraction,
+  WALL_INK_STAINS,
+} from './inkVisuals';
 import {
   BONE_WALL_MAX_PER_TEAM,
   SKELETON_MAX_PER_TEAM,
@@ -92,17 +99,13 @@ const WALL_BONE_XS = [-1.0, -0.5, 0, 0.5, 1.0] as const;
 const WALL_BONE_HEIGHTS = [0.96, 1.12, 1.2, 1.1, 0.98] as const;
 const WALL_CRUMBLE_SHARDS = 7;
 const WALL_CRUMBLE_SEC = 0.55;
-/** Where Ink globs stick on a Bone Wall's bones ([x, y]), in the order they show up (render only) */
-const WALL_INK_BLOBS: readonly (readonly [number, number])[] = [
-  [0.08, 0.78],
-  [-0.52, 0.5],
-  [0.55, 0.62],
-  [-0.95, 0.72],
-  [0.98, 0.42],
-  [-0.12, 0.34],
+/** Slow glossy drips sliding down an inked Bone Wall (visible from 3+ stacks) */
+const WALL_INK_DRIPS: readonly (readonly [number, number])[] = [
+  [-0.5, 0.78],
+  [0.04, 0.86],
+  [0.52, 0.74],
+  [-0.98, 0.72],
 ];
-/** Ink stacks per extra glob shown (all of them by INK_MAX_STACKS) */
-const WALL_INK_STACKS_PER_BLOB = 10 / WALL_INK_BLOBS.length;
 const SKULL_REVIVE_SEC = 0.52;
 /** Scratch pose for a bouncing skull's arc (skullArcPose), reused every frame */
 const skullArc: SkullArcPose = { p: 0, dx: 0, dz: 0, lift: 0 };
@@ -221,8 +224,13 @@ interface BoneWallRefs {
   root: Group | null;
   liveGroup: Group | null;
   fireGroup: Group | null;
-  /** Ink globs stuck on the bones, one more showing as its Ink stacks grow */
+  /** Ink stains stuck on the bones, growing larger and glossier with each Ink stack (1..INK_MAX_STACKS) */
   inkBlobs: (Mesh | null)[];
+  inkBlobMats: (MeshPhysicalMaterial | null)[];
+  inkBlobPops: number[];
+  inkBasePuddle: Mesh | null;
+  inkBaseMat: MeshBasicMaterial | null;
+  inkDrips: (Mesh | null)[];
   bones: (Group | null)[];
   topCaps: (Group | null)[];
   cracks: (Group | null)[];
@@ -333,7 +341,12 @@ function emptyWallRefs(): BoneWallRefs {
     root: null,
     liveGroup: null,
     fireGroup: null,
-    inkBlobs: Array.from({ length: WALL_INK_BLOBS.length }, () => null),
+    inkBlobs: Array.from({ length: WALL_INK_STAINS.length }, () => null),
+    inkBlobMats: Array.from({ length: WALL_INK_STAINS.length }, () => null),
+    inkBlobPops: new Array<number>(WALL_INK_STAINS.length).fill(0),
+    inkBasePuddle: null,
+    inkBaseMat: null,
+    inkDrips: Array.from({ length: WALL_INK_DRIPS.length }, () => null),
     bones: [],
     topCaps: [],
     cracks: [],
@@ -1204,10 +1217,54 @@ export function SkellyLayer({
         r.liveGroup.position.x = shudder;
         r.liveGroup.scale.set(1, Math.max(0.05, pop), 1);
       }
-      // Ink splashed on it: one more glob of ink on the bones as the stacks grow
-      for (let bi = 0; bi < r.inkBlobs.length; bi++) {
+      // Ink splashed on the Bone Wall: every stain grows larger and glossier with each stack
+      const wallInk = wall.active ? wall.inkStacks : 0;
+      const wallInkFrac = inkStackFraction(wallInk);
+      for (let bi = 0; bi < WALL_INK_STAINS.length; bi++) {
         const blob = r.inkBlobs[bi];
-        if (blob) blob.visible = wall.inkStacks > bi * WALL_INK_STACKS_PER_BLOB;
+        const bMat = r.inkBlobMats[bi];
+        if (!blob) continue;
+        const sm = boneWallInkStainMetrics(wallInk, bi);
+        if (!sm.visible) {
+          blob.visible = false;
+          r.inkBlobPops[bi] = 0;
+          continue;
+        }
+        r.inkBlobPops[bi] = Math.min(1, r.inkBlobPops[bi] + dt * 7.5);
+        const p = r.inkBlobPops[bi];
+        const blobPop = p < 1 ? 0.35 + p * (0.65 + Math.sin(p * Math.PI) * 0.25) : 1;
+        const stain = WALL_INK_STAINS[bi];
+        blob.visible = true;
+        blob.scale.set(
+          stain[4] * sm.scaleX * blobPop,
+          stain[5] * sm.scaleY * blobPop,
+          stain[6] * sm.scaleZ * blobPop,
+        );
+        if (bMat) bMat.emissiveIntensity = sm.emissiveIntensity;
+      }
+      const baseMetrics = boneWallInkBaseMetrics(wallInk);
+      if (r.inkBasePuddle && r.inkBaseMat) {
+        r.inkBasePuddle.visible = baseMetrics.visible;
+        if (baseMetrics.visible) {
+          r.inkBasePuddle.scale.set(baseMetrics.scaleX, baseMetrics.scaleZ, 1);
+          r.inkBaseMat.opacity = baseMetrics.opacity;
+        }
+      }
+      for (let di = 0; di < WALL_INK_DRIPS.length; di++) {
+        const drip = r.inkDrips[di];
+        if (!drip) continue;
+        if (di >= baseMetrics.dripCount) {
+          drip.visible = false;
+          continue;
+        }
+        const [dx, dy] = WALL_INK_DRIPS[di];
+        const curveZ = (0.22 - (Math.abs(dx) / 1.0) * 0.16) * (wall.ownerTeam === 0 ? -1 : 1);
+        const speed = lessAnim ? 0.32 : 0.56 + (di % 2) * 0.16 + wallInkFrac * 0.22;
+        const dp = (t * speed + di * 0.29) % 1;
+        const ds = (0.028 + wallInkFrac * 0.018) * (1 - dp * 0.5);
+        drip.visible = true;
+        drip.position.set(dx, dy - dp * dp * 0.44, curveZ + (wall.ownerTeam === 0 ? -0.11 : 0.11));
+        drip.scale.set(ds, ds * (1.4 + dp * 0.8), ds);
       }
       for (let b = 0; b < WALL_BONE_XS.length; b++) {
         const bone = r.bones[b];
@@ -1698,22 +1755,73 @@ export function SkellyLayer({
                 ))}
               </group>
 
-              {/* Ink globs (Hentopius Ink): glossy purple-black blobs wrapped round the bones, one per few stacks */}
-              {WALL_INK_BLOBS.map(([x, y], bi) => (
-                <mesh
-                  key={`ink-${bi}`}
+              {/* Base wet ink puddle & slow drips on inked Bone Walls */}
+              <mesh
+                ref={(el) => {
+                  wallRefs.current[slot].inkBasePuddle = el;
+                }}
+                position={[0, 0.025, 0]}
+                rotation={[-Math.PI / 2, 0, 0]}
+                visible={false}
+              >
+                <circleGeometry args={[1.05, 28]} />
+                <meshBasicMaterial
                   ref={(el) => {
-                    wallRefs.current[slot].inkBlobs[bi] = el;
+                    wallRefs.current[slot].inkBaseMat = el;
                   }}
-                  position={[x, y, 0]}
-                  rotation={[0, 0, bi * 0.9]}
-                  scale={[1.25, 0.8, 1.7]}
+                  color="#3b0764"
+                  transparent
+                  opacity={0}
+                  depthWrite={false}
+                />
+              </mesh>
+              {WALL_INK_DRIPS.map((_, di) => (
+                <mesh
+                  key={`ink-drip-${di}`}
+                  ref={(el) => {
+                    wallRefs.current[slot].inkDrips[di] = el;
+                  }}
                   visible={false}
                 >
-                  <sphereGeometry args={[0.13, 10, 8]} />
-                  <meshPhysicalMaterial color="#2a0f3d" emissive="#3b0764" emissiveIntensity={0.3} roughness={0.12} clearcoat={1} />
+                  <sphereGeometry args={[1, 8, 6]} />
+                  <meshPhysicalMaterial
+                    color="#2a0f3d"
+                    emissive="#6b21a8"
+                    emissiveIntensity={0.42}
+                    roughness={0.1}
+                    clearcoat={1}
+                  />
                 </mesh>
               ))}
+
+              {/* Ink stains (Hentopius Ink): glossy purple-black decals scaling larger with each stack (1..INK_MAX_STACKS) */}
+              {WALL_INK_STAINS.map(([x, y, zOff, rotZ], bi) => {
+                const curveZ = (0.22 - (Math.abs(x) / 1.0) * 0.16) * (team === 0 ? -1 : 1);
+                return (
+                  <mesh
+                    key={`ink-${bi}`}
+                    ref={(el) => {
+                      wallRefs.current[slot].inkBlobs[bi] = el;
+                    }}
+                    position={[x, y, curveZ + zOff * (team === 0 ? -1 : 1)]}
+                    rotation={[0, 0, rotZ]}
+                    visible={false}
+                  >
+                    <sphereGeometry args={[1, 10, 8]} />
+                    <meshPhysicalMaterial
+                      ref={(el) => {
+                        wallRefs.current[slot].inkBlobMats[bi] = el;
+                      }}
+                      color="#2a0f3d"
+                      emissive="#6b21a8"
+                      emissiveIntensity={0.32}
+                      roughness={0.12}
+                      clearcoat={1}
+                      clearcoatRoughness={0.08}
+                    />
+                  </mesh>
+                );
+              })}
 
               {/* Row of 5 thick vertical cartoon femur/rib bones */}
               {WALL_BONE_XS.map((bx, bi) => {

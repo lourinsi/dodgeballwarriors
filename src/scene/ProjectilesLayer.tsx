@@ -88,6 +88,8 @@ const FLARE_BURN = new Color('#ff6a00');
 const FLARE_BURN_HOT = new Color('#fff1a8');
 const SMOKE_LIGHT = new Color('#78716c');
 const SMOKE_DARK = new Color('#3f3a36');
+const INK_IMPACT_COLOR = new Color('#7e22ce');
+const INK_IMPACT_EMISSIVE = new Color('#d946ef');
 /** Fastboy's Volt Ball trails gold and white-hot instead of his team colors */
 const VOLT_TRAIL_GOLD = new Color('#facc15');
 const VOLT_TRAIL_HOT = new Color('#fef9c3');
@@ -1200,13 +1202,18 @@ export function ProjectilesLayer({
         continue;
       }
       const progress = 1 - imp.timer / imp.maxTimer;
-      const scale = 0.45 + progress * 1.5;
+      const scale = (0.45 + progress * 1.5) * (imp.isInk ? 1.2 : 1);
       mesh.visible = true;
       mesh.position.set(imp.x, 0.04, imp.z);
       mesh.scale.set(scale, scale, 1);
-      const tc = teamColors[imp.team];
-      mat.color.copy(tc.light);
-      mat.emissive.copy(tc.glow);
+      if (imp.isInk) {
+        mat.color.copy(INK_IMPACT_COLOR);
+        mat.emissive.copy(INK_IMPACT_EMISSIVE);
+      } else {
+        const tc = teamColors[imp.team];
+        mat.color.copy(tc.light);
+        mat.emissive.copy(tc.glow);
+      }
       mat.opacity = Math.max(0, (1 - progress) * 0.85);
     }
   });

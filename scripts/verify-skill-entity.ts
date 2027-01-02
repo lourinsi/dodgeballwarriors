@@ -235,6 +235,7 @@ import {
   verifyTeamWitchRitual,
 } from './verify-team-play';
 import {
+  INK_MAX_STACKS,
   TENTACLE_BLOCK_KNOCKBACK,
   TENTACLE_DEFLECT_SPEED_MULT,
   TENTACLE_SLAP_DAMAGE,
@@ -308,6 +309,20 @@ import {
   WAVE_POOL,
   ZAP_POOL,
 } from '../src/scene/quickStepWaveVisuals';
+import {
+  boneWallInkBaseMetrics,
+  boneWallInkStainMetrics,
+  clearInkHits,
+  consumeInkHit,
+  INK_SLOW_CAP_STACKS,
+  inkBlotchScale,
+  inkBodySheen,
+  inkCoatShellMetrics,
+  inkGroundPuddleMetrics,
+  inkSplatterBurstMetrics,
+  notifyInkHit,
+  shouldEmitInkFootTrail,
+} from '../src/scene/inkVisuals';
 
 interface TestResult {
   name: string;
@@ -11471,6 +11486,180 @@ function verifyGodsHandAi(): string {
 /** Share of the casts of verifyGodsHandAi the trained networks get out from under at Perfect, at the least */
 const GODS_HAND_NETWORK_DODGES = 0.9;
 
+function verifyHentopiusInkVisuals(): string {
+  // 1. Pure scaling curves grow strictly across 1..INK_MAX_STACKS
+  assert.equal(INK_SLOW_CAP_STACKS, 3, 'Ink slow cap reached at 3 stacks');
+  assert.equal(inkBlotchScale(0, 0).visible, false, '0 stacks hides blotches');
+  assert.equal(inkGroundPuddleMetrics(0).visible, false, '0 stacks hides puddle');
+  assert.equal(inkCoatShellMetrics(0).visible, false, '0 stacks hides coat shell');
+  assert.equal(boneWallInkStainMetrics(0, 0).visible, false, '0 stacks hides Bone Wall stain');
+  assert.equal(boneWallInkBaseMetrics(0).visible, false, '0 stacks hides Bone Wall puddle');
+
+  let prevBlotchX = 0;
+  let prevBlotchZ = 0;
+  let prevPuddle = 0;
+  let prevBurst = 0;
+  let prevWallStain = 0;
+  let prevWallBase = 0;
+  let prevSheen = 0;
+  for (let s = 1; s <= INK_MAX_STACKS; s++) {
+    const b = inkBlotchScale(s, 0);
+    assert.equal(b.visible, true);
+    assert.ok(b.scaleX > prevBlotchX, `Blotch radius grows at stack ${s}`);
+    assert.ok(b.scaleZ > prevBlotchZ, `Blotch thickness grows at stack ${s}`);
+    prevBlotchX = b.scaleX;
+    prevBlotchZ = b.scaleZ;
+
+    const g = inkGroundPuddleMetrics(s, 1, false);
+    assert.equal(g.visible, true);
+    assert.ok(g.radiusScale > prevPuddle, `Ground puddle grows at stack ${s}`);
+    assert.equal(g.ringVisible, s >= INK_SLOW_CAP_STACKS, `Slow-cap ring visibility at stack ${s}`);
+    if (s === INK_SLOW_CAP_STACKS) {
+      assert.ok(g.radiusScale - prevPuddle >= 0.25, 'Ground puddle expands noticeably at slow cap (3 stacks)');
+    }
+    prevPuddle = g.radiusScale;
+
+    const burst = inkSplatterBurstMetrics(s, false);
+    assert.ok(burst.ringEndScale > prevBurst, `Splatter ring scales up at stack ${s}`);
+    prevBurst = burst.ringEndScale;
+
+    const ws = boneWallInkStainMetrics(s, 0);
+    assert.equal(ws.visible, true);
+    assert.ok(ws.scaleX > prevWallStain, `Bone Wall stain grows at stack ${s}`);
+    prevWallStain = ws.scaleX;
+
+    const wb = boneWallInkBaseMetrics(s);
+    assert.ok(wb.scaleX > prevWallBase, `Bone Wall base puddle grows at stack ${s}`);
+    prevWallBase = wb.scaleX;
+
+    const sh = inkBodySheen(s, 0.5, true);
+    assert.ok(sh.emissiveIntensity > prevSheen, `Body sheen intensifies at stack ${s}`);
+    if (s <= 5) {
+      assert.equal(sh.vaporCount, 0, `No vapor below 6 stacks (stack ${s})`);
+      assert.equal(sh.bubbleCount, 0, `No bubbles below 6 stacks (stack ${s})`);
+    } else {
+      assert.ok(sh.vaporCount >= 2, `Vapor active at high stack ${s}`);
+      assert.ok(sh.bubbleCount >= 1, `Bubbles active at high stack ${s}`);
+      assert.ok(sh.rimOpacity > 0, `Magenta rim active at high stack ${s}`);
+    }
+    prevSheen = sh.emissiveIntensity;
+  }
+
+  // Coat shell expands smoothly across 3..10
+  assert.ok(inkCoatShellMetrics(10).opacity > inkCoatShellMetrics(6).opacity);
+  assert.ok(inkCoatShellMetrics(6).opacity > inkCoatShellMetrics(3).opacity);
+
+  // 2. Boar Rage pauses foot-smudge trail & hides slow-cap rim ring while keeping body blotches
+  const boarSim = new GameSimulation(['hentopius', 'boar']);
+  boarSim.reset(['hentopius', 'boar'], 'playing', 'classic');
+  const boar = boarSim.getState().fighters[1];
+  boar.inkStacks = 6;
+  boar.y = 0;
+  assert.equal(shouldEmitInkFootTrail(boar), true, 'Ink foot trail active normally');
+  boar.boarRageTimer = 2;
+  assert.equal(shouldEmitInkFootTrail(boar), false, 'Ink foot trail paused during Boar Rage');
+  assert.equal(inkGroundPuddleMetrics(boar.inkStacks, 1, true).ringVisible, false, 'Slow ring hidden during Rage');
+  assert.equal(inkBlotchScale(boar.inkStacks, 0).visible, true, 'Body blotches remain during Rage');
+  boar.boarRageTimer = 0;
+  boar.boarDashingMid = false;
+  boar.boarDashingHome = false;
+  assert.equal(shouldEmitInkFootTrail(boar), true, 'Ink foot trail resumes after Boar Rage');
+
+  // 3. Flash bridge notify/consume/clear
+  notifyInkHit(boarSim, 1);
+  assert.equal(consumeInkHit(boarSim, 1), true);
+  assert.equal(consumeInkHit(boarSim, 1), false);
+  notifyInkHit(boarSim, 0);
+  clearInkHits(boarSim);
+  assert.equal(consumeInkHit(boarSim, 0), false);
+
+  // 4. Simulation integration: 1v1 targetSlot + isInk impact + reflected self-hit + reset
+  {
+    const sim = new GameSimulation(['hentopius', 'demzo']);
+    sim.reset(['hentopius', 'demzo'], 'playing', 'classic');
+    const [hen, demzo] = sim.getState().fighters;
+    hen.x = 0;
+    demzo.x = 0;
+    const glob = sim.spawnInkGlob(hen);
+    let sawInkImpact = false;
+    const events = stepIdle(sim, 180, () => {
+      if (sim.getState().impacts.some((imp) => imp.isInk === true)) sawInkImpact = true;
+      return !sim.getState().projectiles.includes(glob);
+    });
+    const stacks = eventsOfType(events, 'ink_stack');
+    assert.equal(stacks.length, 1);
+    assert.equal(stacks[0].targetSlot, 1);
+    assert.equal(sawInkImpact, true, 'ImpactEffectState flagged with isInk');
+
+    // Reflected glob hitting Hentopius himself
+    const selfGlob = sim.spawnInkGlob(hen);
+    selfGlob.ownerTeam = 1;
+    selfGlob.ownerSlot = 1;
+    selfGlob.z = hen.z - 1.2;
+    selfGlob.vz = Math.abs(selfGlob.vz);
+    selfGlob.vx = 0;
+    const selfEvents = stepIdle(sim, 60, () => !sim.getState().projectiles.includes(selfGlob));
+    const selfStacks = eventsOfType(selfEvents, 'ink_stack');
+    assert.equal(selfStacks.length, 1);
+    assert.equal(selfStacks[0].targetSlot, 0, 'Reflected ink reports Hentopius slot');
+    assert.equal(hen.inkStacks, 1);
+
+    sim.reset(['hentopius', 'demzo'], 'playing', 'classic');
+    assert.equal(sim.getState().fighters[0].inkStacks, 0, 'Reset clears Hentopius ink');
+    assert.equal(sim.getState().fighters[1].inkStacks, 0, 'Reset clears enemy ink');
+  }
+
+  // 5. 2v2 exact targetSlot & Bone Wall ink_splat (surviving + breaking)
+  {
+    const sim = new GameSimulation(['hentopius', 'skelly_belly', 'boar', 'demzo']);
+    sim.reset(['hentopius', 'skelly_belly', 'boar', 'demzo'], 'playing', 'classic');
+    const [hen, skelly, boar, demzo] = sim.getState().fighters;
+    skelly.x = -5;
+    boar.x = -5;
+    hen.x = 2.5;
+    demzo.x = 2.5;
+    const glob = sim.spawnInkGlob(hen);
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 220; i++) {
+      sim.stepWithInputs([IDLE, IDLE, IDLE, IDLE], SIMULATION_STEP_SEC);
+      events.push(...sim.drainEvents());
+      if (!sim.getState().projectiles.includes(glob)) break;
+    }
+    const hitEvent = eventsOfType(events, 'ink_stack');
+    assert.equal(hitEvent.length, 1);
+    assert.equal(hitEvent[0].targetSlot, 3, '2v2 ink_stack reports exact teammate slot 3');
+
+    // Bone Wall surviving + breaking ink_splat
+    const wSim = new GameSimulation(['skelly_belly', 'hentopius']);
+    wSim.reset(['skelly_belly', 'hentopius'], 'playing', 'classic');
+    const [wSkelly, wHen] = wSim.getState().fighters;
+    wSkelly.x = 0;
+    wHen.x = 0;
+    assert.equal(wSim.summonBoneWall(wSkelly), true);
+    const wall = wSim.getState().boneWalls.find((w) => w.active && w.ownerTeam === 0);
+    assert.ok(wall, 'Bone Wall spawned');
+    wall.hitsLeft = 2;
+    wall.maxHits = 2;
+    const g1 = wSim.spawnInkGlob(wHen);
+    const e1 = stepIdle(wSim, 240, () => !wSim.getState().projectiles.includes(g1));
+    const s1 = eventsOfType(e1, 'ink_splat');
+    assert.equal(s1.length, 1);
+    assert.equal(s1[0].targetKind, 'wall');
+    assert.equal(s1[0].stacks, 1);
+    assert.equal(wall.inkStacks, 1);
+
+    const g2 = wSim.spawnInkGlob(wHen);
+    const e2 = stepIdle(wSim, 240, () => !wSim.getState().projectiles.includes(g2));
+    const s2 = eventsOfType(e2, 'ink_splat');
+    assert.equal(s2.length, 1);
+    assert.equal(s2[0].targetKind, 'wall');
+    assert.equal(s2[0].stacks, 2, 'Breaking hit still reports pre-reset stack count for splash size');
+    assert.equal(wSkelly.inkStacks, 0);
+  }
+
+  return 'curves monotonic 1..10, slow-cap jump, Rage pauses trail, 1v1/2v2/reflect/wall events & reset verified';
+}
+
 export async function main(): Promise<number> {
   console.log('\n  DODGEBALL WARRIORS · SKILL ENTITY VERIFICATION SUITE\n');
   // The Requiem and God's Hand AI suites play the trained networks too
@@ -11735,6 +11924,7 @@ export async function main(): Promise<number> {
     runTest('Input: taps, held keys, browser shortcuts, touch with keyboard; Back closes popovers; rematch reset', () => taps);
     const online = await verifyOnlineMatches();
     runTest('Online: two whole sessions over a link losing 30% of its messages (room, match, rematch, select, leaving)', () => online);
+    runTest('Hentopius Ink VFX: per-stack growth 1..10, slow-cap ring, Rage trail pause, 1v1/2v2/reflect/wall ink events & reset', verifyHentopiusInkVisuals);
 
     console.log(`\n  ALL ${results.length}/${results.length} VERIFICATION SUITES PASSED.\n`);
     return 0;

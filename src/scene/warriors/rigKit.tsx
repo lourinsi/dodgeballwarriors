@@ -24,12 +24,21 @@ import type { GameSimulation } from '../../engine/simulation';
 import type { FighterId, FighterState, GameState, Team } from '../../engine/types';
 import { isSlowed } from '../../engine/movement';
 import { showsUltReady } from '../../engine/ultReady';
+import { boarSizeMult } from '../../engine/warriors/boar';
 import { siphonScale } from '../../engine/warriors/demzo';
 import { STANDARD_TAUNT_DURATION_SEC } from '../../engine/warriors/standardKit';
 import { gameSettings } from '../../game/settings';
+import { INK_IMPACT_FLASH_SEC, consumeInkHit, inkBodySheen } from '../inkVisuals';
+import { matchRestarted } from '../matchRestart';
 import { STAGE_TOP_Y, stagePose, turntable } from '../turntable';
 import { AllyStepAuraContext } from './allyStepAura';
 import { QuickStepAuraFx, type QuickStepAuraHandle } from './QuickStepAuraFx';
+import {
+  WarriorInkBodyFx,
+  WarriorInkGroundFx,
+  type WarriorInkBodyHandle,
+  type WarriorInkGroundHandle,
+} from './WarriorInkFx';
 
 /**
  * Animated joints every warrior rig exposes to the shared WarriorShell.
@@ -211,6 +220,11 @@ interface FlashEntry {
 }
 
 const FLASH_COLOR = new Color('#ffffff');
+const INK_FLASH_EMISSIVE = new Color('#d946ef');
+const INK_FLASH_TINT = new Color('#3b0764');
+const INK_SHEEN_DARK = new Color('#581c87');
+const INK_SHEEN_MAGENTA = new Color('#d946ef');
+const INK_BODY_TINT = new Color('#240a38');
 const YARN_SLOW_TINT = new Color('#c084fc');
 const MUD_SLOW_TINT = new Color('#6b4423');
 const LANDING_SQUASH_SEC = 0.18;
@@ -267,6 +281,8 @@ export function WarriorShell({
   const slowRef = useRef<Group>(null);
   const burnRef = useRef<Group>(null);
   const sosAllyStepAuraRef = useRef<QuickStepAuraHandle | null>(null);
+  const inkBodyFxRef = useRef<WarriorInkBodyHandle | null>(null);
+  const inkGroundFxRef = useRef<WarriorInkGroundHandle | null>(null);
   const allyStepAura = useContext(AllyStepAuraContext);
   const ultFloorRef = useRef<Group>(null);
   const ultPulseMatRef = useRef<MeshBasicMaterial>(null);
@@ -285,6 +301,12 @@ export function WarriorShell({
   const baseRef = useRef(new Map<Object3D, BaseTransform>());
   const flashRef = useRef<FlashEntry[]>([]);
   const flashingRef = useRef(false);
+  const inkFlashRef = useRef(0);
+  const prevInkStacksRef = useRef(0);
+  const inkBodyScaleRef = useRef(1);
+  const inkMatDirtyRef = useRef(false);
+  const inkSheenWorkRef = useRef(new Color());
+  const lastTickRef = useRef(0);
   const hoverBlendRef = useRef(0);
   const hoverBallBaseRef = useRef<{ x: number; y: number; z: number } | null>(null);
   // Per-fighter phase offset so mirror-match idles don't move in lockstep
@@ -327,7 +349,8 @@ export function WarriorShell({
 
     const seen = new Set<MeshStandardMaterial>();
     const entries: FlashEntry[] = [];
-    bodyPivotRef.current?.traverse((obj) => {
+    const collectFlashMaterials = (obj: Object3D) => {
+      if (obj.userData?.skipHitFlash === true) return;
       const mat = (obj as Mesh).material;
       const mats = Array.isArray(mat) ? mat : mat ? [mat] : [];
       for (const m of mats) {
@@ -341,7 +364,11 @@ export function WarriorShell({
           });
         }
       }
-    });
+      for (let i = 0; i < obj.children.length; i++) {
+        collectFlashMaterials(obj.children[i]);
+      }
+    };
+    if (bodyPivotRef.current) collectFlashMaterials(bodyPivotRef.current);
     flashRef.current = entries;
 
     // Signal parts: remember each material's resting color / glow to blend from
@@ -428,6 +455,35 @@ export function WarriorShell({
     const isStunned = fighter.statuses.stunned > 0 && !isKo;
     const slowedOnly = !isStunned && isSlowed(fighter) && !isKo;
     const scaleY = fighter.warriorId === 'demzo' ? siphonScale(fighter.siphonStacks) : 1;
+    const lessAnim = gameSettings.getSnapshot().lessAnimation;
+    const restarted =
+      matchRestarted(lastTickRef.current, state.tick) ||
+      (state.tick === 0 && lastTickRef.current > 0) ||
+      (fighter.inkStacks === 0 && state.tick <= 1 && prevInkStacksRef.current > 0);
+    lastTickRef.current = state.tick;
+    if (restarted) {
+      inkFlashRef.current = 0;
+      prevInkStacksRef.current = fighter.inkStacks;
+    }
+    const targetBodyScale =
+      fighter.warriorId === 'boar'
+        ? isKo
+          ? 1
+          : boarSizeMult(fighter)
+        : scaleY;
+    inkBodyScaleRef.current += (targetBodyScale - inkBodyScaleRef.current) * Math.min(1, delta * 8);
+    if (
+      consumeInkHit(simulation, slot) ||
+      fighter.inkStacks > prevInkStacksRef.current
+    ) {
+      if (!isKo && stageBlend <= 0.05) {
+        inkFlashRef.current = INK_IMPACT_FLASH_SEC;
+      }
+    }
+    prevInkStacksRef.current = fighter.inkStacks;
+    if (inkFlashRef.current > 0) {
+      inkFlashRef.current = Math.max(0, inkFlashRef.current - delta);
+    }
 
     const stun = stunRef.current;
     if (stun) {
@@ -727,29 +783,58 @@ export function WarriorShell({
     if (refs.faceHurt.current) refs.faceHurt.current.visible = (hurt || isStunned) && !isKo;
     if (refs.faceKo.current) refs.faceKo.current.visible = isKo;
 
-    // ---- Hit flash across every lit material ----
-    if (hurt) {
+    // ---- Hit flash & under-the-ink sheen across every lit material ----
+    const inkFlashActive = inkFlashRef.current > 0 && !isKo && stageBlend <= 0.05;
+    const showInkSheen = !isKo && stageBlend <= 0.05 && fighter.inkStacks > 0;
+    const inkSheen = showInkSheen ? inkBodySheen(fighter.inkStacks, t, lessAnim) : null;
+
+    if (inkFlashActive) {
+      const k = Math.min(1, inkFlashRef.current / INK_IMPACT_FLASH_SEC);
+      for (const e of flashRef.current) {
+        e.material.emissive.copy(e.baseEmissive).lerp(INK_FLASH_EMISSIVE, 0.92 * k);
+        e.material.emissiveIntensity = e.baseIntensity + (1.35 - e.baseIntensity) * k;
+      }
+      flashingRef.current = true;
+      inkMatDirtyRef.current = true;
+    } else if (hurt) {
       const k = Math.min(1, fighter.hitFlashTimer / 0.12);
       for (const e of flashRef.current) {
         e.material.emissive.copy(FLASH_COLOR);
         e.material.emissiveIntensity = 0.85 * k;
       }
       flashingRef.current = true;
-    } else if (flashingRef.current) {
+    } else if (inkSheen) {
+      const sheenColor = inkSheenWorkRef.current.copy(INK_SHEEN_DARK).lerp(INK_SHEEN_MAGENTA, inkSheen.magentaShift);
+      for (const e of flashRef.current) {
+        e.material.emissive.copy(e.baseEmissive).lerp(sheenColor, inkSheen.emissiveMix);
+        e.material.emissiveIntensity = Math.max(e.baseIntensity, inkSheen.emissiveIntensity);
+      }
+      flashingRef.current = false;
+      inkMatDirtyRef.current = true;
+    } else if (flashingRef.current || inkMatDirtyRef.current) {
       for (const e of flashRef.current) {
         e.material.emissive.copy(e.baseEmissive);
         e.material.emissiveIntensity = e.baseIntensity;
       }
       flashingRef.current = false;
+      inkMatDirtyRef.current = false;
     }
 
     const yarnTint = fighter.yarnTangled && isSlowed(fighter);
     const mudTint = fighter.inMudPuddle && isSlowed(fighter);
+    const inkFlashTintK = inkFlashActive ? Math.min(1, inkFlashRef.current / INK_IMPACT_FLASH_SEC) * 0.34 : 0;
     for (const e of flashRef.current) {
       e.material.color.copy(e.baseColor);
+      if (inkSheen) e.material.color.lerp(INK_BODY_TINT, inkSheen.colorTintMix);
+      if (inkFlashTintK > 0) e.material.color.lerp(INK_FLASH_TINT, inkFlashTintK);
       if (yarnTint) e.material.color.lerp(YARN_SLOW_TINT, 0.14);
       if (mudTint) e.material.color.lerp(MUD_SLOW_TINT, 0.22);
     }
+
+    // ---- Step stack-scaling body & ground ink visual effects ----
+    const hideInk = stageBlend > 0.05;
+    inkBodyFxRef.current?.step(fighter, inkBodyScaleRef.current, isKo, hideInk, t, delta, lessAnim, restarted);
+    inkGroundFxRef.current?.step(fighter, inkBodyScaleRef.current, isKo, hideInk, t, delta, lessAnim, restarted);
 
     // ---- Ultimate ready: glowing parts, floor ring + rune ring, motes, halo ----
     if (ultSignal) {
@@ -816,8 +901,8 @@ export function WarriorShell({
         }
       }
 
-      // Signal parts (the hit flash owns the emissive while it plays)
-      if (!hurt && (amt > 0 || ultGlowAppliedRef.current)) {
+      // Signal parts (the hit flash and ink impact flash own the emissive while they play)
+      if (!hurt && inkFlashRef.current <= 0 && (amt > 0 || ultGlowAppliedRef.current)) {
         ultTint.current.set(ultSignal.tint ?? ultSignal.glow);
         ultGlow.current.set(ultSignal.glow);
         const mix = amt * (ultSignal.tintMix ?? 0);
@@ -858,6 +943,8 @@ export function WarriorShell({
         <circleGeometry args={[shadowRadius, 32]} />
         <meshBasicMaterial ref={shadowMatRef} color="#0a121c" transparent opacity={0.44} depthWrite={false} />
       </mesh>
+
+      <WarriorInkGroundFx handleRef={inkGroundFxRef} shadowRadius={shadowRadius} />
 
       <mesh position={[0, 0.026, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[shadowRadius - 0.04, shadowRadius + 0.09, 40]} />
@@ -926,6 +1013,7 @@ export function WarriorShell({
       <group ref={elevatedRef}>
         <group ref={bodyPivotRef} rotation={[0, baseRotationY, 0]}>
           {children}
+          <WarriorInkBodyFx handleRef={inkBodyFxRef} />
         </group>
         {ultSignal && (
           <group ref={ultSparksRef} visible={false}>

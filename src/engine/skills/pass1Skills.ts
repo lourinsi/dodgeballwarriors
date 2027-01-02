@@ -850,6 +850,7 @@ function freshTentacleSlapData(owner: FighterState, targetZ: number): SkillEntit
     thrustResolved: false,
     whipHit: false,
     sweepHit: false,
+    leapedMask: 0,
     blockedAt: -1,
     stopReach: -1,
     sweepStartAt: TENTACLE_WHIP_APEX_SEC,

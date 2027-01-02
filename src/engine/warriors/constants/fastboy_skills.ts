@@ -15,12 +15,14 @@ export const FASTBOY_DASH_BALL_COOLDOWN_SEC = 1.0;
  * skeleton on him goes to heaven as he blinks, and where he lands (never where he left) a lightning
  * shockwave rolls out and zaps every enemy skeleton it reaches, whoever it is after. The wave touches
  * nothing else: no warrior, ball, Bone Wall or allied skeleton.
- * Unblockable attacks (God's Hand) never set it off and still hit, unless they land on the very tick he
- * blinks: nothing touches him then. The cooldown starts the moment it goes off.
+ * Grounded/planted abilities (Mud Puddles, grounded Tangled Yarn Patches, planted Sacred Swords) and
+ * unblockable attacks (God's Hand) never set it off and still hit, unless they land on the very tick
+ * he blinks: nothing touches him then. Launching/landing ones (flying Sacred Sword, flying raging
+ * Mud Throw, landing Tangled Yarn lob) do set it off. The cooldown starts the moment it goes off.
  */
-export const QUICK_STEP_COOLDOWN_SEC = 3.5;
+export const QUICK_STEP_COOLDOWN_SEC = 4.5;
 /** W Quick Step cooldown during Active Speed of Sound (and cap on entering Active SOS, plus 2v2 ally borrowed Quick Step CD) */
-export const QUICK_STEP_SOS_COOLDOWN_SEC = 0.75;
+export const QUICK_STEP_SOS_COOLDOWN_SEC = 1;
 /** How far sideways the blink takes him (the other way when a side wall is in the way) */
 export const QUICK_STEP_DODGE_DIST = 2.0;
 /** The landing shockwave: how far from his landing spot it reaches */

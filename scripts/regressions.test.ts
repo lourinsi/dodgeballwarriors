@@ -49,8 +49,8 @@ import {
   type SkeletonSourceSlot,
   type SkullMarker,
 } from '../src/engine/types';
-import { BOAR_RAGE_MUD_RADIUS } from '../src/engine/warriors/constants/boar_skills';
-import { CAT_YARN_PATCH_HALF_WIDTH } from '../src/engine/warriors/constants/cat_skills';
+import { BOAR_MUD_PUDDLE_DURATION_SEC, BOAR_RAGE_MUD_RADIUS } from '../src/engine/warriors/constants/boar_skills';
+import { CAT_LEAP_DODGE_HEAL, CAT_YARN_PATCH_DURATION_SEC, CAT_YARN_PATCH_HALF_WIDTH } from '../src/engine/warriors/constants/cat_skills';
 import {
   DEMZO_DIGEST_SEC,
   HELLFIRE_GUARD_ABSORB,
@@ -63,12 +63,17 @@ import {
 import {
   GK_PARRY_MAX_HITS,
   GK_PARRY_SEC,
+  GK_SWORD_GROUND_SEC,
   GK_SWORD_HIT_DAMAGE,
   GK_SWORD_RADIUS,
   GK_SWORD_SPEED,
   GK_SWORD_TICK_DAMAGE,
 } from '../src/engine/warriors/constants/gods_knight_skills';
+import { gkSwordStickZ } from '../src/engine/deathmatch';
+import { quickStepDodgesShot } from '../src/engine/warriors/fastboy';
 import {
+  TENTACLE_SLAP_DAMAGE,
+  TENTACLE_SWEEP_DAMAGE,
   TENTACLE_SWEEP_HALF_WIDTH,
   TENTACLE_SWEEP_SEC,
   TENTACLE_WHIP_APEX_SEC,
@@ -1387,6 +1392,438 @@ export const SIM_REGRESSIONS: readonly Check[] = [
       assert.equal(fighterSunrayBeam(sun, gk, court.halfWidth, court).truncated, undefined, 'Sunray extends back to full length');
     },
   ],
+  [
+    'Fastboy Quick Step ignores planted abilities (Mud Puddle, Tangled Yarn Patch, planted Sacred Sword) in 1v1 and 2v2 borrowed Quick Step',
+    () => {
+      // 1. Boar Mud Puddle
+      {
+        const { sim, state, f } = rig(['fastboy', 'boar'], 'classic');
+        const [fb, boar] = f;
+        fb.x = 0;
+        boar.x = 2.0;
+        fb.quickStepArmed = true;
+        fb.wCooldown = 0;
+        state.mudPuddles.push({
+          id: state.nextEntityId++,
+          ownerTeam: 1,
+          ownerSlot: 1,
+          x: fb.x,
+          z: fb.z,
+          timer: BOAR_MUD_PUDDLE_DURATION_SEC,
+        });
+        const evs: ReturnType<typeof sim.drainEvents> = [];
+        for (let t = 0; t < 30; t++) {
+          step(sim);
+          evs.push(...sim.drainEvents());
+        }
+        assert.equal(fb.quickStepArmed, true, 'Mud Puddle leaves Quick Step armed');
+        assert.equal(fb.inMudPuddle, true, 'Mud Puddle still slows Fastboy');
+        assert.equal(evs.filter((e) => e.type === 'quick_step').length, 0, 'Mud Puddle never triggers Quick Step');
+        assert.equal(state.projectiles.filter((p) => p.visualType === 'fastboy_volt').length, 0, 'No Volt Ball from Mud Puddle');
+
+        // Flying Boar raging Mud Throw (leavesMud) still triggers Quick Step before planting
+        state.mudPuddles.length = 0;
+        const mudBall = sim.spawnProjectile(boar, {
+          radius: BOAR_RAGE_MUD_RADIUS,
+          damage: 18,
+          isUltimate: true,
+          rageMud: true,
+          leavesMud: true,
+        });
+        mudBall.x = fb.x;
+        mudBall.z = fb.z - 0.8;
+        let blinkedMud = false;
+        for (let t = 0; t < 20 && !blinkedMud; t++) {
+          step(sim);
+          if (sim.drainEvents().some((e) => e.type === 'quick_step' && e.team === 0)) blinkedMud = true;
+        }
+        assert.equal(blinkedMud, true, 'Flying Boar raging Mud Throw still triggers Quick Step');
+      }
+
+      // 2. Cat Tangled Yarn: landing lob triggers Quick Step (1v1 & 2v2 borrowed); grounded patch does NOT; W Yarnball still triggers it
+      {
+        const { sim, state, f } = rig(['fastboy', 'cat'], 'classic');
+        const [fb, cat] = f;
+        fb.x = 0;
+        cat.x = 0;
+        fb.quickStepArmed = true;
+        cat.yarnLobTimer = DT;
+        cat.yarnPatchX = fb.x;
+        cat.yarnPatchZ = fb.z;
+        step(sim);
+        const landEvs = sim.drainEvents();
+        assert.ok(cat.yarnPatchTimer > 0, 'Yarn Patch landed');
+        assert.equal(fb.quickStepArmed, false, 'Landing Yarn lob consumes armed Quick Step');
+        assert.equal(fb.yarnTangled, false, 'Landing Yarn lob does not tangle Fastboy who Quick Stepped');
+        assert.equal(landEvs.filter((e) => e.type === 'quick_step' && e.team === 0).length, 1, 'Quick Step triggers on landing Yarn lob');
+        assert.equal(state.projectiles.filter((p) => p.visualType === 'fastboy_volt').length, 1, 'Landing Yarn lob fires Volt Ball');
+      }
+      {
+        const { sim, state, f } = rig(['fastboy', 'cat'], 'classic');
+        const [fb, cat] = f;
+        fb.x = 0;
+        cat.x = 0;
+        fb.quickStepArmed = true;
+        cat.yarnPatchX = fb.x;
+        cat.yarnPatchZ = fb.z;
+        cat.yarnPatchTimer = CAT_YARN_PATCH_DURATION_SEC;
+        cat.yarnPatchBurnTimer = 0.05;
+        const hpBefore = fb.hp;
+        const burnEvs: ReturnType<typeof sim.drainEvents> = [];
+        for (let t = 0; t < 40; t++) {
+          step(sim);
+          burnEvs.push(...sim.drainEvents());
+        }
+        assert.equal(fb.yarnTangled, true, 'Grounded Yarn Patch tangles armed Fastboy');
+        assert.ok(fb.hp < hpBefore, 'Grounded Yarn Patch burns armed Fastboy');
+        assert.equal(fb.quickStepArmed, true, 'Grounded Yarn Patch leaves Quick Step armed');
+        assert.equal(burnEvs.filter((e) => e.type === 'quick_step').length, 0, 'No Quick Step from grounded Yarn Patch');
+        assert.equal(state.projectiles.filter((p) => p.visualType === 'fastboy_volt').length, 0, 'No Volt Ball from grounded Yarn Patch');
+
+        // Cat's W Yarnball projectile still triggers Quick Step
+        cat.yarnPatchTimer = 0;
+        const yarnBall = sim.spawnProjectile(cat, { offsetX: 0, visualType: 'cat_yarn', skillSlot: 'w' });
+        yarnBall.x = fb.x;
+        yarnBall.z = fb.z - 0.8;
+        let blinked = false;
+        for (let t = 0; t < 20 && !blinked; t++) {
+          step(sim);
+          if (sim.drainEvents().some((e) => e.type === 'quick_step' && e.team === 0)) blinked = true;
+        }
+        assert.equal(blinked, true, 'Flying Cat W Yarnball still triggers Quick Step');
+      }
+      {
+        const { sim, f } = rig(['fastboy', 'cat', 'witch', 'boar'], 'classic');
+        const [fb, cat, ally] = f;
+        fb.x = -3.0;
+        ally.x = 0;
+        fb.speedOfSoundTimer = 2.0;
+        ally.sosAllyQuickStepCooldown = 0;
+        cat.yarnLobTimer = DT;
+        cat.yarnPatchX = ally.x;
+        cat.yarnPatchZ = ally.z;
+        step(sim);
+        const landEvs = sim.drainEvents();
+        assert.equal(ally.yarnTangled, false, '2v2 ally dodged landing Yarn lob with borrowed Quick Step');
+        assert.ok((ally.sosAllyQuickStepCooldown ?? 0) > 0, 'Borrowed Quick Step CD consumed on landing Yarn lob');
+        assert.equal(landEvs.filter((e) => e.type === 'quick_step' && e.team === 0).length, 1, '2v2 borrowed Quick Step triggers on landing Yarn lob');
+      }
+      {
+        const { sim, f } = rig(['fastboy', 'cat', 'witch', 'boar'], 'classic');
+        const [fb, cat, ally] = f;
+        fb.x = -3.0;
+        ally.x = 0;
+        fb.speedOfSoundTimer = 2.0;
+        ally.sosAllyQuickStepCooldown = 0;
+        cat.yarnPatchX = ally.x;
+        cat.yarnPatchZ = ally.z;
+        cat.yarnPatchTimer = CAT_YARN_PATCH_DURATION_SEC;
+        cat.yarnPatchBurnTimer = 0.05;
+        const hpBefore = ally.hp;
+        const evs: ReturnType<typeof sim.drainEvents> = [];
+        for (let t = 0; t < 20; t++) {
+          step(sim);
+          evs.push(...sim.drainEvents());
+        }
+        assert.equal(ally.yarnTangled, true, '2v2 ally tangled by grounded Yarn Patch');
+        assert.ok(ally.hp < hpBefore, '2v2 ally takes grounded Yarn Patch burn damage');
+        assert.equal(ally.sosAllyQuickStepCooldown, 0, 'Borrowed Quick Step CD untouched by grounded Yarn Patch');
+        assert.equal(evs.filter((e) => e.type === 'quick_step' && e.team === 0).length, 0, 'No borrowed Quick Step on grounded Yarn Patch');
+      }
+
+      // 3. Planted Sacred Sword (`isStuckSword`) and wall-stuck sword (`stuckWallId`) in 1v1 and 2v2 borrowed Quick Step
+      {
+        const { sim, state, f } = rig(['fastboy', 'gods_knight'], 'classic');
+        const [fb, gk] = f;
+        fb.x = 0;
+        gk.x = 0;
+        fb.quickStepArmed = true;
+        const sword = sim.spawnStandardAttack(gk);
+        sword.visualType = 'gk_sword';
+        sword.isSword = true;
+        sword.isStuckSword = true;
+        sword.remainingPlants = 0;
+        sword.groundTimer = GK_SWORD_GROUND_SEC;
+        sword.pierce = true;
+        sword.tickTimer = 0;
+        sword.damage = GK_SWORD_TICK_DAMAGE;
+        sword.radius = GK_SWORD_RADIUS;
+        sword.vx = 0;
+        sword.vz = 0;
+        sword.x = fb.x;
+        sword.z = fb.z;
+        assert.equal(quickStepDodgesShot(sword), false, 'quickStepDodgesShot rejects planted sword');
+        assert.equal(sim.quickStepThreatImminent(fb), false, 'Look-ahead ignores planted sword');
+        const hpBefore = fb.hp;
+        const evs: ReturnType<typeof sim.drainEvents> = [];
+        for (let t = 0; t < 15; t++) {
+          step(sim);
+          evs.push(...sim.drainEvents());
+        }
+        assert.equal(fb.hp, hpBefore - GK_SWORD_TICK_DAMAGE, 'Planted sword deals tick damage to armed Fastboy');
+        assert.equal(fb.quickStepArmed, true, 'Planted sword leaves Quick Step armed');
+        assert.equal(evs.filter((e) => e.type === 'quick_step').length, 0, 'Planted sword never triggers Quick Step');
+        assert.equal(state.projectiles.filter((p) => p.visualType === 'fastboy_volt').length, 0, 'No Volt Ball from planted sword');
+
+        // Wall-stuck sword check
+        sword.isStuckSword = false;
+        sword.stuckWallId = 999;
+        assert.equal(quickStepDodgesShot(sword), false, 'quickStepDodgesShot rejects wall-stuck sword');
+        assert.equal(sim.quickStepThreatImminent(fb), false, 'Look-ahead ignores wall-stuck sword');
+      }
+      {
+        const { sim, f } = rig(['fastboy', 'gods_knight', 'witch', 'boar'], 'classic');
+        const [fb, gk, ally] = f;
+        fb.x = -3.0;
+        ally.x = 0;
+        fb.speedOfSoundTimer = 2.0;
+        ally.sosAllyQuickStepCooldown = 0;
+        const sword = sim.spawnStandardAttack(gk);
+        sword.visualType = 'gk_sword';
+        sword.isSword = true;
+        sword.isStuckSword = true;
+        sword.remainingPlants = 0;
+        sword.groundTimer = GK_SWORD_GROUND_SEC;
+        sword.pierce = true;
+        sword.tickTimer = 0;
+        sword.damage = GK_SWORD_TICK_DAMAGE;
+        sword.radius = GK_SWORD_RADIUS;
+        sword.vx = 0;
+        sword.vz = 0;
+        sword.x = ally.x;
+        sword.z = ally.z;
+        const hpBefore = ally.hp;
+        const evs: ReturnType<typeof sim.drainEvents> = [];
+        for (let t = 0; t < 15; t++) {
+          step(sim);
+          evs.push(...sim.drainEvents());
+        }
+        assert.equal(ally.hp, hpBefore - GK_SWORD_TICK_DAMAGE, '2v2 ally takes planted sword damage');
+        assert.equal(ally.sosAllyQuickStepCooldown, 0, 'Borrowed Quick Step CD untouched by planted sword');
+        assert.equal(evs.filter((e) => e.type === 'quick_step' && e.team === 0).length, 0, 'No borrowed Quick Step on planted sword');
+      }
+      // Flying Sacred Sword still triggers Quick Step, and once planted its dodge flag clears so it damages normally
+      {
+        const { sim, f } = rig(['fastboy', 'gods_knight'], 'classic');
+        const [fb, gk] = f;
+        fb.x = 0;
+        gk.x = 0;
+        fb.quickStepArmed = true;
+        const sword = sim.spawnProjectile(gk, {
+          visualType: 'gk_sword',
+          speed: GK_SWORD_SPEED,
+          radius: GK_SWORD_RADIUS,
+          damage: GK_SWORD_HIT_DAMAGE,
+          pierce: true,
+          isSword: true,
+          remainingPlants: 1,
+          winionTough: true,
+        });
+        sword.z = fb.z - 0.8;
+        let blinked = false;
+        for (let t = 0; t < 20 && !blinked; t++) {
+          step(sim);
+          if (sim.drainEvents().some((e) => e.type === 'quick_step')) blinked = true;
+        }
+        assert.equal(blinked, true, 'Flying Sacred Sword still triggers Quick Step');
+        assert.equal(sword.quickStepped, true, 'Sword flagged quickStepped while flying');
+        // Step until sword plants past baseline
+        for (let t = 0; t < 60 && !sword.isStuckSword; t++) step(sim);
+        assert.equal(sword.isStuckSword, true, 'Sword plants past baseline');
+        assert.equal(sword.quickStepped, false, 'quickStepped cleared when sword plants');
+        assert.equal(sword.quickSteppedBy, undefined, 'quickSteppedBy cleared when sword plants');
+        assert.equal(sword.quickSteppedBy2, undefined, 'quickSteppedBy2 cleared when sword plants');
+        // Re-arm and move onto planted sword: takes tick damage without triggering Quick Step
+        fb.wCooldown = 0;
+        fb.quickStepArmed = true;
+        fb.x = sword.x;
+        sword.z = gkSwordStickZ(sim.getCourt());
+        fb.z = sword.z;
+        sword.tickTimer = 0;
+        const hpBefore = fb.hp;
+        const evs: ReturnType<typeof sim.drainEvents> = [];
+        for (let t = 0; t < 10; t++) {
+          step(sim);
+          evs.push(...sim.drainEvents());
+        }
+        assert.equal(fb.hp, hpBefore - GK_SWORD_TICK_DAMAGE, 'Newly planted sword damages Fastboy after flight Quick Step');
+        assert.equal(evs.filter((e) => e.type === 'quick_step').length, 0, 'Newly planted sword does not trigger Quick Step');
+      }
+    },
+  ],
+  [
+    'Cat Leap vs Tentacle Slap heals and flags dodge at most once per cast (thrust + sweep)',
+    () => {
+      const PRESS_E: PlayerInput = { ...IDLE, ult: true };
+      const stepEv = (sim: GameSimulation, inputs: Readonly<Record<number, PlayerInput>> = {}) => {
+        step(sim, inputs);
+        return sim.drainEvents();
+      };
+
+      // 1. Cat leaps thrust and stays airborne through sweep -> 0 dmg, 1 heal, 1 dodge, bitmask flagged
+      {
+        const { sim, f } = rig(['cat', 'hentopius'], 'classic');
+        const [cat, hen] = f;
+        cat.x = 0;
+        hen.x = 0;
+        cat.hp = 60;
+        hen.ultCooldown = 0;
+        stepEv(sim, { 1: PRESS_E });
+        const slap = sim.skillEntities.findActiveByOwnerAndSkill(1, 'tentacle_slap')!;
+        assert.ok(slap, 'Tentacle Slap spawned');
+        assert.equal(slap.data.leapedMask, 0, 'leapedMask starts at 0');
+        // Keep Cat airborne across thrust apex and full sweep
+        cat.jumpDuration = 2.5;
+        cat.jumpTimer = 2.5;
+        const evs: ReturnType<typeof sim.drainEvents> = [];
+        for (let t = 0; t < Math.ceil((TENTACLE_WHIP_APEX_SEC + TENTACLE_SWEEP_SEC + 0.2) / DT); t++) {
+          evs.push(...stepEv(sim));
+        }
+        assert.equal(cat.hp, 60 + CAT_LEAP_DODGE_HEAL, 'Heals exactly once across thrust + sweep');
+        assert.equal(evs.filter((e) => e.type === 'cat_leap_heal' && e.team === 0).length, 1, 'Exactly 1 cat_leap_heal event');
+        assert.equal(evs.filter((e) => e.type === 'dodge' && e.team === 0).length, 1, 'Exactly 1 dodge event');
+        assert.equal(Number(slap.data.leapedMask ?? 0), 1 << cat.id, 'leapedMask bit set for Cat');
+        assert.equal(slap.data.sweepHit, true, 'Sweep resolved against Cat');
+      }
+
+      // 2. Cat takes thrust on the ground, then leaps the sweep -> heals once, bitmask flagged
+      {
+        const { sim, f } = rig(['cat', 'hentopius'], 'classic');
+        const [cat, hen] = f;
+        cat.x = 0;
+        hen.x = 0;
+        cat.hp = 60;
+        hen.ultCooldown = 0;
+        stepEv(sim, { 1: PRESS_E });
+        const slap = sim.skillEntities.findActiveByOwnerAndSkill(1, 'tentacle_slap')!;
+        const evs: ReturnType<typeof sim.drainEvents> = [];
+        for (let t = 0; t < 120 && !slap.data.thrustResolved; t++) evs.push(...stepEv(sim));
+        assert.equal(cat.hp, 60 - TENTACLE_SLAP_DAMAGE, 'Grounded Cat takes thrust damage');
+        assert.equal(Number(slap.data.leapedMask ?? 0), 0, 'Not flagged on grounded thrust hit');
+        // Now leap before sweep touches Cat
+        cat.jumpDuration = 1.0;
+        cat.jumpTimer = 1.0;
+        for (let t = 0; t < Math.ceil((TENTACLE_SWEEP_SEC + 0.2) / DT); t++) evs.push(...stepEv(sim));
+        assert.equal(cat.hp, 60 - TENTACLE_SLAP_DAMAGE + CAT_LEAP_DODGE_HEAL, 'Leaping sweep heals once');
+        assert.equal(evs.filter((e) => e.type === 'cat_leap_heal' && e.team === 0).length, 1, 'Exactly 1 heal on sweep leap');
+        assert.equal(Number(slap.data.leapedMask ?? 0), 1 << cat.id, 'leapedMask flagged on sweep leap');
+      }
+
+      // 3. Two separate leaps on the same Tentacle Slap cast -> still heals only once
+      {
+        const { sim, f } = rig(['cat', 'hentopius'], 'classic');
+        const [cat, hen] = f;
+        cat.x = 0;
+        hen.x = 0;
+        cat.hp = 60;
+        hen.ultCooldown = 0;
+        stepEv(sim, { 1: PRESS_E });
+        const slap = sim.skillEntities.findActiveByOwnerAndSkill(1, 'tentacle_slap')!;
+        // First leap catches thrust
+        cat.jumpDuration = 1.0;
+        cat.jumpTimer = 1.0;
+        const evs1: ReturnType<typeof sim.drainEvents> = [];
+        for (let t = 0; t < 120 && !slap.data.thrustResolved; t++) evs1.push(...stepEv(sim));
+        assert.equal(cat.hp, 60 + CAT_LEAP_DODGE_HEAL, 'First leap heals on thrust');
+        // Simulate landing, then a second leap before sweep connects
+        cat.jumpTimer = 0;
+        stepEv(sim);
+        cat.jumpDuration = 1.0;
+        cat.jumpTimer = 1.0;
+        const evs2: ReturnType<typeof sim.drainEvents> = [];
+        for (let t = 0; t < Math.ceil((TENTACLE_SWEEP_SEC + 0.2) / DT); t++) evs2.push(...stepEv(sim));
+        assert.equal(cat.hp, 60 + CAT_LEAP_DODGE_HEAL, 'Second leap on same cast grants NO second heal');
+        assert.equal(evs2.filter((e) => e.type === 'cat_leap_heal' && e.team === 0).length, 0, 'Zero extra heals');
+        assert.equal(evs2.filter((e) => e.type === 'dodge' && e.team === 0).length, 0, 'Zero extra dodge events');
+      }
+
+      // 4. A fresh second Tentacle Slap cast allows Cat to heal once again
+      {
+        const { sim, f } = rig(['cat', 'hentopius'], 'classic');
+        const [cat, hen] = f;
+        cat.x = 0;
+        hen.x = 0;
+        cat.hp = 60;
+        hen.ultCooldown = 0;
+        stepEv(sim, { 1: PRESS_E });
+        cat.jumpDuration = 2.0;
+        cat.jumpTimer = 2.0;
+        for (let t = 0; t < Math.ceil((TENTACLE_WHIP_APEX_SEC + TENTACLE_SWEEP_SEC + 1.0) / DT); t++) stepEv(sim);
+        assert.equal(cat.hp, 60 + CAT_LEAP_DODGE_HEAL, 'First cast healed once');
+        hen.ultCooldown = 0;
+        stepEv(sim, { 1: PRESS_E });
+        cat.jumpDuration = 2.0;
+        cat.jumpTimer = 2.0;
+        for (let t = 0; t < Math.ceil((TENTACLE_WHIP_APEX_SEC + TENTACLE_SWEEP_SEC + 0.2) / DT); t++) stepEv(sim);
+        assert.equal(cat.hp, 60 + 2 * CAT_LEAP_DODGE_HEAL, 'New Tentacle Slap cast heals once again');
+      }
+
+      // 5. 2v2: each airborne fighter has its own bit on leapedMask (Cat heals once; teammate dodges once)
+      {
+        const { sim, f } = rig(['cat', 'hentopius', 'witch', 'boar'], 'classic');
+        const [cat0, hen, ally2, boar] = f;
+        cat0.x = 0;
+        ally2.x = 0.6;
+        hen.x = 0;
+        boar.x = 4.0;
+        cat0.hp = 60;
+        ally2.hp = 60;
+        hen.ultCooldown = 0;
+        stepEv(sim, { 1: PRESS_E });
+        const slap = sim.skillEntities.findActiveByOwnerAndSkill(1, 'tentacle_slap')!;
+        cat0.jumpDuration = 2.5;
+        cat0.jumpTimer = 2.5;
+        ally2.jumpDuration = 2.5;
+        ally2.jumpTimer = 2.5;
+        const evs: ReturnType<typeof sim.drainEvents> = [];
+        for (let t = 0; t < Math.ceil((TENTACLE_WHIP_APEX_SEC + TENTACLE_SWEEP_SEC + 0.2) / DT); t++) {
+          evs.push(...stepEv(sim));
+        }
+        assert.equal(cat0.hp, 60 + CAT_LEAP_DODGE_HEAL, 'Cat 0 healed once');
+        assert.equal(ally2.hp, 60, 'Non-Cat ally takes 0 damage and no Cat Leap heal');
+        assert.equal(
+          Number(slap.data.leapedMask ?? 0),
+          (1 << cat0.id) | (1 << ally2.id),
+          'Both airborne fighter bits set independently on leapedMask',
+        );
+        assert.equal(evs.filter((e) => e.type === 'cat_leap_heal').length, 1, 'Exactly one cat_leap_heal event (Cat 0 only)');
+        assert.equal(evs.filter((e) => e.type === 'dodge' && e.team === 0).length, 2, 'One dodge event per airborne fighter');
+      }
+
+      // 6. Netcode snapshot round-trip preserves leapedMask on active Tentacle Slap entity
+      {
+        const host = rig(['cat', 'hentopius'], 'classic');
+        const [cat, hen] = host.f;
+        cat.x = 0;
+        hen.x = 0;
+        cat.hp = 60;
+        hen.ultCooldown = 0;
+        stepEv(host.sim, { 1: PRESS_E });
+        const slap = host.sim.skillEntities.findActiveByOwnerAndSkill(1, 'tentacle_slap')!;
+        cat.jumpDuration = 2.5;
+        cat.jumpTimer = 2.5;
+        for (let t = 0; t < 120 && !slap.data.thrustResolved; t++) stepEv(host.sim);
+        assert.equal(cat.hp, 60 + CAT_LEAP_DODGE_HEAL, 'Host healed Cat on thrust');
+        assert.equal(Number(slap.data.leapedMask ?? 0), 1 << cat.id, 'Host set leapedMask');
+
+        const snap = JSON.parse(JSON.stringify(host.sim.exportSnapshot())) as NetMatchSnapshot;
+        const guest = rig(['cat', 'hentopius'], 'classic').sim;
+        guest.applySnapshot(snap);
+        const guestSlap = guest.skillEntities.findActiveByOwnerAndSkill(1, 'tentacle_slap')!;
+        assert.ok(guestSlap, 'Guest restored active Tentacle Slap');
+        assert.equal(Number(guestSlap.data.leapedMask ?? 0), 1 << cat.id, 'Snapshot preserved leapedMask');
+        const guestCat = guest.getFighterById(0);
+        const guestHpBefore = guestCat.hp;
+        const guestEvs: ReturnType<typeof guest.drainEvents> = [];
+        for (let t = 0; t < Math.ceil((TENTACLE_SWEEP_SEC + 0.2) / DT); t++) {
+          guestEvs.push(...stepEv(guest));
+        }
+        assert.equal(guestCat.hp, guestHpBefore, 'Guest does not double-heal on sweep after snapshot import');
+        assert.equal(guestEvs.filter((e) => e.type === 'cat_leap_heal').length, 0, 'No extra cat_leap_heal on guest');
+      }
+      void TENTACLE_SWEEP_DAMAGE;
+    },
+  ],
 ];
 
 export const AI_REGRESSIONS: readonly Check[] = [
@@ -2335,6 +2772,124 @@ export const AI_REGRESSIONS: readonly Check[] = [
           8.0,
         );
         assert.ok(spot !== null && spot < 3.1, `Commits across early to the wide side instead of hugging right wall (got spot=${spot?.toFixed(2)})`);
+      }
+    },
+  ],
+  [
+    'Fastboy teacher AI respects planted hazards for Speed of Sound (does not start on them, cancels early channel)',
+    () => {
+      // 1. Does not start channeling Speed of Sound while standing on a planted Sacred Sword
+      {
+        const { sim, f } = rig(['fastboy', 'gods_knight'], 'classic');
+        const [fb, gk] = f;
+        for (let t = 0; t < 200; t++) step(sim);
+        fb.ultCooldown = 0;
+        fb.quickStepArmed = true;
+        fb.x = 0;
+        gk.x = 3.0;
+        const sword = sim.spawnStandardAttack(gk);
+        sword.visualType = 'gk_sword';
+        sword.isSword = true;
+        sword.isStuckSword = true;
+        sword.groundTimer = GK_SWORD_GROUND_SEC;
+        sword.vx = 0;
+        sword.vz = 0;
+        sword.x = fb.x;
+        sword.z = fb.z;
+        const inp = computeTeacherAiInput(sim.getState(), 0);
+        assert.equal(inp.ult, false, 'Fastboy does not start SoS channel on a planted Sacred Sword');
+      }
+
+      // 2. Does not start channeling Speed of Sound while inside a Tangled Yarn Patch
+      {
+        const { sim, f } = rig(['fastboy', 'cat'], 'classic');
+        const [fb, cat] = f;
+        for (let t = 0; t < 200; t++) step(sim);
+        fb.ultCooldown = 0;
+        fb.quickStepArmed = true;
+        fb.x = 0;
+        cat.x = 3.0;
+        cat.yarnPatchX = fb.x;
+        cat.yarnPatchZ = fb.z;
+        cat.yarnPatchTimer = CAT_YARN_PATCH_DURATION_SEC;
+        const inp = computeTeacherAiInput(sim.getState(), 0);
+        assert.equal(inp.ult, false, 'Fastboy does not start SoS channel inside a Tangled Yarn Patch');
+      }
+
+      // 3. Does not start channeling Speed of Sound while inside a Mud Puddle
+      {
+        const { sim, state, f } = rig(['fastboy', 'boar'], 'classic');
+        const [fb, boar] = f;
+        for (let t = 0; t < 200; t++) step(sim);
+        fb.ultCooldown = 0;
+        fb.quickStepArmed = true;
+        fb.x = 0;
+        boar.x = 3.0;
+        state.mudPuddles.push({
+          id: state.nextEntityId++,
+          ownerTeam: 1,
+          ownerSlot: 1,
+          x: fb.x,
+          z: fb.z,
+          timer: BOAR_MUD_PUDDLE_DURATION_SEC,
+        });
+        const inp = computeTeacherAiInput(sim.getState(), 0);
+        assert.equal(inp.ult, false, 'Fastboy does not start SoS channel inside a Mud Puddle');
+      }
+
+      // 4. Cancels an early (<1s) channel when standing on a planted Sacred Sword or inside a Tangled Yarn Patch
+      {
+        const { sim, f } = rig(['fastboy', 'gods_knight'], 'classic');
+        const [fb, gk] = f;
+        for (let t = 0; t < 200; t++) step(sim);
+        fb.sosChanneling = true;
+        fb.sosCharge = 0.2;
+        fb.quickStepArmed = true;
+        fb.x = 0;
+        gk.x = 3.0;
+        const sword = sim.spawnStandardAttack(gk);
+        sword.visualType = 'gk_sword';
+        sword.isSword = true;
+        sword.isStuckSword = true;
+        sword.groundTimer = GK_SWORD_GROUND_SEC;
+        sword.vx = 0;
+        sword.vz = 0;
+        sword.x = fb.x;
+        sword.z = fb.z;
+        const inp = computeTeacherAiInput(sim.getState(), 0);
+        assert.equal(inp.ult, false, 'Fastboy cancels early SoS channel on a planted Sacred Sword');
+      }
+      {
+        const { sim, f } = rig(['fastboy', 'cat'], 'classic');
+        const [fb, cat] = f;
+        for (let t = 0; t < 200; t++) step(sim);
+        fb.sosChanneling = true;
+        fb.sosCharge = 0.2;
+        fb.quickStepArmed = true;
+        fb.x = 0;
+        cat.x = 3.0;
+        cat.yarnPatchX = fb.x;
+        cat.yarnPatchZ = fb.z;
+        cat.yarnPatchTimer = CAT_YARN_PATCH_DURATION_SEC;
+        const inp = computeTeacherAiInput(sim.getState(), 0);
+        assert.equal(inp.ult, false, 'Fastboy cancels early SoS channel inside a grounded Tangled Yarn Patch');
+      }
+      // 5. Airborne Yarn lob with Quick Step armed does NOT force-cancel an active early channel
+      {
+        const { sim, f } = rig(['fastboy', 'cat'], 'classic');
+        const [fb, cat] = f;
+        for (let t = 0; t < 200; t++) step(sim);
+        fb.sosChanneling = true;
+        fb.sosCharge = 0.2;
+        fb.quickStepArmed = true;
+        fb.x = 0;
+        cat.x = 3.0;
+        cat.yarnLobTimer = 0.2;
+        cat.yarnPatchX = fb.x;
+        cat.yarnPatchZ = fb.z;
+        cat.yarnPatchTimer = 0;
+        const inp = computeTeacherAiInput(sim.getState(), 0);
+        assert.equal(inp.ult, true, 'Fastboy keeps channeling SoS against an airborne Yarn lob when Quick Step is armed');
       }
     },
   ],

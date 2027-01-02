@@ -7,6 +7,9 @@ import { BOAR_MUD_PUDDLE_RADIUS } from '../engine/warriors/constants/boar_skills
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
 import { DeathmatchQuakeVfx } from './DeathmatchQuakeVfx';
+import { InkSplatterVfx } from './InkSplatterVfx';
+import { clearInkHits, inkSplatterBurstMetrics } from './inkVisuals';
+import { matchRestarted } from './matchRestart';
 import { QuickStepBlinks } from './QuickStepBlinks';
 import { QuickStepWaves } from './QuickStepWaves';
 import { REQUIEM_BOOST_COLOR, REQUIEM_BOOST_HOT_COLOR } from './requiemBoostVisuals';
@@ -83,6 +86,7 @@ export function VfxLayer({ session }: { session: GameSession }) {
   const ringCursorRef = useRef(0);
   const sparkCursorRef = useRef(0);
   const puffCursorRef = useRef(0);
+  const lastTickRef = useRef(0);
 
   const ringsRef = useRef<RingSlot[]>(
     Array.from({ length: RING_POOL_SIZE }, () => ({
@@ -437,10 +441,8 @@ export function VfxLayer({ session }: { session: GameSession }) {
           }
 
           case 'ink_stack': {
-            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.25, 1.2, 0.22, '#a855f7');
-            if (!lessAnim) {
-              spawnSparks(ev.x, HIT_FLASH_Y, ev.z, 8, 1.8, 3.6, 2.6, 0.13, 0.42, ['#2a0f3d', '#581c87', '#a855f7']);
-            }
+            const metrics = inkSplatterBurstMetrics(ev.stacks, lessAnim);
+            spawnRing('hit', ev.x, HIT_FLASH_Y, ev.z, 0.22, metrics.flashEndScale, 0.18, '#d946ef');
             break;
           }
 
@@ -792,6 +794,27 @@ export function VfxLayer({ session }: { session: GameSession }) {
   useFrame(({ camera }, delta) => {
     const dt = Math.min(delta, 0.05);
     const lessAnim = gameSettings.getSnapshot().lessAnimation;
+    const tick = session.simulation.getState().tick;
+    const restarted = matchRestarted(lastTickRef.current, tick) || (tick === 0 && lastTickRef.current > 0);
+    lastTickRef.current = tick;
+    if (restarted) {
+      for (let i = 0; i < RING_POOL_SIZE; i++) {
+        ringsRef.current[i].active = false;
+        const m = ringMeshRefs.current[i];
+        if (m) m.visible = false;
+      }
+      for (let i = 0; i < SPARK_POOL_SIZE; i++) {
+        sparksRef.current[i].active = false;
+        const m = sparkMeshRefs.current[i];
+        if (m) m.visible = false;
+      }
+      for (let i = 0; i < PUFF_POOL_SIZE; i++) {
+        puffsRef.current[i].active = false;
+        const m = puffMeshRefs.current[i];
+        if (m) m.visible = false;
+      }
+      clearInkHits(session.simulation);
+    }
 
     // 1. Expanding impact flashes (billboarded) and floor rings
     for (let i = 0; i < RING_POOL_SIZE; i++) {
@@ -907,11 +930,13 @@ export function VfxLayer({ session }: { session: GameSession }) {
 
   const roster = useSyncExternalStore(session.subscribeRoster, session.getMatchRoster);
   const hasFastboy = roster.includes('fastboy');
+  const hasHentopius = roster.includes('hentopius');
 
   return (
     <group name="pooled-vfx-layer">
       <DeathmatchQuakeVfx session={session} />
       {hasFastboy && <QuickStepBlinks session={session} />}
+      {hasHentopius && <InkSplatterVfx session={session} />}
       <QuickStepWaves session={session} />
       {Array.from({ length: RING_POOL_SIZE }).map((_, idx) => (
         <mesh

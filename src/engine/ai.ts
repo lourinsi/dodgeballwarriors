@@ -2216,6 +2216,10 @@ function scriptedAiInputRaw(
         // Speed of Sound is hold-to-charge: he crawls while charging, and the run lasts as long
         // as E was held (at least SOS_MIN_CHANNEL_SEC, or it fizzles at zero cooldown cost).
         const hitSoon = primaryThreat !== null && primaryThreat.timeToArrival < 0.6;
+        const onPlantedSword = swordExitDir !== 0;
+        const inYarn = yarnPatch !== null && ai.x > yarnPatch.a && ai.x < yarnPatch.b;
+        const inPlantedYarn = inYarn && (yarnPatch.from <= 0 || !ai.quickStepArmed);
+        const inPlantedMud = mudPuddle !== null && ai.x > mudPuddle.a && ai.x < mudPuddle.b;
         const skelLatchOrClose =
           !ai.quickStepArmed && skeletonReads.some((skel) => skel.latched || skel.tta < 0.45);
         // Danger right now: a Sunray on him, a ball about to land, a slap / God's Hand / skeleton coming
@@ -2224,7 +2228,7 @@ function scriptedAiInputRaw(
         const lowCap = Math.max(25, ai.maxHp * 0.3);
         const lowHp = ai.hp <= lowCap;
         // Trouble worth cutting a >= 1.0s charge short for (launches supersonic immediately, breaking
-        // skeleton latches and outrunning beams/slaps/fists)
+        // skeleton latches and outrunning beams/slaps/fists/planted hazards)
         const timed = tune.timesSpeedOfSound;
         // An enemy Sunray is on (human error: seen a beat late)
         const beamOn =
@@ -2234,6 +2238,8 @@ function scriptedAiInputRaw(
           slapIncoming ||
           handEscapeX !== null ||
           skelLatchOrClose ||
+          onPlantedSword ||
+          inPlantedYarn ||
           (hitSoon && primaryThreat !== null && !ai.quickStepArmed && ai.hp - inkAmplified(primaryThreat.proj.damage, ai.inkStacks) <= lowCap);
         if (ai.sosChanneling) {
           // Timed: to the cap. Else each charge picks its own length (weaker AIs settle for shorter runs on average)
@@ -2246,7 +2252,7 @@ function scriptedAiInputRaw(
           const noticed = tickNoise(state.tick >> 3, 117) < 0.35 + tune.leapAccuracy * 0.65;
           if (hurts && noticed && ai.sosCharge >= SOS_MIN_CHANNEL_SEC) holdFor = 0;
           // Before SOS_MIN_CHANNEL_SEC, releasing fizzles at zero cooldown cost: drop the 50% crawl
-          // right away against God's Hand, Sunray, an un-guarded Slap, latching skeletons, or heavy hits
+          // right away against God's Hand, Sunray, an un-guarded Slap, latching skeletons, damaging planted hazards, or heavy hits
           const untilMin = Math.max(0, SOS_MIN_CHANNEL_SEC - ai.sosCharge);
           const incoming =
             (inBeam ? SUNRAY_RAGE_MELT_DPS * untilMin : 0) +
@@ -2256,6 +2262,8 @@ function scriptedAiInputRaw(
           const freeCancelHazard =
             handEscapeX !== null ||
             inBeam ||
+            onPlantedSword ||
+            inPlantedYarn ||
             (slapIncoming && !ai.quickStepArmed) ||
             (!ai.quickStepArmed && skeletonReads.some((skel) => skel.latched || skel.tta < untilMin + 0.25));
           const bail = untilMin > 0 && noticed && (freeCancelHazard || incoming >= Math.min(ai.hp, 20));
@@ -2277,13 +2285,17 @@ function scriptedAiInputRaw(
           useUlt = !bail && !runFor && !goesNow && ai.sosCharge < Math.min(holdFor, clockChargeCap, timeLeft);
         } else {
           // Crawling while charging: only start when nothing is about to hit or latch onto him,
-          // not right in front of an arriving Hellfire wall, and not right before an enemy Sunray comes off cooldown
+          // not on a planted hazard (Quick Step ignores them), not right in front of an arriving
+          // Hellfire wall, and not right before an enemy Sunray comes off cooldown
           const skelApproaching =
             !ai.quickStepArmed && skeletonReads.some((skel) => skel.latched || skel.tta < 1.3);
           const hellfireClosing = threats.some((t) => t.proj.burnShared === true && t.timeToArrival < 2.2);
           const calm =
             (primaryThreat === null || primaryThreat.timeToArrival > 1.1) &&
             !danger &&
+            !onPlantedSword &&
+            !inPlantedYarn &&
+            !inPlantedMud &&
             !skelApproaching &&
             !hellfireClosing &&
             !crawlTrap;

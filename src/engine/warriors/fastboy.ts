@@ -104,9 +104,11 @@ export function hasQuickSteppedShot(
   return p.quickSteppedBy === fighterId || p.quickSteppedBy2 === fighterId;
 }
 
-/** An enemy shot Quick Step steps out of: every one but an unblockable shot (which still hits) */
-export function quickStepDodgesShot(p: Readonly<Pick<Projectile, 'unblockableByShield'>>): boolean {
-  return p.unblockableByShield !== true;
+/** An enemy shot Quick Step steps out of: every flying, blockable shot (never unblockables or planted swords) */
+export function quickStepDodgesShot(
+  p: Readonly<Pick<Projectile, 'unblockableByShield' | 'isStuckSword' | 'stuckWallId'>>,
+): boolean {
+  return p.unblockableByShield !== true && p.isStuckSword !== true && p.stuckWallId === undefined;
 }
 
 /**
@@ -168,7 +170,7 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
     attackType: 'defense',
     shortLabel: 'STEP',
     icon: '🌩️',
-    description: `Arm it: lightning crackles around you while it waits for an incoming attack (no time limit), and you keep moving, throwing and casting, even charging Speed of Sound without cancelling it. The instant a dodgeable enemy attack reaches you (a ball, a Hellfire column, a Tentacle Slap, a Sunray, a Skeleton, Tangled Yarn), you blink ${QUICK_STEP_DODGE_DIST} units left or right (at random; away from a side wall) and it misses you completely: no damage, knockback, slow or stun (unless you land in Hellfire). Every Skeleton on you (latched on, waiting for a slot, or about to grab you) is sent to heaven, leaving no Skull Marker. Where you land, a lightning shockwave rolls out ${QUICK_STEP_SHOCKWAVE_RADIUS} units and zaps every enemy Skeleton it reaches to heaven too, even one on your teammate (it touches nothing else). You land firing a free ${QUICK_STEP_SHOT_NAME}, a lightning-charged Dash Ball (${VOLT_BALL_DAMAGE} dmg; ${VOLT_BALL_SOS_DAMAGE} dmg during Speed of Sound), angled straight at the enemy. Unblockable attacks (God's Hand) do not set it off and still hit, unless they land at the very instant you blink. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink (${QUICK_STEP_SOS_COOLDOWN_SEC}s during Speed of Sound; locked during cramp while cooldown keeps ticking).`,
+    description: `Arm it: lightning crackles around you while it waits for an incoming attack (no time limit), and you keep moving, throwing and casting, even charging Speed of Sound without cancelling it. The instant a dodgeable enemy attack reaches you (a ball, a Hellfire column, a Tentacle Slap, a Sunray, a Skeleton, a landing Tangled Yarn), you blink ${QUICK_STEP_DODGE_DIST} units left or right (at random; away from a side wall) and it misses you completely: no damage, knockback, slow or stun (unless you land in Hellfire). Every Skeleton on you (latched on, waiting for a slot, or about to grab you) is sent to heaven, leaving no Skull Marker. Where you land, a lightning shockwave rolls out ${QUICK_STEP_SHOCKWAVE_RADIUS} units and zaps every enemy Skeleton it reaches to heaven too, even one on your teammate (it touches nothing else). You land firing a free ${QUICK_STEP_SHOT_NAME}, a lightning-charged Dash Ball (${VOLT_BALL_DAMAGE} dmg; ${VOLT_BALL_SOS_DAMAGE} dmg during Speed of Sound), angled straight at the enemy. Grounded/planted abilities (Mud Puddles, grounded Tangled Yarn Patches, planted Sacred Swords) and unblockable attacks (God's Hand) do not set it off and still hit, unless they land at the very instant you blink. ${QUICK_STEP_COOLDOWN_SEC}s cooldown from the blink (${QUICK_STEP_SOS_COOLDOWN_SEC}s during Speed of Sound; locked during cramp while cooldown keeps ticking).`,
     maxCooldown: QUICK_STEP_COOLDOWN_SEC,
     // The sim starts the cooldown when it goes off (never on arming)
     cooldownOnEnd: true,

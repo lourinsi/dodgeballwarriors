@@ -3794,7 +3794,7 @@ export class GameSimulation {
         Math.abs(enemy.z - cat.yarnPatchZ) <= CAT_YARN_PATCH_DEPTH / 2;
       if (justLanded && enemyInside && this.stopsYarnLob(cat, enemy)) continue;
       if (justLanded) this.emit({ type: 'yarn_patch', team: cat.team, x: cat.yarnPatchX, z: cat.yarnPatchZ });
-      if (enemyInside && !this.dodgesHit(enemy)) {
+      if (enemyInside && !(justLanded ? this.dodgesHit(enemy) : this.isInvulnerable(enemy))) {
         this.yarnPatchTangle(cat, enemy, dt);
       }
     }
@@ -3833,7 +3833,7 @@ export class GameSimulation {
       const burnBefore = cat.yarnPatchBurnTimer;
       let burnAfter = burnBefore;
       for (const enemy of inside) {
-        if (enemy.hp <= 0 || this.dodgesHit(enemy)) continue;
+        if (enemy.hp <= 0 || (justLanded ? this.dodgesHit(enemy) : this.isInvulnerable(enemy))) continue;
         cat.yarnPatchBurnTimer = burnBefore;
         this.yarnPatchTangle(cat, enemy, dt);
         burnAfter = cat.yarnPatchBurnTimer;
@@ -4796,10 +4796,14 @@ export class GameSimulation {
     }
     if (this.isInvulnerable(target)) {
       if (sweep) entity.data.sweepHit = true;
-      target.dodgesCount += 1;
-      const attackStartTick = this.state.tick - Math.round(entity.elapsed * 60);
-      this.healCatLeapDodge(target, `attack:tentacle:${hen.id}:${sweep ? 'sweep' : 'thrust'}:${attackStartTick}`);
-      this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
+      const leapBit = 1 << target.id;
+      const leapedMask = Number(entity.data.leapedMask ?? 0);
+      if ((leapedMask & leapBit) === 0) {
+        entity.data.leapedMask = leapedMask | leapBit;
+        target.dodgesCount += 1;
+        this.healCatLeapDodge(target, `attack:tentacle:${entity.id}`);
+        this.emit({ type: 'dodge', team: target.team, warriorId: target.warriorId, x: target.x, z: target.z });
+      }
       return;
     }
     // An armed Quick Step blinks him out of the slap (it counts and announces its own dodge)
@@ -5605,7 +5609,7 @@ export class GameSimulation {
       // (a glob on a full stack slows in place of one a Rage is holding off)
       if (target.inkStacks >= INK_MAX_STACKS) target.inkSlowHeld = Math.max(0, target.inkSlowHeld - 1);
       target.inkStacks = Math.min(INK_MAX_STACKS, target.inkStacks + 1);
-      this.emit({ type: 'ink_stack', target: target.team, x: target.x, z: target.z, stacks: target.inkStacks });
+      this.emit({ type: 'ink_stack', target: target.team, targetSlot: target.id, x: target.x, z: target.z, stacks: target.inkStacks });
     }
     if (proj.stunOnHit) this.stun(target, proj.stunOnHit, target.x, target.z);
   }
@@ -6895,6 +6899,9 @@ export class GameSimulation {
           proj.vx = 0;
           proj.vz = 0;
           proj.isStuckSword = true;
+          proj.quickStepped = false;
+          delete proj.quickSteppedBy;
+          delete proj.quickSteppedBy2;
           proj.remainingPlants = Math.max(0, (proj.remainingPlants ?? 1) - 1);
           proj.groundTimer = proj.groundTimer ?? GK_SWORD_GROUND_SEC;
           // Planted: only the tick DPS hazard is left (the flight hit is spent)
@@ -7111,24 +7118,34 @@ export class GameSimulation {
           // Standard / non-exempt projectile vs hit-based Bone Wall:
           // Every hit removes 1 hit regardless of damage and the projectile is completely absorbed.
           if (this.hitGuard.tryAcquire(this.state.tick, proj.id, blockingWall.id, 'wall_hit')) {
+            const wallHitX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
             this.state.impacts.push({
               id: this.state.nextEntityId++,
-              x: clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth),
+              x: wallHitX,
               y: PROJECTILE_SPAWN_Y,
               z: hitZ,
               team: proj.ownerTeam,
               timer: IMPACT_EFFECT_DURATION_SEC,
               maxTimer: IMPACT_EFFECT_DURATION_SEC,
+              ...(proj.isInk ? { isInk: true } : {}),
             });
+            const nextWallInk = proj.isInk ? Math.min(INK_MAX_STACKS, blockingWall.inkStacks + 1) : 0;
             this.hitBoneWall(blockingWall, wallHitPower);
-            // An Ink glob splashes a surviving wall (cosmetic ink blobs)
-            if (proj.isInk && blockingWall.active) {
-              blockingWall.inkStacks = Math.min(INK_MAX_STACKS, blockingWall.inkStacks + 1);
+            // An Ink glob splashes a surviving wall (cosmetic ink blobs) and emits a splatter burst
+            if (proj.isInk) {
+              if (blockingWall.active) blockingWall.inkStacks = nextWallInk;
+              this.emit({
+                type: 'ink_splat',
+                x: wallHitX,
+                z: hitZ,
+                stacks: nextWallInk,
+                targetKind: 'wall',
+              });
             }
             // Stopped by the bones: a Skeleton Ball is knocked back off their face, bursting open
             // where it lands, and so is a Requiem-boosted shot's Skeleton
             const frontZ = blockingWall.z - Math.sign(proj.vz || 1) * (blockingWall.halfDepth + SKELETON_RADIUS);
-            const frontX = clamp(proj.x, blockingWall.x - blockingWall.halfWidth, blockingWall.x + blockingWall.halfWidth);
+            const frontX = wallHitX;
             if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, frontX, frontZ, 'bone_wall');
             else this.endRequiemShot(proj, 'bone_wall', frontX, frontZ);
             // A Burnt Solar Orb shatters forward off the Bone Wall into volcanic shrapnel chunks
@@ -7163,6 +7180,15 @@ export class GameSimulation {
         }
         if (!proj.isUltimate && !proj.winionTough) {
           absorbed = true;
+          if (proj.isInk) {
+            this.emit({
+              type: 'ink_splat',
+              x: guard.x,
+              z: guard.z,
+              stacks: 1,
+              targetKind: 'other',
+            });
+          }
           if (proj.isSkeletonBall) this.bounceSkeletonBall(proj, guard.x, guardFrontZ, 'winion');
           else this.endRequiemShot(proj, 'winion', guard.x, guardFrontZ);
           if (this.isShatteringSolarOrb(proj)) this.shatterBurntSolarOrb(proj, guard.x, guard.z, 'blocker');
@@ -7419,6 +7445,7 @@ export class GameSimulation {
       team: proj.ownerTeam,
       timer: IMPACT_EFFECT_DURATION_SEC,
       maxTimer: IMPACT_EFFECT_DURATION_SEC,
+      ...(proj.isInk ? { isInk: true } : {}),
     };
     this.state.impacts.push(impact);
 

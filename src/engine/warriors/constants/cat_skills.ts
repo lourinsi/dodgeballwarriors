@@ -32,7 +32,7 @@ export const CAT_LEAP_DODGE_HEAL = 2;
  * do, every REQUIEM_BONE_WALL_SPAWN_INTERVAL_SEC (skelly_belly_skills.ts), just outside its edges.
  */
 export const CAT_YARN_PATCH_DPS = 2;
-export const CAT_YARN_PATCH_SLOW_MULT = 0.5;
+export const CAT_YARN_PATCH_SLOW_MULT = 0.6;
 export const CAT_YARN_PATCH_DURATION_SEC = 3.0;
 /** Share of the arena's full width it covers (centered on the enemy, kept inside the sidelines) */
 export const CAT_YARN_PATCH_WIDTH_RATIO = 0.35;
