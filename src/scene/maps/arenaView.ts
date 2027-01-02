@@ -1,5 +1,6 @@
 import {
   AdditiveBlending,
+  BoxGeometry,
   DoubleSide,
   Group,
   InstancedBufferAttribute,
@@ -10,12 +11,14 @@ import {
   MeshBasicMaterial,
   MeshLambertMaterial,
   MeshStandardMaterial,
+  Object3D,
   Quaternion,
   Vector3,
   Float32BufferAttribute,
   type BufferGeometry,
   type Material,
 } from 'three';
+import { DEATHMATCH_LENGTH_SCALE, DEATHMATCH_WIDTH_SCALE } from '../../engine/deathmatch';
 import { floorHalfSize } from './arenaFloor';
 import { createRandom } from './arenaLayout';
 import {
@@ -33,6 +36,28 @@ import { GroundBatch } from './geometryBatch';
 
 /** Past this |z| a camera looks at the court from over one end of it: that end's tall building would only be in the way */
 const OVER_END = 10.5;
+
+/** Deathmatch earthquake beat thresholds (fraction of DEATHMATCH_SHRINK_DURATION_SEC and seconds after lock-in) */
+const DM_PREQUAKE_END = 0.14;
+const DM_SETTLE_VISUAL_SEC = 0.45;
+const DM_FISSURE_COOL_SEC = 0.85;
+const DM_SLAB_HIDE_SEC = 0.6;
+const DM_SLAB_THICKNESS = 0.24;
+const DM_SLAB_BASE_Y = -0.1;
+const DM_SLAB_SINK_DEPTH = 1.55;
+
+interface BreakawaySlab {
+  readonly baseX: number;
+  readonly baseZ: number;
+  readonly scaleX: number;
+  readonly scaleZ: number;
+  readonly dirX: number;
+  readonly dirZ: number;
+  readonly delay: number;
+  readonly tiltSign: number;
+  readonly rotSpeed: number;
+  readonly sinkMult: number;
+}
 
 /** What lies flat on the floor is drawn in this order, then the divider, before any skill's own ground marks */
 const ORDER = { sky: -10, zones: -6, lines: -5, rings: -4, light: -3, divider: -2 } as const;
@@ -61,6 +86,14 @@ export class ArenaView {
   private readonly particles: Mesh;
   private readonly deathmatchRim: Mesh;
   private readonly deathmatchRimMat: MeshBasicMaterial;
+  private readonly deathmatchFissure: Mesh;
+  private readonly deathmatchFissureMat: MeshBasicMaterial;
+  private readonly deathmatchBreakaway: InstancedMesh;
+  private readonly breakawaySlabs: BreakawaySlab[];
+  private readonly slabDummy = new Object3D();
+  private dmPrevProgress = 0;
+  private dmWasActive = false;
+  private dmSettleAge = -1;
 
   constructor(model: ArenaModel) {
     this.model = model;
@@ -101,22 +134,166 @@ export class ArenaView {
     const { rim, mat } = this.addDeathmatchRim();
     this.deathmatchRim = rim;
     this.deathmatchRimMat = mat;
+    const { fissure, fissureMat } = this.addDeathmatchFissure();
+    this.deathmatchFissure = fissure;
+    this.deathmatchFissureMat = fissureMat;
+    const { mesh: breakaway, slabs } = this.addDeathmatchBreakaway();
+    this.deathmatchBreakaway = breakaway;
+    this.breakawaySlabs = slabs;
   }
 
-  /** Smoothly scales the playable court & stands for Deathmatch shrink (1.0x -> 0.8x) while keeping the sky fixed */
-  public setDeathmatchShrink(widthScale: number, lengthScale: number, active: boolean, progress: number, calm: boolean): void {
+  /**
+   * Smoothly scales the playable court & stands for Deathmatch shrink (1.0x -> 0.8x) while keeping the sky fixed,
+   * driving three seismic beats: pre-quake tremor, main collapse with outer-rim fissures & sinking slabs,
+   * and an aftershock wall-lock settle bounce.
+   */
+  public setDeathmatchShrink(
+    widthScale: number,
+    lengthScale: number,
+    active: boolean,
+    progress: number,
+    calm: boolean,
+    delta = 1 / 60,
+  ): void {
     this.arenaRoot.scale.set(widthScale, 1, lengthScale);
-    this.deathmatchRim.visible = active;
-    if (active) {
-      const t = this.clock.time.value;
-      const shrinking = progress < 1;
-      if (calm) {
-        this.deathmatchRimMat.opacity = shrinking ? 0.55 : 0.3;
-      } else {
-        this.deathmatchRimMat.opacity = shrinking
-          ? 0.58 + 0.32 * Math.sin(t * 14)
-          : 0.28 + 0.14 * Math.sin(t * 4.5);
+
+    // Reset seismic tracking when inactive or rolled back (match restart / snapshot rewind)
+    if (!active || progress < this.dmPrevProgress - 1e-4) {
+      this.dmPrevProgress = 0;
+      this.dmWasActive = false;
+      this.dmSettleAge = -1;
+      this.arenaRoot.position.set(0, 0, 0);
+      this.arenaRoot.rotation.set(0, 0, 0);
+      this.deathmatchRim.visible = active;
+      this.deathmatchFissure.visible = false;
+      this.deathmatchBreakaway.visible = false;
+      if (!active) return;
+    }
+
+    if (active && this.dmWasActive && this.dmPrevProgress < 1 && progress >= 1) {
+      this.dmSettleAge = 0;
+    }
+    if (this.dmSettleAge >= 0 && this.dmSettleAge < 1.0) {
+      this.dmSettleAge += Math.min(delta, 0.1);
+    }
+    this.dmWasActive = active;
+    this.dmPrevProgress = progress;
+
+    const t = this.clock.time.value;
+    const shrinking = progress < 1;
+    const preQuake = progress > 0 && progress <= DM_PREQUAKE_END;
+    const mainCollapse = progress > DM_PREQUAKE_END && progress < 1;
+    const settling = progress >= 1 && this.dmSettleAge >= 0;
+
+    // 1. Inner court rim glow
+    this.deathmatchRim.visible = true;
+    if (calm) {
+      this.deathmatchRimMat.opacity = shrinking ? 0.55 : 0.3;
+    } else if (preQuake) {
+      const p = progress / DM_PREQUAKE_END;
+      this.deathmatchRimMat.opacity = 0.35 + p * 0.45 + 0.14 * Math.sin(t * 22);
+    } else if (mainCollapse) {
+      this.deathmatchRimMat.opacity = 0.65 + 0.3 * Math.sin(t * 18);
+    } else if (settling && this.dmSettleAge < 0.45) {
+      const flash = Math.exp(-this.dmSettleAge * 7);
+      this.deathmatchRimMat.opacity = 0.32 + flash * 0.68;
+    } else {
+      this.deathmatchRimMat.opacity = 0.28 + 0.14 * Math.sin(t * 4.5);
+    }
+
+    // 2. Court & wall seismic jolt + aftershock settle bounce
+    if (!calm && preQuake) {
+      const amp = (progress / DM_PREQUAKE_END) * 0.45;
+      this.arenaRoot.position.set(
+        Math.sin(t * 41) * 0.022 * amp,
+        Math.cos(t * 33) * 0.018 * amp,
+        Math.sin(t * 37 + 1.1) * 0.022 * amp,
+      );
+      this.arenaRoot.rotation.set(
+        Math.sin(t * 29) * 0.0018 * amp,
+        0,
+        Math.cos(t * 31) * 0.0018 * amp,
+      );
+    } else if (!calm && mainCollapse) {
+      const norm = (progress - DM_PREQUAKE_END) / (1 - DM_PREQUAKE_END);
+      const env = (1 - norm * 0.35) * Math.min(1, 0.55 + norm * 2.5);
+      const grind = 0.72 + 0.28 * Math.sin(t * 28);
+      this.arenaRoot.position.set(
+        (Math.sin(t * 47) * 0.6 + Math.sin(t * 23 + 0.7) * 0.4) * 0.045 * env * grind,
+        (Math.cos(t * 53) * 0.55 + Math.sin(t * 29) * 0.45) * 0.055 * env,
+        (Math.sin(t * 43 + 1.4) * 0.6 + Math.cos(t * 19) * 0.4) * 0.045 * env * grind,
+      );
+      this.arenaRoot.rotation.set(
+        Math.sin(t * 31 + 0.5) * 0.004 * env,
+        0,
+        Math.cos(t * 35) * 0.004 * env,
+      );
+    } else if (!calm && settling && this.dmSettleAge < DM_SETTLE_VISUAL_SEC) {
+      const s = this.dmSettleAge;
+      const damp = Math.exp(-s * 10);
+      this.arenaRoot.position.set(
+        Math.sin(s * 54) * 0.026 * damp,
+        -0.09 * damp * Math.cos(s * 26),
+        Math.cos(s * 48) * 0.022 * damp,
+      );
+      this.arenaRoot.rotation.set(
+        Math.sin(s * 34) * 0.0025 * damp,
+        0,
+        Math.cos(s * 38) * 0.0025 * damp,
+      );
+    } else {
+      this.arenaRoot.position.set(0, 0, 0);
+      this.arenaRoot.rotation.set(0, 0, 0);
+    }
+
+    // 3. Outer-rim fracture fissures (world-space, stationary on this.group)
+    if (preQuake) {
+      const p = progress / DM_PREQUAKE_END;
+      this.deathmatchFissure.visible = true;
+      this.deathmatchFissureMat.opacity = calm ? 0.45 : 0.25 + p * 0.65 + 0.1 * Math.sin(t * 26);
+    } else if (mainCollapse) {
+      this.deathmatchFissure.visible = true;
+      this.deathmatchFissureMat.opacity = calm ? 0.55 : 0.72 + 0.24 * Math.sin(t * 19);
+    } else if (settling && this.dmSettleAge < DM_FISSURE_COOL_SEC) {
+      const cool = 1 - this.dmSettleAge / DM_FISSURE_COOL_SEC;
+      this.deathmatchFissure.visible = true;
+      this.deathmatchFissureMat.opacity = cool * cool * (calm ? 0.5 : 0.85);
+    } else {
+      this.deathmatchFissure.visible = false;
+    }
+
+    // 4. Outer-rim breakaway slabs sinking & tilting outward during collapse
+    const showSlabs = !calm && (preQuake || mainCollapse || (settling && this.dmSettleAge < DM_SLAB_HIDE_SEC));
+    this.deathmatchBreakaway.visible = showSlabs;
+    if (showSlabs) {
+      const collapseNorm = preQuake
+        ? 0
+        : mainCollapse
+          ? (progress - DM_PREQUAKE_END) / (1 - DM_PREQUAKE_END)
+          : 1;
+      const settleExtra = settling ? this.dmSettleAge * 0.45 : 0;
+      const dummy = this.slabDummy;
+      for (let i = 0; i < this.breakawaySlabs.length; i++) {
+        const slab = this.breakawaySlabs[i];
+        const localT = preQuake
+          ? 0
+          : Math.max(0, Math.min(1, (collapseNorm - slab.delay) / Math.max(0.25, 1 - slab.delay)));
+        const fall = localT * localT;
+        const rattle = preQuake ? Math.sin(t * 48 + i * 2.1) * 0.024 * (progress / DM_PREQUAKE_END) : 0;
+        const pushOut = fall * 0.45;
+        const y = DM_SLAB_BASE_Y + rattle - (fall * DM_SLAB_SINK_DEPTH * slab.sinkMult + settleExtra);
+        const tiltAngle = fall * 0.58 * slab.rotSpeed * slab.tiltSign;
+        dummy.position.set(slab.baseX + slab.dirX * pushOut, y, slab.baseZ + slab.dirZ * pushOut);
+        dummy.rotation.set(
+          slab.dirZ !== 0 ? slab.dirZ * Math.abs(tiltAngle) : tiltAngle * 0.35,
+          0,
+          slab.dirX !== 0 ? -slab.dirX * Math.abs(tiltAngle) : tiltAngle * 0.35,
+        );
+        dummy.scale.set(slab.scaleX, DM_SLAB_THICKNESS, slab.scaleZ);
+        dummy.updateMatrix();
+        this.deathmatchBreakaway.setMatrixAt(i, dummy.matrix);
       }
+      this.deathmatchBreakaway.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -186,6 +363,133 @@ export class ArenaView {
     const rim = this.place('deathmatch-rim', new Mesh(geometry, mat), ORDER.light + 1);
     rim.visible = false;
     return { rim, mat };
+  }
+
+  /** World-space fracture lines along the 0.8x Deathmatch breakaway seam and outer strip */
+  private addDeathmatchFissure(): { fissure: Mesh; fissureMat: MeshBasicMaterial } {
+    const { halfWidth: hw, halfLength: hl } = this.model.bounds;
+    const iw = hw * DEATHMATCH_WIDTH_SCALE;
+    const il = hl * DEATHMATCH_LENGTH_SCALE;
+    const batch = new GroundBatch();
+    const y = 0.032;
+    const hot = '#ff6a2b';
+    const seam = '#ff2a4b';
+    const crackT = 0.14;
+
+    // Inner 0.8x perimeter fracture ring
+    batch.rect(0, il, iw * 2 + crackT, crackT, y, hot);
+    batch.rect(0, -il, iw * 2 + crackT, crackT, y, hot);
+    batch.rect(iw, 0, crackT, il * 2 + crackT, y, hot);
+    batch.rect(-iw, 0, crackT, il * 2 + crackT, y, hot);
+
+    // Outer 1.0x hairline seam
+    batch.rect(0, hl - 0.06, hw * 2, 0.1, y, seam);
+    batch.rect(0, -hl + 0.06, hw * 2, 0.1, y, seam);
+    batch.rect(hw - 0.06, 0, 0.1, hl * 2, y, seam);
+    batch.rect(-hw + 0.06, 0, 0.1, hl * 2, y, seam);
+
+    // Deterministic radial cracks spanning the lost outer strip
+    const random = createRandom(4093);
+    const drawSideCracks = (count: number, alongZ: boolean, sign: number) => {
+      for (let i = 0; i < count; i++) {
+        const u = -0.82 + (i / Math.max(1, count - 1)) * 1.64 + (random() - 0.5) * 0.14;
+        if (alongZ) {
+          const z = u * il;
+          const xMid = sign * (iw + (hw - iw) * 0.5);
+          batch.rect(xMid, z, hw - iw + 0.12, 0.08 + random() * 0.06, y, hot);
+        } else {
+          const x = u * iw;
+          const zMid = sign * (il + (hl - il) * 0.5);
+          batch.rect(x, zMid, 0.08 + random() * 0.06, hl - il + 0.12, y, hot);
+        }
+      }
+    };
+    drawSideCracks(6, true, 1);
+    drawSideCracks(6, true, -1);
+    drawSideCracks(4, false, 1);
+    drawSideCracks(4, false, -1);
+
+    const geometry = batch.build();
+    const fissureMat = new MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      toneMapped: false,
+      fog: false,
+      blending: AdditiveBlending,
+    });
+    this.owned.push(geometry, fissureMat);
+    const fissure = this.place('deathmatch-fissure', new Mesh(geometry, fissureMat), ORDER.light + 2, this.group);
+    fissure.visible = false;
+    return { fissure, fissureMat };
+  }
+
+  /** World-space stone slab segments around the lost 0.8x -> 1.0x border that tilt and sink during collapse */
+  private addDeathmatchBreakaway(): { mesh: InstancedMesh; slabs: BreakawaySlab[] } {
+    const { halfWidth: hw, halfLength: hl } = this.model.bounds;
+    const iw = hw * DEATHMATCH_WIDTH_SCALE;
+    const il = hl * DEATHMATCH_LENGTH_SCALE;
+    const stripW = hw - iw;
+    const stripL = hl - il;
+    const random = createRandom(7717);
+    const slabs: BreakawaySlab[] = [];
+
+    // 6 slabs per long sideline (12 total) + 4 slabs per baseline (8 total) = 20 slabs
+    const sideCount = 6;
+    const sideLen = (hl * 2) / sideCount;
+    for (const dirX of [-1, 1]) {
+      for (let i = 0; i < sideCount; i++) {
+        slabs.push({
+          baseX: dirX * (iw + stripW * 0.5),
+          baseZ: -hl + (i + 0.5) * sideLen,
+          scaleX: stripW * 0.96,
+          scaleZ: sideLen * 0.92,
+          dirX,
+          dirZ: 0,
+          delay: random() * 0.24,
+          tiltSign: random() < 0.5 ? -1 : 1,
+          rotSpeed: 0.75 + random() * 0.65,
+          sinkMult: 0.8 + random() * 0.55,
+        });
+      }
+    }
+    const endCount = 4;
+    const endLen = (iw * 2) / endCount;
+    for (const dirZ of [-1, 1]) {
+      for (let i = 0; i < endCount; i++) {
+        slabs.push({
+          baseX: -iw + (i + 0.5) * endLen,
+          baseZ: dirZ * (il + stripL * 0.5),
+          scaleX: endLen * 0.92,
+          scaleZ: stripL * 0.96,
+          dirX: 0,
+          dirZ,
+          delay: random() * 0.24,
+          tiltSign: random() < 0.5 ? -1 : 1,
+          rotSpeed: 0.75 + random() * 0.65,
+          sinkMult: 0.8 + random() * 0.55,
+        });
+      }
+    }
+
+    const geometry = new BoxGeometry(1, 1, 1);
+    const material = new MeshLambertMaterial({ color: this.model.map.theme.court.surround });
+    const mesh = new InstancedMesh(geometry, material, slabs.length);
+    const dummy = this.slabDummy;
+    for (let i = 0; i < slabs.length; i++) {
+      const s = slabs[i];
+      dummy.position.set(s.baseX, DM_SLAB_BASE_Y, s.baseZ);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(s.scaleX, DM_SLAB_THICKNESS, s.scaleZ);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    this.owned.push(geometry, material, mesh);
+    this.place('deathmatch-breakaway', mesh, ORDER.zones + 1, this.group);
+    mesh.visible = false;
+    return { mesh, slabs };
   }
 
   private addEnds(): readonly [Mesh, Mesh] {

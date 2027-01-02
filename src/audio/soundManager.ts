@@ -1,3 +1,4 @@
+import { DEATHMATCH_SHRINK_DURATION_SEC } from '../engine/deathmatch';
 import type { SimEvent, Team } from '../engine/types';
 import { gameSettings, type GameSettingsStore } from '../game/settings';
 import {
@@ -166,6 +167,8 @@ export class SoundManager {
   private ctx: AudioContext | null = null;
   /** When the Witch heal shimmer last played (performance.now ms), to thin out fast regen */
   private lastWitchHealCueAt = -Infinity;
+  /** When the Deathmatch seismic quake last played (performance.now ms), to guard against rollbacks */
+  private lastDeathmatchQuakeAt = -Infinity;
   /** Shared white-noise buffer for the procedural (Skelly Belly) cues */
   private noiseBuffer: AudioBuffer | null = null;
   /** Skelly Belly's Requiem aura hum still sounding, per team: ending the Requiem chokes it */
@@ -623,6 +626,11 @@ export class SoundManager {
 
         case 'deathmatch_start': {
           this.playCue('countdown_go');
+          const nowMs = performance.now();
+          if (nowMs - this.lastDeathmatchQuakeAt >= 2000) {
+            this.lastDeathmatchQuakeAt = nowMs;
+            this.playCue('deathmatch_quake', undefined, null, true);
+          }
           this.vibrate(45);
           break;
         }
@@ -993,6 +1001,34 @@ export class SoundManager {
     if (!this.busGains) return false;
 
     if (this.playSkellySynth(ctx, cueId, this.busGains[bus], SFX_MANIFEST[cueId].volume, team)) return true;
+
+    if (cueId === 'deathmatch_quake') {
+      const out = this.busGains[bus];
+      const v = SFX_MANIFEST[cueId].volume;
+      const t = ctx.currentTime + 0.005;
+      const dur = DEATHMATCH_SHRINK_DURATION_SEC;
+
+      // 1. Pre-quake low sub-rumble build-up
+      this.tone(ctx, out, t, 'sine', 52, 40, 0.24, 0.2 * v);
+      this.noiseBurst(ctx, out, t, 0.26, 0.14 * v, 'lowpass', 180, 120, 0.8);
+
+      // 2. Main collapse grinding rumble + staggered stone cracks
+      const mainDur = Math.max(0.4, dur - 0.25);
+      this.tone(ctx, out, t + 0.2, 'triangle', 62, 34, mainDur, 0.24 * v, 140);
+      this.noiseBurst(ctx, out, t + 0.2, mainDur, 0.24 * v, 'lowpass', 240, 105, 0.9);
+      const crackOffsets = [0.24, 0.52, 0.82, 1.12, 1.38];
+      for (const offset of crackOffsets) {
+        if (offset >= dur - 0.08) break;
+        this.noiseBurst(ctx, out, t + offset, 0.09, 0.16 * v, 'bandpass', 950, 420, 1.2);
+      }
+
+      // 3. Wall-lock seismic thud + short aftershock rattle
+      const lockAt = t + dur;
+      this.tone(ctx, out, lockAt, 'sine', 96, 28, 0.45, 0.34 * v);
+      this.noiseBurst(ctx, out, lockAt, 0.34, 0.28 * v, 'lowpass', 450, 75, 0.7);
+      this.noiseBurst(ctx, out, lockAt + 0.14, 0.18, 0.12 * v, 'bandpass', 520, 180, 1.0);
+      return true;
+    }
 
     if (cueId === 'quick_step_zap') {
       // A bug-zapper snap: a bright crackle over a falling buzz, and a last little spit

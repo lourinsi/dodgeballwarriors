@@ -5,6 +5,7 @@ import {
   verifyDeathmatchAiAndDeterminism,
   verifyDeathmatchBoundsScaling,
   verifyDeathmatchEdgeAndSkillMechanics,
+  verifyDeathmatchShrinkPreservesAbilities,
   verifyDeathmatchSpawnsAndClamping,
   verifySunrayCourtScaling,
 } from './deathmatch.test';
@@ -11720,6 +11721,7 @@ export async function main(): Promise<number> {
     runTest('Deathmatch 0.8x x 0.8x court bounds scaling (1v1 & 2v2) and 1.0x standard preservation', verifyDeathmatchBoundsScaling);
     runTest('Deathmatch spawns, sideline/baseline clamping, Boar standZOf & Quick Step wall flips (incl. Draft)', verifyDeathmatchSpawnsAndClamping);
     runTest("Deathmatch edge & skill boundary mechanics (God's Hand punch/slam, Sacred Sword, Skelly, Winions, Ritual, Yarn, Slap, Hellfire, Mud Puddle)", verifyDeathmatchEdgeAndSkillMechanics);
+    runTest('Deathmatch shrink preserves & adjusts planted/wall-stuck Sacred Swords, Bone Walls, Yarn, Mud Puddles, Winions, Skulls, Ritual & Hellfire (1v1 & 2v2)', verifyDeathmatchShrinkPreservesAbilities);
     runTest('Sunray length follows the court (1v1 / 2v2, standard / Deathmatch): hit & miss at its reach, drawn = hitbox, locked per cast', verifySunrayCourtScaling);
     const dmAi = await verifyDeathmatchAiAndDeterminism();
     runTest('Deathmatch AI vs AI (1v1 & 2v2, all difficulties, Auto & Classic), deterministic replays, snapshot sync & session toggle', () => dmAi);

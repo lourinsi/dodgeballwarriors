@@ -6,6 +6,7 @@ import type { Team } from '../engine/types';
 import { BOAR_MUD_PUDDLE_RADIUS } from '../engine/warriors/constants/boar_skills';
 import type { GameSession } from '../game/session';
 import { gameSettings } from '../game/settings';
+import { DeathmatchQuakeVfx } from './DeathmatchQuakeVfx';
 import { QuickStepBlinks } from './QuickStepBlinks';
 import { QuickStepWaves } from './QuickStepWaves';
 import { REQUIEM_BOOST_COLOR, REQUIEM_BOOST_HOT_COLOR } from './requiemBoostVisuals';
@@ -909,6 +910,7 @@ export function VfxLayer({ session }: { session: GameSession }) {
 
   return (
     <group name="pooled-vfx-layer">
+      <DeathmatchQuakeVfx session={session} />
       {hasFastboy && <QuickStepBlinks session={session} />}
       <QuickStepWaves session={session} />
       {Array.from({ length: RING_POOL_SIZE }).map((_, idx) => (

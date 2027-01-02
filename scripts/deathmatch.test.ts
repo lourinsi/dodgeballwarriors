@@ -57,6 +57,7 @@ import {
   GODS_HAND_WALL_DAMAGE,
 } from '../src/engine/warriors/constants/gods_knight_skills';
 import { SKELETON_ASCEND_Z, SKELETON_RADIUS } from '../src/engine/warriors/constants/skelly_belly_skills';
+import { boneWallLineZ } from '../src/engine/warriors/skellyBelly';
 import {
   BASE_SUNRAY_LENGTH,
   SUNRAY_COURT_SCALE_FACTOR,
@@ -981,4 +982,193 @@ export function verifySunrayCourtScaling(): string {
   assert.equal(sun.sunrayLength, measured['1v1 DM'], 'The next cast: the Deathmatch length');
 
   return `${lengths.join(', ')}; hit 0.05 inside / missed 0.05 past in all four; a cast keeps its length through the shrink`;
+}
+
+/**
+ * 4. Stuck, planted, and lingering abilities stay active with intact timers and track the
+ *    closing court bounds cleanly across both 1v1 and 2v2 Deathmatch shrinks.
+ */
+export function verifyDeathmatchShrinkPreservesAbilities(): string {
+  for (const format of ['1v1', '2v2'] as const) {
+    const roster: readonly [string, string] | readonly [string, string, string, string] =
+      format === '1v1' ? ['gods_knight', 'skelly_belly'] : ['gods_knight', 'skelly_belly', 'witch', 'cat'];
+    const sim = new GameSimulation(roster, { deathmatch: true });
+    sim.reset(roster, 'playing', 'classic', true);
+    const state = sim.getState();
+    const wide = sim.getCourt();
+    const dm = format === '1v1' ? COURT_1V1_DEATHMATCH : COURT_2V2_DEATHMATCH;
+    let fakeId = 9000;
+
+    // Trigger Deathmatch overtime immediately on the next tick
+    (state as { timeRemaining: number }).timeRemaining = DT * 0.5;
+    sim.stepWithInputs(
+      Array.from({ length: roster.length }, () => IDLE),
+      DT,
+    );
+    assert.equal(sim.isDeathmatchActive(), true, `${format}: Deathmatch overtime active`);
+
+    // 1. Baseline-planted Sacred Sword at far corner of 1.0x court
+    const gk = sim.getFighterById(0);
+    const plantedSword = sim.spawnStandardAttack(gk);
+    plantedSword.visualType = 'gk_sword';
+    plantedSword.isSword = true;
+    plantedSword.isStuckSword = true;
+    plantedSword.vx = 0;
+    plantedSword.vz = 0;
+    plantedSword.halfWidth = 0.4;
+    plantedSword.x = wide.halfWidth - 0.1;
+    plantedSword.z = -gkSwordStickZ(wide);
+    plantedSword.groundTimer = 4.0;
+    plantedSword.remainingPlants = 0;
+
+    // 2. Bone Wall at outer right edge + wall-stuck Sacred Sword attached to it
+    const wall = state.boneWalls[0];
+    wall.id = fakeId++;
+    wall.active = true;
+    wall.ownerTeam = 1;
+    wall.x = wide.playerMaxX;
+    wall.z = boneWallLineZ(1, undefined, wide.p1BaselineZ);
+    wall.halfWidth = 0.9;
+    wall.halfDepth = 0.35;
+    wall.hitsLeft = 3;
+    wall.maxHits = 3;
+    wall.wallBroken = false;
+    wall.age = 0;
+    wall.maxDuration = 6.0;
+    const wallSword = sim.spawnStandardAttack(gk);
+    wallSword.visualType = 'gk_sword';
+    wallSword.isSword = true;
+    wallSword.isStuckSword = false;
+    wallSword.stuckWallId = wall.id;
+    wallSword.vx = 0;
+    wallSword.vz = 0;
+    wallSword.x = wall.x + 0.15;
+    wallSword.z = wall.z;
+    wallSword.groundTimer = 4.0;
+    const wallSwordOffsetX = wallSword.x - wall.x;
+
+    // 3. Cat's Tangled Yarn Patch hugging the left outer corner
+    const yarnOwner = sim.getFighterById(format === '1v1' ? 1 : 3);
+    yarnOwner.yarnLobTimer = 0;
+    yarnOwner.yarnPatchTimer = 4.0;
+    yarnOwner.yarnPatchX = -(wide.halfWidth - CAT_YARN_PATCH_HALF_WIDTH);
+    yarnOwner.yarnPatchZ = wide.p1BaselineZ;
+
+    // 4. Boar's Mud Puddle hugging the right outer edge
+    const puddle = {
+      id: fakeId++,
+      ownerTeam: 0 as const,
+      x: wide.halfWidth - BOAR_MUD_PUDDLE_RADIUS,
+      z: wide.p1BaselineZ,
+      timer: 5.0,
+    };
+    state.mudPuddles.push(puddle);
+
+    // 5. Winion hugging the left wall
+    const winion = state.winions[0];
+    winion.id = fakeId++;
+    winion.active = true;
+    winion.ownerTeam = 0;
+    winion.x = -wide.halfWidth + winion.radius;
+    winion.z = wide.p1BaselineZ;
+    winion.hp = 50;
+    winion.attackTimer = 5.0;
+
+    // 6. Skull Marker hugging the far right corner
+    const skull = state.skulls[0];
+    skull.id = fakeId++;
+    skull.active = true;
+    skull.ownerTeam = 1;
+    skull.x = wide.halfWidth - 0.35;
+    skull.z = -wide.halfLength + 0.4;
+    skull.state = 'skull';
+    skull.transitionTimer = 0;
+    skull.lifeTimer = 6.0;
+
+    // 7. Witch's Cursed Ritual Circle (2v2 uses actual Witch; 1v1 enables ritual field directly)
+    const witch = sim.getFighterById(format === '1v1' ? 0 : 2);
+    witch.x = wide.playerMaxX;
+    witch.z = wide.p1BaselineZ;
+    witch.witchRitualActive = true;
+    witch.witchRitualTime = 5.0;
+    witch.witchRitualX = wide.playerMaxX - 1.2;
+    witch.witchRitualZ = wide.p1BaselineZ;
+
+    // 8. Lingering Hellfire column + burn timer on enemy
+    const hellfire = sim.spawnStandardAttack(gk);
+    hellfire.visualType = 'demzo_hellfire';
+    hellfire.isUltimate = true;
+    hellfire.isSpecial = true;
+    hellfire.vx = 0;
+    hellfire.vz = 0;
+    hellfire.x = -wide.halfWidth + 0.1;
+    hellfire.z = -wide.halfLength + 0.3;
+    const burnTarget = sim.getFighterById(1);
+    burnTarget.hellfireBurnTimer = 4.0;
+
+    const shrinkTicks = Math.ceil(DEATHMATCH_SHRINK_DURATION_SEC / DT) + 2;
+    const idleAll = Array.from({ length: roster.length }, () => IDLE);
+    for (let t = 0; t < shrinkTicks; t++) {
+      sim.stepWithInputs(idleAll, DT);
+      const court = sim.getCourt();
+
+      // Baseline-planted sword tracks gkSwordStickZ(court) and stays inside side walls
+      assert.ok(state.projectiles.includes(plantedSword), `${format} tick ${t}: planted sword stayed active`);
+      assert.ok(
+        Math.abs(plantedSword.x) <= court.halfWidth - (plantedSword.halfWidth ?? plantedSword.radius) + 1e-6,
+        `${format} tick ${t}: planted sword X (${plantedSword.x}) inside halfWidth (${court.halfWidth})`,
+      );
+      close(
+        Math.abs(plantedSword.z),
+        gkSwordStickZ(court),
+        `${format} tick ${t}: planted sword Z tracks gkSwordStickZ`,
+        1e-5,
+      );
+
+      // Bone wall & wall-stuck sword stay active and move together
+      assert.equal(wall.active, true, `${format} tick ${t}: bone wall stayed active`);
+      assert.ok(wall.x >= court.playerMinX - 1e-6 && wall.x <= court.playerMaxX + 1e-6, `${format}: bone wall X clamped`);
+      close(wall.z, boneWallLineZ(1, undefined, court.p1BaselineZ), `${format}: bone wall Z tracks shrunk line`, 1e-5);
+      assert.ok(state.projectiles.includes(wallSword), `${format} tick ${t}: wall-stuck sword stayed active`);
+      close(wallSword.x, wall.x + wallSwordOffsetX, `${format}: wall-stuck sword follows wall X`, 1e-5);
+      close(wallSword.z, wall.z, `${format}: wall-stuck sword follows wall Z`, 1e-5);
+
+      // Yarn patch
+      assert.ok(yarnOwner.yarnPatchTimer > 0, `${format}: yarn patch timer stayed active`);
+      assert.ok(
+        Math.abs(yarnOwner.yarnPatchX) <= court.halfWidth - CAT_YARN_PATCH_HALF_WIDTH + 1e-6,
+        `${format}: yarn patch X clamped`,
+      );
+      assert.ok(yarnOwner.yarnPatchZ >= court.p2BaselineZ - 1e-6 && yarnOwner.yarnPatchZ <= court.p1BaselineZ + 1e-6);
+
+      // Mud puddle
+      assert.ok(puddle.timer > 0, `${format}: mud puddle stayed active`);
+      assert.ok(
+        Math.abs(puddle.x) <= Math.max(0, court.halfWidth - BOAR_MUD_PUDDLE_RADIUS) + 1e-6,
+        `${format}: mud puddle X (${puddle.x}) clamped by BOAR_MUD_PUDDLE_RADIUS`,
+      );
+      assert.ok(puddle.z >= court.p2BaselineZ - 1e-6 && puddle.z <= court.p1BaselineZ + 1e-6);
+
+      // Winion & Skull
+      assert.equal(winion.active, true, `${format}: winion stayed active`);
+      assert.ok(Math.abs(winion.x) <= court.halfWidth - winion.radius + 1e-6, `${format}: winion X clamped`);
+      assert.ok(winion.z >= court.p2BaselineZ - 1e-6 && winion.z <= court.p1BaselineZ + 1e-6);
+      assert.equal(skull.active, true, `${format}: skull marker stayed active`);
+      assert.ok(Math.abs(skull.x) <= court.halfWidth - 0.35 + 1e-6, `${format}: skull X clamped`);
+      assert.ok(Math.abs(skull.z) <= court.halfLength - 0.4 + 1e-6, `${format}: skull Z clamped`);
+
+      // Witch Ritual & Hellfire
+      assert.equal(witch.witchRitualActive, true, `${format}: ritual circle stayed active`);
+      assert.ok(witch.witchRitualZ >= court.p2BaselineZ - 1e-6 && witch.witchRitualZ <= court.p1BaselineZ + 1e-6);
+      assert.ok(state.projectiles.includes(hellfire), `${format}: hellfire column stayed active`);
+      assert.ok(Math.abs(hellfire.x) <= court.halfWidth + 1e-6, `${format}: hellfire X clamped`);
+      assert.ok(Math.abs(hellfire.z) <= court.halfLength - 0.3 + 1e-6, `${format}: hellfire Z clamped`);
+      assert.ok(burnTarget.hellfireBurnTimer > 0, `${format}: hellfire burn timer stayed active`);
+    }
+
+    assert.equal(sim.getCourt(), dm, `${format}: locked to 0.8x Deathmatch bounds`);
+    close(Math.abs(plantedSword.z), gkSwordStickZ(dm), `${format}: final planted sword Z is exact 0.8x stick Z (5.20)`);
+  }
+
+  return '1v1 & 2v2: planted/wall-stuck Sacred Swords, Bone Wall, Yarn, Mud Puddle, Winion, Skull, Ritual, and Hellfire preserved & clamped inside 0.8x bounds';
 }

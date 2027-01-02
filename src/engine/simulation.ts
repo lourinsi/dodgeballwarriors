@@ -3205,8 +3205,9 @@ export class GameSimulation {
       skull.z = clamp(skull.z, -halfLength + 0.4, halfLength - 0.4);
     }
 
+    const puddleMaxX = Math.max(0, halfWidth - BOAR_MUD_PUDDLE_RADIUS);
     for (const puddle of this.state.mudPuddles) {
-      puddle.x = clamp(puddle.x, -halfWidth, halfWidth);
+      puddle.x = clamp(puddle.x, -puddleMaxX, puddleMaxX);
       puddle.z = clamp(puddle.z, p2BaselineZ, p1BaselineZ);
     }
 
@@ -3238,7 +3239,21 @@ export class GameSimulation {
       entity.position.z = clamp(entity.position.z, p2BaselineZ, p1BaselineZ);
     }
 
+    const swordStickZ = gkSwordStickZ(this.court);
     for (const proj of this.state.projectiles) {
+      if (proj.isStuckSword) {
+        const swordHalfX = proj.halfWidth ?? proj.radius;
+        const swordMaxX = Math.max(0, halfWidth - swordHalfX);
+        proj.x = clamp(proj.x, -swordMaxX, swordMaxX);
+        proj.z = (proj.z !== 0 ? Math.sign(proj.z) : (proj.ownerTeam === 0 ? -1 : 1)) * swordStickZ;
+        continue;
+      }
+      if (proj.stuckWallId !== undefined) {
+        // Already translated rigidly with its host Bone Wall above
+        const swordMaxX = Math.max(0, halfWidth - proj.radius);
+        proj.x = clamp(proj.x, -swordMaxX, swordMaxX);
+        continue;
+      }
       proj.x = clamp(proj.x, -halfWidth, halfWidth);
       if (proj.vz === 0) {
         proj.z = clamp(proj.z, -halfLength + 0.3, halfLength - 0.3);

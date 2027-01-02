@@ -87,6 +87,7 @@ export type SoundCueId =
   | 'requiem_end'
   | 'requiem_empty'
   | 'heaven_ascension'
+  | 'deathmatch_quake'
   | 'bgm_battle';
 
 export interface SoundCueConfig {
@@ -958,6 +959,14 @@ export const SFX_MANIFEST: Readonly<Record<SoundCueId, SoundCueConfig>> = {
     minGapSec: 0.25,
   },
 
+  deathmatch_quake: {
+    id: 'deathmatch_quake',
+    bus: 'sfx',
+    clips: [],
+    volume: 0.9,
+    minGapSec: 2.0,
+  },
+
   bgm_battle: {
     id: 'bgm_battle',
     bus: 'bgm',
@@ -1013,6 +1022,7 @@ export const IMPORTANT_SFX: ReadonlySet<SoundCueId> = new Set<SoundCueId>([
   'requiem_start',
   'requiem_end',
   'requiem_empty',
+  'deathmatch_quake',
 ]);
 
 /**

@@ -60,6 +60,7 @@ function Arena({ mapId, bounds, session }: { mapId: ConcreteMapId; bounds: MapCo
         session.simulation.isDeathmatchActive(),
         session.simulation.getDeathmatchShrinkProgress(),
         calm,
+        delta,
       );
     }
   });

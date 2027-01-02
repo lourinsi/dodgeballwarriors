@@ -820,8 +820,8 @@ function verifyArenasShareShaders(): string {
       own.set(shaderOf(mesh), mesh.name);
       const geometry = mesh.geometry as BufferGeometry & Partial<InstancedBufferGeometry>;
       const any = geometry.getAttribute('position').count > 0 && geometry.instanceCount !== 0;
-      // (the rim is there from the start and lights up with a Deathmatch's overtime)
-      const drawn = mesh.name === 'deathmatch-rim' ? false : any;
+      // (the Deathmatch rim, fissures & breakaway slabs stay hidden until overtime)
+      const drawn = mesh.name.startsWith('deathmatch-') ? false : any;
       assert.equal(mesh.visible, drawn, `${id}: ${mesh.name} is drawn only if there is any`);
     }
     shaders.set(id, own);
@@ -836,6 +836,56 @@ function verifyArenasShareShaders(): string {
   return `${shaders.get('colosseum_classic')?.size} shaders for all of them`;
 }
 
+/** Deathmatch earthquake phases drive rim, fissure, breakaway slabs and settle back to exact 0 */
+function verifyArenaDeathmatchQuake(): string {
+  const view = new ArenaView(buildArena('colosseum_classic', resolveCourtBounds()));
+  const root = view.group.getObjectByName('arena-root');
+  const rim = view.group.getObjectByName('deathmatch-rim');
+  const fissure = view.group.getObjectByName('deathmatch-fissure');
+  const breakaway = view.group.getObjectByName('deathmatch-breakaway');
+  assert.ok(root && rim && fissure && breakaway, 'Deathmatch meshes exist');
+  assert.equal(rim.visible, false);
+  assert.equal(fissure.visible, false);
+  assert.equal(breakaway.visible, false);
+
+  // Pre-quake tremor
+  view.update(0.05, 16, false);
+  view.setDeathmatchShrink(1, 1, true, 0.08, false, 0.05);
+  assert.equal(rim.visible, true);
+  assert.equal(fissure.visible, true);
+  assert.equal(breakaway.visible, true);
+
+  // Main collapse
+  view.update(0.05, 16, false);
+  view.setDeathmatchShrink(0.9, 0.9, true, 0.5, false, 0.05);
+  assert.equal(fissure.visible, true);
+  assert.equal(breakaway.visible, true);
+
+  // Wall-lock trigger
+  view.update(0.05, 16, false);
+  view.setDeathmatchShrink(0.8, 0.8, true, 1.0, false, 0.05);
+  assert.equal(rim.visible, true);
+
+  // Aftershock settles cleanly back to exact zero offset/rotation
+  for (let i = 0; i < 20; i++) {
+    view.update(0.05, 16, false);
+    view.setDeathmatchShrink(0.8, 0.8, true, 1.0, false, 0.05);
+  }
+  assert.equal(root.position.x, 0);
+  assert.equal(root.position.y, 0);
+  assert.equal(root.position.z, 0);
+  assert.equal(root.rotation.x, 0);
+  assert.equal(root.rotation.z, 0);
+  assert.equal(fissure.visible, false, 'fissure cools and hides after settle');
+  assert.equal(breakaway.visible, false, 'breakaway slabs hide after settle');
+
+  // Reset returns rim to hidden
+  view.setDeathmatchShrink(1, 1, false, 0, false, 0.016);
+  assert.equal(rim.visible, false);
+  view.dispose();
+  return 'pre-quake -> collapse -> aftershock settles to exact 0, fissure/slabs hide, dispose clean';
+}
+
 const SUITES: readonly (readonly [string, () => string])[] = [
   ['Map registry: Random and five arenas, complete themes, readable courts', verifyMapRegistry],
   ['Without a pick a match is in a Random arena', verifyMapDefaultsToRandom],
@@ -847,6 +897,7 @@ const SUITES: readonly (readonly [string, () => string])[] = [
   ['Arenas fit any court, standard and 0.8x', verifyArenasFitEveryCourt],
   ['Arena floors are painted on the court bounds', verifyFloorPainting],
   ['Arenas share their shaders, so a new arena has none to build', verifyArenasShareShaders],
+  ['Arena Deathmatch quake phases animate and settle cleanly', verifyArenaDeathmatchQuake],
   ['Arenas free everything they put on the GPU', verifyArenasCleanUp],
 ];
 
