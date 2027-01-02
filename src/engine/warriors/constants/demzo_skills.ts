@@ -18,7 +18,7 @@ export const SIPHON_MAX_STACKS = 20;
 /** +10% body size and hurtbox per soul (20 souls = 3.0x) */
 export const SIPHON_GROWTH_PER_STACK = 0.10;
 /** +3% size and hitbox on ALL Demzo attacks (Ember Toss Q & Hellfire Firestorm E) per soul stack (up to 1.60x at 20 souls) */
-export const SIPHON_ATTACK_SIZE_PER_STACK = 0.03;
+export const SIPHON_ATTACK_SIZE_PER_STACK = 0.035;
 /**
  * Soul Siphon's reach: an enemy ball (or the edge of an active Sunray) within this distance
  * of Demzo, and only on his own half (never past the middle line).

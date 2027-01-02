@@ -356,6 +356,8 @@ export interface FighterCoreState {
   sunraySlideTimer: number;
   sunraySlideFromX: number;
   sunraySlideToX: number;
+  /** Distance to the shield face while an active Divine Aegis cuts the beam (undefined when unobstructed). */
+  sunrayAegisDistance?: number;
   /** Ink stacks on this fighter: permanent (never expire or get used up), max 10; every hit on it deals +1 per stack */
   inkStacks: number;
   /** Boar's Rage: how many Ink stacks it holds the slow of off (those he had as he pressed it; not their damage) */

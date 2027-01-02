@@ -82,20 +82,20 @@ export function sunrayBeam(
   const halfW = court ? court.halfWidth : courtHalfWidth;
   const targetZ = facingZ * Math.abs(court ? court.p1BaselineZ : P1_BASELINE_Z);
   const farZ = facingZ * (court ? court.halfLength : ARENA_HALF_LENGTH);
-  const reach = Math.abs(farZ - startZ) / Math.max(0.5, Math.abs(targetZ - startZ));
-  const endX = Math.max(
-    -halfW + 0.1,
-    Math.min(halfW - 0.1, startX + (sunrayX - startX) * reach),
-  );
-  const dx = endX - startX;
-  const dz = farZ - startZ;
-  const full = Math.hypot(dx, dz);
+  // Aim first. Clamping the far endpoint sideways would rotate the ray off its lane.
+  const dx = sunrayX - startX;
+  const dz = facingZ * Math.max(0.5, Math.abs(targetZ - startZ));
+  const laneDistance = Math.hypot(dx, dz);
+  const dirX = dx / laneDistance;
+  const dirZ = dz / laneDistance;
+  const sideDistance = dirX === 0 ? Infinity : (Math.sign(dirX) * (halfW - 0.1) - startX) / dirX;
+  const backDistance = (farZ - startZ) / dirZ;
   return {
     startX,
     startZ,
-    dirX: dx / full,
-    dirZ: dz / full,
-    length: Math.min(full, maxLength - SUNRAY_MUZZLE_OFFSET),
+    dirX,
+    dirZ,
+    length: Math.max(0, Math.min(sideDistance, backDistance, maxLength - SUNRAY_MUZZLE_OFFSET)),
   };
 }
 
@@ -134,7 +134,10 @@ export function fighterSunrayBeam(
     court,
     sunrayLengthOf(sun, court),
   );
-  if (!anchor && (sun.sunrayWallId !== 0 || sun.sunrayWinionId !== 0)) {
+  if (!anchor && sun.sunrayAegisDistance != null) {
+    beam.length = Math.min(beam.length, sun.sunrayAegisDistance);
+    beam.truncated = true;
+  } else if (!anchor && (sun.sunrayWallId !== 0 || sun.sunrayWinionId !== 0)) {
     const stopDistance = sun.sunrayWinionId !== 0 ? sun.sunrayWinionDistance : sun.sunrayWallDistance;
     beam.length = Math.min(beam.length, stopDistance);
     beam.truncated = true;

@@ -48,6 +48,7 @@ import { BOAR_MUD_PUDDLE_RADIUS } from '../src/engine/warriors/constants/boar_sk
 import { CAT_YARN_PATCH_HALF_WIDTH } from '../src/engine/warriors/constants/cat_skills';
 import { QUICK_STEP_DODGE_DIST } from '../src/engine/warriors/constants/fastboy_skills';
 import {
+  GK_PARRY_SEC,
   GK_SWORD_STICK_Z,
   GODS_HAND_DAMAGE,
   GODS_HAND_EDGE_X,
@@ -757,6 +758,71 @@ export async function verifyDeathmatchAiAndDeterminism(): Promise<string> {
   return `4 1v1 + 2 2v2 full AI matches (all difficulties, Auto & Classic), replay hash=${runA.hash.slice(0, 10)} rng=${runA.rngState}, snapshot sync & session toggle verified`;
 }
 
+function verifyDeathmatchSunrayAegis(): void {
+  const ids = ['sun', 'gods_knight'] as const;
+  const sim = new GameSimulation(ids, { deathmatch: true });
+  sim.reset(ids, 'playing', 'classic', true);
+  advanceToDeathmatchOvertime(sim);
+  const court = sim.getCourt();
+  const [sun, knight] = sim.getState().fighters;
+  const straight = sunrayLaneBeam(sun, sun.x, court);
+  close(straight.startZ + straight.dirZ * straight.length, court.minZ, 'Long beam ends at the back wall');
+  const diagonal = sunrayLaneBeam({ ...sun, x: court.playerMinX }, court.playerMaxX, court);
+  const along = (court.p2BaselineZ - diagonal.startZ) / diagonal.dirZ;
+  close(diagonal.startX + diagonal.dirX * along, court.playerMaxX, 'Side wall does not rotate the aim');
+  assert.ok(diagonal.startX + diagonal.dirX * diagonal.length <= court.halfWidth, 'Tip stays on court');
+
+  sun.ultCooldown = knight.wCooldown = 0;
+  const hp = knight.hp;
+  let blocks = 0;
+  let aegisBlockedTicks = 0;
+  for (let i = 0; i < SUNRAY_DURATION_SEC / DT; i++) {
+    sim.stepWithInputs([
+      { ...IDLE, ult: i === 0, moveX: Math.sign(knight.x - sun.sunrayX) },
+      { ...IDLE, w: i === 0 },
+    ], DT);
+    for (const event of sim.drainEvents()) {
+      if (event.type !== 'shield_deflect' || event.kind !== 'sunray') continue;
+      blocks++;
+    }
+    const aegis = sim.skillEntities.findActiveByOwnerAndSkill(knight.id, 'divine_aegis');
+    if (aegis) {
+      aegisBlockedTicks++;
+      const beam = fighterSunrayBeam(sun, knight, court.halfWidth, court);
+      assert.ok(sun.sunrayAegisDistance != null, 'Sunray tracks Aegis cut distance');
+      assert.equal(sun.sunraySlideTimer, 0, 'Aegis cuts beam without sliding it off');
+      assert.equal(sun.sunrayPushTimer, 0, 'Aegis cuts beam without push-locking Sun');
+      assert.ok(beam.truncated && beam.startZ + beam.dirZ * beam.length > knight.z, 'Beam stops in front of GK');
+      assert.equal(Number(aegis.data.parryHits ?? 0), 0, 'Sunray blocks never consume parryHits');
+      assert.equal(knight.hp, hp, 'No Sunray damage through Aegis');
+      assert.equal(knight.sunrayStacks, 0);
+    }
+  }
+  assert.equal(blocks, 1, 'Holding Sunray on Aegis emits a single fresh shield_deflect event');
+  assert.ok(
+    aegisBlockedTicks >= Math.floor(GK_PARRY_SEC / DT) - 2,
+    `Aegis cuts Sunray for the full GK_PARRY_SEC window (ticks=${aegisBlockedTicks})`,
+  );
+  assert.ok(knight.hp < hp, 'Sunray can hit again after Aegis parry window expires');
+
+  // A diagonal grazing GK's shoulder can miss the shield's forward-offset circle.
+  sim.reset(ids, 'playing', 'classic', true);
+  advanceToDeathmatchOvertime(sim);
+  const [caster, defender] = sim.getState().fighters;
+  caster.x = court.playerMinX;
+  defender.x = court.playerMaxX;
+  caster.ultCooldown = defender.wCooldown = 0;
+  sim.stepWithInputs([{ ...IDLE, ult: true }, { ...IDLE, w: true }], DT);
+  caster.sunrayX = defender.x - 1.35;
+  caster.sunrayTickTimer = DT;
+  stepSun(sim);
+  const gBeam = fighterSunrayBeam(caster, defender, court.halfWidth, court);
+  assert.ok(caster.sunrayAegisDistance != null, 'Aegis stops a grazing beam on the damage tick');
+  assert.equal(caster.sunraySlideTimer, 0, 'Grazing beam is cut without sliding off');
+  assert.ok(gBeam.truncated && gBeam.startZ + gBeam.dirZ * gBeam.length > defender.z, 'Grazing beam stops in front of GK');
+  assert.equal(defender.hp, hp);
+}
+
 /** A classic match of a Sun (slot 0) against a Cat (slot 1), on the 1v1 or 2v2 court, in Deathmatch overtime or not */
 function sunrayRig(format: '1v1' | '2v2', deathmatch: boolean): GameSimulation {
   const ids = format === '2v2' ? (['sun', 'cat', 'boar', 'witch'] as const) : (['sun', 'cat'] as const);
@@ -826,6 +892,7 @@ function sunrayTickAtReach(format: '1v1' | '2v2', deathmatch: boolean, offset: n
  *    miss just past it, the drawn beam ends there too, and a cast keeps its length while the court closes in.
  */
 export function verifySunrayCourtScaling(): string {
+  verifyDeathmatchSunrayAegis();
   const base = Math.hypot(COURT_1V1.width, COURT_1V1.length);
   const lengths: string[] = [];
   const measured: Record<string, number> = {};

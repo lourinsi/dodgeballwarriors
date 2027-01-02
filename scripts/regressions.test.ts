@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial } from 'three';
 import { computeAiInput, computeTeacherAiInput, computeTeacherLabel } from '../src/engine/ai';
 import { computeSlotAiInput, teamAiView } from '../src/engine/ai/teamView';
+import { buildObservation, captureWorld, OBS_SIZE } from '../src/engine/ai/observation';
+import { sunraySteerX } from '../src/engine/ai/teamTactics';
 import {
   ballArrivalSec,
   ballXAfter,
   bestEnemyBoneWallToPop,
+  blockerCoversSunray,
   boneWallGuarded,
   boneWallReads,
   enemySkeletons,
@@ -16,6 +19,8 @@ import {
   REQUIEM_ARMY_SKULLS,
   ritualStillPays,
   slapEscapeSpot,
+  sunrayShieldedByAegis,
+  sunShouldHoldRayForAegis,
   sweepReachesIn,
   swordHerdX,
   shotPastGuards,
@@ -52,6 +57,8 @@ import {
   SIPHON_HEAL,
 } from '../src/engine/warriors/constants/demzo_skills';
 import {
+  GK_PARRY_MAX_HITS,
+  GK_PARRY_SEC,
   GK_SWORD_HIT_DAMAGE,
   GK_SWORD_RADIUS,
   GK_SWORD_SPEED,
@@ -63,7 +70,13 @@ import {
   TENTACLE_WHIP_APEX_SEC,
 } from '../src/engine/warriors/constants/hentopius_skills';
 import { BONE_WALL_HALF_WIDTH, SKULL_MAX_PER_TEAM, SKULL_TRANSITION_SEC } from '../src/engine/warriors/constants/skelly_belly_skills';
-import { SOLAR_WIND_BURN_SIZE, SOLAR_WIND_RADIUS, SOLAR_WIND_SHRINK_MULT, SUNRAY_TICK_DAMAGE } from '../src/engine/warriors/constants/sun_skills';
+import {
+  SOLAR_WIND_BURN_SIZE,
+  SOLAR_WIND_RADIUS,
+  SOLAR_WIND_SHRINK_MULT,
+  SUNRAY_TICK_DAMAGE,
+} from '../src/engine/warriors/constants/sun_skills';
+import { fighterSunrayBeam, sunrayLaneBeam } from '../src/engine/warriors/sunray';
 import {
   WITCH_RITUAL_CD_SPEED_MULT,
   WITCH_RITUAL_DRAIN_HP,
@@ -1259,6 +1272,117 @@ export const SIM_REGRESSIONS: readonly Check[] = [
       }
     },
   ],
+  [
+    'Divine Aegis blocks Sunray without consuming parryHits or breaking early',
+    () => {
+      const { sim, f } = rig(['gods_knight', 'sun']);
+      const [gk, sun] = f;
+      const court = sim.getCourt();
+      gk.attackTimer = gk.qCooldown = sun.attackTimer = sun.qCooldown = sun.wCooldown = 99;
+      gk.wCooldown = 0;
+      sun.ultCooldown = 0;
+      gk.x = 0;
+      sun.x = 0;
+      const startHp = gk.hp;
+
+      // Raise Aegis and cast Sunray directly on GK: beam is cut at the shield face (like Bone Wall)
+      step(sim, { 0: { ...IDLE, w: true }, 1: { ...IDLE, ult: true } });
+      const initialEvents = sim.drainEvents();
+      assert.ok(
+        initialEvents.some((e) => e.type === 'shield_deflect' && e.kind === 'sunray' && e.team === gk.team),
+        'First Sunray touch triggers shield_deflect (sunray)',
+      );
+      const aegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis');
+      assert.ok(aegis, 'Divine Aegis remains active after first Sunray block');
+      const parryTimer = Number(aegis.data.parryTimer ?? 0);
+      assert.ok(
+        parryTimer > GK_PARRY_SEC - 0.1 && parryTimer <= GK_PARRY_SEC + 1e-6,
+        `First Sunray block starts GK_PARRY_SEC window (got ${parryTimer})`,
+      );
+      assert.equal(Number(aegis.data.parryHits ?? 0), 0, 'First Sunray block does not increment parryHits');
+      assert.equal(
+        sim.getSnapshot().fightersHud[0].gkParryHitsLeft,
+        GK_PARRY_MAX_HITS,
+        'HUD still shows all parry hits remaining',
+      );
+      const fullBeam = sunrayLaneBeam(sun, sun.sunrayX, court);
+      const cutBeam = fighterSunrayBeam(sun, gk, court.halfWidth, court);
+      assert.ok(sun.sunrayAegisDistance != null, 'Sunray stores Aegis cut distance');
+      assert.equal(cutBeam.truncated, true, 'Sunray is truncated at Divine Aegis');
+      assert.ok(cutBeam.length < fullBeam.length, `Cut beam (${cutBeam.length}) is shorter than full beam (${fullBeam.length})`);
+      assert.ok(cutBeam.startZ + cutBeam.dirZ * cutBeam.length < gk.z, 'Beam tip stops strictly in front of GK');
+      assert.equal(sun.sunraySlideTimer, 0, 'Sunray does not laterally slide off Aegis');
+      assert.equal(sun.sunrayPushTimer, 0, 'Sunray is not push-locked by Aegis');
+      assert.equal(sun.sunrayX, gk.x, 'Sunray stays aimed on GK');
+      assert.equal(gk.hp, startHp, 'No Sunray damage taken on initial block');
+
+      // Holding Sunray continuously keeps it cut with zero shield_deflect event spam
+      for (let i = 0; i < 6; i++) {
+        step(sim);
+        const holdEvents = sim.drainEvents();
+        assert.equal(
+          holdEvents.some((e) => e.type === 'shield_deflect' && e.kind === 'sunray'),
+          false,
+          'Holding Sunray on Aegis does not spam shield_deflect',
+        );
+        assert.ok(sun.sunrayAegisDistance != null, 'Beam remains cut while held on Aegis');
+        assert.equal(gk.hp, startHp, 'GK takes no Sunray damage while holding beam on Aegis');
+      }
+
+      // Steer Sunray off (re-extends) and back onto GK repeatedly: 1 fresh event per re-entry, 0 parryHits
+      let sunrayBlocks = 1;
+      for (let cycle = 0; cycle < GK_PARRY_MAX_HITS; cycle++) {
+        sun.sunrayX = PLAYER_MAX_X;
+        step(sim);
+        sim.drainEvents();
+        assert.equal(sun.sunrayAegisDistance, undefined, 'Steering off clears sunrayAegisDistance');
+        assert.equal(fighterSunrayBeam(sun, gk, court.halfWidth, court).truncated, undefined, 'Beam re-extends off Aegis');
+
+        sun.sunrayX = gk.x;
+        step(sim);
+        const reenterEvents = sim.drainEvents();
+        if (reenterEvents.some((e) => e.type === 'shield_deflect' && e.kind === 'sunray' && e.team === gk.team)) {
+          sunrayBlocks += 1;
+        }
+        const liveAegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis');
+        assert.ok(liveAegis, `Aegis must stay active after ${sunrayBlocks} Sunray block(s)`);
+        assert.equal(Number(liveAegis.data.parryHits ?? 0), 0, 'Repeated Sunray blocks keep parryHits at 0');
+        assert.ok(sun.sunrayAegisDistance != null, 'Re-entry cuts beam again');
+        assert.equal(gk.hp, startHp, 'GK takes no Sunray damage while Aegis is active');
+      }
+      assert.equal(sunrayBlocks, GK_PARRY_MAX_HITS + 1, 'One fresh shield_deflect emitted per re-entry');
+      const stillUp = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis');
+      assert.ok(stillUp && Number(stillUp.data.parryTimer ?? 0) > 0.2, 'Parry window still active for orb parries');
+      assert.equal(sim.getSnapshot().fightersHud[0].gkParryHitsLeft, GK_PARRY_MAX_HITS);
+
+      // All GK_PARRY_MAX_HITS projectile parries must still be available while Sunray is cut on Aegis
+      for (let hit = 1; hit <= GK_PARRY_MAX_HITS; hit++) {
+        const orb = ballAt(sim, sun, gk, 0.9, 14);
+        let parried = false;
+        for (let t = 0; t < 15 && !parried; t++) {
+          step(sim);
+          sim.drainEvents();
+          if (orb.ownerTeam === gk.team) parried = true;
+        }
+        assert.equal(parried, true, `Incoming Solar Orb #${hit} must be parried back`);
+        assert.equal(gk.hp, startHp, `GK takes no damage from Solar Orb #${hit}`);
+        const postAegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis');
+        if (hit < GK_PARRY_MAX_HITS) {
+          assert.ok(postAegis, `Aegis stays active after orb parry #${hit}`);
+          assert.equal(Number(postAegis.data.parryHits ?? 0), hit, `parryHits increments to ${hit}`);
+        } else {
+          assert.equal(postAegis, undefined, `Aegis breaks cleanly after orb parry #${GK_PARRY_MAX_HITS}`);
+        }
+      }
+
+      // Once hitstop from the breaking orb ends, sunrayAegisDistance clears and the beam extends back to full length
+      for (let t = 0; t < 6 && sim.getState().hitstopTimer > 0; t++) step(sim);
+      step(sim);
+      sim.drainEvents();
+      assert.equal(sun.sunrayAegisDistance, undefined, 'Aegis cut clears once shield drops');
+      assert.equal(fighterSunrayBeam(sun, gk, court.halfWidth, court).truncated, undefined, 'Sunray extends back to full length');
+    },
+  ],
 ];
 
 export const AI_REGRESSIONS: readonly Check[] = [
@@ -1862,6 +1986,162 @@ export const AI_REGRESSIONS: readonly Check[] = [
         const ctrlTrace = { want: 0 };
         computeTeacherLabel(teamAiView(state, 0), 0, ctrlTrace);
         assert.ok(ctrlTrace.want < trace.want - 0.5, `Control (no Sunray reserve): no siphonBerth push right (ctrl=${ctrlTrace.want}, reserve=${trace.want})`);
+      }
+    },
+  ],
+  [
+    'AI accounts for Divine Aegis blocking Sunray without consuming parryHits',
+    () => {
+      const sync = (sim: GameSimulation) => (sim as unknown as { syncHudSummary: () => void }).syncHudSummary();
+
+      // 1. Sun holds Sunray against raised Divine Aegis (waiting & active), still throws Q, and beams once Aegis drops
+      {
+        const { sim, state, f } = rig(['sun', 'gods_knight']);
+        const [sun, gk] = f;
+        for (let t = 0; t < 45; t++) step(sim);
+        sun.x = gk.x = 0;
+        sun.sunWindArmed = true;
+        sun.ultCooldown = 0;
+        sun.qCooldown = 0;
+        gk.ultCooldown = 99; // isolate Aegis decision from God's Hand standoff
+        gk.wCooldown = 0;
+        assert.equal(sunShouldHoldRayForAegis(true, 0, false, 40), true);
+        assert.equal(sunShouldHoldRayForAegis(true, 1.5, false, 40), true);
+        assert.equal(sunShouldHoldRayForAegis(true, 1.5, true, 1.0), false);
+        assert.equal(sunShouldHoldRayForAegis(true, 0, true, 3.0), false);
+
+        // Waiting Aegis
+        sim.spawnDivineAegis(gk);
+        sync(sim);
+        const aegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis')!;
+        const waitingInp = computeTeacherAiInput(state, 0);
+        assert.equal(waitingInp.ult, false, 'Sun holds Sunray against a waiting Divine Aegis');
+        assert.equal(waitingInp.q, true, 'Sun still throws Q Solar Orb against a waiting Aegis');
+        const obsWait = buildObservation(state, 0, captureWorld(state, 0, null));
+        assert.equal(obsWait.length, OBS_SIZE, 'OBS_SIZE unchanged');
+        assert.equal(OBS_SIZE, 430);
+
+        // Active ticking Aegis
+        aegis.data.parryTimer = 1.5;
+        sync(sim);
+        assert.equal(computeTeacherAiInput(state, 0).ult, false, 'Sun holds Sunray against a ticking Divine Aegis');
+
+        // Aegis gone -> Sun casts Sunray immediately
+        sim.skillEntities.cancelEntity(aegis.id, 'round_reset', sim);
+        sync(sim);
+        assert.equal(computeTeacherAiInput(state, 0).ult, true, 'Sun casts Sunray once Divine Aegis drops');
+      }
+
+      // 2. Sun cancels Sunray to dodge a non-lethal 5-dmg shot when GK has Divine Aegis up (control: holds without Aegis)
+      {
+        const { sim, state, f } = rig(['sun', 'gods_knight']);
+        const [sun, gk] = f;
+        for (let t = 0; t < 45; t++) step(sim);
+        sun.x = gk.x = 0;
+        sun.sunrayTimer = 2.0;
+        sun.sunrayX = gk.x;
+        sun.ultCooldown = 3.0;
+        sun.qCooldown = 0.8;
+        gk.ultCooldown = 99;
+        const incoming = ballAt(sim, gk, sun, 0.35 * 14, 14);
+        incoming.damage = 5;
+
+        // Control: no Aegis -> stays rooted because beam is on target
+        assert.equal(sunrayShieldedByAegis(false, 0, sun.sunrayTimer), false);
+        assert.equal(computeTeacherAiInput(state, 0).ult, false, 'Control: Sun stays rooted when beaming unshielded target');
+        const ctrlReads = { requiemDrop: false, sunrayCancel: false, urgent: false };
+        buildObservation(state, 0, captureWorld(state, 0, null), new Float32Array(OBS_SIZE), ctrlReads);
+        assert.equal(ctrlReads.sunrayCancel, false, 'Control: obs sunrayCancel stays false without Aegis');
+
+        // With Aegis up -> beam is shielded so Sun cancels defensively to dodge
+        sim.spawnDivineAegis(gk);
+        sync(sim);
+        assert.equal(sunrayShieldedByAegis(true, 0, sun.sunrayTimer), true);
+        assert.equal(computeTeacherAiInput(state, 0).ult, true, 'Sun cancels Sunray to dodge when GK Aegis blocks beam');
+        const aegisReads = { requiemDrop: false, sunrayCancel: false, urgent: false };
+        buildObservation(state, 0, captureWorld(state, 0, null), new Float32Array(OBS_SIZE), aegisReads);
+        assert.equal(aegisReads.sunrayCancel, true, 'Obs sunrayCancel triggers when GK Aegis shields beam');
+      }
+
+      // 3. God's Knight holds ground inside Sunray while Aegis covers it, steps clear right before expiry if Sunray outlasts Aegis
+      {
+        const { sim, state, f } = rig(['gods_knight', 'sun']);
+        const [gk, sun] = f;
+        for (let t = 0; t < 45; t++) step(sim);
+        gk.x = sun.x = 0;
+        gk.qCooldown = 99;
+        gk.attackTimer = 99;
+        sun.qCooldown = 99;
+        sun.attackTimer = 99;
+        sun.sunrayTimer = 1.2;
+        sun.sunrayX = gk.x;
+        sun.sunrayPushTimer = 0;
+        sun.sunrayAegisDistance = 10;
+        sim.spawnDivineAegis(gk);
+        const aegis = sim.skillEntities.findActiveByOwnerAndSkill(gk.id, 'divine_aegis')!;
+
+        // Covered by ticking Aegis (1.5s > AEGIS_SUNRAY_EXIT_LEAD_SEC)
+        aegis.data.parryTimer = 1.5;
+        sync(sim);
+        assert.equal(blockerCoversSunray({ entity: aegis, x: gk.x, z: gk.z, radius: 0.5, parryTimer: 1.5 }, 1.2), true);
+        assert.ok(Math.abs(computeTeacherAiInput(state, 0).moveX) < 0.1, 'GK holds ground while Aegis covers Sunray');
+
+        // About to expire (0.2s) while Sunray lasts 1.2s -> steps clear
+        aegis.data.parryTimer = 0.2;
+        sync(sim);
+        assert.equal(blockerCoversSunray({ entity: aegis, x: gk.x, z: gk.z, radius: 0.5, parryTimer: 0.2 }, 1.2), false);
+        assert.ok(Math.abs(computeTeacherAiInput(state, 0).moveX) > 0.2, 'GK steps clear before Aegis expires under lingering Sunray');
+
+        // Aegis outlasts Sunray (0.2s >= 0.15s) -> holds ground
+        sun.sunrayTimer = 0.15;
+        sync(sim);
+        assert.equal(blockerCoversSunray({ entity: aegis, x: gk.x, z: gk.z, radius: 0.5, parryTimer: 0.2 }, 0.15), true);
+        assert.ok(Math.abs(computeTeacherAiInput(state, 0).moveX) < 0.1, 'GK holds ground when Aegis outlasts Sunray');
+      }
+
+      // 4. God's Knight saves Aegis for imminent Sunray when God's Hand is on cooldown
+      {
+        const { sim, state, f } = rig(['gods_knight', 'sun']);
+        const [gk, sun] = f;
+        for (let t = 0; t < 45; t++) step(sim);
+        gk.x = sun.x = 0;
+        gk.wCooldown = 0;
+        gk.ultCooldown = 3.0;
+        sun.ultCooldown = 1.2;
+        const orb = ballAt(sim, sun, gk, 0.38 * 14, 14);
+        orb.damage = 10;
+        sync(sim);
+        assert.equal(computeTeacherAiInput(state, 0).w, false, "GK saves Aegis for imminent Sunray instead of a plain dodgeable orb");
+
+        // Once Sunray is active and hits GK, GK raises Aegis immediately
+        sim.removeProjectile(orb);
+        sun.sunrayTimer = 2.0;
+        sun.sunrayX = gk.x;
+        sun.sunrayPushTimer = 0;
+        sync(sim);
+        assert.equal(computeTeacherAiInput(state, 0).w, true, 'GK raises Aegis immediately when Sunray hits');
+      }
+
+      // 5. 2v2 sunraySteerX steers onto the unshielded enemy instead of aiming between both enemies
+      {
+        const { sim, state, f } = rig(['sun', 'gods_knight', 'cat', 'witch'], 'standard');
+        const [sun, gk, , witch] = f;
+        sun.sunrayTimer = 2.0;
+        gk.x = -0.3;
+        witch.x = 0.6;
+        witch.vx = 0;
+        sync(sim);
+        const between = sunraySteerX(state, sun);
+        assert.ok(between !== null && between < witch.x - 0.1, 'Without Aegis, steers between both clustered enemies');
+
+        sim.spawnDivineAegis(gk);
+        sync(sim);
+        const steered = sunraySteerX(state, sun);
+        assert.ok(steered !== null && Math.abs(steered - witch.x) < 0.05, `With GK Aegis up, steers onto unshielded Witch (got ${steered})`);
+
+        sim.spawnDivineAegis(witch);
+        sync(sim);
+        assert.equal(sunraySteerX(state, sun), null, 'With both enemies shielded, returns null');
       }
     },
   ],

@@ -28,7 +28,7 @@ export const SUN_COUNTER_ORB_SIZE_MULT = 0.8;
 /** Collision & visual radius of the Sunray and Burnt counter-orbs (a Fused Orb's: SUN_FUSED_ORB_RADIUS) */
 export const SUN_COUNTER_ORB_RADIUS = STANDARD_ATTACK_RADIUS * SUN_COUNTER_ORB_SIZE_MULT;
 /** Direct-hit damage for Sunray-charged ('sunray_q') orbiting counter-orbs (clean burst, no shatter) */
-export const SUN_SUNRAY_ORB_DAMAGE = 12;
+export const SUN_SUNRAY_ORB_DAMAGE = 10;
 /** Direct-hit impact damage for Solar Wind Burnt Solar Orbs ('solar_wind_w'), which also shatter on impact */
 export const SUN_BURNT_ORB_DAMAGE = 8;
 /** Number of physical shrapnel chunks spawned when a Burnt Solar Orb shatters on impact */
@@ -36,7 +36,7 @@ export const SUN_BURNT_SHRAPNEL_COUNT = 3;
 /** Angular spread (degrees) between adjacent Burnt Solar Orb shrapnel chunks (-24°, 0°, +24°) */
 export const SUN_BURNT_SHRAPNEL_SPREAD_DEG = 12;
 /** Flat damage dealt by each Burnt Solar Orb shrapnel chunk on hit */
-export const SUN_BURNT_SHRAPNEL_DAMAGE = 2;
+export const SUN_BURNT_SHRAPNEL_DAMAGE = 1;
 /** Small collision & visual radius (u) of each Burnt Solar Orb shrapnel chunk */
 export const SUN_BURNT_SHRAPNEL_RADIUS = 0.18;
 /** Travel speed (u/s) of each Burnt Solar Orb shrapnel chunk */
@@ -125,7 +125,7 @@ export const SUNRAY_TICK_SEC = 0.25;
 export const SUNRAY_TICK_DAMAGE = 5;
 export const SUNRAY_TICK_DAMAGE_INCREMENT = 0;
 export const SUNRAY_TICK_RAMP_STEP = 2;
-export const SUNRAY_STEER_SPEED = 6.0;
+export const SUNRAY_STEER_SPEED = 6.25;
 /** Beam half-width: matches the drawn glow (opponent radius is added on top) */
 export const SUNRAY_HALF_WIDTH = 0.65;
 /** How far in front of Sun's center the beam starts (his hands) */

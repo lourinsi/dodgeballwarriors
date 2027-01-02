@@ -109,8 +109,11 @@ import {
   besidePatchX,
   bestEnemyBoneWallToPop,
   bigHitIn,
+  blockerCoversSunray,
   blockerHoldsFor,
   boneWallReads,
+  sunrayShieldedByAegis,
+  sunShouldHoldRayForAegis,
   classicReloadX,
   clockRead,
   coveringBoneWall,
@@ -552,7 +555,15 @@ export function captureWorld(
   }
   out[W_ERAY] = enemy.sunrayTimer;
   out[W_ERAYX] = enemy.sunrayTimer > 0 ? enemy.sunrayX + aimError : NONE_X;
-  const ray = enemy.sunrayTimer > 0 ? fighterSunrayBeam(enemy, beamGulper(state, enemy), wallHalf, court) : null;
+  const ownBlockerForRay =
+    enemy.sunrayTimer > 0 && enemy.sunrayAegisDistance != null
+      ? findActiveBlockerEntity(state, team)
+      : null;
+  const raySource =
+    ownBlockerForRay !== null && !blockerCoversSunray(ownBlockerForRay, enemy.sunrayTimer)
+      ? { ...enemy, sunrayAegisDistance: undefined }
+      : enemy;
+  const ray = enemy.sunrayTimer > 0 ? fighterSunrayBeam(raySource, beamGulper(state, enemy), wallHalf, court) : null;
   out[W_ERAYCLR] = ray ? closestPointOnSunray(ray, me.x, me.z).distance - me.radius : 9;
   out[W_EINRAY] = flag(ray !== null && sunrayHitsBody(ray, me.x, me.z, me.radius, DODGE_MARGIN * 0.6));
   out[W_ERAYPUSH] = enemy.sunrayPushTimer;
@@ -1075,10 +1086,11 @@ function hazardEscapeDir(state: Readonly<GameState>, team: Team, world: Float32A
     return hazardStepSide(me.x, swordX, lo, hi, me.vx, speed);
   }
   const blocker = findActiveBlockerEntity(state, team);
+  const aegisCoversRay = blockerCoversSunray(blocker, world[W_ERAY]);
   const deflecting = findActiveReflectorEntity(state, team) !== null || hasOwnFlick(state, team);
   const gulpsRay =
     me.warriorId === 'demzo' && me.wCooldown <= 0 && me.demzoDigestTimer <= 0;
-  if (world[W_ERAY] > 0 && blocker === null && !gulpsRay) {
+  if (world[W_ERAY] > 0 && !aegisCoversRay && !gulpsRay) {
     const enemy = state.fighters[team === 0 ? 1 : 0];
     const rayX = world[W_ERAYX] !== NONE_X ? world[W_ERAYX] : enemy.sunrayX;
     const mySlap = findActiveExtendingSweepEntity(state, team);
@@ -1159,6 +1171,7 @@ export function buildObservation(
   // Self (58)
   const myHooks = state.fighterHooks?.[team];
   const myBlocker = findActiveBlockerEntity(state, team);
+  const aegisCoversRay = blockerCoversSunray(myBlocker, world[W_ERAY]);
   const myReflector = findActiveReflectorEntity(state, team);
   const mySlap = findActiveExtendingSweepEntity(state, team);
   const elapsed = MATCH_DURATION_SEC - state.timeRemaining;
@@ -1255,7 +1268,7 @@ export function buildObservation(
     desperate,
     world[W_ESOS] > 0,
     world[W_ERAGE] > 0 && myHud.winionCount === 0,
-    world[W_ERAY] > 0 && myBlocker === null,
+    world[W_ERAY] > 0 && !aegisCoversRay,
     world[W_RITUALREAD] > 0,
     mySpeed,
   );
@@ -1504,7 +1517,7 @@ export function buildObservation(
   }
   // Active enemy Sunray beam: never park inside a burning beam while dodging a ball
   const demzoCanGulpRay = me.warriorId === 'demzo' && me.wCooldown <= 0 && me.demzoDigestTimer <= 0 && !me.demzoGulpingSunray;
-  if (world[W_ERAY] > 0 && myBlocker === null && !demzoCanGulpRay) {
+  if (world[W_ERAY] > 0 && !aegisCoversRay && !demzoCanGulpRay) {
     const rayLane = enemySunrayLane(
       state,
       team,
@@ -2088,6 +2101,7 @@ export function buildObservation(
   const dxEx = Math.abs(ex - me.x);
   const breakSec = world[W_ERAGE_BREAK];
   const boarUntilHolding = world[W_ERAGE_HOLD];
+  const enemyBlocker = findActiveBlockerEntity(state, enemy.team);
 
   let sunrayCancelRead = false;
   if (myLoadout.E === 'sunray' && canCancelBeam && !me.ultWasDown) {
@@ -2098,6 +2112,9 @@ export function buildObservation(
       const breaksIt = world[W_EDASHHOME] === 0 && meltIn <= Math.min(world[W_ERAGET], me.sunrayTimer) - 0.05;
       const catchesSwell = me.sunrayTimer > untilHome + 0.4;
       shielded = !breaksIt && !catchesSwell;
+    }
+    if (sunrayShieldedByAegis(world[W_ESHIELD] > 0, enemyBlocker?.parryTimer ?? 0, me.sunrayTimer)) {
+      shielded = true;
     }
     const onTarget = sunrayHitsBody(
       fighterSunrayBeam(me, beamGulper(state, me), court.halfWidth, court),
@@ -2171,11 +2188,18 @@ export function buildObservation(
       world[W_EPINNED] > 0,
       world[W_EHP],
     );
+    const aegisWait = sunShouldHoldRayForAegis(
+      world[W_ESHIELD] > 0,
+      enemyBlocker?.parryTimer ?? 0,
+      panic,
+      clock.left,
+    );
     sunrayCastRead =
       !rageWait &&
       !punishWait &&
       !beamWait &&
       !windWait &&
+      !aegisWait &&
       !imminentHit &&
       world[W_EJUMP] <= 0.2 &&
       !sunrayBlockerExpiring &&
@@ -2246,7 +2270,7 @@ export function buildObservation(
       world[W_ERAY] > 0 &&
       enemy.warriorId === 'sun' &&
       enemy.sunrayTimer > 0 &&
-      myBlocker === null &&
+      !aegisCoversRay &&
       !demzoCanGulpRay &&
       Math.abs(rayXObs - me.x) < SUNRAY_HALF_WIDTH + me.radius + 0.85 &&
       (sunrayWeaveTargetX(state, me, enemy, court, rayXObs) - me.x) * (rayXObs - me.x) > 0;
@@ -2381,7 +2405,7 @@ export function buildObservation(
   put(dodgeWant);
   // Active enemy Sunray cross-weave direction (exploiting SUNRAY_STEER_SPEED = 4.5) + situational Bone Wall pop read
   const rayWeaveDir =
-    world[W_ERAY] > 0 && enemy.warriorId === 'sun' && myBlocker === null && !me.demzoGulpingSunray
+    world[W_ERAY] > 0 && enemy.warriorId === 'sun' && !aegisCoversRay && !me.demzoGulpingSunray
       ? Math.sign(
           sunrayWeaveTargetX(
             state,
@@ -2426,7 +2450,7 @@ export function buildObservation(
     const rayXForUrgent = world[W_ERAYX] !== NONE_X ? world[W_ERAYX] : enemy.sunrayX;
     const sunrayFleeUrgent =
       world[W_ERAY] > 0 &&
-      myBlocker === null &&
+      !aegisCoversRay &&
       !demzoCanGulpRay &&
       Math.abs(me.x - rayXForUrgent) < SUNRAY_HALF_WIDTH + me.radius + 1.5;
     reads.urgent =

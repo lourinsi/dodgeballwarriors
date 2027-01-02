@@ -43,7 +43,8 @@ export const GK_AEGIS_ZONE_HALF_DEPTH = 0.3;
 export const GK_PARRY_SEC = 2.5;
 /**
  * ...or until it has blocked this many hits, whichever comes first (the opening hit counts;
- * every parried ball / Hellfire column, blocked Tentacle Slap or Sunray block is one hit)
+ * every parried ball / Hellfire column or blocked Tentacle Slap is one hit, while blocking a
+ * Sunray or banishing Skelly Belly skeletons opens the parry window without counting as a hit)
  */
 export const GK_PARRY_MAX_HITS = 3;
 export const GK_DEFLECT_SPEED_MULT = 1.25;
@@ -77,7 +78,7 @@ export const GODS_HAND_STUN_ENABLED = true;
  * times as fast (LAUNCH / that while it stays in effect: godsHandTiming.ts); RAISE, LINGER and the cooldown
  * never change.
  */
-export const GODS_HAND_RAISE_SEC = 0.30;
+export const GODS_HAND_RAISE_SEC = 0.25;
 export const GODS_HAND_LAUNCH_SEC = 0.25;
 export const GODS_HAND_TELEGRAPH_SEC = GODS_HAND_RAISE_SEC + GODS_HAND_LAUNCH_SEC;
 /** How long the landed fist stays (visual), however fast it fell */

@@ -133,6 +133,7 @@ import {
   GK_PARRY_BASE_DEG,
   GK_PARRY_EDGE_DEG,
   GK_PARRY_OFFSET_DEG,
+  GK_PARRY_SEC,
   GK_SWORD_RADIUS,
   GK_SWORD_SPEED,
   GK_SWORD_TICK_DAMAGE,
@@ -374,6 +375,46 @@ export function findActiveBlockerEntity(
  */
 export function blockerHoldsFor(blocker: Readonly<BlockerEntityRead> | null, sec: number): boolean {
   return blocker !== null && (blocker.parryTimer <= 0 || blocker.parryTimer > sec + 0.05);
+}
+
+/** Lead time (s) before an active Aegis expires when God's Knight starts stepping out of a lingering Sunray */
+export const AEGIS_SUNRAY_EXIT_LEAD_SEC = 0.28;
+
+/**
+ * Whether our raised Divine Aegis covers an enemy Sunray: blocking Sunray opens the full GK_PARRY_SEC
+ * window without consuming parryHits, so a waiting shield always covers it; a ticking shield covers it
+ * until just before parryTimer expires (unless the beam ends first).
+ */
+export function blockerCoversSunray(blocker: Readonly<BlockerEntityRead> | null, sunrayLeft: number): boolean {
+  if (blocker === null) return false;
+  if (blocker.parryTimer <= 0) return true;
+  return blocker.parryTimer >= sunrayLeft || blocker.parryTimer > AEGIS_SUNRAY_EXIT_LEAD_SEC;
+}
+
+/**
+ * Whether Sun should hold Sunray against an enemy's raised Divine Aegis (which blocks Sunray for its
+ * entire GK_PARRY_SEC window without consuming parryHits): wait out a ticking shield, or let Q / orbs
+ * trigger a waiting shield first unless trailing in the final seconds.
+ */
+export function sunShouldHoldRayForAegis(
+  aegisUp: boolean,
+  parryTimer: number,
+  panic: boolean,
+  clockLeft: number,
+): boolean {
+  if (!aegisUp) return false;
+  if (parryTimer > 0) return clockLeft > parryTimer + 0.2;
+  return !(panic && clockLeft <= SUNRAY_DURATION_SEC + 0.3);
+}
+
+/**
+ * Whether an active Sunray is effectively shielded from dealing damage by an enemy Divine Aegis
+ * (so Sun can prioritize dodging incoming hits over keeping a blocked beam pinned).
+ */
+export function sunrayShieldedByAegis(aegisUp: boolean, parryTimer: number, sunrayLeft: number): boolean {
+  if (!aegisUp) return false;
+  const shieldLeft = parryTimer > 0 ? parryTimer : GK_PARRY_SEC;
+  return shieldLeft > Math.min(SUNRAY_TICK_SEC, sunrayLeft);
 }
 
 export interface ReflectorEntityRead {
@@ -4212,7 +4253,14 @@ export function enemySunrayLane(
   const foe = state.fighters[team === 0 ? 1 : 0];
   if (foe.sunrayTimer <= 0 || foe.hp <= 0) return null;
   const court = aiCourtOf(state);
-  const beam = fighterSunrayBeam(foe, beamGulper(state, foe), court.halfWidth, court);
+  const beam = fighterSunrayBeam(
+    foe.sunrayAegisDistance != null && findActiveBlockerEntity(state, team) !== null
+      ? { ...foe, sunrayAegisDistance: undefined }
+      : foe,
+    beamGulper(state, foe),
+    court.halfWidth,
+    court,
+  );
   const center = rayX ?? foe.sunrayX;
   // Verify the live beam reaches our baseline (not truncated short by a Bone Wall / Winion / gulp or corner length)
   const liveCrossX = Math.max(court.playerMinX, Math.min(court.playerMaxX, foe.sunrayX));

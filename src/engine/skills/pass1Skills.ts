@@ -308,7 +308,7 @@ export const DIVINE_AEGIS_SKILL: SkillDefinition = {
 
   onCancel(entity: SkillEntity, reason: SkillCancelReason, sim: GameSimulation): void {
     if (reason !== 'owner_death' && reason !== 'round_reset' && !entity.data.cooldownStarted) {
-      if (Number(entity.data.parryHits ?? 0) > 0) {
+      if (Number(entity.data.parryHits ?? 0) > 0 || Number(entity.data.parryTimer ?? 0) > 0) {
         entity.data.cooldownStarted = true;
         const owner = sim.getFighterById(entity.ownerId);
         owner.wCdMult = 1;

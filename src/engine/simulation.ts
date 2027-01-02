@@ -2596,6 +2596,7 @@ export class GameSimulation {
     sun.sunrayX = clamp(aimX, this.court.playerMinX, this.court.playerMaxX);
     sun.sunraySlideTimer = 0;
     sun.sunrayPushTimer = 0;
+    sun.sunrayAegisDistance = undefined;
   }
 
   /**
@@ -4110,6 +4111,7 @@ export class GameSimulation {
     fighter.sunrayWinionDistance = 0;
     fighter.sunrayPushTimer = 0;
     fighter.sunraySlideTimer = 0;
+    fighter.sunrayAegisDistance = undefined;
     fighter.sunrayEndTimer = SUNRAY_END_ANIM_SEC;
     fighter.sunrayEndCaptionTimer = SUNRAY_END_CAPTION_SEC;
     fighter.sunrayEndCount += 1;
@@ -5095,6 +5097,8 @@ export class GameSimulation {
   private checkSunrayBlockers(sun: FighterState): void {
     const foe = this.getOpponent(sun);
     if (sun.sunraySlideTimer > 0) return;
+    const wasBlockedByAegis = sun.sunrayAegisDistance != null;
+    sun.sunrayAegisDistance = undefined;
     let guardWinion: Winion | null = null;
     let guardWall: BoneWall | null = null;
     let guardDist = Infinity;
@@ -5158,16 +5162,9 @@ export class GameSimulation {
       const defZone = defEntity
         ? skillEntityBoundingCircle(defEntity)
         : { x: enemy.x, z: enemy.z, radius: enemy.radius };
-      if (
-        !sunrayHitsBody(
-          sunrayLaneBeam(sun, sun.sunrayX, this.court),
-          defZone.x,
-          defZone.z,
-          defZone.radius,
-        )
-      ) {
-        continue;
-      }
+      // A steep diagonal can graze GK behind the offset shield. Match the body protection in sunrayTickFighter.
+      if (!sunrayHitsBody(beam, defZone.x, defZone.z, defZone.radius) &&
+          !(enemyBlocker && sunrayHitsBody(beam, enemy.x, enemy.z, enemy.radius))) continue;
       const along = distanceAlongBeam(defZone.x, defZone.z);
       if (zone && along >= zoneAlong) continue;
       zone = defZone;
@@ -5177,15 +5174,21 @@ export class GameSimulation {
       dashingBoar = defEntity ? undefined : enemy;
     }
     if (!zone) return;
-    this.knockSunrayOff(sun, zone.x, zone.z, zone.radius);
-    if (reflector) {
+    if (blocker) {
+      // Stop and cut the Sunray right at the shield face (like a Bone Wall), with no lateral knock-off
+      // or push lock. Blocking Sunray opens the parry window without consuming parryHits.
+      sun.sunrayAegisDistance = Math.max(0, zoneAlong - zone.radius);
+      recordDivineAegisBlock(blocker, this, false, false);
+      if (!wasBlockedByAegis) {
+        swingDivineAegisEntity(blocker, sun.x - blocker.position.x, sun.z - blocker.position.z);
+        this.emit({ type: 'shield_deflect', team: blocker.ownerTeam, x: blocker.position.x, z: blocker.position.z, kind: 'sunray' });
+      }
+    } else if (reflector) {
+      this.knockSunrayOff(sun, zone.x, zone.z, zone.radius);
       const hit = computeFlickReflection(reflector, sun.sunrayX, zone.z);
       recordFlickContact(reflector, this, hit.contactX, hit.contactZ, hit.segment, 'sunray');
-    } else if (blocker) {
-      recordDivineAegisBlock(blocker, this, false);
-      swingDivineAegisEntity(blocker, Math.sign(sun.sunraySlideToX - blocker.position.x), Math.sign(sun.z - blocker.position.z));
-      this.emit({ type: 'shield_deflect', team: blocker.ownerTeam, x: blocker.position.x, z: blocker.position.z, kind: 'sunray' });
     } else if (dashingBoar) {
+      this.knockSunrayOff(sun, zone.x, zone.z, zone.radius);
       this.noteRageParry(dashingBoar, dashingBoar.x, dashingBoar.z, 'sunray');
     }
   }

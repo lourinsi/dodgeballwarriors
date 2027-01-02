@@ -97,8 +97,11 @@ import {
   matchFighters,
   besidePatchX,
   bigHitIn,
+  blockerCoversSunray,
   blockerHoldsFor,
   boneWallGuarded,
+  sunrayShieldedByAegis,
+  sunShouldHoldRayForAegis,
   boneWallReads,
   catLeapHealOpportunity,
   classicReloadX,
@@ -681,6 +684,9 @@ function scriptedAiInputRaw(
         const catchesSwell = ai.sunrayTimer > untilHome + 0.4;
         shielded = !breaksIt && !catchesSwell;
       }
+      if (sunrayShieldedByAegis(foeBlocker !== null, foeBlocker?.parryTimer ?? 0, ai.sunrayTimer)) {
+        shielded = true;
+      }
       // A ball about to hit him while the beam is missing anyway (or he is low / lethal), or an
       // unblockable God's Hand coming down on his rooted spot: drop it and dodge
       const onTarget = sunrayHitsBody(
@@ -779,6 +785,7 @@ function scriptedAiInputRaw(
   // The Aegis is still up when a ball `sec` away gets here: a running parry window (its first
   // hit taken) drops when it ends - stepping into a ball that lands just after is eating it
   const aegisHoldsFor = (sec: number) => blockerHoldsFor(myBlocker, sec);
+  const aegisCoversRay = blockerCoversSunray(myBlocker, opponent.sunrayTimer);
   // God's Knight vs a raging Boar: a parried boulder carries its damage back (enough to break
   // his Rage shield). Stand where the parry comes down on his huge body: the boulder is aimed
   // at us, so it strikes the shield dead center and the angle is down to where we stand. Human error:
@@ -1223,7 +1230,7 @@ function scriptedAiInputRaw(
     desperate,
     opponent.speedOfSoundTimer > 0,
     enemyRaging && coverWinion === null,
-    opponent.sunrayTimer > 0 && myBlocker === null,
+    opponent.sunrayTimer > 0 && !aegisCoversRay,
     readsRitual,
     aiSpeed,
   );
@@ -1245,7 +1252,14 @@ function scriptedAiInputRaw(
   const inBeam =
     opponent.sunrayTimer > 0 &&
     sunrayHitsBody(
-      fighterSunrayBeam(opponent, beamGulper(state, opponent), wallHalf, court),
+      fighterSunrayBeam(
+        myBlocker !== null && !aegisCoversRay && opponent.sunrayAegisDistance != null
+          ? { ...opponent, sunrayAegisDistance: undefined }
+          : opponent,
+        beamGulper(state, opponent),
+        wallHalf,
+        court,
+      ),
       ai.x,
       ai.z,
       ai.radius,
@@ -1290,7 +1304,7 @@ function scriptedAiInputRaw(
   const activeRayMisread = (tickNoise(state.tick >> 4, 247) - 0.5) * 2 * tune.misjudge;
   const perceivedRayX = opponent.sunrayX + activeRayMisread;
   const sunrayDodgeLane =
-    myBlocker === null && !demzoCanGulpRay ? enemySunrayLane(state, aiTeam, perceivedRayX) : null;
+    !aegisCoversRay && !demzoCanGulpRay ? enemySunrayLane(state, aiTeam, perceivedRayX) : null;
 
   // Enemy skeletons with no ball to dodge: run from one latched on us, or step out of the lane
   // of one about to latch (to a spot clear of the balls on their way too).
@@ -1398,7 +1412,7 @@ function scriptedAiInputRaw(
   //   moveX = homingRunDir;
   } else if (swordHazardX !== null && !primaryThreat) {
     moveX = hazardStepSide(ai.x, swordHazardX, laneMin, laneMax, ai.vx, aiSpeed);
-  } else if (inBeam && !primaryThreat && myBlocker === null && !demzoCanGulpRay) {
+  } else if (inBeam && !primaryThreat && !aegisCoversRay && !demzoCanGulpRay) {
     if (opponent.warriorId === 'sun' && tune.trackSkill >= 0.5) {
       const weaveX = sunrayWeaveTargetX(state, ai, opponent, court, perceivedRayX);
       const dWeave = weaveX - ai.x;
@@ -1635,7 +1649,7 @@ function scriptedAiInputRaw(
       ai.ultCooldown <= 0 &&
       mySlap === null &&
       (deflecting || Math.abs(perceivedRayX - opponent.x) > SUNRAY_HALF_WIDTH + ai.radius + 0.55);
-    if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun' && !punishesRootedSun) {
+    if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun' && !punishesRootedSun && !aegisCoversRay) {
       // Demzo with Soul Siphon ready steps into reach of the Sunray and grabs it from there
       // (no need to stand in it); Sweaty/Perfect weave laterally across SUNRAY_STEER_SPEED = 5.0
       // instead of stalling against a reachable wall, while lower difficulties hide at the wall on our side.
@@ -1804,7 +1818,7 @@ function scriptedAiInputRaw(
       }
     }
     // Keep off the walls (cornered = no dodge room) unless hiding from a Sunray, or in the pocket beside a patch
-    const sunrayHiding = opponent.sunrayTimer > 0 && myBlocker === null && !punishesRootedSun && !demzoCanGulpRay;
+    const sunrayHiding = opponent.sunrayTimer > 0 && !aegisCoversRay && !punishesRootedSun && !demzoCanGulpRay;
     const wallPad = sunrayHiding ? 0 : besidePatch ? 0.35 : 1.0;
     let targetX = Math.max(laneMin + wallPad, Math.min(laneMax - wallPad, desiredX));
     // Never stand in an enemy Yarn Patch or Mud Puddle: out by its nearer edge on the court
@@ -2004,7 +2018,7 @@ function scriptedAiInputRaw(
     );
     const sunrayFleeUrgent =
       opponent.sunrayTimer > 0 &&
-      myBlocker === null &&
+      !aegisCoversRay &&
       !demzoCanGulpRay &&
       Math.abs(ai.x - perceivedRayX) < SUNRAY_HALF_WIDTH + ai.radius + 1.5;
     const urgent =
@@ -2080,12 +2094,16 @@ function scriptedAiInputRaw(
         const windWait =
           sunShouldWaitForSolarWind(ai, aiHud, state.tick, desperate || panic, opponentPinned, opponent.hp) &&
           tickNoise(state.tick >> 6, 269) >= tune.badTiming;
+        const aegisWait =
+          sunShouldHoldRayForAegis(foeBlocker !== null, foeBlocker?.parryTimer ?? 0, panic, timeLeft) &&
+          tickNoise(state.tick >> 6, 195) >= tune.badTiming;
         useUlt =
           ready &&
           !rageWait &&
           !punishWait &&
           !beamWait &&
           !windWait &&
+          !aegisWait &&
           !imminentHit &&
           !opponentAirborne &&
           !blockerExpiring &&
@@ -2495,18 +2513,32 @@ function scriptedAiInputRaw(
       0,
     );
     const lethalShrapnel = shrapnelPrimaryThreat !== null && shrapnelBurst >= ai.hp;
+    // When God's Hand is on cooldown and an enemy Sunray is imminent, save Aegis instead of burning it on
+    // a plain dodgeable Solar Orb (Sunray blocks open the full parry window at zero parry-hit cost).
+    const gkSavesAegisForRay =
+      foeLoadout.E === 'sunray' &&
+      opponent.sunrayTimer <= 0 &&
+      opponent.ultCooldown <= 2.5 &&
+      ai.ultCooldown > 0.5 &&
+      !desperate &&
+      !dodgeFails &&
+      primaryThreat !== null &&
+      !primaryThreat.proj.isCounterOrb &&
+      !isBigShot(primaryThreat.proj) &&
+      inkAmplified(primaryThreat.proj.damage, ai.inkStacks) < ai.hp;
     secondaryW =
       wReady &&
       !shieldUp &&
       ((enemyRaging && !opponent.boarDashingHome) ||
         (primaryThreat !== null &&
           !gkSavesAegis &&
+          !gkSavesAegisForRay &&
           !primaryThreat.proj.unblockableByShield &&
           primaryThreat.timeToArrival < 0.42 + (1 - tune.leapAccuracy) * 0.1) ||
         (!gkSavesAegis && lethalShrapnel) ||
         // ...or an enemy Tentacle Slap about to land in our lane
         (slapApexIn > 0.04 && slapApexIn < 0.5) ||
-        // ...or an enemy Sunray sweeping onto us (the Aegis knocks it just off us)
+        // ...or an enemy Sunray sweeping onto us (Aegis absorbs the beam for the full GK_PARRY_SEC window at 0 parry-hit cost)
         (inBeam && opponent.sunrayPushTimer <= 0) ||
         // ...or a skeleton reaching us: the Aegis banishes any skeleton to heaven at 0 shield hit cost & 0 skulls
         hunterClose ||

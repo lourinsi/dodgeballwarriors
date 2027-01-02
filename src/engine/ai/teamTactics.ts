@@ -333,6 +333,16 @@ export function sunraySteerX(state: Readonly<GameState>, self: Readonly<FighterS
   const enemies = livingEnemies(state, self.team);
   if (enemies.length < 2) return null;
   if (enemies.some((e) => e.demzoGulpingSunray && e.demzoGulpSunSlot === self.id)) return null;
+  const hasBlocker = (id: number) =>
+    (state.skillEntities ?? []).some((e) => e.ownerId === id && e.state === 'active' && e.tags.includes('blocker'));
+  const b0 = hasBlocker(enemies[0].id);
+  const b1 = hasBlocker(enemies[1].id);
+  if (b0 && b1) return null;
+  if (b0 !== b1) {
+    const open = b0 ? enemies[1] : enemies[0];
+    const { playerMinX, playerMaxX } = aiCourtOf(state);
+    return Math.max(playerMinX, Math.min(playerMaxX, open.x + open.vx * 0.15));
+  }
   return coversBothAt(enemies[0], enemies[1], SUNRAY_HALF_WIDTH);
 }
 
