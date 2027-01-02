@@ -1,15 +1,14 @@
 import {
   FIGHTER_MOVE_SPEED,
   FIGHTER_RADIUS,
+  STANDARD_ATTACK_COOLDOWN_SEC,
   STANDARD_ATTACK_DAMAGE,
   STANDARD_ATTACK_RADIUS,
-  STANDARD_ATTACK_SPEED,
   ARENA_HALF_WIDTH,
 } from '../constants';
 import { SUNRAY_MUZZLE_OFFSET, SUNRAY_TICK_SEC } from './constants/sun_skills';
 import {
   DEMZO_DIGEST_SEC,
-  DEMZO_EMBER_COOLDOWN_SEC,
   DEMZO_GRAB_SEC,
   HELLFIRE_CAST_SEC,
   HELLFIRE_COOLDOWN_SEC,
@@ -71,8 +70,6 @@ function fireEmber(fighter: FighterState, sim: GameSimulation): void {
   const spawnZ = Math.max(bounds.minZ + radius, Math.min(bounds.maxZ - radius, rawZ));
   sim.spawnProjectile(fighter, {
     visualType: 'demzo_ember',
-    damage: STANDARD_ATTACK_DAMAGE,
-    speed: STANDARD_ATTACK_SPEED,
     radius,
     attackScale: scale,
     spawnX,
@@ -550,20 +547,20 @@ export const DEMZO_WARRIOR: WarriorDefinition = {
   name: 'Demzo',
   maxHp: 100,
   baseMoveSpeed: FIGHTER_MOVE_SPEED,
-  attackInterval: DEMZO_EMBER_COOLDOWN_SEC,
+  attackInterval: STANDARD_ATTACK_COOLDOWN_SEC,
   projectileVisual: 'demzo_ember',
   extraProjectileVisuals: ['demzo_hellfire'],
   taunts: ['Feel the heat!', 'Hehehe~', 'Your soul looks tasty!', 'Burn, baby!'],
   innate: {
     name: 'Ember Toss & Soul Siphon',
     description:
-      `Auto-throws an ember every ${DEMZO_EMBER_COOLDOWN_SEC}s. Soul Siphon arms itself whenever it is ready and fires on anything within ${SIPHON_AUTO_RANGE} units on his half: at ${SIPHON_STANDARD_MAX_HP} HP or below it eats enemy projectiles, skeletons and airborne Cat Yarnballs (+${SIPHON_HEAL} HP), and at any HP it grabs an active Sunray into his mouth (+1 Soul & +${SIPHON_BEAM_HEAL} HP per tick, up to ${SIPHON_MAX_STACKS} souls).`,
+      `Auto-throws an ember every ${STANDARD_ATTACK_COOLDOWN_SEC}s. Soul Siphon arms itself whenever it is ready and fires on anything within ${SIPHON_AUTO_RANGE} units on his half: at ${SIPHON_STANDARD_MAX_HP} HP or below it eats enemy projectiles, skeletons and airborne Cat Yarnballs (+${SIPHON_HEAL} HP), and at any HP it grabs an active Sunray into his mouth (+1 Soul & +${SIPHON_BEAM_HEAL} HP per tick, up to ${SIPHON_MAX_STACKS} souls).`,
   },
   primary: {
     name: 'Ember Toss',
     attackType: 'projectile',
     shortLabel: 'Ember',
-    description: `Throws a burning ember (${STANDARD_ATTACK_DAMAGE} dmg; grows +${Math.round(SIPHON_ATTACK_SIZE_PER_STACK * 100)}% per Soul Siphon stack, up to ${Math.round((1 + SIPHON_ATTACK_SIZE_PER_STACK * SIPHON_MAX_STACKS) * 100)}%). ${DEMZO_EMBER_COOLDOWN_SEC}s cooldown.`,
+    description: `Throws a burning ember (${STANDARD_ATTACK_DAMAGE} dmg; grows +${Math.round(SIPHON_ATTACK_SIZE_PER_STACK * 100)}% per Soul Siphon stack, up to ${Math.round((1 + SIPHON_ATTACK_SIZE_PER_STACK * SIPHON_MAX_STACKS) * 100)}%). ${STANDARD_ATTACK_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: fireEmber,
   canPrimary: canCastEmber,

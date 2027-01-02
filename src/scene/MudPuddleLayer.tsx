@@ -2,24 +2,21 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
   BufferGeometry,
-  CanvasTexture,
   Color,
   DodecahedronGeometry,
   Float32BufferAttribute,
   Object3D,
   SphereGeometry,
-  SRGBColorSpace,
   Vector3,
   type Group,
   type InstancedMesh,
   type MeshBasicMaterial,
   type MeshStandardMaterial,
   type Mesh,
-  type Sprite,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameSimulation } from '../engine/simulation';
-import { BOAR_MUD_PUDDLE_DURATION_SEC, BOAR_MUD_PUDDLE_RADIUS, BOAR_MUD_PUDDLE_SLOW_MULT } from '../engine/warriors/constants/boar_skills';
+import { BOAR_MUD_PUDDLE_DURATION_SEC, BOAR_MUD_PUDDLE_RADIUS } from '../engine/warriors/constants/boar_skills';
 import { gameSettings } from '../game/settings';
 import {
   MUD_BLOBS,
@@ -30,7 +27,6 @@ import {
   mudBurstZ,
   mudClodFrame,
   mudDropFrame,
-  mudLabelScale,
   mudPuddleFrame,
   mudSurface,
   type MudBit,
@@ -40,8 +36,6 @@ const FLOOR_ROTATION: [number, number, number] = [-Math.PI / 2, 0, 0];
 /** Just over the court's lines; each pooled puddle a hair higher, so overlapping ones never flicker */
 const FLOOR_Y = 0.022;
 const FLOOR_STEP_Y = 0.0012;
-const LABEL_WIDTH = 1.75;
-const LABEL_HEIGHT = LABEL_WIDTH / 3.8;
 /** The rings round it: the outer one's edge is exactly where the slow ends */
 const RING_COLOR = '#ffbd8c';
 const CLOD_COLORS = ['#7b4a28', '#8f5a33', '#66391d', '#a06a3f'].map((c) => new Color(c));
@@ -53,7 +47,6 @@ interface PuddleRefs {
   mudMat: MeshStandardMaterial | null;
   stainMat: MeshBasicMaterial | null;
   ringMat: MeshBasicMaterial | null;
-  label: Sprite | null;
 }
 
 /** The mud and its bubbles as one mesh */
@@ -83,41 +76,10 @@ function createClodGeometry(): BufferGeometry {
   return geometry;
 }
 
-/** "MUD PUDDLE!" over its slow, as tuned, beside a running boot */
-function createLabelTexture(): CanvasTexture | null {
-  if (typeof document === 'undefined') return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = 760;
-  canvas.height = 200;
-  const g = canvas.getContext('2d');
-  if (!g) return null;
-  g.fillStyle = 'rgba(62, 40, 24, 0.8)';
-  g.beginPath();
-  g.roundRect(4, 4, 752, 192, 96);
-  g.fill();
-  // The boot, and the speed lines behind its heel
-  g.fillStyle = '#ffb27a';
-  g.fill(new Path2D('M98 34 L146 50 L140 92 Q146 106 176 116 Q192 124 190 142 L96 142 Q84 118 92 92 Z'));
-  g.fillRect(60, 152, 130, 11);
-  g.fillRect(42, 110, 40, 10);
-  g.fillRect(52, 86, 32, 10);
-  g.fillRect(34, 134, 46, 10);
-  g.textAlign = 'left';
-  g.textBaseline = 'middle';
-  g.font = '900 74px Fredoka, Nunito, sans-serif';
-  g.fillText('MUD PUDDLE!', 216, 68, 500);
-  g.fillStyle = '#fff4e8';
-  g.font = '900 64px Fredoka, Nunito, sans-serif';
-  g.fillText(`−${Math.round((1 - BOAR_MUD_PUDDLE_SLOW_MULT) * 100)}% SPEED`, 216, 138, 500);
-  const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
-  return texture;
-}
-
 /**
  * Boar's Mud Puddles (state.mudPuddles): glossy mud flat on the court over exactly the ground that slows
  * (BOAR_MUD_PUDDLE_RADIUS), from the tick one lands to the tick it dries up, with the boulder that
- * made it breaking up over it. Each side's newest one carries a "MUD PUDDLE!" label.
+ * made it breaking up over it.
  * Reads the simulation, never writes it.
  */
 export function MudPuddleLayer({ simulation }: { simulation: GameSimulation }) {
@@ -128,12 +90,10 @@ export function MudPuddleLayer({ simulation }: { simulation: GameSimulation }) {
       mudMat: null,
       stainMat: null,
       ringMat: null,
-      label: null,
     })),
   );
   const geometry = useMemo(() => createMudGeometry(), []);
   const clodGeometry = useMemo(() => createClodGeometry(), []);
-  const labelTexture = useMemo(() => createLabelTexture(), []);
   const clodsRef = useRef<InstancedMesh>(null);
   const dropsRef = useRef<InstancedMesh>(null);
   /** Seconds since each live puddle's boulder broke, by puddle id */
@@ -147,16 +107,13 @@ export function MudPuddleLayer({ simulation }: { simulation: GameSimulation }) {
     () => () => {
       geometry.dispose();
       clodGeometry.dispose();
-      labelTexture?.dispose();
     },
-    [geometry, clodGeometry, labelTexture],
+    [geometry, clodGeometry],
   );
 
-  useFrame(({ camera }, delta) => {
+  useFrame((_, delta) => {
     const puddles = simulation.getState().mudPuddles;
     const lessAnim = gameSettings.getSnapshot().lessAnimation;
-    const newest = [0, 0];
-    for (const p of puddles) newest[p.ownerTeam] = Math.max(newest[p.ownerTeam], p.id);
     // More live than the pool holds: the oldest go undrawn
     const from = Math.max(0, puddles.length - MUD_PUDDLE_POOL);
     // The break runs on the frame clock, straight through the hit's freeze, as a Skeleton Ball's bones do
@@ -191,17 +148,6 @@ export function MudPuddleLayer({ simulation }: { simulation: GameSimulation }) {
       if (slot.mudMat) slot.mudMat.opacity = opacity;
       if (slot.stainMat) slot.stainMat.opacity = opacity * 0.2;
       if (slot.ringMat) slot.ringMat.opacity = opacity * 0.62;
-      if (slot.label) {
-        slot.label.visible = puddle.id === newest[puddle.ownerTeam];
-        // On its near side, whichever end of the court the camera stands at
-        const dx = camera.position.x - puddle.x;
-        const dz = camera.position.z - puddle.z;
-        const reach = (BOAR_MUD_PUDDLE_RADIUS + LABEL_HEIGHT * 0.6) / (Math.hypot(dx, dz) || 1);
-        slot.label.position.set(dx * reach, 0.12, dz * reach);
-        slot.label.material.opacity = opacity * 0.95;
-        const pop = mudLabelScale(breakAge, lessAnim);
-        slot.label.scale.set(LABEL_WIDTH * pop, LABEL_HEIGHT * pop, 1);
-      }
 
       // The breaking boulder: its clods, and the spatter of drops stretched along their flight
       if (breakAge >= MUD_BREAK_SEC) continue;
@@ -300,14 +246,6 @@ export function MudPuddleLayer({ simulation }: { simulation: GameSimulation }) {
               opacity={0}
             />
           </mesh>
-          <sprite
-            ref={(el) => {
-              refs.current[i].label = el;
-            }}
-            scale={[LABEL_WIDTH, LABEL_HEIGHT, 1]}
-          >
-            <spriteMaterial map={labelTexture} transparent opacity={0} depthWrite={false} />
-          </sprite>
         </group>
       ))}
       <instancedMesh

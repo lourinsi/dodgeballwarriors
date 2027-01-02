@@ -6,8 +6,7 @@
 
 import { STANDARD_ATTACK_RADIUS } from '../../constants';
 
-/** Q Solar Orb */
-export const SUN_ORB_COOLDOWN_SEC = 1.0;
+/** Q Solar Orb uses STANDARD_ATTACK_* from src/engine/constants.ts */
 /** Orbiting counter-orbs (from Sunray Q cooldowns or Solar Wind projectile burns): max stored around Sun */
 export const SUN_COUNTER_ORB_MAX = 4;
 /** Internal cooldown (s) between counter-orb launches so multi-tick hits cannot dump all orbs at once */

@@ -5,8 +5,7 @@
  */
 import { FIGHTER_RADIUS } from '../../constants';
 
-/** Q Ember Toss */
-export const DEMZO_EMBER_COOLDOWN_SEC = 1.0;
+/** Q Ember Toss uses STANDARD_ATTACK_* from src/engine/constants.ts (radius scaled by SIPHON_ATTACK_SIZE_PER_STACK per soul stack) */
 
 /** W Soul Siphon: eat an enemy ball on your half, heal, grow, then digest; cooldown starts after digestion (2.0s digest + 3.0s CD = 5.0s cycle) */
 export const SIPHON_COOLDOWN_SEC = 3.0;

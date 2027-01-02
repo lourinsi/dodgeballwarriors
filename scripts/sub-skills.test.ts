@@ -5,7 +5,11 @@
  */
 import assert from 'node:assert/strict';
 import { computeHeuristicAiInput } from '../src/engine/ai';
-import { SIMULATION_STEP_SEC, STANDARD_ATTACK_DAMAGE } from '../src/engine/constants';
+import {
+  SIMULATION_STEP_SEC,
+  STANDARD_ATTACK_COOLDOWN_SEC,
+  STANDARD_ATTACK_DAMAGE,
+} from '../src/engine/constants';
 import { GameSimulation } from '../src/engine/simulation';
 import { createEmptyPlayerInput } from '../src/engine/types';
 import type { BoneWall, FighterState, GameplayMode, PlayerInput, Projectile, SubSkillId } from '../src/engine/types';
@@ -41,10 +45,9 @@ import {
   SOLAR_WIND_SHRINK_MULT,
   SUN_BURNT_ORB_DAMAGE,
   SUN_COUNTER_ORB_MAX,
-  SUN_ORB_COOLDOWN_SEC,
   SUN_SUNRAY_ORB_DAMAGE,
 } from '../src/engine/warriors/constants/sun_skills';
-import { WINION_EYEBALL_DAMAGE, WITCH_HEX_DAMAGE, WITCH_RITUAL_COOLDOWN_MULT } from '../src/engine/warriors/constants/witch_skills';
+import { WINION_EYEBALL_DAMAGE, WITCH_RITUAL_COOLDOWN_MULT } from '../src/engine/warriors/constants/witch_skills';
 import { demzoEmberRadius, demzoHellfireDimensions } from '../src/engine/warriors/demzo';
 
 const DT = SIMULATION_STEP_SEC;
@@ -635,7 +638,7 @@ function verifyKitsWithEverythingOn(on: ReadonlyMap<Kit, Numbers>): void {
   has(sunKit, {
     orbsThrown: 1,
     orbDamage: STANDARD_ATTACK_DAMAGE,
-    orbCooldown: SUN_ORB_COOLDOWN_SEC,
+    orbCooldown: STANDARD_ATTACK_COOLDOWN_SEC,
     otherOrbs: 0,
     sunrayOrbDamage: SUN_SUNRAY_ORB_DAMAGE,
     sunHurt: STANDARD_ATTACK_DAMAGE,
@@ -648,7 +651,7 @@ function verifyKitsWithEverythingOn(on: ReadonlyMap<Kit, Numbers>): void {
     fusedBySunray: 1,
     fullRingAfterWind: SUN_COUNTER_ORB_MAX,
     fullRingAfterSunray: SUN_COUNTER_ORB_MAX,
-    fullRingCooldownAfterSunray: SUN_ORB_COOLDOWN_SEC,
+    fullRingCooldownAfterSunray: STANDARD_ATTACK_COOLDOWN_SEC,
   });
   assert.ok(on.get(sunKit)!.sunrayOrbs >= 2 && on.get(sunKit)!.beamDamage > 0 && on.get(sunKit)!.beamTicks > 1);
   has(skellyKit, {
@@ -701,7 +704,7 @@ function verifyKitsWithEverythingOn(on: ReadonlyMap<Kit, Numbers>): void {
   has(witchKit, {
     plainHexAimed: 0,
     ritualHexAimed: 1,
-    hexDamage: WITCH_HEX_DAMAGE,
+    hexDamage: STANDARD_ATTACK_DAMAGE,
     eyeballs: 1,
     eyeballDamage: WINION_EYEBALL_DAMAGE,
     eyeballMeetsAegis: 1,

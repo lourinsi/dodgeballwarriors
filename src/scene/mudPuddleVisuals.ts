@@ -7,16 +7,15 @@
  * Everything here reads the simulation and never writes it.
  */
 import {
-  BOAR_MUD_COOLDOWN_SEC,
   BOAR_MUD_PUDDLE_DURATION_SEC,
   BOAR_MUD_PUDDLE_RADIUS,
 } from '../engine/warriors/constants/boar_skills';
-import { P1_BASELINE_Z } from '../engine/constants';
+import { P1_BASELINE_Z, STANDARD_ATTACK_COOLDOWN_SEC } from '../engine/constants';
 import { WITCH_RITUAL_COOLDOWN_MULT } from '../engine/warriors/constants/witch_skills';
 
 /** Puddles drawn at once: a Boar on each side throwing in a Witch's circle, and a few sent back */
 export const MUD_PUDDLE_POOL =
-  2 * Math.ceil(BOAR_MUD_PUDDLE_DURATION_SEC / (BOAR_MUD_COOLDOWN_SEC * Math.min(1, WITCH_RITUAL_COOLDOWN_MULT))) + 4;
+  2 * Math.ceil(BOAR_MUD_PUDDLE_DURATION_SEC / (STANDARD_ATTACK_COOLDOWN_SEC * Math.min(1, WITCH_RITUAL_COOLDOWN_MULT))) + 4;
 
 /** The boulder squashes on the hit for this long, then it cracks and the mud comes out */
 export const MUD_SQUASH_SEC = 0.05;
@@ -45,13 +44,6 @@ export function mudPuddleFrame(
     height: 1 + 1.6 * Math.exp(-6.5 * t) * Math.cos(23 * t),
     spread: 1 - Math.abs(0.85 * Math.exp(-11 * t) * Math.cos(15 * t)),
   };
-}
-
-/** The label popping up once the mud is out: 0, past full size, then 1 */
-export function mudLabelScale(age: number, still = false): number {
-  if (still) return 1;
-  const k = Math.min(1, Math.max(0, (age - 0.12) / 0.24)) - 1;
-  return Math.max(0, 1 + 2.9 * k * k * k + 1.9 * k * k);
 }
 
 /** Drips splashed out of the mud: [angle, half-width (radians), how far out as a share of the radius] */

@@ -5,8 +5,7 @@
  * Retired W skills (Homing Ball, Fartboy, Vibrate) and their numbers live in src/engine/skillBank.ts.
  */
 
-/** Q Dash Ball (Speed of Sound swaps in SOS_Q_INTERVAL_SEC while it lasts) */
-export const FASTBOY_DASH_BALL_COOLDOWN_SEC = 1.0;
+/** Q Dash Ball uses STANDARD_ATTACK_* from src/engine/constants.ts (Speed of Sound swaps in SOS_Q_* while active) */
 
 /**
  * W Quick Step: pressing W arms it (W holds its cooldown while it waits; no time limit, no lockout).

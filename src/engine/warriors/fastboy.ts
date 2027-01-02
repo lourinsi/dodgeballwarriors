@@ -1,11 +1,11 @@
 import {
   FIGHTER_MOVE_SPEED,
   SIMULATION_STEP_SEC,
+  STANDARD_ATTACK_COOLDOWN_SEC,
   STANDARD_ATTACK_DAMAGE,
   STANDARD_ATTACK_SPEED,
 } from '../constants';
 import {
-  FASTBOY_DASH_BALL_COOLDOWN_SEC,
   FASTBOY_SOS_COOLDOWN_SEC,
   SOS_CHANNEL_MAX_SEC,
   SOS_CHANNEL_SPEED_MULT,
@@ -36,12 +36,17 @@ import type { GameSimulation } from '../simulation';
 function fireDashBall(fighter: FighterState, sim: GameSimulation): void {
   if (!sim.isSubSkillEnabled(fighter.id, 'fastboy_dash_ball_proj')) return;
   const supersonic = fighter.speedOfSoundTimer > 0;
-  sim.spawnProjectile(fighter, {
-    visualType: 'fastboy_bolt',
-    speed: supersonic ? SOS_Q_SPEED : STANDARD_ATTACK_SPEED,
-    aimX: supersonic ? sim.getOpponent(fighter).x : undefined,
-    damage: supersonic ? SOS_Q_DAMAGE : STANDARD_ATTACK_DAMAGE,
-  });
+  sim.spawnProjectile(
+    fighter,
+    supersonic
+      ? {
+          visualType: 'fastboy_bolt',
+          speed: SOS_Q_SPEED,
+          aimX: sim.getOpponent(fighter).x,
+          damage: SOS_Q_DAMAGE,
+        }
+      : { visualType: 'fastboy_bolt' },
+  );
 }
 
 /**
@@ -149,20 +154,20 @@ export const FASTBOY_WARRIOR: WarriorDefinition = {
   name: 'Fastboy',
   maxHp: 100,
   baseMoveSpeed: FIGHTER_MOVE_SPEED,
-  attackInterval: FASTBOY_DASH_BALL_COOLDOWN_SEC,
+  attackInterval: STANDARD_ATTACK_COOLDOWN_SEC,
   projectileVisual: 'fastboy_bolt',
   /** Quick Step's Volt Ball */
   extraProjectileVisuals: ['fastboy_volt'],
   taunts: ['Fast!', 'Gotta zoom!', 'Catch me!', 'Too slow~'],
   innate: {
     name: 'Dash Ball & Quick Step',
-    description: `Auto-throws a Dash Ball every ${FASTBOY_DASH_BALL_COOLDOWN_SEC}s. Quick Step arms whenever it is ready; the first enemy attack to reach him makes him blink ${QUICK_STEP_DODGE_DIST} units sideways out of its way and fire a free ${QUICK_STEP_SHOT_NAME}, landing in a lightning shockwave that zaps nearby enemy Skeletons.`,
+    description: `Auto-throws a Dash Ball every ${STANDARD_ATTACK_COOLDOWN_SEC}s. Quick Step arms whenever it is ready; the first enemy attack to reach him makes him blink ${QUICK_STEP_DODGE_DIST} units sideways out of its way and fire a free ${QUICK_STEP_SHOT_NAME}, landing in a lightning shockwave that zaps nearby enemy Skeletons.`,
   },
   primary: {
     name: 'Dash Ball',
     attackType: 'projectile',
     shortLabel: 'Dash',
-    description: `Throws a speed ball (${STANDARD_ATTACK_DAMAGE} dmg). ${FASTBOY_DASH_BALL_COOLDOWN_SEC}s cooldown. During Speed of Sound: ${SOS_Q_INTERVAL_SEC}s cooldown, ${Number((SOS_Q_SPEED / STANDARD_ATTACK_SPEED).toFixed(1))}x speed, ${SOS_Q_DAMAGE} dmg each, and each one is aimed at where the enemy stands.`,
+    description: `Throws a speed ball (${STANDARD_ATTACK_DAMAGE} dmg). ${STANDARD_ATTACK_COOLDOWN_SEC}s cooldown. During Speed of Sound: ${SOS_Q_INTERVAL_SEC}s cooldown, ${Number((SOS_Q_SPEED / STANDARD_ATTACK_SPEED).toFixed(1))}x speed, ${SOS_Q_DAMAGE} dmg each, and each one is aimed at where the enemy stands.`,
   },
   onPrimary: fireDashBall,
   secondary: {

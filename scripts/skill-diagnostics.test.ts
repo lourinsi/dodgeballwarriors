@@ -36,7 +36,7 @@ import {
   SUN_FUSED_SHRAPNEL_DAMAGE,
   SUN_SUNRAY_ORB_DAMAGE,
 } from '../src/engine/warriors/constants/sun_skills';
-import { WINION_EYEBALL_DAMAGE, WITCH_HEX_DAMAGE } from '../src/engine/warriors/constants/witch_skills';
+import { WINION_EYEBALL_DAMAGE } from '../src/engine/warriors/constants/witch_skills';
 import { sunCounterOrbDamage, sunCounterOrbRadius, sunCounterOrbVisual } from '../src/engine/warriors/sun';
 // (with its extension: './skill-sim' is the launcher, skill-sim.mjs)
 import {
@@ -605,9 +605,9 @@ function verifyWitch(): string {
   const n = finish();
   const names = ['Q-NRM/G', 'Q-RIT/G', 'W-NRM/G', 'W-RIT/G'];
   const [qOut, qRit, wOut, wRit] = names.map((name) => value('witch', name, n));
-  assert.deepEqual([qOut, qRit], [2 * WITCH_HEX_DAMAGE, WITCH_HEX_DAMAGE]);
+  assert.deepEqual([qOut, qRit], [2 * STANDARD_ATTACK_DAMAGE, STANDARD_ATTACK_DAMAGE]);
   assert.deepEqual([wOut, wRit], [WINION_EYEBALL_DAMAGE, WINION_EYEBALL_DAMAGE]);
-  assert.equal(outside, 2 * WITCH_HEX_DAMAGE);
+  assert.equal(outside, 2 * STANDARD_ATTACK_DAMAGE);
   assert.equal(outsideAll, qOut + wOut);
   assert.equal(qOut + qRit, n.slots.q.damage, "Q's DMG/G");
   assert.equal(wOut + wRit, n.slots.w.damage, "W's DMG/G");

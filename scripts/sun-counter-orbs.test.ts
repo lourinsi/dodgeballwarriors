@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   FIGHTER_RADIUS,
   SIMULATION_STEP_SEC,
+  STANDARD_ATTACK_COOLDOWN_SEC,
   STANDARD_ATTACK_DAMAGE,
   STANDARD_ATTACK_RADIUS,
   STANDARD_ATTACK_SPEED,
@@ -100,7 +101,6 @@ import {
   SUN_FUSED_SHRAPNEL_COUNT,
   SUN_FUSED_SHRAPNEL_DAMAGE,
   SUN_FUSED_SHRAPNEL_SPREAD_DEG,
-  SUN_ORB_COOLDOWN_SEC,
   SUN_SUNRAY_ORB_DAMAGE,
   SUNRAY_CANCEL_DELAY_SEC,
   SUNRAY_DURATION_SEC,
@@ -222,7 +222,7 @@ function verifyFusedOrbFormation(): string {
         const { orbs, cooldown } = add(ring, incoming, mode);
         assert.deepEqual(orbs, expected, `${label} on [${ring.join(', ')}]`);
         if (incoming === 'sunray_q') {
-          const cd = costsQ ? SUN_ORB_COOLDOWN_SEC : 0;
+          const cd = costsQ ? STANDARD_ATTACK_COOLDOWN_SEC : 0;
           assert.ok(Math.abs(cooldown - cd) < 1e-6, `${label} on [${ring.join(', ')}]: Q's cooldown is ${cd}`);
         }
       };
@@ -768,12 +768,12 @@ export function verifySunCounterOrbs(): string {
     assert.equal(sun.sunOrbCount, 1, `${mode}: immediate orb #1 spawned when Q ready on Sunray entry`);
     assert.deepEqual(sun.sunOrbs, ['sunray_q'], `${mode}: Sunray orb tagged 'sunray_q'`);
     const cdAfterCast = mode === 'classic' ? sun.qCooldown : sun.attackTimer;
-    assert.ok(Math.abs(cdAfterCast - SUN_ORB_COOLDOWN_SEC) < 1e-6, `${mode}: Q put on normal cooldown (${cdAfterCast})`);
+    assert.ok(Math.abs(cdAfterCast - STANDARD_ATTACK_COOLDOWN_SEC) < 1e-6, `${mode}: Q put on normal cooldown (${cdAfterCast})`);
     assert.equal(sim.getState().projectiles.length, 0, `${mode}: no simultaneous manual Q ball thrown on Sunray start`);
 
     // The cast is the first channel tick. Q must recharge before the channel ends.
     finishBeam(sim, sun);
-    const qTicks = Math.max(1, Math.ceil((SUN_ORB_COOLDOWN_SEC - 1e-6) / dt));
+    const qTicks = Math.max(1, Math.ceil((STANDARD_ATTACK_COOLDOWN_SEC - 1e-6) / dt));
     const charges = Math.min(SUN_COUNTER_ORB_MAX, Math.ceil(channelTicks / qTicks));
     assert.equal(sun.sunOrbCount, charges, 'Charge count follows the channel and Q cooldown');
     assert.equal(sun.sunOrbs.every((o) => o === 'sunray_q'), true, `${mode}: all Sunray orbs tagged 'sunray_q'`);

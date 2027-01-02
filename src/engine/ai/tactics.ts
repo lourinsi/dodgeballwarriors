@@ -11,6 +11,7 @@ import {
   FIGHTER_RADIUS,
   roundHalfUp,
   SIMULATION_STEP_SEC,
+  STANDARD_ATTACK_COOLDOWN_SEC,
   STANDARD_ATTACK_DAMAGE,
   STANDARD_ATTACK_SPEED,
   ULT_WINION_ABSORB,
@@ -42,7 +43,6 @@ import {
   BOAR_RAGE_DASH_SPEED,
   BOAR_RAGE_HOLD_Z,
   BOAR_RAGE_SIZE_MULT,
-  BOAR_MUD_COOLDOWN_SEC,
   BOAR_RAGE_MUD_DAMAGE_BONUS,
 } from '../warriors/constants/boar_skills';
 import {
@@ -90,15 +90,12 @@ import {
   CAT_YARN_PATCH_DURATION_SEC,
   CAT_YARN_PATCH_HALF_WIDTH,
   CAT_YARN_PATCH_TICK_SEC,
-  CAT_HAIRBALL_COOLDOWN_SEC,
-  CAT_YARNBALL_COOLDOWN_SEC,
 } from '../warriors/constants/cat_skills';
 import {
   SOS_CHANNEL_SPEED_MULT,
   SOS_Q_DAMAGE,
   SOS_Q_INTERVAL_SEC,
   SOS_Q_SPEED,
-  FASTBOY_DASH_BALL_COOLDOWN_SEC,
 } from '../warriors/constants/fastboy_skills';
 import {
   DEMZO_DIGEST_SEC,
@@ -168,9 +165,6 @@ import {
   WITCH_RITUAL_DRAIN_SEC,
   witchRitualContains,
   witchRitualRadius,
-  WITCH_HEX_COOLDOWN_SEC,
-  WITCH_HEX_DAMAGE,
-  WITCH_HEX_SPEED,
 } from '../warriors/constants/witch_skills';
 import { boneWallHitPower, getAbilityId, inkAmplified, isDamageReductionImmune } from '../combatHooks';
 import {
@@ -3057,7 +3051,6 @@ export function primaryShotSpeed(me: Readonly<FighterState>, state?: Readonly<Ga
     case 'sacred_sword': speed = GK_SWORD_SPEED; break;
     case 'ink': speed = INK_GLOB_SPEED; break;
     case 'skeleton_ball': speed = SKELLY_BALL_SPEED; break;
-    case 'hex_bolt': speed = WITCH_HEX_SPEED; break;
     case 'dash_ball': if (me.speedOfSoundTimer > 0) speed = SOS_Q_SPEED; break;
   }
   return state ? speed * teamShotMultiplier(state, me.team) : speed;
@@ -3081,7 +3074,7 @@ export function wallShotDelay(me: Readonly<FighterState>, classic: boolean, shot
     for (let i = 0; i < shots; i++) {
       at = Math.max(free, Math.min(q, w));
       if (q <= w) q = at + me.attackInterval;
-      else w = at + CAT_YARNBALL_COOLDOWN_SEC;
+      else w = at + STANDARD_ATTACK_COOLDOWN_SEC;
       free = classic ? at + CLASSIC_THROW_LOCKOUT : 0;
     }
     return at;
@@ -4260,15 +4253,15 @@ export function rageBreakSec(me: Readonly<FighterState>, boar: Readonly<FighterS
   const kit = loadoutOf(me);
   if (kit.E === 'sunray') return time(sunrayTickDamage(), SUNRAY_TICK_SEC);
   if (kit.E === 'hellfire_firestorm') return time(HELLFIRE_TICK_DAMAGE, HELLFIRE_TICK_SEC, 0.6);
-  if (kit.W === 'divine_aegis') return time(STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS, BOAR_MUD_COOLDOWN_SEC, 8 / 9);
+  if (kit.W === 'divine_aegis') return time(STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS, STANDARD_ATTACK_COOLDOWN_SEC, 8 / 9);
   if (kit.Q === 'dash_ball') {
     return me.speedOfSoundTimer > 0
       ? time(SOS_Q_DAMAGE, SOS_Q_INTERVAL_SEC, 0.8)
-      : time(STANDARD_ATTACK_DAMAGE, FASTBOY_DASH_BALL_COOLDOWN_SEC, 0.8);
+      : time(STANDARD_ATTACK_DAMAGE, STANDARD_ATTACK_COOLDOWN_SEC, 0.8);
   }
-  if (kit.Q === 'hex_bolt') return time(WITCH_HEX_DAMAGE, WITCH_HEX_COOLDOWN_SEC, 0.8);
+  if (kit.Q === 'hex_bolt') return time(STANDARD_ATTACK_DAMAGE, STANDARD_ATTACK_COOLDOWN_SEC, 0.8);
   if (kit.Q === 'hairball') {
-    const rate = 1 / CAT_HAIRBALL_COOLDOWN_SEC + (kit.W === 'yarnball' ? 1 / CAT_YARNBALL_COOLDOWN_SEC : 0);
+    const rate = 1 / STANDARD_ATTACK_COOLDOWN_SEC + (kit.W === 'yarnball' ? 1 / STANDARD_ATTACK_COOLDOWN_SEC : 0);
     return time(STANDARD_ATTACK_DAMAGE, 1 / rate, 0.4);
   }
   return Infinity;

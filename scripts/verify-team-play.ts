@@ -9287,7 +9287,7 @@ export function verifyBoarRageParry(expectedSpeedMult: number = BOAR_RAGE_DEFLEC
     ]) {
       assert.match(source, new RegExp(`export const ${name} = [0-9.]+;`), `${name}: a plain number`);
     }
-    assert.ok(!/\bGK_|import /.test(source), "Nothing of God's Knight's in Boar's constants");
+    assert.ok(!/\bGK_|gods_knight/.test(source), "Nothing of God's Knight's in Boar's constants");
   }
 
   assertReplays(

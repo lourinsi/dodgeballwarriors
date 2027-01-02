@@ -1,15 +1,13 @@
 import {
-  CAT_HAIRBALL_COOLDOWN_SEC,
   CAT_LEAP_COOLDOWN_SEC,
   CAT_LEAP_DODGE_HEAL,
   CAT_LEAP_DURATION_SEC,
-  CAT_YARNBALL_COOLDOWN_SEC,
   CAT_YARN_PATCH_DPS,
   CAT_YARN_PATCH_DURATION_SEC,
   CAT_YARN_PATCH_HALF_WIDTH,
   CAT_YARN_PATCH_SLOW_MULT,
 } from './constants/cat_skills';
-import { STANDARD_ATTACK_DAMAGE } from '../constants';
+import { STANDARD_ATTACK_COOLDOWN_SEC, STANDARD_ATTACK_DAMAGE } from '../constants';
 import type { FighterState } from '../types';
 import { createStandardKitWarrior } from './standardKit';
 
@@ -28,24 +26,24 @@ export const CAT_WARRIOR = createStandardKitWarrior({
   extraProjectileVisuals: ['cat_yarn'],
   taunts: ["I'm a cute kitten!", 'Meow~', 'Too slow!', 'Blep!~'],
   leapDurationSec: CAT_LEAP_DURATION_SEC,
-  attackInterval: CAT_HAIRBALL_COOLDOWN_SEC,
+  attackInterval: STANDARD_ATTACK_COOLDOWN_SEC,
   innate: {
     name: 'Hairball',
-    description: `Automatically launches a Hairball straight down her lane every ${CAT_HAIRBALL_COOLDOWN_SEC}s.`,
+    description: `Automatically launches a Hairball straight down her lane every ${STANDARD_ATTACK_COOLDOWN_SEC}s.`,
   },
   primary: {
     name: 'Hairball',
     shortLabel: 'Hair',
-    description: `Hurls a Hairball straight down her lane every ${CAT_HAIRBALL_COOLDOWN_SEC}s.`,
+    description: `Hurls a Hairball straight down her lane every ${STANDARD_ATTACK_COOLDOWN_SEC}s.`,
     attackType: 'projectile',
   },
   secondary: {
     name: 'Yarnball',
     shortLabel: 'Yarn',
     icon: '🧶',
-    description: `Throws a Yarnball (${STANDARD_ATTACK_DAMAGE} dmg) straight down her lane, a beat after each Hairball. ${CAT_YARNBALL_COOLDOWN_SEC}s cooldown.`,
+    description: `Throws a Yarnball (${STANDARD_ATTACK_DAMAGE} dmg) straight down her lane, a beat after each Hairball. ${STANDARD_ATTACK_COOLDOWN_SEC}s cooldown.`,
     attackType: 'projectile',
-    maxCooldown: CAT_YARNBALL_COOLDOWN_SEC,
+    maxCooldown: STANDARD_ATTACK_COOLDOWN_SEC,
     onUse: (fighter, sim) => {
       sim.spawnProjectile(fighter, { offsetX: 0, visualType: 'cat_yarn', skillSlot: 'w' });
       return true;

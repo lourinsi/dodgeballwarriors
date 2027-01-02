@@ -1,11 +1,7 @@
 import type { FighterState, Winion } from '../../types';
 import { PLAYER_MAX_X, PLAYER_MIN_X } from '../../constants';
 
-/** Q Hex Bolt */
-export const WITCH_HEX_COOLDOWN_SEC = 1.0;
-export const WITCH_HEX_DAMAGE = 15;
-export const WITCH_HEX_SPEED = 14;
-export const WITCH_HEX_RADIUS = 0.45;
+/** Q Hex Bolt uses STANDARD_ATTACK_* from src/engine/constants.ts */
 
 /** W Summon Winion */
 export const WITCH_WINION_COOLDOWN_SEC = 3.0;

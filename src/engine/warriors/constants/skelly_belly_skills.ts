@@ -3,7 +3,7 @@
  * Passive / shared pools, then Q, then W, then E; every skill lists its cooldown first, then its numbers
  * (damage, duration, speed, size...). Rules every warrior shares live in src/engine/constants.ts.
  */
-import { FIGHTER_MOVE_SPEED, STANDARD_ATTACK_RADIUS } from '../../constants';
+import { FIGHTER_MOVE_SPEED } from '../../constants';
 
 /** Base movement speed: the roster-wide FIGHTER_MOVE_SPEED (8.0); nothing in his kit slows him */
 export const SKELLY_BASE_MOVE_SPEED = FIGHTER_MOVE_SPEED;
@@ -79,8 +79,8 @@ export const SKELETON_ASCEND_Z = 6.75;
  */
 export const SKELLY_BALL_COOLDOWN_SEC = 1.0;
 export const SKELLY_BALL_SPEED = 10;
-/** The standard ball's size (STANDARD_ATTACK_RADIUS), hitbox and drawn ball alike */
-export const SKELLY_BALL_RADIUS = STANDARD_ATTACK_RADIUS;
+/** Hitbox and drawn ball radius */
+export const SKELLY_BALL_RADIUS = 0.45;
 export const SKELLY_BALL_DAMAGE = 15;
 /**
  * Every Skull Marker drop bounces (seeded, never a skull dropped flat where it fell). This range is the

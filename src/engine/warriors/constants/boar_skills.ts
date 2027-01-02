@@ -4,8 +4,9 @@
  * duration, speed, size...). Rules every warrior shares live in src/engine/constants.ts.
  */
 
-/** Q Mud Throw: a standard mud boulder (15 dmg) */
-export const BOAR_MUD_COOLDOWN_SEC = 1.0;
+import { STANDARD_ATTACK_RADIUS } from '../../constants';
+
+/** Q Mud Throw uses STANDARD_ATTACK_* from src/engine/constants.ts */
 /**
  * A boulder thrown while raging (E; a plain one never does) leaves a Mud Puddle on the floor where it
  * ends: on an enemy warrior, the back wall, or the Winion or Bone Wall that stopped it (its center kept
@@ -92,8 +93,9 @@ export const BOAR_RAGE_MID_Z = 1;
 export const BOAR_RAGE_HOLD_GAP_Z = 1.0;
 /** Where a raging Boar holds: this far from the center line, on his own side */
 export const BOAR_RAGE_HOLD_Z = BOAR_RAGE_MID_Z + BOAR_RAGE_HOLD_GAP_Z;
-/** Mud ball radius while raging (larger than the standard 0.45) */
-export const BOAR_RAGE_MUD_RADIUS = 0.7;
+/** Mud ball radius bonus while raging (standard 0.45 + 0.25 -> 0.7) */
+export const BOAR_RAGE_MUD_RADIUS_BONUS = 0.25;
+export const BOAR_RAGE_MUD_RADIUS = STANDARD_ATTACK_RADIUS + BOAR_RAGE_MUD_RADIUS_BONUS;
 /** ...and hits this much harder (15 -> 18) */
 export const BOAR_RAGE_MUD_DAMAGE_BONUS = 3;
 /**

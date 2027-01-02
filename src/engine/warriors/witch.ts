@@ -5,10 +5,6 @@ import {
   WINION_EYEBALL_REVEAL_DIST,
   WINION_EYEBALL_STEALTH_SEC,
   WINION_LIFESPAN_SEC,
-  WITCH_HEX_COOLDOWN_SEC,
-  WITCH_HEX_DAMAGE,
-  WITCH_HEX_RADIUS,
-  WITCH_HEX_SPEED,
   WITCH_RITUAL_CD_SPEED_MULT,
   WITCH_RITUAL_COOLDOWN_SEC,
   WITCH_RITUAL_DRAIN_HP,
@@ -18,7 +14,11 @@ import {
   WITCH_WINION_COOLDOWN_SEC,
   witchRitualRadius,
 } from './constants/witch_skills';
-import { FIGHTER_MOVE_SPEED } from '../constants';
+import {
+  FIGHTER_MOVE_SPEED,
+  STANDARD_ATTACK_COOLDOWN_SEC,
+  STANDARD_ATTACK_DAMAGE,
+} from '../constants';
 import type { GameSimulation } from '../simulation';
 import type { FighterState, WarriorDefinition } from '../types';
 
@@ -28,9 +28,6 @@ function castHexBolt(fighter: FighterState, sim: GameSimulation): void {
   const target = aimed ? sim.resolveClosestEnemyFor(fighter, { warriorsOnly: true }) : null;
   sim.spawnProjectile(fighter, {
     visualType: 'witch_hex',
-    damage: WITCH_HEX_DAMAGE,
-    speed: WITCH_HEX_SPEED,
-    radius: WITCH_HEX_RADIUS,
     ...(target ? { aimX: target.x, aimZ: target.z } : {}),
   });
 }
@@ -61,7 +58,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
   name: 'Witch',
   maxHp: 100,
   baseMoveSpeed: FIGHTER_MOVE_SPEED,
-  attackInterval: WITCH_HEX_COOLDOWN_SEC,
+  attackInterval: STANDARD_ATTACK_COOLDOWN_SEC,
   projectileVisual: 'witch_hex',
   extraProjectileVisuals: ['winion_eyeball'],
   taunts: ['Eye see you!', 'Hehehe!', 'Hex marks the spot!', 'Mr. Eyeball, fetch!'],
@@ -74,7 +71,7 @@ export const WITCH_WARRIOR: WarriorDefinition = {
     name: 'Hex Bolt',
     attackType: 'projectile',
     shortLabel: 'Hex',
-    description: `A straight arcane bolt: ${n(WITCH_HEX_DAMAGE)} dmg. ${n(WITCH_HEX_COOLDOWN_SEC)}s cooldown. During the Ritual, it angles toward the closest enemy warrior (not homing). Can be cast at any HP.`,
+    description: `A straight arcane bolt: ${n(STANDARD_ATTACK_DAMAGE)} dmg. ${n(STANDARD_ATTACK_COOLDOWN_SEC)}s cooldown. During the Ritual, it angles toward the closest enemy warrior (not homing). Can be cast at any HP.`,
   },
   onPrimary: castHexBolt,
   secondary: {

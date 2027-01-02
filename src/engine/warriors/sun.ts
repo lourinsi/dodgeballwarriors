@@ -1,5 +1,4 @@
 import {
-  SUN_ORB_COOLDOWN_SEC,
   SUN_BURNT_ORB_DAMAGE,
   SUN_BURNT_SHRAPNEL_COUNT,
   SUN_BURNT_SHRAPNEL_DAMAGE,
@@ -34,7 +33,12 @@ import {
   SUNRAY_TICK_DAMAGE,
   SUNRAY_TICK_SEC,
 } from './constants/sun_skills';
-import { FIGHTER_MOVE_SPEED, STANDARD_ATTACK_DAMAGE, STANDARD_ATTACK_SPEED } from '../constants';
+import {
+  FIGHTER_MOVE_SPEED,
+  STANDARD_ATTACK_COOLDOWN_SEC,
+  STANDARD_ATTACK_DAMAGE,
+  STANDARD_ATTACK_SPEED,
+} from '../constants';
 import type { CourtGeometry } from '../court';
 import { getSunrayLength } from '../deathmatch';
 import type { ArmedSkillHooks, FighterState, SunOrbOrigin, WarriorDefinition } from '../types';
@@ -366,19 +370,19 @@ export const SUN_WARRIOR: WarriorDefinition = {
   name: 'Sun',
   maxHp: 100,
   baseMoveSpeed: FIGHTER_MOVE_SPEED,
-  attackInterval: SUN_ORB_COOLDOWN_SEC,
+  attackInterval: STANDARD_ATTACK_COOLDOWN_SEC,
   projectileVisual: 'sun_orb',
   extraProjectileVisuals: ['sun_orb_burnt', 'sun_burnt_shrapnel', 'sun_orb_fused', 'sun_fused_shrapnel'],
   taunts: ['Shine on!', 'Feeling hot?', 'Rise and shine!', 'Bask in it!'],
   innate: {
     name: 'Solar Orb & Solar Wind',
-    description: `Auto-throws a straight Solar Orb every ${SUN_ORB_COOLDOWN_SEC}s. Solar Wind arms whenever it is ready; the first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off.`,
+    description: `Auto-throws a straight Solar Orb every ${STANDARD_ATTACK_COOLDOWN_SEC}s. Solar Wind arms whenever it is ready; the first enemy ball to come within ${SOLAR_WIND_RADIUS} units sets it off.`,
   },
   primary: {
     name: 'Solar Orb',
     attackType: 'projectile',
     shortLabel: 'Orb',
-    description: `Throws a blazing orb straight ahead (${STANDARD_ATTACK_DAMAGE} dmg). ${SUN_ORB_COOLDOWN_SEC}s cooldown. While channeling Sunray, Solar Orb's cooldown instead stores orbiting counter-orbs around Sun (up to ${SUN_COUNTER_ORB_MAX} total, shared with Solar Wind's Burnt Solar Orbs). Outside Sunray, armed orbs whip along the ring to Sun's release shoulder and fire one at a time (${SUN_COUNTER_ORB_ICD_SEC}s ICD) as compact ${SUN_COUNTER_ORB_SIZE_MULT}x curveballs (${SUN_SUNRAY_ORB_DAMAGE} dmg for Sunray orbs, ${SUN_COUNTER_ORB_SPEED_MULT}x speed) that bend toward the enemy's launch position before locking straight. A Sunray orb and a Burnt one in orbit together fuse at once into a bigger ${SUN_FUSED_ORB_SIZE_MULT}x Fused Orb (${SUN_FUSED_ORB_DAMAGE} dmg, breaks through 1 Mr. Eyeball or 2-hit Bone Wall—at half size and half damage past a Bone Wall—and shatters into ${SUN_FUSED_SHRAPNEL_COUNT} chunks of ${SUN_FUSED_SHRAPNEL_DAMAGE} dmg in an ${SUN_FUSED_SHRAPNEL_SPREAD_DEG}° fan). Fused Orbs always fire first, then Burnt, then Sunray ones.`,
+    description: `Throws a blazing orb straight ahead (${STANDARD_ATTACK_DAMAGE} dmg). ${STANDARD_ATTACK_COOLDOWN_SEC}s cooldown. While channeling Sunray, Solar Orb's cooldown instead stores orbiting counter-orbs around Sun (up to ${SUN_COUNTER_ORB_MAX} total, shared with Solar Wind's Burnt Solar Orbs). Outside Sunray, armed orbs whip along the ring to Sun's release shoulder and fire one at a time (${SUN_COUNTER_ORB_ICD_SEC}s ICD) as compact ${SUN_COUNTER_ORB_SIZE_MULT}x curveballs (${SUN_SUNRAY_ORB_DAMAGE} dmg for Sunray orbs, ${SUN_COUNTER_ORB_SPEED_MULT}x speed) that bend toward the enemy's launch position before locking straight. A Sunray orb and a Burnt one in orbit together fuse at once into a bigger ${SUN_FUSED_ORB_SIZE_MULT}x Fused Orb (${SUN_FUSED_ORB_DAMAGE} dmg, breaks through 1 Mr. Eyeball or 2-hit Bone Wall—at half size and half damage past a Bone Wall—and shatters into ${SUN_FUSED_SHRAPNEL_COUNT} chunks of ${SUN_FUSED_SHRAPNEL_DAMAGE} dmg in an ${SUN_FUSED_SHRAPNEL_SPREAD_DEG}° fan). Fused Orbs always fire first, then Burnt, then Sunray ones.`,
   },
   onPrimary: fireSolarOrb,
   secondary: {

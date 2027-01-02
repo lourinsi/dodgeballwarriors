@@ -1,9 +1,13 @@
-import { FIGHTER_MOVE_SPEED, P1_BASELINE_Z, STANDARD_ATTACK_DAMAGE } from '../constants';
+import {
+  FIGHTER_MOVE_SPEED,
+  P1_BASELINE_Z,
+  STANDARD_ATTACK_COOLDOWN_SEC,
+  STANDARD_ATTACK_DAMAGE,
+} from '../constants';
 import {
   BOAR_BRAWL_DAMAGE,
   BOAR_IRON_HIDE_ARMOR_BONUS,
   BOAR_IRON_HIDE_STEP_FORWARD,
-  BOAR_MUD_COOLDOWN_SEC,
   BOAR_MUD_PUDDLE_DURATION_SEC,
   BOAR_MUD_PUDDLE_SLOW_MULT,
   BOAR_RAGE_ARMOR_BONUS,
@@ -160,18 +164,18 @@ export const BOAR_WARRIOR: WarriorDefinition = {
   name: 'Boar',
   maxHp: 100,
   baseMoveSpeed: FIGHTER_MOVE_SPEED,
-  attackInterval: BOAR_MUD_COOLDOWN_SEC,
+  attackInterval: STANDARD_ATTACK_COOLDOWN_SEC,
   projectileVisual: 'boar_boulder',
   taunts: ['OINK-RAWR!', 'Iron hide!', 'Come at me!', 'Oink oink!'],
   innate: {
     name: 'Mud Tank',
-    description: `Auto-throws mud every ${BOAR_MUD_COOLDOWN_SEC}s. Iron Hide armor soaks damage, and Rage takes the fight to the midline.`,
+    description: `Auto-throws mud every ${STANDARD_ATTACK_COOLDOWN_SEC}s. Iron Hide armor soaks damage, and Rage takes the fight to the midline.`,
   },
   primary: {
     name: 'Mud Throw',
     attackType: 'projectile',
     shortLabel: 'Mud',
-    description: `Hurls a mud boulder (${STANDARD_ATTACK_DAMAGE} dmg). Larger (${BOAR_RAGE_MUD_RADIUS} radius) and ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg while raging, and aimed straight at the spot the enemy stands on when he throws (like a Mr. Eyeball: no homing, so moving dodges it); a raging boulder also smashes straight through the first Mr. Eyeball or Bone Wall in its way (at half damage and half size), and the second one stops it. Only a raging boulder leaves a Mud Puddle, wherever it hits an enemy or the back wall or is blocked, for ${BOAR_MUD_PUDDLE_DURATION_SEC}s: no damage, but enemies standing in it are ${pct(BOAR_MUD_PUDDLE_SLOW_MULT)}% slower. Rage no longer tramples skeletons by body contact. ${BOAR_MUD_COOLDOWN_SEC}s cooldown.`,
+    description: `Hurls a mud boulder (${STANDARD_ATTACK_DAMAGE} dmg). Larger (${BOAR_RAGE_MUD_RADIUS} radius) and ${STANDARD_ATTACK_DAMAGE + BOAR_RAGE_MUD_DAMAGE_BONUS} dmg while raging, and aimed straight at the spot the enemy stands on when he throws (like a Mr. Eyeball: no homing, so moving dodges it); a raging boulder also smashes straight through the first Mr. Eyeball or Bone Wall in its way (at half damage and half size), and the second one stops it. Only a raging boulder leaves a Mud Puddle, wherever it hits an enemy or the back wall or is blocked, for ${BOAR_MUD_PUDDLE_DURATION_SEC}s: no damage, but enemies standing in it are ${pct(BOAR_MUD_PUDDLE_SLOW_MULT)}% slower. Rage no longer tramples skeletons by body contact. ${STANDARD_ATTACK_COOLDOWN_SEC}s cooldown.`,
   },
   onPrimary: throwMud,
   secondary: {

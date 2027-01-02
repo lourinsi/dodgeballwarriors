@@ -162,6 +162,7 @@ export const FIGHTER_RADIUS = 0.54;
 export const PROJECTILE_SPAWN_Y = 0.65;
 
 /** Shared universal Standard Attack (Q) defaults */
+export const STANDARD_ATTACK_COOLDOWN_SEC = 1.0;
 export const STANDARD_ATTACK_DAMAGE = 15;
 export const STANDARD_ATTACK_SPEED = 14;
 export const STANDARD_ATTACK_RADIUS = 0.45;
@@ -175,7 +176,7 @@ export const DODGEBALL_REST_Y = 0.45;
  * Classic mode (manual QWER) tuning. CLASSIC_ATTACK_COOLDOWN is only the fallback for a
  * plain Q / W throw of a warrior without its own (every current warrior sets its own).
  */
-export const CLASSIC_ATTACK_COOLDOWN = 1.0;
+export const CLASSIC_ATTACK_COOLDOWN = STANDARD_ATTACK_COOLDOWN_SEC;
 export const CLASSIC_THROW_LOCKOUT = 0.12;
 
 // =====================================================================================
