@@ -151,6 +151,7 @@ import {
   INK_BURST_DELAY_SEC,
   INK_GLOB_SPEED,
   TENTACLE_BLOCKED_STUN_ENABLED,
+  TENTACLE_SLAP_DAMAGE,
   TENTACLE_SLAP_HALF_WIDTH,
   TENTACLE_SWEEP_HALF_WIDTH,
   TENTACLE_SWEEP_LENGTH,
@@ -1426,24 +1427,154 @@ export function handEscapeSpots(
   return spots.sort((a, b) => Math.abs(a - meX) - Math.abs(b - meX));
 }
 
+/** Safety margin around planted swords so easeStick momentum never slides into the exact hitbox edge */
+export const SWORD_LANE_PAD = 0.18;
+
+/** A perceived planted Sacred Sword on our line */
+export interface PlantedSwordRead {
+  readonly x: number;
+  readonly half: number;
+  readonly left?: number;
+}
+
 /**
  * A planted Sacred Sword as one more lane when picking a way (pickDodgeSpot): touching it costs a hit, standing in it
  * one more every GK_SWORD_TICK_SEC, for the `left` seconds it still stands
  */
-export function plantedSwordLane(x: number, half: number, left: number): TimedLane {
-  return { a: x - half, b: x + half, from: 0, to: left, cost: GK_SWORD_TICK_DAMAGE, tick: GK_SWORD_TICK_SEC };
+export function plantedSwordLane(x: number, half: number, left: number, pad = SWORD_LANE_PAD): TimedLane {
+  return { a: x - half - pad, b: x + half + pad, from: 0, to: left, cost: GK_SWORD_TICK_DAMAGE, tick: GK_SWORD_TICK_SEC };
 }
 
 /** The enemy's planted Sacred Swords on our line as lanes (plantedSwordLane) */
-export function plantedSwordLanes(state: Readonly<GameState>, team: Team): TimedLane[] {
+export function plantedSwordLanes(
+  state: Readonly<GameState>,
+  team: Team,
+  pad = SWORD_LANE_PAD,
+  filter?: (p: Readonly<Projectile>) => boolean,
+  shiftX?: (p: Readonly<Projectile>) => number,
+): TimedLane[] {
   const me = state.fighters[team];
   const lanes: TimedLane[] = [];
   for (const p of state.projectiles) {
     if (!p.isStuckSword || p.ownerTeam === team) continue;
+    if (filter && !filter(p)) continue;
     const half = plantedSwordReach(p, me);
-    if (half > 0) lanes.push(plantedSwordLane(p.x, half, p.groundTimer ?? 0));
+    if (half > 0) lanes.push(plantedSwordLane(p.x + (shiftX ? shiftX(p) : 0), half, p.groundTimer ?? 0, pad));
   }
   return lanes;
+}
+
+/**
+ * Which way to step off a planted Sacred Sword overlapping our padded danger zone (0: clear of all swords).
+ * Unlike hazardStepSide (built for a chasing Sunray), a planted sword is stationary and short-lived:
+ * if already strictly outside the exact hitbox, NEVER cross through the sword center; stay outside
+ * against the wall rather than walking across it.
+ */
+export function plantedSwordExitDir(
+  meX: number,
+  swords: readonly PlantedSwordRead[],
+  lo: number,
+  hi: number,
+  pad = SWORD_LANE_PAD,
+): -1 | 0 | 1 {
+  let nearest: PlantedSwordRead | null = null;
+  let nearestDist = Infinity;
+  for (const s of swords) {
+    const dist = Math.abs(meX - s.x);
+    if (dist < s.half + pad && dist < nearestDist) {
+      nearest = s;
+      nearestDist = dist;
+    }
+  }
+  if (nearest === null) return 0;
+
+  const away: -1 | 1 = meX >= nearest.x ? 1 : -1;
+  const exitDist = nearest.half + pad + 0.04;
+  const leftExit = nearest.x - exitDist;
+  const rightExit = nearest.x + exitDist;
+  const hitsOther = (x: number) => swords.some((o) => o !== nearest && Math.abs(x - o.x) < o.half);
+  const leftValid = leftExit >= lo && !hitsOther(leftExit);
+  const rightValid = rightExit <= hi && !hitsOther(rightExit);
+
+  // Already strictly outside the exact hitbox: never cross back through the sword center.
+  if (Math.abs(meX - nearest.x) >= nearest.half + 0.04) {
+    const awayExit = away > 0 ? rightExit : leftExit;
+    if (awayExit >= lo && awayExit <= hi && !hitsOther(awayExit)) return away;
+    return 0;
+  }
+
+  // Inside the exact hitbox: step toward the nearer valid exit.
+  if (leftValid && rightValid) {
+    return Math.abs(meX - leftExit) <= Math.abs(meX - rightExit) ? -1 : 1;
+  }
+  if (leftValid) return -1;
+  if (rightValid) return 1;
+  // Fallback when both padded exits clip walls/other swords: still escape along any in-bounds side.
+  const leftIn = leftExit >= lo;
+  const rightIn = rightExit <= hi;
+  if (leftIn !== rightIn) return leftIn ? -1 : 1;
+  return away;
+}
+
+/** True when current velocity is carrying us into a planted sword's padded danger zone (triggers urgent braking). */
+export function approachingPlantedSword(
+  meX: number,
+  vx: number,
+  swords: readonly PlantedSwordRead[],
+  pad = SWORD_LANE_PAD,
+): boolean {
+  if (Math.abs(vx) <= 0.5) return false;
+  const dir = Math.sign(vx);
+  for (const s of swords) {
+    const dx = s.x - meX;
+    if (Math.sign(dx) === dir && Math.abs(dx) < s.half + pad + 0.25 + Math.abs(vx) * 0.22) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Clamp a movement target so we do not walk from outside a planted sword into or across it.
+ * If already inside any sword's padded zone, returns `targetX` unchanged (handled by plantedSwordExitDir).
+ */
+export function clampTargetAroundSwords(
+  fromX: number,
+  targetX: number,
+  swords: readonly PlantedSwordRead[],
+  lo: number,
+  hi: number,
+  pad = SWORD_LANE_PAD,
+): number {
+  if (swords.length === 0 || Math.abs(targetX - fromX) <= 1e-6) return targetX;
+  for (const s of swords) {
+    if (Math.abs(fromX - s.x) < s.half + pad) return targetX;
+  }
+  let clamped = targetX;
+  if (clamped > fromX) {
+    for (const s of swords) {
+      const a = s.x - s.half - pad;
+      if (a >= fromX && a < clamped) clamped = Math.max(fromX, a - 0.04);
+    }
+  } else {
+    for (const s of swords) {
+      const b = s.x + s.half + pad;
+      if (b <= fromX && b > clamped) clamped = Math.min(fromX, b + 0.04);
+    }
+  }
+  return Math.max(lo, Math.min(hi, clamped));
+}
+
+/** Active enemy Tentacle Slap thrust lane as a timed dodge lane (prevents ball-dodging straight into the whip). */
+export function enemySlapLane(
+  me: Readonly<FighterState>,
+  slap: Readonly<Pick<ExtendingSweepThreatRead, 'laneX' | 'halfWidth' | 'elapsed'>>,
+  pad = 0.2,
+): TimedLane | null {
+  const apexIn = TENTACLE_WHIP_APEX_SEC - slap.elapsed;
+  if (apexIn <= -0.05) return null;
+  const half = slap.halfWidth + me.radius + pad;
+  return timedLane(slap.laneX - half, slap.laneX + half, Math.max(0, apexIn - 0.12), 0.22, TENTACLE_SLAP_DAMAGE + me.inkStacks);
 }
 
 /** How near a planted sword's middle a body touches it (0: it is planted off that body's line) */
@@ -1596,9 +1727,21 @@ export function slapEscapeSpot(
   if (!inLane) return null;
   const side = me.x >= lane ? 1 : -1;
   const near = lane + side * (laneHalf + 0.1);
+  const across = lane - side * (laneHalf + 0.1);
+  const acrossSweep = lane - side * (TENTACLE_SWEEP_LENGTH + sweepReach + 0.1);
+  const nearRoom = side > 0 ? hi - lane : lane - lo;
+  const farRoom = side > 0 ? lane - lo : hi - lane;
+  const canCrossCleanly =
+    inCourt(across) && TENTACLE_WHIP_APEX_SEC - slap.elapsed > Math.abs(across - me.x) / speed + 0.16;
+  if (
+    (inLane || inSweep) &&
+    canCrossCleanly &&
+    (inCourt(acrossSweep) || !inCourt(near) || (nearRoom < 1.4 && farRoom > nearRoom + 1.5))
+  ) {
+    return inCourt(acrossSweep) ? acrossSweep : across;
+  }
   if (inCourt(near)) return near;
   // No room on our side of the lane (it runs along the wall): across it, as long as we are through before it lands
-  const across = lane - side * (laneHalf + 0.1);
   if (inCourt(across) && TENTACLE_WHIP_APEX_SEC - slap.elapsed > Math.abs(across - me.x) / speed + 0.1) return across;
   return Math.max(lo, Math.min(hi, near));
 }
@@ -4188,14 +4331,30 @@ export function sunrayWeaveTargetX(
   const mySpeed = currentMoveSpeed(me, state.fighterHooks?.[me.team]);
   const steerSpeed = sunrayEffectiveSteerSpeed(state, sun);
   const beamGap = Math.abs(me.x - rayX);
+  const oneSideSafe = leftSafe !== rightSafe;
+  const safeDir: -1 | 1 = leftSafe ? -1 : 1;
   // If we start near the center of the beam and exactly one far corner is completely out of Sunray's reach,
   // exit directly toward that safe corner (0 crossovers needed and forces Sun's unreachable soft-cancel).
-  const oneCornerSafeDir =
-    leftSafe !== rightSafe && beamGap < SUNRAY_HALF_WIDTH + me.radius * 0.65
-      ? leftSafe
-        ? -1
-        : 1
-      : 0;
+  let oneCornerSafeDir: -1 | 0 | 1 =
+    oneSideSafe && beamGap < SUNRAY_HALF_WIDTH + me.radius * 0.65 ? safeDir : 0;
+  // If one corner is 100% unreachable by Sunray and we are on the unsafe side, check whether the unsafe wall
+  // is a trap before running deeper into it.
+  if (oneSideSafe && oneCornerSafeDir === 0 && (me.x - rayX) * safeDir < 0) {
+    const unsafeWallX = safeDir > 0 ? laneMin + 0.1 : laneMax - 0.1;
+    const distToUnsafe = Math.max(0, Math.abs(unsafeWallX - rayX) - (SUNRAY_HALF_WIDTH + me.radius + 0.12));
+    const timeToUnsafe = steerSpeed > 1e-6 ? distToUnsafe / steerSpeed : Infinity;
+    if (
+      sun.sunrayTimer - timeToUnsafe > 0.5 &&
+      beamGap < SUNRAY_HALF_WIDTH + me.radius + 1.35 &&
+      mySpeed > steerSpeed + 0.5
+    ) {
+      oneCornerSafeDir = safeDir;
+    } else if (mySpeed <= steerSpeed + 0.5) {
+      const safeEdge = safeDir > 0 ? laneMax : laneMin;
+      const timeToSafe = mySpeed > 1e-6 ? Math.abs(safeEdge - me.x) / mySpeed : Infinity;
+      if (timeToSafe < sun.sunrayTimer - 0.35) oneCornerSafeDir = safeDir;
+    }
+  }
   const awayDir =
     oneCornerSafeDir !== 0
       ? oneCornerSafeDir
@@ -4209,7 +4368,7 @@ export function sunrayWeaveTargetX(
   const roomAway = awayDir > 0 ? laneMax - me.x : me.x - laneMin;
   const roomCross = awayDir > 0 ? me.x - laneMin : laneMax - me.x;
   const crossDir = -awayDir;
-  // Use the full court up to the wall (roomAway < 0.35) before committing to a crossover, so a 4.5 u/s
+  // Use the full court up to the wall (roomAway < 0.35) before committing to a crossover, so the
   // Sunray has to traverse the entire width instead of forcing repeated mid-court crossovers.
   const crossWallRoom = 0.35;
   const crossBeamGap = SUNRAY_HALF_WIDTH + me.radius + 0.22;
@@ -4222,9 +4381,10 @@ export function sunrayWeaveTargetX(
   const awayWallX = awayDir > 0 ? laneMax - 0.1 : laneMin + 0.1;
   const distForBeamToCorner = Math.max(0, Math.abs(awayWallX - rayX) - (SUNRAY_HALF_WIDTH + me.radius + 0.12));
   const timeUntilCornered = steerSpeed > 1e-6 ? distForBeamToCorner / steerSpeed : Infinity;
-  // Only cross through the beam if staying at the wall would take >= 3 ticks (> 0.60s remaining after arrival);
-  // otherwise staying at the wall takes fewer ticks than crossing through a 2.4u-wide beam.
-  const worthCrossingBeforeEnd = sun.sunrayTimer - timeUntilCornered > 0.6;
+  // Dynamic threshold from SUNRAY_STEER_SPEED: never suicide-cross late when staying at the wall takes fewer ticks.
+  const crossTime = (SUNRAY_HALF_WIDTH + me.radius) / Math.max(0.5, mySpeed - steerSpeed);
+  const crossThreshold = oneSideSafe ? 0.5 : Math.min(0.75, Math.max(0.55, crossTime * 0.9));
+  const worthCrossingBeforeEnd = sun.sunrayTimer - timeUntilCornered > crossThreshold;
 
   // When we outrun Sunray's steer speed and running away would pin us against a reachable wall long enough
   // to burn multiple ticks, reverse sharply across the beam into the wide open side instead of stalling.

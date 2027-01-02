@@ -9974,7 +9974,7 @@ export function verifyTeamFastboySosAllySynergy(): string {
     report.push('KO/cancel/slot-order cleanup');
   }
 
-  // 5. Dynamic bounds safety: 1.0x and 0.8x Deathmatch 2v2 wall flips for BOTH Fastboy and ally
+  // 5. Dynamic bounds safety: 1.0x and 0.7x Deathmatch 2v2 wall flips for BOTH Fastboy and ally
   {
     for (const deathmatch of [false, true] as const) {
       for (const side of [-1, 1] as const) {
@@ -9986,7 +9986,7 @@ export function verifyTeamFastboySosAllySynergy(): string {
             stepTicks(sim, Math.ceil(2.0 / DT));
           }
           const bounds = getCourtBounds(sim.getState());
-          if (deathmatch) assert.ok(bounds.isDeathmatch && Math.abs(bounds.widthScale - 0.8) < 1e-6, '0.8x Deathmatch bounds active');
+          if (deathmatch) assert.ok(bounds.isDeathmatch && Math.abs(bounds.widthScale - 0.7) < 1e-6, '0.7x Deathmatch bounds active');
           const [fastboy, foe, ally] = [0, 1, 2].map((s) => sim.getFighterById(s));
           fastboy.x = side > 0 ? bounds.playerMaxX - 0.2 : bounds.playerMinX + 0.2;
           ally.x = 0;
@@ -10014,7 +10014,7 @@ export function verifyTeamFastboySosAllySynergy(): string {
         }
       }
     }
-    report.push('1.0x & 0.8x Deathmatch wall flips');
+    report.push('1.0x & 0.7x Deathmatch wall flips');
   }
 
   // 6. 2v2 AI + deterministic snapshot replay with Active SOS ally synergy

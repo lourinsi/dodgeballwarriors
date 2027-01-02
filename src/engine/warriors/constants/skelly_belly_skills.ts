@@ -288,7 +288,7 @@ export const BONE_WALL_HALF_DEPTH = 0.34;
  */
 export const REQUIEM_COOLDOWN_SEC = 1.0;
 export const REQUIEM_REVIVE_INTERVAL_SEC = 0.65;
-export const REQUIEM_SKELETON_SPEED_MULT = 1.5;
+export const REQUIEM_SKELETON_SPEED_MULT = 1.35;
 export const REQUIEM_QW_UNLOCK_SEC = 0.5;
 export const REQUIEM_SPEED_MULT = 1.0;
 /**

@@ -102,6 +102,7 @@ import {
   SUN_RAGE_BEAM_MARGIN_SEC,
   airborneBounceEscapeX,
   airborneBounceSnipeX,
+  approachingPlantedSword,
   ballArrivalSec,
   ballStopperDownFor,
   barrageRunDir,
@@ -123,6 +124,7 @@ import {
   enemyMudPuddle,
   enemyPeelingCounterOrbs,
   enemySkeletons,
+  enemySlapLane,
   enemySlingshotOrbLane,
   enemySunrayLane,
   enemySunShoulderX,
@@ -163,6 +165,7 @@ import {
   passedAt,
   pendingGodsHandRemaining,
   pickDodgeSpot,
+  plantedSwordExitDir,
   plantedSwordLane,
   plantedSwordReach,
   HERD_THROW_REACH,
@@ -493,6 +496,8 @@ export interface Perception {
   boltLateSec: number;
   /** This Burnt Solar Orb's or Fused Orb's on-impact shrapnel splash is anticipated before shatter (higher levels expect it; lower levels don't) */
   expectsSplash: (parentId: number) => boolean;
+  /** Whether this enemy planted Sacred Sword is noticed as a ground hazard */
+  seesSword: (proj: Readonly<Projectile>) => boolean;
   // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted, so it can be restored):
   // /**
   //  * An enemy Homing Ball is read as one to keep running from (fixed per ball). Unread, it is
@@ -650,10 +655,15 @@ export function captureWorld(
     if (proj.ownerTeam === team) continue;
     if (proj.burnShared) burn = true;
     if (proj.isStuckSword) {
-      if (Math.abs(proj.z - me.z) < 1.4 && Math.abs(proj.x - me.x) < Math.abs(swordX - me.x)) {
-        swordX = proj.x;
+      const swordHalf = plantedSwordReach(proj, me);
+      if (swordHalf <= 0) continue;
+      if (perception !== null && !perception.seesSword(proj)) continue;
+      const misread = perception ? perception.landError(proj.id) : 0;
+      const seenSwordX = proj.x + misread;
+      if (Math.abs(seenSwordX - me.x) < Math.abs(swordX - me.x)) {
+        swordX = seenSwordX;
         out[W_ESWORDRAD] = proj.radius;
-        out[W_ESWORDHALF] = plantedSwordReach(proj, me);
+        out[W_ESWORDHALF] = swordHalf;
         out[W_ESWORDLEFT] = proj.groundTimer ?? 0;
       }
       continue;
@@ -1081,13 +1091,9 @@ function hazardEscapeDir(state: Readonly<GameState>, team: Team, world: Float32A
   // Rooted: in our own Sunray (the stick steers the beam), or gulping theirs
   if (me.sunrayTimer > 0 || me.demzoGulpingSunray) return 0;
   const { playerMinX: lo, playerMaxX: hi } = aiCourtOf(state);
-  const swordX = world[W_ESWORDX];
-  if (swordX !== NONE_X && Math.abs(swordX - me.x) < world[W_ESWORDRAD] + me.radius + 0.35) {
-    return hazardStepSide(me.x, swordX, lo, hi, me.vx, speed);
-  }
   const blocker = findActiveBlockerEntity(state, team);
   const aegisCoversRay = blockerCoversSunray(blocker, world[W_ERAY]);
-  const deflecting = findActiveReflectorEntity(state, team) !== null || hasOwnFlick(state, team);
+  const myReflector = findActiveReflectorEntity(state, team);
   const gulpsRay =
     me.warriorId === 'demzo' && me.wCooldown <= 0 && me.demzoDigestTimer <= 0;
   if (world[W_ERAY] > 0 && !aegisCoversRay && !gulpsRay) {
@@ -1098,13 +1104,21 @@ function hazardEscapeDir(state: Readonly<GameState>, team: Team, world: Float32A
       loadoutOf(me).E === 'tentacle_slap' &&
       me.ultCooldown <= 0 &&
       mySlap === null &&
-      (deflecting || Math.abs(rayX - world[W_EX]) > SUNRAY_HALF_WIDTH + me.radius + 0.55);
+      (myReflector !== null ||
+        world[W_ERAYPUSH] > 0 ||
+        (Math.abs(rayX - world[W_EX]) > SUNRAY_HALF_WIDTH + me.radius + 0.65 &&
+          (me.x - rayX) * (world[W_EX] - rayX) > 0));
     if (!punishesRootedSun && enemy.warriorId === 'sun' && enemy.sunrayTimer > 0) {
       const weaveX = sunrayWeaveTargetX(state, me, enemy, aiCourtOf(state), rayX);
       return Math.abs(weaveX - me.x) > 0.08 ? (weaveX > me.x ? 1 : -1) : 0;
     } else if (world[W_EINRAY] > 0 && !punishesRootedSun) {
       return hazardStepSide(me.x, rayX, lo, hi, me.vx, speed);
     }
+  }
+  const swordX = world[W_ESWORDX];
+  if (swordX !== NONE_X && world[W_ESWORDHALF] > 0 && world[W_ESWORDLEFT] > 0) {
+    const exitDir = plantedSwordExitDir(me.x, [{ x: swordX, half: world[W_ESWORDHALF] }], lo, hi);
+    if (exitDir !== 0) return exitDir;
   }
   const sweep = worldSweep(world);
   if (
@@ -1141,6 +1155,14 @@ export interface ObservationReads {
    * teacher's own reading of it, seen through `world`; tactics.easeStick)
    */
   urgent: boolean;
+  /** Exact God's Hand escape direction for Perfect AI (null: not under a fist) */
+  handWant: number | null;
+  /** Exact Sunray weave direction for Perfect AI when beam is up and no ball/fist overrides */
+  sunrayWeaveWant: number | null;
+  /** Perfect AI leap over an active Sunray beam */
+  sunrayLeap: boolean;
+  /** Exit direction off a planted Sacred Sword when no fist/beam/ball overrides */
+  swordExit: -1 | 0 | 1;
 }
 
 export function buildObservation(
@@ -1537,6 +1559,26 @@ export function buildObservation(
     scratchTimed.push(lane);
     scratchEdges.push(lane.a - 0.02, lane.b + 0.02);
   }
+  // ...nor into an active enemy Tentacle Slap thrust while dodging a ball (e.g. Ink)
+  const deflectingNow = myReflector !== null || hasOwnFlick(state, team);
+  if (
+    world[W_ESLAP] > 0 &&
+    world[W_ESLAPSOAK] === 0 &&
+    world[W_ESLAPRES] === 0 &&
+    world[W_ESWEEPAT] < 0 &&
+    !deflectingNow &&
+    !(myBlocker !== null && !sweepReachesBehindDefense(myBlocker.entity, me.radius))
+  ) {
+    const slapLane = enemySlapLane(me, {
+      laneX: world[W_ESLAPLANE],
+      halfWidth: world[W_ESLAPHALF],
+      elapsed: world[W_ESLAPEL],
+    });
+    if (slapLane !== null) {
+      scratchTimed.push(slapLane);
+      scratchEdges.push(slapLane.a - 0.02, slapLane.b + 0.02);
+    }
+  }
   // Enemy slingshot counter-orb spinning up onto its fixed curveball arc
   if (world[W_ESUN_LAUNCH_COUNT] > 0 && world[W_ESUN_LAUNCH_X] !== NONE_X) {
     const slingLane = enemySlingshotOrbLane(
@@ -1865,7 +1907,7 @@ export function buildObservation(
     put(flag(r !== null && r.hunter));
   }
   // The teacher's skeleton escape (tactics.skeletonEscapeX): run from a latched one, step out of the lane of one about to latch
-  const ballLanes: TimedLane[] = [];
+  const ballLanes: TimedLane[] = [...swordLane];
   for (let s = 0; s < THREAT_SLOTS; s++) {
     const base = W_THREATS + s * THREAT_FIELDS;
     if (!counted(world, base, trade) || world[base + 1] >= 1.2) continue;
@@ -1970,7 +2012,8 @@ export function buildObservation(
     classicSpotX = herdX;
   }
   // The balls on their way, for the way out of a patch and the wait beside one
-  scratchLanes.length = yarnPatch !== null || mudPuddle !== null ? mergedLanes(world, me.radius, Infinity, trade) : 0;
+  scratchLanes.length = yarnPatch !== null || mudPuddle !== null ? mergedLanes(world, me.radius, 0.9, trade) : 0;
+  for (const sl of swordLane) scratchLanes.push([sl.a, sl.b]);
   // A patch in between: wait beside it, as the teacher does. The networks only step away from a patch they see
   // themselves in, so to have them stroll there, each step away from it moves its edge past us (-1 / 1: that way)
   const waitBeside = (patch: Readonly<{ a: number; b: number }> | null): number => {
@@ -2440,7 +2483,11 @@ export function buildObservation(
         (slapComing &&
           Math.abs(me.x - world[W_ESLAPLANE]) < TENTACLE_SWEEP_LENGTH + TENTACLE_SWEEP_HALF_WIDTH + me.radius + 0.2));
     const onSword =
-      world[W_ESWORDX] !== NONE_X && Math.abs(world[W_ESWORDX] - me.x) < world[W_ESWORDRAD] + me.radius + 0.35;
+      swordLane.length > 0 &&
+      plantedSwordExitDir(me.x, [{ x: world[W_ESWORDX], half: world[W_ESWORDHALF] }], court.playerMinX, court.playerMaxX) !== 0;
+    const brakeForSword =
+      swordLane.length > 0 &&
+      approachingPlantedSword(me.x, me.vx, [{ x: world[W_ESWORDX], half: world[W_ESWORDHALF] }]);
     const marching = skeletons.find((r) => !r.hunter);
     const airborneThreat =
       hasBounce &&
@@ -2456,6 +2503,7 @@ export function buildObservation(
     reads.urgent =
       (primary >= 0 && primaryTta < 0.45) ||
       brake ||
+      brakeForSword ||
       ((barrage || peelingOrb.count > 0) && !batsBack) ||
       (world[W_ERAY] > 0 && world[W_ERAYCLR] <= DODGE_MARGIN * 0.6) ||
       sunrayFleeUrgent ||
@@ -2465,6 +2513,52 @@ export function buildObservation(
       (inPatch && primary < 0) ||
       (inMud && primary < 0) ||
       (escapeX !== null && ((marching !== undefined && (marching.latched || marching.tta < 0.5)) || airborneThreat));
+    reads.handWant = underHand && handX !== null ? (Math.abs(handX - me.x) > 0.08 ? Math.sign(handX - me.x) : 0) : null;
+    const punishesSunRead =
+      myLoadout.E === 'tentacle_slap' &&
+      me.ultCooldown <= 0 &&
+      mySlap === null &&
+      (myReflector !== null ||
+        world[W_ERAYPUSH] > 0 ||
+        (Math.abs(rayXForUrgent - world[W_EX]) > SUNRAY_HALF_WIDTH + me.radius + 0.65 &&
+          (me.x - rayXForUrgent) * (world[W_EX] - rayXForUrgent) > 0));
+    reads.sunrayWeaveWant =
+      world[W_ERAY] > 0 &&
+      enemy.warriorId === 'sun' &&
+      enemy.sunrayTimer > 0 &&
+      !aegisCoversRay &&
+      !demzoCanGulpRay &&
+      !underHand &&
+      primary < 0 &&
+      !punishesSunRead &&
+      !me.demzoGulpingSunray
+        ? (() => {
+            const weaveX = sunrayWeaveTargetX(state, me, enemy, court, rayXForUrgent);
+            const dw = weaveX - me.x;
+            return Math.abs(dw) > 0.08 ? Math.sign(dw) : 0;
+          })()
+        : null;
+    const crossesRayRead =
+      world[W_ERAY] > 0 &&
+      enemy.warriorId === 'sun' &&
+      enemy.sunrayTimer > 0 &&
+      !aegisCoversRay &&
+      !demzoCanGulpRay &&
+      !underHand &&
+      Math.abs(rayXForUrgent - me.x) < SUNRAY_HALF_WIDTH + me.radius + 0.85 &&
+      (sunrayWeaveTargetX(state, me, enemy, court, rayXForUrgent) - me.x) * (rayXForUrgent - me.x) > 0;
+    reads.sunrayLeap =
+      myHud.ultLeap &&
+      me.ultCooldown <= 0 &&
+      me.jumpTimer <= 0 &&
+      !underHand &&
+      !demzoCanGulpRay &&
+      !aegisCoversRay &&
+      (world[W_EINRAY] > 0 || crossesRayRead);
+    reads.swordExit =
+      !underHand && world[W_EINRAY] <= 0 && primary < 0 && swordLane.length > 0
+        ? plantedSwordExitDir(me.x, [{ x: world[W_ESWORDX], half: world[W_ESWORDHALF] }], court.playerMinX, court.playerMaxX)
+        : 0;
   }
 
   if (i !== OBS_SIZE) throw new Error(`observation size ${i} != OBS_SIZE ${OBS_SIZE}`);

@@ -140,7 +140,13 @@ import {
   mustSaveEscape,
   passedAt,
   pickDodgeSpot,
-  plantedSwordLanes,
+  plantedSwordExitDir,
+  plantedSwordLane,
+  plantedSwordReach,
+  approachingPlantedSword,
+  clampTargetAroundSwords,
+  enemySlapLane,
+  SWORD_LANE_PAD,
   predictAegisParryX,
   predictedBurntOrbSplash,
   projectileHitCost,
@@ -280,6 +286,8 @@ interface AiTuning {
   requiemArmy: number;
   /** Chance (per Burnt Solar Orb) to anticipate its on-impact shrapnel splash before shatter */
   splashRead: number;
+  /** Chance (per planted Sacred Sword) to notice and avoid it as a ground hazard */
+  swordRead: number;
   /** Enemy stealth eyeballs: followed while hidden, overwhelmed by a swarm, surprised when one pops back */
   stealth: StealthSense;
 }
@@ -311,6 +319,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     // The full army, as Sweaty waits for (the plan is the same: farm, then call it behind a fresh wall)
     requiemArmy: REQUIEM_ARMY_SKULLS,
     splashRead: 0,
+    swordRead: 0.15,
     stealth: STEALTH_SENSE.chill,
   },
   normal: {
@@ -338,6 +347,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     timesSpeedOfSound: false,
     requiemArmy: 5,
     splashRead: 0.2,
+    swordRead: 0.6,
     stealth: STEALTH_SENSE.normal,
   },
   sweaty: {
@@ -365,6 +375,7 @@ const AI_TUNING: Readonly<Record<Exclude<AiDifficulty, 'perfect'>, AiTuning>> = 
     timesSpeedOfSound: true,
     requiemArmy: REQUIEM_ARMY_SKULLS,
     splashRead: 0.85,
+    swordRead: 0.92,
     stealth: STEALTH_SENSE.sweaty,
   },
 };
@@ -396,6 +407,7 @@ const TEACHER_TUNING: Readonly<AiTuning> = {
   ritualSense: 1,
   timesSpeedOfSound: true,
   splashRead: 1,
+  swordRead: 1,
   // Every hidden eyeball followed exactly, however many fly at once
   stealth: STEALTH_SENSE.perfect,
 };
@@ -1083,7 +1095,16 @@ function scriptedAiInputRaw(
         return lane;
       });
   // Their Sacred Swords planted on our line are in the way of every step as long as they stand
-  const swordLanes = plantedSwordLanes(state, aiTeam);
+  const perceivedSwords: Array<{ x: number; half: number; left: number }> = [];
+  for (const p of state.projectiles) {
+    if (!p.isStuckSword || p.ownerTeam === aiTeam) continue;
+    const half = plantedSwordReach(p, ai);
+    if (half <= 0) continue;
+    if (tickNoise(p.id, 271) >= tune.swordRead) continue;
+    const dx = (tickNoise(p.id, 277) - 0.5) * 2 * tune.misjudge;
+    perceivedSwords.push({ x: p.x + dx, half, left: p.groundTimer ?? 0 });
+  }
+  const swordLanes = perceivedSwords.map((s) => plantedSwordLane(s.x, s.half, s.left));
   // An armed Flick casts its C on its own as the ball arrives: bat it back like a live one
   const deflecting = myReflector !== null || hasOwnFlick(state, aiTeam);
   // Enemy telegraphed canceler / unblockable strike (e.g. God's Hand): sensed directly by
@@ -1238,14 +1259,8 @@ function scriptedAiInputRaw(
   let moveX = 0;
   let useUlt = false;
 
-  // A planted Sacred Sword on our baseline is a ground hazard: step off it
-  let swordHazardX: number | null = null;
-  for (const proj of state.projectiles) {
-    if (!proj.isStuckSword || proj.ownerTeam === aiTeam) continue;
-    if (Math.abs(proj.z - ai.z) < 1.4 && Math.abs(proj.x - ai.x) < proj.radius + ai.radius + 0.35) {
-      swordHazardX = proj.x;
-    }
-  }
+  // A planted Sacred Sword on our baseline is a ground hazard: step off it without crossing through it
+  const swordExitDir = plantedSwordExitDir(ai.x, perceivedSwords, laneMin, laneMax);
 
   // Enemy Sunray: the beam lane is a threat too - get out of it (or leap it)
   // Out of range (far edges) = safe, so the AI only dodges a beam that can actually reach it
@@ -1326,12 +1341,15 @@ function scriptedAiInputRaw(
   if (aegisBanishSkel !== null) {
     skeletonEscape = Math.max(laneMin + 0.25, Math.min(laneMax - 0.25, aegisBanishSkel.x));
   } else if (skeletonReads.length > 0 || airborneBounces.length > 0) {
-    const ballLanes = threats
-      .filter((t) => t.timeToArrival < 1.2)
-      .map((t) => {
-        const [[a, b]] = blockedLanes([t], tune.dodgeMargin, Infinity);
-        return timedLane(a, b, t.timeToArrival, laneStaySec(t.proj), projectileHitCost(t.proj) + ai.inkStacks);
-      });
+    const ballLanes: TimedLane[] = [
+      ...threats
+        .filter((t) => t.timeToArrival < 1.2)
+        .map((t) => {
+          const [[a, b]] = blockedLanes([t], tune.dodgeMargin, Infinity);
+          return timedLane(a, b, t.timeToArrival, laneStaySec(t.proj), projectileHitCost(t.proj) + ai.inkStacks);
+        }),
+      ...swordLanes,
+    ];
     const canSnipe =
       tune.trackSkill >= 0.75 &&
       primaryThreat === null &&
@@ -1410,8 +1428,6 @@ function scriptedAiInputRaw(
     moveX = Math.abs(deltaX) > 0.08 ? Math.sign(deltaX) : 0;
   // } else if (homingRunDir !== null) { (Homing Ball retired (archived in skillBank.ts))
   //   moveX = homingRunDir;
-  } else if (swordHazardX !== null && !primaryThreat) {
-    moveX = hazardStepSide(ai.x, swordHazardX, laneMin, laneMax, ai.vx, aiSpeed);
   } else if (inBeam && !primaryThreat && !aegisCoversRay && !demzoCanGulpRay) {
     if (opponent.warriorId === 'sun' && tune.trackSkill >= 0.5) {
       const weaveX = sunrayWeaveTargetX(state, ai, opponent, court, perceivedRayX);
@@ -1420,6 +1436,8 @@ function scriptedAiInputRaw(
     } else {
       moveX = hazardStepSide(ai.x, perceivedRayX, laneMin, laneMax, ai.vx, aiSpeed);
     }
+  } else if (swordExitDir !== 0 && !primaryThreat) {
+    moveX = swordExitDir;
   } else if (
     primaryThreat &&
     aegisHoldsFor(primaryThreat.timeToArrival) &&
@@ -1428,7 +1446,8 @@ function scriptedAiInputRaw(
     !primaryThreat.proj.unblockableByShield
   ) {
     // Aegis up vs a raging Boar's boulder: it was aimed at where we stand - hold the parry spot
-    const deltaX = gkParrySpotX - ai.x;
+    const safeParryX = clampTargetAroundSwords(ai.x, gkParrySpotX, perceivedSwords, laneMin, laneMax);
+    const deltaX = safeParryX - ai.x;
     moveX = Math.abs(deltaX) > 0.08 ? Math.max(-1, Math.min(1, deltaX * 3)) : 0;
   } else if (
     primaryThreat &&
@@ -1437,7 +1456,8 @@ function scriptedAiInputRaw(
   ) {
     // Divine Aegis / Tentacle Deflect is up: step into the ball to bat it back (God's Knight vs
     // a Boar not raging: dodge it instead, keeping the Aegis up for his Rage)
-    const deltaX = primaryThreat.proj.x - ai.x;
+    const safeInterceptX = clampTargetAroundSwords(ai.x, primaryThreat.proj.x, perceivedSwords, laneMin, laneMax);
+    const deltaX = safeInterceptX - ai.x;
     moveX = Math.abs(deltaX) > 0.12 ? Math.max(-1, Math.min(1, deltaX * 3)) : 0;
   } else if (slapEscapeX !== null && !primaryThreat) {
     const deltaX = slapEscapeX - ai.x;
@@ -1555,6 +1575,14 @@ function scriptedAiInputRaw(
         timed.push(lane);
         edges.push(lane.a - 0.02, lane.b + 0.02);
       }
+      // Nor into an active enemy Tentacle Slap thrust while dodging a ball (e.g. Ink)
+      if (enemySlap && !winionSoaksSlap && !blockerStopsSlap && !deflecting && foeSlap !== null && foeSlap.thrusting) {
+        const slapLane = enemySlapLane(ai, foeSlap);
+        if (slapLane !== null) {
+          timed.push(slapLane);
+          edges.push(slapLane.a - 0.02, slapLane.b + 0.02);
+        }
+      }
       // Skeleton reach: among the spots that clear the balls, keep out of it where we can
       for (const r of laneReads) {
         const lane = skeletonLane(r, true);
@@ -1601,9 +1629,26 @@ function scriptedAiInputRaw(
       moveX = Math.max(-1, Math.min(1, (wideSpot.x - ai.x) * 4));
     } else if (!isIn(blocked, ai.x) && lateralGap >= ai.radius + proj.radius + (proj.halfWidth ?? 0)) {
       // In the Siphon's reach but clear of the ball itself: hold (never drift on toward the wall), unless a
-      // skeleton is hacking at us
+      // skeleton is hacking at us or we are standing inside a slow/burn patch with a clear way out
       const skeletonRunX = skeletonEscape !== null && laneReads.some((r) => r.latched) ? skeletonEscape : null;
-      moveX = skeletonRunX !== null ? Math.max(-1, Math.min(1, (skeletonRunX - ai.x) * 4)) : 0;
+      const inYarn = yarnPatch !== null && ai.x > yarnPatch.a && ai.x < yarnPatch.b;
+      const inMud = mudPuddle !== null && ai.x > mudPuddle.a && ai.x < mudPuddle.b;
+      let patchOutX: number | null = null;
+      if (skeletonRunX === null && (inYarn || inMud)) {
+        const nearLanes: Array<[number, number]> = [
+          ...blockedLanes(threats, tune.dodgeMargin, 0.85),
+          ...swordLanes.map((l): [number, number] => [l.a, l.b]),
+        ];
+        if (inYarn && yarnPatch !== null) {
+          const out = yarnPatchExitX(yarnPatch, ai.x, ai.x, lo, hi, nearLanes);
+          if (Math.abs(out - ai.x) > 0.15 && !laneInTheWay(nearLanes, ai.x, out)) patchOutX = out;
+        } else if (inMud && mudPuddle !== null) {
+          const out = mudPuddleExitX(mudPuddle, ai.x, ai.x, lo, hi, nearLanes);
+          if (Math.abs(out - ai.x) > 0.12 && !laneInTheWay(nearLanes, ai.x, out)) patchOutX = out;
+        }
+      }
+      const exitX = skeletonRunX ?? patchOutX;
+      moveX = exitX !== null ? Math.max(-1, Math.min(1, (exitX - ai.x) * 4)) : 0;
     } else {
       const spot = pickSpot(blocked);
       dodgeFails = spot === null || !spot.inTime;
@@ -1644,11 +1689,14 @@ function scriptedAiInputRaw(
     const punishesRootedSun =
       opponent.sunrayTimer > 0 &&
       // (not God's Hand: it locks onto him from wherever we hide; Hentopius only steps onto Sun's lane once
-      // Flick covers him or Sun has steered the beam off Sun's own lane, preventing edge-of-beam jitter)
+      // Flick covers him / the beam is pushed, or Sun has steered the beam well off Sun's lane on the far side of us)
       aiLoadout.E === 'tentacle_slap' &&
       ai.ultCooldown <= 0 &&
       mySlap === null &&
-      (deflecting || Math.abs(perceivedRayX - opponent.x) > SUNRAY_HALF_WIDTH + ai.radius + 0.55);
+      (myReflector !== null ||
+        opponent.sunrayPushTimer > 0 ||
+        (Math.abs(perceivedRayX - opponent.x) > SUNRAY_HALF_WIDTH + ai.radius + 0.65 &&
+          (ai.x - perceivedRayX) * (opponent.x - perceivedRayX) > 0));
     if (opponent.sunrayTimer > 0 && opponent.warriorId === 'sun' && !punishesRootedSun && !aegisCoversRay) {
       // Demzo with Soul Siphon ready steps into reach of the Sunray and grabs it from there
       // (no need to stand in it); Sweaty/Perfect weave laterally across SUNRAY_STEER_SPEED = 5.0
@@ -1834,12 +1882,20 @@ function scriptedAiInputRaw(
     }
     // ...nor back under an enemy fist before it has landed
     if (fistLane !== null) lanes.push([fistLane.a, fistLane.b]);
-    // ...nor across an enemy Yarn Patch or Mud Puddle (standing in one, the way out is set above)
+    // ...nor onto a planted Sacred Sword
+    for (const lane of swordLanes) lanes.push([lane.a, lane.b]);
+    // ...nor across an enemy Yarn Patch or Mud Puddle (never stop before a 2 DPS patch to eat a 20 DPS Sunray)
     const inPatch = yarnPatch !== null && ai.x > yarnPatch.a && ai.x < yarnPatch.b;
-    if (yarnPatch !== null && !inPatch) lanes.push([yarnPatch.a, yarnPatch.b]);
+    if (!sunrayHiding && yarnPatch !== null && !inPatch) lanes.push([yarnPatch.a, yarnPatch.b]);
     const inMud = mudPuddle !== null && ai.x > mudPuddle.a && ai.x < mudPuddle.b;
-    if (mudPuddle !== null && !inMud) lanes.push([mudPuddle.a, mudPuddle.b]);
-    if (fistLane !== null || laneReads.length > 0 || (yarnPatch !== null && !inPatch) || (mudPuddle !== null && !inMud)) {
+    if (!sunrayHiding && mudPuddle !== null && !inMud) lanes.push([mudPuddle.a, mudPuddle.b]);
+    if (
+      fistLane !== null ||
+      swordLanes.length > 0 ||
+      laneReads.length > 0 ||
+      (!sunrayHiding && yarnPatch !== null && !inPatch) ||
+      (!sunrayHiding && mudPuddle !== null && !inMud)
+    ) {
       lanes.sort((x, y) => x[0] - y[0]);
       let merged = 0;
       for (const lane of lanes) {
@@ -1899,13 +1955,24 @@ function scriptedAiInputRaw(
     !deflecting &&
     !inBeam &&
     handEscapeX === null &&
-    swordHazardX === null &&
+    swordExitDir === 0 &&
     slapEscapeX === null &&
     ai.demzoGulpingSunray === false;
   if (runsBarrage) {
-    moveX = barrageRunDir(ai.x, ai.vx, Math.max(0.5, aiSpeed), laneMin + 0.25, laneMax - 0.25);
+    let dir = barrageRunDir(ai.x, ai.vx, Math.max(0.5, aiSpeed), laneMin + 0.25, laneMax - 0.25);
+    const hitsSword = perceivedSwords.some(
+      (s) => Math.sign(s.x - ai.x) === dir && Math.abs(s.x - ai.x) < s.half + SWORD_LANE_PAD + 0.35,
+    );
+    if (hitsSword) {
+      const roomAlt = dir > 0 ? ai.x - laneMin : laneMax - ai.x;
+      if (roomAlt >= 1.0) dir = -dir;
+    }
+    moveX = dir;
   } else if (strafesPeelingOrb) {
-    const orbBlockLanes = blockedLanes(threats, tune.dodgeMargin, 0.8, siphonBerth);
+    const orbBlockLanes: Array<[number, number]> = [
+      ...blockedLanes(threats, tune.dodgeMargin, 0.8, siphonBerth),
+      ...swordLanes.map((l): [number, number] => [l.a, l.b]),
+    ];
     moveX = peelingOrbStrafeDir(
       ai.x,
       ai.vx,
@@ -1956,10 +2023,14 @@ function scriptedAiInputRaw(
   if (catOffensiveLeap || catSkeletonLeap) useUlt = true;
   moveX *= tune.moveScale;
 
-  // Out of a Yarn Patch or Mud Puddle by the side no ball is coming down (a ball that only passes beside us
-  // is no reason to stay in it)
-  const ballsComing =
-    yarnPatch !== null || mudPuddle !== null ? blockedLanes(threats, tune.dodgeMargin, Infinity) : [];
+  // Out of a Yarn Patch or Mud Puddle by the side no imminent ball or planted sword blocks
+  const ballsComing: Array<[number, number]> =
+    yarnPatch !== null || mudPuddle !== null
+      ? [
+          ...blockedLanes(threats, tune.dodgeMargin, 0.9),
+          ...swordLanes.map((l): [number, number] => [l.a, l.b]),
+        ]
+      : [];
   const patchExitX =
     yarnPatch === null
       ? null
@@ -1977,7 +2048,7 @@ function scriptedAiInputRaw(
     !inBeam &&
     handEscapeX === null &&
     // homingRunDir === null && (Homing Ball retired (archived in skillBank.ts))
-    swordHazardX === null &&
+    swordExitDir === 0 &&
     slapEscapeX === null &&
     !runsBarrage &&
     !skeletonReads.some((skel) => skel.latched || skel.tta < 0.45);
@@ -1997,7 +2068,7 @@ function scriptedAiInputRaw(
     !laneInTheWay(ballsComing, ai.x, mudExitX ?? ai.x) &&
     !inBeam &&
     handEscapeX === null &&
-    swordHazardX === null &&
+    swordExitDir === 0 &&
     slapEscapeX === null &&
     !runsBarrage &&
     !skeletonReads.some((skel) => skel.latched || skel.tta < 0.45);
@@ -2021,18 +2092,20 @@ function scriptedAiInputRaw(
       !aegisCoversRay &&
       !demzoCanGulpRay &&
       Math.abs(ai.x - perceivedRayX) < SUNRAY_HALF_WIDTH + ai.radius + 1.5;
+    const brakeForSword = approachingPlantedSword(ai.x, ai.vx, perceivedSwords);
     const urgent =
       (primaryThreat !== null && primaryThreat.timeToArrival < 0.45) ||
       (shrapnelPrimaryThreat !== null && shrapnelPrimaryThreat.timeToArrival < 0.45) ||
       runsBarrage ||
       strafesPeelingOrb ||
       brakeForLane ||
+      brakeForSword ||
       inBeam ||
       sunrayFleeUrgent ||
       slapIncoming ||
       handEscapeX !== null ||
       // homingRunDir !== null || (Homing Ball retired (archived in skillBank.ts))
-      swordHazardX !== null ||
+      swordExitDir !== 0 ||
       patchEscapeUrgent ||
       mudEscapeUrgent ||
       (skeletonEscape !== null && laneReads.length > 0 && (laneReads[0].latched || laneReads[0].tta < 0.5));

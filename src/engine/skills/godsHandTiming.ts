@@ -25,7 +25,7 @@ import {
 /**
  * Where a hand locked onto an enemy standing at `targetX` strikes, for good: right on him (`edge` 0, the slam),
  * or, if he stands in the edge zone, the punch at his edge (-1 / 1). Both the zone and the punch spot sit by the
- * side walls, scaling with the active court (2v2 wider court and 0.8x Deathmatch court alike).
+ * side walls, scaling with the active court (2v2 wider court and 0.7x Deathmatch court alike).
  */
 export function godsHandStrike(targetX: number, court: CourtGeometry): { x: number; edge: -1 | 0 | 1 } {
   if (Math.abs(targetX) < godsHandEdgeX(court)) return { x: targetX, edge: 0 };

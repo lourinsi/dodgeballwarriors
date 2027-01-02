@@ -10137,7 +10137,7 @@ function verifyQuickStepShockwave(): string {
 /**
  * Quick Step 7: Fastboy SOS state matrix, channel persistence, entry CD clamp, shorter Active-SOS CD,
  * weaker Active-SOS Volt Ball (captured on spawn), Cramp lockout (underlying CD keeps ticking),
- * AI zero-NaN / no-stall after cramp, and 1v1 / 2v2 Active-SOS mirror stability (1.0x & 0.8x Deathmatch).
+ * AI zero-NaN / no-stall after cramp, and 1v1 / 2v2 Active-SOS mirror stability (1.0x & 0.7x Deathmatch).
  */
 function verifyQuickStepSosTransitionsAndCramp(): string {
   const report: string[] = [];
@@ -10322,7 +10322,7 @@ function verifyQuickStepSosTransitionsAndCramp(): string {
     report.push('cramp lockout (Classic/Auto/AI, CD ticks through)');
   }
 
-  // 7e. Mirror stability (1v1, 1.0x & 0.8x Deathmatch): Active-SOS Fastboy mirror has no runaway same-tick chains
+  // 7e. Mirror stability (1v1, 1.0x & 0.7x Deathmatch): Active-SOS Fastboy mirror has no runaway same-tick chains
   {
     for (const deathmatch of [false, true] as const) {
       const runMirror = (sim: Sim) => {
@@ -11694,7 +11694,7 @@ export async function main(): Promise<number> {
       verifySkeletonBallSiphonVisuals,
     );
     runTest(
-      'Sun orbiting counter-orbs: Auto & Classic Sunray charging (cap 4, CD preserved), non-blocking orbit, Solar Wind priority / direct damage triggers, 0.30s ICD, 0.15s peel-off -> 1.25x snap, 0.8x Deathmatch clamp, 2v2 fallback, cleanup & snapshots',
+      'Sun orbiting counter-orbs: Auto & Classic Sunray charging (cap 4, CD preserved), non-blocking orbit, Solar Wind priority / direct damage triggers, 0.30s ICD, 0.15s peel-off -> 1.25x snap, 0.7x Deathmatch clamp, 2v2 fallback, cleanup & snapshots',
       verifySunCounterOrbs,
     );
     runTest(
@@ -11718,7 +11718,7 @@ export async function main(): Promise<number> {
     runTest('Every click in the warrior pick says that warrior\'s intro', () => pickIntros);
     const tipsSound = await verifyTipsLevelNeverChangesSound();
     runTest('Tips Level never changes what is heard', () => tipsSound);
-    runTest('Deathmatch 0.8x x 0.8x court bounds scaling (1v1 & 2v2) and 1.0x standard preservation', verifyDeathmatchBoundsScaling);
+    runTest('Deathmatch 0.7x x 0.7x court bounds scaling (1v1 & 2v2) and 1.0x standard preservation', verifyDeathmatchBoundsScaling);
     runTest('Deathmatch spawns, sideline/baseline clamping, Boar standZOf & Quick Step wall flips (incl. Draft)', verifyDeathmatchSpawnsAndClamping);
     runTest("Deathmatch edge & skill boundary mechanics (God's Hand punch/slam, Sacred Sword, Skelly, Winions, Ritual, Yarn, Slap, Hellfire, Mud Puddle)", verifyDeathmatchEdgeAndSkillMechanics);
     runTest('Deathmatch shrink preserves & adjusts planted/wall-stuck Sacred Swords, Bone Walls, Yarn, Mud Puddles, Winions, Skulls, Ritual & Hellfire (1v1 & 2v2)', verifyDeathmatchShrinkPreservesAbilities);

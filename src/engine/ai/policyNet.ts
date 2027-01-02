@@ -36,12 +36,17 @@ import {
 import { currentMoveSpeed } from '../movement';
 import {
   abilityLockTime,
+  approachingPlantedSword,
+  blockerCoversSunray,
   easeStick,
   eyeballFollowed,
+  findActiveBlockerEntity,
   findActiveCancelerThreat,
   huntersOut,
   loadoutOf,
   ownBoneWall,
+  plantedSwordExitDir,
+  plantedSwordReach,
   playTimeLeft,
   requiemArmyAt,
   requiemWorthKeeping,
@@ -49,9 +54,12 @@ import {
   revivableSkulls,
   soonestSkullExpiry,
   STEALTH_SENSE,
+  SWORD_LANE_PAD,
   tentacleWallDecision,
   type StealthSense,
 } from './tactics';
+import { beamGulper } from './tactics';
+import { fighterSunrayBeam, sunrayHitsBody } from '../warriors/sunray';
 
 // =====================================================================================
 // Network
@@ -402,6 +410,11 @@ export interface HumanModel {
    * (once per Burnt Orb). Higher levels expect the splash; lower levels don't expect shrapnel.
    */
   splashRead: number;
+  /**
+   * Chance an enemy planted Sacred Sword is noticed and avoided as a ground hazard (Chill 0.15 -> struggles
+   * and steps on them often; Normal 0.60; Sweaty 0.92; Perfect 1.00).
+   */
+  swordRead: number;
   // Homing Ball retired (archived in skillBank.ts) (kept commented, not deleted, so it can be restored):
   // /**
   //  * Chance an enemy Homing Ball is read as one to keep running from (fixed per ball): it bends
@@ -445,6 +458,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     handLateSec: 0.04,
     boltLateSec: 0.2,
     splashRead: 0.85,
+    swordRead: 0.92,
     wallDiscipline: 0.92,
     // homingRead: 0.7, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.1,
@@ -464,6 +478,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     handLateSec: 0.04,
     boltLateSec: 0.25,
     splashRead: 0.2,
+    swordRead: 0.6,
     wallDiscipline: 0.6,
     // homingRead: 0.4, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.35,
@@ -485,6 +500,7 @@ export const HUMAN_MODELS: Readonly<Record<AiDifficulty, HumanModel | null>> = {
     handLateSec: 0.15,
     boltLateSec: 0.3,
     splashRead: 0,
+    swordRead: 0.15,
     wallDiscipline: 0.2,
     // homingRead: 0.15, (Homing Ball retired (archived in skillBank.ts))
     temperature: 0.8,
@@ -571,7 +587,15 @@ function hash01(a: number, b: number, c: number): number {
 class AgentMemory {
   readonly frames: Float32Array[] = Array.from({ length: MAX_REACTION_TICKS + 1 }, () => new Float32Array(WORLD_SIZE));
   readonly obs = new Float32Array(OBS_SIZE);
-  readonly reads: ObservationReads = { requiemDrop: false, sunrayCancel: false, urgent: false };
+  readonly reads: ObservationReads = {
+    requiemDrop: false,
+    sunrayCancel: false,
+    urgent: false,
+    handWant: null,
+    sunrayWeaveWant: null,
+    sunrayLeap: false,
+    swordExit: 0,
+  };
   readonly logits = new Float32Array(POLICY_OUTPUTS);
   hiddenOut = new Float32Array(POLICY_HIDDEN);
   head = 0;
@@ -633,6 +657,7 @@ function perceptionFor(state: Readonly<GameState>, team: Team, model: HumanModel
       hash01(state.tick - Math.round(foeHandAge / SIMULATION_STEP_SEC), salt, 223) < model.handRead,
     boltLateSec: model.boltLateSec,
     expectsSplash: (parentId) => hash01(parentId, spawnKey(parentId), 241 + salt) < model.splashRead,
+    seesSword: (proj) => hash01(proj.id, spawnKey(proj.id), 271 + salt) < model.swordRead,
     // (Homing Ball retired (archived in skillBank.ts)) homingRead: (proj) => hash01(proj.id, spawnKey(proj.id), 227 + team) < model.homingRead,
   };
 }
@@ -714,6 +739,65 @@ export function runPolicy(
     den += p;
   }
   let moveX = den > 0 ? num / den : MOVE_BINS[pick];
+  let perfectSunrayLeap = false;
+  // Perfect precision overrides (model === null ONLY; Sweaty/Normal/Chill stay purely network + HumanModel)
+  if (model === null && me.sunrayTimer <= 0 && !me.demzoGulpingSunray && abilityLockTime(me) <= 0) {
+    const court = aiCourtOf(state);
+    const enemy = state.fighters[team === 0 ? 1 : 0];
+    const inLiveBeam =
+      enemy.sunrayTimer > 0 &&
+      !blockerCoversSunray(findActiveBlockerEntity(state, team), enemy.sunrayTimer) &&
+      !(me.warriorId === 'demzo' && me.wCooldown <= 0 && me.demzoDigestTimer <= 0) &&
+      sunrayHitsBody(fighterSunrayBeam(enemy, beamGulper(state, enemy), court.halfWidth, court), me.x, me.z, me.radius, 0.48);
+    const urgentBall = state.projectiles.some((p) => {
+      if (p.ownerTeam === team || p.isStuckSword || p.vz === 0 || p.isBurntShrapnel) return false;
+      const tta = (me.z - p.z) / p.vz;
+      return tta > -0.05 && tta < 0.45 && Math.abs(p.x + p.vx * Math.max(0, tta) - me.x) < me.radius + (p.halfWidth ?? p.radius) + 0.3;
+    });
+    if (mem.reads.handWant !== null) {
+      moveX = mem.reads.handWant;
+      mem.reads.urgent = true;
+    } else if (mem.reads.sunrayWeaveWant !== null) {
+      moveX = mem.reads.sunrayWeaveWant;
+      mem.reads.urgent = true;
+    }
+    if (mem.reads.handWant === null && mem.reads.sunrayLeap) perfectSunrayLeap = true;
+    if (mem.reads.handWant === null) {
+      const liveSwords: Array<{ x: number; half: number }> = [];
+      for (const p of state.projectiles) {
+        if (!p.isStuckSword || p.ownerTeam === team) continue;
+        const half = plantedSwordReach(p, me);
+        if (half > 0) liveSwords.push({ x: p.x, half });
+      }
+      if (liveSwords.length > 0 && !inLiveBeam) {
+        const exit = plantedSwordExitDir(me.x, liveSwords, court.playerMinX, court.playerMaxX);
+        if (exit !== 0 && !urgentBall) {
+          moveX = exit;
+          mem.reads.urgent = true;
+        } else if (exit === 0 && !urgentBall) {
+          const checkDir = Math.abs(moveX) > 0.05 ? Math.sign(moveX) : Math.abs(me.vx) > 0.5 ? Math.sign(me.vx) : 0;
+          if (checkDir !== 0) {
+            const dangerAhead = liveSwords.find(
+              (s) =>
+                Math.abs(me.x - s.x) >= s.half + 0.04 &&
+                Math.sign(s.x - me.x) === checkDir &&
+                Math.abs(s.x - me.x) < s.half + SWORD_LANE_PAD + 0.25 + Math.abs(me.vx) * 0.14,
+            );
+            if (dangerAhead !== undefined) {
+              mem.reads.urgent = true;
+              const gap = Math.abs(dangerAhead.x - me.x);
+              if (Math.abs(me.vx) > 2.0 && Math.sign(me.vx) === checkDir && gap < dangerAhead.half + SWORD_LANE_PAD + 0.18) {
+                moveX = -checkDir;
+              } else {
+                moveX = 0;
+              }
+            }
+          }
+          if (approachingPlantedSword(me.x, me.vx, liveSwords)) mem.reads.urgent = true;
+        }
+      }
+    }
+  }
   // (Sun's own Sunray is steered straight: he is rooted, the stick moves the beam)
   if (net.steersByWant && me.sunrayTimer <= 0) moveX = easeStick(moveX, me.vx, currentMoveSpeed(me, state.fighterHooks?.[team]), mem.reads.urgent);
   else if (Math.abs(moveX) < 0.05) moveX = 0;
@@ -729,12 +813,14 @@ export function runPolicy(
     if (held || !skill || !model || model.pressRate >= 1) return true;
     return hash01(skillWindow, me.id, salt) < model.pressRate;
   };
-  const rawUlt = skellyRequiemUlt(
-    state,
-    team,
-    press(OUT_ULT, me.ultWasDown, 37, !skellyPlannedPress(state, team, 'e')),
-    mem.reads.requiemDrop,
-  );
+  const rawUlt =
+    perfectSunrayLeap ||
+    skellyRequiemUlt(
+      state,
+      team,
+      press(OUT_ULT, me.ultWasDown, 37, !skellyPlannedPress(state, team, 'e')),
+      mem.reads.requiemDrop,
+    );
   // Hentopius Bone Wall decision scaled across difficulty (Chill 20% · Normal 60% · Sweaty 92% · Perfect 100%):
   // holds Tentacle Slap against standing Bone Walls so he breaks them with Ink instead, while Sweaty/Perfect
   // still allow rare optimal wall-breaks (Requiem spawner or 2v2 teammate's blocked Sunray/Hellfire when Ink is down).

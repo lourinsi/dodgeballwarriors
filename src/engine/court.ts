@@ -14,7 +14,7 @@ import type { FighterId, MatchFormat } from './types';
 /**
  * The court's extents for one match. A 1v1 plays the classic court (COURT_1V1, built straight from
  * constants.ts, so its numbers never change); a 2v2 plays one TEAM_COURT_WIDTH_MULT times as wide
- * (COURT_2V2); Deathmatch scales both width and length by 0.8x (see deathmatch.ts).
+ * (COURT_2V2); Deathmatch scales both width and length by 0.7x (see deathmatch.ts).
  */
 export interface CourtGeometry {
   readonly format: MatchFormat;

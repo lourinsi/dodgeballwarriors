@@ -69,7 +69,7 @@ export const SUN_COUNTER_ORB_CURVE_DURATION_SEC = 0.35;
 /** Maximum total lateral bend (degrees off straight ahead) of a launched counter-orb's fixed curveball arc */
 export const SUN_COUNTER_ORB_MAX_CURVE_DEG = 28;
 export const SUN_COUNTER_ORB_MAX_CURVE_RAD = (SUN_COUNTER_ORB_MAX_CURVE_DEG * Math.PI) / 180;
-/** World-space orbit ring radius around Sun for stored counter-orbs (tight enough for 0.8x Deathmatch) */
+/** World-space orbit ring radius around Sun for stored counter-orbs (tight enough for 0.7x Deathmatch) */
 export const SUN_COUNTER_ORB_RING_RADIUS = 1.05;
 /** Angular orbit speed (rad/s) for orbiting counter-orbs */
 export const SUN_COUNTER_ORB_ORBIT_SPEED = 2.6;
@@ -78,12 +78,12 @@ export const SUN_COUNTER_ORB_ORBIT_SPEED = 2.6;
  * W Solar Wind: armed like the Divine Aegis. The first enemy ball to enter the field sets it
  * off for SOLAR_WIND_DURATION_SEC; the cooldown starts when the wind dies down.
  */
-export const SOLAR_WIND_COOLDOWN_SEC = 3.5;
+export const SOLAR_WIND_COOLDOWN_SEC = 4.0;
 export const SOLAR_WIND_DURATION_SEC = 3.0;
 /** Field radius around Sun's center */
 export const SOLAR_WIND_RADIUS = 3.0;
 /** Enemy balls inside the field fly at this share of their speed (85% slower) */
-export const SOLAR_WIND_SPEED_MULT = 0.18;
+export const SOLAR_WIND_SPEED_MULT = 0.2;
 /**
  * ...and curve outward toward the sideline at this rate, up to SOLAR_WIND_MAX_TURN_DEG off
  * their line. A ball thrown dead-on still lands on a Sun who stands still (it just takes
@@ -109,7 +109,7 @@ export const SOLAR_WIND_SHRINK_MULT = 0.85;
  * half-size, in court units) burns it up on the spot and it is gone. A Winion eyeball
  * burns on its very first shrink; a standard ball after 3 (0.75s in the wind).
  */
-export const SOLAR_WIND_BURN_SIZE = 0.275;
+export const SOLAR_WIND_BURN_SIZE = 0.3;
 
 /** E Sunray starts its full cooldown on cast. This is the recovery after a full channel. */
 export const SUNRAY_COOLDOWN_SEC = 6.0;

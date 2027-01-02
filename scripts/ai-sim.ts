@@ -28,6 +28,12 @@ import { getWarriorDefinition, PLAYABLE_WARRIOR_IDS } from '../src/engine/warrio
 
 const ALL_MODES: readonly GameplayMode[] = ['standard', 'classic'];
 const ALL_DIFFICULTIES: readonly AiDifficulty[] = ['chill', 'normal', 'sweaty', 'perfect'];
+export const DIFFICULTY_WEIGHTS: Record<AiDifficulty, number> = {
+  chill: 0.75,
+  normal: 0.95,
+  sweaty: 1.05,
+  perfect: 1.25,
+};
 /**
  * Which AI plays: 'game' = exactly what the game runs (each warrior's trained network when
  * trainedWeights.json has one, else the scripted AI); 'scripted' = always the hand-written
@@ -680,13 +686,37 @@ function pct(part: number, whole: number): string {
 }
 
 /** Win rate, colored by how far it strays from an even 50% */
-function winRate(wins: number, games: number): string {
-  if (games === 0) return dim('—');
-  const rate = wins / games;
+function formatWinRate(rate: number | null): string {
+  if (rate === null) return dim('—');
   const text = `${Math.round(rate * 100)}%`;
   if (rate >= 0.55) return green(text);
   if (rate <= 0.45) return red(text);
   return text;
+}
+
+function winRate(wins: number, games: number): string {
+  return formatWinRate(games === 0 ? null : wins / games);
+}
+
+function formatWeights(difficulties: readonly AiDifficulty[]): string {
+  return difficulties.map((d) => `${d} ${DIFFICULTY_WEIGHTS[d].toFixed(2)}×`).join(', ');
+}
+
+function computeWeightedWinRate(
+  talliesByDifficulty: Map<AiDifficulty, Map<string, WarriorTally>>,
+  warriorId: string,
+  difficulties: readonly AiDifficulty[],
+): number | null {
+  let weightedSum = 0;
+  let weightTotal = 0;
+  for (const difficulty of difficulties) {
+    const t = talliesByDifficulty.get(difficulty)?.get(warriorId);
+    if (!t || t.games === 0) continue;
+    const weight = DIFFICULTY_WEIGHTS[difficulty];
+    weightedSum += weight * (t.wins / t.games);
+    weightTotal += weight;
+  }
+  return weightTotal === 0 ? null : weightedSum / weightTotal;
 }
 
 const num = (n: number) => n.toLocaleString('en-US');
@@ -844,6 +874,16 @@ export async function main(argv: string[]): Promise<number> {
         ...(lineup ? { teamA: lineup.teamA, teamB: lineup.teamB } : {}),
         ...(options.roundRobin ? { '2v2': true } : {}),
       },
+      difficultyWeights: Object.fromEntries(difficulties.map((d) => [d, DIFFICULTY_WEIGHTS[d]])),
+      weightedWinRates: Object.fromEntries(
+        warriors.map((id) => [
+          id,
+          (() => {
+            const byDiff = new Map(difficulties.map((d) => [d, tallyWarriors(results.filter((m) => m.difficulty === d), warriors)]));
+            return computeWeightedWinRate(byDiff, id, difficulties);
+          })(),
+        ]),
+      ),
     };
     const body = results.map((m) => '    ' + JSON.stringify(m)).join(',\n');
     const head = JSON.stringify(header, null, 2).replace(/\n}$/, '');
@@ -874,16 +914,6 @@ function printReport(results: MatchResult[], options: SimOptions): void {
   // Labels name what was actually played: "all difficulties" only when -d left them all in
   const allDifficulties = difficulties.length === ALL_DIFFICULTIES.length;
   const difficultyScope = allDifficulties ? 'all difficulties' : difficulties.join(' + ');
-  // The total without Perfect (the levels most players meet), when Perfect was played next to
-  // other difficulties. A mode section needs two of those: with one it repeats that column.
-  const withoutPerfect = difficulties.filter((d) => d !== 'perfect');
-  const playedPerfect = withoutPerfect.length < difficulties.length;
-  const noPerfectSlice = (title: string, matches: MatchResult[]): Slice => ({
-    row: `TOTAL (${withoutPerfect.join(' + ')})`,
-    column: 'TOTAL W/O PERFECT',
-    title,
-    matches: matches.filter((m) => m.difficulty !== 'perfect'),
-  });
 
   for (const mode of modes) {
     const modeMatches = results.filter((m) => m.mode === mode);
@@ -902,10 +932,8 @@ function printReport(results: MatchResult[], options: SimOptions): void {
             title: `${modeLabel(mode)} · TOTAL (${difficultyScope})`,
             matches: modeMatches,
           };
-    const noPerfect =
-      playedPerfect && withoutPerfect.length >= 2 ? noPerfectSlice(`${modeLabel(mode)} · TOTAL W/O PERFECT`, modeMatches) : null;
     printSection(`${modeTitle(mode)} RESULTS`, `${num(modeMatches.length)} matches · ${difficulties.join(', ')}`);
-    printScope('DIFFICULTY', perDifficulty, total, warriors, true, noPerfect);
+    printScope('DIFFICULTY', perDifficulty, total, warriors, true, difficulties);
   }
 
   if (modes.length > 1) {
@@ -921,10 +949,9 @@ function printReport(results: MatchResult[], options: SimOptions): void {
       title: allDifficulties ? 'TOTAL (all modes & difficulties)' : `TOTAL (all modes · ${difficultyScope})`,
       matches: results,
     };
-    const noPerfect = playedPerfect && withoutPerfect.length >= 1 ? noPerfectSlice('TOTAL W/O PERFECT (all modes)', results) : null;
     printSection('ALL MODES RESULTS (TOTAL)', `${num(results.length)} matches · ${modes.map(modeLabel).join(' + ')} · ${difficultyScope}`);
     // Each mode's own grid is already in its section: only the grand total here
-    printScope('MODE', perMode, total, warriors, false, noPerfect);
+    printScope('MODE', perMode, total, warriors, false, difficulties);
   }
 
   printAnomalyAudit(results, options);
@@ -1299,7 +1326,6 @@ function printHeading(title: string, note = ''): void {
 
 /**
  * Overview, win rates and averages for the parts + their total, then the matchup grids.
- * `noPerfect` adds a win rate column for the total without Perfect, after TOTAL.
  */
 function printScope(
   partHeader: string,
@@ -1307,13 +1333,31 @@ function printScope(
   total: Slice,
   warriors: string[],
   partGrids: boolean,
-  noPerfect: Slice | null = null,
+  difficulties: readonly AiDifficulty[] = ALL_DIFFICULTIES,
 ): void {
   // With a single part, the total is the same numbers again
   const withTotal = parts.length > 1;
+  const withWeighted = difficulties.length > 1;
   const columns = withTotal ? [...parts, total] : parts;
   const totals = tallyWarriors(total.matches, warriors);
-  const ranked = rankByWinRate(warriors, totals);
+  const byDifficulty = new Map<AiDifficulty, Map<string, WarriorTally>>(
+    difficulties.map((d) => [d, tallyWarriors(total.matches.filter((m) => m.difficulty === d), warriors)]),
+  );
+  const weightedRates = new Map<string, number | null>(
+    warriors.map((id) => [id, computeWeightedWinRate(byDifficulty, id, difficulties)]),
+  );
+  const totalRateOf = (id: string) => {
+    const t = totals.get(id)!;
+    return t.wins / Math.max(1, t.games);
+  };
+  const ranked = withWeighted
+    ? [...warriors].sort((a, b) => {
+        const wa = weightedRates.get(a) ?? -1;
+        const wb = weightedRates.get(b) ?? -1;
+        if (wb !== wa) return wb - wa;
+        return totalRateOf(b) - totalRateOf(a);
+      })
+    : rankByWinRate(warriors, totals);
 
   printHeading('OVERVIEW');
   printTable(
@@ -1321,22 +1365,28 @@ function printScope(
     columns.map((slice) => overviewRow(slice, withTotal && slice === total)),
   );
 
-  printHeading('WARRIOR WIN RATE', '(wins / games; a draw is not a win)');
-  const rateColumns = withTotal && noPerfect ? [...columns, noPerfect] : columns;
-  const tallies = rateColumns.map((slice) => (slice === total ? totals : tallyWarriors(slice.matches, warriors)));
+  printHeading(
+    'WARRIOR WIN RATE',
+    withWeighted
+      ? `(wins / games; a draw is not a win · weights: ${formatWeights(difficulties)})`
+      : '(wins / games; a draw is not a win)',
+  );
+  const rateHeaders = [
+    ...columns.map((slice) => slice.column),
+    ...(withWeighted ? ['WEIGHTED'] : []),
+  ];
+  const tallies = columns.map((slice) => (slice === total ? totals : tallyWarriors(slice.matches, warriors)));
   printTable(
-    ['WARRIOR', ...rateColumns.map((slice) => slice.column), 'W-L-D'],
+    ['WARRIOR', ...rateHeaders, 'W-L-D'],
     ranked.map((id) => {
       const t = totals.get(id)!;
-      return [
-        warriorName(id),
-        ...rateColumns.map((slice, c) => {
-          const st = tallies[c].get(id)!;
-          const rate = winRate(st.wins, st.games);
-          return withTotal && (slice === total || slice === noPerfect) ? bold(rate) : rate;
-        }),
-        dim(`${num(t.wins)}-${num(t.losses)}-${num(t.draws)}`),
-      ];
+      const rateCells = columns.map((slice, c) => {
+        const st = tallies[c].get(id)!;
+        const rate = winRate(st.wins, st.games);
+        return withTotal && slice === total ? bold(rate) : rate;
+      });
+      if (withWeighted) rateCells.push(bold(formatWinRate(weightedRates.get(id) ?? null)));
+      return [warriorName(id), ...rateCells, dim(`${num(t.wins)}-${num(t.losses)}-${num(t.draws)}`)];
     }),
   );
 

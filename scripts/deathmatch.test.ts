@@ -10,6 +10,7 @@ import {
   ARENA_WIDTH,
   CENTER_LINE_Z,
   FIGHTER_MAX_HP,
+  FIGHTER_RADIUS,
   MATCH_DURATION_SEC,
   P1_BASELINE_Z,
   P2_BASELINE_Z,
@@ -34,6 +35,7 @@ import {
   godsHandThrowX,
   interpolateCourtBounds,
   skeletonAscendZ,
+  sunrayLengthForCourt,
 } from '../src/engine/deathmatch';
 import { GameSimulation } from '../src/engine/simulation';
 import {
@@ -82,7 +84,7 @@ function close(actual: number, expected: number, message: string, eps = 1e-6): v
 
 /**
  * Steps a classic-mode Deathmatch simulation with idle inputs past the 1-minute regulation timer
- * and through the smooth court-shrink transition so True Deathmatch (0.8x, 30s overtime) is fully active.
+ * and through the smooth court-shrink transition so True Deathmatch (0.7x, 30s overtime) is fully active.
  */
 function advanceToDeathmatchOvertime(sim: GameSimulation): SimEvent[] {
   const count = sim.getState().fighters.length;
@@ -104,12 +106,12 @@ function advanceToDeathmatchOvertime(sim: GameSimulation): SimEvent[] {
 }
 
 /**
- * 1. Exact 0.8x scaling: Deathmatch court width & length are strictly 20% shorter (0.8x) than
+ * 1. Exact 0.7x scaling: Deathmatch court width & length are strictly 30% shorter (0.7x) than
  *    standard across both 1v1 and 2v2, while standard mode remains exact 1.0x.
  */
 export function verifyDeathmatchBoundsScaling(): string {
-  assert.equal(DEATHMATCH_WIDTH_SCALE, 0.8, 'DEATHMATCH_WIDTH_SCALE must be 0.8');
-  assert.equal(DEATHMATCH_LENGTH_SCALE, 0.8, 'DEATHMATCH_LENGTH_SCALE must be 0.8');
+  assert.equal(DEATHMATCH_WIDTH_SCALE, 0.7, 'DEATHMATCH_WIDTH_SCALE must be 0.7');
+  assert.equal(DEATHMATCH_LENGTH_SCALE, 0.7, 'DEATHMATCH_LENGTH_SCALE must be 0.7');
 
   // Standard 1v1 & 2v2 remain exact 1.0x singletons
   assert.equal(getCourtBounds(false), COURT_1V1, 'Standard 1v1 returns exact COURT_1V1');
@@ -122,40 +124,40 @@ export function verifyDeathmatchBoundsScaling(): string {
   assert.equal(COURT_1V1.p1BaselineZ, P1_BASELINE_Z);
   assert.equal(COURT_1V1.p2BaselineZ, P2_BASELINE_Z);
 
-  // 1v1 Deathmatch: strictly 0.8x width and 0.8x length
+  // 1v1 Deathmatch: strictly 0.7x width and 0.7x length
   const dm1v1 = getCourtBounds(true, '1v1');
   assert.equal(dm1v1, COURT_1V1_DEATHMATCH);
   assert.equal(dm1v1.isDeathmatch, true);
   assert.equal(dm1v1.format, '1v1');
-  close(dm1v1.width / COURT_1V1.width, 0.8, '1v1 Deathmatch width ratio');
-  close(dm1v1.length / COURT_1V1.length, 0.8, '1v1 Deathmatch length ratio');
-  close(dm1v1.width, 8.0, '1v1 Deathmatch width');
-  close(dm1v1.halfWidth, 4.0, '1v1 Deathmatch halfWidth');
-  close(dm1v1.minX, -4.0, '1v1 Deathmatch minX');
-  close(dm1v1.maxX, 4.0, '1v1 Deathmatch maxX');
-  close(dm1v1.length, 12.8, '1v1 Deathmatch length');
-  close(dm1v1.halfLength, 6.4, '1v1 Deathmatch halfLength');
-  close(dm1v1.minZ, -6.4, '1v1 Deathmatch minZ');
-  close(dm1v1.maxZ, 6.4, '1v1 Deathmatch maxZ');
-  close(dm1v1.playerMinX, PLAYER_MIN_X * 0.8, '1v1 Deathmatch playerMinX (-3.36)');
-  close(dm1v1.playerMaxX, PLAYER_MAX_X * 0.8, '1v1 Deathmatch playerMaxX (+3.36)');
-  close(dm1v1.p1BaselineZ, P1_BASELINE_Z * 0.8, '1v1 Deathmatch p1BaselineZ (+4.96)');
-  close(dm1v1.p2BaselineZ, P2_BASELINE_Z * 0.8, '1v1 Deathmatch p2BaselineZ (-4.96)');
+  close(dm1v1.width / COURT_1V1.width, 0.7, '1v1 Deathmatch width ratio');
+  close(dm1v1.length / COURT_1V1.length, 0.7, '1v1 Deathmatch length ratio');
+  close(dm1v1.width, 7.0, '1v1 Deathmatch width');
+  close(dm1v1.halfWidth, 3.5, '1v1 Deathmatch halfWidth');
+  close(dm1v1.minX, -3.5, '1v1 Deathmatch minX');
+  close(dm1v1.maxX, 3.5, '1v1 Deathmatch maxX');
+  close(dm1v1.length, 11.2, '1v1 Deathmatch length');
+  close(dm1v1.halfLength, 5.6, '1v1 Deathmatch halfLength');
+  close(dm1v1.minZ, -5.6, '1v1 Deathmatch minZ');
+  close(dm1v1.maxZ, 5.6, '1v1 Deathmatch maxZ');
+  close(dm1v1.playerMinX, PLAYER_MIN_X * 0.7, '1v1 Deathmatch playerMinX (-2.94)');
+  close(dm1v1.playerMaxX, PLAYER_MAX_X * 0.7, '1v1 Deathmatch playerMaxX (+2.94)');
+  close(dm1v1.p1BaselineZ, P1_BASELINE_Z * 0.7, '1v1 Deathmatch p1BaselineZ (+4.34)');
+  close(dm1v1.p2BaselineZ, P2_BASELINE_Z * 0.7, '1v1 Deathmatch p2BaselineZ (-4.34)');
   assert.equal(dm1v1.centerLineZ, CENTER_LINE_Z, 'Center line remains at z = 0');
 
-  // 2v2 Deathmatch: strictly 0.8x of 2v2 width and 0.8x of 2v2 length
+  // 2v2 Deathmatch: strictly 0.7x of 2v2 width and 0.7x of 2v2 length
   const dm2v2 = getCourtBounds(true, '2v2');
   assert.equal(dm2v2, COURT_2V2_DEATHMATCH);
   assert.equal(dm2v2.isDeathmatch, true);
   assert.equal(dm2v2.format, '2v2');
-  close(dm2v2.width / COURT_2V2.width, 0.8, '2v2 Deathmatch width ratio');
-  close(dm2v2.length / COURT_2V2.length, 0.8, '2v2 Deathmatch length ratio');
-  close(dm2v2.halfWidth, COURT_2V2.halfWidth * 0.8, '2v2 Deathmatch halfWidth (4.8)');
-  close(dm2v2.halfLength, COURT_2V2.halfLength * 0.8, '2v2 Deathmatch halfLength (6.4)');
-  close(dm2v2.playerMinX, COURT_2V2.playerMinX * 0.8, '2v2 Deathmatch playerMinX (-4.032)');
-  close(dm2v2.playerMaxX, COURT_2V2.playerMaxX * 0.8, '2v2 Deathmatch playerMaxX (+4.032)');
-  close(dm2v2.p1BaselineZ, P1_BASELINE_Z * 0.8, '2v2 Deathmatch p1BaselineZ');
-  close(dm2v2.p2BaselineZ, P2_BASELINE_Z * 0.8, '2v2 Deathmatch p2BaselineZ');
+  close(dm2v2.width / COURT_2V2.width, 0.7, '2v2 Deathmatch width ratio');
+  close(dm2v2.length / COURT_2V2.length, 0.7, '2v2 Deathmatch length ratio');
+  close(dm2v2.halfWidth, COURT_2V2.halfWidth * 0.7, '2v2 Deathmatch halfWidth (4.2)');
+  close(dm2v2.halfLength, COURT_2V2.halfLength * 0.7, '2v2 Deathmatch halfLength (5.6)');
+  close(dm2v2.playerMinX, COURT_2V2.playerMinX * 0.7, '2v2 Deathmatch playerMinX (-3.528)');
+  close(dm2v2.playerMaxX, COURT_2V2.playerMaxX * 0.7, '2v2 Deathmatch playerMaxX (+3.528)');
+  close(dm2v2.p1BaselineZ, P1_BASELINE_Z * 0.7, '2v2 Deathmatch p1BaselineZ');
+  close(dm2v2.p2BaselineZ, P2_BASELINE_Z * 0.7, '2v2 Deathmatch p2BaselineZ');
 
   // GameState exposure: Deathmatch starts on regular 1.0x court, shrinks after 60s for 30s overtime
   const sim = new GameSimulation(['cat', 'boar'], { deathmatch: true });
@@ -227,13 +229,13 @@ export function verifyDeathmatchBoundsScaling(): string {
   }
   close(thrown.x, 1, 'Throw still reaches the target X');
 
-  // Finish shrinking and verify exact 0.8x bounds
+  // Finish shrinking and verify exact 0.7x bounds
   const remainShrinkTicks = Math.ceil((DEATHMATCH_SHRINK_DURATION_SEC * 0.5) / DT) + 2;
   for (let t = 0; t < remainShrinkTicks; t++) {
     sim.stepWithInputs([IDLE, IDLE], DT);
     sim.drainEvents();
   }
-  assert.equal(sim.getCourt(), COURT_1V1_DEATHMATCH, 'Court locks into exact 0.8x COURT_1V1_DEATHMATCH');
+  assert.equal(sim.getCourt(), COURT_1V1_DEATHMATCH, 'Court locks into exact 0.7x COURT_1V1_DEATHMATCH');
   assert.equal(getActiveCourtBounds(sim.getState()), COURT_1V1_DEATHMATCH);
   assert.equal(aiCourtOf(sim.getState()), COURT_1V1_DEATHMATCH);
 
@@ -256,14 +258,14 @@ export function verifyDeathmatchBoundsScaling(): string {
   assert.equal(simStd.getState().status, 'timeup', 'Standard mode ends after 60s without Deathmatch overtime');
   assert.equal(simStd.isDeathmatchActive(), false);
 
-  return `1v1 DM starts 1.0x (${ARENA_WIDTH}x${ARENA_LENGTH}) for 60s, smoothly shrinks to 0.8x (${dm1v1.width}x${dm1v1.length}) for 30s overtime, 2v2 DM ${dm2v2.width.toFixed(1)}x${dm2v2.length}, std 1.0x intact`;
+  return `1v1 DM starts 1.0x (${ARENA_WIDTH}x${ARENA_LENGTH}) for 60s, smoothly shrinks to 0.7x (${dm1v1.width}x${dm1v1.length}) for 30s overtime, 2v2 DM ${dm2v2.width.toFixed(1)}x${dm2v2.length}, std 1.0x intact`;
 }
 
 /**
  * 2. Spawns, movement clamping, Boar baseline return, and Fastboy / Draft Quick Step side-wall flip.
  */
 export function verifyDeathmatchSpawnsAndClamping(): string {
-  // 1v1 Deathmatch starts at 1.0x spawns, then pulls fighters inward to 0.8x baselines & sidelines on shrink
+  // 1v1 Deathmatch starts at 1.0x spawns, then pulls fighters inward to 0.7x baselines & sidelines on shrink
   const sim1 = new GameSimulation(['cat', 'boar'], { deathmatch: true });
   sim1.reset(['cat', 'boar'], 'playing', 'classic', true);
   const [f0, f1] = sim1.getState().fighters;
@@ -272,14 +274,14 @@ export function verifyDeathmatchSpawnsAndClamping(): string {
   close(f1.x, 0, '1v1 DM Team 1 start X');
   close(f1.z, P2_BASELINE_Z, '1v1 DM Team 1 starts at regular baseline (-6.2)');
 
-  // Walk to the 1.0x sidelines before shrink, then let the shrink pull both fighters inside 0.8x!
+  // Walk to the 1.0x sidelines before shrink, then let the shrink pull both fighters inside 0.7x!
   f0.x = PLAYER_MAX_X;
   f1.x = PLAYER_MIN_X;
   advanceToDeathmatchOvertime(sim1);
-  close(f0.z, P1_BASELINE_Z * 0.8, '1v1 DM Team 0 pulled inward to +4.96 baseline');
-  close(f1.z, P2_BASELINE_Z * 0.8 + 1.0, '1v1 DM Team 1 (Boar with Iron Hide) stands 1.0 ahead of -4.96 baseline (-3.96)');
-  close(f0.x, COURT_1V1_DEATHMATCH.playerMaxX, '1v1 DM shrink pulls right-edge fighter inward to +3.36');
-  close(f1.x, COURT_1V1_DEATHMATCH.playerMinX, '1v1 DM shrink pulls left-edge fighter inward to -3.36');
+  close(f0.z, P1_BASELINE_Z * 0.7, '1v1 DM Team 0 pulled inward to +4.34 baseline');
+  close(f1.z, P2_BASELINE_Z * 0.7 + 1.0, '1v1 DM Team 1 (Boar with Iron Hide) stands 1.0 ahead of -4.34 baseline (-3.34)');
+  close(f0.x, COURT_1V1_DEATHMATCH.playerMaxX, '1v1 DM shrink pulls right-edge fighter inward to +2.94');
+  close(f1.x, COURT_1V1_DEATHMATCH.playerMinX, '1v1 DM shrink pulls left-edge fighter inward to -2.94');
 
   for (let t = 0; t < 120; t++) {
     sim1.stepWithInputs(
@@ -290,16 +292,16 @@ export function verifyDeathmatchSpawnsAndClamping(): string {
       DT,
     );
   }
-  close(f0.x, COURT_1V1_DEATHMATCH.playerMaxX, '1v1 DM clamps right movement at +3.36');
-  close(f1.x, COURT_1V1_DEATHMATCH.playerMinX, '1v1 DM clamps left movement at -3.36');
+  close(f0.x, COURT_1V1_DEATHMATCH.playerMaxX, '1v1 DM clamps right movement at +2.94');
+  close(f1.x, COURT_1V1_DEATHMATCH.playerMinX, '1v1 DM clamps left movement at -2.94');
   assert.ok(Math.abs(f0.x) < PLAYER_MAX_X, 'Cannot walk out to 1.0x sideline');
-  // Boar with Iron Hide stepped 1.0 forward from -4.96 -> -3.96; toggling Iron Hide off returns to -4.96 (never -6.2)
+  // Boar with Iron Hide stepped 1.0 forward from -4.34 -> -3.34; toggling Iron Hide off returns to -4.34 (never -6.2)
   sim1.stepWithInputs([IDLE, { ...IDLE, w: true }], DT);
   sim1.stepWithInputs([IDLE, IDLE], DT);
   for (let t = 0; t < 60; t++) sim1.stepWithInputs([IDLE, IDLE], DT);
-  close(f1.z, COURT_1V1_DEATHMATCH.p2BaselineZ, 'Boar returns to Deathmatch baseline (-4.96), never -6.2');
+  close(f1.z, COURT_1V1_DEATHMATCH.p2BaselineZ, 'Boar returns to Deathmatch baseline (-4.34), never -6.2');
 
-  // 2v2 Deathmatch starts at 1.0x 2v2 spawns, then shrinks to 0.8x 2v2 court
+  // 2v2 Deathmatch starts at 1.0x 2v2 spawns, then shrinks to 0.7x 2v2 court
   const sim2 = new GameSimulation(['cat', 'boar', 'witch', 'demzo'], { deathmatch: true });
   sim2.reset(['cat', 'boar', 'witch', 'demzo'], 'playing', 'classic', true);
   const fighters2 = sim2.getState().fighters;
@@ -314,9 +316,9 @@ export function verifyDeathmatchSpawnsAndClamping(): string {
   assert.equal(aiCourtOf(teamAiView(sim2.getState(), 0, 'perfect')), COURT_2V2_DEATHMATCH);
   for (let slot = 0; slot < 4; slot++) {
     const f = fighters2[slot];
-    const baseZ = (f.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z) * 0.8;
+    const baseZ = (f.team === 0 ? P1_BASELINE_Z : P2_BASELINE_Z) * 0.7;
     const expectedZ = f.warriorId === 'boar' && f.hideState === 'up' ? baseZ + f.facingZ * 1.0 : baseZ;
-    close(f.z, expectedZ, `2v2 DM slot ${slot} baseline Z shrunk to 0.8x`);
+    close(f.z, expectedZ, `2v2 DM slot ${slot} baseline Z shrunk to 0.7x`);
   }
   for (let t = 0; t < 180; t++) {
     sim2.stepWithInputs(
@@ -329,8 +331,8 @@ export function verifyDeathmatchSpawnsAndClamping(): string {
       DT,
     );
   }
-  close(fighters2[0].x, COURT_2V2_DEATHMATCH.playerMinX, '2v2 DM left clamp (-4.032)');
-  close(fighters2[2].x, COURT_2V2_DEATHMATCH.playerMaxX, '2v2 DM right clamp (+4.032)');
+  close(fighters2[0].x, COURT_2V2_DEATHMATCH.playerMinX, '2v2 DM left clamp (-3.528)');
+  close(fighters2[2].x, COURT_2V2_DEATHMATCH.playerMaxX, '2v2 DM right clamp (+3.528)');
 
   // Fastboy Quick Step near both Deathmatch side walls (plus Draft loadout: Cat carrying quick_step)
   let wallFlips = 0;
@@ -345,12 +347,12 @@ export function verifyDeathmatchSpawnsAndClamping(): string {
     if (isDraft) {
       stepper.loadout = { ...stepper.loadout, W: 'quick_step' };
     }
-    // Stand near the Deathmatch sideline (inside 3.36, where +2.0 outward would exceed 3.36 but NOT 4.2!)
-    const startX = side * 2.15;
+    // Stand near the Deathmatch sideline (inside 2.94, where +2.0 outward would exceed 2.94 but NOT 4.2!)
+    const startX = side * 1.9;
     assert.ok(
       Math.abs(startX) + QUICK_STEP_DODGE_DIST > COURT_1V1_DEATHMATCH.playerMaxX &&
         Math.abs(startX) + QUICK_STEP_DODGE_DIST < COURT_1V1.playerMaxX,
-      'Test position specifically probes the gap between 0.8x (3.36) and 1.0x (4.20) sidelines',
+      'Test position specifically probes the gap between 0.7x (2.94) and 1.0x (4.20) sidelines',
     );
     stepper.x = startX;
     stepper.quickStepArmed = true;
@@ -371,7 +373,7 @@ export function verifyDeathmatchSpawnsAndClamping(): string {
               ev.toX <= COURT_1V1_DEATHMATCH.playerMaxX + 1e-9,
             `Quick Step landed out of Deathmatch bounds: ${ev.toX}`,
           );
-          // Outward (+side * 2.0 = +-4.15) exceeds 3.36, so Quick Step MUST always flip inward (-side * 2.0 = +-0.15)
+          // Outward (+side * 2.0 = +-3.90) exceeds 2.94, so Quick Step MUST always flip inward (-side * 2.0 = -+0.10)
           close(ev.toX, startX - side * QUICK_STEP_DODGE_DIST, 'Quick Step flipped inward off Deathmatch side wall');
           wallFlips += 1;
         }
@@ -381,11 +383,11 @@ export function verifyDeathmatchSpawnsAndClamping(): string {
     assert.ok(blinked, `Quick Step triggered on seed ${seed}`);
   }
 
-  return `1v1/2v2 spawns @0.8x, clamps +/-${COURT_1V1_DEATHMATCH.playerMaxX}/+/-${COURT_2V2_DEATHMATCH.playerMaxX.toFixed(3)}, Boar baseline +-4.96, ${wallFlips}/24 Quick Step wall flips (incl. Draft)`;
+  return `1v1/2v2 spawns @0.7x, clamps +/-${COURT_1V1_DEATHMATCH.playerMaxX}/+/-${COURT_2V2_DEATHMATCH.playerMaxX.toFixed(3)}, Boar baseline +-4.34, ${wallFlips}/24 Quick Step wall flips (incl. Draft)`;
 }
 
 /**
- * 3. Skill-specific edge & boundary mechanics on the 0.8x Deathmatch court:
+ * 3. Skill-specific edge & boundary mechanics on the 0.7x Deathmatch court:
  *    God's Hand edge-punch & cross-court wall slam, Sacred Sword baseline plant,
  *    projectile despawn & wall bounce, Skelly Belly shatter/skulls/ascend/Bone Wall,
  *    Witch Winions & Ritual, Cat Yarn Patch, Hentopius Tentacle Slap, Demzo Hellfire & Siphon,
@@ -393,36 +395,36 @@ export function verifyDeathmatchSpawnsAndClamping(): string {
  */
 export function verifyDeathmatchEdgeAndSkillMechanics(): string {
   const dm = COURT_1V1_DEATHMATCH;
-  close(godsHandEdgeX(dm), GODS_HAND_EDGE_X * 0.8, "God's Hand DM edge X (2.20)");
-  close(godsHandPunchX(dm), GODS_HAND_PUNCH_X * 0.8, "God's Hand DM punch X (2.72)");
-  close(godsHandThrowX(dm), GODS_HAND_THROW_X * 0.8, "God's Hand DM throw X (2.88)");
-  close(gkSwordStickZ(dm), GK_SWORD_STICK_Z * 0.8, 'Sacred Sword DM stick Z (5.20)');
-  close(skeletonAscendZ(dm), SKELETON_ASCEND_Z * 0.8, 'Skeleton DM ascend Z (5.40)');
+  close(godsHandEdgeX(dm), GODS_HAND_EDGE_X * 0.7, "God's Hand DM edge X (1.925)");
+  close(godsHandPunchX(dm), GODS_HAND_PUNCH_X * 0.7, "God's Hand DM punch X (2.38)");
+  close(godsHandThrowX(dm), GODS_HAND_THROW_X * 0.7, "God's Hand DM throw X (2.52)");
+  close(gkSwordStickZ(dm), GK_SWORD_STICK_Z * 0.7, 'Sacred Sword DM stick Z (4.55)');
+  close(skeletonAscendZ(dm), SKELETON_ASCEND_Z * 0.7, 'Skeleton DM ascend Z (4.725)');
 
-  // 3a. God's Hand: center slam inside 2.20 vs edge punch in [2.20, 3.36] (even below 1.0x 2.75!)
+  // 3a. God's Hand: center slam inside 1.925 vs edge punch in [1.925, 2.94] (even below 1.0x 2.75!)
   {
     const simCenter = new GameSimulation(['gods_knight', 'cat'], { deathmatch: true });
     simCenter.reset(['gods_knight', 'cat'], 'playing', 'classic', true);
     advanceToDeathmatchOvertime(simCenter);
-    simCenter.getFighterById(1).x = 2.1; // < 2.20 -> center slam
+    simCenter.getFighterById(1).x = 1.8; // < 1.925 -> center slam
     simCenter.drainEvents();
     simCenter.stepWithInputs([{ ...IDLE, ult: true }, IDLE], DT);
     const startCenter = simCenter.drainEvents().find((e) => e.type === 'gods_hand_start');
     assert.ok(startCenter && startCenter.type === 'gods_hand_start');
-    assert.equal(startCenter.edge, 0, 'Target at x=2.10 (<2.20) gets vertical center slam');
+    assert.equal(startCenter.edge, 0, 'Target at x=1.80 (<1.925) gets vertical center slam');
 
-    // Target at x=2.45: below full-court 2.75, but >= Deathmatch 2.20 -> edge punch + cross-court wall slam!
+    // Target at x=2.20: below full-court 2.75, but >= Deathmatch 1.925 -> edge punch + cross-court wall slam!
     const simEdge = new GameSimulation(['gods_knight', 'cat'], { deathmatch: true });
     simEdge.reset(['gods_knight', 'cat'], 'playing', 'classic', true);
     advanceToDeathmatchOvertime(simEdge);
     const cat = simEdge.getFighterById(1);
-    cat.x = 2.45;
+    cat.x = 2.2;
     simEdge.drainEvents();
     simEdge.stepWithInputs([{ ...IDLE, ult: true }, IDLE], DT);
     const startEdge = simEdge.drainEvents().find((e) => e.type === 'gods_hand_start');
     assert.ok(startEdge && startEdge.type === 'gods_hand_start');
-    assert.equal(startEdge.edge, 1, 'Target at x=2.45 (>=2.20 DM edge) triggers right-edge punch');
-    close(startEdge.x, godsHandPunchX(dm), 'Punch strikes at scaled Deathmatch punch X (2.72)');
+    assert.equal(startEdge.edge, 1, 'Target at x=2.20 (>=1.925 DM edge) triggers right-edge punch');
+    close(startEdge.x, godsHandPunchX(dm), 'Punch strikes at scaled Deathmatch punch X (2.38)');
 
     const events: SimEvent[] = [];
     for (let t = 0; t < 90; t++) {
@@ -437,11 +439,11 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
     const slam = events.find((e) => e.type === 'wall_slam');
     assert.ok(impact && impact.type === 'gods_hand_impact' && impact.hit, 'Edge punch hit target near DM sideline');
     assert.ok(slam && slam.type === 'wall_slam', 'Edge punch hurled target into far DM wall');
-    close(cat.x, -godsHandThrowX(dm), 'Target landed at -2.88 against far DM wall');
+    close(cat.x, -godsHandThrowX(dm), 'Target landed at -2.52 against far DM wall');
     assert.equal(cat.hp, FIGHTER_MAX_HP - GODS_HAND_DAMAGE - GODS_HAND_WALL_DAMAGE, 'Dealt punch + wall slam damage');
   }
 
-  // 3b. Sacred Sword plants at |z| = 5.20 (inside 6.40 DM back wall) & parried balls bounce off +-4.0 DM side walls
+  // 3b. Sacred Sword plants at |z| = 4.55 (inside 5.60 DM back wall) & parried balls bounce off +-3.5 DM side walls
   {
     const sim = new GameSimulation(['gods_knight', 'gods_knight'], { deathmatch: true });
     sim.reset(['gods_knight', 'gods_knight'], 'playing', 'classic', true);
@@ -461,9 +463,9 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
       if (stuckAt !== null) break;
     }
     assert.notEqual(stuckAt, null, 'Sacred Sword planted before despawning off Deathmatch back wall');
-    close(Math.abs(stuckAt!), gkSwordStickZ(dm), 'Sacred Sword planted at |z| = 5.20');
+    close(Math.abs(stuckAt!), gkSwordStickZ(dm), 'Sacred Sword planted at |z| = 4.55');
 
-    // Parry a ball diagonally into the Deathmatch side wall and confirm wall_bounce at |x| <= 4.0
+    // Parry a ball diagonally into the Deathmatch side wall and confirm wall_bounce at |x| <= 3.5
     const simParry = new GameSimulation(['cat', 'gods_knight'], { deathmatch: true });
     simParry.reset(['cat', 'gods_knight'], 'playing', 'classic', true);
     advanceToDeathmatchOvertime(simParry);
@@ -487,10 +489,10 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
       if (bounceX !== null) break;
     }
     assert.notEqual(bounceX, null, 'Parried ball bounced off Deathmatch side wall');
-    close(Math.abs(bounceX!), dm.halfWidth - ball.radius, 'Wall bounce occurred at Deathmatch side wall (4.0 - r)');
+    close(Math.abs(bounceX!), dm.halfWidth - ball.radius, 'Wall bounce occurred at Deathmatch side wall (3.5 - r)');
   }
 
-  // 3c. Skelly Belly: back-wall shatter at 6.4 - r, skull within DM bounds, unlatched skeleton ascends at 5.40
+  // 3c. Skelly Belly: back-wall shatter at 5.6 - r, skull within DM bounds, unlatched skeleton ascends at 4.725
   {
     const sim = new GameSimulation(['skelly_belly', 'cat'], { seed: 7, deathmatch: true });
     sim.reset(['skelly_belly', 'cat'], 'playing', 'classic', true);
@@ -500,7 +502,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
     skelly.x = -2.5;
     cat.x = 2.5;
     sim.drainEvents();
-    // Q Skeleton Ball misses Cat and shatters on DM back wall (-6.4 + r); W Bone Wall rises and later spawns a W skeleton
+    // Q Skeleton Ball misses Cat and shatters on DM back wall (-5.6 + r); W Bone Wall rises and later spawns a W skeleton
     sim.stepWithInputs([{ ...IDLE, q: true }, IDLE], DT);
     let shatterZ: number | null = null;
     for (let t = 0; t < 160; t++) {
@@ -521,7 +523,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
       'Bounced skull landed inside Deathmatch sidelines and baselines',
     );
 
-    // Summon W Bone Wall at x = -2.5 (away from Cat at +2.5): when it expires, its W skeleton marches past -4.96 and ascends at -5.40!
+    // Summon W Bone Wall at x = -2.5 (away from Cat at +2.5): when it expires, its W skeleton marches past -4.34 and ascends at -4.725!
     skelly.wCooldown = 0;
     sim.stepWithInputs([{ ...IDLE, w: true }, IDLE], DT);
     let ascended = false;
@@ -532,7 +534,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
       }
       if (ascended) break;
     }
-    assert.ok(ascended, 'Unlatched W skeleton ascended past Deathmatch baseline (-5.40) without getting stuck at back wall');
+    assert.ok(ascended, 'Unlatched W skeleton ascended past Deathmatch baseline (-4.725) without getting stuck at back wall');
   }
 
   // 3d. Witch Winions & Ritual, Cat Yarn Patch, Hentopius Tentacle Slap, Demzo Hellfire, Boar Mud Puddle
@@ -573,7 +575,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
         if (e.skillId === 'tentacle_slap') {
           const tipX = Number(e.data.tipX ?? 0);
           assert.ok(Math.abs(tipX) <= dm.playerMaxX + 1e-6, `Tentacle Slap tip clamped to DM lane: ${tipX}`);
-          close(Number(e.data.targetZ ?? 0), dm.p1BaselineZ, 'Tentacle Slap targets DM baseline (+4.96)');
+          close(Number(e.data.targetZ ?? 0), dm.p1BaselineZ, 'Tentacle Slap targets DM baseline (+4.34)');
         }
       }
     }
@@ -600,7 +602,7 @@ export function verifyDeathmatchEdgeAndSkillMechanics(): string {
     }
   }
 
-  return "God's Hand (slam <2.20, punch @2.72, wall slam @-2.88), Sword @5.20, Skelly shatter/skull/ascend @5.40, Winions, Ritual, Yarn, Slap, Hellfire & Mud Puddle all respect 0.8x bounds";
+  return "God's Hand (slam <1.925, punch @2.38, wall slam @-2.52), Sword @4.55, Skelly shatter/skull/ascend @4.725, Winions, Ritual, Yarn, Slap, Hellfire & Mud Puddle all respect 0.7x bounds";
 }
 
 /**
@@ -914,7 +916,7 @@ export function verifySunrayCourtScaling(): string {
     lengths.push(`${label} ${length.toFixed(2)}`);
   }
   assert.equal(measured['1v1'], BASE_SUNRAY_LENGTH, '1v1: exactly the base length');
-  close(measured['1v1 DM'], BASE_SUNRAY_LENGTH * (1 - 0.2 * SUNRAY_COURT_SCALE_FACTOR), '1v1 Deathmatch: 0.8x on both sides, dampened');
+  close(measured['1v1 DM'], BASE_SUNRAY_LENGTH * (1 - 0.3 * SUNRAY_COURT_SCALE_FACTOR), '1v1 Deathmatch: 0.7x on both sides, dampened');
   if (SUNRAY_COURT_SCALE_FACTOR === 0) {
     for (const length of Object.values(measured)) assert.equal(length, BASE_SUNRAY_LENGTH, 'Fixed reach on every court');
   } else {
@@ -926,6 +928,12 @@ export function verifySunrayCourtScaling(): string {
   for (const format of ['1v1', '2v2'] as const) {
     for (const deathmatch of [false, true]) {
       const label = `${format}${deathmatch ? ' Deathmatch' : ''}`;
+      const court = getCourtBounds(deathmatch, format);
+      const length = sunrayLengthForCourt(court);
+      const startZ = court.p1BaselineZ - SUNRAY_MUZZLE_OFFSET;
+      const maxDiag = Math.hypot(court.playerMaxX - court.playerMinX, startZ - court.minZ);
+      const probeReach = length - SUNRAY_MUZZLE_OFFSET + SUNRAY_HALF_WIDTH + FIGHTER_RADIUS + 0.05;
+      if (probeReach >= maxDiag) continue;
       assert.equal(sunrayTickAtReach(format, deathmatch, -0.05), sunrayTickDamage(0), `${label}: just inside its reach, hit`);
       assert.equal(sunrayTickAtReach(format, deathmatch, 0.05), 0, `${label}: just past its reach, missed`);
     }
@@ -1009,6 +1017,8 @@ export function verifyDeathmatchShrinkPreservesAbilities(): string {
 
     // 1. Baseline-planted Sacred Sword at far corner of 1.0x court
     const gk = sim.getFighterById(0);
+    // Keep Team 1's slot-1 fighter clear of the far right corner so the shrinking sword isn't consumed on contact
+    sim.getFighterById(1).x = 0;
     const plantedSword = sim.spawnStandardAttack(gk);
     plantedSword.visualType = 'gk_sword';
     plantedSword.isSword = true;
@@ -1130,7 +1140,9 @@ export function verifyDeathmatchShrinkPreservesAbilities(): string {
       assert.ok(wall.x >= court.playerMinX - 1e-6 && wall.x <= court.playerMaxX + 1e-6, `${format}: bone wall X clamped`);
       close(wall.z, boneWallLineZ(1, undefined, court.p1BaselineZ), `${format}: bone wall Z tracks shrunk line`, 1e-5);
       assert.ok(state.projectiles.includes(wallSword), `${format} tick ${t}: wall-stuck sword stayed active`);
-      close(wallSword.x, wall.x + wallSwordOffsetX, `${format}: wall-stuck sword follows wall X`, 1e-5);
+      const swordMaxX = Math.max(0, court.halfWidth - wallSword.radius);
+      const expectedWallSwordX = Math.max(-swordMaxX, Math.min(swordMaxX, wall.x + wallSwordOffsetX));
+      close(wallSword.x, expectedWallSwordX, `${format}: wall-stuck sword follows wall X (clamped to court)`, 1e-5);
       close(wallSword.z, wall.z, `${format}: wall-stuck sword follows wall Z`, 1e-5);
 
       // Yarn patch
@@ -1166,9 +1178,9 @@ export function verifyDeathmatchShrinkPreservesAbilities(): string {
       assert.ok(burnTarget.hellfireBurnTimer > 0, `${format}: hellfire burn timer stayed active`);
     }
 
-    assert.equal(sim.getCourt(), dm, `${format}: locked to 0.8x Deathmatch bounds`);
-    close(Math.abs(plantedSword.z), gkSwordStickZ(dm), `${format}: final planted sword Z is exact 0.8x stick Z (5.20)`);
+    assert.equal(sim.getCourt(), dm, `${format}: locked to 0.7x Deathmatch bounds`);
+    close(Math.abs(plantedSword.z), gkSwordStickZ(dm), `${format}: final planted sword Z is exact 0.7x stick Z (4.55)`);
   }
 
-  return '1v1 & 2v2: planted/wall-stuck Sacred Swords, Bone Wall, Yarn, Mud Puddle, Winion, Skull, Ritual, and Hellfire preserved & clamped inside 0.8x bounds';
+  return '1v1 & 2v2: planted/wall-stuck Sacred Swords, Bone Wall, Yarn, Mud Puddle, Winion, Skull, Ritual, and Hellfire preserved & clamped inside 0.7x bounds';
 }

@@ -44,7 +44,7 @@ export interface InputConfigSnapshot {
   readonly ultPressedByTeam: readonly [boolean, boolean];
   /** 1v1 or 2v2 (offline only: online play is always a 1v1) */
   readonly matchFormat: MatchFormat;
-  /** Deathmatch mode: 20% shorter & narrower playable court (0.8x x 0.8x) */
+  /** Deathmatch mode: 30% shorter & narrower playable court (0.7x x 0.7x) */
   readonly deathmatch: boolean;
   /**
    * 2v2: who drives each fighter slot, in slot order [A0, B0, A1, B1] (Team A = slots 0 and 2,
@@ -386,7 +386,7 @@ export class GameInputController {
     this.emitChange();
   };
 
-  /** Deathmatch (0.8x x 0.8x court) on or off. `persist = false` for temporary online room resets. */
+  /** Deathmatch (0.7x x 0.7x court) on or off. `persist = false` for temporary online room resets. */
   public setDeathmatch = (deathmatch: boolean, persist: boolean = true): void => {
     if (persist) saveSetting(DEATHMATCH_KEY, deathmatch ? '1' : '0');
     if (this.config.deathmatch === deathmatch) return;

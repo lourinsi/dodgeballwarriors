@@ -4,7 +4,7 @@
  *
  * Deathmatch starts on the regular 1.0x court for the 1-minute regulation timer.
  * When the 1-minute timer ends without a KO, True Deathmatch begins: the court
- * smoothly shrinks by 20% in both width and length (0.8x x 0.8x) and a 30-second
+ * smoothly shrinks by 30% in both width and length (0.7x x 0.7x) and a 30-second
  * Deathmatch overtime timer begins.
  */
 import {
@@ -35,19 +35,19 @@ import {
 import { SKELETON_ASCEND_Z } from './warriors/constants/skelly_belly_skills';
 import { BASE_SUNRAY_LENGTH, SUNRAY_COURT_SCALE_FACTOR } from './warriors/constants/sun_skills';
 
-/** Playable court width multiplier in Deathmatch (20% shorter width) */
-export const DEATHMATCH_WIDTH_SCALE = 0.8;
+/** Playable court width multiplier in Deathmatch (30% shorter width) */
+export const DEATHMATCH_WIDTH_SCALE = 0.7;
 
-/** Playable court length multiplier in Deathmatch (20% shorter length) */
-export const DEATHMATCH_LENGTH_SCALE = 0.8;
+/** Playable court length multiplier in Deathmatch (30% shorter length) */
+export const DEATHMATCH_LENGTH_SCALE = 0.7;
 
-/** Subtle tabletop camera zoom factor so the tighter 0.8x Deathmatch court fills the frame */
+/** Subtle tabletop camera zoom factor so the tighter 0.7x Deathmatch court fills the frame */
 export const DEATHMATCH_CAMERA_ZOOM = 0.86;
 
 /** Duration of True Deathmatch overtime (seconds) after the 1-minute regulation timer expires */
 export const DEATHMATCH_OVERTIME_DURATION_SEC = 30;
 
-/** Duration (seconds) of the smooth court-shrinking transition from 1.0x to 0.8x */
+/** Duration (seconds) of the smooth court-shrinking transition from 1.0x to 0.7x */
 export const DEATHMATCH_SHRINK_DURATION_SEC = 1.6;
 
 /** Smoothstep easing for the Deathmatch court shrink animation (0 -> 1) */
@@ -59,8 +59,8 @@ export function deathmatchShrinkEase(progress: number): number {
 /**
  * Deterministic court bounds at a given Deathmatch shrink progress in [0, 1].
  * - `progress <= 0`: exact `COURT_1V1` / `COURT_2V2` (1.0x)
- * - `progress >= 1`: exact `COURT_1V1_DEATHMATCH` / `COURT_2V2_DEATHMATCH` (0.8x)
- * - `0 < progress < 1`: smoothly interpolated bounds between 1.0x and 0.8x
+ * - `progress >= 1`: exact `COURT_1V1_DEATHMATCH` / `COURT_2V2_DEATHMATCH` (0.7x)
+ * - `0 < progress < 1`: smoothly interpolated bounds between 1.0x and 0.7x
  */
 export function interpolateCourtBounds(format: MatchFormat, progress: number): CourtBounds {
   const isTeam = format === '2v2';
@@ -150,7 +150,7 @@ export interface CourtStateLike {
 /**
  * Resolves the active `CourtBounds` from a `GameState` (or 2v2 AI view).
  * Standard modes (and the first 60s of Deathmatch before overtime) return 1.0x bounds;
- * once Deathmatch overtime triggers, bounds smoothly shrink to 0.8x.
+ * once Deathmatch overtime triggers, bounds smoothly shrink to 0.7x.
  */
 export function getActiveCourtBounds(state: CourtStateLike): CourtBounds {
   if (state.court) return state.court;
@@ -203,7 +203,7 @@ export function godsHandThrowX(court: CourtBounds = COURT_1V1): number {
   return courtLandmarkX(GODS_HAND_THROW_X, court);
 }
 
-/** Sacred Sword baseline stick depth |Z| for `court` (6.5 on standard, 5.2 on Deathmatch) */
+/** Sacred Sword baseline stick depth |Z| for `court` (6.5 on standard, 4.55 on Deathmatch) */
 export function gkSwordStickZ(court: CourtBounds = COURT_1V1): number {
   return court.lengthScale === 1 ? GK_SWORD_STICK_Z : GK_SWORD_STICK_Z * court.lengthScale;
 }

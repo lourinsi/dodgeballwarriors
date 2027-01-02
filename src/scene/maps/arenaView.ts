@@ -143,7 +143,7 @@ export class ArenaView {
   }
 
   /**
-   * Smoothly scales the playable court & stands for Deathmatch shrink (1.0x -> 0.8x) while keeping the sky fixed,
+   * Smoothly scales the playable court & stands for Deathmatch shrink (1.0x -> 0.7x) while keeping the sky fixed,
    * driving three seismic beats: pre-quake tremor, main collapse with outer-rim fissures & sinking slabs,
    * and an aftershock wall-lock settle bounce.
    */
@@ -365,7 +365,7 @@ export class ArenaView {
     return { rim, mat };
   }
 
-  /** World-space fracture lines along the 0.8x Deathmatch breakaway seam and outer strip */
+  /** World-space fracture lines along the 0.7x Deathmatch breakaway seam and outer strip */
   private addDeathmatchFissure(): { fissure: Mesh; fissureMat: MeshBasicMaterial } {
     const { halfWidth: hw, halfLength: hl } = this.model.bounds;
     const iw = hw * DEATHMATCH_WIDTH_SCALE;
@@ -376,7 +376,7 @@ export class ArenaView {
     const seam = '#ff2a4b';
     const crackT = 0.14;
 
-    // Inner 0.8x perimeter fracture ring
+    // Inner 0.7x perimeter fracture ring
     batch.rect(0, il, iw * 2 + crackT, crackT, y, hot);
     batch.rect(0, -il, iw * 2 + crackT, crackT, y, hot);
     batch.rect(iw, 0, crackT, il * 2 + crackT, y, hot);
@@ -425,7 +425,7 @@ export class ArenaView {
     return { fissure, fissureMat };
   }
 
-  /** World-space stone slab segments around the lost 0.8x -> 1.0x border that tilt and sink during collapse */
+  /** World-space stone slab segments around the lost 0.7x -> 1.0x border that tilt and sink during collapse */
   private addDeathmatchBreakaway(): { mesh: InstancedMesh; slabs: BreakawaySlab[] } {
     const { halfWidth: hw, halfLength: hl } = this.model.bounds;
     const iw = hw * DEATHMATCH_WIDTH_SCALE;

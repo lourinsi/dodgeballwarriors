@@ -55,7 +55,7 @@ export function sunrayBeam(
   facingZ: number,
   sunrayX: number,
   mouthAnchor?: { readonly x: number; readonly z: number } | null,
-  /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2; 0.8x in Deathmatch) */
+  /** The court's side walls (ARENA_HALF_WIDTH on the 1v1 court; wider in a 2v2; 0.7x in Deathmatch) */
   courtHalfWidth: number = ARENA_HALF_WIDTH,
   court?: SunrayCourt,
   /** Longest it gets, from Sun's center: a cast's own locked-in length, or what `court` gives a new one */

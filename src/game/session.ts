@@ -373,7 +373,7 @@ export class GameSession {
   };
 
   /**
-   * Standard (1.0x) or Deathmatch (0.8x x 0.8x) court (offline). Rebuilds active court bounds cleanly.
+   * Standard (1.0x) or Deathmatch (0.7x x 0.7x) court (offline). Rebuilds active court bounds cleanly.
    */
   public setDeathmatch = (deathmatch: boolean): void => {
     if (this.isOnline() || this.input.getConfig().deathmatch === deathmatch) return;

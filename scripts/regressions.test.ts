@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial } from 'three';
-import { computeAiInput, computeTeacherAiInput, computeTeacherLabel } from '../src/engine/ai';
+import { computeAiInput, computeHeuristicAiInput, computeTeacherAiInput, computeTeacherLabel } from '../src/engine/ai';
 import { computeSlotAiInput, teamAiView } from '../src/engine/ai/teamView';
 import { buildObservation, captureWorld, OBS_SIZE } from '../src/engine/ai/observation';
 import { sunraySteerX } from '../src/engine/ai/teamTactics';
@@ -12,14 +12,18 @@ import {
   boneWallGuarded,
   boneWallReads,
   enemySkeletons,
+  enemySlapLane,
   enemyYarnPatch,
   godsHandPlan,
   nextSpitIn,
+  pickDodgeSpot,
+  plantedSwordExitDir,
   playTimeLeft,
   REQUIEM_ARMY_SKULLS,
   ritualStillPays,
   slapEscapeSpot,
   sunrayShieldedByAegis,
+  sunrayWeaveTargetX,
   sunShouldHoldRayForAegis,
   sweepReachesIn,
   swordHerdX,
@@ -2142,6 +2146,195 @@ export const AI_REGRESSIONS: readonly Check[] = [
         sim.spawnDivineAegis(witch);
         sync(sim);
         assert.equal(sunraySteerX(state, sun), null, 'With both enemies shielded, returns null');
+      }
+    },
+  ],
+  [
+    'Perfect AI never steps onto planted Sacred Swords unforced; Chill misses most planted swords and struggles',
+    () => {
+      const plantAt = (sim: GameSimulation, gk: FighterState, foe: FighterState, x: number, id = 9001): Projectile => {
+        const sword = sim.spawnProjectile(gk, {
+          visualType: 'gk_sword',
+          radius: GK_SWORD_RADIUS,
+          damage: GK_SWORD_TICK_DAMAGE,
+          pierce: true,
+          isSword: true,
+        });
+        sword.id = id;
+        sword.x = x;
+        sword.z = foe.z;
+        sword.vx = 0;
+        sword.vz = 0;
+        sword.isStuckSword = true;
+        sword.remainingPlants = 0;
+        sword.groundTimer = 1.65;
+        return sword;
+      };
+
+      // 1. plantedSwordExitDir never walks across a sword from safety, even near a wall
+      const reach = GK_SWORD_RADIUS + 0.54;
+      assert.equal(plantedSwordExitDir(3.65, [{ x: 2.6, half: reach }], PLAYER_MIN_X, PLAYER_MAX_X), 1, 'Outside near right wall: steps further out (never crosses sword center)');
+      assert.equal(plantedSwordExitDir(4.1, [{ x: 3.05, half: reach }], PLAYER_MIN_X, PLAYER_MAX_X), 0, 'Pinned against wall strictly outside exact hitbox: holds instead of crossing sword');
+
+      // 2. Running at full speed toward a newly planted sword: Perfect (scripted & trained) brakes cleanly with 0 damage
+      for (const mode of ['classic', 'standard'] as const) {
+        for (const useTrained of [false, true]) {
+          const { sim, f } = rig(['gods_knight', 'demzo'], mode);
+          const [gk, foe] = f;
+          for (let t = 0; t < 50; t++) step(sim);
+          gk.qCooldown = gk.attackTimer = gk.wCooldown = gk.ultCooldown = 99;
+          foe.qCooldown = foe.attackTimer = foe.wCooldown = foe.ultCooldown = 99;
+          foe.x = -2.2;
+          foe.vx = 8.0;
+          plantAt(sim, gk, foe, -0.5, 9101);
+          const startHp = foe.hp;
+          for (let t = 0; t < 60; t++) {
+            const inp = useTrained
+              ? computeAiInput(sim.getState(), 1, DT, 'perfect')
+              : computeTeacherAiInput(sim.getState(), 1);
+            step(sim, { 1: inp });
+          }
+          assert.equal(foe.hp, startHp, `Perfect (${useTrained ? 'trained' : 'scripted'}, ${mode}) takes 0 dmg from planted sword when running at it`);
+        }
+      }
+
+      // 3. Difficulty progression across 100 sword IDs: Chill misses most planted swords; Normal > Chill; Sweaty > Normal; Perfect = 100%
+      const sawExit = { chill: 0, normal: 0, sweaty: 0, perfect: 0 };
+      const { sim: sSim, state: sState, f: sF } = rig(['gods_knight', 'demzo'], 'classic');
+      const [gkS, foeS] = sF;
+      for (let t = 0; t < 50; t++) step(sSim);
+      gkS.qCooldown = gkS.attackTimer = gkS.wCooldown = gkS.ultCooldown = 99;
+      foeS.qCooldown = foeS.attackTimer = foeS.wCooldown = foeS.ultCooldown = 99;
+      gkS.x = 0;
+      foeS.x = -0.05; // exit is left (-1), opposite classicReloadX (+1) so idle drift cannot mask sword avoidance
+      foeS.vx = 0;
+      const sw = plantAt(sSim, gkS, foeS, 0.0, 9200);
+      for (let id = 500; id < 600; id++) {
+        sw.id = id;
+        for (const diff of ['chill', 'normal', 'sweaty', 'perfect'] as const) {
+          const inp = computeHeuristicAiInput(sState, 1, DT, diff);
+          if (inp.moveX < -0.05) sawExit[diff] += 1;
+        }
+      }
+      assert.equal(sawExit.perfect, 100, `Perfect exits planted sword 100% of the time (got ${sawExit.perfect}/100)`);
+      assert.ok(sawExit.chill <= 30, `Chill struggles and misses most planted swords (got ${sawExit.chill}/100)`);
+      assert.ok(sawExit.normal > sawExit.chill, `Normal (${sawExit.normal}) avoids more swords than Chill (${sawExit.chill})`);
+      assert.ok(sawExit.sweaty > sawExit.normal, `Sweaty (${sawExit.sweaty}) avoids more swords than Normal (${sawExit.normal})`);
+
+      // Verify trained network AI sees the same swordRead progression on fresh perception frames
+      const gameExit = { chill: 0, normal: 0, sweaty: 0, perfect: 0 };
+      for (const diff of ['chill', 'normal', 'sweaty', 'perfect'] as const) {
+        for (let id = 500; id < 550; id++) {
+          const gRig = rig(['gods_knight', 'demzo'], 'classic');
+          const [gGk, gFoe] = gRig.f;
+          for (let t = 0; t < 40; t++) step(gRig.sim);
+          gGk.qCooldown = gGk.attackTimer = gGk.wCooldown = gGk.ultCooldown = 99;
+          gFoe.qCooldown = gFoe.attackTimer = gFoe.wCooldown = gFoe.ultCooldown = 99;
+          gGk.x = 0;
+          gFoe.x = -0.05;
+          gFoe.vx = 0;
+          plantAt(gRig.sim, gGk, gFoe, 0.0, id);
+          if (computeAiInput(gRig.state, 1, DT, diff).moveX < -0.05) gameExit[diff] += 1;
+        }
+      }
+      assert.equal(gameExit.perfect, 50, `Trained Perfect exits planted sword 100% of the time (got ${gameExit.perfect}/50)`);
+      assert.ok(gameExit.chill <= 15, `Trained Chill struggles against planted swords (got ${gameExit.chill}/50)`);
+      assert.ok(gameExit.sweaty > gameExit.normal && gameExit.normal > gameExit.chill, `Trained AI sword progression monotonic (chill=${gameExit.chill}, normal=${gameExit.normal}, sweaty=${gameExit.sweaty})`);
+
+      // 4. 2v2 calm positioning respects planted swords for Sweaty/Perfect
+      const team = rig(['gods_knight', 'cat', 'demzo', 'witch'], 'classic');
+      const [, , d2, w2] = team.f;
+      for (let t = 0; t < 50; t++) step(team.sim);
+      d2.x = 0.1;
+      w2.x = 0.5;
+      plantAt(team.sim, team.f[0], d2, 0.0, 9301);
+      const tInp = computeSlotAiInput(team.state, 2, DT, 'perfect');
+      assert.ok(tInp.moveX >= 0, `2v2 Perfect avoids stepping left across planted sword toward teammate spread (moveX=${tInp.moveX})`);
+    },
+  ],
+  [
+    'Sunray weave commits early to an unreachable safe corner; Hentopius does not oscillate on beam edge',
+    () => {
+      // 1. One corner unreachable (sun.x = 3.0 -> left corner -4.2 is safe): commits left immediately instead of running into right trap wall
+      const { sim, f } = rig(['sun', 'demzo'], 'classic');
+      const [sun, foe] = f;
+      for (let t = 0; t < 50; t++) step(sim);
+      sun.x = 3.0;
+      sun.ultCooldown = 0;
+      step(sim, { 0: { ...IDLE, ult: true } });
+      sun.sunrayX = 1.5;
+      foe.x = 2.6;
+      foe.vx = 0;
+      const weaveX = sunrayWeaveTargetX(sim.getState(), foe, sun, sim.getCourt(), sun.sunrayX);
+      assert.ok(weaveX < sun.sunrayX, `Commits immediately to unreachable left corner (got weaveX=${weaveX.toFixed(2)})`);
+
+      // 2. Hentopius with Flick unarmed does not step back toward Sunray across the beam when Sun's lane is on the opposite side
+      const henRig = rig(['sun', 'hentopius'], 'classic');
+      const [sunH, hen] = henRig.f;
+      for (let t = 0; t < 50; t++) step(henRig.sim);
+      sunH.x = 0;
+      sunH.ultCooldown = 0;
+      step(henRig.sim, { 0: { ...IDLE, ult: true } });
+      hen.ultCooldown = 0;
+      hen.wCooldown = 99;
+      hen.x = 1.6;
+      sunH.sunrayX = 1.0; // between hen (1.6) and sunH (0.0)
+      const henIn = computeTeacherAiInput(henRig.sim.getState(), 1);
+      assert.ok(henIn.moveX > 0, `Hentopius retreats away from Sunray instead of stepping onto its edge (moveX=${henIn.moveX})`);
+    },
+  ],
+  [
+    'Perfect exits Cat Yarn Patch when a ball flies beside it, and avoids dodging Ink into active Tentacle Slap',
+    () => {
+      // 1. Yarn Patch exit while a ball passes harmlessly beside fighter
+      {
+        const { sim, f } = rig(['cat', 'demzo'], 'classic');
+        const [cat, demzo] = f;
+        for (let t = 0; t < 50; t++) step(sim);
+        cat.qCooldown = cat.wCooldown = cat.ultCooldown = 99;
+        demzo.qCooldown = demzo.wCooldown = demzo.ultCooldown = 99;
+        demzo.x = 0.2;
+        demzo.vx = 0;
+        cat.yarnPatchX = 0;
+        cat.yarnPatchZ = demzo.z;
+        cat.yarnPatchTimer = 2.5;
+        // Ball passing safely to the left (does NOT hit demzo at x=0.2)
+        const ball = sim.spawnStandardAttack(cat);
+        ball.x = -1.1;
+        ball.z = demzo.z + Math.abs(ball.vz) * 0.4;
+        ball.vx = 0;
+        const inp = computeTeacherAiInput(sim.getState(), 1);
+        assert.ok(inp.moveX > 0.2, `Exits Yarn Patch away from passing ball instead of freezing (moveX=${inp.moveX})`);
+      }
+
+      // 2. Dodge spot avoids active Tentacle Slap thrust lane when dodging Ink
+      {
+        const { sim, f } = rig(['hentopius', 'demzo'], 'classic');
+        const [hen, demzo] = f;
+        for (let t = 0; t < 50; t++) step(sim);
+        demzo.x = 0;
+        hen.x = 1.4;
+        const slapLane = enemySlapLane(demzo, { laneX: 1.4, halfWidth: 0.85, elapsed: 0.25 });
+        assert.ok(slapLane !== null, 'Active slap creates a timed dodge lane');
+        const inkLane = { a: -0.9, b: 0.9, from: 0.15, to: 0.3, cost: 10, tick: 0 };
+        const spot = pickDodgeSpot(0, 8.0, [inkLane, slapLane!], [-0.92, 0.92, slapLane!.a - 0.02, slapLane!.b + 0.02], PLAYER_MIN_X + 0.25, PLAYER_MAX_X - 0.25);
+        assert.ok(spot !== null && spot.x < 0, `Dodges Ink to the left away from active Tentacle Slap lane (got x=${spot?.x.toFixed(2)})`);
+      }
+
+      // 3. slapEscapeSpot prefers early crossing to the wide side instead of trapping itself against a near wall
+      {
+        const { f } = rig(['hentopius', 'demzo'], 'classic');
+        const demzo = f[1];
+        demzo.x = 3.2;
+        const spot = slapEscapeSpot(
+          demzo,
+          { laneX: 3.1, halfWidth: 0.85, elapsed: 0.08, sweep: null },
+          0.8,
+          PLAYER_MIN_X,
+          PLAYER_MAX_X,
+          8.0,
+        );
+        assert.ok(spot !== null && spot < 3.1, `Commits across early to the wide side instead of hugging right wall (got spot=${spot?.toFixed(2)})`);
       }
     },
   ],

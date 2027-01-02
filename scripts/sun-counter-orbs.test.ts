@@ -919,7 +919,7 @@ export function verifySunCounterOrbs(): string {
     }
     assert.ok(lockedVx !== null && lockedVx > 0, 'Curveball locked positive vx toward original +2.5 target despite enemy sprinting to -3.5');
 
-    // Verify Sun hugging sideline wall on 0.8x Deathmatch clamps release shoulder cleanly inside court bounds
+    // Verify Sun hugging sideline wall on 0.7x Deathmatch clamps release shoulder cleanly inside court bounds
     // and that 'sunray_q' counter-orbs use their configured radius, damage and speed with the golden visual
     const dm = new GameSimulation(['sun', 'sun'], { seed: 44 });
     dm.reset(['sun', 'sun'], 'playing', 'classic', true);
@@ -954,14 +954,14 @@ export function verifySunCounterOrbs(): string {
           );
           assert.ok(
             p.x >= bounds.minX + p.radius - 1e-6 && p.x <= bounds.maxX - p.radius + 1e-6,
-            `0.8x Deathmatch release shoulder x=${p.x} clamped inside [${bounds.minX + p.radius}, ${bounds.maxX - p.radius}]`,
+            `0.7x Deathmatch release shoulder x=${p.x} clamped inside [${bounds.minX + p.radius}, ${bounds.maxX - p.radius}]`,
           );
           verifiedClamped += 1;
         }
       }
     }
     assert.ok(maxConcurrentLaunches <= 1, '0.30s ICD keeps at most 1 orb in catch-up spin at once');
-    assert.ok(verifiedClamped >= 1, 'Verified 0.8x Deathmatch sideline-clamped release shoulder');
+    assert.ok(verifiedClamped >= 1, 'Verified 0.7x Deathmatch sideline-clamped release shoulder');
   }
   report.push('fixed curveball slingshot + launch speed, damage and visuals + Deathmatch clamp');
 
@@ -1497,7 +1497,7 @@ export function verifySunCounterOrbs(): string {
   report.push('Skelly 2-3u direct-hit bounce + back-wall unchanged + Bone Wall 1-vs-2 spawn');
 
   // 10. Demzo: 0.90x base Firestorm, 1.00x base Ember Toss, +3%/soul scaling up to 20-stack cap,
-  //     unchanged body growth rate, and court-bounds clamping on Standard & 0.8x Deathmatch
+  //     unchanged body growth rate, and court-bounds clamping on Standard & 0.7x Deathmatch
   {
     // Pure math checks (0, 4, 20, and >20 cap)
     assert.ok(Math.abs(siphonAttackSizeScale(0) - 1.0) < 1e-9, '0 stacks = 1.00x attack scale');
@@ -1517,7 +1517,7 @@ export function verifySunCounterOrbs(): string {
     assert.ok(Math.abs(demzoEmberRadius(0) - STANDARD_ATTACK_RADIUS) < 1e-6, '0 stacks Ember Toss = 1.00x');
     assert.ok(Math.abs(demzoEmberRadius(20) - STANDARD_ATTACK_RADIUS * 1.6) < 1e-6, '20 stacks Ember Toss = 1.60x');
 
-    // Live simulation: verify hitboxes, attackScale, and bounds clamping on Standard & 0.8x Deathmatch
+    // Live simulation: verify hitboxes, attackScale, and bounds clamping on Standard & 0.7x Deathmatch
     for (const isDm of [false, true]) {
       const dSim = new GameSimulation(['demzo', 'cat'], { seed: isDm ? 71 : 70 });
       dSim.reset(['demzo', 'cat'], 'playing', 'classic', isDm);

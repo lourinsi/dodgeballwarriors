@@ -18,7 +18,7 @@ export const INK_SPIT_COOLDOWN_SEC = 3.0;
 export const INK_BURST_COUNT = 3 ;
 export const INK_BURST_DELAY_SEC = 0.35;
 /** Each glob deals this + 1 per Ink stack the target already has, then adds a stack (5 -> 15) */
-export const INK_BASE_DAMAGE = 3;
+export const INK_BASE_DAMAGE = 5;
 export const INK_GLOB_SPEED = 15.5;
 /**
  * Each glob is a wide U-shaped splash: a box hitbox INK_GLOB_HALF_WIDTH to each side (a
@@ -81,7 +81,7 @@ export const FLICK_SKELETON_REACH = 1.25;
  * moment (picked once: no homing), then slithers home. No slow, no interrupt.
  * The cooldown starts when the tentacle finishes (2.15s whip + 4.5s CD = 6.65s cycle).
  */
-export const TENTACLE_SLAP_COOLDOWN_SEC = 5.0;
+export const TENTACLE_SLAP_COOLDOWN_SEC = 4.5;
 /** Thrust contact damage */
 export const TENTACLE_SLAP_DAMAGE = 12;
 /** The sweep is a second attack: it hits for this even when the thrust already landed */

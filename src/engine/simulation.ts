@@ -1105,7 +1105,7 @@ export interface GameSimulationOptions {
   mapSeed?: number;
   /** Seed of the match RNG (default DEFAULT_RNG_SEED): the same seed and inputs play the same match */
   seed?: number;
-  /** Play on the 20%-shorter 0.8x x 0.8x Deathmatch court */
+  /** Play on the 30%-shorter 0.7x x 0.7x Deathmatch court */
   deathmatch?: boolean;
   /**
    * Sub-mechanics switched off for the whole simulation (every reset too), by fighter slot: the ablations
@@ -1187,9 +1187,9 @@ export class GameSimulation {
   private deathmatch = false;
   /** True once the 1-minute regulation timer expires and 30s Deathmatch overtime begins */
   private deathmatchActive = false;
-  /** Court shrink progress in [0, 1] (0 = 1.0x regular court, 1 = 0.8x Deathmatch court) */
+  /** Court shrink progress in [0, 1] (0 = 1.0x regular court, 1 = 0.7x Deathmatch court) */
   private deathmatchShrinkProgress = 0;
-  /** The active court this match plays on (starts 1.0x, shrinks to 0.8x during Deathmatch overtime) */
+  /** The active court this match plays on (starts 1.0x, shrinks to 0.7x during Deathmatch overtime) */
   private court: CourtGeometry = COURT_1V1;
   private state: GameStateSnapshot;
   private events: SimEvent[] = [];
@@ -1286,7 +1286,7 @@ export class GameSimulation {
     return this.disabledSubSkills === null || this.disabledSubSkills[fighterId]?.has(sub) !== true;
   }
 
-  /** The court of the current match (1.0x regulation; shrinks to 0.8x in Deathmatch overtime) */
+  /** The court of the current match (1.0x regulation; shrinks to 0.7x in Deathmatch overtime) */
   public getCourt(): CourtGeometry {
     return this.court;
   }
@@ -3131,7 +3131,7 @@ export class GameSimulation {
   }
 
   /**
-   * Advances the Deathmatch court shrink (1.0x -> 0.8x over DEATHMATCH_SHRINK_DURATION_SEC)
+   * Advances the Deathmatch court shrink (1.0x -> 0.7x over DEATHMATCH_SHRINK_DURATION_SEC)
    * and smoothly pulls all fighters and arena entities inward inside the closing bounds.
    */
   private stepDeathmatchShrink(dt: number): void {
@@ -5061,7 +5061,7 @@ export class GameSimulation {
     proj.halfWidth = Math.min(maxHalfWidth, rawHalfWidth);
     const rawX = center + lane * (HELLFIRE_START_SPACING + (HELLFIRE_END_SPACING - HELLFIRE_START_SPACING) * t);
     // Keep normal fanning columns strictly inside active court bounds (even at max Soul Siphon stacks
-    // on 0.8x Deathmatch), while still letting Solar Wind (`spreadDriftVx !== 0`) blow a column out a side wall.
+    // on 0.7x Deathmatch), while still letting Solar Wind (`spreadDriftVx !== 0`) blow a column out a side wall.
     proj.x = drift === 0 ? clamp(rawX, bounds.minX + proj.halfWidth, bounds.maxX - proj.halfWidth) : rawX;
     proj.vx =
       drift +

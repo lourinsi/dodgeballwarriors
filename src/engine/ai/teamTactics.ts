@@ -26,6 +26,8 @@ import {
   findActiveExtendingSweepEntity,
   isPinned,
   loadoutOf,
+  plantedSwordLanes,
+  plantedSwordReach,
   ritualStillPays,
   STEALTH_SENSE,
 } from './tactics';
@@ -208,7 +210,15 @@ export function calmFor(
   }
   const wallHalf = aiCourtOf(state).halfWidth;
   for (const p of state.projectiles) {
-    if (p.ownerTeam === self.team || p.vz === 0 || p.isStuckSword) continue;
+    if (p.ownerTeam === self.team) continue;
+    if (p.isStuckSword) {
+      if (difficulty !== 'chill') {
+        const half = plantedSwordReach(p, self);
+        if (half > 0 && Math.abs(p.x - self.x) < half + 0.85) return false;
+      }
+      continue;
+    }
+    if (p.vz === 0) continue;
     if (p.isInvisible === true && !eyeballKnown(view, self.team, p, STEALTH_SENSE[difficulty])) continue;
     const tta = (self.z - p.z) / p.vz;
     // (a Hellfire column is deep: on our line from its front edge until its back one is past us)
@@ -433,10 +443,17 @@ export function teamTacticsInput(
   if (self.sunrayTimer > 0 || !tune.positioning || !calmFor(state, view, self, difficulty)) return input;
   const spot = teamSpotX(state, self, foe, input.moveX, difficulty);
   if (spot === null) return input;
-  // Never through an enemy Mud Puddle or Yarn Patch to get there
+  // Never through an enemy Mud Puddle, Yarn Patch, or planted Sacred Sword to get there
   const onTheWay = (p: { a: number; b: number } | null) =>
     p !== null && Math.max(self.x, spot.x) > p.a && Math.min(self.x, spot.x) < p.b;
   if (!spot.hold && (onTheWay(enemyMudPuddle(view, self.team)) || onTheWay(enemyYarnPatch(view, self.team)))) return input;
+  if (
+    !spot.hold &&
+    difficulty !== 'chill' &&
+    plantedSwordLanes(view, self.team).some((lane) => onTheWay(lane))
+  ) {
+    return input;
+  }
   const moveX = spot.hold ? 0 : steerTo(self.x, spot.x);
   return moveX === input.moveX ? input : { ...input, moveX };
 }

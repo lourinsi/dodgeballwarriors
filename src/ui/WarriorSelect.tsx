@@ -105,7 +105,7 @@ function FormatToggle({ session, format }: { session: GameSession; format: Match
         role="switch"
         aria-checked={deathmatch}
         aria-label="Deathmatch mode"
-        title="Deathmatch: After 1 min, court shrinks to 0.8x for 30s overtime"
+        title="Deathmatch: After 1 min, court shrinks to 0.7x for 30s overtime"
         tabIndex={-1}
         onClick={blurOnClick(() => session.setDeathmatch(!deathmatch))}
         className={`flex shrink-0 items-center gap-0.5 rounded-full border px-2 py-0.5 text-[9.5px] font-black uppercase tracking-wider shadow-md transition active:scale-95 ${

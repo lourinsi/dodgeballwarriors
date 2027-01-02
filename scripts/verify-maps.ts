@@ -857,19 +857,19 @@ function verifyArenaDeathmatchQuake(): string {
 
   // Main collapse
   view.update(0.05, 16, false);
-  view.setDeathmatchShrink(0.9, 0.9, true, 0.5, false, 0.05);
+  view.setDeathmatchShrink(0.85, 0.85, true, 0.5, false, 0.05);
   assert.equal(fissure.visible, true);
   assert.equal(breakaway.visible, true);
 
   // Wall-lock trigger
   view.update(0.05, 16, false);
-  view.setDeathmatchShrink(0.8, 0.8, true, 1.0, false, 0.05);
+  view.setDeathmatchShrink(0.7, 0.7, true, 1.0, false, 0.05);
   assert.equal(rim.visible, true);
 
   // Aftershock settles cleanly back to exact zero offset/rotation
   for (let i = 0; i < 20; i++) {
     view.update(0.05, 16, false);
-    view.setDeathmatchShrink(0.8, 0.8, true, 1.0, false, 0.05);
+    view.setDeathmatchShrink(0.7, 0.7, true, 1.0, false, 0.05);
   }
   assert.equal(root.position.x, 0);
   assert.equal(root.position.y, 0);
